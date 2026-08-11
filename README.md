@@ -24,7 +24,8 @@ internal/rmc       RMC remote-method-call layer and protocol dispatch
 internal/qtypes    Quazal primitive (de)serialisation
 internal/auth      Kerberos tickets, Sony NP and Ubisoft authentication
 internal/protocols one file per RMC protocol
-ksy/               Kaitai Struct protocol catalog
+protos/            Kaitai Struct (.ksy) protocol catalog
+docs/              protocol notes and extracted DDL definitions
 ref/               reference material (the PC community server, for comparison)
 ```
 
@@ -72,4 +73,8 @@ protocol comparison. It is not used at runtime and is not part of the build.
 
 ## Licence
 
-Not yet determined.
+MIT, see `LICENSE`.
+
+All code here is original. Other Quazal server implementations were consulted for protocol
+behaviour but none was copied, which is what leaves the licence unencumbered — several of them are
+AGPL-3.0 or GPL-2.0 and vendoring one would have imposed those terms on this server.
