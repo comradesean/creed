@@ -42,7 +42,4 @@ as RPCS3 reports them are file offset plus `0x10000`.
 Working: bootstrap, transport with reliable delivery, authentication, the secure handover, station
 registration, the settings archive, and thirteen RMC services.
 
-Not yet working: the client loops the lobby load rather than proceeding to matchmaking. One or more
-responses is well-formed but semantically unacceptable to it.
-
 Not started: matchmaking, game sessions, and the peer-to-peer handoff.

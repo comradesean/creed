@@ -55,7 +55,20 @@ Each was real, and each was initially attributed to something else.
    large responses ran at once, interleaving sequence numbers on one substream. Serialise them, and
    discard whatever is queued when a new one supersedes it.
 
-5. **Stale state across reconnects.** The client reuses its address and port and renumbers from one;
+5. **Acknowledgements sent with the wrong signature.** Every packet to the client carries the
+   client's connection signature, and that applies to acknowledgements as much as to data. Echoing
+   the incoming signature returns the client its own value, which it discards.
+
+   This one is worth dwelling on, because it does not look like a transport fault at all. The client
+   kept resending the same eight requests, which reads as an application-level retry loop — the same
+   calls, the same call identifiers, forever. It is not. Those are PRUDP retransmissions, and eight
+   is the client's window size. It was blocked, not looping.
+
+   The tell is that `Secure.RegisterEx` reappeared every round. No lobby retry re-registers a
+   station. When a repeat includes a call that logically happens once, the repetition is beneath the
+   application layer.
+
+6. **Stale state across reconnects.** The client reuses its address and port and renumbers from one;
    one session showed thirteen SYNs from a single endpoint. A SYN must reset that virtual port.
 
 ## Tests can confirm the bug instead of the behaviour

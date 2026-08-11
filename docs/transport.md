@@ -149,6 +149,13 @@ client  DATA        RELIABLE|NEED_ACK   RMC calls from here on
 A reply mirrors the virtual ports, echoes the session and sequence identifiers, and sets `ACK`.
 Acknowledgements are never themselves acknowledged.
 
+**An acknowledgement carries the same signature as a data reply** — the client's connection
+signature, taken from its CONNECT. Echoing back the signature that arrived sends the client its own
+value, which it discards. It then never retires the request being acknowledged, resends it on a
+timer, fills its outstanding-packet window at eight, and can issue no further call. See
+[implementation-notes.md](implementation-notes.md); this is easily mistaken for the application
+layer looping.
+
 ### The CONNECT challenge
 
 The CONNECT payload, once decrypted:
