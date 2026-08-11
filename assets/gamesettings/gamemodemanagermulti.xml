@@ -1,0 +1,325 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<root>
+<GameModeManagerMulti memberName="UnlockableManager">
+<m_UnlockConditionList Array_Size="9">
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="395991267"/>
+<Pointer propertyName="UnlockConditionRef" classID="1688405200">
+<UnlockConditionLevel memberName="UnlockConditionRef">
+<Level value="1"/>
+</UnlockConditionLevel>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="395991264"/>
+<Pointer propertyName="UnlockConditionRef" classID="1688405200">
+<UnlockConditionLevel memberName="UnlockConditionRef">
+<Level value="1"/>
+</UnlockConditionLevel>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="395991265"/>
+<Pointer propertyName="UnlockConditionRef" classID="1688405200">
+<UnlockConditionLevel memberName="UnlockConditionRef">
+<Level value="5"/>
+</UnlockConditionLevel>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="3958150735"/>
+<Pointer propertyName="UnlockConditionRef" classID="1688405200">
+<UnlockConditionLevel memberName="UnlockConditionRef">
+<Level value="12"/>
+</UnlockConditionLevel>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="3958150727"/>
+<Pointer propertyName="UnlockConditionRef" classID="1688405200">
+<UnlockConditionLevel memberName="UnlockConditionRef">
+<Level value="1"/>
+</UnlockConditionLevel>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="3958150743"/>
+<Pointer propertyName="UnlockConditionRef" classID="38051144">
+<UnlockConditionDLC memberName="UnlockConditionRef">
+<Code value="1"/>
+</UnlockConditionDLC>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="3958150751"/>
+<Pointer propertyName="UnlockConditionRef" classID="38051144">
+<UnlockConditionDLC memberName="UnlockConditionRef">
+<Code value="2"/>
+</UnlockConditionDLC>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="3958151817"/>
+<Pointer propertyName="UnlockConditionRef" classID="38051144">
+<UnlockConditionDLC memberName="UnlockConditionRef">
+<Code value="4"/>
+</UnlockConditionDLC>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="3958151825"/>
+<Pointer propertyName="UnlockConditionRef" classID="38051144">
+<UnlockConditionDLC memberName="UnlockConditionRef">
+<Code value="4"/>
+</UnlockConditionDLC>
+</Pointer>
+</UnlockableUnlockCondition>
+</m_UnlockConditionList>
+<m_ReferenceList Array_Size="9">
+<Reference propertyName="ReferenceList" classID="799033962" objID="395991264">
+<UnlockableGameMode memberName="ReferenceList">
+<Icon value="386389572"/>
+<UIString memberName="NameString">
+<OasisLineID value="307820"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="307821"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="false"/>
+<GameModeName value="wanted_2"/>
+<PlayNowMinimumLevel value="1"/>
+</UnlockableGameMode>
+</Reference>
+<Reference propertyName="ReferenceList" classID="799033962" objID="395991267">
+<UnlockableGameMode memberName="ReferenceList">
+<Icon value="386389572"/>
+<UIString memberName="NameString">
+<OasisLineID value="309779"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="309780"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="false"/>
+<GameModeName value="vip"/>
+<PlayNowMinimumLevel value="1"/>
+</UnlockableGameMode>
+</Reference>
+<Reference propertyName="ReferenceList" classID="799033962" objID="3958150727">
+<UnlockableGameMode memberName="ReferenceList">
+<Icon value="386389572"/>
+<UIString memberName="NameString">
+<OasisLineID value="318270"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="318271"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="318243"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="false"/>
+<GameModeName value="catsmice"/>
+<PlayNowMinimumLevel value="3"/>
+</UnlockableGameMode>
+</Reference>
+<Reference propertyName="ReferenceList" classID="799033962" objID="395991265">
+<UnlockableGameMode memberName="ReferenceList">
+<Icon value="386389572"/>
+<UIString memberName="NameString">
+<OasisLineID value="310576"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="310586"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="318243"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="false"/>
+<GameModeName value="teamwanted"/>
+<PlayNowMinimumLevel value="5"/>
+</UnlockableGameMode>
+</Reference>
+<Reference propertyName="ReferenceList" classID="799033962" objID="3958150735">
+<UnlockableGameMode memberName="ReferenceList">
+<Icon value="386389572"/>
+<UIString memberName="NameString">
+<OasisLineID value="310580"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="316857"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="318243"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="false"/>
+<GameModeName value="advwanted"/>
+<PlayNowMinimumLevel value="12"/>
+</UnlockableGameMode>
+</Reference>
+<Reference propertyName="ReferenceList" classID="799033962" objID="3958150743">
+<UnlockableGameMode memberName="ReferenceList">
+<Icon value="386389572"/>
+<UIString memberName="NameString">
+<OasisLineID value="310582"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="318401"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="318243"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="true"/>
+<GameModeName value="advteamwanted"/>
+<PlayNowMinimumLevel value="19"/>
+</UnlockableGameMode>
+</Reference>
+<Reference propertyName="ReferenceList" classID="799033962" objID="3958150751">
+<UnlockableGameMode memberName="ReferenceList">
+<Icon value="386389572"/>
+<UIString memberName="NameString">
+<OasisLineID value="318405"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="321075"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="318243"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="true"/>
+<GameModeName value="pacman"/>
+<PlayNowMinimumLevel value="5"/>
+</UnlockableGameMode>
+</Reference>
+<Reference propertyName="ReferenceList" classID="799033962" objID="3958151817">
+<UnlockableGameMode memberName="ReferenceList">
+<Icon value="386389572"/>
+<UIString memberName="NameString">
+<OasisLineID value="310578"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="321074"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="318243"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="true"/>
+<GameModeName value="teamvip"/>
+<PlayNowMinimumLevel value="5"/>
+</UnlockableGameMode>
+</Reference>
+<Reference propertyName="ReferenceList" classID="799033962" objID="3958151825">
+<UnlockableGameMode memberName="ReferenceList">
+<Icon value="386389572"/>
+<UIString memberName="NameString">
+<OasisLineID value="310577"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="319746"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="318243"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="true"/>
+<GameModeName value="assassinate"/>
+<PlayNowMinimumLevel value="5"/>
+</UnlockableGameMode>
+</Reference>
+</m_ReferenceList>
+</GameModeManagerMulti>
+</root>
+ 

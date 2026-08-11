@@ -90,7 +90,7 @@ func keepBlock(name string) bool {
 
 func main() {
 	var (
-		strategy = flag.String("strategy", "names", "empty, names, copy, xml, or clean")
+		strategy = flag.String("strategy", "names", "empty, names, copy, xml, clean, or trim")
 		xmlDir   = flag.String("xml", "", "directory of <block>.xml files, for the xml strategy")
 		from     = flag.String("from", "", "archive to copy blocks from, for the copy strategy")
 		out      = flag.String("out", "", "output path (required)")
@@ -171,6 +171,36 @@ func build(strategy, from, xmlDir, trailer string) (*cxb.Archive, error) {
 			return nil, fmt.Errorf("parsing %s: %w", from, err)
 		}
 		a.Entries = src.Entries
+		if trailer == "" {
+			a.TrailerID = src.TrailerID
+		}
+		a.TrailerRest = src.TrailerRest
+		return a, nil
+
+	case "trim":
+		// The reference archive's own blocks, still compressed exactly as the
+		// game shipped them, with only the modes this build cannot express
+		// removed.
+		//
+		// This needs no compressor, because nothing is re-encoded. It is the
+		// cheapest way to test the schema conclusion without also changing the
+		// container encoding, which the xml strategies necessarily do.
+		if from == "" {
+			return nil, fmt.Errorf("the trim strategy needs -from")
+		}
+		data, err := os.ReadFile(from)
+		if err != nil {
+			return nil, err
+		}
+		src, err := cxb.Parse(data)
+		if err != nil {
+			return nil, fmt.Errorf("parsing %s: %w", from, err)
+		}
+		for _, e := range src.Entries {
+			if keepBlock(e.Name) {
+				a.Entries = append(a.Entries, e)
+			}
+		}
 		if trailer == "" {
 			a.TrailerID = src.TrailerID
 		}

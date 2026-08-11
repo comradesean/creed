@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<GameMode Name="ASSASSINATE" EngineName="assassinate" idGameMode="6" SessionType="0" MinPlayers="6" MaxPlayers="8" TopPlayers="8" IdMetaSession="-1" IsTeamMode="false" CanJoinInGame="true"  CanJoinWithGroup="false" PrivateMinPlayers="4" TemplarGrade="Free" SearchExpirationTime="10.0f" MaxSessionToTry="5" normalBlacklistedSessionTime="40" SearchStrategy="1">
+  <GBrick_Timer Start="GameStateStarted" Cancel="NoMoreEnoughPlayers" Show="InGame" Hide="GameStateEnded" OnFinished="TimerEnded" GameDuration="600" Play30sVoice="true"/>
+  <GBrick_Respawn Start="CanSpawnInWhiteRoom" OnFinished="SpawnedInWhiteRoom" RespawnTime="0" RandomSkin="false" SpawnInWhiteRoom="true" />
+  <GBrick_Respawn Start="AbilitySelectionRequestRespawn" OnFinished="RespawnRestart" RespawnTime="0" SpawnPointType="0" SpawnPointRule="11" RandomSkin="false" SpawnInWhiteRoom="false" />
+  <GBrick_Respawn Start="SpawnReady" OnFinished="InGame" RespawnTime="0" SpawnPointType="0" SpawnPointRule="11" RandomSkin="false" SpawnInWhiteRoom="false" />
+  <GBrick_AbilitySetSelection Start="LocalPlayerEndOfDeath" OnFinished="AbilitySelectionRequestRespawn" MinTime="5" MaxTime="15" GameEntrance="false"/>
+  <GBrick_ScoreKill IsTeamScore="false" UseCote="false" MetaScore="0" AllowKillingNPCs="false" LureBonusForContractedDecoy="true" />
+  <GBrick_ScoreChase IsTeamScore="false" MetaScore="0" />
+  <GBrick_ScoreCommon IsTeamScore="false" MetaScore="0" />
+  <GBrick_ScoreSession BonusKillsAverage="300" BonusPodium="200" BonusSurvivor="400" BonusUntouchable="1000" AllowedDelay="60" />
+  <GBrick_TargetFeedback Start="InGame" Stop="GameStateEnded" AltitudeDifference="3.75f" ArrowDistance="30.0f" HUDTextDistance="7000.0f" UpDownDistance="30.0f" NoFXDistance="0.0f" WorldIsBlind="true" TimeToLessArrows="1.0f" TimeToMoreArrows="1.0f" ContinuousMovement="true" ArrowFadeInTime="0.3f" ArrowFadeOutTime="0.3f" ArrowOpacity="1.0f" ArrowSize="1.0f" BeeLeashLength="0.5f" ShowFX="false" ShowRadarFX="true" ShowArrow="false" ShowArrowOffscreen="false" HideFXifArrow="true" AssassinFeedbackHasPriority="false" UseLastKnownPos="false" DistanceToRecoverPosition="7.5f" DistanceToEnableLastKnownPos="12.0f" ShowDistanceToPlayerWhenFar="true" TargetAcquisitionCD="0.0f" ShowTargetPickupTime="3.0f" BackToNormalTime="3.0f" TargetAcquisitionCDEndST="0.3f" DecoyRunTime="12.0f" DisplayDebug="false" AcquireTargetDistanceVeryLow="7.0f" AcquireTargetDistanceLow="7.0f" AcquireTargetDistanceNormal="7.0f" AcquireTargetDistanceHigh="7.0f" ShowMainEmpty="false" />
+  <GBrick_AssassinFeedback Start="InGame" Stop="GameStateEnded" ShowChaser="true" ShowFX="true" ShowArrow="true" ShowArrowOffscreen="false" ShowArrowToAll="false" HideFXifArrow="false" TargetFeedbackHasPriority="false" DisplayDebug="false" ShowThreateningArrow="true" ShowThreateningThroughWalls="false" ThreateningOutTime="5.0f" />
+  <GBrick_PoisonFeedback Start="InGame" Stop="GameStateEnded" DisplayDebug="false" />
+  <GBrick_EndGameScores Start="RankingSent" Stop="MenuRestart" OnFinished="ScoresSent" OnRestart="Restart" MaxTime="45" />
+  <GBrick_MidGameScores Start="InGame,SendScoreForMenu" />
+  <GBrick_MidGameScoresNotifier Start="SpawnedInWhiteRoom,Restart" Stop="GameStateEnded" OnRestart="SendScoreForMenu" />
+  <GBrick_SendRanking Start="GameStateEndedDelayed" OnFinished="RankingSent" />
+  <GBrick_GetRanking Start="InGame" />
+  <GBrick_TargetInfo Start="InGame" Stop="GameStateEnded" ClassIconMasked="false" DisplayContractOnMe="true" DisplayRanking="false" EnableHiding="false" ShowSkinAsName="true" />
+  <GBrick_PlayerInfo Start="InGame" Stop="GameStateEnded" DisplayContractOnMe="true" DisplayRanking="true" />
+  <GBrick_PlayerListExtended Start="SkinSelectionStarted" Stop="GameStateEnded" />
+  <GBrick_SkinSelection Start="SpawnedInWhiteRoom,Restart,Menu_BackFromAbilitySelection" OnStarted="SkinSelectionStarted" OnFinished="GoToAbilitySelection" MaxPlayersWithSameSkin="1" MaxNumberOfSkins="0" AllowedWhenEnded="false" TimeOut="10" />
+  <GBrick_AbilitySetSelection Start="GoToAbilitySelection,Menu_BackFromWaitingForPlayers" OnStarted="AbilitySelectionStarted" OnFinished="AbilitySelected" MinTime="3" MaxTime="15" GameEntrance="true"/>
+  <GBrick_CheckNumberOfPlayers Start="PlayerRemoved" OnFinished="NoMoreEnoughPlayers" PlayersThreshold="4" SendEventWhileInGame="true" />
+  <GBrick_Delay Start="InGame" OnFinished="InGameFadeDone" DelayDuration="6.f" />
+  <GBrick_AbilityManager Start="InGameFadeDone" Stop="GameStateEnded,KillEvent_LocalPlayerSuicided,KillEvent_OtherPlayerKilledLocalPlayer,LocalPlayerEndOfDeath" CoolDownTimer="30" SlotOne="8" SlotTwo="13" SlotThree="3"/>
+  <GBrick_Delay Start="RespawnRestart" OnFinished="RespawnFadeDone" DelayDuration="1.f" />
+  <GBrick_AbilityManager Start="RespawnFadeDone" Stop="GameStateEnded,KillEvent_LocalPlayerSuicided,KillEvent_OtherPlayerKilledLocalPlayer,LocalPlayerEndOfDeath" CoolDownTimer="30" SlotOne="8" SlotTwo="13" SlotThree="3" />
+  <GBrick_Controls Start="InGame" Stop="GameStateEnded" />
+  <GBrick_MessageLog DebugDisplay="1" TimeBeforeFadeOut="3" TimeFadeOut="3" />
+  <GBrick_PlayerReady SetSkinSelection="SkinSelectionStarted" SetAbilitySelection="AbilitySelectionStarted" SetReady="AbilitySelected" OnReady="PlayerReady" SetSkinsAndCrowdReady="PlayerFullReady" OnSkinsAndCrowdReady="PlayerCanStart" SetInGame="PlayerCanGoInGame" SetEndGame="GameStateEnded" WaitingVoiceTime2="60" />
+  <GBrick_LogicAndOnEvent Start="SkinAndCrowdReady,PlayerReady" OnFinished="PlayerFullReady" nbStartEvent="2" /> 
+  <GBrick_GameStarter Start="GameModeInitialized" OnPlayersReady="KillerLoopReady" OnLocalSkinsAndCrowdReady="SkinAndCrowdReady" OnPlayersSkinsAndCrowdReady="ModeCanStart" NeedsMinPlayersReady="true" NeedsAllPlayersReady="true" />
+  <GBrick_LogicAndOnEvent Start="KillerLoopReady,PlayerReady" OnFinished="SpawnReady" nbStartEvent="2" />
+  <GBrick_LogicAndOnEvent Start="GameStateStarted,PlayerCanStart" OnFinished="PlayerCanGoInGame" nbStartEvent="2" />
+  <GBrick_GameState SetStarted="ModeCanStart" SetEnded="TimerEnded,NoMoreEnoughPlayers" OnStarted="GameStateStarted" OnEnded="GameStateEnded" />
+  <GBrick_AttackFeedback Start="InGame" Stop="GameStateEnded" DisplayDebug="false" />
+  <GBrick_Escape Start="InGame" Stop="GameStateEnded" StartChaseAtFullThreat="true" StartChaseOnNPCKill="false" FailChaseOnNPCKill="true" NPCKillMattersDistance="1000.0f" AllowStartChaseWhenChased="true" StayBlueUntilUnblend="true" ScoreOnHumiliation="true" BreakContractOnHumiliation="true" tempStatusText="false" DisplayDebug="false" />
+  <GBrick_MapInfo Start="GameStateEnded" Stop="RankingSent" Title="YOU HAVE PLAYED" />
+  <GBrick_MapInfo Start="CanSpawnInWhiteRoom,Restart" Stop="InGame" Title="YOU WILL PLAY" />
+  <GBrick_BlockPlayer Start="GameModeInitialized,GameStateEnded,LocalPlayerEndOfDeath,Menu_BackFromWaitingForPlayers" Stop="EngineExitWhiteRoom" />
+  <GBrick_LoseContractFeedback Start="InGame" Stop="GameStateEnded" ArrowFarScale="0.6f" ArrowCloseScale="1.0f" ArrowFarDistance="20.0f" ArrowCloseDistance="3.0f" ShowWhenKilledNPC="false" ShowWhenTargetKilled="true" ShowWhenTargetEscapes="false" />
+  <GBrick_HudFeedback Start="InGame" Stop="GameStateEnded" />
+  <GBrick_ExtendedHud Start="InGame" Stop="GameStateEnded" />
+  <GBrick_Delay Start="GameStateEnded" OnFinished="GameStateEndedDelayed" DelayDuration="2.f" />
+  <GBrick_Matchmaking Start="GameModeInitialized" OnFinished="SessionReady" TimeBeforeMergingSession="20" BaseTimeBetweenSearch="10" PlayerDelayBetweenSearch="1" ResetTimerOnJoin="false" BaseTimeAddedOnJoin="2" AddPlayerDelayOnJoin="true" RandomMaxTime="5" WaitForSkinsToLoadMap="true" UseMatchMakingNatFilter="true" UseHUDCounterBehaviour="true" />
+  <GBrick_LogicAndOnEvent Start="SessionReady,EndOfLoading" OnFinished="CanSpawnInWhiteRoom" nbStartEvent="2" />
+  <GBrick_VoiceChatRules FullVoiceChat="GameModeInitialized,GameStateEnded" CustomVoiceChat="GameStateStarted" />
+  <GBrick_InteractionManager Start="InGame" Stop="GameStateEnded" CanSelectTarget="true" RecentlyLostTargetTime="8.0f" RecentTargetTime="0.f" HumiliationCooldown="10.f" AssassinExposedThreatDelay="5.0f" />
+  <GBrick_LockTargetSelection Start="KillEvent_LocalPlayerKilledVIP,KillEvent_LocalPlayerKilledNPC,KillEvent_OtherPlayerKilledVIP,KillEvent_OtherPlayerKilledNPC,KillEvent_LocalPlayerKilledHisTarget,KillEvent_OtherPlayerKilledLocalPlayer,KillEvent_OtherPlayerKilledMyTarget,KillEvent_OtherPlayerKilledOtherPlayer,InGame" Stop="GameStateWaiting" />
+  <GBrick_ContractInitiator Start="InGame" Stop="GameStateEnded" SelectingTime="0.5f" OutOfLosTime="1.0f" CancelTargetDelay="0.5f" ChangeTargetFocusDelay="2.0f" OnHaystack="Haystack" OnStopHaystack="StopHaystack" BlinkAfterAcquiredTime="1.55f" AcquireFeedbackType="2" SkipLockDeathMsgProb="80.0f" />
+  <GBrick_PlayerDetector Start="InGame" Stop="GameStateEnded" PlayerDetectorHideRule="1" ArrowGrowthScale="4" CtrlPtDist0="0.033f" CtrlPtDist1="1.0f" CtrlPtRange0="0.25f" CtrlPtRange1="0.0f" BogusDist="4.5f" DetectionRange="40.0f" AltitudeDifference="3.75f" AcquireTargetDistanceVeryLow="7.0f" AcquireTargetDistanceLow="7.0f" AcquireTargetDistanceNormal="7.0f" AcquireTargetDistanceHigh="7.0f" PlayerLevelFactor="1.0f" MinSecArrowVisibility="0.0f" MaxSecArrowVisibility="3.0f" RequiredPotentialTargets="1" HideAssassins="true" />
+  <GBrick_BloodBath Start="InGame" Stop="GameStateEnded" />
+  <GBrick_SimpleRadar Start="Haystack" Stop="StopHaystack,KillEvent_OtherPlayerKilledLocalPlayer,KillEvent_LocalPlayerSuicided,GameStateEnded" />
+  <GBrick_VIPReactionPackChanger Start="InGame" Stop="GameStateEnded" />  
+</GameMode>
+ 
