@@ -1,0 +1,206 @@
+# Protocol notes
+
+Everything here was derived from the retail PS3 binaries (`BLUS30537`) unless marked otherwise.
+Values recovered from the binaries are stated as fact; values inferred from other Quazal titles are
+marked as such.
+
+## Title constants
+
+| Value | Purpose | Source |
+|---|---|---|
+| `HgBfd54p` | Quazal access key | `-rvkey=` argument in `EBOOT.elf`; also `/onlineconfig:<id>,<key>` in the MP default command line |
+| `AC_BH_PS3_LT_MULTI_A` | game code | adjacent to the access key |
+| `d2f9d73de80e4e10971ff979e9d25649` | online config ID, single player | `-gameid=` |
+| `1ebebc7e4d514f60a3f15f90029adf1e` | online config ID, multiplayer | MP default command line |
+| `cfce5ef6ab8149a5b4e4b9997a11ba1a` | online config ID, multiplayer | beside the game code |
+| `h7fyctiuucf` | service ID | beside the literal `serviceid` |
+| `UP0001-BLUS30537_00` | NP title ID | |
+| `NPWR01254` | NP communication ID | |
+| `B71AD35199684E25A7E75AFA7DE062BA` | `-drmKey` | |
+
+The server accepts any online config ID, so the ambiguity between the three does not matter to us.
+
+## Bootstrap
+
+```
+GET http://onlineconfigservice.ubi.com/OnlineConfigService.svc/GetOnlineConfig
+      ?onlineConfigID=<id>&target=client&psnTicket=<base64>
+Host: onlineconfigservice.ubi.com
+```
+
+The response is a JSON array of `{"Name": ..., "Values": [...]}`. The client's reader
+(`Client/OnlineConfig/JsonParser.cpp`) only scans for the literals `"Name":"` and `","Values":[`,
+so the encoding must not gain whitespace.
+
+Keys that matter: `SandboxUrlPS3` and `TrackingSandboxURLPS3` (station URLs for the auth server),
+and four Uplay endpoints — `uplay_WebServiceBaseUrl`, `uplay_PackageBaseUrl`,
+`uplay_DynContentBaseUrl`, `uplay_DynContentSecureBaseUrl`. The PC build instead reads `SandboxUrl`
+and `SandboxUrlWS`.
+
+## Ports
+
+| Protocol | Port | Purpose |
+|---|---|---|
+| TCP | 80 | online config |
+| UDP | 21030 | authentication |
+| UDP | 21031 | secure Rendez-Vous services |
+
+The secure port is conventionally the sandbox port plus one. Server PID is `0x1000`.
+
+## PRUDP
+
+Header, in order: source virtual port, destination virtual port, type/flags, session ID,
+signature (u32), sequence ID (u16). Then a connection signature (u32) on SYN and CONNECT, a part
+number (u8) on DATA, an explicit size (u16) when `HAS_SIZE` is set, the payload, and a one-byte
+checksum.
+
+A virtual port packs a stream type in the high nibble and a port number in the low nibble. Port 15
+is the player connection, port 14 is telemetry; each keeps independent sequence and signature state.
+RMC travels on stream type 3 (`OldRVSec`).
+
+Several packets may share one datagram.
+
+### Checksum
+
+One byte. The four-byte "enhanced" variant belongs to a much older SDK revision and is not used by
+any Quazal title anyone serves.
+
+The buffer is summed as 32-bit words, those four bytes are folded together, and any trailing bytes
+plus a per-stream seed are added. The seed is the byte sum of the access key on the secure stream
+and zero everywhere else — notably including the duplicated-objects stream that carries gameplay.
+
+For `HgBfd54p` the seed is **0x94**. This has not been seen on the wire; it is derived. The rule is
+corroborated by three other titles whose access key and constant are both known independently:
+
+| Title | Access key | Seed |
+|---|---|---|
+| Ghost Recon Online | `8dtRv2oj` | 0xE3 |
+| Driver: San Francisco | `w6kAtr3T` | 0xC6 |
+| Splinter Cell: Blacklist | `yl4NG7qZ` | 0xB0 |
+| Brotherhood (PC) | *unknown* | 0xB5 |
+
+The PC community server hardcodes 0xB5 with 0xE3 commented out beside it — the latter inherited from
+a Ghost Recon codebase, which is exactly where that value comes from. Its author never recovered the
+access key string, only brute-forced the sum.
+
+### Payload
+
+On the secure stream the payload is RC4 encrypted. Inside, a leading byte gives a compression count:
+zero means stored, anything else means one zlib stream follows.
+
+Maximum RMC payload before fragmentation is **963** bytes.
+
+### Signature
+
+Deferred. Every C# server in this family echoes signatures as opaque tokens without verifying them,
+so a working server does not need this. Implementations disagree on what is hashed: Splinter Cell
+uses HMAC-MD5 over the payload alone keyed on `MD5(accessKey)`, while the Nintendo lineage prefixes
+the session key, sequence ID and fragment ID. Because we recovered the access key string rather than
+just its sum, verification is available to us later if wanted.
+
+## RMC
+
+```
+u32 size            length of everything following
+u8  protocol        bit 7 set on requests; low 7 bits are the protocol,
+                    or 0x7F meaning a u16 protocol ID follows
+```
+
+Requests then carry `u32 callID`, `u32 methodID` and parameters. Responses carry a success byte,
+then either `callID` and `methodID | 0x8000` and results, or an error code and `callID`.
+
+Success is reported as `0x00010001`; failures have the high bit set.
+
+Method IDs are the one-based declaration order of a protocol's methods in its DDL definition.
+
+## Embedded protocol definitions
+
+Quazal compiles its DDL into binary parse trees which are still present in the retail binaries,
+identified by the big-endian magic `CD 65 23 12`. All integers within are big endian; strings are a
+u32 length followed by bytes, the length including a trailing NUL.
+
+`cmd/ddlparse` extracts them. There are 19 in total — 7 in `mp_scimitar_fin.elf`, 8 in `EBOOT.elf`,
+4 in `UPlayBrowser.ppu.elf` — and all parse cleanly. Output is in `docs/ddl/`.
+
+This gives typed, ordered method definitions for `ACBProxyGameProfile`, `AC2RomeLeaderboard`,
+`PlayerStatistics`, `TrackingExtension`, `SonyNP`, `TrackingProtocol3` and `AccountManagement`.
+
+**`UplayWin` (0x78) has no embedded tree.** It must be reconstructed from the Uplay REST surface in
+`UPlayBrowserMedia.ubf` and from its fault list in `EBOOT.elf`.
+
+The matchmaking, game session and remaining Hermes protocols are also absent and must come from the
+PC community server plus targeted reversing.
+
+## Authentication
+
+The PS3 path is `JobSonyNPLogin`, using the dummy account `DummySonyNP@quazal.com` with the password
+constant `PS3NPDummyPwd`; the PC path is `UbiAuthentication` with `UbiDummyPwd`. Telemetry logs in as
+`Tracking` with password `JaDe!`, byte-identical to the PC build.
+
+Ticket keys derive from the *placeholder* password, not the player's, so the key depends only on the
+principal ID:
+
+```
+key = MD5^(65000 + pid % 1024)(password)
+```
+
+The ticket is `RC4(key, sessionKey ‖ u32 serverPID ‖ u32 ticketLen ‖ ticket)` followed by
+`HMAC_MD5(key, ...)` over that ciphertext.
+
+`Authentication.Login` (method 1) is only ever used by the `Tracking` pseudo-user; real players use
+`LoginEx` (method 2). The redirect handed back points at the secure server:
+
+```
+prudps:/address=<addr>;port=<port>;CID=1;PID=<serverPID>;sid=1;stream=3;type=2
+```
+
+CONNECT carries a length-prefixed Kerberos ticket, which servers skip, followed by a length-prefixed
+RC4 blob decrypting to `pid`, `cid` and a challenge; the length includes a trailing 16-byte HMAC. The
+reply is `u32 4` and the challenge plus one.
+
+## Uplay and Facebook
+
+Neither talks to a third party. Facebook goes through Ubisoft's proxy as RMC protocol **0x79**
+(`ACBProxyGameProfile`): the console never contacts Facebook, and there are no Facebook hostnames,
+OAuth strings or app IDs anywhere in the binaries. The Facebook-side reader is the "Project Legacy"
+canvas app, hence the `ACPL` prefix on the read-back methods.
+
+Methods, in declaration order:
+
+1. `RegisterSaveGame(int8 displayIndex, string label, uint32 lastsavetime) -> uint64 sgid`
+2. `GetACPLAssassins(uint64 sgid) -> qList<ACPLAssassinType>`
+3. `GetACPLCash() -> uint32`
+4. `GetACPLCollections() -> uint32`
+5. `GetACPLContracts(uint64 sgid) -> uint32`
+6. `GetACPLLandmarks() -> uint32`
+7. `UpdateAssassins(uint64 sgid, qList<AssassinType>)`
+8. `UpdateContracts(uint64 sgid, ContractType)`
+9. `UpdateSaveGame(uint64 sgid, uint32 lastsavetime)`
+
+`ContractType` and `AssassinType` are structs of `uint32` identifiers, not enums; the fields are
+indices into game data tables, so the server stores and echoes opaque values.
+
+Uplay's reward flow runs through the browser process rather than the game. The game spawns
+`UPlayBrowser.ppu.self` with `-actionscompleted=`, `-gameid=`, `-gamecode=`, `-rvkey=HgBfd54p` and
+`-mediapath=`, and the browser returns control by re-spawning the game with
+`/launchedfromotherexec`. Purchases are not returned in band — the game re-queries ownership over
+protocol 0x78 on the next boot, which is why that protocol must exist server side even though the
+browser does the buying.
+
+`UPlayBrowserMedia.ubf` is a `[ GEAR BigFile ]`, not Flash. It contains 34 REST URI templates
+resolved against `uplay_WebServiceBaseUrl + "XML/"`, with XML responses and two POST endpoints:
+`SetAchievementCompleted` and `BuyReward`.
+
+Reward asset identifiers found in the forges: `CU_Altair_Uplay_OverrideBuilder`,
+`CU_EzioFlorentin_Uplay_OverrideBuilder`, `CR_U_Desmond_Uplay_OverrideBuilder`,
+`_Ezio_Ultimate_NoHood_UPLAY_OverrideBuilder`, and `LGS304_TrajanMarket` for the bonus location.
+Unit costs live on the server, not the client, so they are ours to define.
+
+## Open questions
+
+- **The RC4 payload key for PS3.** The PC server uses `CD&ML`, which does not appear anywhere in the
+  PS3 binaries. The 48-byte key also present in the PC server is for the peer-to-peer
+  duplicated-objects stream, not for RMC. Resolve against captured traffic.
+- **Header byte order.** Quazal serialises little endian on PC. PS3 is big-endian PowerPC and
+  Quazal historically keeps the wire little endian regardless, but this is unconfirmed. `Codec`
+  takes it as a parameter for that reason.
