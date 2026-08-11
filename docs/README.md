@@ -18,6 +18,8 @@ called out.
 | [`game-data.md`](game-data.md) | The settings archive: container, compression, XML, and the class schema |
 | [`binaries.md`](binaries.md) | Constants, file offsets and tables recovered from the game executables |
 | [`implementation-notes.md`](implementation-notes.md) | Mistakes that cost time, and what the symptoms looked like |
+| [`capture.md`](capture.md) | Running a session against a real client and reading what comes back |
+| [`findings-log.md`](findings-log.md) | How each of the above was established, in the order it was found |
 
 Machine-readable companions:
 

@@ -1,4 +1,13 @@
-# Protocol notes
+# Findings log
+
+How the protocol was worked out, in the order it happened, including the reasoning that turned out to
+be wrong. The reference documents state what is true; this one records how it came to be known, which
+is occasionally more useful when something does not add up.
+
+Note that several conclusions here were later invalidated — in particular everything concluded about
+the settings archive before the transport was fixed. Those passages are kept rather than deleted,
+with corrections, because the mistake is instructive.
+
 
 Everything here was derived from the retail PS3 binaries (`BLUS30537`) unless marked otherwise.
 Values recovered from the binaries are stated as fact; values inferred from other Quazal titles are
