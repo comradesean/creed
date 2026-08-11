@@ -131,13 +131,14 @@ func (h *HermesPlayerStats) readPlayerStats(ctx *rmc.Context, req *rmc.Message) 
 
 			w.ListLen(len(q.InfoIDs))
 			for _, id := range q.InfoIDs {
-				// Each part carries three values. All read as zero, which is
-				// what an account that has never played looks like.
 				w.U8(uint8(id))
-				writeStatValue(w)
-				w.U8(0)
-				writeStatValue(w)
-				writeStatValue(w)
+				writeStatValue(w, statValueFor(uint8(id), uint8(q.StatID)))
+				// A one here marks the value as present. Writing zero appears
+				// to read as "this player has no statistics", and the client
+				// responds by restarting the whole lobby load.
+				w.U8(1)
+				writeStatValue(w, statValue{522, 722, 28, 1})
+				writeStatValue(w, statValue{622, 22, 25, 1})
 			}
 			w.U64(now)
 		}
@@ -154,13 +155,86 @@ func (h *HermesPlayerStats) sendPlayerStats(ctx *rmc.Context, _ *rmc.Message) ([
 	return nil, nil
 }
 
-// writeStatValue writes one statistic value, all fields zeroed.
-func writeStatValue(w *qtypes.Writer) {
-	w.U32(0)
-	w.U64(0)
-	w.U64(0)
+// statValue is one reported measurement.
+type statValue struct {
+	Value uint32
+	A, B  uint64
+	Flag  uint8
+}
+
+func writeStatValue(w *qtypes.Writer, v statValue) {
+	w.U32(v.Value)
+	w.U64(v.A)
+	w.U64(v.B)
 	w.String("")
-	w.U8(0)
+	w.U8(v.Flag)
+}
+
+// Identifiers for the parts of a statistic the client asks for. The names come
+// from the reference server, which recovered them by observing which figure
+// each one moved in the game's own display.
+const (
+	statExperienceOrTime = 1
+	statAllTimeScore     = 2
+	statBestSessionScore = 4
+	statSessionsPlayed   = 5
+	statUnknown6         = 6
+	statSessionsWon      = 9
+	statKillScore        = 11
+	statAllTimeKills     = 13
+	statAllTimeDeaths    = 14
+	statBestKillDeath    = 15
+	statAverageKills     = 16
+	statAllTimeStunts    = 17
+	statStunsInARow      = 18
+
+	maxStatID = 28
+)
+
+// statValueFor returns what to report for one part of a statistic.
+//
+// These are placeholders taken from the reference server rather than real
+// figures: nothing is persisted yet, so there is nothing to report. They are
+// non-zero deliberately, because a player whose statistics are all zero appears
+// to be treated as having none at all.
+func statValueFor(id, statID uint8) statValue {
+	if id > maxStatID {
+		return statValue{1, 2, 3, 1}
+	}
+
+	switch id {
+	case statExperienceOrTime:
+		// The same part means experience on one statistic and elapsed time on
+		// another, distinguished by which statistic is being read.
+		if statID == 1 {
+			return statValue{650000, 10, 20, 1}
+		}
+		return statValue{300, 10, 20, 1}
+	case statAllTimeScore:
+		return statValue{9990, 30, 50, 1}
+	case statBestSessionScore:
+		return statValue{1000, 30, 50, 1}
+	case statSessionsPlayed:
+		return statValue{100, 111, 7111, 1}
+	case statSessionsWon:
+		return statValue{300, 111, 7111, 1}
+	case statAllTimeKills:
+		return statValue{4, 111, 7111, 1}
+	case statAllTimeDeaths:
+		return statValue{2, 111, 7111, 1}
+	case statBestKillDeath:
+		return statValue{212, 111, 7111, 1}
+	case statAverageKills:
+		return statValue{200, 111, 7111, 1}
+	case statAllTimeStunts:
+		return statValue{222, 111, 7111, 1}
+	case statStunsInARow:
+		return statValue{667, 111, 7111, 1}
+	case statUnknown6, statKillScore:
+		return statValue{26, 48, 26, 1}
+	default:
+		return statValue{26, 48, 26, 0}
+	}
 }
 
 // packDateTime encodes a time the way Quazal does: a single 64-bit value with
