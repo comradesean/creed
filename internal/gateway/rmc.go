@@ -190,9 +190,10 @@ func (h *Handshake) sendFragment(r Responder, peer net.Addr, conn *Connection, r
 		SequenceID: conn.NextSequence(req.Source.Port, reliable),
 		PartNumber: part,
 		Payload:    body,
-		// Fragments are compressed: fewer bytes on the wire means fewer
-		// packets in the burst, which is what the receiver struggles with.
-		Compressed: reliable,
+		// Payloads are sent stored. Compressing them was tried and made
+		// packets larger: the settings archive is mostly high-entropy, so
+		// deflate adds its overhead without finding redundancy to remove.
+		Compressed: false,
 	}
 
 	raw, err := h.Codec.Encode(out)
