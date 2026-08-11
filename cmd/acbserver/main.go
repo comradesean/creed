@@ -122,7 +122,19 @@ func run() error {
 	router.Register(services.NewAuthentication(accounts, sealer).Service())
 	router.Register(services.NewSecure(stations).Service())
 	router.Register(services.NewGameInfo().Service())
-	router.Register(services.NewPersistentStore(*storeDir).Service())
+	store := services.NewPersistentStore(*storeDir)
+	router.Register(store.Service())
+
+	// Without a settings archive the client is handed empty settings and drops
+	// back to the menu, so say so at startup rather than leaving it to be
+	// diagnosed from a capture.
+	if archives := store.Archives(); len(archives) > 0 {
+		log.Info("settings archives available", "dir", store.Dir, "archives", archives)
+	} else {
+		log.Warn("no settings archive found; the client will not reach the lobby",
+			"dir", store.Dir,
+			"fix", "place a gamesettings_*.cxb there, or pass -store")
+	}
 
 	svcCfg := gateway.ServiceConfig{
 		Advertise:  addr,

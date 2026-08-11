@@ -29,8 +29,50 @@ type PersistentStore struct {
 }
 
 // NewPersistentStore builds the service backed by a directory.
+//
+// A relative directory is resolved against the working directory first and
+// then against the executable's own directory and its parent. Running the
+// server from a different directory is otherwise indistinguishable from having
+// no settings archive at all, and the client's only symptom is being dropped
+// back to the menu.
 func NewPersistentStore(dir string) *PersistentStore {
-	return &PersistentStore{Dir: dir, warned: map[string]bool{}}
+	return &PersistentStore{Dir: resolveDir(dir), warned: map[string]bool{}}
+}
+
+// resolveDir finds an existing directory among the plausible locations.
+func resolveDir(dir string) string {
+	if dir == "" || filepath.IsAbs(dir) {
+		return dir
+	}
+
+	candidates := []string{dir}
+	if exe, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exe)
+		candidates = append(candidates,
+			filepath.Join(exeDir, dir),
+			filepath.Join(filepath.Dir(exeDir), dir),
+		)
+	}
+
+	for _, c := range candidates {
+		if info, err := os.Stat(c); err == nil && info.IsDir() {
+			return c
+		}
+	}
+	return dir
+}
+
+// Archives lists the settings archives available to serve.
+//
+// The server reports this at startup: an empty list means the client will be
+// handed empty settings and dropped back to the menu, which is worth saying
+// before a session rather than after it.
+func (p *PersistentStore) Archives() []string {
+	matches, _ := filepath.Glob(filepath.Join(p.Dir, "*.cxb"))
+	for i, m := range matches {
+		matches[i] = filepath.Base(m)
+	}
+	return matches
 }
 
 // Service returns the RMC registration.
