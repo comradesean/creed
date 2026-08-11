@@ -1,0 +1,221 @@
+package services
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"net"
+	"sync"
+
+	"github.com/comradesean/acb-server/internal/qtypes"
+	"github.com/comradesean/acb-server/internal/rmc"
+)
+
+// Secure method IDs.
+const (
+	MethodRegister   = 1
+	MethodRegisterEx = 4
+)
+
+// Secure implements protocol 0x0B.
+//
+// Registration is how a client publishes the addresses other players can reach
+// it on. The server records them and reports back the address it actually saw
+// the packets arrive from, which is what makes peer-to-peer work across NAT:
+// the client cannot know its own public address, but we can.
+type Secure struct {
+	Stations *Stations
+}
+
+// NewSecure builds the service.
+func NewSecure(stations *Stations) *Secure { return &Secure{Stations: stations} }
+
+// Service returns the RMC registration.
+func (s *Secure) Service() *rmc.Service {
+	return &rmc.Service{
+		Protocol: rmc.ProtoSecure,
+		Methods: map[uint32]rmc.MethodHandler{
+			MethodRegister:   s.register,
+			MethodRegisterEx: s.registerEx,
+		},
+		Names: map[uint32]string{
+			MethodRegister:   "Register",
+			MethodRegisterEx: "RegisterEx",
+		},
+	}
+}
+
+// register handles Register(qlist<StationURL> urls).
+func (s *Secure) register(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	urls, err := readStationURLs(qtypes.NewReader(req.Body))
+	if err != nil {
+		return nil, err
+	}
+	return s.registerResponse(ctx, urls, nil)
+}
+
+// registerEx handles RegisterEx(qlist<StationURL> urls, AnyData loginData).
+//
+// The PS3 build sends a SonyNPTicket as the login data. It is not verified: we
+// have no way to check Sony's signature, and the client has already told us who
+// it is during login.
+func (s *Secure) registerEx(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	r := qtypes.NewReader(req.Body)
+
+	urls, err := readStationURLs(r)
+	if err != nil {
+		return nil, err
+	}
+
+	// The login data is optional in practice; a client that omits it should
+	// still be able to register.
+	login, err := r.AnyData()
+	if err != nil {
+		ctx.Logger().Debug("RegisterEx carried no readable login data", "err", err)
+	}
+
+	return s.registerResponse(ctx, urls, login)
+}
+
+// registerResponse records the client's addresses and reports back the one we
+// observed.
+func (s *Secure) registerResponse(ctx *rmc.Context, urls []*qtypes.StationURL, login *qtypes.AnyData) ([]byte, error) {
+	pid := uint32(0)
+	if ctx.Account != nil {
+		pid = ctx.Account.PID
+	}
+
+	// The address the packets actually came from, which is the one other peers
+	// must use. A client behind NAT reports its private address and cannot know
+	// this one.
+	public := publicStationURL(ctx.Peer)
+
+	station := s.Stations.Register(pid, ctx.Peer, urls, public)
+
+	attrs := []any{
+		"peer", ctx.Peer,
+		"pid", pid,
+		"connectionID", station.ConnectionID,
+		"public", public.String(),
+	}
+	for i, u := range urls {
+		attrs = append(attrs, fmt.Sprintf("url%d", i), u.String())
+	}
+	if login != nil {
+		attrs = append(attrs, "loginData", login.ClassName, "loginBytes", len(login.Data))
+	}
+	ctx.Logger().Info("station registered", attrs...)
+
+	w := qtypes.NewWriter()
+	w.U32(rmc.ResultSuccess)
+	w.U32(station.ConnectionID)
+	w.StationURL(public)
+	return w.Bytes(), nil
+}
+
+// publicStationURL builds the URL describing where we saw a client connect
+// from.
+func publicStationURL(peer net.Addr) *qtypes.StationURL {
+	u := qtypes.NewStationURL("prudps")
+
+	host, port := "0.0.0.0", 0
+	if udp, ok := peer.(*net.UDPAddr); ok {
+		host, port = udp.IP.String(), udp.Port
+	}
+
+	u.Set(qtypes.ParamAddress, host)
+	u.SetInt(qtypes.ParamPort, port)
+	u.SetInt(qtypes.ParamSID, 15)
+	u.SetInt(qtypes.ParamType, 3)
+	return u
+}
+
+func readStationURLs(r *qtypes.Reader) ([]*qtypes.StationURL, error) {
+	n, err := r.ListLen()
+	if err != nil {
+		return nil, fmt.Errorf("reading station URL count: %w", err)
+	}
+	if n < 0 || n > 64 {
+		return nil, fmt.Errorf("implausible station URL count %d", n)
+	}
+
+	urls := make([]*qtypes.StationURL, 0, n)
+	for i := 0; i < n; i++ {
+		u, err := r.StationURL()
+		if err != nil {
+			return nil, fmt.Errorf("reading station URL %d: %w", i, err)
+		}
+		urls = append(urls, u)
+	}
+	return urls, nil
+}
+
+// Station is a client's published set of addresses.
+type Station struct {
+	// PID is the principal that registered.
+	PID uint32
+
+	// ConnectionID identifies this registration. Peers refer to each other by
+	// it when asking the server to broker a connection.
+	ConnectionID uint32
+
+	// URLs are the addresses the client published, in the order it gave them.
+	URLs []*qtypes.StationURL
+
+	// Public is the address we observed the client connecting from.
+	Public *qtypes.StationURL
+}
+
+// Stations holds every registered station.
+type Stations struct {
+	mu sync.Mutex
+
+	byPeer map[string]*Station
+	byPID  map[uint32]*Station
+}
+
+// NewStations returns an empty registry.
+func NewStations() *Stations {
+	return &Stations{
+		byPeer: make(map[string]*Station),
+		byPID:  make(map[uint32]*Station),
+	}
+}
+
+// Register records a client's addresses, replacing any earlier registration.
+func (s *Stations) Register(pid uint32, peer net.Addr, urls []*qtypes.StationURL, public *qtypes.StationURL) *Station {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	key := peer.String()
+	station, ok := s.byPeer[key]
+	if !ok {
+		// The connection ID only has to be unique and unguessable enough that
+		// peers do not collide.
+		station = &Station{ConnectionID: rand.Uint32()}
+		s.byPeer[key] = station
+	}
+
+	station.PID = pid
+	station.URLs = urls
+	station.Public = public
+
+	if pid != 0 {
+		s.byPID[pid] = station
+	}
+	return station
+}
+
+// ByPID returns a principal's station.
+func (s *Stations) ByPID(pid uint32) (*Station, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.byPID[pid]
+	return st, ok
+}
+
+// Len reports how many stations are registered.
+func (s *Stations) Len() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.byPeer)
+}

@@ -115,8 +115,11 @@ func run() error {
 		return err
 	}
 
+	stations := services.NewStations()
+
 	router := rmc.NewRouter()
 	router.Register(services.NewAuthentication(accounts, sealer).Service())
+	router.Register(services.NewSecure(stations).Service())
 
 	svcCfg := gateway.ServiceConfig{
 		Advertise:  addr,

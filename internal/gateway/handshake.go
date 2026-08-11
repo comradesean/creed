@@ -97,7 +97,6 @@ type Registry struct {
 	by map[string]*Connection
 
 	nextSignature uint32
-	nextPID       uint32
 }
 
 // NewRegistry returns an empty registry.
@@ -109,7 +108,6 @@ func NewRegistry() *Registry {
 	return &Registry{
 		by:            make(map[string]*Connection),
 		nextSignature: 0x12345678,
-		nextPID:       0x1234,
 	}
 }
 
@@ -123,13 +121,13 @@ func (r *Registry) Get(peer net.Addr) *Connection {
 		return c
 	}
 
+	// PrincipalID stays zero until the client proves who it is, either by
+	// logging in or by presenting a ticket we issued.
 	c := &Connection{
 		Peer:          peer,
 		RecvSignature: r.nextSignature,
-		PrincipalID:   r.nextPID,
 	}
 	r.nextSignature++
-	r.nextPID++
 	r.by[key] = c
 	return c
 }
@@ -220,8 +218,7 @@ func (h *Handshake) onSyn(peer net.Addr, p *prudp.Packet) *prudp.Packet {
 
 	h.log().Info("SYN",
 		"peer", peer, "vport", p.Source,
-		"signature", fmt.Sprintf("%#08x", conn.RecvSignature),
-		"pid", conn.PrincipalID)
+		"signature", fmt.Sprintf("%#08x", conn.RecvSignature))
 
 	reply := h.ack(p)
 	reply.ConnectionSignature = conn.RecvSignature

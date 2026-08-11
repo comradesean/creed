@@ -63,7 +63,10 @@ func (h *Handshake) onData(r Responder, peer net.Addr, p *prudp.Packet) error {
 		ServerPID:  h.Config.ServerPID,
 		Log:        h.log(),
 	}
-	if conn.Name != "" {
+	// The principal is known either from a login on this port or from the
+	// ticket presented at CONNECT, which is how identity reaches the secure
+	// port without it having witnessed the login.
+	if conn.PrincipalID != 0 {
 		ctx.Account = &rmc.Account{PID: conn.PrincipalID, Name: conn.Name}
 	}
 
