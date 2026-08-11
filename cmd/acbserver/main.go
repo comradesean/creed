@@ -125,6 +125,14 @@ func run() error {
 	router.Register(store.Service())
 	router.Register(services.NewGameInfo(store.SizeOf).Service())
 
+	// The lobby cluster. Each is small, and answering them is what lets the
+	// multiplayer menu come up.
+	router.Register((&services.Localization{}).Service())
+	router.Register(services.NewPrivileges().Service())
+	router.Register((&services.News{}).Service())
+	router.Register((&services.Messaging{}).Service())
+	router.Register((&services.Friends{}).Service())
+
 	// Without a settings archive the client is handed empty settings and drops
 	// back to the menu, so say so at startup rather than leaving it to be
 	// diagnosed from a capture.
