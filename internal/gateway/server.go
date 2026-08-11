@@ -15,10 +15,15 @@ import (
 	"github.com/comradesean/acb-server/internal/prudp"
 )
 
+// Responder sends a datagram back to a peer.
+type Responder interface {
+	Send(peer net.Addr, data []byte) error
+}
+
 // Handler processes decoded packets. It may be nil while the server is being
 // used purely to capture traffic.
 type Handler interface {
-	HandlePacket(peer net.Addr, p *prudp.Packet) error
+	HandlePacket(r Responder, peer net.Addr, p *prudp.Packet) error
 }
 
 // Server listens on one UDP port.
@@ -127,7 +132,7 @@ func (s *Server) handleDatagram(peer *net.UDPAddr, data []byte) {
 			"payload", len(p.RawPayload))
 
 		if s.Handler != nil {
-			if err := s.Handler.HandlePacket(peer, p); err != nil {
+			if err := s.Handler.HandlePacket(s, peer, p); err != nil {
 				s.log().Error("handler failed", "endpoint", s.Name, "type", p.Type, "err", err)
 			}
 		}

@@ -96,10 +96,24 @@ func run() error {
 
 	errs := make(chan error, 3)
 
-	auth := &gateway.Server{Name: "auth", Codec: newCodec(), Capture: capAuth, Log: log}
+	authCodec := newCodec()
+	auth := &gateway.Server{
+		Name:    "auth",
+		Codec:   authCodec,
+		Capture: capAuth,
+		Handler: gateway.NewHandshake(authCodec, log),
+		Log:     log,
+	}
 	go func() { errs <- auth.ListenAndServe(fmt.Sprintf(":%d", *authPort)) }()
 
-	rdv := &gateway.Server{Name: "rdv", Codec: newCodec(), Capture: capRDV, Log: log}
+	rdvCodec := newCodec()
+	rdv := &gateway.Server{
+		Name:    "rdv",
+		Codec:   rdvCodec,
+		Capture: capRDV,
+		Handler: gateway.NewHandshake(rdvCodec, log),
+		Log:     log,
+	}
 	go func() { errs <- rdv.ListenAndServe(fmt.Sprintf(":%d", *rdvPort)) }()
 
 	svc := onlineconfig.New(onlineconfig.Config{Advertise: addr, AuthPort: uint16(*authPort)}, log)
