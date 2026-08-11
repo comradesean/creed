@@ -3,6 +3,7 @@ package services
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/comradesean/acb-server/internal/qtypes"
 	"github.com/comradesean/acb-server/internal/rmc"
@@ -10,6 +11,27 @@ import (
 
 // UbiAccountManagement method IDs.
 const MethodGetAccount = 3
+
+// ubiAccountStatusActive is the basic status of an account in good standing.
+// The reference server reports it for every account it serves.
+const ubiAccountStatusActive = 2
+
+// defaultDateOfBirth is the birth date reported for every account, taken from
+// the reference server. A date has to be present: a zero one decodes as year
+// zero, and the client is entitled to treat an account with no age as one it
+// may not let into an online game.
+var defaultDateOfBirth = time.Date(2001, time.September, 27, 0, 0, 0, 0, time.UTC)
+
+// accountGUID derives a stable Ubisoft account identifier from a principal ID.
+//
+// The identifier is a GUID in the retail service, so one is synthesised rather
+// than passing the principal ID through as decimal: the client may well parse
+// it, and a value of the wrong shape would fail in a way that is hard to see.
+// The digits carry no meaning beyond being the same every time for a given
+// player.
+func accountGUID(pid uint32) string {
+	return fmt.Sprintf("%08x-0000-4000-8000-%012x", pid, uint64(pid))
+}
 
 // UbiAccountManagement implements protocol 0x1D.
 //
@@ -49,11 +71,19 @@ func (u *UbiAccountManagement) getAccount(ctx *rmc.Context, _ *rmc.Message) ([]b
 	}
 
 	account := UbiAccount{
-		ID:                fmt.Sprintf("%d", pid),
-		Username:          name,
-		Email:             strings.ToLower(name) + "@example.invalid",
-		CountryCode:       "US",
-		PreferredLanguage: "en-US",
+		ID:       accountGUID(pid),
+		Username: name,
+		// A Ubisoft account is identified by a GUID, not by a principal ID, and
+		// the status has to say the account is in good standing: the reference
+		// server reports 2 here, and zero is a distinct state the client is
+		// entitled to act on.
+		Status:      UbiAccountStatus{BasicStatus: ubiAccountStatusActive},
+		Email:       strings.ToLower(name) + "@example.invalid",
+		DateOfBirth: packDateTime(defaultDateOfBirth),
+		CountryCode: "US",
+		// The reference sends a bare language, not a locale. The locale the
+		// client set is carried separately by Localization.SetLocaleCode.
+		PreferredLanguage: "en",
 	}
 
 	ctx.Logger().Info("ubisoft account requested",

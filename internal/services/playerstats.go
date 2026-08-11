@@ -187,6 +187,12 @@ const (
 	statAverageKills     = 16
 	statAllTimeStunts    = 17
 	statStunsInARow      = 18
+	statMaxStunsInARow   = 19
+	statMaxKillStreak    = 20
+	statChasesWon        = 23
+	statChasesTriggered  = 24
+	statEscapesWon       = 26
+	statEscapesTriggered = 27
 
 	maxStatID = 28
 )
@@ -230,6 +236,18 @@ func statValueFor(id, statID uint8) statValue {
 		return statValue{222, 111, 7111, 1}
 	case statStunsInARow:
 		return statValue{667, 111, 7111, 1}
+	case statMaxStunsInARow:
+		return statValue{668, 111, 7111, 1}
+	case statMaxKillStreak:
+		return statValue{669, 111, 7111, 1}
+	case statChasesWon:
+		return statValue{322, 111, 7111, 1}
+	case statChasesTriggered:
+		return statValue{333, 111, 7111, 1}
+	case statEscapesWon:
+		return statValue{24, 10, 90, 1}
+	case statEscapesTriggered:
+		return statValue{23, 111, 7111, 1}
 	case statUnknown6, statKillScore:
 		return statValue{26, 48, 26, 1}
 	default:

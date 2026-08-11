@@ -180,11 +180,15 @@ func (t *TrackingExt) Service() *rmc.Service {
 	}
 }
 
-// isTrackingSessionActive reports whether telemetry is being collected.
+// isTrackingSessionActive reports whether the telemetry session the client
+// opened is still live.
 //
-// It is not. Saying so keeps the client from gathering and sending statistics
-// nobody will read.
+// The reference server answers yes unconditionally, and that is what is
+// reproduced here. Answering no seemed harmless — nothing reads the telemetry —
+// but it is the client's own session being described, and telling it the
+// session it just opened does not exist is a different statement from telling
+// it telemetry is switched off. The statistics we then discard cost nothing.
 func (t *TrackingExt) isTrackingSessionActive(ctx *rmc.Context, _ *rmc.Message) ([]byte, error) {
-	ctx.Logger().Info("tracking session queried", "peer", ctx.Peer, "active", false)
-	return qtypes.NewWriter().Bool(false).Bytes(), nil
+	ctx.Logger().Info("tracking session queried", "peer", ctx.Peer, "active", true)
+	return qtypes.NewWriter().Bool(true).Bytes(), nil
 }
