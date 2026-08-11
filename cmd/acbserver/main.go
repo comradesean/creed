@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -44,6 +45,7 @@ func run() error {
 		captureTo = flag.String("capture", "", "directory to record raw datagrams into")
 		storeDir  = flag.String("store", "store", "directory holding persistent store items such as the settings archive")
 		rc4Key    = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
+		logFile   = flag.String("log", "acbserver.log", "also write the log here; empty disables")
 		verbose   = flag.Bool("v", false, "verbose logging")
 	)
 	flag.Parse()
@@ -52,8 +54,24 @@ func run() error {
 	if *verbose {
 		level = slog.LevelDebug
 	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	// Always keep a copy of the log on disk. Diagnosing a session means
+	// correlating what the client sent with what we decided, and scrollback in
+	// a console window is a poor place to keep the second half of that.
+	var out io.Writer = os.Stderr
+	if *logFile != "" {
+		f, err := os.Create(*logFile)
+		if err != nil {
+			return fmt.Errorf("creating log file: %w", err)
+		}
+		defer f.Close()
+		out = io.MultiWriter(os.Stderr, f)
+	}
+
+	log := slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: level}))
 	slog.SetDefault(log)
+	if *logFile != "" {
+		log.Info("writing a copy of this log", "file", *logFile)
+	}
 
 	addr := *advertise
 	if addr == "" {
