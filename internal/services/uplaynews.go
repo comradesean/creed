@@ -130,19 +130,33 @@ func (n *UbiNews) Service() *rmc.Service {
 	}
 }
 
-func (n *UbiNews) getNewsChannel(ctx *rmc.Context, _ *rmc.Message) ([]byte, error) {
-	ctx.Logger().Info("news channel requested", "peer", ctx.Peer)
+// participationPolicyNewsChannel is the policy a news channel is published
+// with. The policies are numbered from one, and this is the last of them.
+const participationPolicyNewsChannel = 9
 
+func (n *UbiNews) getNewsChannel(ctx *rmc.Context, _ *rmc.Message) ([]byte, error) {
+	var pid uint32
+	if ctx.Account != nil {
+		pid = ctx.Account.PID
+	}
+	ctx.Logger().Info("news channel requested", "peer", ctx.Peer, "owner", pid)
+
+	// These values follow the reference server exactly. The channel is
+	// described rather than invented because the client may well construct it
+	// by class name, and an approximation is no use if it does.
 	channel := Gathering{
-		ID:              1,
-		MaxParticipants: 1,
-		Description:     "News",
+		ID:                  2,
+		OwnerPID:            pid,
+		MaxParticipants:     64,
+		ParticipationPolicy: participationPolicyNewsChannel,
+		Flags:               1,
+		Description:         "Description",
 	}
 
 	w := qtypes.NewWriter()
 	channel.write(w)
-	w.String("News")
-	w.String("UbiNewsChannel")
+	w.String("Name")
+	w.String("UbiNews")
 	w.String("en-US")
 	// Not subscribable: there is nothing to subscribe to, and offering it would
 	// invite a call we do not implement.
