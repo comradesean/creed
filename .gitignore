@@ -1,0 +1,29 @@
+# build output
+/bin/
+/dist/
+*.exe
+
+# runtime state
+*.sqlite
+*.sqlite-journal
+*.db
+log.txt
+packetLog.bin
+/captures/
+
+# local config
+config.local.yml
+.env
+
+# editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# scratch
+/tmp/
+
+# third-party reference material (has its own git history, not part of the build)
+/ref/
