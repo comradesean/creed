@@ -11,7 +11,12 @@ import (
 )
 
 // defaultFragmentDelay paces the packets of a fragmented response.
-const defaultFragmentDelay = 2 * time.Millisecond
+//
+// Two milliseconds was not enough: sessions still lost most of a forty packet
+// transfer. The receiver here is an emulated console whose socket buffer is
+// drained only when the game next runs, so the safe rate is set by the guest's
+// frame pacing rather than by the network.
+const defaultFragmentDelay = 6 * time.Millisecond
 
 // ServiceConfig is what handlers need to know about this server.
 type ServiceConfig struct {

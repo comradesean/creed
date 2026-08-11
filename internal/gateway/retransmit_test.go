@@ -59,7 +59,7 @@ func resendAt(t *testing.T, h *Handshake, rec *recorder, now time.Time) int {
 
 	rec.sent = nil
 	for _, conn := range h.Registry.snapshot() {
-		packets, _ := conn.dueForResend(now)
+		packets, _ := conn.dueForResend(now, 64)
 		for _, p := range packets {
 			_ = rec.Send(conn.Peer, p)
 		}
@@ -133,14 +133,14 @@ func TestRetransmissionGivesUp(t *testing.T) {
 	now := time.Now()
 	for i := 0; i < maxResends; i++ {
 		now = now.Add(resendAfter + time.Millisecond)
-		packets, abandoned := conn.dueForResend(now)
+		packets, abandoned := conn.dueForResend(now, 64)
 		if len(packets) != 1 || abandoned != 0 {
 			t.Fatalf("attempt %d: resent %d, abandoned %d", i, len(packets), abandoned)
 		}
 	}
 
 	now = now.Add(resendAfter + time.Millisecond)
-	packets, abandoned := conn.dueForResend(now)
+	packets, abandoned := conn.dueForResend(now, 64)
 	if len(packets) != 0 || abandoned != 1 {
 		t.Errorf("after %d attempts: resent %d, abandoned %d; want 0 and 1", maxResends, len(packets), abandoned)
 	}

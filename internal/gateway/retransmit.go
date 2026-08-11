@@ -28,6 +28,14 @@ const (
 
 	// resendInterval is how often the queue is examined.
 	resendInterval = 100 * time.Millisecond
+
+	// resendBatch caps how many packets go out in one pass.
+	//
+	// Retransmissions must be paced for the same reason the original send is:
+	// the receiver's buffer is small and a burst overruns it. Resending forty
+	// packets back to back is what caused the loss being recovered from, so the
+	// recovery defeats itself and every attempt is spent for nothing.
+	resendBatch = 8
 )
 
 // pending is a reliable packet awaiting acknowledgement.
@@ -75,7 +83,11 @@ func (c *Connection) pendingCount() int {
 // dueForResend returns packets that have waited long enough, marking them as
 // sent again. Packets that have been repeated too often are dropped and
 // returned separately so the caller can report them.
-func (c *Connection) dueForResend(now time.Time) (resend [][]byte, abandoned int) {
+//
+// At most limit packets are returned, and only those are marked as sent again.
+// Counting an attempt against a packet that was not actually transmitted would
+// exhaust its budget without it ever reaching the wire.
+func (c *Connection) dueForResend(now time.Time, limit int) (resend [][]byte, abandoned int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -83,9 +95,14 @@ func (c *Connection) dueForResend(now time.Time) (resend [][]byte, abandoned int
 		if now.Sub(p.sentAt) < resendAfter {
 			continue
 		}
+		// Abandoning is not rate limited: a packet past its budget is dropped
+		// whether or not there is room to send others.
 		if p.attempts >= maxResends {
 			delete(c.pending, key)
 			abandoned++
+			continue
+		}
+		if len(resend) >= limit {
 			continue
 		}
 		p.attempts++
@@ -101,12 +118,16 @@ func (h *Handshake) resendDue(r Responder) {
 	now := time.Now()
 
 	for peer, conn := range h.Registry.snapshot() {
-		packets, abandoned := conn.dueForResend(now)
+		packets, abandoned := conn.dueForResend(now, resendBatch)
 		if abandoned > 0 {
 			h.log().Warn("giving up on unacknowledged packets",
 				"peer", peer, "count", abandoned, "afterAttempts", maxResends)
 		}
-		for _, data := range packets {
+		// Pace the batch. Whatever is left over is picked up on the next pass.
+		for i, data := range packets {
+			if i > 0 {
+				h.pause()
+			}
 			if err := r.Send(conn.Peer, data); err != nil {
 				h.log().Warn("retransmission failed", "peer", peer, "err", err)
 				break
