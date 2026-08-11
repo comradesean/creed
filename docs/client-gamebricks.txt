@@ -1,0 +1,138 @@
+Game bricks in the retail 1.0 PS3 client, against those the 1.05 game modes use.
+
+The gamemode_* blocks are not the reflection serialisation the other blocks use.
+They are a separate hand written dialect, <GameMode ...> with one element per
+brick and attributes for its parameters, and the brick class is named in the tag.
+A brick whose name is not in the executable cannot be built.
+
+Brick names present in 1.0: 84
+    GBrick_AbilityManager
+    GBrick_AbilitySetSelection
+    GBrick_ActivatePendingCatsMiceLoop
+    GBrick_ActivatePendingTeamLoop
+    GBrick_AssassinFeedback
+    GBrick_AttackFeedback
+    GBrick_BlockPlayer
+    GBrick_BloodBath
+    GBrick_CheckNumberOfPlayers
+    GBrick_ClearKillerLoop
+    GBrick_ContractOnMe
+    GBrick_Controls
+    GBrick_Counter
+    GBrick_Delay
+    GBrick_DestroyTeams
+    GBrick_EndGameScores
+    GBrick_Escape
+    GBrick_ExtendedHud
+    GBrick_FlushSelections
+    GBrick_FreeRun
+    GBrick_GameStarter
+    GBrick_GameState
+    GBrick_GetRanking
+    GBrick_HudFeedback
+    GBrick_InteractionManager
+    GBrick_KillsCounter
+    GBrick_LessFrustratingTarget
+    GBrick_LockTargetSelection
+    GBrick_LogicAndOnEvent
+    GBrick_LoseContractFeedback
+    GBrick_MPMessages
+    GBrick_MapInfo
+    GBrick_Matchmaking
+    GBrick_MessageLog
+    GBrick_MetaPlayerList
+    GBrick_MetaTimer
+    GBrick_MidGameScores
+    GBrick_MidGameScoresNotifier
+    GBrick_PickupObjectManager
+    GBrick_PlayerInfo
+    GBrick_PlayerList
+    GBrick_PlayerListExtended
+    GBrick_PlayerListSimple
+    GBrick_PlayerReady
+    GBrick_PoisonFeedback
+    GBrick_Respawn
+    GBrick_Round
+    GBrick_Score
+    GBrick_ScoreChase
+    GBrick_ScoreCommon
+    GBrick_ScoreKill
+    GBrick_ScoreSession
+    GBrick_SelectBestTarget
+    GBrick_SelectBestTargetCatsMice
+    GBrick_SelectBestTargetTeamWanted
+    GBrick_SelectManualTarget
+    GBrick_SelectTarget
+    GBrick_SelectTargetByMenu
+    GBrick_SelectTargetCatsMiceLoop
+    GBrick_SelectTargetFirstFreePlayer
+    GBrick_SelectTargetSimpleLoop
+    GBrick_SelectTargetTeamLoop
+    GBrick_SelectTeamVIPTarget
+    GBrick_SelectTeams
+    GBrick_SelectVIPTarget
+    GBrick_SendRanking
+    GBrick_SessionManager
+    GBrick_Singletarget
+    GBrick_SkinSelection
+    GBrick_SocialStealthBar
+    GBrick_TargetFeedback
+    GBrick_TargetInfo
+    GBrick_TargetVIP
+    GBrick_TeamSelection
+    GBrick_TeammateAssassinFeedback
+    GBrick_TeammateFeedback
+    GBrick_TeammateLockFeedback
+    GBrick_TextAndFx
+    GBrick_Timer
+    GBrick_Tips
+    GBrick_TrackTarget
+    GBrick_VIPFeedback
+    GBrick_VoiceChatRules
+    GBrick_WhiteRoom
+
+Brick names the 1.05 game modes use: 77, of which 15 are absent from 1.0:
+    GBrick_BlendedScore
+    GBrick_ChooseAttackTeam
+    GBrick_ChooseVipSkins
+    GBrick_ContractInitiator
+    GBrick_PickupFeedback
+    GBrick_PlayerDetector
+    GBrick_RequestRespawnWhileHumiliated
+    GBrick_ScoreVIP
+    GBrick_SetAttackingTeamLoop
+    GBrick_SimpleRadar
+    GBrick_SpawnVIPs
+    GBrick_ThreatMeter
+    GBrick_VIPReactionPackChanger
+    GBrick_VipAssassinFeedback
+    GBrick_VipWayFeedback
+
+Per game mode:
+  gamemode_advteamwanted.xml       bricks= 51 missing=0
+  gamemode_advwanted.xml           bricks= 43 missing=0
+  gamemode_assassinate.xml         bricks= 44 missing=4
+      GBrick_ContractInitiator
+      GBrick_PlayerDetector
+      GBrick_SimpleRadar
+      GBrick_VIPReactionPackChanger
+  gamemode_catsmice.xml            bricks= 52 missing=2
+      GBrick_BlendedScore
+      GBrick_RequestRespawnWhileHumiliated
+  gamemode_free.xml                bricks= 37 missing=0
+  gamemode_pacman.xml              bricks= 52 missing=3
+      GBrick_PickupFeedback
+      GBrick_RequestRespawnWhileHumiliated
+      GBrick_SetAttackingTeamLoop
+  gamemode_teamvip.xml             bricks= 57 missing=8
+      GBrick_ChooseAttackTeam
+      GBrick_ChooseVipSkins
+      GBrick_RequestRespawnWhileHumiliated
+      GBrick_ScoreVIP
+      GBrick_SpawnVIPs
+      GBrick_ThreatMeter
+      GBrick_VipAssassinFeedback
+      GBrick_VipWayFeedback
+  gamemode_teamwanted.xml          bricks= 49 missing=0
+  gamemode_vip.xml                 bricks= 36 missing=0
+  gamemode_wanted_2.xml            bricks= 41 missing=0

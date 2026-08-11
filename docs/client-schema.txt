@@ -1,0 +1,626 @@
+class records found: 9691
+Reflection schema of the retail 1.0 PS3 client (mp_scimitar_fin.elf, BLUS30537).
+Recovered from the static class table in the .data section. Member identity is
+crc32(memberName) with any leading "m_" removed; class identity is crc32(className).
+
+Class record, at the address of its name pointer N (all little endian):
+  N-0x20  u32 pointer to the first member descriptor
+  N-0x1c  u16 member count (own members only; bases contribute their own)
+  N+0x00  u32 pointer to the class name
+  N+0x04  u32 crc32(base class name)
+  N+0x08  u32 crc32(class name)
+  N+0x0c  u32 instance size in bytes
+Member descriptor, 0x28 bytes:
+  +0x00  u32 tag, 0x02000001 for a plain member, 0x02000201 seen on some lists
+  +0x04  u32 crc32(member name)
+  +0x08  u8  unknown, u8 type code
+  +0x0c  u32 crc32 of a secondary name, 0 for scalars
+  +0x10  u32 byte offset of the member inside the instance
+
+The type code is the low byte of the halfword at +0x08. Only CommunityInfo has
+been checked against its own member offsets, which give 3 = one byte, 5 = two
+bytes, and 6 and 7 = four bytes. 29 marks a list, and codes above 15 appear on
+members that hold another object. The rest are unverified and are reproduced as
+read.
+
+Names come from the reference 1.05 archive, resolved by hashing every element,
+propertyName and memberName in it. A member printed as <unknown:hhhhhhhh> is one
+the 1.05 content never writes, so no name was available to hash.
+
+class Ability  size=84  crc=fa72d7a0  base=Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+
+class AbilityAutoBash  size=84  crc=0aa08152  base=PassiveAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    CountOfBash                              crc=b4bc997e type=3   offset=0x0053  (from AbilityAutoBash)
+
+class AbilityChaseBoost  size=92  crc=4e862939  base=PassiveAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    SpeedFactor                              crc=d6c2c506 type=10  offset=0x0054  (from AbilityChaseBoost)
+    Duration                                 crc=7f29e296 type=10  offset=0x0058  (from AbilityChaseBoost)
+
+class AbilityDecoy  size=168  crc=94066e93  base=ActiveAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    CooldownDuration                         crc=c1fc1bf8 type=10  offset=0x0054  (from ActiveAbility)
+    Radius                                   crc=3cd06b6c type=10  offset=0x0070  (from AbilityDecoy)
+    Duration                                 crc=7f29e296 type=10  offset=0x0074  (from AbilityDecoy)
+    DisguiseDelayMin                         crc=84b11ea8 type=10  offset=0x0078  (from AbilityDecoy)
+    DisguiseDelayMax                         crc=b8bc21f1 type=10  offset=0x007c  (from AbilityDecoy)
+
+class AbilityDisguise  size=192  crc=d215efe8  base=ActiveAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    CooldownDuration                         crc=c1fc1bf8 type=10  offset=0x0054  (from ActiveAbility)
+    Duration                                 crc=7f29e296 type=10  offset=0x0070  (from AbilityDisguise)
+    InstantEffect                            crc=fa3d95f6 type=0   offset=0x0078  (from AbilityDisguise)
+    GrantsHidden                             crc=f84d5eae type=0   offset=0x0079  (from AbilityDisguise)
+    SwapSkinFXType                           crc=44717ba3 type=7   offset=0x0074  (from AbilityDisguise)
+
+class AbilityEscapist  size=88  crc=0ce90b0d  base=PassiveAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    TimeFactor                               crc=6a83e706 type=10  offset=0x0054  (from AbilityEscapist)
+
+class AbilityExtraSensitivity  size=96  crc=c143f72f  base=LoseBonusAbility<-StreakAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    StreakValue                              crc=66415242 type=5   offset=0x0058  (from StreakAbility)
+    InGameShortDesc                          crc=06cfdac1 type=22  offset=0x0054  (from StreakAbility)
+    Abatement                                crc=7ac8818e type=10  offset=0x005c  (from AbilityExtraSensitivity)
+
+class AbilityFireCracker  size=128  crc=9e53abd2  base=ActiveAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    CooldownDuration                         crc=c1fc1bf8 type=10  offset=0x0054  (from ActiveAbility)
+    Radius                                   crc=3cd06b6c type=10  offset=0x0070  (from AbilityFireCracker)
+    RadiusMaxIntensity                       crc=e52e5e00 type=10  offset=0x0074  (from AbilityFireCracker)
+    Duration                                 crc=7f29e296 type=10  offset=0x0078  (from AbilityFireCracker)
+
+class AbilityHiddenGun  size=128  crc=80450fab  base=ActiveAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    CooldownDuration                         crc=c1fc1bf8 type=10  offset=0x0054  (from ActiveAbility)
+    FocusDuration                            crc=42a98787 type=10  offset=0x0070  (from AbilityHiddenGun)
+    TargetAwarnessDelay                      crc=2933a4d4 type=10  offset=0x0074  (from AbilityHiddenGun)
+    MinHit                                   crc=d00194ae type=10  offset=0x0078  (from AbilityHiddenGun)
+
+class AbilityKillScoreBonus  size=92  crc=9de02929  base=WinBonusAbility<-StreakAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    StreakValue                              crc=66415242 type=5   offset=0x0058  (from StreakAbility)
+    InGameShortDesc                          crc=06cfdac1 type=22  offset=0x0054  (from StreakAbility)
+    ExtraPoints                              crc=d629a8f4 type=5   offset=0x005a  (from AbilityKillScoreBonus)
+
+class AbilityManagerMulti  size=96  crc=e8bb301a  base=UniverseComponent<-ManagedObject
+    AbilityReferenceList                     crc=443776cb type=29  offset=0x0008  (from AbilityManagerMulti)
+    UnlockConditionAbilityList               crc=f0f5645a type=29  offset=0x0018  (from AbilityManagerMulti)
+    AbilitySetList                           crc=3cddc61d type=29  offset=0x0010  (from AbilityManagerMulti)
+
+class AbilityMorph  size=4208  crc=4ca50bad  base=ActiveAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    CooldownDuration                         crc=c1fc1bf8 type=10  offset=0x0054  (from ActiveAbility)
+    MaxEntities                              crc=cfbd325d type=7   offset=0x0070  (from AbilityMorph)
+    Radius                                   crc=3cd06b6c type=10  offset=0x0074  (from AbilityMorph)
+
+class AbilityOverallCooldown  size=88  crc=51a4f4a2  base=PassiveAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    Abatement                                crc=7ac8818e type=10  offset=0x0054  (from AbilityOverallCooldown)
+
+class AbilityPoison  size=128  crc=a57430c9  base=ActiveAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    CooldownDuration                         crc=c1fc1bf8 type=10  offset=0x0054  (from ActiveAbility)
+    Range                                    crc=5246754d type=10  offset=0x0070  (from AbilityPoison)
+    Delay                                    crc=735baf9f type=10  offset=0x0074  (from AbilityPoison)
+    PoisonType                               crc=196882c5 type=7   offset=0x0078  (from AbilityPoison)
+    Score                                    crc=f3581855 type=4   offset=0x007c  (from AbilityPoison)
+
+class AbilityPowerCharge  size=136  crc=5ba03ffc  base=ActiveAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    CooldownDuration                         crc=c1fc1bf8 type=10  offset=0x0054  (from ActiveAbility)
+    Duration                                 crc=7f29e296 type=10  offset=0x0070  (from AbilityPowerCharge)
+    CosMax                                   crc=009c8bf4 type=10  offset=0x0074  (from AbilityPowerCharge)
+    Range                                    crc=5246754d type=10  offset=0x0078  (from AbilityPowerCharge)
+    OverBoost                                crc=43fe7096 type=10  offset=0x007c  (from AbilityPowerCharge)
+    ControlCoef                              crc=109c9223 type=10  offset=0x0080  (from AbilityPowerCharge)
+
+class AbilityResetCooldowns  size=100  crc=3049a0fb  base=LoseBonusAbility<-StreakAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    StreakValue                              crc=66415242 type=5   offset=0x0058  (from StreakAbility)
+    InGameShortDesc                          crc=06cfdac1 type=22  offset=0x0054  (from StreakAbility)
+    factor                                   crc=ed38ec00 type=10  offset=0x005c  (from AbilityResetCooldowns)
+    forceResetToZero                         crc=60dfd6c3 type=0   offset=0x0060  (from AbilityResetCooldowns)
+
+class AbilityResistance  size=88  crc=b0145269  base=PassiveAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    DecreaseTime                             crc=0afaa201 type=10  offset=0x0054  (from AbilityResistance)
+
+class AbilityScoreX2  size=92  crc=0d95eca9  base=LoseBonusAbility<-StreakAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    StreakValue                              crc=66415242 type=5   offset=0x0058  (from StreakAbility)
+    InGameShortDesc                          crc=06cfdac1 type=22  offset=0x0054  (from StreakAbility)
+    ExtraFactor                              crc=1cabcadd type=5   offset=0x005a  (from AbilityScoreX2)
+
+class AbilitySilent  size=128  crc=67ac500c  base=ActiveAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    CooldownDuration                         crc=c1fc1bf8 type=10  offset=0x0054  (from ActiveAbility)
+    Radius                                   crc=3cd06b6c type=10  offset=0x0070  (from AbilitySilent)
+    Duration                                 crc=7f29e296 type=10  offset=0x0074  (from AbilitySilent)
+
+class AbilitySilentHunt  size=88  crc=76c6606f  base=PassiveAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    SpeedFactor                              crc=d6c2c506 type=10  offset=0x0054  (from AbilitySilentHunt)
+
+class AbilitySmokeBomb  size=128  crc=8edce87e  base=ActiveAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    CooldownDuration                         crc=c1fc1bf8 type=10  offset=0x0054  (from ActiveAbility)
+    Radius                                   crc=3cd06b6c type=10  offset=0x0070  (from AbilitySmokeBomb)
+    Duration                                 crc=7f29e296 type=10  offset=0x0074  (from AbilitySmokeBomb)
+    Delay                                    crc=735baf9f type=10  offset=0x0078  (from AbilitySmokeBomb)
+
+class AbilitySpeedBoost  size=120  crc=35283c13  base=ActiveAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    CooldownDuration                         crc=c1fc1bf8 type=10  offset=0x0054  (from ActiveAbility)
+    Duration                                 crc=7f29e296 type=10  offset=0x0070  (from AbilitySpeedBoost)
+    SpeedFactor                              crc=d6c2c506 type=10  offset=0x0074  (from AbilitySpeedBoost)
+
+class AbilityTemplarVision  size=120  crc=64583292  base=ActiveAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    CooldownDuration                         crc=c1fc1bf8 type=10  offset=0x0054  (from ActiveAbility)
+    Duration                                 crc=7f29e296 type=10  offset=0x0070  (from AbilityTemplarVision)
+    DistanceLimit                            crc=4bb225b0 type=10  offset=0x0074  (from AbilityTemplarVision)
+
+class AbilityThrowingKnives  size=120  crc=6244a310  base=ActiveAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    CooldownDuration                         crc=c1fc1bf8 type=10  offset=0x0054  (from ActiveAbility)
+    Duration                                 crc=7f29e296 type=10  offset=0x0070  (from AbilityThrowingKnives)
+    SpeedFactor                              crc=d6c2c506 type=10  offset=0x0074  (from AbilityThrowingKnives)
+
+class AbilityUnlockCondition  size=8  crc=a9fe8dfb  base=(none)
+    AbilityRef                               crc=85286611 type=18  offset=0x0000  (from AbilityUnlockCondition)
+    UnlockConditionRef                       crc=15ad0926 type=20  offset=0x0004  (from AbilityUnlockCondition)
+
+class ActiveAbility  size=112  crc=2f06a2c1  base=Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    CooldownDuration                         crc=c1fc1bf8 type=10  offset=0x0054  (from ActiveAbility)
+
+class CharacterCustomization  size=56  crc=15dd5730  base=Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    <unknown:7c46a23b>                       crc=7c46a23b type=25  offset=0x002c  (from CharacterCustomization)
+    SkinID                                   crc=8157b2c0 type=6   offset=0x0030  (from CharacterCustomization)
+    CustomizationIndex                       crc=733a8ebc type=5   offset=0x0034  (from CharacterCustomization)
+
+class CommunityInfo  size=24  crc=a559ad58  base=UniverseComponent<-ManagedObject
+    Version                                  crc=70a1ea5f type=7   offset=0x0008  (from CommunityInfo)
+    MergeSystem                              crc=e343be9d type=6   offset=0x000c  (from CommunityInfo)
+    TrackingActivation                       crc=cecf0a05 type=5   offset=0x0010  (from CommunityInfo)
+    PingLimit                                crc=edf2d66b type=5   offset=0x0012  (from CommunityInfo)
+    LevelIncrease                            crc=9fb2691f type=3   offset=0x0014  (from CommunityInfo)
+    RegionActivate                           crc=ed2e8ed9 type=3   offset=0x0015  (from CommunityInfo)
+    LanguageActivate                         crc=88aa2baf type=3   offset=0x0016  (from CommunityInfo)
+
+class CustomManagerMulti  size=120  crc=728ada9f  base=UnlockableManager<-UniverseComponent<-ManagedObject
+    UnlockConditionList                      crc=d91b4d80 type=29  offset=0x0008  (from UnlockableManager)
+    ReferenceList                            crc=de273328 type=29  offset=0x0040  (from CustomManagerMulti)
+
+class GameModeManagerMulti  size=72  crc=7f9bc303  base=UnlockableManager<-UniverseComponent<-ManagedObject
+    UnlockConditionList                      crc=d91b4d80 type=29  offset=0x0008  (from UnlockableManager)
+    ReferenceList                            crc=de273328 type=29  offset=0x0040  (from GameModeManagerMulti)
+
+class GlobalParameters  size=156  crc=cf6cfad7  base=ManagedObject
+    PlayerLevel_Step1                        crc=9339c9ab type=3   offset=0x0054  (from GlobalParameters)
+    PlayerLevel_Step2                        crc=0a309811 type=3   offset=0x0055  (from GlobalParameters)
+    PlayerLevel_Step3                        crc=7d37a887 type=3   offset=0x0056  (from GlobalParameters)
+    PlayerLevel_Step4                        crc=e3533d24 type=3   offset=0x0057  (from GlobalParameters)
+    PlayerNearTarget                         crc=18159e99 type=10  offset=0x0058  (from GlobalParameters)
+    PlayerFarFromTarget                      crc=a51d0fd1 type=10  offset=0x005c  (from GlobalParameters)
+    PlayerNearAssassin                       crc=18e39320 type=10  offset=0x0060  (from GlobalParameters)
+    PlayerFarFromAssassin                    crc=a74b48f7 type=10  offset=0x0064  (from GlobalParameters)
+    NbAss_Min                                crc=46366d96 type=3   offset=0x0068  (from GlobalParameters)
+    NbAss_Max                                crc=7a3b52cf type=3   offset=0x0069  (from GlobalParameters)
+    RunTimeMax                               crc=ee7f9090 type=7   offset=0x006c  (from GlobalParameters)
+    LowScoreKill                             crc=6027545a type=7   offset=0x0070  (from GlobalParameters)
+    HighScoreKill                            crc=1ffc01b9 type=7   offset=0x0074  (from GlobalParameters)
+    LastSecondsNumber                        crc=a26f06e6 type=7   offset=0x0078  (from GlobalParameters)
+    ReachScoreTimeLimit                      crc=93983aa1 type=10  offset=0x007c  (from GlobalParameters)
+    ReachScorePointsLimit                    crc=b848aaaa type=5   offset=0x0080  (from GlobalParameters)
+    CrowdBandwidth_AllowBandwidthManagement  crc=bfd0a027 type=0   offset=0x0087  (from GlobalParameters)
+    CrowdBandwidth_QualityUpdatePeriod       crc=b8c8eedb type=5   offset=0x0088  (from GlobalParameters)
+    CrowdBandwidth_PingQuality5              crc=042622ba type=5   offset=0x008a  (from GlobalParameters)
+    CrowdBandwidth_PingQuality0              crc=744cd635 type=5   offset=0x008c  (from GlobalParameters)
+    CrowdBandwidth_RetransmitQuality0        crc=23ca221f type=5   offset=0x008e  (from GlobalParameters)
+    CrowdBandwidth_AvoidSpawningBelowQuality crc=ee148e26 type=2   offset=0x0090  (from GlobalParameters)
+    CrowdBandwidth_MaxMigrations             crc=e19dd84d type=2   offset=0x0091  (from GlobalParameters)
+    CrowdBandwidth_DecreaseMaxMigrationsBelowQuality crc=d4252b36 type=2   offset=0x0092  (from GlobalParameters)
+    CrowdBandwidth_TryToMigrateBelowQuality  crc=645c2555 type=2   offset=0x0093  (from GlobalParameters)
+    CrowdBandwidth_MinSteeringPeriodAtQuality10 crc=5277b36d type=10  offset=0x0094  (from GlobalParameters)
+    CrowdBandwidth_MinSteeringPeriodAtQuality0 crc=673c1b33 type=10  offset=0x0098  (from GlobalParameters)
+    SmokeBombe_Height                        crc=61abd9f1 type=10  offset=0x004c  (from GlobalParameters)
+    SmokeBombe_Depth                         crc=78a466e0 type=10  offset=0x0050  (from GlobalParameters)
+    ThreatmeterwarningThreshold              crc=818ddefb type=10  offset=0x0008  (from GlobalParameters)
+    AllowNPCMode                             crc=751c18ce type=0   offset=0x0082  (from GlobalParameters)
+    Boost_MaxDist                            crc=58a47d50 type=10  offset=0x000c  (from GlobalParameters)
+    Boost_MinDist                            crc=5b579d1f type=10  offset=0x0010  (from GlobalParameters)
+    Boost_ValueAtMaxDist                     crc=784cb854 type=10  offset=0x0014  (from GlobalParameters)
+    Boost_ValueAtMinDist                     crc=7bbf581b type=10  offset=0x0018  (from GlobalParameters)
+    KOTimeAfterKick                          crc=87754a37 type=10  offset=0x001c  (from GlobalParameters)
+    KickKills                                crc=85837cbd type=0   offset=0x0083  (from GlobalParameters)
+    Activate_tag                             crc=ff7ec61d type=0   offset=0x0084  (from GlobalParameters)
+    Force_arrow_targeting                    crc=3a09a3de type=0   offset=0x0085  (from GlobalParameters)
+    Force_target_skin_targeting              crc=0bbe4442 type=0   offset=0x0086  (from GlobalParameters)
+    Dist_visibility                          crc=ccefc5c5 type=10  offset=0x0020  (from GlobalParameters)
+    Dist_visibility_aperture_sight           crc=5db37d2b type=10  offset=0x0024  (from GlobalParameters)
+    Dist_unlock                              crc=cf6b1c53 type=10  offset=0x0028  (from GlobalParameters)
+    Dist_gap                                 crc=a52acaa3 type=10  offset=0x002c  (from GlobalParameters)
+    Dist_height_gap                          crc=317a8594 type=10  offset=0x0030  (from GlobalParameters)
+    Los_retry_count                          crc=de2c8301 type=7   offset=0x0034  (from GlobalParameters)
+    CornerSpinDisabledTime                   crc=461f27da type=10  offset=0x0038  (from GlobalParameters)
+    Reticule_angle_x                         crc=41f24b27 type=10  offset=0x003c  (from GlobalParameters)
+    Reticule_angle_y                         crc=36f57bb1 type=10  offset=0x0040  (from GlobalParameters)
+    Height_Z_Targeting_Offset                crc=1d90dc4b type=10  offset=0x0044  (from GlobalParameters)
+    Height_Z_Narrow_Object_Tageting_offset   crc=cfff8992 type=10  offset=0x0048  (from GlobalParameters)
+
+class LevelXPManager  size=116  crc=bc5d5f35  base=UniverseComponent<-ManagedObject
+    Elements                                 crc=bd3c650b type=29  offset=0x0008  (from LevelXPManager)
+
+class LoseBonusAbility  size=92  crc=d92c70af  base=StreakAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    StreakValue                              crc=66415242 type=5   offset=0x0058  (from StreakAbility)
+    InGameShortDesc                          crc=06cfdac1 type=22  offset=0x0054  (from StreakAbility)
+
+class ManagedObject  size=8  crc=bb96607d  base=(none)
+
+class MapManagerMulti  size=80  crc=7698bbb9  base=UnlockableManager<-UniverseComponent<-ManagedObject
+    UnlockConditionList                      crc=d91b4d80 type=29  offset=0x0008  (from UnlockableManager)
+    ReferenceList                            crc=de273328 type=29  offset=0x0040  (from MapManagerMulti)
+
+class MpWorld  size=36  crc=8e060f5c  base=ManagedObject
+    World                                    crc=fbb63e47 type=18  offset=0x0008  (from MpWorld)
+    TimeOfDay                                crc=5209ddad type=10  offset=0x000c  (from MpWorld)
+    DisplayName                              crc=e1b3ec4f type=22  offset=0x0018  (from MpWorld)
+    Description                              crc=eb78cff1 type=22  offset=0x001c  (from MpWorld)
+    TopViewImg                               crc=c8f524f8 type=18  offset=0x0010  (from MpWorld)
+    PreviewImg                               crc=67772777 type=18  offset=0x0014  (from MpWorld)
+
+class PassiveAbility  size=84  crc=409fe593  base=Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+
+class ScoreBonusData  size=28  crc=1990dd6c  base=ManagedObject
+    Index                                    crc=41b24805 type=7   offset=0x0008  (from ScoreBonusData)
+    Type                                     crc=2cecf817 type=25  offset=0x000c  (from ScoreBonusData)
+    BonusName                                crc=fee7b2c9 type=22  offset=0x0010  (from ScoreBonusData)
+    BonusDescription                         crc=60652695 type=22  offset=0x0014  (from ScoreBonusData)
+    Value                                    crc=dcb67730 type=4   offset=0x0018  (from ScoreBonusData)
+
+class ScoreBonusManager  size=16  crc=2ec45bfe  base=UniverseComponent<-ManagedObject
+    ScoreBonusList                           crc=f0abd617 type=29  offset=0x0008  (from ScoreBonusManager)
+
+class StreakAbility  size=92  crc=ac7fa264  base=Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    StreakValue                              crc=66415242 type=5   offset=0x0058  (from StreakAbility)
+    InGameShortDesc                          crc=06cfdac1 type=22  offset=0x0054  (from StreakAbility)
+
+class UniverseComponent  size=8  crc=eed18a51  base=ManagedObject
+
+class UnlockCondition  size=4  crc=da1b02db  base=(none)
+
+class UnlockConditionChallenge  size=12  crc=57f32416  base=UnlockCondition
+    ChallengeRewardRef                       crc=c24c89c1 type=18  offset=0x0004  (from UnlockConditionChallenge)
+    Level                                    crc=5b2be317 type=7   offset=0x0008  (from UnlockConditionChallenge)
+
+class UnlockConditionCode  size=8  crc=eac68500  base=UnlockCondition
+    Code                                     crc=d7279fa6 type=26  offset=0x0004  (from UnlockConditionCode)
+
+class UnlockConditionDLC  size=8  crc=02449d48  base=UnlockConditionCode<-UnlockCondition
+    Code                                     crc=d7279fa6 type=26  offset=0x0004  (from UnlockConditionCode)
+
+class UnlockConditionLevel  size=8  crc=64a304d0  base=UnlockCondition
+    Level                                    crc=5b2be317 type=7   offset=0x0004  (from UnlockConditionLevel)
+
+class UnlockConditionUPlay  size=8  crc=d6a6fef9  base=UnlockConditionCode<-UnlockCondition
+    Code                                     crc=d7279fa6 type=26  offset=0x0004  (from UnlockConditionCode)
+
+class Unlockable  size=44  crc=8e77f348  base=ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+
+class UnlockableGameMode  size=52  crc=2fa04a6a  base=Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    GameModeName                             crc=4e1dcaa6 type=26  offset=0x002c  (from UnlockableGameMode)
+    PlayNowMinimumLevel                      crc=d50ef361 type=3   offset=0x0030  (from UnlockableGameMode)
+
+class UnlockableManager  size=64  crc=970fb15b  base=UniverseComponent<-ManagedObject
+    UnlockConditionList                      crc=d91b4d80 type=29  offset=0x0008  (from UnlockableManager)
+
+class UnlockableMap  size=48  crc=2499664c  base=Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    MapReference                             crc=7851630f type=28  offset=0x002c  (from UnlockableMap)
+
+class UnlockableUnlockCondition  size=8  crc=84650a7f  base=(none)
+    UnlockableRef                            crc=a35bf254 type=18  offset=0x0000  (from UnlockableUnlockCondition)
+    UnlockConditionRef                       crc=15ad0926 type=20  offset=0x0004  (from UnlockableUnlockCondition)
+
+class WinBonusAbility  size=92  crc=3b7a292d  base=StreakAbility<-Ability<-Unlockable<-ManagedObject
+    Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
+    NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
+    DescriptionString                        crc=27a5b51b type=22  offset=0x0014  (from Unlockable)
+    UnlockDescriptionString                  crc=5f613b2e type=22  offset=0x0018  (from Unlockable)
+    EvolutionInfoString                      crc=e724897c type=22  offset=0x001c  (from Unlockable)
+    ControlDescString                        crc=c742cff7 type=22  offset=0x0020  (from Unlockable)
+    ParamDescString                          crc=8b730e1b type=22  offset=0x0024  (from Unlockable)
+    Index                                    crc=41b24805 type=7   offset=0x000c  (from Unlockable)
+    InitiallyHidden                          crc=ed5a0706 type=0   offset=0x0028  (from Unlockable)
+    ExtendedAbility                          crc=c2c01d28 type=18  offset=0x002c  (from Ability)
+    StreakValue                              crc=66415242 type=5   offset=0x0058  (from StreakAbility)
+    InGameShortDesc                          crc=06cfdac1 type=22  offset=0x0054  (from StreakAbility)
+
+class XPElement  size=8  crc=6934bcdd  base=(none)
+    XP                                       crc=58d09457 type=7   offset=0x0004  (from XPElement)
+
