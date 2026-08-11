@@ -148,3 +148,84 @@ func TestRetransmissionGivesUp(t *testing.T) {
 		t.Error("abandoned packet was not removed")
 	}
 }
+
+// A client that restarts its session sends a fresh SYN from the same address
+// and numbers from one again. If our counters carry over, everything we send
+// afterwards is numbered far ahead of what it expects and is discarded, which
+// presents as the game hanging on its loading screen.
+func TestSynResetsSequenceNumbering(t *testing.T) {
+	h, codec := newTestHandshake()
+	h.FragmentDelay = time.Microsecond
+
+	synBytes, _ := hex.DecodeString(realSyn)
+	syn, err := codec.Decode(synBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := &recorder{}
+	if err := h.HandlePacket(rec, testPeer(), syn); err != nil {
+		t.Fatal(err)
+	}
+	conn := h.Registry.Get(testPeer())
+
+	// Run a transfer so the counters advance and packets are left pending.
+	if err := h.sendFragments(rec, testPeer(), conn, syn, make([]byte, prudp.MaxRMCPayload*3)); err != nil {
+		t.Fatal(err)
+	}
+	if conn.pendingCount() == 0 {
+		t.Fatal("expected packets awaiting acknowledgement")
+	}
+	if next := conn.NextSequence(15, true); next == 1 {
+		t.Fatal("expected the reliable counter to have advanced")
+	}
+
+	// The client restarts.
+	if err := h.HandlePacket(rec, testPeer(), syn); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := conn.pendingCount(); got != 0 {
+		t.Errorf("%d packets from the previous session survived the reset", got)
+	}
+	if got := conn.NextSequence(15, true); got != 1 {
+		t.Errorf("reliable numbering resumed at %d, want 1", got)
+	}
+	if got := conn.NextSequence(15, false); got != 1 {
+		t.Errorf("unreliable numbering resumed at %d, want 1", got)
+	}
+}
+
+// The two virtual ports restart independently, so resetting one must not
+// disturb the other.
+func TestSynResetIsPerVirtualPort(t *testing.T) {
+	h, codec := newTestHandshake()
+
+	playerSyn, _ := hex.DecodeString(realSyn)
+	trackingSyn, _ := hex.DecodeString(realSynTracking)
+
+	rec := &recorder{}
+	for _, raw := range [][]byte{playerSyn, trackingSyn} {
+		p, err := codec.Decode(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.HandlePacket(rec, testPeer(), p); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	conn := h.Registry.Get(testPeer())
+	conn.NextSequence(14, true)
+	conn.NextSequence(14, true)
+
+	// Restart only the player port.
+	p, _ := codec.Decode(playerSyn)
+	if err := h.HandlePacket(rec, testPeer(), p); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := conn.NextSequence(14, true); got != 3 {
+		t.Errorf("telemetry numbering was disturbed: resumed at %d, want 3", got)
+	}
+}

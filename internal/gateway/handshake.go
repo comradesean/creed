@@ -106,6 +106,37 @@ func (c *Connection) NextSequence(vport uint8, reliable bool) uint16 {
 	return v
 }
 
+// resetVPort returns a virtual port to its opening state.
+//
+// A client that restarts its session sends a fresh SYN from the same address
+// and port, and begins numbering again from one. Carrying our counters over
+// means everything we send afterwards is numbered far ahead of what it expects,
+// so it discards all of it and the connection appears to hang. Anything still
+// queued for retransmission belongs to the previous session and is dropped for
+// the same reason.
+//
+// Only the given port is reset. The player and telemetry connections restart
+// independently, and clearing both would break whichever one was still healthy.
+func (c *Connection) resetVPort(vport uint8) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.seq[substream(vport, false)] = 0
+	c.seq[substream(vport, true)] = 0
+
+	for key := range c.pending {
+		if key.vport == vport {
+			delete(c.pending, key)
+		}
+	}
+
+	if vport == trackingVPort {
+		c.TrackingSignature = 0
+	} else {
+		c.PlayerSignature = 0
+	}
+}
+
 // SignatureFor returns the signature to stamp on packets sent to a virtual
 // port. Quoting the wrong one makes the client discard the packet.
 func (c *Connection) SignatureFor(vport uint8) uint32 {
@@ -244,6 +275,12 @@ func (h *Handshake) HandlePacket(r Responder, peer net.Addr, p *prudp.Packet) er
 // onSyn opens a connection and offers the client our signature.
 func (h *Handshake) onSyn(peer net.Addr, p *prudp.Packet) *prudp.Packet {
 	conn := h.Registry.Get(peer)
+
+	// A SYN opens a connection, including when one was already open on this
+	// port: the client reuses its address across restarts, so this is how a
+	// restart presents. Everything numbered against the previous session has to
+	// go.
+	conn.resetVPort(p.Source.Port)
 	conn.SessionID = p.SessionID
 
 	h.log().Info("SYN",
