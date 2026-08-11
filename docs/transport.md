@@ -1,0 +1,238 @@
+# PRUDP, the transport
+
+Quazal's reliable datagram layer. Everything above it rides on this.
+
+## Endianness
+
+**Little endian**, including on the PlayStation 3, which is a big-endian machine.
+
+This is confirmed, not assumed. The client sends `0c 00` followed by `comradesean` and a NUL: twelve
+is exactly that string's length including its terminator. Read big endian the length would be 3072.
+
+The one exception is the PlayStation Network ticket, which is Sony's format and is big endian inside
+Quazal's little-endian wrapper.
+
+## Ports
+
+| Protocol | Port | Purpose |
+|---|---|---|
+| TCP | 80 | Online configuration, see [bootstrap.md](bootstrap.md) |
+| UDP | 21030 | Authentication |
+| UDP | 21031 | Secure Rendez-Vous services |
+
+The secure port is conventionally the sandbox port plus one. Both are announced by the configuration
+service, so they are not fixed by the client.
+
+## Packet layout
+
+Every packet begins with ten bytes:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 | Source virtual port |
+| 1 | 1 | Destination virtual port |
+| 2 | 1 | Type in bits 0-2, flags in bits 3-7 |
+| 3 | 1 | Session identifier |
+| 4 | 4 | Signature |
+| 8 | 2 | Sequence identifier |
+
+Then, conditionally and in this order:
+
+| Present when | Size | Field |
+|---|---|---|
+| Type is SYN or CONNECT | 4 | Connection signature |
+| Type is DATA | 1 | Fragment number |
+| Flag `HAS_SIZE` is set | 2 | Payload length |
+
+Then the payload, then one byte of checksum.
+
+Without an explicit length the payload runs to the checksum byte, which is only resolvable when the
+packet is last in its datagram. **Several packets may share one datagram**, laid end to end, so a
+reader that stops after the first will silently drop traffic.
+
+### Types
+
+```
+0 SYN          3 DISCONNECT
+1 CONNECT      4 PING
+2 DATA         5 NATPING
+```
+
+### Flags
+
+```
+0x01 ACK        0x08 HAS_SIZE
+0x02 RELIABLE   0x10 UNKNOWN
+0x04 NEED_ACK
+```
+
+### Virtual ports
+
+A virtual port packs a stream type in the high nibble and a port number in the low nibble.
+
+```
+ 0 Unused      4 SBMGMT             8 Routing
+ 1 DO          5 NAT                9 Game
+ 2 RV          6 SessionDiscovery  10 RVSecure
+ 3 OldRVSec    7 NATEcho           11 Relay
+```
+
+RMC travels on stream type 3, `OldRVSec`. Port 15 is the player connection and port 14 is telemetry.
+They are **independent connections over one socket**, each with its own sequence numbering,
+signature and session identifier. The client opens both.
+
+## Checksum
+
+One byte. The four-byte "enhanced" variant belongs to a much older SDK revision and is not used by
+any Quazal title anyone serves.
+
+```
+sum   = the buffer summed as 32-bit words, truncating
+folded = the four bytes of sum added together
+trailing = any bytes past the last whole word
+result = folded + trailing + seed
+```
+
+All arithmetic truncates to eight bits. Because folding a word sum into one byte makes this a sum
+modulo 255, it cannot distinguish a `0x00` byte from a `0xFF` one. That is a weakness of the design,
+not of any implementation; reproduce it faithfully or the client rejects everything.
+
+### The seed
+
+The seed is the byte sum of the title's access key on the secure stream, and **zero on every other
+stream** — including the duplicated-objects stream that carries gameplay.
+
+Brotherhood's access key is `HgBfd54p`, giving a seed of **`0x94`**.
+
+That value has never been observed directly; it is derived. The rule is corroborated by three other
+titles whose key and constant are both known independently:
+
+| Title | Access key | Seed |
+|---|---|---|
+| Ghost Recon Online | `8dtRv2oj` | 0xE3 |
+| Driver: San Francisco | `w6kAtr3T` | 0xC6 |
+| Splinter Cell: Blacklist | `yl4NG7qZ` | 0xB0 |
+
+`0xE3` is a particularly good witness: it appears as a commented-out constant in the PC community
+server, inherited from a Ghost Recon codebase, and falls straight out of Ghost Recon's own key.
+
+Confirmed in practice: 219 packets across two sessions all verified with `0x94`, none failed.
+
+## Payload
+
+On the secure stream the payload is **RC4 encrypted** with the key `CD&ML`. A fresh cipher is keyed
+per packet; RC4 is symmetric so the same routine encrypts and decrypts.
+
+That key is the same one the PC build uses, which was not a foregone conclusion: the literal appears
+nowhere in the PS3 binaries. Confirmed by recovering every encrypted payload in a capture with it.
+
+Inside the decrypted payload:
+
+```
+u8   compression count   zero means stored, anything else means one zlib stream
+...  the body
+```
+
+Handshake packets and NAT probes are exempt: a SYN carries its payload in the clear because no key
+has been agreed, and NAT probes are handled by the transport rather than a service.
+
+## Connection lifecycle
+
+```
+client  SYN         NEED_ACK
+server  SYN         ACK       + our connection signature
+client  CONNECT     RELIABLE|NEED_ACK
+server  CONNECT     ACK       + the challenge answer
+client  DATA        RELIABLE|NEED_ACK   RMC calls from here on
+```
+
+A reply mirrors the virtual ports, echoes the session and sequence identifiers, and sets `ACK`.
+Acknowledgements are never themselves acknowledged.
+
+### The CONNECT challenge
+
+The CONNECT payload, once decrypted:
+
+```
+u32  ticket body length
+...  ticket body        opaque to the client; forwarded from its Kerberos ticket
+u32  sealed length      counts the trailing HMAC as well as the ciphertext
+...  ciphertext         RC4 under the session key, sealed length minus 16 bytes
+16   HMAC
+```
+
+The ciphertext decrypts to three 32-bit values: principal identifier, connection identifier, and a
+challenge. The server proves it holds the session key by replying with `challenge + 1`, framed as a
+length-prefixed 32-bit value:
+
+```
+u32  4
+u32  challenge + 1
+```
+
+On the authentication port the client sends CONNECT with **no payload at all**, so no challenge takes
+place there. Only the secure port challenges.
+
+## Reliability
+
+This is the part most easily got wrong, and getting it wrong produces symptoms that look like
+anything but a transport fault.
+
+**Reliable packets must be retransmitted until acknowledged.** A reply that fits in one packet
+recovers on its own, because the client repeats the request. A reply split across fragments does
+not: the client cannot ask for one missing piece, so the transfer hangs forever.
+
+Working parameters:
+
+- Resend after **300 ms** without an acknowledgement
+- Give up after **10** attempts
+- Examine the queue every **100 ms**
+- Send at most **8** per pass, paced
+
+**Pace everything.** The receiver is an emulated console whose socket buffer drains only when the
+game next runs, so a burst overruns it. Both the original send and retransmissions need spacing.
+
+**The rate is bounded on both sides.** Too fast overruns the receiver; too slow misses the client's
+deadline. A measured session shows the client requesting the settings archive and restarting 267 ms
+later, so a reply has roughly a quarter of a second to arrive in full. At 2 ms per fragment a
+43-fragment archive takes 86 ms and fits comfortably; at 6 ms it takes 258 ms and loses the race.
+
+**Only one fragmented message may be in flight per connection.** The client repeats requests it
+believes went unanswered, so overlapping responses are the normal case. Two of them interleave their
+sequence numbers on the same substream and the client reassembles the mixture. Starting a new one
+should also discard whatever is still queued for that port, since it is superseded.
+
+### Sequence numbering
+
+Four independent counters per connection, all starting at one:
+
+```
+player   unreliable      telemetry  unreliable
+player   reliable        telemetry  reliable
+```
+
+Drawing a reliable packet's number from the unreliable counter leaves the client waiting for a
+number that never arrives.
+
+An acknowledgement is matched by the **client's** virtual port, which arrives as the packet's
+*source*. Its destination is the server's own port, identical for every connection, and matching on
+that retires nothing.
+
+### Reconnection
+
+The client reuses the same address and port across restarts — one session showed thirteen SYNs from a
+single endpoint — and begins numbering at one each time.
+
+**A SYN must reset that virtual port**: sequence counters, signature, and anything queued for
+retransmission. Carrying state over means everything sent afterwards is numbered far ahead of what
+the client expects, and it discards all of it.
+
+Reset only the port named in the SYN. The player and telemetry connections restart independently.
+
+## Fragmentation
+
+Messages longer than **963 bytes** are split. Fragments carry the `RELIABLE` flag and are numbered
+from one, with the **final fragment numbered zero** to mark the end.
+
+Note that a fragment's payload on the wire is 964 bytes, not 963: the compression count byte is added
+when the payload is sealed.
