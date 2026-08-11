@@ -313,3 +313,59 @@ func rc4Seal(t *testing.T, key, plain []byte) []byte {
 	cipher.XORKeyStream(out, plain)
 	return out
 }
+
+// The acknowledgement of a DATA packet must carry the client's own connection
+// signature, the same one our responses carry.
+//
+// Echoing the signature that arrived instead sends the client the value it uses
+// when writing to us. The client discards such a packet, so nothing it sends is
+// ever retired: it resends every request forever, and once its window is full it
+// cannot issue a new call at all. That presented as the lobby loading endlessly
+// while every call was being answered.
+func TestDataAcknowledgementCarriesTheClientSignature(t *testing.T) {
+	h, codec := newTestHandshake()
+
+	const clientSignature = uint32(0x7F270001)
+
+	conn := h.Registry.Get(testPeer())
+	conn.PlayerSignature = clientSignature
+
+	raw, err := codec.Encode(&prudp.Packet{
+		Source:    prudp.VPort{Type: prudp.StreamOldRVSec, Port: 15},
+		Dest:      prudp.VPort{Type: prudp.StreamOldRVSec, Port: 1},
+		Type:      prudp.TypeData,
+		Flags:     prudp.FlagReliable | prudp.FlagNeedAck,
+		Signature: conn.RecvSignature,
+		SessionID: 0x66,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := codec.Decode(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := &recorder{}
+	if err := h.HandlePacket(rec, testPeer(), p); err != nil {
+		t.Fatalf("HandlePacket: %v", err)
+	}
+	if len(rec.sent) == 0 {
+		t.Fatal("the DATA packet was not acknowledged")
+	}
+
+	ack, err := codec.Decode(rec.sent[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ack.Flags.Has(prudp.FlagAck) {
+		t.Fatalf("first reply is not an acknowledgement: flags = %v", ack.Flags)
+	}
+	if ack.Signature != clientSignature {
+		t.Errorf("acknowledgement signature = %#08x, want %#08x (ours is %#08x)",
+			ack.Signature, clientSignature, conn.RecvSignature)
+	}
+	if ack.SequenceID != p.SequenceID {
+		t.Errorf("acknowledgement sequence = %d, want %d", ack.SequenceID, p.SequenceID)
+	}
+}

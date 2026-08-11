@@ -40,7 +40,7 @@ type ServiceConfig struct {
 // until it sees the acknowledgement, so delaying it behind a slow handler
 // causes duplicate calls.
 func (h *Handshake) onData(r Responder, peer net.Addr, p *prudp.Packet) error {
-	if err := h.reply(r, peer, h.ack(p)); err != nil {
+	if err := h.reply(r, peer, h.ack(peer, p)); err != nil {
 		return fmt.Errorf("acknowledging DATA: %w", err)
 	}
 

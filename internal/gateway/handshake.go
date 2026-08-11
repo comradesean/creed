@@ -187,6 +187,15 @@ func (r *Registry) Get(peer net.Addr) *Connection {
 	return c
 }
 
+// Lookup returns the connection for a peer, or nil if there is none. Unlike
+// Get it does not open one, so it is safe to call while deciding how to answer
+// a packet that may not belong to a connection at all.
+func (r *Registry) Lookup(peer net.Addr) *Connection {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.by[peer.String()]
+}
+
 // Remove drops a connection.
 func (r *Registry) Remove(peer net.Addr) {
 	r.mu.Lock()
@@ -261,11 +270,11 @@ func (h *Handshake) HandlePacket(r Responder, peer net.Addr, p *prudp.Packet) er
 	case prudp.TypeData:
 		return h.onData(r, peer, p)
 	case prudp.TypePing:
-		return h.reply(r, peer, h.ack(p))
+		return h.reply(r, peer, h.ack(peer, p))
 	case prudp.TypeDisconnect:
 		h.log().Info("client disconnected", "peer", peer)
 		defer h.Registry.Remove(peer)
-		return h.reply(r, peer, h.ack(p))
+		return h.reply(r, peer, h.ack(peer, p))
 	default:
 		// NATPING belongs to the traversal layer, which is not built yet.
 		return nil
@@ -287,7 +296,7 @@ func (h *Handshake) onSyn(peer net.Addr, p *prudp.Packet) *prudp.Packet {
 		"peer", peer, "vport", p.Source,
 		"signature", fmt.Sprintf("%#08x", conn.RecvSignature))
 
-	reply := h.ack(p)
+	reply := h.ack(peer, p)
 	reply.ConnectionSignature = conn.RecvSignature
 	return reply
 }
@@ -305,7 +314,7 @@ func (h *Handshake) onConnect(peer net.Addr, p *prudp.Packet) (*prudp.Packet, er
 		conn.PlayerSignature = p.ConnectionSignature
 	}
 
-	reply := h.ack(p)
+	reply := h.ack(peer, p)
 	reply.Type = prudp.TypeConnect
 	reply.Signature = p.ConnectionSignature
 	reply.ConnectionSignature = conn.RecvSignature
@@ -382,14 +391,30 @@ func (h *Handshake) sessionKeyFor(body []byte) (key []byte, fromTicket bool) {
 }
 
 // ack builds a reply mirroring a packet back at its sender.
-func (h *Handshake) ack(p *prudp.Packet) *prudp.Packet {
+//
+// The signature is the client's, not the one that arrived. Each side stamps
+// every packet it sends with the signature the other side offered during the
+// handshake, and that applies to acknowledgements exactly as it does to data.
+// Quoting the incoming signature instead sends the client its own value back;
+// the client discards the packet, never retires the request it acknowledged,
+// and keeps resending it until its window fills and it can ask nothing further.
+func (h *Handshake) ack(peer net.Addr, p *prudp.Packet) *prudp.Packet {
+	signature := p.Signature
+	if conn := h.Registry.Lookup(peer); conn != nil {
+		// Zero means the handshake has not got far enough to know it, which is
+		// the case for the SYN that starts it.
+		if s := conn.SignatureFor(p.Source.Port); s != 0 {
+			signature = s
+		}
+	}
+
 	return &prudp.Packet{
 		Source:     p.Dest,
 		Dest:       p.Source,
 		Type:       p.Type,
 		Flags:      prudp.FlagAck,
 		SessionID:  p.SessionID,
-		Signature:  p.Signature,
+		Signature:  signature,
 		SequenceID: p.SequenceID,
 	}
 }
