@@ -46,6 +46,7 @@ func run() error {
 		storeDir  = flag.String("store", "store", "directory holding persistent store items such as the settings archive")
 		rc4Key    = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
 		logFile   = flag.String("log", "acbserver.log", "also write the log here; empty disables")
+		fragDelay = flag.Duration("fragment-delay", 0, "pacing between fragments of a large response; zero uses the default")
 		verbose   = flag.Bool("v", false, "verbose logging")
 	)
 	flag.Parse()
@@ -171,6 +172,7 @@ func run() error {
 
 	newHandshake := func(c *prudp.Codec) *gateway.Handshake {
 		h := gateway.NewHandshake(c, log)
+		h.FragmentDelay = *fragDelay
 		h.Sealer = sealer
 		h.Router = router
 		h.Config = svcCfg

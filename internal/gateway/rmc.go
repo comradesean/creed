@@ -12,11 +12,15 @@ import (
 
 // defaultFragmentDelay paces the packets of a fragmented response.
 //
-// Two milliseconds was not enough: sessions still lost most of a forty packet
-// transfer. The receiver here is an emulated console whose socket buffer is
-// drained only when the game next runs, so the safe rate is set by the guest's
-// frame pacing rather than by the network.
-const defaultFragmentDelay = 6 * time.Millisecond
+// This is bounded on both sides. Sending too fast overruns the receiver, whose
+// socket buffer is drained only when the emulated game next runs. Sending too
+// slowly misses the client's deadline: a measured session shows it requesting
+// the settings archive and restarting 267ms later, so a reply has roughly a
+// quarter of a second to arrive in full.
+//
+// At two milliseconds a forty-three fragment archive takes 86ms, which fits
+// comfortably. Six milliseconds took 258ms and lost the race.
+const defaultFragmentDelay = 2 * time.Millisecond
 
 // ServiceConfig is what handlers need to know about this server.
 type ServiceConfig struct {
