@@ -42,6 +42,7 @@ func run() error {
 		authPort  = flag.Uint("auth-port", 21030, "UDP port for the authentication server")
 		rdvPort   = flag.Uint("rdv-port", 21031, "UDP port for the secure Rendez-Vous server")
 		captureTo = flag.String("capture", "", "directory to record raw datagrams into")
+		storeDir  = flag.String("store", "store", "directory holding persistent store items such as the settings archive")
 		rc4Key    = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
 		verbose   = flag.Bool("v", false, "verbose logging")
 	)
@@ -121,6 +122,7 @@ func run() error {
 	router.Register(services.NewAuthentication(accounts, sealer).Service())
 	router.Register(services.NewSecure(stations).Service())
 	router.Register(services.NewGameInfo().Service())
+	router.Register(services.NewPersistentStore(*storeDir).Service())
 
 	svcCfg := gateway.ServiceConfig{
 		Advertise:  addr,

@@ -27,3 +27,6 @@ Thumbs.db
 
 # third-party reference material (has its own git history, not part of the build)
 /ref/
+
+# persistent store contents (game data, not ours to redistribute)
+/store/
