@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/comradesean/acb-server/internal/cxb"
 	"github.com/comradesean/acb-server/internal/scimitar"
@@ -53,9 +54,43 @@ var blockNames = []string{
 	"scorebonusmanager",
 }
 
+// cleanModes are the game modes whose bricks all exist in the PS3 1.0
+// executable. The other four use bricks that were added or renamed after this
+// build, and cannot be expressed for it.
+//
+// See docs/client-gamebricks.txt for the per-mode breakdown.
+var cleanModes = []string{
+	"advteamwanted",
+	"advwanted",
+	"free",
+	"teamwanted",
+	"vip",
+	"wanted_2",
+}
+
+// isGameModeBlock reports whether a block is one of the hand-authored game mode
+// documents, as opposed to a reflection block.
+func isGameModeBlock(name string) bool {
+	return strings.HasPrefix(name, "gamemode_") || strings.HasPrefix(name, "gamemodeparams_")
+}
+
+// keepBlock reports whether a block belongs in a "clean" archive: every
+// reflection block, plus only those game modes this build can express.
+func keepBlock(name string) bool {
+	if !isGameModeBlock(name) {
+		return true
+	}
+	for _, m := range cleanModes {
+		if name == "gamemode_"+m || name == "gamemodeparams_"+m {
+			return true
+		}
+	}
+	return false
+}
+
 func main() {
 	var (
-		strategy = flag.String("strategy", "names", "empty, names, copy, or xml")
+		strategy = flag.String("strategy", "names", "empty, names, copy, xml, or clean")
 		xmlDir   = flag.String("xml", "", "directory of <block>.xml files, for the xml strategy")
 		from     = flag.String("from", "", "archive to copy blocks from, for the copy strategy")
 		out      = flag.String("out", "", "output path (required)")
@@ -142,7 +177,9 @@ func build(strategy, from, xmlDir, trailer string) (*cxb.Archive, error) {
 		a.TrailerRest = src.TrailerRest
 		return a, nil
 
-	case "xml":
+	case "clean", "xml":
+		// clean drops the game modes this build cannot express; xml includes
+		// everything.
 		// Real settings, authored as XML and wrapped the way the game wraps
 		// them. Each block is one XML document in a Scimitar container.
 		//
@@ -153,6 +190,9 @@ func build(strategy, from, xmlDir, trailer string) (*cxb.Archive, error) {
 			return nil, fmt.Errorf("the xml strategy needs -xml")
 		}
 		for _, name := range blockNames {
+			if strategy == "clean" && !keepBlock(name) {
+				continue
+			}
 			doc, err := os.ReadFile(filepath.Join(xmlDir, name+".xml"))
 			if err != nil {
 				return nil, fmt.Errorf("reading block %q: %w", name, err)
