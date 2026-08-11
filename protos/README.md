@@ -1,0 +1,39 @@
+# Protocol catalog
+
+Kaitai Struct descriptions of every format Assassin's Creed Brotherhood uses to talk to its server.
+
+These are the specification. The server's Go parsers are written by hand rather than generated from
+them, so the two are kept in step deliberately: a change to one should be reflected in the other.
+
+| File | Describes | Confidence |
+|---|---|---|
+| `prudp_packet.ksy` | The transport: packet header, virtual ports, flags, checksum, the CONNECT payload | Confirmed against captures |
+| `rmc_message.ksy` | The call layer: framing, protocol registry, result codes | Confirmed against captures |
+| `npticket.ksy` | The PlayStation Network ticket presented at registration | Confirmed against a captured ticket |
+| `cxb_archive.ksy` | The game settings archive and its per-block container | Confirmed by rebuilding the reference archive byte for byte |
+
+## What Kaitai cannot express
+
+Three things in this protocol are outside what a declarative description can capture, and each is
+documented in the file that would otherwise need it.
+
+**Encryption.** Payloads on the secure stream are RC4 encrypted under the key `CD&ML`. The packet
+description therefore stops at an opaque payload, with a separate type describing what is inside once
+decrypted. A Kaitai-generated parser can read the framing of live traffic but not its contents.
+
+**Compression.** Inside a decrypted payload a leading byte gives a compression count: zero means the
+remainder is stored, anything else means one zlib stream. The settings archive's blocks are LZO2A
+compressed, for which no implementation exists in Kaitai or in Go.
+
+**Structures whose position depends on earlier parsing.** The settings archive's blocks follow the
+entire directory rather than each entry, so a block's offset is the sum of every preceding size.
+Kaitai has no way to accumulate that, so the blocks are described as a type and located in code.
+
+## Per-protocol definitions
+
+The RMC method signatures for the services with an embedded definition are in `docs/ddl/`, extracted
+from the game binaries by `cmd/ddlparse`. Those are authoritative: they come from the client's own
+compiled schema rather than from observation.
+
+The matchmaking, game session and remaining Hermes protocols have no embedded definition and must be
+reconstructed from observed traffic and from the PC community server.
