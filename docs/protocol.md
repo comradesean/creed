@@ -228,3 +228,50 @@ Two observations worth recording:
   telemetry port with `Tracking`. The PC reference describes method 1 as reserved for the telemetry
   pseudo-user and real players using `LoginEx`; the PS3 build does not follow that, at least not for
   the first call.
+
+## The settings archive
+
+Before the lobby will open, the client downloads a settings archive over
+`PersistentStore.GetItem`, having first looked its name up through
+`GameInfo.GetFileListOnGameStorage`.
+
+The name is built by `gamesettings_C%d_D%d_S%d.cxb`, a format string that sits in
+`mp_scimitar_fin.elf` directly after the source path
+`.../scimitar/assassin2/gamenet/replication/netproxyclass.cpp`. The three numbers are therefore the
+client's **network replication schema version**, not content revisions, and they differ per build:
+
+| Build | Archive |
+|---|---|
+| PS3 `BLUS30537`, game version 1.0 | `gamesettings_C50049_D50041_S6155.cxb` |
+| PC, version 1.05 (the community server's copy) | `gamesettings_c1380_d873_s6285.cxb` |
+
+Because the name encodes the build, a server supporting several versions has to hold one archive per
+build and serve by exact name. `PersistentStore` matches on the requested name first and only falls
+back to another archive as a diagnostic convenience.
+
+### Layout
+
+```
+entry[]   { char name[32]; char size[8] }   NUL-padded ASCII; size is decimal
+trailer   { char id[32];   byte rest[8]  }  ends the directory; id is a decimal number
+blocks    the payloads, concatenated in directory order
+```
+
+The directory carries no count and ends at the first record whose name is not a name. The PC archive
+holds 28 blocks totalling 57324 bytes in a 58484-byte file, with names such as
+`abilitymanagermulti`, `gamemodemanagermulti`, `mapmanagermulti` and `scorebonusmanager`.
+
+None of those names appear as strings in the game binary, so the client takes them from the archive
+rather than checking against a built-in list.
+
+### The client rejects an archive from another build
+
+Serving the PC archive to the PS3 client fails in a specific and informative way. The transfer itself
+succeeds: 61 fragments, every one acknowledged. About a tenth of a second after the final fragment,
+the client restarts its entire session state machine, re-running `Secure.RegisterEx`, then
+`GameInfo`, then `PersistentStore` — **reusing the same RMC call IDs each time**. A retry would
+allocate fresh call IDs, so identical ones mean the client is tearing down and starting over rather
+than repeating a failed call. It parsed the archive, rejected it, and reset.
+
+By contrast, serving an empty archive makes the client give up immediately rather than loop. The two
+failure modes differ, which is itself evidence that the contents are inspected.
