@@ -83,14 +83,22 @@ func (s *Service) Entries() []Entry {
 		{Name: "SandboxUrl", Values: []string{station}},
 		{Name: "SandboxUrlWS", Values: []string{addr + ":" + port}},
 
-		// Uplay service endpoints. These are plain HTTP and are served by us so
-		// the client never reaches out to Ubisoft.
+		// Uplay service endpoints, served by us so the client never reaches
+		// Ubisoft. These four are the keys the PS3 Uplay browser actually
+		// reads; it builds each setting name by concatenating the "uplay_"
+		// prefix with the bare key.
+		//
+		// The browser appends "XML/" to the web service base and resolves its
+		// REST templates against the result.
 		{Name: "uplay_WebServiceBaseUrl", Values: []string{base + "/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/"}},
-		{Name: "uplay_DownloadServiceUrl", Values: []string{base + "/UplayServices/UplayFacade/DownloadServicesRESTXML.svc/REST/XML/?url="}},
+		{Name: "uplay_PackageBaseUrl", Values: []string{base + "/u/Uplay/Packages/1.0.1/"}},
 		{Name: "uplay_DynContentBaseUrl", Values: []string{base + "/u/Uplay/"}},
 		{Name: "uplay_DynContentSecureBaseUrl", Values: []string{base + "/"}},
+
+		// Not referenced by the PS3 build, but read by the PC one. Unknown
+		// names are ignored, so serving them keeps one response valid for both.
+		{Name: "uplay_DownloadServiceUrl", Values: []string{base + "/UplayServices/UplayFacade/DownloadServicesRESTXML.svc/REST/XML/?url="}},
 		{Name: "uplay_LinkappBaseUrl", Values: []string{base + "/u/Uplay/Packages/linkapp/1.1/"}},
-		{Name: "uplay_PackageBaseUrl", Values: []string{base + "/u/Uplay/Packages/1.0.1/"}},
 	}
 }
 
