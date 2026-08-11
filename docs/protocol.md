@@ -305,3 +305,27 @@ address `0x01078d78` on `TaskThread2`:
 An empty block therefore yields a null object rather than a default one, and the first virtual call
 on it faults. Synthesising an acceptable archive is possible in principle — the structure is already
 accepted — but requires real per-block contents.
+
+### The archive experiments predate a working transport
+
+Every settings archive tried against the client — the untouched PC one, a trimmed variant, several
+rebuilt from decoded XML, one with empty blocks and one with none — was served while the transport
+was still dropping fragments and not retransmitting them. None of those results is trustworthy, and
+the conclusion drawn at the time, that an archive from another build is rejected on its contents, is
+not supported by evidence.
+
+What the call identifiers show is that the archive is the *last* thing the client asks for, not a
+step on the way to the lobby:
+
+```
+Authentication.Login              8
+Authentication.RequestTicket     13
+Secure.RegisterEx                16
+UbiAccountManagement.GetAccount  24
+GameInfo.GetFileList             25
+PersistentStore.GetItem          26
+```
+
+The lobby services are answered before it, so reaching the archive means everything before it
+worked. Being dropped on receiving it is therefore the final obstacle rather than an early one, and
+the ladder of archive experiments needs running again now that fragments arrive reliably.
