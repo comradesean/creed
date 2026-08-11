@@ -207,7 +207,7 @@ func (h *Handshake) HandlePacket(r Responder, peer net.Addr, p *prudp.Packet) er
 	// bounce traffic back and forth forever. They do retire whatever they
 	// acknowledge, which is what stops it being resent.
 	if p.Flags.Has(prudp.FlagAck) {
-		h.noteAck(peer, p.Dest.Port, p.SequenceID)
+		h.noteAck(peer, p)
 		return nil
 	}
 

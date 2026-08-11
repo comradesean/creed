@@ -3,6 +3,8 @@ package gateway
 import (
 	"net"
 	"time"
+
+	"github.com/comradesean/acb-server/internal/prudp"
 )
 
 // PRUDP is a reliable protocol: a packet sent with the RELIABLE flag must be
@@ -146,6 +148,11 @@ func (r *Registry) snapshot() map[string]*Connection {
 }
 
 // noteAck retires the acknowledged packet, if it was one of ours.
-func (h *Handshake) noteAck(peer net.Addr, vport uint8, seq uint16) {
-	h.Registry.Get(peer).ackReliable(vport, seq)
+//
+// Packets are tracked under the client's virtual port, because that is what
+// distinguishes the player connection from the telemetry one. An inbound
+// acknowledgement carries that port as its *source*; its destination is our own
+// port, which is the same for every connection and so identifies nothing.
+func (h *Handshake) noteAck(peer net.Addr, p *prudp.Packet) {
+	h.Registry.Get(peer).ackReliable(p.Source.Port, p.SequenceID)
 }

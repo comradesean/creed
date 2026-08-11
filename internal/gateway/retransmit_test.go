@@ -85,13 +85,36 @@ func TestAcknowledgementStopsRetransmission(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Acknowledge each fragment the way the client does.
+	// Acknowledge each fragment the way the client really does: an inbound
+	// packet whose source is the client's virtual port and whose destination is
+	// ours, which is the mirror of what we sent.
+	//
+	// Constructing the acknowledgement rather than reusing our own outbound
+	// packet matters. An earlier version of this test acknowledged using the
+	// outbound packet's destination port, which happens to equal the tracking
+	// key, and so passed while the server was reading the wrong field.
 	for _, raw := range rec.sent {
-		p, err := codec.Decode(raw)
+		sentPkt, err := codec.Decode(raw)
 		if err != nil {
 			t.Fatal(err)
 		}
-		h.noteAck(testPeer(), p.Dest.Port, p.SequenceID)
+		ackRaw, err := codec.Encode(&prudp.Packet{
+			Source:     sentPkt.Dest,
+			Dest:       sentPkt.Source,
+			Type:       prudp.TypeData,
+			Flags:      prudp.FlagAck,
+			SequenceID: sentPkt.SequenceID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ack, err := codec.Decode(ackRaw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.HandlePacket(rec, testPeer(), ack); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	if got := conn.pendingCount(); got != 0 {
