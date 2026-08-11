@@ -70,6 +70,13 @@ type Connection struct {
 	mu      sync.Mutex
 	seq     [4]uint16
 	pending map[pendingKey]*pending
+
+	// sending serialises fragmented responses. Two of them running at once
+	// interleave their sequence numbers on the same substream, and the client
+	// reassembles the mixture into nonsense. The client repeats a request it
+	// believes went unanswered, so overlapping sends are the normal case rather
+	// than a rare one.
+	sending sync.Mutex
 }
 
 // substream indexes the four outgoing sequence counters.

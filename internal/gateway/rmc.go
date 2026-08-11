@@ -142,6 +142,15 @@ func (h *Handshake) sendRMC(r Responder, peer net.Addr, conn *Connection, req *p
 
 // sendFragments splits a large message across several packets.
 func (h *Handshake) sendFragments(r Responder, peer net.Addr, conn *Connection, req *prudp.Packet, body []byte) error {
+	// Only one fragmented message may be in flight per connection.
+	conn.sending.Lock()
+	defer conn.sending.Unlock()
+
+	// This response supersedes anything still queued for the port.
+	if n := conn.dropPending(req.Source.Port); n > 0 {
+		h.log().Info("abandoning a superseded response", "peer", peer, "packets", n)
+	}
+
 	// Fragments are numbered from one, and the last is numbered zero to mark
 	// the end of the message.
 	var part uint8

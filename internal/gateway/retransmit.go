@@ -73,6 +73,25 @@ func (c *Connection) ackReliable(vport uint8, seq uint16) {
 	delete(c.pending, pendingKey{vport, seq})
 }
 
+// dropPending discards everything still queued for a virtual port.
+//
+// A repeated request supersedes whatever was being sent for the previous one.
+// Continuing to retransmit the old response wastes the very capacity the new
+// one needs, and delivers fragments the client has stopped expecting.
+func (c *Connection) dropPending(vport uint8) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	n := 0
+	for key := range c.pending {
+		if key.vport == vport {
+			delete(c.pending, key)
+			n++
+		}
+	}
+	return n
+}
+
 // pendingCount reports how many packets are awaiting acknowledgement.
 func (c *Connection) pendingCount() int {
 	c.mu.Lock()
