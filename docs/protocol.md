@@ -275,3 +275,33 @@ than repeating a failed call. It parsed the archive, rejected it, and reset.
 
 By contrast, serving an empty archive makes the client give up immediately rather than loop. The two
 failure modes differ, which is itself evidence that the contents are inspected.
+
+### What the client requires of an archive
+
+Three archives were served to the retail client to find the boundary. All three used the exact name
+the client asked for, since the name is not stored inside the file and so is never the variable.
+
+| Archive | Size | Result |
+|---|---|---|
+| Real blocks from the PC 1.05 build | 58484 | Downloaded in full, then rejected. The client restarts its whole session sequence, reusing the same RMC call IDs. |
+| Correct directory, all 28 block names, every block empty | 1160 | **Accepted.** The client proceeds to use the settings and crashes on a null object. |
+| Directory with no blocks at all | 40 | Rejected immediately, with no attempt to use it. |
+
+So the directory and the block names are accepted as they stand: the client does not check the
+archive against a build identity, and the schema numbers in the filename are not cross-checked
+against the contents. What it requires is that the blocks actually deserialise into objects.
+
+The crash from the second case locates the consumer. RPCS3 reports a null virtual call at game
+address `0x01078d78` on `TaskThread2`:
+
+```
+[01078d54]  lwz   r9,0(r11)     load the vtable pointer
+[01078d5c]  addi  r9,0x28(r9)   slot +0x28
+[01078d64]  lwz   r11,0(r9)     load the function descriptor
+[01078d68]  lwz   r0,0(r11)     read the entry point, from address 0
+[01078d74]  bctrl               call
+```
+
+An empty block therefore yields a null object rather than a default one, and the first virtual call
+on it faults. Synthesising an acceptable archive is possible in principle — the structure is already
+accepted — but requires real per-block contents.
