@@ -1,0 +1,127 @@
+package gateway
+
+import (
+	"encoding/hex"
+	"testing"
+	"time"
+
+	"github.com/comradesean/acb-server/internal/prudp"
+)
+
+// A reliable packet the client never acknowledges must be sent again. Without
+// this a single dropped fragment strands a large transfer: the client holds an
+// incomplete message and cannot ask for the missing piece, so it waits until it
+// times out and starts over.
+func TestUnacknowledgedReliablePacketsAreResent(t *testing.T) {
+	h, codec := newTestHandshake()
+	h.FragmentDelay = time.Microsecond
+
+	synBytes, _ := hex.DecodeString(realSyn)
+	syn, err := codec.Decode(synBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := &recorder{}
+	if err := h.HandlePacket(rec, testPeer(), syn); err != nil {
+		t.Fatal(err)
+	}
+
+	conn := h.Registry.Get(testPeer())
+
+	// Send a message large enough to fragment.
+	body := make([]byte, prudp.MaxRMCPayload*3)
+	rec.sent = nil
+	if err := h.sendFragments(rec, testPeer(), conn, syn, body); err != nil {
+		t.Fatalf("sendFragments: %v", err)
+	}
+	sentFirst := len(rec.sent)
+	if sentFirst != 3 {
+		t.Fatalf("sent %d fragments, want 3", sentFirst)
+	}
+	if got := conn.pendingCount(); got != 3 {
+		t.Fatalf("%d packets awaiting acknowledgement, want 3", got)
+	}
+
+	// Nothing is due immediately.
+	if n := resendAt(t, h, rec, time.Now()); n != 0 {
+		t.Errorf("resent %d packets before the timeout elapsed", n)
+	}
+
+	// Once overdue, every unacknowledged packet goes again.
+	if n := resendAt(t, h, rec, time.Now().Add(resendAfter+time.Millisecond)); n != 3 {
+		t.Errorf("resent %d packets, want 3", n)
+	}
+}
+
+// resendAt runs a resend pass as though it were a given time.
+func resendAt(t *testing.T, h *Handshake, rec *recorder, now time.Time) int {
+	t.Helper()
+
+	rec.sent = nil
+	for _, conn := range h.Registry.snapshot() {
+		packets, _ := conn.dueForResend(now)
+		for _, p := range packets {
+			_ = rec.Send(conn.Peer, p)
+		}
+	}
+	return len(rec.sent)
+}
+
+// An acknowledgement must retire the packet, or it would be resent forever.
+func TestAcknowledgementStopsRetransmission(t *testing.T) {
+	h, codec := newTestHandshake()
+	h.FragmentDelay = time.Microsecond
+
+	synBytes, _ := hex.DecodeString(realSyn)
+	syn, _ := codec.Decode(synBytes)
+	rec := &recorder{}
+	if err := h.HandlePacket(rec, testPeer(), syn); err != nil {
+		t.Fatal(err)
+	}
+	conn := h.Registry.Get(testPeer())
+
+	rec.sent = nil
+	if err := h.sendFragments(rec, testPeer(), conn, syn, make([]byte, prudp.MaxRMCPayload*2)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Acknowledge each fragment the way the client does.
+	for _, raw := range rec.sent {
+		p, err := codec.Decode(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.noteAck(testPeer(), p.Dest.Port, p.SequenceID)
+	}
+
+	if got := conn.pendingCount(); got != 0 {
+		t.Errorf("%d packets still awaiting acknowledgement after all were acked", got)
+	}
+	if n := resendAt(t, h, rec, time.Now().Add(time.Hour)); n != 0 {
+		t.Errorf("resent %d acknowledged packets", n)
+	}
+}
+
+// A peer that never answers must not be retried forever.
+func TestRetransmissionGivesUp(t *testing.T) {
+	conn := &Connection{Peer: testPeer()}
+	conn.trackReliable(15, 1, []byte{1, 2, 3})
+
+	now := time.Now()
+	for i := 0; i < maxResends; i++ {
+		now = now.Add(resendAfter + time.Millisecond)
+		packets, abandoned := conn.dueForResend(now)
+		if len(packets) != 1 || abandoned != 0 {
+			t.Fatalf("attempt %d: resent %d, abandoned %d", i, len(packets), abandoned)
+		}
+	}
+
+	now = now.Add(resendAfter + time.Millisecond)
+	packets, abandoned := conn.dueForResend(now)
+	if len(packets) != 0 || abandoned != 1 {
+		t.Errorf("after %d attempts: resent %d, abandoned %d; want 0 and 1", maxResends, len(packets), abandoned)
+	}
+	if conn.pendingCount() != 0 {
+		t.Error("abandoned packet was not removed")
+	}
+}

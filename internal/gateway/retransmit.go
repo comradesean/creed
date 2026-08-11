@@ -1,0 +1,151 @@
+package gateway
+
+import (
+	"net"
+	"time"
+)
+
+// PRUDP is a reliable protocol: a packet sent with the RELIABLE flag must be
+// retransmitted until the peer acknowledges it. Without that, a single dropped
+// packet stalls the connection forever, because the peer holds an incomplete
+// message and waits for a fragment that will never arrive again.
+//
+// This matters most for large responses. A reply that fits in one packet
+// recovers on its own, since the client eventually repeats the request and gets
+// a fresh answer. A reply split across dozens of fragments does not: the client
+// has no way to ask for just the piece it missed, so the whole transfer hangs.
+
+const (
+	// resendAfter is how long to wait for an acknowledgement before sending a
+	// packet again.
+	resendAfter = 300 * time.Millisecond
+
+	// maxResends bounds how many times one packet is repeated before the peer
+	// is treated as gone.
+	maxResends = 10
+
+	// resendInterval is how often the queue is examined.
+	resendInterval = 100 * time.Millisecond
+)
+
+// pending is a reliable packet awaiting acknowledgement.
+type pending struct {
+	data     []byte
+	sentAt   time.Time
+	attempts int
+}
+
+// pendingKey identifies a packet within a connection. The virtual ports number
+// their packets separately, so the sequence alone is ambiguous.
+type pendingKey struct {
+	vport uint8
+	seq   uint16
+}
+
+// trackReliable records a packet so it can be resent if it goes unacknowledged.
+func (c *Connection) trackReliable(vport uint8, seq uint16, data []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.pending == nil {
+		c.pending = make(map[pendingKey]*pending)
+	}
+	c.pending[pendingKey{vport, seq}] = &pending{
+		data:   data,
+		sentAt: time.Now(),
+	}
+}
+
+// ackReliable retires a packet the peer has acknowledged.
+func (c *Connection) ackReliable(vport uint8, seq uint16) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.pending, pendingKey{vport, seq})
+}
+
+// pendingCount reports how many packets are awaiting acknowledgement.
+func (c *Connection) pendingCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.pending)
+}
+
+// dueForResend returns packets that have waited long enough, marking them as
+// sent again. Packets that have been repeated too often are dropped and
+// returned separately so the caller can report them.
+func (c *Connection) dueForResend(now time.Time) (resend [][]byte, abandoned int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	for key, p := range c.pending {
+		if now.Sub(p.sentAt) < resendAfter {
+			continue
+		}
+		if p.attempts >= maxResends {
+			delete(c.pending, key)
+			abandoned++
+			continue
+		}
+		p.attempts++
+		p.sentAt = now
+		resend = append(resend, p.data)
+	}
+	return resend, abandoned
+}
+
+// resendDue retransmits every unacknowledged packet that is overdue, across all
+// connections.
+func (h *Handshake) resendDue(r Responder) {
+	now := time.Now()
+
+	for peer, conn := range h.Registry.snapshot() {
+		packets, abandoned := conn.dueForResend(now)
+		if abandoned > 0 {
+			h.log().Warn("giving up on unacknowledged packets",
+				"peer", peer, "count", abandoned, "afterAttempts", maxResends)
+		}
+		for _, data := range packets {
+			if err := r.Send(conn.Peer, data); err != nil {
+				h.log().Warn("retransmission failed", "peer", peer, "err", err)
+				break
+			}
+		}
+		if n := len(packets); n > 0 {
+			h.log().Debug("retransmitted", "peer", peer, "packets", n)
+		}
+	}
+}
+
+// RunRetransmit resends unacknowledged packets until the context is done. It is
+// started by the server that owns this handshake.
+func (h *Handshake) RunRetransmit(r Responder, stop <-chan struct{}) {
+	ticker := time.NewTicker(resendInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			h.resendDue(r)
+		}
+	}
+}
+
+// snapshot copies the connection map so it can be walked without holding the
+// registry lock while sending.
+func (r *Registry) snapshot() map[string]*Connection {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	out := make(map[string]*Connection, len(r.by))
+	for k, v := range r.by {
+		out[k] = v
+	}
+	return out
+}
+
+// noteAck retires the acknowledged packet, if it was one of ours.
+func (h *Handshake) noteAck(peer net.Addr, vport uint8, seq uint16) {
+	h.Registry.Get(peer).ackReliable(vport, seq)
+}

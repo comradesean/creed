@@ -200,6 +200,12 @@ func (h *Handshake) sendFragment(r Responder, peer net.Addr, conn *Connection, r
 	if err != nil {
 		return fmt.Errorf("encoding RMC response: %w", err)
 	}
+
+	// A reliable packet must survive being dropped, so keep a copy until the
+	// client acknowledges it.
+	if reliable {
+		conn.trackReliable(req.Source.Port, out.SequenceID, raw)
+	}
 	return r.Send(peer, raw)
 }
 

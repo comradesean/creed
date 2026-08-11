@@ -67,8 +67,9 @@ type Connection struct {
 	// Drawing a reliable packet's number from the unreliable counter leaves
 	// the client waiting for a sequence number that will never arrive, which
 	// is exactly what a stalled fragmented transfer looks like.
-	mu  sync.Mutex
-	seq [4]uint16
+	mu      sync.Mutex
+	seq     [4]uint16
+	pending map[pendingKey]*pending
 }
 
 // substream indexes the four outgoing sequence counters.
@@ -203,8 +204,10 @@ func NewHandshake(codec *prudp.Codec, log *slog.Logger) *Handshake {
 // HandlePacket implements Handler.
 func (h *Handshake) HandlePacket(r Responder, peer net.Addr, p *prudp.Packet) error {
 	// Acknowledgements need no reply; treating one as a fresh packet would
-	// bounce traffic back and forth forever.
+	// bounce traffic back and forth forever. They do retire whatever they
+	// acknowledge, which is what stops it being resent.
 	if p.Flags.Has(prudp.FlagAck) {
+		h.noteAck(peer, p.Dest.Port, p.SequenceID)
 		return nil
 	}
 

@@ -62,6 +62,14 @@ func (s *Server) ListenAndServe(addr string) error {
 
 	s.log().Info("listening", "endpoint", s.Name, "addr", conn.LocalAddr().String())
 
+	// Reliable packets are resent until acknowledged. Without this a single
+	// dropped fragment stalls a large transfer permanently.
+	if h, ok := s.Handler.(*Handshake); ok {
+		stop := make(chan struct{})
+		defer close(stop)
+		go h.RunRetransmit(s, stop)
+	}
+
 	buf := make([]byte, prudp.MaxDatagram)
 	for {
 		n, peer, err := conn.ReadFromUDP(buf)
