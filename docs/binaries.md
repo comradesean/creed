@@ -1,0 +1,119 @@
+# What the game binaries yield
+
+The retail executables carry a great deal of the protocol. This records where, so it can be found
+again without repeating the search.
+
+## The files
+
+In `PS3_GAME/USRDIR/`, decrypted from their `.self` counterparts. Big-endian PPC64, stripped.
+
+| File | Contents |
+|---|---|
+| `mp_scimitar_fin.elf` | Multiplayer. The one that matters for this server. |
+| `EBOOT.elf` | Single player, and the Uplay and Facebook protocols. |
+| `UPlayBrowser.ppu.elf` | The Uplay overlay, spawned as a separate process. |
+
+Runtime addresses as RPCS3 reports them are **file offset plus `0x10000`**.
+
+## Constants
+
+Search for these as literals.
+
+| Value | Where | Meaning |
+|---|---|---|
+| `HgBfd54p` | `EBOOT.elf` at 29731800, beside `-rvkey=%s`; also in the multiplayer command line | Quazal access key |
+| `AC_BH_PS3_LT_MULTI_A` | beside the access key | game code |
+| `d2f9d73de80e4e10971ff979e9d25649` | `EBOOT.elf` at 29731720, beside `-gameid=%s` | config identifier, single player |
+| `1ebebc7e4d514f60a3f15f90029adf1e` | multiplayer default command line | config identifier, multiplayer |
+| `h7fyctiuucf` | beside the literal `serviceid` | service identifier |
+| `PS3NPDummyPwd`, `UbiDummyPwd` | near `DummySonyNP@quazal.com` | ticket key passwords |
+| `JaDe!` | adjacent to `Tracking` | telemetry account password |
+| `UP0001-BLUS30537_00`, `NPWR01254` | | PlayStation Network identifiers |
+
+The multiplayer default command line is worth finding whole:
+
+```
+/pausetimeofday /nops3trophyerror /use16shadowmaps
+/onlineconfig:1ebebc7e4d514f60a3f15f90029adf1e,HgBfd54p /privatecode:250820101152
+```
+
+so the configuration identifier and access key travel together as `/onlineconfig:<id>,<key>`.
+
+Note that `CD&ML`, the RC4 key for secure-stream payloads, appears **nowhere** in these binaries. It
+is the same key the PC build uses and was confirmed only by decrypting captured traffic with it.
+
+## Embedded protocol definitions
+
+Quazal compiles its DDL into binary parse trees which survive in the retail binaries. They give
+typed, ordered method signatures — which is to say exact method identifiers, since those are
+declaration order.
+
+Identified by the **big-endian** magic `CD 65 23 12`. Within a tree all integers are big endian, and
+a string is a u32 length followed by that many bytes, the length counting a trailing NUL.
+
+A tree begins with an unused byte, then four 32-bit version fields, then the global namespace. A
+namespace is a count followed by that many items, each prefixed by a one-byte element type.
+
+Nineteen trees in total:
+
+| File | Trees | At |
+|---|---|---|
+| `mp_scimitar_fin.elf` | 7 | 35098904, 35101408, 35101776, 35117864, 35119944, 35130088, 35131312 |
+| `EBOOT.elf` | 8 | 33601640, 33605592, 33759184, 33816432, 34100528, 34100896, 34116984, 34118848 |
+| `UPlayBrowser.ppu.elf` | 4 | 5174616, 5174984, 5191072, 5192928 |
+
+Covering `TrackingProtocol3`, `UbiAuthentication`, `AccountManagement`, `SonyNP`, the
+duplicated-objects layer, `SessionClock`, `DupSpace`, `ACBProxyGameProfile`,
+`ac2romeleaderboardservice`, `PlayerStatistics` and `TrackingExtension`.
+
+**`UplayWin` has no embedded tree** in any of the three. Nor do the matchmaking, game session or
+remaining Hermes protocols. Those must come from observed traffic or from the PC community server.
+
+Extracted output is in [`ddl/`](ddl).
+
+## The reflection table
+
+Separate from the DDL trees, and what the settings archive is validated against. A static table in
+`.data`, 9691 class records, no runtime population — so it can be read statically.
+
+Members are keyed by **CRC-32 of the member name with any `m_` prefix stripped**, which is why member
+names appear nowhere in the binary while class names do. Record layouts are in
+[game-data.md](game-data.md); the extracted table is in [`client-schema.txt`](client-schema.txt).
+
+## Game bricks
+
+The `gamemode_*` settings blocks reference game bricks **by name string**, so the names are present
+as literals. 84 exist in this build; [`client-gamebricks.txt`](client-gamebricks.txt) lists them and
+identifies the 15 the PC 1.05 content uses that are absent here.
+
+## Notable code sites
+
+| Address | What |
+|---|---|
+| 29820072 (file) | `gamesettings_C%d_D%d_S%d.cxb`, in `netproxyclass.cpp` |
+| 0x4479dc | builds that filename |
+| 0x2351780 | the network proxy class registry singleton |
+| 0x1082d28 | reads the changelist that becomes the `C` in the filename |
+| 0x1078d2c | consumes settings blocks; faults on a null virtual call at 0x1078d78 when a block is empty |
+| 0x1074cf4 | reads the next member during deserialisation |
+
+## Source paths
+
+The binaries retain their build paths, which name the subsystems:
+
+```
+d:/assassin/112/Soum2/ac2mp/code/soumission/...     multiplayer
+d:/assassin/522/assassin/main/...                    single player
+c:/ac2mp/code/soumission/extern/online/hermes/...    the Hermes service layer
+```
+
+Useful ones: `.../gamenet/replication/netproxyclass.cpp`, `.../onlineservices/facebook/`,
+`.../onlineservices/uplaywin/`, `Client/SonyNP/`, `Common/KerberosEncryption.cpp`.
+
+## Forge archives
+
+The game data is in `.forge` containers with the ASCII magic `scimitar`. Entry names are stored in
+the clear, so listing does not require decompression.
+
+Worth knowing: **the settings archive is not in them.** All 38 archives, 40,650 entries, plus a
+structural scan of every byte. It was only ever delivered by the server.
