@@ -152,6 +152,9 @@ func run() error {
 	router.Register((&services.News{}).Service())
 	router.Register((&services.Messaging{}).Service())
 	router.Register((&services.Friends{}).Service())
+	router.Register(services.NewUplayWin().Service())
+	router.Register((&services.UbiNews{}).Service())
+	router.Register((&services.TrackingExt{}).Service())
 
 	// Without a settings archive the client is handed empty settings and drops
 	// back to the menu, so say so at startup rather than leaving it to be

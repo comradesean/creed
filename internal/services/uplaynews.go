@@ -1,0 +1,176 @@
+package services
+
+import (
+	"github.com/comradesean/acb-server/internal/qtypes"
+	"github.com/comradesean/acb-server/internal/rmc"
+)
+
+// UplayWin method IDs.
+const MethodGetRewards = 5
+
+// UbiNews method IDs.
+const MethodGetNewsChannel = 1
+
+// TrackingExt method IDs.
+const MethodIsTrackingSessionActive = 1
+
+// Gathering is Quazal's base type for anything players congregate around: a
+// news channel, a chat room or a game session.
+type Gathering struct {
+	ID                  uint32
+	OwnerPID            uint32
+	HostPID             uint32
+	MinParticipants     uint16
+	MaxParticipants     uint16
+	ParticipationPolicy uint32
+	PolicyArgument      uint32
+	Flags               uint32
+	State               uint32
+	Description         string
+}
+
+func (g *Gathering) write(w *qtypes.Writer) {
+	w.U32(g.ID)
+	w.U32(g.OwnerPID)
+	w.U32(g.HostPID)
+	w.U16(g.MinParticipants)
+	w.U16(g.MaxParticipants)
+	w.U32(g.ParticipationPolicy)
+	w.U32(g.PolicyArgument)
+	w.U32(g.Flags)
+	w.U32(g.State)
+	w.String(g.Description)
+}
+
+// UplayWin implements protocol 0x78.
+//
+// It reports which Uplay rewards the player owns. The client asks during
+// startup and blocks on the answer, so it has to be served even though no
+// reward economy exists here.
+type UplayWin struct {
+	Rewards []UplayReward
+}
+
+// UplayReward is one redeemable item.
+type UplayReward struct {
+	Code           string
+	Name           string
+	Description    string
+	Value          uint32
+	RewardTypeName string
+	GameCode       string
+	Platforms      []UplayRewardPlatform
+}
+
+// UplayRewardPlatform records whether a reward was redeemed on a platform.
+type UplayRewardPlatform struct {
+	PlatformCode string
+	Purchased    bool
+}
+
+// NewUplayWin builds the service with no rewards.
+//
+// An empty list means the player has redeemed nothing, which is accurate and
+// keeps the client moving. Granting rewards here is a separate decision from
+// answering the call, and the entitlements that actually gate content are
+// delivered through Privileges instead.
+func NewUplayWin() *UplayWin { return &UplayWin{} }
+
+// Service returns the RMC registration.
+func (u *UplayWin) Service() *rmc.Service {
+	return &rmc.Service{
+		Protocol: rmc.ProtoUplayWin,
+		Methods: map[uint32]rmc.MethodHandler{
+			MethodGetRewards: u.getRewards,
+		},
+		Names: map[uint32]string{
+			MethodGetRewards: "GetRewards",
+		},
+	}
+}
+
+func (u *UplayWin) getRewards(ctx *rmc.Context, _ *rmc.Message) ([]byte, error) {
+	ctx.Logger().Info("uplay rewards requested", "peer", ctx.Peer, "count", len(u.Rewards))
+
+	w := qtypes.NewWriter()
+	w.ListLen(len(u.Rewards))
+	for _, r := range u.Rewards {
+		w.String(r.Code)
+		w.String(r.Name)
+		w.String(r.Description)
+		w.U32(r.Value)
+		w.String(r.RewardTypeName)
+		w.String(r.GameCode)
+		w.ListLen(len(r.Platforms))
+		for _, p := range r.Platforms {
+			w.String(p.PlatformCode)
+			w.Bool(p.Purchased)
+		}
+	}
+	return w.Bytes(), nil
+}
+
+// UbiNews implements protocol 0x21.
+//
+// Unlike the other news calls this returns a single channel rather than a list,
+// so an empty answer is not available: the structure has to be present even
+// when there is nothing to announce.
+type UbiNews struct{}
+
+// Service returns the RMC registration.
+func (n *UbiNews) Service() *rmc.Service {
+	return &rmc.Service{
+		Protocol: rmc.ProtoUbiNews,
+		Methods: map[uint32]rmc.MethodHandler{
+			MethodGetNewsChannel: n.getNewsChannel,
+		},
+		Names: map[uint32]string{
+			MethodGetNewsChannel: "GetNewsChannel",
+		},
+	}
+}
+
+func (n *UbiNews) getNewsChannel(ctx *rmc.Context, _ *rmc.Message) ([]byte, error) {
+	ctx.Logger().Info("news channel requested", "peer", ctx.Peer)
+
+	channel := Gathering{
+		ID:              1,
+		MaxParticipants: 1,
+		Description:     "News",
+	}
+
+	w := qtypes.NewWriter()
+	channel.write(w)
+	w.String("News")
+	w.String("UbiNewsChannel")
+	w.String("en-US")
+	// Not subscribable: there is nothing to subscribe to, and offering it would
+	// invite a call we do not implement.
+	w.Bool(false)
+	return w.Bytes(), nil
+}
+
+// TrackingExt implements protocol 0x6F.
+type TrackingExt struct{}
+
+// Service returns the RMC registration.
+func (t *TrackingExt) Service() *rmc.Service {
+	return &rmc.Service{
+		Protocol: rmc.ProtoTrackingExt,
+		Methods: map[uint32]rmc.MethodHandler{
+			MethodIsTrackingSessionActive: t.isTrackingSessionActive,
+		},
+		Names: map[uint32]string{
+			MethodIsTrackingSessionActive: "IsTrackingSessionActive",
+		},
+	}
+}
+
+// isTrackingSessionActive reports whether telemetry is being collected.
+//
+// It is not. Saying so keeps the client from gathering and sending statistics
+// nobody will read.
+func (t *TrackingExt) isTrackingSessionActive(ctx *rmc.Context, _ *rmc.Message) ([]byte, error) {
+	ctx.Logger().Info("tracking session queried", "peer", ctx.Peer, "active", false)
+	return qtypes.NewWriter().Bool(false).Bytes(), nil
+}
