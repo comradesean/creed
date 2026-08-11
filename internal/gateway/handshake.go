@@ -58,22 +58,37 @@ type Connection struct {
 
 	SessionID uint8
 
-	// Outgoing sequence numbers. The player and telemetry virtual ports are
-	// independent connections and each counts from one.
-	mu          sync.Mutex
-	seqPlayer   uint16
-	seqTracking uint16
+	// Outgoing sequence numbers.
+	//
+	// There are four, because two independent things divide the space. The
+	// player and telemetry virtual ports are separate connections, and within
+	// each, the reliable and unreliable substreams are numbered separately.
+	// Drawing a reliable packet's number from the unreliable counter leaves
+	// the client waiting for a sequence number that will never arrive, which
+	// is exactly what a stalled fragmented transfer looks like.
+	mu  sync.Mutex
+	seq [4]uint16
 }
 
-// NextSequence returns the next outgoing sequence number for a virtual port.
-func (c *Connection) NextSequence(vport uint8) uint16 {
+// substream indexes the four outgoing sequence counters.
+func substream(vport uint8, reliable bool) int {
+	i := 0
+	if vport == trackingVPort {
+		i |= 1
+	}
+	if reliable {
+		i |= 2
+	}
+	return i
+}
+
+// NextSequence returns the next outgoing sequence number for a virtual port's
+// reliable or unreliable substream.
+func (c *Connection) NextSequence(vport uint8, reliable bool) uint16 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	seq := &c.seqPlayer
-	if vport == trackingVPort {
-		seq = &c.seqTracking
-	}
+	seq := &c.seq[substream(vport, reliable)]
 	if *seq == 0 {
 		*seq = 1
 	}

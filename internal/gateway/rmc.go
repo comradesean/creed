@@ -111,13 +111,14 @@ func (h *Handshake) onData(r Responder, peer net.Addr, p *prudp.Packet) error {
 
 // sendRMC transmits an RMC message as a DATA packet, fragmenting if needed.
 func (h *Handshake) sendRMC(r Responder, peer net.Addr, conn *Connection, req *prudp.Packet, body []byte) error {
-	// A message larger than the fragment limit is split across several
-	// packets. The final fragment is numbered zero, which is how the client
-	// knows the message is complete.
-	if len(body) <= prudp.MaxRMCPayload {
+	// A message that fits goes out unfragmented on the unreliable substream.
+	if len(body) < prudp.MaxRMCPayload {
 		return h.sendFragment(r, peer, conn, req, body, 0, false)
 	}
 
+	// Anything larger is split and sent reliably, so the client can reassemble
+	// it in order. Fragments are numbered from one, and the last is numbered
+	// zero to mark the end of the message.
 	var part uint8
 	for offset := 0; offset < len(body); {
 		end := offset + prudp.MaxRMCPayload
@@ -127,14 +128,14 @@ func (h *Handshake) sendRMC(r Responder, peer net.Addr, conn *Connection, req *p
 			last = true
 		}
 
-		number := part + 1
+		part++
+		number := part
 		if last {
 			number = 0
 		}
 		if err := h.sendFragment(r, peer, conn, req, body[offset:end], number, true); err != nil {
 			return err
 		}
-		part++
 		offset = end
 	}
 	return nil
@@ -153,7 +154,7 @@ func (h *Handshake) sendFragment(r Responder, peer net.Addr, conn *Connection, r
 		Flags:      flags,
 		SessionID:  req.SessionID,
 		Signature:  conn.SignatureFor(req.Source.Port),
-		SequenceID: conn.NextSequence(req.Source.Port),
+		SequenceID: conn.NextSequence(req.Source.Port, reliable),
 		PartNumber: part,
 		Payload:    body,
 	}
