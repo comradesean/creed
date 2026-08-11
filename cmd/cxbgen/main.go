@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 
 	"github.com/comradesean/acb-server/internal/cxb"
+	"github.com/comradesean/acb-server/internal/scimitar"
 )
 
 // blockNames are the settings blocks, in the order the reference archive lists
@@ -54,7 +55,8 @@ var blockNames = []string{
 
 func main() {
 	var (
-		strategy = flag.String("strategy", "names", "empty, names, or copy")
+		strategy = flag.String("strategy", "names", "empty, names, copy, or xml")
+		xmlDir   = flag.String("xml", "", "directory of <block>.xml files, for the xml strategy")
 		from     = flag.String("from", "", "archive to copy blocks from, for the copy strategy")
 		out      = flag.String("out", "", "output path (required)")
 		trailer  = flag.String("trailer", "", "trailer identifier")
@@ -72,7 +74,7 @@ func main() {
 		fail(fmt.Errorf("-out is required"))
 	}
 
-	archive, err := build(*strategy, *from, *trailer)
+	archive, err := build(*strategy, *from, *xmlDir, *trailer)
 	if err != nil {
 		fail(err)
 	}
@@ -101,7 +103,7 @@ func main() {
 	}
 }
 
-func build(strategy, from, trailer string) (*cxb.Archive, error) {
+func build(strategy, from, xmlDir, trailer string) (*cxb.Archive, error) {
 	a := &cxb.Archive{TrailerID: trailer}
 
 	switch strategy {
@@ -138,6 +140,29 @@ func build(strategy, from, trailer string) (*cxb.Archive, error) {
 			a.TrailerID = src.TrailerID
 		}
 		a.TrailerRest = src.TrailerRest
+		return a, nil
+
+	case "xml":
+		// Real settings, authored as XML and wrapped the way the game wraps
+		// them. Each block is one XML document in a Scimitar container.
+		//
+		// The containers are written stored rather than compressed, because no
+		// Go implementation of LZO2A exists. Whether the client accepts a
+		// stored chunk is the open question this strategy exists to answer.
+		if xmlDir == "" {
+			return nil, fmt.Errorf("the xml strategy needs -xml")
+		}
+		for _, name := range blockNames {
+			doc, err := os.ReadFile(filepath.Join(xmlDir, name+".xml"))
+			if err != nil {
+				return nil, fmt.Errorf("reading block %q: %w", name, err)
+			}
+			wrapped, err := scimitar.Build(doc, scimitar.CompressionNone)
+			if err != nil {
+				return nil, fmt.Errorf("wrapping block %q: %w", name, err)
+			}
+			a.Entries = append(a.Entries, cxb.Entry{Name: name, Data: wrapped})
+		}
 		return a, nil
 
 	default:
