@@ -15,11 +15,17 @@ import (
 	"github.com/comradesean/acb-server/internal/gateway"
 	"github.com/comradesean/acb-server/internal/onlineconfig"
 	"github.com/comradesean/acb-server/internal/prudp"
+	"github.com/comradesean/acb-server/internal/rmc"
+	"github.com/comradesean/acb-server/internal/services"
 )
 
 // accessKey is the Quazal access key for this title, recovered from the game
 // binaries as the -rvkey argument. It seeds the packet checksum.
 const accessKey = "HgBfd54p"
+
+// serverPID is the principal ID representing the secure server. Clients quote
+// it when asking for a ticket to reach us.
+const serverPID = 0x1000
 
 func main() {
 	if err := run(); err != nil {
@@ -35,7 +41,7 @@ func run() error {
 		authPort  = flag.Uint("auth-port", 21030, "UDP port for the authentication server")
 		rdvPort   = flag.Uint("rdv-port", 21031, "UDP port for the secure Rendez-Vous server")
 		captureTo = flag.String("capture", "", "directory to record raw datagrams into")
-		rc4Key    = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads (unconfirmed for PS3)")
+		rc4Key    = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
 		verbose   = flag.Bool("v", false, "verbose logging")
 	)
 	flag.Parse()
@@ -65,9 +71,9 @@ func run() error {
 		"rpcs3", "Settings > Network > IP swap list: onlineconfigservice.ubi.com="+addr,
 		"note", "Internet enabled must be set to Connected")
 
-	// Capture is what makes the first run useful: the byte order and the
-	// payload key are still unconfirmed for the PS3 build, and the client's
-	// opening SYN settles both.
+	// Capturing is cheap and every session is a regression corpus for the
+	// protocol work, so it stays available even though the wire format is now
+	// settled.
 	var capAuth, capRDV *gateway.Capture
 	if *captureTo != "" {
 		if err := os.MkdirAll(*captureTo, 0o755); err != nil {
@@ -96,12 +102,31 @@ func run() error {
 
 	errs := make(chan error, 3)
 
+	// Both endpoints serve the same protocols. The client is handed from one to
+	// the other during login, but which services it calls is up to it.
+	accounts := services.NewAccounts()
+	router := rmc.NewRouter()
+	router.Register(services.NewAuthentication(accounts).Service())
+
+	svcCfg := gateway.ServiceConfig{
+		Advertise:  addr,
+		SecurePort: uint16(*rdvPort),
+		ServerPID:  serverPID,
+	}
+
+	newHandshake := func(c *prudp.Codec) *gateway.Handshake {
+		h := gateway.NewHandshake(c, log)
+		h.Router = router
+		h.Config = svcCfg
+		return h
+	}
+
 	authCodec := newCodec()
 	auth := &gateway.Server{
 		Name:    "auth",
 		Codec:   authCodec,
 		Capture: capAuth,
-		Handler: gateway.NewHandshake(authCodec, log),
+		Handler: newHandshake(authCodec),
 		Log:     log,
 	}
 	go func() { errs <- auth.ListenAndServe(fmt.Sprintf(":%d", *authPort)) }()
@@ -111,7 +136,7 @@ func run() error {
 		Name:    "rdv",
 		Codec:   rdvCodec,
 		Capture: capRDV,
-		Handler: gateway.NewHandshake(rdvCodec, log),
+		Handler: newHandshake(rdvCodec),
 		Log:     log,
 	}
 	go func() { errs <- rdv.ListenAndServe(fmt.Sprintf(":%d", *rdvPort)) }()

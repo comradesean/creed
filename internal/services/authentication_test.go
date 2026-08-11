@@ -1,0 +1,240 @@
+package services
+
+import (
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/comradesean/acb-server/internal/auth"
+	"github.com/comradesean/acb-server/internal/qtypes"
+	"github.com/comradesean/acb-server/internal/rmc"
+)
+
+// capturedLogin is the RMC message the retail PS3 game actually sent on the
+// player virtual port, reassembled from a capture:
+//
+//	size 0x17, protocol 0x0A with the request bit, call 8, method 1,
+//	body "comradesean"
+const capturedLogin = "170000008a0800000001000000" + "0c00636f6d726164657365616e00"
+
+// capturedLoginTracking is the same call on the telemetry port, with call 13
+// and body "Tracking".
+const capturedLoginTracking = "140000008a0d00000001000000" + "0900547261636b696e6700"
+
+func testContext() *rmc.Context {
+	return &rmc.Context{
+		Advertise:  "192.168.1.100",
+		SecurePort: 21031,
+		ServerPID:  0x1000,
+	}
+}
+
+func newRouter() *rmc.Router {
+	r := rmc.NewRouter()
+	r.Register(NewAuthentication(NewAccounts()).Service())
+	return r
+}
+
+// Replaying the exact bytes the client sent is the closest thing to a real
+// test we can have without the console in the loop.
+func TestLoginFromCapturedTraffic(t *testing.T) {
+	raw, err := hex.DecodeString(capturedLogin)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	codec := rmc.NewCodec(binary.LittleEndian)
+	req, err := codec.Decode(raw)
+	if err != nil {
+		t.Fatalf("the captured call did not decode: %v", err)
+	}
+	if req.Protocol != rmc.ProtoAuthentication || req.MethodID != MethodLogin {
+		t.Fatalf("decoded %s method %d, want Authentication.Login", req.Protocol, req.MethodID)
+	}
+
+	ctx := testContext()
+	body, err := newRouter().Dispatch(ctx, req)
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+
+	if ctx.Account == nil {
+		t.Fatal("login did not establish an account")
+	}
+	if ctx.Account.Name != "comradesean" {
+		t.Errorf("account name = %q, want %q", ctx.Account.Name, "comradesean")
+	}
+
+	assertLoginResponse(t, ctx, body)
+}
+
+func TestTrackingLogin(t *testing.T) {
+	raw, err := hex.DecodeString(capturedLoginTracking)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req, err := rmc.NewCodec(binary.LittleEndian).Decode(raw)
+	if err != nil {
+		t.Fatalf("the captured telemetry call did not decode: %v", err)
+	}
+
+	ctx := testContext()
+	body, err := newRouter().Dispatch(ctx, req)
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if ctx.Account.Name != TrackingAccount {
+		t.Errorf("account name = %q, want %q", ctx.Account.Name, TrackingAccount)
+	}
+	// Telemetry must never be given a player identity.
+	if ctx.Account.PID != 105 {
+		t.Errorf("tracking PID = %d, want 105", ctx.Account.PID)
+	}
+	assertLoginResponse(t, ctx, body)
+}
+
+// assertLoginResponse checks the reply layout: result code, principal ID,
+// ticket, then the RVConnectionData that tells the client where to go next.
+func assertLoginResponse(t *testing.T, ctx *rmc.Context, body []byte) {
+	t.Helper()
+
+	r := qtypes.NewReader(body)
+
+	result, err := r.U32()
+	if err != nil {
+		t.Fatalf("reading result code: %v", err)
+	}
+	if result != rmc.ResultSuccess {
+		t.Errorf("result code = %#08x, want %#08x", result, rmc.ResultSuccess)
+	}
+
+	pid, err := r.U32()
+	if err != nil {
+		t.Fatalf("reading PID: %v", err)
+	}
+	if pid != ctx.Account.PID {
+		t.Errorf("PID = %d, want %d", pid, ctx.Account.PID)
+	}
+
+	ticket, err := r.Buffer()
+	if err != nil {
+		t.Fatalf("reading ticket: %v", err)
+	}
+	if len(ticket) == 0 {
+		t.Error("no ticket issued")
+	}
+	// The ticket must actually be a ticket for this principal.
+	if _, err := auth.Decode(ticket, pid, auth.PasswordPS3NP); err != nil {
+		t.Errorf("issued ticket does not verify: %v", err)
+	}
+
+	url, err := r.String()
+	if err != nil {
+		t.Fatalf("reading station URL: %v", err)
+	}
+	// This URL is the entire point of the response: it is how the client
+	// discovers the secure server.
+	for _, want := range []string{
+		"prudps:/",
+		"address=192.168.1.100",
+		"port=21031",
+		"stream=3",
+		"PID=4096",
+	} {
+		if !strings.Contains(url, want) {
+			t.Errorf("station URL %q is missing %q", url, want)
+		}
+	}
+
+	if n, err := r.ListLen(); err != nil || n != 0 {
+		t.Errorf("special protocol list = %d, %v; want 0", n, err)
+	}
+	if _, err := r.String(); err != nil {
+		t.Errorf("reading special protocol URL: %v", err)
+	}
+	if _, err := r.String(); err != nil {
+		t.Errorf("reading server build: %v", err)
+	}
+	if r.Remaining() != 0 {
+		t.Errorf("%d unread bytes at the end of the response", r.Remaining())
+	}
+}
+
+// A player must keep the same identity across reconnects, otherwise their
+// friends list and session membership break every time they log in.
+func TestPrincipalIDsAreStable(t *testing.T) {
+	a := NewAccounts()
+
+	first := a.Lookup("comradesean").PID
+	if second := a.Lookup("comradesean").PID; first != second {
+		t.Errorf("PID changed between lookups: %d then %d", first, second)
+	}
+	if a.Lookup("someoneelse").PID == first {
+		t.Error("two different names collided onto one PID")
+	}
+	// Names are matched case-insensitively so that a differently-cased login
+	// is the same player.
+	if a.Lookup("ComradeSean").PID != first {
+		t.Error("PID is case sensitive; it should not be")
+	}
+	// Telemetry must not be reachable as a player name.
+	if a.Lookup(TrackingAccount).PID == first {
+		t.Error("the telemetry account collided with a player")
+	}
+}
+
+func TestRequestTicket(t *testing.T) {
+	const source, target = uint32(0x20000), uint32(0x1000)
+
+	body := qtypes.NewWriter().U32(source).U32(target).Bytes()
+	req := &rmc.Message{
+		Protocol:  rmc.ProtoAuthentication,
+		MethodID:  MethodRequestTicket,
+		IsRequest: true,
+		CallID:    9,
+		Body:      body,
+	}
+
+	out, err := newRouter().Dispatch(testContext(), req)
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+
+	r := qtypes.NewReader(out)
+	if code, err := r.U32(); err != nil || code != rmc.ResultSuccess {
+		t.Errorf("result code = %#08x, %v", code, err)
+	}
+	ticket, err := r.Buffer()
+	if err != nil {
+		t.Fatalf("reading ticket: %v", err)
+	}
+
+	decoded, err := auth.Decode(ticket, source, auth.PasswordPS3NP)
+	if err != nil {
+		t.Fatalf("issued ticket does not verify: %v", err)
+	}
+	if decoded.ServerPID != target {
+		t.Errorf("ticket targets %#x, want %#x", decoded.ServerPID, target)
+	}
+}
+
+// An unknown call must surface as an unimplemented error rather than a generic
+// failure, since that is how we discover what to build next.
+func TestUnknownMethodIsReportedAsUnimplemented(t *testing.T) {
+	req := &rmc.Message{
+		Protocol:  rmc.ProtoAuthentication,
+		MethodID:  99,
+		IsRequest: true,
+	}
+	_, err := newRouter().Dispatch(testContext(), req)
+	if err == nil {
+		t.Fatal("an unknown method succeeded")
+	}
+	var unimpl *rmc.ErrUnimplemented
+	if !errors.As(err, &unimpl) {
+		t.Errorf("error is %T, want *rmc.ErrUnimplemented", err)
+	}
+}

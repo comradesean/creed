@@ -1,0 +1,172 @@
+package gateway
+
+import (
+	"errors"
+	"fmt"
+	"net"
+
+	"github.com/comradesean/acb-server/internal/prudp"
+	"github.com/comradesean/acb-server/internal/rmc"
+)
+
+// ServiceConfig is what handlers need to know about this server.
+type ServiceConfig struct {
+	// Advertise is the address clients should be told to reach us on.
+	Advertise string
+
+	// SecurePort is the UDP port of the secure Rendez-Vous server.
+	SecurePort uint16
+
+	// ServerPID is the principal ID representing the secure server.
+	ServerPID uint32
+}
+
+// onData handles a DATA packet, which carries an RMC call.
+//
+// The packet is acknowledged first and answered second. The client retransmits
+// until it sees the acknowledgement, so delaying it behind a slow handler
+// causes duplicate calls.
+func (h *Handshake) onData(r Responder, peer net.Addr, p *prudp.Packet) error {
+	if err := h.reply(r, peer, h.ack(p)); err != nil {
+		return fmt.Errorf("acknowledging DATA: %w", err)
+	}
+
+	if h.Router == nil {
+		return nil
+	}
+
+	if err := h.Codec.Unseal(p); err != nil {
+		h.log().Warn("could not decrypt DATA payload", "peer", peer, "err", err)
+		return nil
+	}
+
+	msg, err := h.rmcCodec().Decode(p.Payload)
+	if err != nil {
+		h.log().Warn("could not decode RMC message",
+			"peer", peer, "err", err, "hex", fmt.Sprintf("%x", p.Payload))
+		return nil
+	}
+
+	if !msg.IsRequest {
+		// The client answering one of our own calls. Nothing consumes these
+		// yet, but seeing them is useful.
+		h.log().Info("RMC response from client", "peer", peer, "msg", msg.String())
+		return nil
+	}
+
+	conn := h.Registry.Get(peer)
+	ctx := &rmc.Context{
+		Peer:       peer,
+		VPort:      p.Source.Port,
+		Advertise:  h.Config.Advertise,
+		SecurePort: h.Config.SecurePort,
+		ServerPID:  h.Config.ServerPID,
+		Log:        h.log(),
+	}
+	if conn.Name != "" {
+		ctx.Account = &rmc.Account{PID: conn.PrincipalID, Name: conn.Name}
+	}
+
+	h.log().Info("RMC call",
+		"peer", peer, "vport", p.Source.Port,
+		"call", h.Router.Describe(msg), "callID", msg.CallID)
+
+	body, err := h.Router.Dispatch(ctx, msg)
+
+	// A handler may have established who the caller is.
+	if ctx.Account != nil {
+		conn.PrincipalID = ctx.Account.PID
+		conn.Name = ctx.Account.Name
+	}
+
+	var out []byte
+	switch {
+	case err == nil:
+		out = h.rmcCodec().EncodeResponse(msg, body)
+
+	case isUnimplemented(err):
+		// This is the normal way we find out what the client wants next, so
+		// report it loudly rather than as a routine failure.
+		h.log().Warn("UNIMPLEMENTED",
+			"protocol", msg.Protocol, "method", msg.MethodID,
+			"callID", msg.CallID, "body", fmt.Sprintf("%x", msg.Body))
+		out = h.rmcCodec().EncodeError(msg, rmc.ErrCoreAccessDenied)
+
+	default:
+		var rerr rmc.Error
+		code := uint32(rmc.ErrCoreAccessDenied)
+		if errors.As(err, &rerr) {
+			code = rerr.Code()
+		}
+		h.log().Error("RMC handler failed",
+			"call", h.Router.Describe(msg), "err", err, "code", fmt.Sprintf("%#08x", code))
+		out = h.rmcCodec().EncodeError(msg, code)
+	}
+
+	return h.sendRMC(r, peer, conn, p, out)
+}
+
+// sendRMC transmits an RMC message as a DATA packet, fragmenting if needed.
+func (h *Handshake) sendRMC(r Responder, peer net.Addr, conn *Connection, req *prudp.Packet, body []byte) error {
+	// A message larger than the fragment limit is split across several
+	// packets. The final fragment is numbered zero, which is how the client
+	// knows the message is complete.
+	if len(body) <= prudp.MaxRMCPayload {
+		return h.sendFragment(r, peer, conn, req, body, 0, false)
+	}
+
+	var part uint8
+	for offset := 0; offset < len(body); {
+		end := offset + prudp.MaxRMCPayload
+		last := false
+		if end >= len(body) {
+			end = len(body)
+			last = true
+		}
+
+		number := part + 1
+		if last {
+			number = 0
+		}
+		if err := h.sendFragment(r, peer, conn, req, body[offset:end], number, true); err != nil {
+			return err
+		}
+		part++
+		offset = end
+	}
+	return nil
+}
+
+func (h *Handshake) sendFragment(r Responder, peer net.Addr, conn *Connection, req *prudp.Packet, body []byte, part uint8, reliable bool) error {
+	flags := prudp.FlagNeedAck | prudp.FlagHasSize
+	if reliable {
+		flags |= prudp.FlagReliable
+	}
+
+	out := &prudp.Packet{
+		Source:     req.Dest,
+		Dest:       req.Source,
+		Type:       prudp.TypeData,
+		Flags:      flags,
+		SessionID:  req.SessionID,
+		Signature:  conn.SignatureFor(req.Source.Port),
+		SequenceID: conn.NextSequence(req.Source.Port),
+		PartNumber: part,
+		Payload:    body,
+	}
+
+	raw, err := h.Codec.Encode(out)
+	if err != nil {
+		return fmt.Errorf("encoding RMC response: %w", err)
+	}
+	return r.Send(peer, raw)
+}
+
+func (h *Handshake) rmcCodec() *rmc.Codec {
+	return rmc.NewCodec(h.Codec.ByteOrder)
+}
+
+func isUnimplemented(err error) bool {
+	var u *rmc.ErrUnimplemented
+	return errors.As(err, &u)
+}

@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/comradesean/acb-server/internal/prudp"
+	"github.com/comradesean/acb-server/internal/rmc"
 )
 
 // trackingVPort is the virtual port the telemetry pseudo-user connects on.
@@ -52,7 +53,42 @@ type Connection struct {
 	// PrincipalID is the Quazal account this connection is bound to.
 	PrincipalID uint32
 
+	// Name is the account name the client logged in with.
+	Name string
+
 	SessionID uint8
+
+	// Outgoing sequence numbers. The player and telemetry virtual ports are
+	// independent connections and each counts from one.
+	mu          sync.Mutex
+	seqPlayer   uint16
+	seqTracking uint16
+}
+
+// NextSequence returns the next outgoing sequence number for a virtual port.
+func (c *Connection) NextSequence(vport uint8) uint16 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	seq := &c.seqPlayer
+	if vport == trackingVPort {
+		seq = &c.seqTracking
+	}
+	if *seq == 0 {
+		*seq = 1
+	}
+	v := *seq
+	*seq++
+	return v
+}
+
+// SignatureFor returns the signature to stamp on packets sent to a virtual
+// port. Quoting the wrong one makes the client discard the packet.
+func (c *Connection) SignatureFor(vport uint8) uint32 {
+	if vport == trackingVPort {
+		return c.TrackingSignature
+	}
+	return c.PlayerSignature
 }
 
 // Registry holds the live connections.
@@ -122,6 +158,13 @@ type Handshake struct {
 
 	// SessionKey decrypts the CONNECT challenge.
 	SessionKey []byte
+
+	// Router dispatches the RMC calls carried in DATA packets. When nil, DATA
+	// packets are acknowledged but not answered.
+	Router *rmc.Router
+
+	// Config is what handlers are told about this server.
+	Config ServiceConfig
 }
 
 // NewHandshake builds a Handshake with the default session key.
@@ -151,6 +194,8 @@ func (h *Handshake) HandlePacket(r Responder, peer net.Addr, p *prudp.Packet) er
 			return err
 		}
 		return h.reply(r, peer, reply)
+	case prudp.TypeData:
+		return h.onData(r, peer, p)
 	case prudp.TypePing:
 		return h.reply(r, peer, h.ack(p))
 	case prudp.TypeDisconnect:
@@ -158,7 +203,7 @@ func (h *Handshake) HandlePacket(r Responder, peer net.Addr, p *prudp.Packet) er
 		defer h.Registry.Remove(peer)
 		return h.reply(r, peer, h.ack(p))
 	default:
-		// DATA belongs to the RMC layer; NATPING to the traversal layer.
+		// NATPING belongs to the traversal layer, which is not built yet.
 		return nil
 	}
 }

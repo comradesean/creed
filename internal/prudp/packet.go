@@ -133,6 +133,10 @@ const (
 
 	// MaxDatagram is a comfortable upper bound for a single UDP payload.
 	MaxDatagram = 4096
+
+	// MaxRMCPayload is the largest RMC message carried in one packet. Anything
+	// longer is split into fragments, with the last one numbered zero.
+	MaxRMCPayload = 963
 )
 
 var (
