@@ -1,0 +1,168 @@
+// Command cxbgen builds game settings archives.
+//
+// The client asks for an archive whose name encodes its own replication schema
+// version, so no archive from another build will be accepted. Until the real
+// one can be produced, this generates candidates to test against the client and
+// narrow down what it requires.
+//
+// The strategies form a ladder from least to most content. Running them in
+// order and watching where the client's behaviour changes is what identifies
+// which part is actually checked.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/comradesean/acb-server/internal/cxb"
+)
+
+// blockNames are the settings blocks, in the order the reference archive lists
+// them. Every one corresponds to a replication class named in the game binary.
+var blockNames = []string{
+	"abilitymanagermulti",
+	"communityinfo",
+	"custommanagermulti",
+	"gamemodemanagermulti",
+	"gamemodeparams_advteamwanted",
+	"gamemodeparams_advwanted",
+	"gamemodeparams_assassinate",
+	"gamemodeparams_catsmice",
+	"gamemodeparams_free",
+	"gamemodeparams_pacman",
+	"gamemodeparams_teamvip",
+	"gamemodeparams_teamwanted",
+	"gamemodeparams_vip",
+	"gamemodeparams_wanted_2",
+	"gamemode_advteamwanted",
+	"gamemode_advwanted",
+	"gamemode_assassinate",
+	"gamemode_catsmice",
+	"gamemode_free",
+	"gamemode_pacman",
+	"gamemode_teamvip",
+	"gamemode_teamwanted",
+	"gamemode_vip",
+	"gamemode_wanted_2",
+	"globalparams",
+	"levelxpmanager",
+	"mapmanagermulti",
+	"scorebonusmanager",
+}
+
+func main() {
+	var (
+		strategy = flag.String("strategy", "names", "empty, names, or copy")
+		from     = flag.String("from", "", "archive to copy blocks from, for the copy strategy")
+		out      = flag.String("out", "", "output path (required)")
+		trailer  = flag.String("trailer", "", "trailer identifier")
+		describe = flag.String("describe", "", "describe an existing archive and exit")
+	)
+	flag.Parse()
+
+	if *describe != "" {
+		if err := describeArchive(*describe); err != nil {
+			fail(err)
+		}
+		return
+	}
+	if *out == "" {
+		fail(fmt.Errorf("-out is required"))
+	}
+
+	archive, err := build(*strategy, *from, *trailer)
+	if err != nil {
+		fail(err)
+	}
+
+	data, err := cxb.Build(archive)
+	if err != nil {
+		fail(err)
+	}
+
+	// Round-trip what we produced. An archive the parser cannot read is
+	// certainly one the client cannot read.
+	if _, err := cxb.Parse(data); err != nil {
+		fail(fmt.Errorf("generated archive does not parse: %w", err))
+	}
+
+	if err := os.MkdirAll(filepath.Dir(*out), 0o755); err != nil {
+		fail(err)
+	}
+	if err := os.WriteFile(*out, data, 0o644); err != nil {
+		fail(err)
+	}
+
+	fmt.Printf("wrote %s: %d blocks, %d bytes\n", *out, len(archive.Entries), len(data))
+	for _, e := range archive.Entries {
+		fmt.Printf("  %-32s %d\n", e.Name, len(e.Data))
+	}
+}
+
+func build(strategy, from, trailer string) (*cxb.Archive, error) {
+	a := &cxb.Archive{TrailerID: trailer}
+
+	switch strategy {
+	case "empty":
+		// Nothing but a directory terminator. Tests whether the client needs
+		// any settings at all, or will fall back to built-in defaults.
+		return a, nil
+
+	case "names":
+		// Every block present but empty. Tests whether the client checks that
+		// the blocks it expects exist, separately from their contents.
+		for _, n := range blockNames {
+			a.Entries = append(a.Entries, cxb.Entry{Name: n})
+		}
+		return a, nil
+
+	case "copy":
+		// Real blocks from another build's archive under a new name. Tests
+		// whether the contents are checked against this build's schema, as
+		// opposed to merely being well formed.
+		if from == "" {
+			return nil, fmt.Errorf("the copy strategy needs -from")
+		}
+		data, err := os.ReadFile(from)
+		if err != nil {
+			return nil, err
+		}
+		src, err := cxb.Parse(data)
+		if err != nil {
+			return nil, fmt.Errorf("parsing %s: %w", from, err)
+		}
+		a.Entries = src.Entries
+		if trailer == "" {
+			a.TrailerID = src.TrailerID
+		}
+		a.TrailerRest = src.TrailerRest
+		return a, nil
+
+	default:
+		return nil, fmt.Errorf("unknown strategy %q", strategy)
+	}
+}
+
+func describeArchive(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	a, err := cxb.Parse(data)
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("%s: %d bytes, %d blocks, trailer %q\n", filepath.Base(path), len(data), len(a.Entries), a.TrailerID)
+	for _, e := range a.Entries {
+		fmt.Printf("  %-32s offset %-8d size %d\n", e.Name, e.Offset, e.Size)
+	}
+	return nil
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "error:", err)
+	os.Exit(1)
+}

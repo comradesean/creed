@@ -30,14 +30,33 @@ type GameFile struct {
 // gamesettings_C<n>_D<n>_S<n>.cxb, where the numbers identify the content, data
 // and settings revisions the client was built against.
 type GameInfo struct {
-	// Files is the storage contents. A file that is not present here is still
-	// reported back to the client, because refusing the lookup stops the lobby
-	// from coming up and the client does not appear to check what it gets.
+	// Sizes reports the size of a stored item, and whether it exists. The
+	// listing must agree with what the store will actually serve: reporting a
+	// size we then fail to deliver is a difference the client could notice, and
+	// would be an awkward way to fail an experiment.
+	Sizes func(name string) (uint32, bool)
+
+	// Files overrides Sizes for particular names, for testing.
 	Files map[string]uint32
 }
 
-// NewGameInfo builds the service with empty storage.
-func NewGameInfo() *GameInfo { return &GameInfo{Files: map[string]uint32{}} }
+// NewGameInfo builds the service, sizing entries from a store.
+func NewGameInfo(sizes func(string) (uint32, bool)) *GameInfo {
+	return &GameInfo{Sizes: sizes, Files: map[string]uint32{}}
+}
+
+// sizeOf reports the size to advertise for an item.
+func (g *GameInfo) sizeOf(name string) (uint32, bool) {
+	if size, ok := g.Files[name]; ok {
+		return size, true
+	}
+	if g.Sizes != nil {
+		if size, ok := g.Sizes(name); ok {
+			return size, true
+		}
+	}
+	return defaultGameFileSize, false
+}
 
 // Service returns the RMC registration.
 func (g *GameInfo) Service() *rmc.Service {
@@ -70,10 +89,7 @@ func (g *GameInfo) getFileList(ctx *rmc.Context, req *rmc.Message) ([]byte, erro
 		return nil, fmt.Errorf("reading file name: %w", err)
 	}
 
-	size, known := g.Files[name]
-	if !known {
-		size = defaultGameFileSize
-	}
+	size, known := g.sizeOf(name)
 
 	ctx.Logger().Info("game storage lookup",
 		"peer", ctx.Peer, "name", name,

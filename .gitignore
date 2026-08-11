@@ -30,3 +30,4 @@ Thumbs.db
 
 # persistent store contents (game data, not ours to redistribute)
 /store/
+/store/experiments/

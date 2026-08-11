@@ -20,7 +20,7 @@ func TestGetFileListFromCapturedTraffic(t *testing.T) {
 	}
 
 	router := rmc.NewRouter()
-	router.Register(NewGameInfo().Service())
+	router.Register(NewGameInfo(nil).Service())
 
 	out, err := router.Dispatch(&rmc.Context{}, &rmc.Message{
 		Protocol:  rmc.ProtoGameInfo,

@@ -110,8 +110,11 @@ func Parse(data []byte) (*Archive, error) {
 		pos += entryLen
 	}
 
-	if len(a.Entries) == 0 {
-		return nil, fmt.Errorf("%w: no directory entries", ErrMalformed)
+	// A directory that reaches its trailer immediately is structurally valid,
+	// describing an archive with no blocks. Whether the client accepts one is a
+	// separate question, and one worth being able to ask.
+	if a.TrailerID == "" && len(a.Entries) == 0 {
+		return nil, fmt.Errorf("%w: no directory and no trailer", ErrMalformed)
 	}
 
 	// Blocks follow the directory, concatenated in order.
@@ -130,6 +133,58 @@ func Parse(data []byte) (*Archive, error) {
 		return nil, fmt.Errorf("%w: %d trailing bytes after the last block", ErrMalformed, len(data)-pos)
 	}
 	return a, nil
+}
+
+// Build encodes an archive.
+//
+// Each entry's recorded size is taken from its data rather than its Size field,
+// so a caller cannot accidentally produce a directory that disagrees with the
+// payload.
+func Build(a *Archive) ([]byte, error) {
+	for _, e := range a.Entries {
+		if len(e.Name) >= nameLen {
+			return nil, fmt.Errorf("cxb: entry name %q does not fit in %d bytes", e.Name, nameLen)
+		}
+		if s := strconv.Itoa(len(e.Data)); len(s) >= sizeLen {
+			return nil, fmt.Errorf("cxb: entry %q is too large to record its size", e.Name)
+		}
+	}
+	if len(a.TrailerID) >= nameLen {
+		return nil, fmt.Errorf("cxb: trailer identifier %q does not fit", a.TrailerID)
+	}
+
+	var out []byte
+	for _, e := range a.Entries {
+		out = appendField(out, e.Name, nameLen)
+		out = appendField(out, strconv.Itoa(len(e.Data)), sizeLen)
+	}
+
+	trailerID := a.TrailerID
+	if trailerID == "" {
+		// The directory ends at the first record whose name is numeric, so the
+		// trailer must have one even when we have nothing meaningful to put
+		// there.
+		trailerID = "0"
+	}
+	out = appendField(out, trailerID, nameLen)
+
+	rest := a.TrailerRest
+	if len(rest) > sizeLen {
+		rest = rest[:sizeLen]
+	}
+	out = append(out, rest...)
+	out = append(out, make([]byte, sizeLen-len(rest))...)
+
+	for _, e := range a.Entries {
+		out = append(out, e.Data...)
+	}
+	return out, nil
+}
+
+// appendField writes a NUL-padded fixed-width ASCII field.
+func appendField(dst []byte, s string, width int) []byte {
+	dst = append(dst, s...)
+	return append(dst, make([]byte, width-len(s))...)
 }
 
 // trimField reads a NUL-padded fixed-width ASCII field.

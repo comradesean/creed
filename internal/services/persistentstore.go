@@ -75,6 +75,16 @@ func (p *PersistentStore) Archives() []string {
 	return matches
 }
 
+// SizeOf reports the size of a stored item, so the listing service can
+// advertise exactly what will be delivered.
+func (p *PersistentStore) SizeOf(name string) (uint32, bool) {
+	content, source := p.load(nil, name)
+	if source == "not found" || source == "rejected item name" || source == "no store directory configured" {
+		return 0, false
+	}
+	return uint32(len(content)), true
+}
+
 // Service returns the RMC registration.
 func (p *PersistentStore) Service() *rmc.Service {
 	return &rmc.Service{
@@ -173,6 +183,9 @@ func (p *PersistentStore) load(ctx *rmc.Context, name string) (content []byte, s
 // warnOnce reports a substitution a single time per item, since the client
 // asks repeatedly.
 func (p *PersistentStore) warnOnce(ctx *rmc.Context, name, message string) {
+	if ctx == nil {
+		return
+	}
 	p.mu.Lock()
 	seen := p.warned[name]
 	p.warned[name] = true
