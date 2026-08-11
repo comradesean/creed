@@ -44,8 +44,15 @@ func (c *Codec) Checksum(data []byte) byte {
 	if len(data) == 0 {
 		return 0
 	}
+	return c.checksumWith(data, c.setting(DecodeVPort(data[0]).Type))
+}
 
-	base := c.setting(DecodeVPort(data[0]).Type)
+// checksumWith computes the checksum using an explicit base, which lets the
+// analysis code solve for an unknown base rather than search for one.
+func (c *Codec) checksumWith(data []byte, base byte) byte {
+	if len(data) == 0 {
+		return 0
+	}
 
 	var sum uint32
 	words := len(data) / 4
