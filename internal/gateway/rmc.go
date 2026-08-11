@@ -4,10 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"time"
 
 	"github.com/comradesean/acb-server/internal/prudp"
 	"github.com/comradesean/acb-server/internal/rmc"
 )
+
+// defaultFragmentDelay paces the packets of a fragmented response.
+const defaultFragmentDelay = 2 * time.Millisecond
 
 // ServiceConfig is what handlers need to know about this server.
 type ServiceConfig struct {
@@ -116,9 +120,21 @@ func (h *Handshake) sendRMC(r Responder, peer net.Addr, conn *Connection, req *p
 		return h.sendFragment(r, peer, conn, req, body, 0, false)
 	}
 
-	// Anything larger is split and sent reliably, so the client can reassemble
-	// it in order. Fragments are numbered from one, and the last is numbered
-	// zero to mark the end of the message.
+	// Anything larger is paced, which takes long enough that it must not run on
+	// the receive path: blocking there would drop the acknowledgements the
+	// client sends back during the transfer.
+	go func() {
+		if err := h.sendFragments(r, peer, conn, req, body); err != nil {
+			h.log().Error("fragmented send failed", "peer", peer, "err", err)
+		}
+	}()
+	return nil
+}
+
+// sendFragments splits a large message across several packets.
+func (h *Handshake) sendFragments(r Responder, peer net.Addr, conn *Connection, req *prudp.Packet, body []byte) error {
+	// Fragments are numbered from one, and the last is numbered zero to mark
+	// the end of the message.
 	var part uint8
 	for offset := 0; offset < len(body); {
 		end := offset + prudp.MaxRMCPayload
@@ -137,8 +153,25 @@ func (h *Handshake) sendRMC(r Responder, peer net.Addr, conn *Connection, req *p
 			return err
 		}
 		offset = end
+
+		// Pace the burst. A large response is dozens of packets, and sending
+		// them back to back overruns the receiver: under emulation the guest's
+		// socket buffer is small and is not drained until the game next runs.
+		// The reference server does the same for the same reason.
+		if !last {
+			h.pause()
+		}
 	}
 	return nil
+}
+
+// pause waits between fragments.
+func (h *Handshake) pause() {
+	delay := h.FragmentDelay
+	if delay <= 0 {
+		delay = defaultFragmentDelay
+	}
+	time.Sleep(delay)
 }
 
 func (h *Handshake) sendFragment(r Responder, peer net.Addr, conn *Connection, req *prudp.Packet, body []byte, part uint8, reliable bool) error {
@@ -157,6 +190,9 @@ func (h *Handshake) sendFragment(r Responder, peer net.Addr, conn *Connection, r
 		SequenceID: conn.NextSequence(req.Source.Port, reliable),
 		PartNumber: part,
 		Payload:    body,
+		// Fragments are compressed: fewer bytes on the wire means fewer
+		// packets in the burst, which is what the receiver struggles with.
+		Compressed: reliable,
 	}
 
 	raw, err := h.Codec.Encode(out)

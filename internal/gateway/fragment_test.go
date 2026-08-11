@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"testing"
+	"time"
 
 	"github.com/comradesean/acb-server/internal/prudp"
 )
@@ -51,8 +52,11 @@ func TestFragmentedResponseUsesTheReliableSubstream(t *testing.T) {
 	// Now one that must be fragmented.
 	large := bytes.Repeat([]byte{0xBB}, prudp.MaxRMCPayload*3+17)
 	rec.sent = nil
-	if err := h.sendRMC(rec, testPeer(), conn, syn, large); err != nil {
-		t.Fatalf("sendRMC large: %v", err)
+	// Call the fragment path directly: sendRMC hands it to a goroutine so the
+	// receive loop is not blocked by pacing.
+	h.FragmentDelay = time.Microsecond
+	if err := h.sendFragments(rec, testPeer(), conn, syn, large); err != nil {
+		t.Fatalf("sendFragments: %v", err)
 	}
 	if len(rec.sent) != 4 {
 		t.Fatalf("large response used %d packets, want 4", len(rec.sent))

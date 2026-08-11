@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/comradesean/acb-server/internal/auth"
 	"github.com/comradesean/acb-server/internal/prudp"
@@ -183,6 +184,10 @@ type Handshake struct {
 
 	// Config is what handlers are told about this server.
 	Config ServiceConfig
+
+	// FragmentDelay paces the packets of a fragmented response. Zero selects a
+	// default.
+	FragmentDelay time.Duration
 }
 
 // NewHandshake builds a Handshake with the default session key.
