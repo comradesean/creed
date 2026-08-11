@@ -196,11 +196,35 @@ Reward asset identifiers found in the forges: `CU_Altair_Uplay_OverrideBuilder`,
 `_Ezio_Ultimate_NoHood_UPLAY_OverrideBuilder`, and `LGS304_TrajanMarket` for the bonus location.
 Unit costs live on the server, not the client, so they are ours to define.
 
-## Open questions
+## Confirmed against live traffic
 
-- **The RC4 payload key for PS3.** The PC server uses `CD&ML`, which does not appear anywhere in the
-  PS3 binaries. The 48-byte key also present in the PC server is for the peer-to-peer
-  duplicated-objects stream, not for RMC. Resolve against captured traffic.
-- **Header byte order.** Quazal serialises little endian on PC. PS3 is big-endian PowerPC and
-  Quazal historically keeps the wire little endian regardless, but this is unconfirmed. `Codec`
-  takes it as a parameter for that reason.
+A capture of the retail PS3 game under RPCS3 settled everything that had been derived or guessed.
+94 packets, 0 checksum failures.
+
+- **Checksum base is `0x94`**, unanimous across every secure-stream packet in two separate sessions
+  (125 packets, then 94). This confirms the access key `HgBfd54p` was extracted correctly.
+- **The RC4 payload key is `CD&ML`** — the same as the PC build, despite the literal being absent
+  from the PS3 binaries. All 54 encrypted payloads recovered with it.
+- **The wire is little endian**, even though the PS3 is a big-endian machine. The proof is a Quazal
+  string length: the client sends `0c 00` followed by `comradesean\0`, and 12 is exactly the length
+  of that string including its terminator. Read big endian the length would be 3072.
+
+The opening exchange, verbatim from the capture:
+
+```
+in  SYN      NEED_ACK           OldRVSec:15 -> OldRVSec:1   sess=0x00 seq=0
+out SYN      ACK                OldRVSec:1  -> OldRVSec:15  sess=0x00 seq=0
+in  CONNECT  RELIABLE|NEED_ACK  OldRVSec:15 -> OldRVSec:1   sess=0xf6 seq=1  (no payload)
+out CONNECT  ACK                OldRVSec:1  -> OldRVSec:15  sess=0xf6 seq=1
+in  DATA     RELIABLE|NEED_ACK  OldRVSec:15 -> OldRVSec:1   sess=0xf6 seq=2
+      Authentication.1 request callID=8, body: "comradesean"
+```
+
+Two observations worth recording:
+
+- **CONNECT carries no payload here.** The challenge exchange the PC server implements does not
+  happen on this path, so the session key never comes into it.
+- **Both virtual ports call `Login` (method 1)**, the player port with the player's own name and the
+  telemetry port with `Tracking`. The PC reference describes method 1 as reserved for the telemetry
+  pseudo-user and real players using `LoginEx`; the PS3 build does not follow that, at least not for
+  the first call.

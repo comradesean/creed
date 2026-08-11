@@ -14,6 +14,7 @@ import (
 
 	"github.com/comradesean/acb-server/internal/gateway"
 	"github.com/comradesean/acb-server/internal/prudp"
+	"github.com/comradesean/acb-server/internal/rmc"
 )
 
 func main() {
@@ -205,6 +206,7 @@ func dumpPackets(records []gateway.Record, order binary.ByteOrder, base byte, ke
 					keyWins[string(k.Key)]++
 					if verbose {
 						fmt.Printf("        %s\n", k)
+						describeRMC(order, k.Payload)
 					}
 				}
 			}
@@ -236,6 +238,36 @@ func dumpPackets(records []gateway.Record, order binary.ByteOrder, base byte, ke
 		}
 		fmt.Printf("    %-12q %d/%d  %s\n", k, n, withData, verdict)
 	}
+}
+
+// describeRMC decodes a recovered payload as an RMC message, which is what
+// DATA packets on the secure stream carry.
+func describeRMC(order binary.ByteOrder, payload []byte) {
+	msg, err := rmc.NewCodec(order).Decode(payload)
+	if err != nil {
+		fmt.Printf("        rmc: not decodable: %v\n          %x\n", err, payload)
+		return
+	}
+	fmt.Printf("        rmc: %s\n", msg)
+	if len(msg.Body) > 0 {
+		fmt.Printf("          body %d bytes: %x\n", len(msg.Body), msg.Body)
+		if s, ok := leadingString(order, msg.Body); ok {
+			fmt.Printf("          leading string: %q\n", s)
+		}
+	}
+}
+
+// leadingString reads a Quazal string from the front of a buffer: a 16-bit
+// length that includes the terminating NUL, then the bytes.
+func leadingString(order binary.ByteOrder, body []byte) (string, bool) {
+	if len(body) < 2 {
+		return "", false
+	}
+	n := int(order.Uint16(body[:2]))
+	if n < 1 || 2+n > len(body) {
+		return "", false
+	}
+	return string(body[2 : 2+n-1]), true
 }
 
 func splitComma(s string) []string {

@@ -137,12 +137,12 @@ func (k KeyCandidate) String() string {
 
 // CandidateKeys are the RC4 keys worth trying first.
 //
-// "CD&ML" is what the PC community server uses for this title. It does not
-// appear as a literal anywhere in the PS3 binaries, so it may well be wrong
-// here, but it costs nothing to try first.
+// "CD&ML" is confirmed: it recovered every encrypted payload in a capture of
+// the retail PS3 game. It is the same key the PC build uses, which was not a
+// foregone conclusion, since the literal appears nowhere in the PS3 binaries.
 var CandidateKeys = [][]byte{
 	[]byte("CD&ML"),
-	[]byte("HgBfd54p"), // the access key, in case the two coincide
+	[]byte("HgBfd54p"), // the access key, in case a later title reuses it
 }
 
 // TryRC4Keys attempts to recover a secure-stream payload using each candidate
