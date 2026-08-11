@@ -5,7 +5,9 @@ import (
 	"math/rand/v2"
 	"net"
 	"sync"
+	"time"
 
+	"github.com/comradesean/acb-server/internal/npticket"
 	"github.com/comradesean/acb-server/internal/qtypes"
 	"github.com/comradesean/acb-server/internal/rmc"
 )
@@ -101,7 +103,8 @@ func (s *Secure) registerResponse(ctx *rmc.Context, urls []*qtypes.StationURL, l
 		attrs = append(attrs, fmt.Sprintf("url%d", i), u.String())
 	}
 	if login != nil {
-		attrs = append(attrs, "loginData", login.ClassName, "loginBytes", len(login.Data))
+		attrs = append(attrs, "loginData", login.ClassName)
+		attrs = append(attrs, describeLogin(ctx, login)...)
 	}
 	ctx.Logger().Info("station registered", attrs...)
 
@@ -110,6 +113,45 @@ func (s *Secure) registerResponse(ctx *rmc.Context, urls []*qtypes.StationURL, l
 	w.U32(station.ConnectionID)
 	w.StationURL(public)
 	return w.Bytes(), nil
+}
+
+// describeLogin decodes the credentials attached to a registration.
+//
+// The PS3 build sends a PlayStation Network ticket, which carries the player's
+// real network identity. It is decoded for the log and for the record; it is
+// not treated as proof. Under RPCS3 the ticket is issued by RPCN rather than by
+// Sony, and anyone can mint one of those, so verifying the signature would
+// establish nothing even if we had the key.
+func describeLogin(ctx *rmc.Context, login *qtypes.AnyData) []any {
+	if login.ClassName != "SonyNPTicket" {
+		return []any{"loginBytes", len(login.Data)}
+	}
+
+	ticket, err := npticket.ParseQuazalTicket(login.Data)
+	if err != nil {
+		ctx.Logger().Warn("could not decode the PlayStation Network ticket",
+			"err", err, "bytes", len(login.Data))
+		return []any{"loginBytes", len(login.Data)}
+	}
+
+	attrs := []any{
+		"npOnlineID", ticket.OnlineID,
+		"npAccountID", ticket.AccountID,
+		"npServiceID", ticket.ServiceID,
+		"npRegion", ticket.Region,
+		"npIssuer", ticket.IssuerName,
+		"npExpires", ticket.ExpiresAt,
+	}
+
+	// A mismatch would mean the client logged in under one name and presented
+	// a ticket for another. Harmless here, but worth seeing.
+	if ctx.Account != nil && ctx.Account.Name != "" && ctx.Account.Name != ticket.OnlineID {
+		attrs = append(attrs, "nameMismatch", ctx.Account.Name)
+	}
+	if ticket.Expired(time.Now()) {
+		attrs = append(attrs, "npExpired", true)
+	}
+	return attrs
 }
 
 // publicStationURL builds the URL describing where we saw a client connect
