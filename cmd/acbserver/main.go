@@ -145,6 +145,7 @@ func run() error {
 
 	// The lobby cluster. Each is small, and answering them is what lets the
 	// multiplayer menu come up.
+	router.Register((&services.UbiAccountManagement{}).Service())
 	router.Register((&services.Localization{}).Service())
 	router.Register(services.NewPrivileges().Service())
 	router.Register((&services.News{}).Service())
