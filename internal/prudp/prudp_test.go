@@ -9,18 +9,47 @@ import (
 // The access key is embedded in the game as the -rvkey argument. Its byte sum
 // is what gets mixed into the checksum, so pin the value down: if this is
 // wrong, every packet we emit is rejected.
+//
+// The three non-Brotherhood entries are cross-checks. Other Quazal titles have
+// both their access key and their checksum constant publicly known from
+// separate sources, and the rule reproduces all of them, which is what gives
+// confidence in the derived 0x94 for Brotherhood on PS3 -- a value that has
+// never been observed directly.
+//
+// 0xE3 is a particularly good witness: it appears as a commented-out constant
+// in the PC community server, inherited from a Ghost Recon codebase, and falls
+// straight out of Ghost Recon's own access key.
 func TestChecksumBase(t *testing.T) {
 	tests := []struct {
+		title     string
 		accessKey string
 		want      byte
 	}{
-		{"HgBfd54p", 0x94}, // Assassin's Creed Brotherhood, PS3
-		{"CD&ML", 0x46},
-		{"", 0x00},
+		{"Assassin's Creed Brotherhood (PS3)", "HgBfd54p", 0x94},
+		{"Ghost Recon Online", "8dtRv2oj", 0xE3},
+		{"Driver: San Francisco", "w6kAtr3T", 0xC6},
+		{"Splinter Cell: Blacklist", "yl4NG7qZ", 0xB0},
+		{"empty", "", 0x00},
 	}
 	for _, tt := range tests {
 		if got := ChecksumBase(tt.accessKey); got != tt.want {
-			t.Errorf("ChecksumBase(%q) = %#02x, want %#02x", tt.accessKey, got, tt.want)
+			t.Errorf("%s: ChecksumBase(%q) = %#02x, want %#02x", tt.title, tt.accessKey, got, tt.want)
+		}
+	}
+}
+
+// Only the secure stream mixes in the title constant. The duplicated-objects
+// stream that carries peer-to-peer gameplay uses a seed of zero, so getting
+// this wrong breaks exactly one stream and is easy to misdiagnose.
+func TestChecksumSeedIsPerStream(t *testing.T) {
+	c := testCodec()
+
+	if got := c.setting(StreamOldRVSec); got != 0x94 {
+		t.Errorf("secure stream seed = %#02x, want 0x94", got)
+	}
+	for _, s := range []StreamType{StreamDO, StreamNAT, StreamRV, StreamRVSecure} {
+		if got := c.setting(s); got != 0 {
+			t.Errorf("%v seed = %#02x, want 0", s, got)
 		}
 	}
 }
