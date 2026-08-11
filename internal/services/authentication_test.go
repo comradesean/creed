@@ -31,9 +31,15 @@ func testContext() *rmc.Context {
 	}
 }
 
-func newRouter() *rmc.Router {
+func newRouter(t *testing.T) *rmc.Router {
+	t.Helper()
+
+	sealer, err := auth.NewSealer()
+	if err != nil {
+		t.Fatalf("NewSealer: %v", err)
+	}
 	r := rmc.NewRouter()
-	r.Register(NewAuthentication(NewAccounts()).Service())
+	r.Register(NewAuthentication(NewAccounts(), sealer).Service())
 	return r
 }
 
@@ -55,7 +61,7 @@ func TestLoginFromCapturedTraffic(t *testing.T) {
 	}
 
 	ctx := testContext()
-	body, err := newRouter().Dispatch(ctx, req)
+	body, err := newRouter(t).Dispatch(ctx, req)
 	if err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
@@ -82,7 +88,7 @@ func TestTrackingLogin(t *testing.T) {
 	}
 
 	ctx := testContext()
-	body, err := newRouter().Dispatch(ctx, req)
+	body, err := newRouter(t).Dispatch(ctx, req)
 	if err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
@@ -198,7 +204,7 @@ func TestRequestTicket(t *testing.T) {
 		Body:      body,
 	}
 
-	out, err := newRouter().Dispatch(testContext(), req)
+	out, err := newRouter(t).Dispatch(testContext(), req)
 	if err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
@@ -229,7 +235,7 @@ func TestUnknownMethodIsReportedAsUnimplemented(t *testing.T) {
 		MethodID:  99,
 		IsRequest: true,
 	}
-	_, err := newRouter().Dispatch(testContext(), req)
+	_, err := newRouter(t).Dispatch(testContext(), req)
 	if err == nil {
 		t.Fatal("an unknown method succeeded")
 	}

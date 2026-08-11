@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/comradesean/acb-server/internal/auth"
 	"github.com/comradesean/acb-server/internal/gateway"
 	"github.com/comradesean/acb-server/internal/onlineconfig"
 	"github.com/comradesean/acb-server/internal/prudp"
@@ -105,8 +106,17 @@ func run() error {
 	// Both endpoints serve the same protocols. The client is handed from one to
 	// the other during login, but which services it calls is up to it.
 	accounts := services.NewAccounts()
+
+	// The ticket body carries the session key from the authentication port to
+	// the secure port, which have no shared state, so both must use the same
+	// sealer.
+	sealer, err := auth.NewSealer()
+	if err != nil {
+		return err
+	}
+
 	router := rmc.NewRouter()
-	router.Register(services.NewAuthentication(accounts).Service())
+	router.Register(services.NewAuthentication(accounts, sealer).Service())
 
 	svcCfg := gateway.ServiceConfig{
 		Advertise:  addr,
@@ -116,6 +126,7 @@ func run() error {
 
 	newHandshake := func(c *prudp.Codec) *gateway.Handshake {
 		h := gateway.NewHandshake(c, log)
+		h.Sealer = sealer
 		h.Router = router
 		h.Config = svcCfg
 		return h

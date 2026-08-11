@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"strings"
+	"time"
 
 	"github.com/comradesean/acb-server/internal/auth"
 	"github.com/comradesean/acb-server/internal/qtypes"
@@ -32,11 +33,44 @@ const TrackingAccount = "Tracking"
 type Authentication struct {
 	// Accounts assigns stable principal IDs to names.
 	Accounts *Accounts
+
+	// Sealer protects the ticket body, which carries the session key across to
+	// the secure server.
+	Sealer *auth.Sealer
 }
 
 // NewAuthentication builds the service.
-func NewAuthentication(accounts *Accounts) *Authentication {
-	return &Authentication{Accounts: accounts}
+func NewAuthentication(accounts *Accounts, sealer *auth.Sealer) *Authentication {
+	return &Authentication{Accounts: accounts, Sealer: sealer}
+}
+
+// issueTicket builds a ticket introducing a principal to a server.
+//
+// The session key goes in twice: once in the envelope, which the client reads
+// and uses to encrypt its challenge, and once inside the sealed body, which the
+// client forwards untouched so the target server can recover the same key.
+func (a *Authentication) issueTicket(userPID, serverPID uint32) ([]byte, error) {
+	sessionKey, err := newSessionKey()
+	if err != nil {
+		return nil, err
+	}
+
+	body, err := a.Sealer.Seal(&auth.ServiceData{
+		PID:        userPID,
+		SessionKey: sessionKey,
+		Expires:    time.Now().Add(auth.TicketLifetime),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	ticket := &auth.Ticket{
+		UserPID:    userPID,
+		ServerPID:  serverPID,
+		SessionKey: sessionKey,
+		Internal:   body,
+	}
+	return ticket.Encode(auth.PasswordPS3NP)
 }
 
 // Service returns the RMC registration.
@@ -107,18 +141,7 @@ func (a *Authentication) loginEx(ctx *rmc.Context, req *rmc.Message) ([]byte, er
 // Layout: result code, the caller's principal ID, the ticket, then an
 // RVConnectionData describing where to go next, then a server build string.
 func (a *Authentication) loginResponse(ctx *rmc.Context, account *rmc.Account) ([]byte, error) {
-	sessionKey, err := newSessionKey()
-	if err != nil {
-		return nil, err
-	}
-
-	ticket := &auth.Ticket{
-		UserPID:    account.PID,
-		ServerPID:  ctx.ServerPID,
-		SessionKey: sessionKey,
-		Internal:   sessionKey,
-	}
-	sealed, err := ticket.Encode(auth.PasswordPS3NP)
+	sealed, err := a.issueTicket(account.PID, ctx.ServerPID)
 	if err != nil {
 		return nil, err
 	}
@@ -153,18 +176,7 @@ func (a *Authentication) requestTicket(ctx *rmc.Context, req *rmc.Message) ([]by
 		return nil, fmt.Errorf("reading target PID: %w", err)
 	}
 
-	sessionKey, err := newSessionKey()
-	if err != nil {
-		return nil, err
-	}
-
-	ticket := &auth.Ticket{
-		UserPID:    source,
-		ServerPID:  target,
-		SessionKey: sessionKey,
-		Internal:   sessionKey,
-	}
-	sealed, err := ticket.Encode(auth.PasswordPS3NP)
+	sealed, err := a.issueTicket(source, target)
 	if err != nil {
 		return nil, err
 	}

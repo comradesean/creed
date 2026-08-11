@@ -1,12 +1,12 @@
 package gateway
 
 import (
-	"crypto/rc4"
 	"fmt"
 	"log/slog"
 	"net"
 	"sync"
 
+	"github.com/comradesean/acb-server/internal/auth"
 	"github.com/comradesean/acb-server/internal/prudp"
 	"github.com/comradesean/acb-server/internal/rmc"
 )
@@ -156,8 +156,13 @@ type Handshake struct {
 	Registry *Registry
 	Log      *slog.Logger
 
-	// SessionKey decrypts the CONNECT challenge.
+	// SessionKey is the fallback used when a client presents no usable ticket
+	// body. Real sessions use the key carried inside the ticket instead.
 	SessionKey []byte
+
+	// Sealer opens the ticket bodies we issued, recovering the session key the
+	// client is using.
+	Sealer *auth.Sealer
 
 	// Router dispatches the RMC calls carried in DATA packets. When nil, DATA
 	// packets are acknowledged but not answered.
@@ -257,89 +262,59 @@ func (h *Handshake) onConnect(peer net.Addr, p *prudp.Packet) (*prudp.Packet, er
 		return reply, nil
 	}
 
-	challenge, pid, cid, err := h.parseChallenge(p.Payload)
+	payload, err := prudp.ParseConnectPayload(p.Payload, h.Codec.ByteOrder)
 	if err != nil {
-		h.log().Warn("CONNECT challenge could not be parsed",
+		h.log().Warn("CONNECT payload could not be split",
 			"peer", peer, "vport", p.Source, "err", err,
 			"hex", fmt.Sprintf("%x", p.Payload))
 		return reply, nil
 	}
 
-	answer := challenge + 1
+	key, sealed := h.sessionKeyFor(payload.TicketBody)
+
+	challenge, err := payload.Open(key, h.Codec.ByteOrder)
+	if err != nil {
+		h.log().Warn("CONNECT challenge could not be decrypted",
+			"peer", peer, "vport", p.Source, "err", err, "payload", payload.String())
+		return reply, nil
+	}
+
+	answer := challenge.Answer()
 	if p.Source.Port == trackingVPort {
 		// The telemetry connection expects a fixed value instead.
 		answer = trackingChallenge
 	} else {
-		conn.PrincipalID = pid
+		conn.PrincipalID = challenge.PrincipalID
 	}
 
 	h.log().Info("CONNECT",
 		"peer", peer, "vport", p.Source,
-		"pid", pid, "cid", cid,
-		"challenge", fmt.Sprintf("%#08x", challenge),
-		"answer", fmt.Sprintf("%#08x", answer))
+		"pid", challenge.PrincipalID, "cid", challenge.ConnectionID,
+		"challenge", fmt.Sprintf("%#08x", challenge.Challenge),
+		"answer", fmt.Sprintf("%#08x", answer),
+		"ticketBody", len(payload.TicketBody), "fromTicket", sealed)
 
-	body := make([]byte, 8)
-	h.Codec.ByteOrder.PutUint32(body[0:4], 4)
-	h.Codec.ByteOrder.PutUint32(body[4:8], answer)
-	reply.Payload = body
-
+	reply.Payload = prudp.EncodeChallengeAnswer(answer, h.Codec.ByteOrder)
 	return reply, nil
 }
 
-// parseChallenge decodes a CONNECT payload.
+// sessionKeyFor recovers the session key from a forwarded ticket body.
 //
-// Layout: a length-prefixed Kerberos ticket, which the server has no need to
-// inspect, followed by a length-prefixed encrypted blob. That length includes
-// a trailing 16-byte HMAC which is not part of the ciphertext.
-func (h *Handshake) parseChallenge(data []byte) (challenge, pid, cid uint32, err error) {
-	order := h.Codec.ByteOrder
-	pos := 0
-
-	read32 := func() (uint32, bool) {
-		if pos+4 > len(data) {
-			return 0, false
-		}
-		v := order.Uint32(data[pos : pos+4])
-		pos += 4
-		return v, true
+// If the body cannot be opened the fixed fallback key is used, which keeps a
+// client that presents something unexpected from being stranded and makes the
+// failure visible in the log rather than silent.
+func (h *Handshake) sessionKeyFor(body []byte) (key []byte, fromTicket bool) {
+	if h.Sealer == nil || len(body) == 0 {
+		return h.SessionKey, false
 	}
 
-	ticketLen, ok := read32()
-	if !ok {
-		return 0, 0, 0, fmt.Errorf("truncated ticket length")
-	}
-	if pos+int(ticketLen) > len(data) {
-		return 0, 0, 0, fmt.Errorf("ticket length %d exceeds payload", ticketLen)
-	}
-	pos += int(ticketLen)
-
-	blobLen, ok := read32()
-	if !ok {
-		return 0, 0, 0, fmt.Errorf("truncated blob length")
-	}
-	if blobLen < 16 {
-		return 0, 0, 0, fmt.Errorf("blob length %d is too small to include its HMAC", blobLen)
-	}
-	cipherLen := int(blobLen) - 16
-	if pos+cipherLen > len(data) {
-		return 0, 0, 0, fmt.Errorf("blob length %d exceeds payload", blobLen)
-	}
-
-	cipher, err := rc4.NewCipher(h.SessionKey)
+	data, err := h.Sealer.Open(body)
 	if err != nil {
-		return 0, 0, 0, err
+		h.log().Warn("ticket body could not be opened; falling back to the fixed session key",
+			"err", err, "bytes", len(body))
+		return h.SessionKey, false
 	}
-	plain := make([]byte, cipherLen)
-	cipher.XORKeyStream(plain, data[pos:pos+cipherLen])
-
-	if len(plain) < 12 {
-		return 0, 0, 0, fmt.Errorf("decrypted challenge is %d bytes, need 12", len(plain))
-	}
-	pid = order.Uint32(plain[0:4])
-	cid = order.Uint32(plain[4:8])
-	challenge = order.Uint32(plain[8:12])
-	return challenge, pid, cid, nil
+	return data.SessionKey, true
 }
 
 // ack builds a reply mirroring a packet back at its sender.
