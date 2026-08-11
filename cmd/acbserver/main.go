@@ -120,6 +120,7 @@ func run() error {
 	router := rmc.NewRouter()
 	router.Register(services.NewAuthentication(accounts, sealer).Service())
 	router.Register(services.NewSecure(stations).Service())
+	router.Register(services.NewGameInfo().Service())
 
 	svcCfg := gateway.ServiceConfig{
 		Advertise:  addr,
