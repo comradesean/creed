@@ -1,12 +1,50 @@
 package uplay
 
 import (
+	"bytes"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/comradesean/acb-server/internal/gearbig"
 )
+
+// samplePackage builds a package shaped like the real one: a config document
+// with the settings the overlay reads, a start page, and a file list.
+func samplePackage(t *testing.T) []byte {
+	t.Helper()
+
+	config := "<?xml version=\"1.0\"?>\r\n<data>\r\n\t<config>\r\n" +
+		"\t\t<inBrowser>1</inBrowser>\r\n" +
+		"\t\t<webServiceBaseUrl></webServiceBaseUrl>\r\n" +
+		"\t\t<dynContentBaseUrl></dynContentBaseUrl>\r\n" +
+		"\t</config>\r\n\t<carousel>\r\n\t\t<item>\r\n" +
+		"\t\t\t<data>{bought_rewards}</data>\r\n" +
+		strings.Repeat("\t\t\t<value></value>\r\n", 30) +
+		"\t\t</item>\r\n\t</carousel>\r\n</data>"
+
+	a := &gearbig.Archive{Version: 111, ID: 1, Compressed: true}
+	add := func(name string, data []byte) {
+		a.Files = append(a.Files, gearbig.File{Name: name, Data: data, Size: uint32(len(data))})
+	}
+	add(gearbig.FileListName, nil)
+	add("Main/config.xml", []byte(config))
+	add("Main/Main.feu", append([]byte("UEF\x08"), bytes.Repeat([]byte{0xAB}, 4096)...))
+	if err := a.RebuildFileList(); err != nil {
+		t.Fatal(err)
+	}
+	out, err := a.Write()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
 
 // A path that escapes the content prefix must be refused. This handler joins
 // the request path onto a directory and, when fetching is on, onto a URL as
@@ -117,5 +155,93 @@ func TestUpstreamCanBeDisabled(t *testing.T) {
 
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusNotFound)
+	}
+}
+
+// The manifest declares the payload's compressed length, so the client is told
+// in advance how many bytes to expect. If the two disagree the package is
+// rejected, and the symptom is simply that nothing changes -- which is what
+// happened when the payload was built twice, from a map whose iteration order
+// Go randomises.
+func TestManifestAgreesWithThePayloadItDescribes(t *testing.T) {
+	dir := t.TempDir()
+
+	pkz := samplePackage(t)
+	manifest := []byte(`<Packages><Package><BigFile Size="1">Main.pkz.cpf</BigFile>` +
+		`<FileList><File Size="1">Main\Main.feu</File></FileList></Package></Packages>`)
+
+	if err := writeMirror(filepath.Join(dir, "Packages/1.0.1/Main.pkz.cpf"), pkz); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeMirror(filepath.Join(dir, "Packages/1.0.1/Main.pkg"), manifest); err != nil {
+		t.Fatal(err)
+	}
+
+	c := NewContent(dir, "", discardLogger())
+	c.Vars = &PatchVars{WebServiceBaseURL: "http://example.invalid/ws/"}
+	// Enough assets that a randomised order would almost certainly differ
+	// between two builds.
+	c.PageAssets = map[string][]byte{}
+	for i := range 12 {
+		c.PageAssets[fmt.Sprintf("Bitmaps/asset%02d.png", i)] = bytes.Repeat([]byte{byte(i)}, 64+i)
+	}
+
+	mux := http.NewServeMux()
+	c.Mount(mux)
+
+	// The manifest is fetched first, exactly as the overlay does it.
+	recPkg := httptest.NewRecorder()
+	mux.ServeHTTP(recPkg, httptest.NewRequest(http.MethodGet, ContentPrefix+"Packages/1.0.1/Main.pkg", nil))
+	recCpf := httptest.NewRecorder()
+	mux.ServeHTTP(recCpf, httptest.NewRequest(http.MethodGet, ContentPrefix+"Packages/1.0.1/Main.pkz.cpf", nil))
+
+	declared := regexp.MustCompile(`<BigFile Size="(\d+)"`).FindSubmatch(recPkg.Body.Bytes())
+	if declared == nil {
+		t.Fatal("no BigFile size in the served manifest")
+	}
+	want, err := strconv.Atoi(string(declared[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := recCpf.Body.Len(); got != want {
+		t.Errorf("manifest declares %d bytes, payload is %d", want, got)
+	}
+}
+
+// Two servers given the same inputs must produce the same package.
+//
+// Caching makes one run self-consistent, which is what stops a client being
+// told the wrong length. Determinism is the separate property: without it a
+// restart silently changes the bytes, so a package cached or compared against
+// an earlier run no longer matches, and the cause -- Go randomising map
+// iteration over the asset set -- is invisible from the outside.
+func TestPackageBuildIsDeterministic(t *testing.T) {
+	pkz := samplePackage(t)
+
+	build := func() []byte {
+		dir := t.TempDir()
+		if err := writeMirror(filepath.Join(dir, "Packages/1.0.1/Main.pkz.cpf"), pkz); err != nil {
+			t.Fatal(err)
+		}
+		c := NewContent(dir, "", discardLogger())
+		c.Vars = &PatchVars{WebServiceBaseURL: "http://example.invalid/ws/"}
+		c.PageAssets = map[string][]byte{}
+		for i := range 16 {
+			c.PageAssets[fmt.Sprintf("Bitmaps/asset%02d.png", i)] = bytes.Repeat([]byte{byte(i)}, 64+i)
+		}
+		c.Page = append([]byte("UEF\x08"), bytes.Repeat([]byte{0xCD}, 2048)...)
+
+		mux := http.NewServeMux()
+		c.Mount(mux)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, ContentPrefix+"Packages/1.0.1/Main.pkz.cpf", nil))
+		return rec.Body.Bytes()
+	}
+
+	first := build()
+	for i := range 5 {
+		if got := build(); !bytes.Equal(first, got) {
+			t.Fatalf("build %d differs: %d bytes vs %d", i+2, len(got), len(first))
+		}
 	}
 }

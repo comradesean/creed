@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -63,11 +64,10 @@ type Content struct {
 	log    *slog.Logger
 	client *http.Client
 
-	// patchedSize is the compressed length of the patched payload, and
-	// pageSize the length of a substituted page, so the manifest can declare
-	// them. Written once and read thereafter.
-	patchedSize int
-	pageSize    int
+	// cached is the rewritten payload, built once so that the manifest can
+	// declare the length of exactly the bytes that will be served.
+	mu     sync.Mutex
+	cached []byte
 }
 
 // NewContent builds the content server.
@@ -145,11 +145,17 @@ func (c *Content) handle(w http.ResponseWriter, r *http.Request) {
 	c.write(w, r, rel, body)
 }
 
-// transform applies the config patch to the two files it affects.
+// transform rewrites the two files a modified package affects.
 //
-// The mirror on disk is never rewritten. Patching on the way out keeps the
+// The mirror on disk is never touched. Rewriting on the way out keeps the
 // originals pristine, lets the values follow the advertised address, and makes
-// the whole experiment reversible by restarting without the flag.
+// the whole thing revert by restarting without the flags.
+//
+// The manifest declares the payload's compressed length, so the two must agree.
+// They are made to agree by construction: the payload is built once, cached,
+// and the manifest reports the length of exactly those bytes. Computing it
+// twice is how they came to disagree once already -- the transform is not
+// cheap, and it was not even deterministic.
 func (c *Content) transform(ctx context.Context, rel string, body []byte) []byte {
 	if c.Vars == nil && c.Page == nil {
 		return body
@@ -157,77 +163,82 @@ func (c *Content) transform(ctx context.Context, rel string, body []byte) []byte
 
 	switch {
 	case strings.HasSuffix(rel, ".pkz.cpf"):
-		if c.Page != nil {
-			// Patch the settings first when both are asked for. The page needs
-			// somewhere to send its requests as much as it needs to render.
-			base := body
-			if c.Vars != nil {
-				if p, err := patchPackage(body, *c.Vars); err == nil {
-					base = p
-				} else {
-					c.log.WarnContext(ctx, "patching settings alongside the page swap failed", "err", err)
-				}
-			}
-			out, err := substitutePage(base, c.Page, c.PageAssets)
-			if err != nil {
-				c.log.ErrorContext(ctx, "substituting the uplay start page failed; serving the package unchanged",
-					"path", rel, "err", err)
-				return body
-			}
-			c.patchedSize, c.pageSize = len(out), len(c.Page)
-			c.log.InfoContext(ctx, "uplay start page substituted",
-				"path", rel, "entry", MainPageEntry, "pageBytes", len(c.Page),
-				"archiveWas", len(body), "archiveNow", len(out))
-			return out
-		}
-		patched, err := patchPackage(body, *c.Vars)
+		out, err := c.payload(ctx, rel, body)
 		if err != nil {
-			c.log.ErrorContext(ctx, "patching the uplay package failed; serving it unchanged",
+			c.log.ErrorContext(ctx, "rewriting the uplay package failed; serving it unchanged",
 				"path", rel, "err", err)
 			return body
 		}
-		c.patchedSize = len(patched)
-		c.log.InfoContext(ctx, "uplay package patched",
-			"path", rel, "was", len(body), "now", len(patched),
-			"note", "config.xml now supplies the settings the host bridge does not")
-		return patched
+		return out
 
 	case strings.HasSuffix(rel, ".pkg"):
-		// The manifest declares the compressed size, which recompression
-		// changes. It is requested before the payload, so the size is not known
-		// yet on the first run; patch the payload first by doing the work here
-		// too rather than serving a stale number.
-		if c.patchedSize == 0 {
-			if payload, err := c.load(ctx, strings.TrimSuffix(rel, ".pkg")+".pkz.cpf"); err == nil {
-				if c.Page != nil {
-					base := payload
-					if c.Vars != nil {
-						if p, err := patchPackage(payload, *c.Vars); err == nil {
-							base = p
-						}
-					}
-					if out, err := substitutePage(base, c.Page, c.PageAssets); err == nil {
-						c.patchedSize, c.pageSize = len(out), len(c.Page)
-					}
-				} else if patched, err := patchPackage(payload, *c.Vars); err == nil {
-					c.patchedSize = len(patched)
-				}
-			}
-		}
-		if c.patchedSize == 0 {
+		// The manifest is requested before the payload, so this builds the
+		// payload early rather than declaring a length nobody has computed.
+		sibling := strings.TrimSuffix(rel, ".pkg") + ".pkz.cpf"
+		raw, err := c.load(ctx, sibling)
+		if err != nil {
+			c.log.ErrorContext(ctx, "cannot read the payload to size the manifest", "path", sibling, "err", err)
 			return body
 		}
-		if c.pageSize != 0 {
-			out := retitleManifest(body, c.patchedSize, c.pageSize)
-			c.log.InfoContext(ctx, "uplay manifest retitled for the substituted page",
-				"path", rel, "bigFileSize", c.patchedSize, "pageSize", c.pageSize)
-			return out
+		out, err := c.payload(ctx, sibling, raw)
+		if err != nil {
+			c.log.ErrorContext(ctx, "rewriting the uplay package failed; serving the manifest unchanged",
+				"path", rel, "err", err)
+			return body
 		}
-		out := patchManifest(body, c.patchedSize)
-		c.log.InfoContext(ctx, "uplay manifest patched", "path", rel, "bigFileSize", c.patchedSize)
-		return out
+
+		if c.Page != nil {
+			m := retitleManifest(body, len(out), len(c.Page))
+			c.log.InfoContext(ctx, "uplay manifest retitled for the substituted page",
+				"path", rel, "bigFileSize", len(out), "pageSize", len(c.Page))
+			return m
+		}
+		m := patchManifest(body, len(out))
+		c.log.InfoContext(ctx, "uplay manifest patched", "path", rel, "bigFileSize", len(out))
+		return m
 	}
 	return body
+}
+
+// payload returns the rewritten package, building it once.
+//
+// Everything the overlay is given has to come from this one result, or the
+// manifest and the archive can disagree.
+func (c *Content) payload(ctx context.Context, rel string, body []byte) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.cached != nil {
+		return c.cached, nil
+	}
+
+	out := body
+	if c.Vars != nil {
+		patched, err := patchPackage(out, *c.Vars)
+		if err != nil {
+			return nil, fmt.Errorf("patching the settings: %w", err)
+		}
+		out = patched
+		c.log.InfoContext(ctx, "uplay package patched",
+			"path", rel, "was", len(body), "now", len(out),
+			"note", "config.xml now supplies the settings the host bridge would otherwise provide")
+	}
+
+	// The page goes in after the settings: it needs somewhere to send its
+	// requests as much as it needs to render.
+	if c.Page != nil {
+		swapped, err := substitutePage(out, c.Page, c.PageAssets)
+		if err != nil {
+			return nil, fmt.Errorf("substituting the start page: %w", err)
+		}
+		c.log.InfoContext(ctx, "uplay start page substituted",
+			"path", rel, "entry", MainPageEntry, "pageBytes", len(c.Page),
+			"assets", len(c.PageAssets), "archiveWas", len(out), "archiveNow", len(swapped))
+		out = swapped
+	}
+
+	c.cached = out
+	return out, nil
 }
 
 // load reads a mirrored file, fetching it if necessary. It is the same path as

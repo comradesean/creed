@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 
 	"github.com/comradesean/acb-server/internal/gearbig"
@@ -39,7 +40,18 @@ func substitutePage(pkz, page []byte, assets map[string][]byte) ([]byte, error) 
 	// Main/. The package already holds the store's bitmaps there, under
 	// different names, which is why a substituted page renders without its
 	// background.
-	for name, data := range assets {
+	// Sorted, because Go randomises map iteration and the order decides the
+	// layout, the file list and therefore the compressed length. Serving a
+	// package whose length differs from the one the manifest declared is how
+	// this went wrong once already.
+	names := make([]string, 0, len(assets))
+	for name := range assets {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		data := assets[name]
 		entry := "Main/" + name
 		if a.Find(entry) != nil {
 			if err := a.Replace(entry, data); err != nil {
