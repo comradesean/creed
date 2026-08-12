@@ -147,9 +147,137 @@ Each block decompresses to an XML document describing one replication class:
 
 The 28 decoded documents are in [`../assets/gamesettings/`](../assets/gamesettings).
 
-Ten blocks are reflection documents like the above. The other ten pairs, `gamemode_*` and
-`gamemodeparams_*`, are a **different hand-authored dialect** where game bricks are resolved by name
-string rather than by hash.
+## What the blocks are for
+
+Three groups, not the two previously recorded here. **Eighteen** blocks are reflection documents and
+only the ten `gamemode_*` use the hand-authored dialect.
+
+### Group A — eight manager and configuration blocks
+
+| Block | Class | Contents |
+|---|---|---|
+| `communityinfo` | `CommunityInfo` | 7 scalars: `PingLimit` 400, `MergeSystem`, `TrackingActivation`, region and language switches. **No reader found for any of them.** |
+| `globalparams` | `GlobalParameters` | Global gameplay constants — targeting distances, line of sight, smoke bomb, score and time limits — plus four player-level milestones. Those milestones fire notification events at levels 5, 10, 20 and 50 and **do not** feed matchmaking; see below |
+| `levelxpmanager` | `LevelXPManager` | The 50-entry XP-to-level curve |
+| `gamemodemanagermulti` | `GameModeManagerMulti` | Nine `UnlockableGameMode` records and their level unlocks. **This block decides which `gamemode_*` blocks are required.** |
+| `mapmanagermulti` | `MapManagerMulti` | 12 maps and 15 level-gated unlock conditions |
+| `abilitymanagermulti` | `AbilityManagerMulti` | 75 abilities with their real tuning, and 75 unlock conditions |
+| `custommanagermulti` | `CustomManagerMulti` | 197 character customisations and 29 unlock conditions |
+| `scorebonusmanager` | `ScoreBonusManager` | 41 scoring bonuses with localised names. Consumer **not found** |
+
+**Block names are class names, lowercased.** Only `globalparams` and `gamemodes` exist as literal
+strings in the binary. The rest come from the loop at `0x46e144`, which walks the universe-component
+list, takes each component's name, and looks it up with a case-insensitive compare. The objects
+already exist as universe components; a block only overwrites their members.
+
+### Group B — ten `gamemodeparams_<mode>`, also reflection
+
+Class `GamemodeParameters`, 38 tuning knobs each: spawn distances, threat-meter rates, kill
+distances, target lock. Consumed at `0x4d10f8` and cached at `GameParameters+0xac`.
+
+### Group C — ten `gamemode_<mode>`, the hand-authored dialect
+
+Root `<GameMode>` with a header and 43 to 70 `GBrick_*` children wiring the mode's actual rule graph:
+timers, respawn, scoring, feedback, ranking.
+
+`EngineName` is the key, not `Name`. `Name` is a free-text label — `ADVALLIANCE`, `MANHUNT`,
+`VIP tuto` — while `EngineName` always matches the filename suffix and is what the loader builds its
+request from. That is why `gamemode_free.xml` can declare `Name="ASSASSINATE"` harmlessly.
+
+## Which blocks are mandatory
+
+**Only the `gamemode_*` blocks, and the required set is named by `gamemodemanagermulti`, not by the
+directory.**
+
+The loop at `0x46e324` takes the mode count from `GameModeManagerMulti.ReferenceList`, formats
+`gamemode_%s` from each `UnlockableGameMode.GameModeName`, and decrements the counter **only when a
+block is found and consumed** (`0x46e578`). At the end:
+
+```
+[0046e6b0]  cmpwi   cr7, r25, 0
+[0046e6b4]  bne     cr7, 0x46e2b0      -> return 0, the whole load fails
+```
+
+So one missing `gamemode_*` block fails the entire settings load and the success event at `0x46e9e8`
+never fires. Nothing else in the archive is enforced this way: every other block is null-checked and
+skipped, degrading rather than failing.
+
+The nine modes actually required are `wanted_2`, `vip`, `catsmice`, `teamwanted`, `advwanted`,
+`advteamwanted`, `pacman`, `teamvip` and `assassinate`. **There is no `free`** — so
+`gamemode_free` and `gamemodeparams_free` are never requested by any code path. Two of the
+twenty-eight blocks are dead.
+
+## Missing game bricks do not matter
+
+This closes the question left open below. Per child element, the brick loop at `0x522dc4` looks the
+element name up in a hash-keyed factory registry through `0x1f108`, which returns 0 on a miss, and
+the caller skips it:
+
+```
+[005231f0]  cmpwi  cr7, r3, 0
+[005231f4]  beq    cr7, 0x523278     ; skip create, parse and append; next sibling
+```
+
+No assert and no null dereference. The mode is still finalised and appended. **An unknown
+`<GBrick_*>` is silently dropped and the mode survives with fewer bricks**, so the fifteen bricks the
+1.05 content references that this build lacks cost those four modes some behaviour but do not stop
+them loading. Unknown *attributes* are tolerated too: parsing is pull-based, and nothing enumerates
+the attribute set.
+
+## The archive and matchmaking
+
+`globalparams` carries `PlayerLevel_Step1..4` = 5, 10, 20, 50, which look like the matchmaking level
+bands. **They are not related.** The band table is compile-time, at `0x20d1520`, reached through an
+anchor at `0x20d1038` — which is why an address cross-reference for it finds nothing:
+
+```
+[0014d2c4]  lis  r9, 0x20d
+[0014d2c8]  addi r9, r9, 0x1038
+[0014d2cc]  lwz  r0, 0x4e8(r9)     ; = [0x20d1520], the first band bound
+```
+
+Of the 102 callers of the `GameParameters` getter, exactly one reads the milestone fields, and it
+only fires level-up notification events. So a server serving different steps cannot desynchronise
+banding.
+
+**The block that can is `levelxpmanager`.** The band is computed from the player's level, and the
+level comes from the XP curve: `0x14d2ac` calls `GetLevelFromXP` at `0x3ea1f0`. Serving a different
+curve changes what level a given XP maps to, and therefore which band a player advertises in session
+attributes `0x69` and `0x6a`. That is the real matchmaking-relevant knob in the archive.
+
+It also degrades in a specific way: `GetLevelFromXP` null-checks its list and returns **-1** on an
+empty one, so an archive without `levelxpmanager` puts every player in the lowest band rather than
+failing.
+
+And nothing compares rulesets between peers — no hash, digest or version of the archive survives the
+load. Two clients served different archives will match and diverge silently.
+
+## The archive is the content, not a patch on it
+
+Worth being precise about, because the opposite reading is tempting.
+
+The seven group-A manager objects are constructed **empty** by the universe. There is no compiled-in
+ability list, map list, mode list, XP curve or scoring table anywhere in the executable. Without the
+archive the multiplayer client has no content at all: zero modes, zero maps, zero abilities, zero
+customisations, and every player's level reads as -1. The archive is the primary source and there is
+no baseline beneath it.
+
+`GamemodeParameters` is the one genuine exception. Around fifty sites null-check
+`GameParameters+0xac` and substitute a compiled-in constant, and they re-read it at each use rather
+than caching — so it behaves like a patch layer, and overwriting it mid-match would take effect
+immediately. The fallback constants are `0.0f`, though, which is safe rather than tuned.
+
+What the server ships is therefore the data catalogue and its numbers. The behaviour — brick classes,
+the reflection schema, the modes' logic — is all in the executable.
+
+There is **no content version, no staleness check, no caching to disc and no refetch trigger**. The
+only identity check is the trailer CRC of the file against itself, which is integrity rather than
+version. `CommunityInfo.Version` exists in the data and nothing reads it.
+
+A local path does exist: `0x46df08` formats `game:multi/%s` with the same filename and re-enters the
+same directory parser, gated by a byte whose only setter is a debug console stub. So the same archive
+loads from disc in a development build, and the server is simply where the retail content pipeline
+put it.
 
 ## The class schema
 
@@ -255,7 +383,9 @@ content never uses, which is what a refactor between builds looks like.
 
 The full list is in [`client-gamebricks.txt`](client-gamebricks.txt).
 
-**Whether this matters is unproven.** Archives with and without the four affected modes both behaved
-the same, but every one of those tests ran while the transport was dropping fragments, so none of the
-results is trustworthy. The brick analysis itself came from the binary and stands; its relevance to
-any observed failure does not.
+**This is now settled, and it does not matter.** An unknown `GBrick_*` element is dropped silently by
+the factory lookup and the mode loads without it — see "Missing game bricks do not matter" above. The
+four affected modes will appear and be selectable, with those brick behaviours absent.
+
+What does matter is the opposite case: a mode named in `gamemodemanagermulti` whose `gamemode_*`
+block is missing entirely fails the whole settings load.
