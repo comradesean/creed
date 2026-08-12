@@ -78,7 +78,7 @@ seq:
   - id: checksum
     type: u1
     doc: |
-      See the checksum notes in docs/protocol.md. The buffer is summed as 32-bit
+      See the checksum notes in docs/transport.md. The buffer is summed as 32-bit
       words, the four bytes of that sum are folded together, and any trailing
       bytes plus a per-stream constant are added.
 
@@ -224,3 +224,8 @@ enums:
   # A virtual port byte is (stream << 4) | sid, which the client assembles at
   # 0x1443170. Stream 3 is the secure stream that carries RMC, which is why
   # every vport we see is 0x3n.
+  #
+  # This is also why a station URL must carry a stream key. A URL without one
+  # assembles to (0 << 4) | sid, and stream 0 is "unused" -- so a peer handed
+  # such a URL addresses its packets to a stream that is not a transport. It
+  # fails as silence rather than as an error.

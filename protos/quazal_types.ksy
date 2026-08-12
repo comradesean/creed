@@ -86,11 +86,27 @@ types:
         type: buffer
 
   # An address, carried as a string of the form
-  #   prudps:/address=1.2.3.4;port=21031;sid=15;type=3
+  #   prudps:/address=1.2.3.4;port=21031;sid=15;stream=3;type=3
   # A scheme, then ":/", then semicolon-separated key=value pairs.
   #
+  # What it is FOR: this is how one peer learns where to send packets to
+  # another. Everything in it is consumed by the sender, so a key that is
+  # wrong or missing fails as silence rather than as an error.
+  #
+  #   address, port  the destination.
+  #   sid            the low nibble of the virtual port byte.
+  #   stream         the high nibble. REQUIRED. Omitting it yields stream 0,
+  #                  which is "unused" and not a transport. See prudp_packet.
+  #   type           a bitfield of how the address may be used. 3 is public
+  #                  plus behind-NAT, and is correct on the address the server
+  #                  observed -- this was briefly recorded as a defect and is
+  #                  not one.
+  #
   # Unrecognised keys must survive a round trip: a peer's address is
-  # republished to other peers verbatim.
+  # republished to other peers verbatim. For the same reason a server should
+  # correct the address and port of the URL the client sent rather than build
+  # a fresh one, which would silently substitute its own scheme, sid and
+  # stream for the client's.
   station_url:
     seq:
       - id: url
@@ -197,8 +213,14 @@ enums:
     6: current_private_slots
     0x32: free_public_slots
     0x33: free_private_slots
-    0x64: settings_archive_checksum
+    # Named settings_archive_checksum here on the theory that it kept peers on
+    # mismatched rulesets apart. It does not. The value is read straight out of
+    # the caller's session configuration at +0x54 and none of the archive
+    # trailer-getter's call sites ever writes that field, so it is an opaque
+    # u32 chosen by whoever creates the session. Echo what the client sent.
+    0x64: opaque_caller_value
     0x65: map
+
     0x66: level_band
     0x67: unnamed_0x67
     0x68: country_index

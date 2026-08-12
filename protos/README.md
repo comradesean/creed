@@ -13,7 +13,7 @@ them, so the two are kept in step deliberately: a change to one should be reflec
 | `rmc_bodies.ksy` | Request and result layouts for every call the server answers | Confirmed against captures |
 | `npticket.ksy` | The PlayStation Network ticket presented at registration | Confirmed against a captured ticket |
 | `cxb_archive.ksy` | The game settings archive | Confirmed by rebuilding the reference archive byte for byte |
-| `scimitar_container.ksy` | The compressed container wrapping each settings block | Framing confirmed against all 28 blocks |
+| `scimitar_container.ksy` | The compressed container wrapping each settings block | Both directions implemented; codec and checksum confirmed against all 37 chunks |
 
 `rmc_bodies.ksy` is a type library rather than something to parse from the top. Kaitai cannot choose
 among the bodies automatically: which one applies depends on the protocol and method in the enclosing
@@ -42,8 +42,10 @@ description therefore stops at an opaque payload, with a separate type describin
 decrypted. A Kaitai-generated parser can read the framing of live traffic but not its contents.
 
 **Compression.** Inside a decrypted payload a leading byte gives a compression count: zero means the
-remainder is stored, anything else means one zlib stream. The settings archive's blocks are LZO2A
-compressed, for which no implementation exists in Kaitai or in Go.
+remainder is stored, anything else means one zlib stream. The settings archive's blocks use the
+engine's codec 2, which its own type table calls LZO2A and which is in fact an LZSS. Kaitai cannot
+decompress it. Go now can — `internal/scimitar` implements it in both directions and reproduces the
+reference archive byte for byte — so the limitation is Kaitai's alone.
 
 **Structures whose position depends on earlier parsing.** The settings archive's blocks follow the
 entire directory rather than each entry, so a block's offset is the sum of every preceding size.

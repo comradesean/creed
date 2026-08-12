@@ -88,8 +88,9 @@ types:
         size: 'flag != 0 ? len_data : len_stored'
         doc: |
           A stored chunk's bytes are the payload verbatim. A compressed one is
-          LZO2A, which Kaitai cannot decompress, so it stays opaque. Either way
-          the result is an XML document.
+          the LZSS above -- NOT LZO2A, whatever the type table calls it -- which
+          Kaitai cannot decompress, so it stays opaque here. internal/scimitar
+          does it in both directions. Either way the result is an XML document.
 
           Keep a stored chunk within max_chunk_size: the decode buffer is
           allocated from that value.

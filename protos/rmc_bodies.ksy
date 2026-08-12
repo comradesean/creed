@@ -639,6 +639,11 @@ types:
           that offset as a field is the copy inside push_back at 0x1b0eb14. The
           byte must be present; what it was meant to mean is unrecoverable from
           this build.
+
+          The decoded element is {string name at +0x0, u32 principal at +0x8,
+          this pair at +0xc and +0xd}, the string object being eight bytes with
+          its character pointer at +0x4. That layout is what fixes these two
+          bytes as the pair, rather than either of them being something wider.
       - id: session
         type: session_search_result
 
@@ -720,6 +725,76 @@ types:
     seq:
       - id: key
         type: quazal_types::session_key
+
+  # ---------------------------------------------------------------- 0x78
+  # UplayWin. The only route by which a purchase reaches the game: the browser
+  # overlay buys over HTTP in a separate process and never hands the result
+  # back in band, so the game re-asks here at the next start.
+
+  get_rewards_request:
+    doc: |
+      Recorded here as taking no arguments, which was wrong -- that was read
+      off an empty capture of method 11 and attributed to the wrong method.
+      GetRewards sends a paging window and two strings.
+
+      There is no DDL tree for UplayWin in any binary, so the field names below
+      are descriptive rather than recovered.
+    seq:
+      - id: offset
+        type: u4
+        doc: Observed as 0.
+      - id: count
+        type: u4
+        doc: Observed as 100.
+      - id: kind
+        type: quazal_types::qstring
+        doc: Observed as the literal "Code".
+      - id: identifier
+        type: quazal_types::qstring
+
+  get_rewards_response:
+    seq:
+      - id: num_rewards
+        type: u4
+      - id: rewards
+        type: uplay_reward
+        repeat: expr
+        repeat-expr: num_rewards
+
+  uplay_reward:
+    seq:
+      - id: code
+        type: quazal_types::qstring
+      - id: name
+        type: quazal_types::qstring
+      - id: description
+        type: quazal_types::qstring
+      - id: value
+        type: u4
+      - id: reward_type_name
+        type: quazal_types::qstring
+      - id: game_code
+        type: quazal_types::qstring
+      - id: num_platforms
+        type: u4
+      - id: platforms
+        type: uplay_reward_platform
+        repeat: expr
+        repeat-expr: num_platforms
+
+  uplay_reward_platform:
+    seq:
+      - id: platform_code
+        type: quazal_types::qstring
+      - id: purchased
+        type: u1
+
+  # Method 11 is called at startup, before anything else on this protocol,
+  # with an empty body -- so it genuinely takes no arguments. Its RETURN type
+  # is not established: no DDL tree names it and the PC reference server never
+  # implements it. What is known is that leaving it unanswered is followed by
+  # the game reporting the Uplay server unavailable, so it has to be served.
+  # internal/services/uplaynews.go keeps the reply selectable for that reason.
 
 enums:
   variant_type:

@@ -35,10 +35,22 @@ doc: |
   Each block is a scimitar_container wrapping an XML document that describes one
   replication class and its members.
 
+  What the archive is FOR: it is the multiplayer ruleset and content
+  catalogue. The executable holds no game modes, no maps, no ability tuning,
+  no XP curve and no scoring table -- all of it arrives here, so a client that
+  does not load this archive has zero modes and zero maps. That is why the
+  size advertised in GameInfo's file list (see rmc_bodies.ksy) and the trailer
+  CRC below are both hard failures rather than warnings.
+
 doc-ref: |
   Verified by parsing the reference archive and rebuilding it byte for byte:
   28 blocks totalling 57324 bytes in a 58484-byte file, whose trailer
   identifier 781866825 is the CRC-32 of itself with bytes 0x460..0x47f zeroed.
+
+  That reference is the PC 1.05 archive. The archive this server now builds is
+  a 1.0-native one of 18 blocks (five modes with their parameter blocks, plus
+  eight managers) assembled from assets/gamesettings; the 1.05-only documents
+  are parked under TODO/1.05. Both are the same format.
 
 seq:
   - id: directory
@@ -119,29 +131,49 @@ types:
         repeat: eos
 
   chunk:
+    doc: |
+      A chunk header is thirteen bytes when compressed and FIVE when stored.
+      ReadChunkHeader at 0x1074cf4 branches on the leading byte and, for a
+      stored chunk, reads a single size and synthesises the rest. Writing the
+      long header for a stored chunk desynchronises the parser immediately.
     seq:
       - id: flag
         type: u1
-        doc: |
-          One on every chunk of the reference archive. Whether zero selects a
-          stored payload is untested.
+        doc: Zero selects a stored payload; non-zero means compressed.
       - id: len_data
         type: u4
+        if: flag != 0
       - id: len_expanded
         type: u4
+        if: flag != 0
         doc: The maximum chunk size except on the last chunk.
       - id: checksum
         type: u4
+        if: flag != 0
         doc: |
-          Not CRC-32, not Adler-32, and not a byte sum of either form of the
-          data. Whether the client verifies it is unknown.
+          Adler-32 over the compressed bytes, seeded with 0 rather than the
+          usual 1. Computed at 0x10c6e9c, called from 0x1075728 with r3 = 0,
+          and verified against all 37 chunks of the reference archive.
+
+          Recorded here for a long time as "not CRC-32, not Adler-32, and not a
+          byte sum": the unusual seed is why none of the obvious candidates
+          matched. The normal decode path does not check it.
+      - id: len_stored
+        type: u4
+        if: flag == 0
+        doc: The only length a stored chunk carries.
       - id: data
-        size: len_data
+        size: 'flag != 0 ? len_data : len_stored'
         doc: |
-          LZO2A compressed. Kaitai cannot decompress this, and neither can Go:
-          no implementation exists in either.
+          Kaitai still cannot decompress this, but Go can: internal/scimitar
+          implements the codec in both directions and reproduces the reference
+          archive byte for byte. Note the engine's own type table names codec 2
+          LZO2A and that name is wrong -- the routine at 0x10c6b48 is an LZSS.
 
 enums:
+  # Full table and the addresses behind it are in scimitar_container.ksy.
   compression:
-    0: none
-    2: lzo2a
+    0: lzo1x_1
+    1: lzo1x_999
+    2: lzss          # the engine's type table calls this LZO2A; it is not LZO
+    3: lzx
