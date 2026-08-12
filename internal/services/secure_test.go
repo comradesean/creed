@@ -158,3 +158,64 @@ func TestRegisterExRejectsImplausibleURLCount(t *testing.T) {
 		t.Errorf("error = %v, want it to name the implausible count", err)
 	}
 }
+
+// A zero connection identifier disables NAT traversal silently, so the minting
+// function has to exclude it. This cannot catch a regression by luck -- it
+// would take four billion draws -- so it stands as a statement of the
+// requirement rather than as a probabilistic check.
+func TestConnectionIDIsNeverZero(t *testing.T) {
+	for i := 0; i < 100000; i++ {
+		if newConnectionID() == 0 {
+			t.Fatal("minted a zero connection ID; NAT traversal would never arm")
+		}
+	}
+}
+
+// The public URL must correct the client's own rather than replace it: a URL
+// we invent substitutes our guesses for the scheme, sid, stream and any key we
+// do not recognise, all of which the peer receiving it uses verbatim.
+func TestPublicStationURLCorrectsRatherThanRebuilds(t *testing.T) {
+	published, err := qtypes.ParseStationURL(
+		"prudp:/address=192.168.1.5;port=30000;sid=15;stream=3;type=3;RVCID=7;custom=keep")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	peer := &net.UDPAddr{IP: net.ParseIP("203.0.113.9"), Port: 51234}
+	got := publicStationURL(peer, []*qtypes.StationURL{published})
+
+	if got.Address() != "203.0.113.9" || got.Port() != 51234 {
+		t.Errorf("address not corrected to what we observed: %s", got)
+	}
+	if got.Scheme != "prudp" {
+		t.Errorf("scheme %q; the client's own scheme must survive", got.Scheme)
+	}
+	if got.Get(qtypes.ParamStream) != "3" {
+		t.Errorf("stream %q; the client's stream must survive", got.Get(qtypes.ParamStream))
+	}
+	if got.Get(qtypes.ParamSID) != "15" {
+		t.Errorf("sid %q; the client's sid must survive", got.Get(qtypes.ParamSID))
+	}
+	if got.Get("custom") != "keep" {
+		t.Error("an unrecognised key was dropped; peers republish these verbatim")
+	}
+	// Amending a copy must not disturb what the client registered.
+	if published.Address() != "192.168.1.5" {
+		t.Error("the client's own URL was mutated")
+	}
+}
+
+// A client that published nothing still needs a usable address, and above all
+// a stream: with none, the virtual port resolves to stream 0, which is not a
+// transport a peer can send to.
+func TestPublicStationURLAlwaysCarriesAStream(t *testing.T) {
+	peer := &net.UDPAddr{IP: net.ParseIP("203.0.113.9"), Port: 51234}
+	got := publicStationURL(peer, nil)
+
+	if got.Get(qtypes.ParamStream) != "3" {
+		t.Errorf("stream %q; a URL with no stream resolves to stream 0", got.Get(qtypes.ParamStream))
+	}
+	if got.Get(qtypes.ParamType) != "3" {
+		t.Errorf("type %q; want 3, public plus behind-NAT", got.Get(qtypes.ParamType))
+	}
+}

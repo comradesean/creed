@@ -89,7 +89,7 @@ func (s *Secure) registerResponse(ctx *rmc.Context, urls []*qtypes.StationURL, l
 	// The address the packets actually came from, which is the one other peers
 	// must use. A client behind NAT reports its private address and cannot know
 	// this one.
-	public := publicStationURL(ctx.Peer)
+	public := publicStationURL(ctx.Peer, urls)
 
 	station := s.Stations.Register(pid, ctx.Peer, urls, public)
 
@@ -154,19 +154,51 @@ func describeLogin(ctx *rmc.Context, login *qtypes.AnyData) []any {
 	return attrs
 }
 
-// publicStationURL builds the URL describing where we saw a client connect
-// from.
-func publicStationURL(peer net.Addr) *qtypes.StationURL {
-	u := qtypes.NewStationURL("prudps")
+// publicStationURL describes where we saw a client connect from.
+//
+// It CORRECTS the client's own URL rather than building a fresh one. Everything
+// in a station URL is consumed by whichever peer is handed it, and only the
+// address and port are things the client got wrong -- a machine behind NAT
+// reports its private address and cannot know its public one. The scheme, sid,
+// stream and any key we do not recognise are the client's own statement about
+// how it wants to be addressed, and a URL we invent silently substitutes our
+// guesses for all of them.
+//
+// The stream matters most. A virtual port byte is (stream << 4) | sid, so a URL
+// with no stream key resolves to stream 0, which is "unused" rather than a
+// transport a peer can send to. The old version of this function set no stream
+// at all.
+//
+// A URL missing entirely is filled in defensively, but that is a fallback for a
+// client that published nothing rather than the normal path.
+func publicStationURL(peer net.Addr, published []*qtypes.StationURL) *qtypes.StationURL {
+	var u *qtypes.StationURL
+	if len(published) > 0 && published[0] != nil {
+		u = published[0].Clone()
+	} else {
+		u = qtypes.NewStationURL("prudp")
+		u.SetInt(qtypes.ParamSID, 15)
+	}
 
 	host, port := "0.0.0.0", 0
 	if udp, ok := peer.(*net.UDPAddr); ok {
 		host, port = udp.IP.String(), udp.Port
 	}
-
 	u.Set(qtypes.ParamAddress, host)
 	u.SetInt(qtypes.ParamPort, port)
-	u.SetInt(qtypes.ParamSID, 15)
+
+	// Stream 3 is RVSec, which carries RMC, and it is the stream every virtual
+	// port we have ever observed uses. Written as a literal rather than through
+	// internal/prudp so that this package does not depend on the transport for
+	// one number. Supplied only when the client named no stream, so a client
+	// asking for a different one keeps it.
+	const streamRVSec = 3
+	if u.Get(qtypes.ParamStream) == "" {
+		u.SetInt(qtypes.ParamStream, streamRVSec)
+	}
+
+	// Reachable publicly and behind NAT. Confirmed correct rather than assumed:
+	// this was briefly recorded as a defect and is not one.
 	u.SetInt(qtypes.ParamType, 3)
 	return u
 }
@@ -207,6 +239,24 @@ type Station struct {
 	Public *qtypes.StationURL
 }
 
+// newConnectionID mints a station's connection identifier.
+//
+// It must not be zero. The client keeps this as its RVCID, and a non-zero RVCID
+// is the only condition that arms NAT traversal -- the probe path tests
+// GetRVCID != 0 and does nothing whatever when it is zero. A plain random word
+// would hand out that outcome once in four billion registrations, with no error
+// anywhere and no way to tell it from an ordinary connectivity failure.
+//
+// The value only has to be unique and unguessable enough that peers do not
+// collide, so rejecting the one bad value costs nothing.
+func newConnectionID() uint32 {
+	for {
+		if id := rand.Uint32(); id != 0 {
+			return id
+		}
+	}
+}
+
 // Stations holds every registered station.
 type Stations struct {
 	mu sync.Mutex
@@ -231,9 +281,7 @@ func (s *Stations) Register(pid uint32, peer net.Addr, urls []*qtypes.StationURL
 	key := peer.String()
 	station, ok := s.byPeer[key]
 	if !ok {
-		// The connection ID only has to be unique and unguessable enough that
-		// peers do not collide.
-		station = &Station{ConnectionID: rand.Uint32()}
+		station = &Station{ConnectionID: newConnectionID()}
 		s.byPeer[key] = station
 	}
 

@@ -96,6 +96,25 @@ func (u *StationURL) Address() string { return u.Get(ParamAddress) }
 // Port returns the UDP port.
 func (u *StationURL) Port() int { return u.Int(ParamPort) }
 
+// Clone returns an independent copy, key order included.
+//
+// This exists so a URL can be corrected rather than rebuilt. A peer's address
+// is republished to other peers, and every key in it -- including ones we do
+// not recognise -- is the publisher's own statement about how it wants to be
+// reached, so amending a copy preserves what building a fresh URL would throw
+// away.
+func (u *StationURL) Clone() *StationURL {
+	c := &StationURL{
+		Scheme: u.Scheme,
+		Params: make(map[string]string, len(u.Params)),
+		order:  append([]string(nil), u.order...),
+	}
+	for k, v := range u.Params {
+		c.Params[k] = v
+	}
+	return c
+}
+
 // String re-encodes the URL, preserving the original parameter order and
 // appending any keys added afterwards in a stable order.
 func (u *StationURL) String() string {
