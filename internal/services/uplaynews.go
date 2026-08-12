@@ -33,15 +33,21 @@ const (
 	// whether the overlay sends anything at all afterwards.
 	MethodUnknown11 = 11
 
-	// MethodUnknown9 is asked by the game, not the overlay, and only once it
-	// owns something: it appeared the first time GetRewards answered with a
-	// non-empty list, and never before that.
+	// MethodUnknown9 is asked by the game rather than the overlay. It has been
+	// seen exactly once, in one session out of the thirty-seven that have
+	// reached GetRewards.
+	//
+	// What brought it out is **not** established. That session was the first
+	// with rewards granted and also the first after the save was deleted, so
+	// either could be the cause, and attributing it to the grant was a
+	// conclusion drawn from a single observation with a confound in it. The
+	// way to separate them is a run on the same save with rewards still
+	// granted: if it appears again, a fresh save is not what summons it.
 	//
 	// Its arguments are a uint32 and two strings -- observed as 1, "1" and
-	// "en-US" -- so the last is a culture and the call is very likely asking
-	// for a reward's localised detail. Its reply shape is unknown, and an
-	// error is certainly wrong, so an empty list is offered as the least
-	// committal answer that is still an answer.
+	// "en-US" -- so the last is a culture. Its reply shape is unknown; an
+	// empty list is a guess, made because an error is the one answer that is
+	// certainly wrong.
 	MethodUnknown9 = 9
 )
 
@@ -188,13 +194,12 @@ func (u *UplayWin) Service() *rmc.Service {
 	}
 }
 
-// unknown9 answers method 9, which the game asks once it owns a reward.
+// unknown9 answers method 9.
 //
 // The arguments are decoded and logged rather than acted on, because what the
-// call is for is not established. Answering an empty list is a guess, but a
-// considered one: the previous behaviour was an error reply, and an error is
-// the one answer that is definitely wrong for a call the game makes only after
-// being told it owns something.
+// call is for is not established. Answering an empty list is a guess; the
+// justification is only that the previous behaviour was an error reply, and an
+// error is very unlikely to be right.
 func (u *UplayWin) unknown9(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	r := qtypes.NewReader(req.Body)
 	n, _ := r.U32()
@@ -204,7 +209,7 @@ func (u *UplayWin) unknown9(ctx *rmc.Context, req *rmc.Message) ([]byte, error) 
 	ctx.Logger().Warn("uplay method 9 asked",
 		"peer", ctx.Peer, "u32", n, "string1", first, "culture", culture,
 		"body", fmt.Sprintf("%x", req.Body),
-		"note", "the game asks this only once it owns a reward; the reply shape is a guess")
+		"note", "seen once, in a session that was both freshly saved and freshly granted; the reply shape is a guess")
 
 	w := qtypes.NewWriter()
 	w.ListLen(0)
