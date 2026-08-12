@@ -32,7 +32,6 @@ var blockNames = []string{
 	"gamemodeparams_advwanted",
 	"gamemodeparams_assassinate",
 	"gamemodeparams_catsmice",
-	"gamemodeparams_free",
 	"gamemodeparams_pacman",
 	"gamemodeparams_teamvip",
 	"gamemodeparams_teamwanted",
@@ -42,7 +41,6 @@ var blockNames = []string{
 	"gamemode_advwanted",
 	"gamemode_assassinate",
 	"gamemode_catsmice",
-	"gamemode_free",
 	"gamemode_pacman",
 	"gamemode_teamvip",
 	"gamemode_teamwanted",
@@ -54,15 +52,20 @@ var blockNames = []string{
 	"scorebonusmanager",
 }
 
-// cleanModes are the game modes whose bricks all exist in the PS3 1.0
-// executable. The other four use bricks that were added or renamed after this
-// build, and cannot be expressed for it.
+// cleanModes are the nine game modes this build actually asks for, named by
+// gamemodemanagermulti. There is no "free" -- that mode is not in the list, so
+// its blocks were never requested and have been removed from the asset tree.
 //
-// See docs/client-gamebricks.txt for the per-mode breakdown.
+// All nine are clean now. The four that referenced bricks this build lacks had
+// those elements stripped, so "clean" and "xml" produce the same archive; the
+// distinction is kept only because a future build's assets might not be.
 var cleanModes = []string{
 	"advteamwanted",
 	"advwanted",
-	"free",
+	"assassinate",
+	"catsmice",
+	"pacman",
+	"teamvip",
 	"teamwanted",
 	"vip",
 	"wanted_2",

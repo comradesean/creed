@@ -1,0 +1,598 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<root>
+<MapManagerMulti memberName="UnlockableManager">
+<m_UnlockConditionList Array_Size="15">
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="2435967203"/>
+<Pointer propertyName="UnlockConditionRef" classID="1688405200">
+<UnlockConditionLevel memberName="UnlockConditionRef">
+<Level value="1"/>
+</UnlockConditionLevel>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="2435967204"/>
+<Pointer propertyName="UnlockConditionRef" classID="1688405200">
+<UnlockConditionLevel memberName="UnlockConditionRef">
+<Level value="1"/>
+</UnlockConditionLevel>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="395991204"/>
+<Pointer propertyName="UnlockConditionRef" classID="1688405200">
+<UnlockConditionLevel memberName="UnlockConditionRef">
+<Level value="1"/>
+</UnlockConditionLevel>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="395991205"/>
+<Pointer propertyName="UnlockConditionRef" classID="1688405200">
+<UnlockConditionLevel memberName="UnlockConditionRef">
+<Level value="1"/>
+</UnlockConditionLevel>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="395991206"/>
+<Pointer propertyName="UnlockConditionRef" classID="1688405200">
+<UnlockConditionLevel memberName="UnlockConditionRef">
+<Level value="1"/>
+</UnlockConditionLevel>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="395991208"/>
+<Pointer propertyName="UnlockConditionRef" classID="1688405200">
+<UnlockConditionLevel memberName="UnlockConditionRef">
+<Level value="1"/>
+</UnlockConditionLevel>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="395991207"/>
+<Pointer propertyName="UnlockConditionRef" classID="1688405200">
+<UnlockConditionLevel memberName="UnlockConditionRef">
+<Level value="1"/>
+</UnlockConditionLevel>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="2479111156"/>
+<Pointer propertyName="UnlockConditionRef" classID="1688405200">
+<UnlockConditionLevel memberName="UnlockConditionRef">
+<Level value="1"/>
+</UnlockConditionLevel>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="2479111765"/>
+<Pointer propertyName="UnlockConditionRef" classID="1688405200">
+<UnlockConditionLevel memberName="UnlockConditionRef">
+<Level value="1"/>
+</UnlockConditionLevel>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="2479111794"/>
+<Pointer propertyName="UnlockConditionRef" classID="1688405200">
+<UnlockConditionLevel memberName="UnlockConditionRef">
+<Level value="1"/>
+</UnlockConditionLevel>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="2479111138"/>
+<Pointer propertyName="UnlockConditionRef" classID="1688405200">
+<UnlockConditionLevel memberName="UnlockConditionRef">
+<Level value="1"/>
+</UnlockConditionLevel>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="395991209"/>
+<Pointer propertyName="UnlockConditionRef" classID="1688405200">
+<UnlockConditionLevel memberName="UnlockConditionRef">
+<Level value="1"/>
+</UnlockConditionLevel>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="395991210"/>
+<Pointer propertyName="UnlockConditionRef" classID="38051144">
+<UnlockConditionDLC memberName="UnlockConditionRef">
+<Code value="DLC2"/>
+</UnlockConditionDLC>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="395991211"/>
+<Pointer propertyName="UnlockConditionRef" classID="38051144">
+<UnlockConditionDLC memberName="UnlockConditionRef">
+<Code value="DLC2"/>
+</UnlockConditionDLC>
+</Pointer>
+</UnlockableUnlockCondition>
+<UnlockableUnlockCondition memberName="UnlockConditionList">
+<Handle propertyName="UnlockableRef" objID="395991212"/>
+<Pointer propertyName="UnlockConditionRef" classID="38051144">
+<UnlockConditionDLC memberName="UnlockConditionRef">
+<Code value="DLC2"/>
+</UnlockConditionDLC>
+</Pointer>
+</UnlockableUnlockCondition>
+</m_UnlockConditionList>
+<m_ReferenceList Array_Size="12">
+<Reference propertyName="ReferenceList" classID="614032972" objID="2435967203">
+<UnlockableMap memberName="ReferenceList">
+<Icon value="386389562"/>
+<UIString memberName="NameString">
+<OasisLineID value="307773"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="307782"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="307782"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="false"/>
+<Reference propertyName="MapReference" classID="2382761820" objID="3484289820">
+<MpWorld memberName="MapReference">
+<Handle propertyName="World" objID="2438306323"/>
+<TimeOfDay value="12.0"/>
+<UIString memberName="DisplayName">
+<OasisLineID value="307773"/>
+</UIString>
+<UIString memberName="Description">
+<OasisLineID value="307782"/>
+</UIString>
+<Handle propertyName="TopViewImg" objID="25183635"/>
+<Handle propertyName="PreviewImg" objID="3541219875"/>
+</MpWorld>
+</Reference>
+</UnlockableMap>
+</Reference>
+<Reference propertyName="ReferenceList" classID="614032972" objID="395991205">
+<UnlockableMap memberName="ReferenceList">
+<Icon value="386389562"/>
+<UIString memberName="NameString">
+<OasisLineID value="307772"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="307781"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="false"/>
+<Reference propertyName="MapReference" classID="2382761820" objID="3731030989">
+<MpWorld memberName="MapReference">
+<Handle propertyName="World" objID="2087832802"/>
+<TimeOfDay value="12.0"/>
+<UIString memberName="DisplayName">
+<OasisLineID value="307772"/>
+</UIString>
+<UIString memberName="Description">
+<OasisLineID value="307781"/>
+</UIString>
+<Handle propertyName="TopViewImg" objID="25187205"/>
+<Handle propertyName="PreviewImg" objID="1696471093"/>
+</MpWorld>
+</Reference>
+</UnlockableMap>
+</Reference>
+<Reference propertyName="ReferenceList" classID="614032972" objID="2435967204">
+<UnlockableMap memberName="ReferenceList">
+<Icon value="386389562"/>
+<UIString memberName="NameString">
+<OasisLineID value="307771"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="307780"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="false"/>
+<Reference propertyName="MapReference" classID="2382761820" objID="3731030987">
+<MpWorld memberName="MapReference">
+<Handle propertyName="World" objID="555898184"/>
+<TimeOfDay value="12.0"/>
+<UIString memberName="DisplayName">
+<OasisLineID value="307771"/>
+</UIString>
+<UIString memberName="Description">
+<OasisLineID value="307780"/>
+</UIString>
+<Handle propertyName="TopViewImg" objID="25183756"/>
+<Handle propertyName="PreviewImg" objID="1696471073"/>
+</MpWorld>
+</Reference>
+</UnlockableMap>
+</Reference>
+<Reference propertyName="ReferenceList" classID="614032972" objID="395991207">
+<UnlockableMap memberName="ReferenceList">
+<Icon value="386389562"/>
+<UIString memberName="NameString">
+<OasisLineID value="307779"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="307788"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="false"/>
+<Reference propertyName="MapReference" classID="2382761820" objID="3731030991">
+<MpWorld memberName="MapReference">
+<Handle propertyName="World" objID="601168286"/>
+<TimeOfDay value="12.0"/>
+<UIString memberName="DisplayName">
+<OasisLineID value="307779"/>
+</UIString>
+<UIString memberName="Description">
+<OasisLineID value="307788"/>
+</UIString>
+<Handle propertyName="TopViewImg" objID="25183890"/>
+<Handle propertyName="PreviewImg" objID="736326057"/>
+</MpWorld>
+</Reference>
+</UnlockableMap>
+</Reference>
+<Reference propertyName="ReferenceList" classID="614032972" objID="395991206">
+<UnlockableMap memberName="ReferenceList">
+<Icon value="386389562"/>
+<UIString memberName="NameString">
+<OasisLineID value="307775"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="307784"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="false"/>
+<Reference propertyName="MapReference" classID="2382761820" objID="3731030990">
+<MpWorld memberName="MapReference">
+<Handle propertyName="World" objID="1208392919"/>
+<TimeOfDay value="12.0"/>
+<UIString memberName="DisplayName">
+<OasisLineID value="307775"/>
+</UIString>
+<UIString memberName="Description">
+<OasisLineID value="307784"/>
+</UIString>
+<Handle propertyName="TopViewImg" objID="25183676"/>
+<Handle propertyName="PreviewImg" objID="1916454896"/>
+</MpWorld>
+</Reference>
+</UnlockableMap>
+</Reference>
+<Reference propertyName="ReferenceList" classID="614032972" objID="395991208">
+<UnlockableMap memberName="ReferenceList">
+<Icon value="386389562"/>
+<UIString memberName="NameString">
+<OasisLineID value="307778"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="307787"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="false"/>
+<Reference propertyName="MapReference" classID="2382761820" objID="3738171798">
+<MpWorld memberName="MapReference">
+<Handle propertyName="World" objID="69642372"/>
+<TimeOfDay value="0.0"/>
+<UIString memberName="DisplayName">
+<OasisLineID value="307778"/>
+</UIString>
+<UIString memberName="Description">
+<OasisLineID value="307787"/>
+</UIString>
+<Handle propertyName="TopViewImg" objID="25187292"/>
+<Handle propertyName="PreviewImg" objID="1696471103"/>
+</MpWorld>
+</Reference>
+</UnlockableMap>
+</Reference>
+<Reference propertyName="ReferenceList" classID="614032972" objID="395991204">
+<UnlockableMap memberName="ReferenceList">
+<Icon value="386389562"/>
+<UIString memberName="NameString">
+<OasisLineID value="307777"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="307786"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="false"/>
+<Reference propertyName="MapReference" classID="2382761820" objID="3731030988">
+<MpWorld memberName="MapReference">
+<Handle propertyName="World" objID="1409597301"/>
+<TimeOfDay value="0.0"/>
+<UIString memberName="DisplayName">
+<OasisLineID value="307777"/>
+</UIString>
+<UIString memberName="Description">
+<OasisLineID value="307786"/>
+</UIString>
+<Handle propertyName="TopViewImg" objID="25183796"/>
+<Handle propertyName="PreviewImg" objID="1696471083"/>
+</MpWorld>
+</Reference>
+</UnlockableMap>
+</Reference>
+<Reference propertyName="ReferenceList" classID="614032972" objID="395991209">
+<UnlockableMap memberName="ReferenceList">
+<Icon value="386389562"/>
+<UIString memberName="NameString">
+<OasisLineID value="307776"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="307785"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="false"/>
+<Reference propertyName="MapReference" classID="2382761820" objID="3738171799">
+<MpWorld memberName="MapReference">
+<Handle propertyName="World" objID="359541184"/>
+<TimeOfDay value="0.0"/>
+<UIString memberName="DisplayName">
+<OasisLineID value="307776"/>
+</UIString>
+<UIString memberName="Description">
+<OasisLineID value="307785"/>
+</UIString>
+<Handle propertyName="TopViewImg" objID="25183716"/>
+<Handle propertyName="PreviewImg" objID="1916454886"/>
+</MpWorld>
+</Reference>
+</UnlockableMap>
+</Reference>
+<Reference propertyName="ReferenceList" classID="614032972" objID="2479111156">
+<UnlockableMap memberName="ReferenceList">
+<Icon value="0"/>
+<UIString memberName="NameString">
+<OasisLineID value="316502"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="316511"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="true"/>
+<Reference propertyName="MapReference" classID="2382761820" objID="2479111157">
+<MpWorld memberName="MapReference">
+<Handle propertyName="World" objID="2438306323"/>
+<TimeOfDay value="0.0"/>
+<UIString memberName="DisplayName">
+<OasisLineID value="316502"/>
+</UIString>
+<UIString memberName="Description">
+<OasisLineID value="316511"/>
+</UIString>
+<Handle propertyName="TopViewImg" objID="25187165"/>
+<Handle propertyName="PreviewImg" objID="2479111954"/>
+</MpWorld>
+</Reference>
+</UnlockableMap>
+</Reference>
+<Reference propertyName="ReferenceList" classID="614032972" objID="2479111794">
+<UnlockableMap memberName="ReferenceList">
+<Icon value="386389562"/>
+<UIString memberName="NameString">
+<OasisLineID value="316507"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="316510"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="true"/>
+<Reference propertyName="MapReference" classID="2382761820" objID="2479111803">
+<MpWorld memberName="MapReference">
+<Handle propertyName="World" objID="2087832802"/>
+<TimeOfDay value="0.0"/>
+<UIString memberName="DisplayName">
+<OasisLineID value="307772"/>
+</UIString>
+<UIString memberName="Description">
+<OasisLineID value="307781"/>
+</UIString>
+<Handle propertyName="TopViewImg" objID="25187252"/>
+<Handle propertyName="PreviewImg" objID="2479111883"/>
+</MpWorld>
+</Reference>
+</UnlockableMap>
+</Reference>
+<Reference propertyName="ReferenceList" classID="614032972" objID="2479111138">
+<UnlockableMap memberName="ReferenceList">
+<Icon value="0"/>
+<UIString memberName="NameString">
+<OasisLineID value="316508"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="316506"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="true"/>
+<Reference propertyName="MapReference" classID="2382761820" objID="2479111139">
+<MpWorld memberName="MapReference">
+<Handle propertyName="World" objID="555898184"/>
+<TimeOfDay value="0.0"/>
+<UIString memberName="DisplayName">
+<OasisLineID value="316508"/>
+</UIString>
+<UIString memberName="Description">
+<OasisLineID value="316506"/>
+</UIString>
+<Handle propertyName="TopViewImg" objID="25183850"/>
+<Handle propertyName="PreviewImg" objID="2479111810"/>
+</MpWorld>
+</Reference>
+</UnlockableMap>
+</Reference>
+<Reference propertyName="ReferenceList" classID="614032972" objID="2479111765">
+<UnlockableMap memberName="ReferenceList">
+<Icon value="386389562"/>
+<UIString memberName="NameString">
+<OasisLineID value="316509"/>
+</UIString>
+<UIString memberName="DescriptionString">
+<OasisLineID value="316520"/>
+</UIString>
+<UIString memberName="UnlockDescriptionString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="EvolutionInfoString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ControlDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<UIString memberName="ParamDescString">
+<OasisLineID value="-1"/>
+</UIString>
+<Index value="0"/>
+<InitiallyHidden value="true"/>
+<Reference propertyName="MapReference" classID="2382761820" objID="2479111774">
+<MpWorld memberName="MapReference">
+<Handle propertyName="World" objID="1208392919"/>
+<TimeOfDay value="0.0"/>
+<UIString memberName="DisplayName">
+<OasisLineID value="316509"/>
+</UIString>
+<UIString memberName="Description">
+<OasisLineID value="316520"/>
+</UIString>
+<Handle propertyName="TopViewImg" objID="25188765"/>
+<Handle propertyName="PreviewImg" objID="2479111845"/>
+</MpWorld>
+</Reference>
+</UnlockableMap>
+</Reference>
+</m_ReferenceList>
+</MapManagerMulti>
+</root>
+ 

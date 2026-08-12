@@ -9,7 +9,6 @@
   <GBrick_ScoreKill IsTeamScore="true" UseCote="false" MetaScore="0" AllowPersonnalBonusForProtector="false" AllowFirstBlood="false" />
   <GBrick_ScoreChase IsTeamScore="true" MetaScore="0" />
   <GBrick_ScoreCommon IsTeamScore="true" MetaScore="0" />
-  <GBrick_ScoreVIP IsTeamScore="true" MetaScore="0" ScoreVIPBase="75" ScoreVIPBonus="25" ScoreVIPMAX="500"/>
   <GBrick_ScoreSession BonusKillsAverage="300" BonusPodium="200" BonusSurvivor="400" BonusUntouchable="1000" AllowedDelay="60" />
   <GBrick_VIPFeedback Start="StartRoundFadeDone" Stop="StartInterround,GameStateEnded" DisplayDebug="false" ArrowFarScale="0.5f" ArrowCloseScale="1.0f" ArrowFarDistance="60.0f" ArrowCloseDistance="15.0f"/>
   <GBrick_TargetFeedback Start="InGame" Stop="GameStateEnded" AltitudeDifference="3.75f" ArrowDistance="30.0f" HUDTextDistance="700.0f" UpDownDistance="30.0f" NoFXDistance="0.0f" WorldIsBlind="true" TimeToLessArrows="1.0f" TimeToMoreArrows="1.0f" ContinuousMovement="true" ArrowFadeInTime="0.3f" ArrowFadeOutTime="0.3f" ArrowOpacity="1.0f" ArrowSize="1.0f" BeeLeashLength="0.5f" ShowFX="false" ShowRadarFX="true" ShowArrow="false" ShowArrowOffscreen="false" HideFXifArrow="true" AssassinFeedbackHasPriority="false" UseLastKnownPos="false" DistanceToRecoverPosition="7.5f" DistanceToEnableLastKnownPos="12.0f" ShowDistanceToPlayerWhenFar="true" TargetAcquisitionCD="0.0f" ShowTargetPickupTime="3.0f" BackToNormalTime="3.0f" TargetAcquisitionCDEndST="0.3f" DecoyRunTime="12.0f" HasAutoRadar="true" DisplayDebug="false" AcquireTargetDistanceVeryLow="7.0f" AcquireTargetDistanceLow="7.0f" AcquireTargetDistanceNormal="7.0f" AcquireTargetDistanceHigh="7.0f" ShowOnlyNPCTargets="true" ShowMainEmptyForProtectorTeam="false" LeftRightByPosition="true" />
@@ -18,15 +17,9 @@
   <GBrick_TeammateAssassinFeedback Start="InGame" Stop="GameStateEnded" ShowArrow="true" ShowArrowOffscreen="false" DisplayDebug="false" />
   <GBrick_TeammateFeedback Start="StartRoundFadeDone" Stop="GameStateEnded,StartInterround" DisplayDebug="false" />
   <GBrick_TeammateLockFeedback Start="InGame" Stop="GameStateEnded" DisplayDebug="false" />
-  <GBrick_ChooseVipSkins Start="GoToGamemodeIntro" OnFinished="VipSkinsChoosen" />
   <GBrick_Round Start="VipSkinsChoosen" Stop="GameStateEnded" Cancel="RestartMenuFlow" Restart="TimerEnded" NotifyHUD="InGame" NotifyScoreSent="MidScoresSent" OnFinished="GameOver" OnStarted="StartInterround" OnRestart="StartRound"
 	RestartNeedsAbi="true" RestartNeedsGMStarted="true" nbRoundFromNbTeams="false" NumberOfRounds="2" CumulativeScores="true" ResetKillerLoop="false" ResetAbilityCD="true" ScoreRecapDuration="15" IntroDuration="15"
 	WaitForTeamLoop="false" WaitForKillerLoop="true" />
-  <GBrick_ChooseAttackTeam Start="StartInterround" OnFinished="TeamLoop" />
-  <GBrick_SpawnVIPs Start="StartRound" Stop="StartInterround,GameStateEnded" />
-  <GBrick_ThreatMeter Start="StartRound" Stop="StartInterround" DisabledForProtector="true" />
-  <GBrick_VipWayFeedback Start="StartRoundFadeDone" Stop="StartInterround,GameStateEnded" ArrowFarScale="0.5f" ArrowCloseScale="1.0f" ArrowFarDistance="60.0f" ArrowCloseDistance="15.0f"/>
-  <GBrick_VipAssassinFeedback Start="StartRound" Stop="StartInterround,GameStateEnded" ShowArrow="true" ShowArrowOffscreen="false" />
   <GBrick_Delay Start="TeamLoop" OnFinished="TeamLoopReady" DelayDuration="1.f" />
   <GBrick_ActivatePendingTeamLoop Start="StartRound" />
   <GBrick_EndGameScores Start="RankingSent" Stop="MenuRestart" OnFinished="ScoresSent" OnRestart="Restart" MaxTime="45" />
@@ -70,7 +63,6 @@
   <GBrick_Matchmaking Start="GameModeInitialized" OnFinished="SessionReady" TimeBeforeMergingSession="20" BaseTimeBetweenSearch="10" PlayerDelayBetweenSearch="1" ResetTimerOnJoin="false" BaseTimeAddedOnJoin="2" AddPlayerDelayOnJoin="true" RandomMaxTime="5" WaitForSkinsToLoadMap="true" UseMatchMakingNatFilter="true" UseHUDCounterBehaviour="true" />
   <GBrick_BloodBath Start="InGame" Stop="GameStateEnded" />
   <GBrick_BlockPlayer Start="GameModeInitialized,GameStateEnded,LocalPlayerEndOfDeath,StartInterround,TeamLoop" Stop="EngineExitWhiteRoom" />
-  <GBrick_RequestRespawnWhileHumiliated Start="InGame" Stop="GameStateEnded" YButtonInterval="5.0f" TimeToBlinkFirst="1.0f" TimeToBlinkLast="1.0f" BlinkIntervalFirst="0.2f" BlinkIntervalLast="0.1f" />
   <GBrick_MPMessages Start="InGame" Stop="GameStateEnded" DisableMessages="5aba72e6" />
 </GameMode>
  

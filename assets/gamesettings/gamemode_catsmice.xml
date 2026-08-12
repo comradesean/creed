@@ -19,7 +19,6 @@
   <GBrick_Round Start="GoToGamemodeIntro" Stop="GameStateEnded" Cancel="RestartMenuFlow" Restart="TimerEnded" NotifyHUD="InGame" NotifyScoreSent="MidScoresSent" OnFinished="GameOver" OnStarted="StartInterround" OnRestart="StartRound" RestartNeedsAbi="true" RestartNeedsGMStarted="true" nbRoundFromNbTeams="false" NumberOfRounds="2" CumulativeScores="true" ResetKillerLoop="true" ResetAbilityCD="true" ScoreRecapDuration="10" IntroDuration="10" />
   <GBrick_SelectTargetCatsMiceLoop Start="StartInterround" OnFinished="TeamLoop" SetAsPending="true" />
   <GBrick_ClearKillerLoop Start="StartRound" />
-  <GBrick_RequestRespawnWhileHumiliated Start="InGame" Stop="GameStateEnded" YButtonInterval="5.0f" TimeToBlinkFirst="1.0f" TimeToBlinkLast="1.0f" BlinkIntervalFirst="0.2f" BlinkIntervalLast="0.1f" />  
   <GBrick_Delay Start="TeamLoop" OnFinished="TeamLoopReady" DelayDuration="1.f" />
   <GBrick_ActivatePendingTeamLoop Start="StartRound" />
   <GBrick_SelectBestTargetCatsMice Start="KillEvent,PlayerRemoved,EndOfEscape,EnginePlayerInGame" Stop="GameStateEnded" Cancel="GameStateStarted,TimerEnded" TimeWithoutTarget="8.f" ChangeTargetOnNPCKill="true" ChangeAllTargetsOnNPCKill="true" SwitchToTeammate="false" SwitchMyTeammate="false" />
@@ -29,7 +28,6 @@
   <GBrick_MidGameScores Start="InGame,SendScoreForMenu" />
   <GBrick_SendRanking Start="GameStateEndedDelayed" OnFinished="RankingSent" />
   <GBrick_GetRanking Start="InGame" />
-  <GBrick_BlendedScore Start="InGame,StartRound" Stop="GameStateEnded,StartInterround" TimeInterval="5.0f" StartInterval="1.0f" CooldownInterval="7.0f" Radius="20.0f" BlendedBonus1P="15" BlendedBonus2P="25" BlendedBonus3P="40" BlendedBonus4P="60" StopBrickTime="1" />
   <GBrick_TargetInfo Start="InGame" Stop="GameStateEnded" ClassIconMasked="false" DisplayContractOnMe="true" DisplayRanking="true" EnableHiding="false" />
   <GBrick_PlayerInfo Start="InGame" Stop="GameStateEnded" DisplayContractOnMe="true" DisplayRanking="true" />
   <GBrick_PlayerListExtended Start="TeamSelectionStarted" Stop="GameStateEnded" />

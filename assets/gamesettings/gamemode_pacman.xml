@@ -20,7 +20,6 @@
   <GBrick_Delay Start="StartInterround" OnFinished="TeamLoopReady" DelayDuration="1.f" />
   <GBrick_ActivatePendingTeamLoop Start="StartRound" />
   <GBrick_SelectBestTargetTeamWanted Start="KillEvent,PlayerRemoved,EndOfEscape,EnginePlayerInGame" Stop="GameStateEnded" Cancel="GameStateStarted,TimerEnded" TimeWithoutTarget="8.f" ChangeTargetOnNPCKill="true" ChangeAllTargetsOnNPCKill="true" SwitchToTeammate="false" SwitchMyTeammate="false" />
-  <GBrick_RequestRespawnWhileHumiliated Start="InGame" Stop="GameStateEnded" YButtonInterval="5.0f" TimeToBlinkFirst="1.0f" TimeToBlinkLast="1.0f" BlinkIntervalFirst="0.2f" BlinkIntervalLast="0.1f" />  
   <GBrick_EndGameScores Start="RankingSent" Stop="MenuRestart" OnFinished="ScoresSent" OnRestart="Restart" MaxTime="45" />
   <GBrick_MidGameScores Start="StartInterround" OnFinished="MidScoresSent" />
   <GBrick_MidGameScoresNotifier Start="SpawnedInWhiteRoom,Restart,RestartMenuFlow" Stop="GameStateEnded" OnRestart="SendScoreForMenu" />
@@ -61,8 +60,6 @@
   <GBrick_DestroyTeams Start="ScoresSentDelayed" />
   <GBrick_Matchmaking Start="GameModeInitialized" OnFinished="SessionReady" TimeBeforeMergingSession="20" BaseTimeBetweenSearch="10" PlayerDelayBetweenSearch="1" ResetTimerOnJoin="false" BaseTimeAddedOnJoin="2" AddPlayerDelayOnJoin="true" RandomMaxTime="5" WaitForSkinsToLoadMap="true" UseMatchMakingNatFilter="true" UseHUDCounterBehaviour="true" />
   <GBrick_BloodBath Start="InGame" Stop="GameStateEnded" />
-  <GBrick_PickupFeedback Start="StartRoundFadeDone" Stop="GameStateEnded,StartInterround" nbPickupsTracked="3" TrackWhenHasTarget="false" SharedForceShow="true" ForceShowWhenHorCloserThan="18.0f" UnForceShowWhenHorFurtherserThan="20.0f" ArrowFarScale="0.5f" ArrowCloseScale="1.0f" ArrowFarDistance="60.0f" ArrowCloseDistance="15.0f" />
-  <GBrick_SetAttackingTeamLoop Start="StartInterround" />
   <GBrick_PickupObjectManager Start="StartRound" NotifyWorldLoaded="ModeCanStart" Stop="StartInterround,GameStateEnded" NumberActivePickups="3" GatherDistance="6.0f" GatherAssistDistance="0.0f" TimeToGatherPickup="15.0f" TimeToGatherPickup2="13.0f" TimeToGatherPickup3="10.5f" TimeToGatherPickup4="8.0f"  RespawnTimerWhenFlushed="5.0f" RespawnTimerWhenOne="3000.0f" PickupRespawnTime="0.01f" CanPickupWhenHasContract="false" CanPickupWhenAlreadyHasOne="true" nbPrevPos="6" SpawnPointType="3" SpawnPointRule="9" />
 <GBrick_BlockPlayer Start="GameModeInitialized,GameStateEnded,LocalPlayerEndOfDeath,StartInterround" Stop="EngineExitWhiteRoom" />
 </GameMode> 

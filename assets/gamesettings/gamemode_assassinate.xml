@@ -49,10 +49,6 @@
   <GBrick_VoiceChatRules FullVoiceChat="GameModeInitialized,GameStateEnded" CustomVoiceChat="GameStateStarted" />
   <GBrick_InteractionManager Start="InGame" Stop="GameStateEnded" CanSelectTarget="true" RecentlyLostTargetTime="8.0f" RecentTargetTime="0.f" HumiliationCooldown="10.f" AssassinExposedThreatDelay="5.0f" />
   <GBrick_LockTargetSelection Start="KillEvent_LocalPlayerKilledVIP,KillEvent_LocalPlayerKilledNPC,KillEvent_OtherPlayerKilledVIP,KillEvent_OtherPlayerKilledNPC,KillEvent_LocalPlayerKilledHisTarget,KillEvent_OtherPlayerKilledLocalPlayer,KillEvent_OtherPlayerKilledMyTarget,KillEvent_OtherPlayerKilledOtherPlayer,InGame" Stop="GameStateWaiting" />
-  <GBrick_ContractInitiator Start="InGame" Stop="GameStateEnded" SelectingTime="0.5f" OutOfLosTime="1.0f" CancelTargetDelay="0.5f" ChangeTargetFocusDelay="2.0f" OnHaystack="Haystack" OnStopHaystack="StopHaystack" BlinkAfterAcquiredTime="1.55f" AcquireFeedbackType="2" SkipLockDeathMsgProb="80.0f" />
-  <GBrick_PlayerDetector Start="InGame" Stop="GameStateEnded" PlayerDetectorHideRule="1" ArrowGrowthScale="4" CtrlPtDist0="0.033f" CtrlPtDist1="1.0f" CtrlPtRange0="0.25f" CtrlPtRange1="0.0f" BogusDist="4.5f" DetectionRange="40.0f" AltitudeDifference="3.75f" AcquireTargetDistanceVeryLow="7.0f" AcquireTargetDistanceLow="7.0f" AcquireTargetDistanceNormal="7.0f" AcquireTargetDistanceHigh="7.0f" PlayerLevelFactor="1.0f" MinSecArrowVisibility="0.0f" MaxSecArrowVisibility="3.0f" RequiredPotentialTargets="1" HideAssassins="true" />
   <GBrick_BloodBath Start="InGame" Stop="GameStateEnded" />
-  <GBrick_SimpleRadar Start="Haystack" Stop="StopHaystack,KillEvent_OtherPlayerKilledLocalPlayer,KillEvent_LocalPlayerSuicided,GameStateEnded" />
-  <GBrick_VIPReactionPackChanger Start="InGame" Stop="GameStateEnded" />  
 </GameMode>
  
