@@ -63,7 +63,12 @@ func Build(dir string) (*Archive, error) {
 		// The payload goes in exactly as it is on disk, trailing NUL included.
 		// Every block of the reference archive ends with one, and it is inside
 		// the compressed payload rather than framing, so it is content.
-		block, err := scimitar.Build(doc, scimitar.CompressionLZO1X1)
+		//
+		// The header declares LZO2A because that is what the reference archive
+		// declares. Our chunks are all stored and so never reach a codec, but a
+		// container that names a codec no chunk uses is inconsistent, and this
+		// is the one field where matching the original costs nothing.
+		block, err := scimitar.Build(doc, scimitar.CompressionLZO2A)
 		if err != nil {
 			return nil, fmt.Errorf("settings: wrapping block %q: %w", name, err)
 		}

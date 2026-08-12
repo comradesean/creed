@@ -173,14 +173,23 @@ func ParseHeader(data []byte) (*Container, error) {
 	return c, nil
 }
 
-// Build wraps a payload in a container, storing it uncompressed.
+// Build wraps a payload in a container whose chunks are all stored.
 //
-// Whether the client accepts a stored chunk is the point of this function. If
-// it does, settings can be authored freely, because no LZO2A compressor is
-// needed to produce them.
+// compression is what the header DECLARES, which is not the same as what the
+// chunks use. Storing is chosen per chunk by a flag of zero, and a stored chunk
+// bypasses the codec entirely, so the declared codec applies only to chunks
+// that are compressed -- of which this writer produces none.
+//
+// That distinction was got wrong here once, and it is worth stating plainly:
+// this used to refuse LZO2A on the grounds that no compressor exists, and so
+// every archive we built declared LZO1X_1 while containing nothing compressed.
+// A container that names one codec and holds no chunk that uses it is
+// internally inconsistent, whatever the client makes of it. Declare what the
+// reference archive declares.
 func Build(payload []byte, compression Compression) ([]byte, error) {
-	if compression == CompressionLZO2A {
-		return nil, fmt.Errorf("scimitar: cannot compress; no LZO2A implementation")
+	if compression > CompressionLZX {
+		return nil, fmt.Errorf("scimitar: compression %d is past the codec table; "+
+			"the client indexes it without a bounds check and would call a garbage pointer", compression)
 	}
 
 	out := make([]byte, 0, len(payload)+headerSize+storedChunkHeaderSize*4)
