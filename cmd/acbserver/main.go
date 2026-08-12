@@ -20,6 +20,7 @@ import (
 	"github.com/comradesean/acb-server/internal/prudp"
 	"github.com/comradesean/acb-server/internal/rmc"
 	"github.com/comradesean/acb-server/internal/services"
+	settingsbuild "github.com/comradesean/acb-server/internal/settings"
 )
 
 // accessKey is the Quazal access key for this title, recovered from the game
@@ -51,6 +52,7 @@ func run(ctx context.Context) error {
 		rdvPort   = flag.Uint("rdv-port", 21031, "UDP port for the secure Rendez-Vous server")
 		captureTo = flag.String("capture", "", "directory to record raw datagrams into")
 		storeDir  = flag.String("store", "store", "directory holding persistent store items such as the settings archive")
+		settings  = flag.String("settings", "assets/gamesettings", "directory of settings block documents to build the archive from; empty serves the store directory instead")
 		rc4Key    = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
 		logDir    = flag.String("log-dir", "logs", "directory for per-run log files; empty disables writing one")
 		logFormat = flag.String("log-format", "text", "log format: text or json")
@@ -185,15 +187,33 @@ func run(ctx context.Context) error {
 	sessions := services.NewSessions()
 	router.Register(services.NewGameSessionService(sessions, stations).Service())
 
-	// Without a settings archive the client is handed empty settings and drops
-	// back to the menu, so say so at startup rather than leaving it to be
-	// diagnosed from a capture.
+	// Build the archive from its sources at startup rather than serving
+	// whatever file happens to be lying in the store. The settings are rules
+	// people edit, and a stale archive on disk looks exactly like a current one
+	// until a client says otherwise.
+	//
+	// A failure here is fatal on purpose. Falling back to the store would mean
+	// a broken edit silently serves yesterday's rules, which is the failure
+	// mode this is meant to remove.
+	if *settings != "" {
+		dir := services.ResolveDir(*settings)
+		built, err := settingsbuild.Build(dir)
+		if err != nil {
+			return fmt.Errorf("building the settings archive from %s: %w "+
+				"(pass -settings= to serve the store directory instead)", dir, err)
+		}
+		store.SetBuilt(built.Data, dir)
+		log.Info("built the settings archive",
+			"from", dir, "blocks", len(built.Blocks),
+			"bytes", len(built.Data), "trailer", built.TrailerID)
+	}
+
 	if archives := store.Archives(); len(archives) > 0 {
-		log.Info("settings archives available", "dir", store.Dir, "archives", archives)
-	} else {
+		log.Info("settings archives on disk", "dir", store.Dir, "archives", archives)
+	} else if *settings == "" {
 		log.Warn("no settings archive found; the client will not reach the lobby",
 			"dir", store.Dir,
-			"fix", "place a gamesettings_*.cxb there, or pass -store")
+			"fix", "place a gamesettings_*.cxb there, or pass -store or -settings")
 	}
 
 	svcCfg := gateway.ServiceConfig{

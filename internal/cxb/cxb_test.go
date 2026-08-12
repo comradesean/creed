@@ -130,7 +130,7 @@ func TestBuildEmptyArchiveHasATrailer(t *testing.T) {
 func TestTrailerCRCMatchesTheReferenceArchive(t *testing.T) {
 	const referenceID = 781866825
 
-	data, err := os.ReadFile(filepath.Join("..", "..", "store", "gamesettings_C50049_D50041_S6155.cxb"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "store", "reference", "pc105-renamed.cxb"))
 	if err != nil {
 		t.Skipf("reference archive not available: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestTrailerCRCMatchesTheReferenceArchive(t *testing.T) {
 // to know one exists. Round-tripping the reference file is the strongest form
 // of that: the bytes should come back identical.
 func TestBuildComputesTheTrailerIdentifier(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "store", "gamesettings_C50049_D50041_S6155.cxb"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "store", "reference", "pc105-renamed.cxb"))
 	if err != nil {
 		t.Skipf("reference archive not available: %v", err)
 	}

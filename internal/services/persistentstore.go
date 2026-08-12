@@ -24,8 +24,39 @@ type PersistentStore struct {
 	// Dir is searched for stored items.
 	Dir string
 
+	// built is an archive assembled at startup from source documents. When
+	// present it answers every request for a settings archive, ahead of
+	// anything on disk.
+	//
+	// Serving what was just built from the sources beats serving a file
+	// somebody generated earlier: the settings are rules people edit, and a
+	// stale archive on disk is indistinguishable from a current one until a
+	// client tells you otherwise.
+	built     []byte
+	builtFrom string
+
 	mu     sync.Mutex
 	warned map[string]bool
+}
+
+// SetBuilt installs an archive assembled at startup. from is recorded for the
+// log so it is obvious which sources produced what is being served.
+func (p *PersistentStore) SetBuilt(data []byte, from string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.built, p.builtFrom = data, from
+}
+
+// isSettingsArchive reports whether a name asks for the settings archive.
+//
+// The client builds the name from its own replication schema version, so the
+// exact digits differ per build and cannot be predicted here. Matching the
+// shape rather than the string is what lets a built archive answer whichever
+// build asks -- which is right while we target one build, and is the thing to
+// revisit when serving several.
+func isSettingsArchive(name string) bool {
+	lower := strings.ToLower(name)
+	return strings.HasPrefix(lower, "gamesettings_") && strings.HasSuffix(lower, ".cxb")
 }
 
 // NewPersistentStore builds the service backed by a directory.
@@ -38,6 +69,12 @@ type PersistentStore struct {
 func NewPersistentStore(dir string) *PersistentStore {
 	return &PersistentStore{Dir: resolveDir(dir), warned: map[string]bool{}}
 }
+
+// ResolveDir finds an existing directory among the plausible locations, the
+// same way a store directory is resolved. Exported so the settings source
+// directory gets the same treatment: running the server from elsewhere should
+// not silently change which rules it serves.
+func ResolveDir(dir string) string { return resolveDir(dir) }
 
 // resolveDir finds an existing directory among the plausible locations.
 func resolveDir(dir string) string {
@@ -143,6 +180,14 @@ func (p *PersistentStore) getItem(ctx *rmc.Context, req *rmc.Message) ([]byte, e
 // client was compiled from, and a differently versioned archive is more likely
 // to work than none at all.
 func (p *PersistentStore) load(ctx *rmc.Context, name string) (content []byte, source string) {
+	p.mu.Lock()
+	built, builtFrom := p.built, p.builtFrom
+	p.mu.Unlock()
+
+	if built != nil && isSettingsArchive(name) {
+		return built, "built from " + builtFrom
+	}
+
 	if p.Dir == "" {
 		return nil, "no store directory configured"
 	}
