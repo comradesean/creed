@@ -227,7 +227,7 @@ func TestPackageBuildIsDeterministic(t *testing.T) {
 		c.Vars = &PatchVars{WebServiceBaseURL: "http://example.invalid/ws/"}
 		c.PageAssets = map[string][]byte{}
 		for i := range 16 {
-			c.PageAssets[fmt.Sprintf("Bitmaps/asset%02d.png", i)] = bytes.Repeat([]byte{byte(i)}, 64+i)
+			c.PageAssets[fmt.Sprintf("Main/Bitmaps/asset%02d.png", i)] = bytes.Repeat([]byte{byte(i)}, 64+i)
 		}
 		c.Page = append([]byte("UEF\x08"), bytes.Repeat([]byte{0xCD}, 2048)...)
 
@@ -263,9 +263,11 @@ func TestAddedAssetsAreListedInTheManifest(t *testing.T) {
 
 	c := NewContent(dir, "", discardLogger())
 	c.Page = append([]byte("UEF\x08"), bytes.Repeat([]byte{0xCD}, 512)...)
+	// Paths are archive paths, verbatim. One inside the page's directory and
+	// one outside, because the manifest spells the two differently.
 	c.PageAssets = map[string][]byte{
-		"Bitmaps/background.png": bytes.Repeat([]byte{1}, 321),
-		"Bitmaps/panel.png":      bytes.Repeat([]byte{2}, 654),
+		"Main/Bitmaps/background.png": bytes.Repeat([]byte{1}, 321),
+		"UplayFonts/Arial.ffd":        bytes.Repeat([]byte{2}, 654),
 	}
 
 	mux := http.NewServeMux()
@@ -276,7 +278,7 @@ func TestAddedAssetsAreListedInTheManifest(t *testing.T) {
 
 	for _, want := range []string{
 		`<File Size="321">Main\Bitmaps/background.png</File>`,
-		`<File Size="654">Main\Bitmaps/panel.png</File>`,
+		`<File Size="654">Main\..\UplayFonts\Arial.ffd</File>`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("manifest is missing %s\ngot: %s", want, got)

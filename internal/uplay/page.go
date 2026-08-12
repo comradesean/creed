@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/comradesean/acb-server/internal/gearbig"
 )
@@ -36,11 +37,12 @@ func substitutePage(pkz, page []byte, assets map[string][]byte) ([]byte, error) 
 		return nil, fmt.Errorf("uplay: %w", err)
 	}
 
-	// A page's asset references are relative to itself -- Bitmaps/bg.png,
-	// ../PS3/X.png -- so a page moved to Main/Main.feu looks for its art under
-	// Main/. The package already holds the store's bitmaps there, under
-	// different names, which is why a substituted page renders without its
-	// background.
+	// Assets are placed at the paths given, verbatim. A page's references are
+	// relative to itself -- Bitmaps/bg.png, ../PS3/X.png -- so a page at
+	// Main/Main.feu ought to look under Main/. That is what the real store
+	// package does. It did not work for a substituted page, and rather than
+	// guess again at the rule, the caller decides where files land and can put
+	// the same file at several candidate roots at once.
 	// Sorted, because Go randomises map iteration and the order decides the
 	// layout, the file list and therefore the compressed length. Serving a
 	// package whose length differs from the one the manifest declared is how
@@ -53,7 +55,7 @@ func substitutePage(pkz, page []byte, assets map[string][]byte) ([]byte, error) 
 
 	for _, name := range names {
 		data := assets[name]
-		entry := "Main/" + name
+		entry := name
 		if a.Find(entry) != nil {
 			if err := a.Replace(entry, data); err != nil {
 				return nil, err
@@ -112,8 +114,7 @@ func listAssets(pkg []byte, assets map[string][]byte) []byte {
 
 	var add bytes.Buffer
 	for _, name := range names {
-		// The page sits at Main/, so it refers to its art as Main\<path>.
-		entry := `Main\` + name
+		entry := manifestName(name)
 		if bytes.Contains(pkg, []byte(">"+entry+"</File>")) {
 			continue // already listed; its size is unchanged by us
 		}
@@ -171,4 +172,19 @@ func LoadPageAssets(dir string) (map[string][]byte, error) {
 		return nil, fmt.Errorf("uplay: reading page assets: %w", err)
 	}
 	return out, nil
+}
+
+// manifestName converts an archive path to the way the manifest spells it.
+//
+// The manifest names files as the page refers to them, so everything is
+// relative to Main/: an archive entry Main/Bitmaps/foo.png is listed as
+// "Main\\Bitmaps/foo.png", and one outside that directory, such as
+// UplayFonts/Arial.ffd, as "Main\\..\\UplayFonts\\Arial.ffd". The original
+// mixes separators within a single path, and this reproduces that rather than
+// tidying it.
+func manifestName(archivePath string) string {
+	if rest, ok := strings.CutPrefix(archivePath, "Main/"); ok {
+		return `Main\` + rest
+	}
+	return `Main\..\` + strings.ReplaceAll(archivePath, "/", `\`)
 }
