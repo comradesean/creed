@@ -245,3 +245,45 @@ func TestPackageBuildIsDeterministic(t *testing.T) {
 		}
 	}
 }
+
+// The host enumerates the package from the manifest, so a file present in the
+// archive but absent from that list is a file it never sees. Adding art without
+// listing it is why a substituted page rendered with no background.
+func TestAddedAssetsAreListedInTheManifest(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeMirror(filepath.Join(dir, "Packages/1.0.1/Main.pkz.cpf"), samplePackage(t)); err != nil {
+		t.Fatal(err)
+	}
+	manifest := []byte(`<Packages><Package><BigFile Size="1">Main.pkz.cpf</BigFile>` +
+		`<FileList><File Size="1">Main\Main.feu</File></FileList>` +
+		`<MovieList /><Wavebanks /></Package></Packages>`)
+	if err := writeMirror(filepath.Join(dir, "Packages/1.0.1/Main.pkg"), manifest); err != nil {
+		t.Fatal(err)
+	}
+
+	c := NewContent(dir, "", discardLogger())
+	c.Page = append([]byte("UEF\x08"), bytes.Repeat([]byte{0xCD}, 512)...)
+	c.PageAssets = map[string][]byte{
+		"Bitmaps/background.png": bytes.Repeat([]byte{1}, 321),
+		"Bitmaps/panel.png":      bytes.Repeat([]byte{2}, 654),
+	}
+
+	mux := http.NewServeMux()
+	c.Mount(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, ContentPrefix+"Packages/1.0.1/Main.pkg", nil))
+	got := rec.Body.String()
+
+	for _, want := range []string{
+		`<File Size="321">Main\Bitmaps/background.png</File>`,
+		`<File Size="654">Main\Bitmaps/panel.png</File>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("manifest is missing %s\ngot: %s", want, got)
+		}
+	}
+	// The page's own declared size must track the substitution too.
+	if !strings.Contains(got, fmt.Sprintf(`<File Size="%d">Main\Main.feu</File>`, len(c.Page))) {
+		t.Errorf("Main.feu size was not updated\ngot: %s", got)
+	}
+}

@@ -1,6 +1,7 @@
 package uplay
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"os"
@@ -73,13 +74,57 @@ var (
 	mainFeuSizeRE = regexp.MustCompile(`(<File Size=")(\d+)(">Main\\Main\.feu</File>)`)
 )
 
-// retitleManifest updates the two sizes the manifest declares that a page swap
-// changes: the archive's compressed length, and the page's own.
+// retitleManifest brings the manifest into line with a substituted page.
 //
-// The other per-file sizes are untouched because nothing else moved.
-func retitleManifest(pkg []byte, archiveSize, pageSize int) []byte {
+// Three things change. The archive's compressed length and the page's own
+// length are declared there, and so is every file the package contains -- the
+// host enumerates the package from this list, so a file present in the archive
+// but missing from the manifest is a file it never sees. That is why a
+// substituted page rendered without its background: the art was in the archive
+// and unlisted.
+//
+// Existing entries are left exactly as they are and new ones appended, rather
+// than regenerating the list. The naming is idiosyncratic -- "Main\Main.feu",
+// "Main\Bitmaps/foo.png", "Main\..\UplayFonts\Arial.ffd", mixing separators
+// within one path -- and reproducing it wholesale is more risk than the job
+// needs.
+func retitleManifest(pkg []byte, archiveSize, pageSize int, assets map[string][]byte) []byte {
 	out := bigFileSizeRE.ReplaceAll(pkg, []byte("${1}"+strconv.Itoa(archiveSize)+"${3}"))
-	return mainFeuSizeRE.ReplaceAll(out, []byte("${1}"+strconv.Itoa(pageSize)+"${3}"))
+	out = mainFeuSizeRE.ReplaceAll(out, []byte("${1}"+strconv.Itoa(pageSize)+"${3}"))
+	return listAssets(out, assets)
+}
+
+// listAssets adds a manifest entry for each asset the package gained.
+func listAssets(pkg []byte, assets map[string][]byte) []byte {
+	if len(assets) == 0 {
+		return pkg
+	}
+	closing := bytes.Index(pkg, []byte("</FileList>"))
+	if closing < 0 {
+		return pkg
+	}
+
+	names := make([]string, 0, len(assets))
+	for name := range assets {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var add bytes.Buffer
+	for _, name := range names {
+		// The page sits at Main/, so it refers to its art as Main\<path>.
+		entry := `Main\` + name
+		if bytes.Contains(pkg, []byte(">"+entry+"</File>")) {
+			continue // already listed; its size is unchanged by us
+		}
+		fmt.Fprintf(&add, `<File Size="%d">%s</File>`, len(assets[name]), entry)
+	}
+
+	out := make([]byte, 0, len(pkg)+add.Len())
+	out = append(out, pkg[:closing]...)
+	out = append(out, add.Bytes()...)
+	out = append(out, pkg[closing:]...)
+	return out
 }
 
 // LoadPage reads a replacement page from disk.
