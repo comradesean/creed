@@ -18,15 +18,27 @@ doc: |
 
   The archive is a directory followed by the blocks it describes, concatenated
   in the same order. There is no element count: the directory ends at the first
-  record whose name is not a name, which in practice is the trailer, whose name
-  field holds a decimal number.
+  record whose SIZE field is an empty string. The client's parser at 0x46e064
+  walks records taking strlen of the size and stops when it is zero.
+
+  That is not the same as "the first name that is not a name", which is what
+  this file used to say -- a block recording a size of "0" would not terminate
+  the directory.
+
+  The trailer's identifier is a CRC-32 of the entire file with its own
+  thirty-two bytes zeroed, and the client verifies it: it zeroes them in place
+  at 0x46e768, hashes the whole archive at 0x46e7f4, and rejects the file at
+  0x46e7fc on a mismatch, so the settings never load. Any archive built by hand
+  has to recompute it. The check is skipped only when the field's first byte is
+  NUL or the parsed value is zero.
 
   Each block is a scimitar_container wrapping an XML document that describes one
   replication class and its members.
 
 doc-ref: |
   Verified by parsing the reference archive and rebuilding it byte for byte:
-  28 blocks totalling 57324 bytes in a 58484-byte file.
+  28 blocks totalling 57324 bytes in a 58484-byte file, whose trailer
+  identifier 781866825 is the CRC-32 of itself with bytes 0x460..0x47f zeroed.
 
 seq:
   - id: directory
@@ -52,16 +64,28 @@ types:
       - id: size_raw
         size: 8
         doc: |
-          NUL-padded ASCII decimal on a real entry. On the trailer these eight
-          bytes are something else and are zero in the reference archive.
+          NUL-padded ASCII decimal on a real entry, and EMPTY on the trailer --
+          which is what ends the directory.
+
+          The trailer's eight bytes are never interpreted; the client derives
+          where the blocks start arithmetically. They are still covered by the
+          trailer CRC, because only the thirty-two identifier bytes are zeroed
+          before hashing, so they must be present and reproduced exactly. They
+          are zero in the reference archive.
     instances:
       name:
         value: 'name_raw.to_s("ASCII")'
       is_trailer:
-        value: 'name_raw[0] == 0 or (name_raw[0] >= 0x30 and name_raw[0] <= 0x39)'
+        value: 'size_raw[0] == 0'
         doc: |
-          The trailer gives itself away by having a numeric name. A real block
-          name never begins with a digit.
+          An empty size field, which is the client's own terminating condition
+          at 0x46e064. The trailer also happens to carry a decimal identifier
+          where a name would be, but that is not what stops the walk.
+      trailer_id:
+        value: 'name_raw.to_s("ASCII")'
+        if: is_trailer
+        doc: |
+          The CRC-32 described at the top of this file, in decimal.
 
   block:
     doc: |

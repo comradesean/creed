@@ -53,31 +53,54 @@ reader that stops after the first will silently drop traffic.
 ### Types
 
 ```
-0 SYN          3 DISCONNECT
-1 CONNECT      4 PING
-2 DATA         5 NATPING
+0 SYN          3 DISCONNECT     6 ROUTE
+1 CONNECT      4 PING           7 RAW
+2 DATA         5 USER
 ```
+
+The names above 4 come from the client's own packet-name table, the jump table at `0x14569e8` whose
+targets run `0x1456adc`–`0x1456b68`. Type 5 was previously recorded here as `NATPING`, which the
+binary does not support.
+
+`RAW` is not merely an unusual type but a different framing: `0x1455e40` skips header serialisation
+for it entirely and `0x1455d00` skips the size flag. This server neither sends nor expects 5, 6 or 7.
 
 ### Flags
 
 ```
 0x01 ACK        0x08 HAS_SIZE
-0x02 RELIABLE   0x10 UNKNOWN
+0x02 RELIABLE   0x10 V
 0x04 NEED_ACK
 ```
+
+(Positions within the flag nibble; on the wire these sit in the top five bits of the type/flags byte,
+so `V` is `0x80` of that byte.)
+
+`V` is the only name the binary gives the last one: Quazal's packet formatter at `0x1456800` prints
+one letter per flag — `R`, `A`, `W` — and prints this one as `V`. It does not change a packet's
+layout. Its sole effect is at `0x145d338`: when a per-stream setting is enabled and several packets
+are coalesced into one datagram, packets carrying it accumulate into a different buffer from those
+without. We never set it, and ignoring it on receive is correct.
 
 ### Virtual ports
 
 A virtual port packs a stream type in the high nibble and a port number in the low nibble.
 
 ```
- 0 Unused      4 SBMGMT             8 Routing
- 1 DO          5 NAT                9 Game
- 2 RV          6 SessionDiscovery  10 RVSecure
- 3 OldRVSec    7 NATEcho           11 Relay
+ 0 Unused      3 RVSec     6 SessionDiscovery
+ 1 DO          4 SBMGMT    7 NATEcho
+ 2 RV          5 NAT       8 Routing
 ```
 
-RMC travels on stream type 3, `OldRVSec`. Port 15 is the player connection and port 14 is telemetry.
+These are the client's own strings, contiguous at `0x1d31408`–`0x1d31468`. Nine names, and no more:
+entries this document used to carry beyond them — `Game`, `RVSecure`, `Relay`, and the `OldRVSec`
+spelling — are attested nowhere in this binary and came from elsewhere.
+
+The packing is confirmed from the other direction too. The client assembles a virtual port byte at
+`0x1443170` as `(stream << 4) | sid`, taking both from the station URL it was given, which is why
+every port we see is `0x3n`: stream 3, the secure stream, with the port in the low nibble.
+
+RMC travels on stream type 3, `RVSec`. Port 15 is the player connection and port 14 is telemetry.
 They are **independent connections over one socket**, each with its own sequence numbering,
 signature and session identifier. The client opens both.
 

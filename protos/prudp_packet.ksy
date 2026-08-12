@@ -103,8 +103,18 @@ instances:
   has_size:
     value: '(flags & 8) != 0'
 
+  # Bit 0x80 of the type/flags byte, which is bit 4 of flags once shifted.
+  # Quazal's own packet formatter at 0x1456800 prints one letter per flag -- R
+  # for reliable, A for ack, W for need-ack -- and prints this one as V, which
+  # is the only name the binary gives it. It does not change a packet's layout.
+  # Its sole effect is at 0x145d338: when a per-stream setting is enabled and
+  # several packets are coalesced into one datagram, packets carrying this bit
+  # accumulate into a different buffer from those without it.
+  flag_v:
+    value: '(flags & 16) != 0'
+
   is_encrypted:
-    value: 'source_vport.stream == stream_type::old_rv_sec'
+    value: 'source_vport.stream == stream_type::rv_sec'
     doc: Only the secure stream is RC4 encrypted.
 
 types:
@@ -181,18 +191,36 @@ enums:
     2: data
     3: disconnect
     4: ping
-    5: nat_ping
+    5: user
+    6: route
+    7: raw
+
+  # The names above come from the client's own packet-name table: the jump
+  # table at 0x14569e8 with targets running 0x1456adc to 0x1456b68. Type 5 was
+  # previously called nat_ping here, which the binary does not support.
+  #
+  # Type 7 is special-cased throughout the client's transport -- 0x1455e40
+  # skips header serialisation for it entirely, and 0x1455d00 skips the size
+  # flag -- so a raw packet is not merely an unusual type but a different
+  # framing. Nothing in this server sends or expects 5, 6 or 7.
 
   stream_type:
     0: unused
     1: do
     2: rv
-    3: old_rv_sec
+    3: rv_sec
     4: sbmgmt
     5: nat
     6: session_discovery
     7: nat_echo
     8: routing
-    9: game
-    10: rv_secure
-    11: relay
+
+  # The client's stream-type name strings sit contiguously at 0x1d31408 to
+  # 0x1d31468: Routing, Unknown!, DO, RV, RVSec, SBMGMT, NAT, SessionDiscovery,
+  # NATEcho. Nine names. Entries this file used to carry beyond them -- game,
+  # rv_secure, relay, and the old_rv_sec spelling -- are not attested anywhere
+  # in this binary and came from elsewhere.
+  #
+  # A virtual port byte is (stream << 4) | sid, which the client assembles at
+  # 0x1443170. Stream 3 is the secure stream that carries RMC, which is why
+  # every vport we see is 0x3n.

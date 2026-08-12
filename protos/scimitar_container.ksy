@@ -11,6 +11,12 @@ doc: |
   Described separately from cxb_archive.ksy because the format is the engine's
   rather than the archive's, and appears elsewhere.
 
+  Codes 0 and 1 share one decompressor at 0x10c4b70, a textbook
+  lzo1x_decompress. Code 2, LZO2A, is at 0x10c6b48 and has been transcribed and
+  verified: all 28 blocks of the reference archive decompress byte-identical to
+  the XML in assets/gamesettings. Code 3's decompressor is a stub that returns
+  success and writes nothing.
+
 seq:
   - id: len_uncompressed
     type: u4
@@ -35,27 +41,57 @@ types:
       - id: flag
         type: u1
         doc: |
-          One on every chunk of the reference archive. Whether zero selects a
-          stored payload was never confirmed, and it matters: no
-          implementation of LZO2A exists in Go, so a stored form would be the
-          only way to write these.
+          Zero selects a STORED payload; any non-zero value means compressed.
+          ReadChunkHeader at 0x1074cf4 branches on this byte, and a stored
+          chunk's header is five bytes rather than thirteen: the length fields
+          below collapse to a single size and there is no checksum on the wire
+          at all. The client synthesises a checksum of zero for it and sets the
+          compressed length equal to the uncompressed one, then 0x1078e48
+          copies the bytes through with no codec.
+
+          This is what makes the archive writable without a compressor.
       - id: len_data
         type: u4
+        if: flag != 0
+        doc: On a stored chunk this field does not exist; see len_stored.
       - id: len_expanded
         type: u4
+        if: flag != 0
         doc: Equal to the maximum chunk size except on the last chunk.
       - id: checksum
         type: u4
+        if: flag != 0
         doc: |
-          Not CRC-32, not Adler-32, and not a byte sum of either form of the
-          data. Whether the client verifies it is unknown.
+          Adler-32 over the compressed bytes, seeded with 0 rather than the
+          usual 1. That seed is why it read as none of the obvious candidates.
+          Computed by lzo_adler32 at 0x10c6e9c, called from 0x1075728 with
+          r3 = 0; verified against all 37 chunks of the reference archive.
+
+          The normal decode path does not check it -- the codec is invoked
+          without it. An alternative branch guarded by a thread-local at
+          0x1078d78 forwards it to a job descriptor, but that variable is in
+          .tbss and so zero by default; when it becomes 2, and whether that job
+          verifies, is not established.
+      - id: len_stored
+        type: u4
+        if: flag == 0
+        doc: The only length a stored chunk carries.
       - id: data
-        size: len_data
+        size: 'flag != 0 ? len_data : len_stored'
         doc: |
-          Kaitai cannot decompress LZO2A, so this stays opaque. The result is
-          an XML document.
+          A stored chunk's bytes are the payload verbatim. A compressed one is
+          LZO2A, which Kaitai cannot decompress, so it stays opaque. Either way
+          the result is an XML document.
+
+          Keep a stored chunk within max_chunk_size: the decode buffer is
+          allocated from that value.
 
 enums:
+  # The compression byte indexes a four-entry codec table at 0x2351280, built
+  # by the initialiser at 0x107e4f8 and indexed with no bounds check. Values of
+  # 4 and above read a garbage function pointer.
   compression:
-    0: none
+    0: lzo1x_1
+    1: lzo1x_999
     2: lzo2a
+    3: lzx

@@ -37,9 +37,18 @@ types:
 
   login_ex_request:
     doc: |
-      The custom data names how the player authenticated. On the PlayStation 3
-      it is a SonyNPTicket; on PC it is UbiAuthenticationLoginCustomData.
-      Neither can be verified by the server.
+      This build never sends it. Both marshallers exist -- Login at 0x141fd18
+      writes method 1, LoginEx at 0x141f8e8 writes method 2 -- and the choice is
+      one branch at 0x13fa8a4 on whether a custom-data object is installed. The
+      construction path that actually runs stores zero there, so Login always
+      wins.
+
+      The custom data was documented as UbiAuthenticationLoginCustomData on PC
+      and a PlayStation Network ticket on PS3. Both halves are wrong for this
+      title: UbiAuthenticationLoginCustomData is dead code with no pointer to
+      its class name anywhere in the data segment, surviving only as text in
+      the DDL reflection blob, and the network ticket travels on
+      Secure.RegisterEx instead.
     seq:
       - id: username
         type: quazal_types::qstring
@@ -57,6 +66,8 @@ types:
         type: u4
       - id: ticket
         type: quazal_types::buffer
+      # RVConnectionData, decoded at 0x141d3c4, which reads exactly three
+      # fields and returns -- there is no fourth hiding in it.
       - id: connection_url
         type: quazal_types::qstring
       - id: num_special_protocols
@@ -65,9 +76,17 @@ types:
         size: 1
         repeat: expr
         repeat-expr: num_special_protocols
+        doc: A list of single bytes, not of anything wider.
       - id: special_protocol_url
         type: quazal_types::qstring
-      - id: server_build
+      # The last field of the response rather than part of RVConnectionData.
+      # Not optional and not read for content: every path consumes it off the
+      # wire, and when the caller supplies nowhere to put it, 0x1ae783c still
+      # builds a temporary string, reads into it and destroys it. Nothing in
+      # the login job ever dereferences the result. Previously called
+      # server_build and described as one the client does not require -- it
+      # does require it, it just does not care what is in it.
+      - id: return_message
         type: quazal_types::qstring
 
   request_ticket_request:
@@ -348,10 +367,24 @@ types:
     seq:
       - id: statistic
         type: u4
-      - id: unknown1
+      - id: rank
         type: u4
-      - id: unknown2
-        type: u4
+        doc: |
+          A leaderboard ordinal: the 1-based rank of the first row in the page
+          being returned. Read by the accessor at 0x13cd1ac, whose callers are
+          all in the leaderboard UI, where it is the base for row numbering and
+          the paging arithmetic.
+
+          ReadPlayerStats itself never calls that accessor, so zero is correct
+          in this reply. It would be wrong for the leaderboard methods, where
+          zero collapses the paging maths.
+      - id: ratio
+        type: f4
+        doc: |
+          A float, not an integer: the client loads it with lfs at 0x13d316c.
+          It is stored to a stack slot and never read again, and the 152-byte
+          runtime record it feeds has no float member to hold it. Zero happens
+          to be a valid 0.0f, which is why writing it as an integer worked.
       - id: num_parts
         type: u4
       - id: parts
@@ -363,20 +396,45 @@ types:
 
   stat_part:
     doc: |
-      The 28 part identifiers are not established. No statistic label exists
-      anywhere in the game binary; they live in the settings archive.
+      Valid part identifiers are 1 to 5 and 9 to 28 -- 6, 7 and 8 do not exist.
+      Established from both directions: the reader at 0x24fab0 makes 24
+      consecutive FindPart calls filling a 100-byte struct, and the writer at
+      0x23caa0 walks the same struct submitting each field with the matching
+      identifier. Both agree, with slot = id-1 below 6 and id-4 above 8.
+      Identifier 21 is submitted by the client but never read back.
+
+      Their NAMES remain the reference server author's inference. No statistic
+      label of any kind exists in the game binary -- the only strings the
+      statistics code touches are assertion paths and one error message, and
+      the UI path is index-driven -- which corroborates the belief that labels
+      live in the settings archive but confirms no individual name.
     seq:
       - id: part
-        type: u1
+        type: s1
+        doc: |
+          Signed. The client sign-extends it with extsb at 0x13d3910.
       - id: value
         type: stat_value
-      - id: value_type
-        type: u1
-        enum: variant_type
+      - id: flags
+        type: s1
+        doc: |
+          A signed byte with no consumer on the receive path. The client
+          sign-extends it into the part record at +0x18 and nothing anywhere
+          reads that offset. When the client submits statistics of its own it
+          writes 2 here, so 2 is what it considers normal.
+
+          This was called a present flag, then a variant type tag. It is
+          neither: the variant's own tag is the last field of stat_value.
       - id: value2
         type: stat_value
+        doc: |
+          Decoded into the part record at +0x20 and never read. All 114 variant
+          getter call sites in the binary read the first value; none reads this
+          one or the next. The client's own submission type is this structure
+          with the pair absent.
       - id: value3
         type: stat_value
+        doc: Decoded into the part record at +0x30 and never read.
 
   stat_value:
     doc: |
@@ -394,6 +452,11 @@ types:
       - id: type_tag
         type: u1
         enum: variant_type
+        doc: |
+          Must be 1 for a value to be read at all. The getter at 0x1397544
+          compares against 1 and, on anything else, leaves the destination
+          untouched and returns 0 -- so a wrong tag silently keeps whatever was
+          already in the slot rather than reporting an error.
 
   # ---------------------------------------------------------------- 0x72
   # ContactsExtensions
@@ -423,14 +486,37 @@ types:
         type: quazal_types::qstring
       - id: principal
         type: u4
-      - id: unknown1
+      - id: has_session
         type: u1
-      - id: unknown2
+        doc: |
+          "A session follows; import it." The consumer at 0x139f698 takes the
+          principal unconditionally and then branches on this: false skips the
+          session entirely and leaves the contact marked as not playing. It is
+          not is-friend, is-online or is-invitable.
+
+          The session below is still written when this is false -- the
+          deserialiser runs unconditionally, so omitting it desynchronises the
+          rest of the list.
+      - id: unread
         type: u1
+        doc: |
+          Decoded into the element at +0x0d, copied around by the container,
+          and never inspected. The only instruction in the binary that touches
+          that offset as a field is the copy inside push_back at 0x1b0eb14. The
+          byte must be present; what it was meant to mean is unrecoverable from
+          this build.
       - id: session
         type: session_search_result
 
   session_search_result:
+    doc: |
+      Decoder 0x14a3608. Note the properties are two plain u4 each, not the
+      0x20-byte variant records the client uses internally.
+
+      Whatever describes a session to the client -- this, or a contact's
+      session -- goes through 0x13aa0f4, which looks up slot identifiers 3, 4,
+      5 and 6 and logs a named complaint for each one it cannot find before
+      deriving the free counts from them. All four must be present.
     seq:
       - id: key
         type: quazal_types::session_key

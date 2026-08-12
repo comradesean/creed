@@ -3,6 +3,12 @@
 /dist/
 *.exe
 
+# Kaitai compiler output; the .ksy descriptions are the source
+/protos/*.py
+/protos/*.go
+/protos/*.cpp
+/protos/*.h
+
 # runtime state
 *.sqlite
 *.sqlite-journal

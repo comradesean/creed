@@ -300,8 +300,12 @@ So the directory and the block names are accepted as they stand: the client does
 archive against a build identity, and the schema numbers in the filename are not cross-checked
 against the contents. What it requires is that the blocks actually deserialise into objects.
 
-The crash from the second case locates the consumer. RPCS3 reports a null virtual call at game
-address `0x01078d78` on `TaskThread2`:
+**This reading of the crash was wrong, and is corrected below.** The address is not a settings object
+failing to construct; it is `innerStream->Read()` inside the container decoder, before anything from
+the reflection layer exists. See the correction at the end of this section.
+
+The crash from the second case was originally read as locating the consumer. RPCS3 reports a null
+virtual call at game address `0x01078d78` on `TaskThread2`:
 
 ```
 [01078d54]  lwz   r9,0(r11)     load the vtable pointer
@@ -311,8 +315,21 @@ address `0x01078d78` on `TaskThread2`:
 [01078d74]  bctrl               call
 ```
 
-An empty block therefore yields a null object rather than a default one, and the first virtual call
-on it faults. Synthesising an acceptable archive is possible in principle — the structure is already
+That was read as an empty block yielding a null object whose first virtual call faults. It is not.
+Those instructions are the body of `DecompressChunk` at `0x1078d2c`, and the call is
+`innerStream->Read(this->m_compressedBuf, chunkCompressedLen)` -- the container decoder, reached
+before any settings object is constructed.
+
+What actually happens is worse and simpler. The settings loader calls the decompressor
+unconditionally, with no check that the block is a container and no test of the result (`0x46e1fc`),
+and `MemoryStream` has no bounds checking at all -- `ReadU8` at `0x10a77fc` is three instructions and
+a pointer bump, `Read` at `0x10a7964` is a bare `memcpy`. So a block that is not a well-formed
+container is parsed as one, off the end of its buffer, with whatever lengths the bytes happen to
+supply.
+
+**Every block must therefore be a well-formed container; there is no empty or raw fallback.** A block
+absent from the directory entirely is null-checked and skipped (`0x46e1e0`, `0x46e4cc`), so omitting
+one is safe in a way that including a malformed one is not. Synthesising an acceptable archive is possible in principle — the structure is already
 accepted — but requires real per-block contents.
 
 ### The archive experiments predate a working transport

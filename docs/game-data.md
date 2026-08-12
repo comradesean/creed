@@ -76,12 +76,13 @@ u8   compression, 2 for LZO2A
 u32  maximum uncompressed chunk size, 0x8000
 ```
 
-then chunks until the total is reached:
+then chunks until the total is reached. The header is one of two shapes, chosen by the first byte:
 
 ```
-u8   flag, 1 on every chunk of the reference archive
-u32  compressed size
-u32  uncompressed size
+compressed (flag != 0)          stored (flag == 0)
+u8   flag                       u8   0
+u32  compressed size            u32  size
+u32  uncompressed size          ...  size raw bytes
 u32  checksum
 ...  data
 ```
@@ -178,9 +179,42 @@ Member descriptor, stride `0x28`:
 +0x10  u32  byte offset within the instance
 ```
 
-Inherited members come from walking the base-class chain. Type codes are only partly verified: 3 is
-one byte, 5 is two, 6 and 7 are four, 29 is a list, and codes above 15 appear on object-valued
-members.
+Inherited members come from walking the base-class chain.
+
+### The type codes
+
+The engine carries a type-name table at `0x214dcd8`, stride `0x11`, indexed directly by the code and
+ending at 30. Its alignment is locked by five independent size anchors — 16 ↔ `ubiMatrix44` at 64
+bytes, 12 ↔ `ubiVector3` at 12, 13 ↔ `ubiVector4` at 16, 14 ↔ `ubiQuaternion` at 16, 29 ↔
+`SmallArray` at 8 — and by the `CommunityInfo` worked example below.
+
+| | | | | | |
+|---|---|---|---|---|---|
+| 0 `ubiBool` | 6 `ubiS32` | 12 `ubiVector3` | 18 `Handle` | 24 `BigArray` | 30 `SloppyHandle` |
+| 1 `ubiChar` | 7 `ubiU32` | 13 `ubiVector4` | 19 `Object` | 25 `Enum` | |
+| 2 `ubiS8` | 8 `ubiS64` | 14 `ubiQuaternion` | 20 `ObjectPtr` | 26 `String` | |
+| 3 `ubiU8` | 9 `ubiU64` | 15 `ubiMatrix33` | 21 `BaseObjectPtr` | 27 `LString` | |
+| 4 `ubiS16` | 10 `ubiFloat` | 16 `ubiMatrix44` | 22 `BaseObject` | 28 `Reference` | |
+| 5 `ubiU16` | 11 `ubiVector2` | 17 `ObjectID` | 23 `StaticArray` | 29 `SmallArray` | |
+
+Widths, measured from adjacent member offsets: 1–3 are one byte; 4–5 two; 6, 7, 10, 17, 18, 20, 25,
+26, 27 and 28 four; 9, 11 and 29 eight; 12 and 24 twelve; 13 and 14 sixteen; 16 sixty-four. Codes 19
+and 22 are embedded by value and so vary. Corroborated by the engine's own dump-format strings at
+`0x1cfa5e0`–`0x1cfa7b0` (`"ubiS32: %i "`, `"ubiFloat: %f (0x%08X) "`, and so on), and codes 18, 19,
+20, 22, 25 and 28 are exactly those carrying a non-zero secondary CRC at `+0x0c`.
+
+The dispatch code itself was **not found** — no `cmpwi` chain or jump table was located, so do not
+assume one exists.
+
+The first byte of `+0x08` is non-zero on exactly and only the three container types (23, 24, 29) and
+zero on all 3450 other descriptors; it appears to select the element type as `2 × byte`, cross-checked
+against secondary-CRC presence and against `StaticArray` spans divided by their counts. That doubling
+is unexplained, so the reading is **inferred**. `+0x0a` is a big-endian `u16` element count for
+`StaticArray`, and `+0x14`–`+0x27` are zero in every descriptor.
+
+The `+0x00` tag is a flags bitfield rather than a magic number — `0x02000001` dominates, but bits
+`0x004`, `0x008`, `0x020`, `0x040`, `0x080`, `0x100`, `0x200`, `0x800` and `0x4000` combine freely.
+No reader was found.
 
 Worked example, `CommunityInfo`, record at file `0x21edd34`, members at `0x20e7bb8`, 7 members,
 instance size 24:

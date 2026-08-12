@@ -122,6 +122,14 @@ types:
       - id: participation_policy
         type: u4
         enum: participation_policy
+      # The layout of this structure is established -- decoder 0x13d79a0, with
+      # its exact mirror encoder at 0x13d7af0. The four fields below are not.
+      # Nothing in the binary tests any of them, and no participation policy
+      # enum exists in the executable at all, so the names in that enum are the
+      # reference server's and cannot be corroborated here. Two values are at
+      # least what the client itself writes: SetDefaults at 0x13d7774 stores
+      # policy 1, and NewsChannel::Reset at 0x13e6e8c overrides it to 9 and
+      # sets flags bit 0.
       - id: policy_argument
         type: u4
       - id: flags
@@ -138,8 +146,21 @@ types:
       - id: id
         type: u4
         enum: session_attribute
+        doc: |
+          Identifier 0 is reserved and must never appear on a session. The
+          client writes it into its search parameters and then lifts it out at
+          0x13b607c into the request header, where it becomes the second word
+          of a SearchSessions call; it refuses to search while that word is
+          still zero.
       - id: value
         type: u4
+        doc: |
+          Levels are bands, not levels. Identifiers 0x66, 0x69 and 0x6a carry an
+          index into the table at 0x20d1520: band 0 is levels 0-5, 1 is 6-10,
+          2 is 11-20, 3 is 21-40, 4 is 41-50, 5 is 51-1000, and 6 is above every
+          range. A search with no level restriction emits the span 0 to 6, so
+          those are the values a session must carry when the client omits them.
+          A plausible-looking level range such as 1 to 50 would match nothing.
 
   session_key:
     seq:
@@ -157,14 +178,35 @@ enums:
     5: capability_based
     9: news_channel_default
 
+  # The client's own vocabulary, recovered by enumerating every call site of
+  # its addAttribute helper at 0x15bd208 and reading back the identifier each
+  # one passes. Three identifiers previously listed here -- 7 "is private",
+  # 0x62 "current slots" and 0x72 "NAT type" -- appear at no write site and in
+  # no read loop. They came from the PC community server. 0x72 is almost
+  # certainly ContactsExtensions' protocol id misread as an attribute.
+  #
+  # There is no privacy flag. Privacy is the slot split: a private session puts
+  # its capacity in the private pool and leaves the public one at zero. The
+  # client's writer has PUBLIC, RANKED and PRIVATE branches differing only in
+  # whether the count goes to identifier 3 or 4.
   session_attribute:
+    0: query_mode
     3: max_public_slots
-    7: is_private
-    0x62: current_slots
+    4: max_private_slots
+    5: current_public_slots
+    6: current_private_slots
+    0x32: free_public_slots
+    0x33: free_private_slots
     0x64: settings_archive_checksum
     0x65: map
-    0x69: level_minimum
-    0x6a: level_maximum
+    0x66: level_band
+    0x67: unnamed_0x67
+    0x68: country_index
+    0x69: level_band_minimum
+    0x6a: level_band_maximum
+    0x6b: constant_one
     0x6c: game_mode
+    0x6d: required_free_slots
     0x6e: session_type
-    0x72: nat_type
+    0x6f: hermes_boolean
+    0x70: unnamed_0x70
