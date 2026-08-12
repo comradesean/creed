@@ -18,6 +18,7 @@ called out.
 | [`game-data.md`](game-data.md) | The settings archive: container, compression, XML, and the class schema |
 | [`binaries.md`](binaries.md) | Constants, file offsets and tables recovered from the game executables |
 | [`field-semantics.md`](field-semantics.md) | What individual fields *mean*, with the address of the code that reads each |
+| [`field-semantics.md`](field-semantics.md) | What individual fields mean, with the address of the code that reads each |
 | [`implementation-notes.md`](implementation-notes.md) | Mistakes that cost time, and what the symptoms looked like |
 | [`capture.md`](capture.md) | Running a session against a real client and reading what comes back |
 | [`findings-log.md`](findings-log.md) | How each of the above was established, in the order it was found |
@@ -40,7 +41,15 @@ as RPCS3 reports them are file offset plus `0x10000`.
 
 ## Status
 
-Working: bootstrap, transport with reliable delivery, authentication, the secure handover, station
-registration, the settings archive, and thirteen RMC services.
+**A player can log in, host a session, play, leave and log out.** That path works end to end.
 
-Not started: matchmaking, game sessions, and the peer-to-peer handoff.
+Working: bootstrap, transport with reliable delivery, authentication, the secure handover, station
+registration, the settings archive, network identity lookup, and the lobby services. Sessions can be
+created, joined by their host, updated and abandoned.
+
+Not yet working: finding somebody else's session. `SearchSessions`, `GetSession` and the invitation
+calls are unimplemented, as is the NAT traversal that introduces two peers. Until those exist a
+session is visible only to the player hosting it.
+
+Not started: host migration, persistence of any kind, and the peer-to-peer gameplay traffic, which
+never passes through the server.

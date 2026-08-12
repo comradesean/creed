@@ -192,7 +192,7 @@ not: the client cannot ask for one missing piece, so the transfer hangs forever.
 Working parameters:
 
 - Resend after **300 ms** without an acknowledgement
-- Give up after **10** attempts
+- Give up after **10** attempts, which is stricter than the client's own 20
 - Examine the queue every **100 ms**
 - Send at most **8** per pass, paced
 
@@ -223,10 +223,15 @@ them. Addresses and confidence in [field-semantics.md](field-semantics.md).
 **Pace everything.** The receiver is an emulated console whose socket buffer drains only when the
 game next runs, so a burst overruns it. Both the original send and retransmissions need spacing.
 
-**The rate is bounded on both sides.** Too fast overruns the receiver; too slow misses the client's
-deadline. A measured session shows the client requesting the settings archive and restarting 267 ms
-later, so a reply has roughly a quarter of a second to arrive in full. At 2 ms per fragment a
-43-fragment archive takes 86 ms and fits comfortably; at 6 ms it takes 258 ms and loses the race.
+**The rate is bounded on both sides in practice**, though only one bound is a real limit. Sending too
+fast overruns the receiver, which is genuine. Sending too slowly was originally described here as
+missing a client deadline, on the strength of a session where the client requested the settings
+archive and restarted 267 ms later; the binary shows no such deadline. That 267 ms is consistent with
+the retransmission schedule above rather than with a timeout, and the restart had a different cause.
+
+What is measured and still useful: at 2 ms per fragment a 43-fragment archive takes 86 ms and works;
+at 6 ms it takes 258 ms and did not. Treat the fast end as the constraint and 2 ms as a value known
+to work, rather than as a deadline being met.
 
 **Only one fragmented message may be in flight per connection.** The client repeats requests it
 believes went unanswered, so overlapping responses are the normal case. Two of them interleave their
