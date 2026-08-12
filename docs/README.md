@@ -53,6 +53,10 @@ Working: bootstrap, transport with reliable delivery, authentication, the secure
 registration, the settings archive, network identity lookup, and the lobby services. Sessions can be
 created, joined by their host, updated and abandoned.
 
+The settings archive is authored here rather than borrowed: the server builds it from
+[`../assets/gamesettings/`](../assets/gamesettings) at startup, compresses it with the game's own
+codec, and the whole format round-trips byte for byte against the reference archive.
+
 Not yet working: finding somebody else's session. `SearchSessions`, `GetSession` and the invitation
 calls are unimplemented, as is the NAT traversal that introduces two peers. Until those exist a
 session is visible only to the player hosting it.

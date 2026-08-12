@@ -109,25 +109,56 @@ u32  size
 Keep stored chunks within the container's maximum chunk size (`0x8000`); the decode buffer is
 allocated from it.
 
-**So an archive can be authored with no compressor whatsoever.** That was the barrier, and it is
-gone.
+So an archive can be authored with no compressor at all. That mattered while the codec was unsolved;
+it no longer is, and the server compresses.
 
 The compression byte selects from a four-entry codec table at `0x2351280`, built at `0x107e4f8` and
-indexed with no bounds check:
+indexed with no bounds check. Values of 4 and above read a garbage function pointer.
 
-| Value | Codec | |
+| Value | Name in the table | What it is |
 |---|---|---|
-| 0 | `LZO1X_1` | decompressor `0x10c4b70`, textbook `lzo1x_decompress` |
-| 1 | `LZO1X_999` | same decompressor as 0 |
-| 2 | `LZO2A` | decompressor `0x10c6b48` — what the reference archive uses |
-| 3 | `LZX` | a **stub**: returns success and writes nothing |
+| 0 | `LZO1X_1` | decompressor `0x10c4b70`, a textbook `lzo1x_decompress` |
+| 1 | `LZO1X_999` | the same decompressor as 0 |
+| 2 | `LZO2A` | decompressor `0x10c6b48` — **not LZO at all; see below** |
+| 3 | `LZX` | a **stub** that returns success and writes nothing |
 
-Values of 4 and above read a garbage function pointer.
+### Codec 2 is an LZSS, whatever the table calls it
 
-`LZO2A` itself has been transcribed from `0x10c6b48` and verified: all 28 blocks and 37 chunks of the
-reference archive decompress byte-identical to
-[`../assets/gamesettings/`](../assets/gamesettings). It is an LSB-first bit stream — bit `0` emits a
-literal, `1,0` a short match, `1,1` a long match, and the two bytes `20 00` end the stream.
+**The name in that table is what kept this unsolved.** It was read as needing an LZO2A
+implementation nobody had, and the search stopped there. The routine at `0x10c6b48` is not any LZO
+variant. It is an LZSS, and one that was already implemented — byte-perfectly — against this game's
+*save data*, in a separate project.
+
+That the two share a codec is not an inference. The save section header **is** this container
+header: same magic `0x1004FA9957FBAA33`, same version 1, same compression byte 2, same `0x8000`
+chunk size, and the same Adler-32 seeded with zero over the compressed bytes. Five independent
+points of agreement, against one string.
+
+The stream is LSB-first flag bits interleaved with data, the flag byte taken from wherever the
+decoder has reached when its current one runs out:
+
+```
+0        one literal byte follows
+1 0      two more bits give length-2 (2..5), then one byte D; the match is D+1 back
+1 1      two bytes b0,b1: distance = (b0 & 0x1f) | (b1 << 5), 13 bits
+         L = b0>>5 : non-zero -> length L+2 (3..9)
+                     zero     -> extended: each 0x00 adds 255, first non-zero byte adds to a base of 9
+         distance 0 ends the stream, written as the two bytes 20 00
+```
+
+Two edges bite anyone implementing the encoder, and both fail *silently* — the stream still decodes,
+just not to the right thing:
+
+- **The maximum distance is 8191, not 8192.** A distance of 8192 has a zero low field and a zero
+  high byte, which reads as distance zero: the end of the stream. The chunk simply stops early.
+- **The extended length terminator must be strictly greater than 255.** A remainder of exactly 255
+  is the single byte `0xFF`. Writing `0x00 0x00` makes the decoder read the final zero as another
+  255 and the length runs away.
+
+`internal/scimitar` implements both directions, and the round trip is exact: the reference archive
+decoded to its 28 documents and recompressed reproduces **the same 58484 bytes**, trailer included.
+Every layer has to be right at once for that — directory, block order, sizes, trailer CRC, container
+headers, chunk splits, Adler-32 seed, and every parsing decision the compressor makes.
 
 ## Layer 3: XML
 

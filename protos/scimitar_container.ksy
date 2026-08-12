@@ -12,10 +12,18 @@ doc: |
   rather than the archive's, and appears elsewhere.
 
   Codes 0 and 1 share one decompressor at 0x10c4b70, a textbook
-  lzo1x_decompress. Code 2, LZO2A, is at 0x10c6b48 and has been transcribed and
-  verified: all 28 blocks of the reference archive decompress byte-identical to
-  the XML in assets/gamesettings. Code 3's decompressor is a stub that returns
-  success and writes nothing.
+  lzo1x_decompress. Code 3's decompressor is a stub that returns success and
+  writes nothing.
+
+  Code 2 is what the archive uses, and the engine's type table calls it LZO2A.
+  That name is wrong: the routine at 0x10c6b48 is an LZSS, not any LZO variant.
+  The same codec compresses this game's save data, which shares this exact
+  container header -- same magic, version, compression byte and chunk size, and
+  the same zero-seeded Adler-32.
+
+  internal/scimitar implements both directions and reproduces the reference
+  archive byte for byte, so the format is settled in both directions rather than
+  merely readable.
 
 seq:
   - id: len_uncompressed
@@ -64,8 +72,8 @@ types:
         doc: |
           Adler-32 over the compressed bytes, seeded with 0 rather than the
           usual 1. That seed is why it read as none of the obvious candidates.
-          Computed by lzo_adler32 at 0x10c6e9c, called from 0x1075728 with
-          r3 = 0; verified against all 37 chunks of the reference archive.
+          Computed at 0x10c6e9c, called from 0x1075728 with r3 = 0, and verified
+          against all 37 chunks of the reference archive.
 
           The normal decode path does not check it -- the codec is invoked
           without it. An alternative branch guarded by a thread-local at
@@ -93,5 +101,5 @@ enums:
   compression:
     0: lzo1x_1
     1: lzo1x_999
-    2: lzo2a
+    2: lzss          # the table calls this LZO2A; it is not LZO
     3: lzx

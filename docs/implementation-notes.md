@@ -57,6 +57,55 @@ new place. The test that caught it drives a real UDP socket and sends the bytes 
 a test that called `HandlePacket` directly would have agreed with a version that never counted at
 all, because the counting happens a layer above it.
 
+## A name is not evidence
+
+The settings archive was the largest unsolved thing in the project, and what kept it unsolved was a
+string.
+
+The engine's type table calls codec 2 `LZO2A`. That was taken at face value, and everything followed
+from it: no Go implementation of LZO2A exists, therefore archives could not be compressed, therefore
+they had to be served with stored chunks, therefore the client rejected them and the search moved on
+to the contents. Weeks of the format being "blocked on a codec nobody has".
+
+The routine at `0x10c6b48` is not any LZO variant. It is an LZSS — and one that had **already been
+implemented byte-perfectly**, in a separate project, against this game's save data.
+
+The evidence was there the whole time and pointed the other way:
+
+- the save section header is the settings container header — same magic `0x1004FA9957FBAA33`
+- same version, 1
+- same compression byte, 2
+- same maximum chunk size, `0x8000`
+- the same Adler-32, seeded with zero rather than one, over the compressed bytes
+
+Five independent structural facts against one label, and the label won for far too long. When the
+token layouts were finally compared they agreed on every field: bit order, literal marker, both match
+forms, the extended-length scheme and the end-of-stream marker.
+
+**Weigh a name as the weakest evidence available.** A symbol in a table tells you what a slot was
+called by whoever wrote the table, and a name can be stale, aspirational, or copied from the library
+the code was cribbed from. What the routine does is a fact; what it is called is a claim.
+
+The compounding error is worse than the original one. Having accepted the name, the project twice
+concluded that a byte-perfect round trip was "probably unachievable" — reasoning about LZO in general
+while a working, verified encoder for the actual format sat in a sibling repository.
+
+## Two silent failures in the encoder
+
+Both produce a stream that decodes without error and yields the wrong bytes, which is the worst kind:
+
+- **The maximum distance is 8191, not 8192.** A distance of 8192 has a zero low field and a zero high
+  byte, and the decoder reads that as distance zero — the end of the stream. The chunk stops early,
+  no error, output simply short.
+- **The extended length terminator must be strictly greater than 255.** A remainder of exactly 255 is
+  the single byte `0xFF`. Emitting `0x00 0x00` makes the decoder take the final zero as another 255
+  and the length runs away.
+
+Thirty-four of thirty-seven chunks matched before these were found, which is exactly the state that
+invites a conclusion about heuristics. They were not heuristics. **When output is nearly right,
+suspect encoding before parsing choices** — a wrong choice costs bytes, a wrong encoding costs
+correctness, and the two look alike in a size comparison.
+
 ## The failure modes look nothing like their causes
 
 Nearly every transport bug presented as a *content* problem, and several hours went into

@@ -81,9 +81,6 @@ const (
 // ErrMalformed means the bytes are not a container.
 var ErrMalformed = errors.New("scimitar: malformed container")
 
-// ErrCompressed means the payload needs a decompressor we do not have.
-var ErrCompressed = errors.New("scimitar: payload is LZO2A compressed")
-
 // Header is a container's fixed prefix.
 type Header struct {
 	TotalSize   uint32
