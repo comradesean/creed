@@ -227,7 +227,7 @@ func build(strategy, from, xmlDir, trailer string) (*cxb.Archive, error) {
 			if err != nil {
 				return nil, fmt.Errorf("reading block %q: %w", name, err)
 			}
-			wrapped, err := scimitar.Build(doc, scimitar.CompressionNone)
+			wrapped, err := scimitar.Build(doc, scimitar.CompressionLZO1X1)
 			if err != nil {
 				return nil, fmt.Errorf("wrapping block %q: %w", name, err)
 			}

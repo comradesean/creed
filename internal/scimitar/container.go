@@ -36,16 +36,28 @@ const Magic uint64 = 0x1004FA9957FBAA33
 // Compression identifies how chunk payloads are stored.
 type Compression uint8
 
+// The compression byte indexes a four-entry codec table at 0x2351280, built by
+// the initialiser at 0x107e4f8 and indexed with no bounds check, so a value
+// above 3 reads a garbage function pointer.
+//
+// None of these means "stored". Storing is chosen per chunk, by a flag of zero,
+// which bypasses the codec entirely -- so a container full of stored chunks
+// never invokes whichever codec this names.
 const (
-	// CompressionNone is the hypothesis that a chunk can be stored verbatim.
-	// Every chunk in the reference archive is LZO2A, so this is unconfirmed;
-	// see Chunk.Flag.
-	CompressionNone Compression = 0
+	// CompressionLZO1X1 and CompressionLZO1X999 share one decompressor at
+	// 0x10c4b70, a textbook lzo1x_decompress.
+	CompressionLZO1X1   Compression = 0
+	CompressionLZO1X999 Compression = 1
 
-	// CompressionLZO2A is what the reference archive uses. No Go implementation
-	// of LZO2A exists, so this package can read the framing of such a container
-	// but not its payloads.
+	// CompressionLZO2A is what the reference archive uses, decompressed at
+	// 0x10c6b48. No Go implementation exists yet, so this package can read the
+	// framing of such a container but not its payloads.
 	CompressionLZO2A Compression = 2
+
+	// CompressionLZX names a codec whose decompressor at 0x9d9d58 is a stub:
+	// it returns success and writes nothing. Declaring it would silently yield
+	// empty blocks.
+	CompressionLZX Compression = 3
 )
 
 // DefaultChunkSize is the maximum uncompressed chunk size the game uses.
@@ -54,8 +66,17 @@ const DefaultChunkSize = 0x8000
 // headerSize is the fixed part before the first chunk.
 const headerSize = 4 + 8 + 2 + 1 + 4
 
-// chunkHeaderSize is the fixed part before a chunk's payload.
-const chunkHeaderSize = 1 + 4 + 4 + 4
+// chunkHeaderSize is the fixed part before a COMPRESSED chunk's payload.
+//
+// A stored chunk's header is shorter, and this is the detail that matters most
+// when writing one: ReadChunkHeader at 0x1074cf4 branches on the flag byte and
+// reads three u32 only when it is non-zero. For a stored chunk it reads a
+// single u32 size, then synthesises a checksum of zero and sets the compressed
+// length equal to the uncompressed one. There is no checksum on the wire.
+const (
+	chunkHeaderSize       = 1 + 4 + 4 + 4
+	storedChunkHeaderSize = 1 + 4
+)
 
 // ErrMalformed means the bytes are not a container.
 var ErrMalformed = errors.New("scimitar: malformed container")
@@ -113,16 +134,32 @@ func ParseHeader(data []byte) (*Container, error) {
 	pos := headerSize
 	var recovered uint32
 	for recovered < c.Header.TotalSize {
-		if pos+chunkHeaderSize > len(data) {
+		if pos >= len(data) {
 			return nil, fmt.Errorf("%w: truncated chunk header at %d", ErrMalformed, pos)
 		}
-		ch := Chunk{
-			Flag:     data[pos],
-			Checksum: binary.LittleEndian.Uint32(data[pos+9 : pos+13]),
-			Size:     binary.LittleEndian.Uint32(data[pos+5 : pos+9]),
+
+		// The flag chooses the header's shape, as it does in the client at
+		// 0x1074cf4: a stored chunk carries one length and no checksum.
+		var (
+			ch         = Chunk{Flag: data[pos]}
+			compressed int
+		)
+		if ch.Flag == 0 {
+			if pos+storedChunkHeaderSize > len(data) {
+				return nil, fmt.Errorf("%w: truncated stored chunk header at %d", ErrMalformed, pos)
+			}
+			ch.Size = binary.LittleEndian.Uint32(data[pos+1 : pos+5])
+			compressed = int(ch.Size)
+			pos += storedChunkHeaderSize
+		} else {
+			if pos+chunkHeaderSize > len(data) {
+				return nil, fmt.Errorf("%w: truncated chunk header at %d", ErrMalformed, pos)
+			}
+			ch.Size = binary.LittleEndian.Uint32(data[pos+5 : pos+9])
+			ch.Checksum = binary.LittleEndian.Uint32(data[pos+9 : pos+13])
+			compressed = int(binary.LittleEndian.Uint32(data[pos+1 : pos+5]))
+			pos += chunkHeaderSize
 		}
-		compressed := int(binary.LittleEndian.Uint32(data[pos+1 : pos+5]))
-		pos += chunkHeaderSize
 
 		if pos+compressed > len(data) {
 			return nil, fmt.Errorf("%w: chunk payload runs past the end", ErrMalformed)
@@ -146,7 +183,7 @@ func Build(payload []byte, compression Compression) ([]byte, error) {
 		return nil, fmt.Errorf("scimitar: cannot compress; no LZO2A implementation")
 	}
 
-	out := make([]byte, 0, len(payload)+headerSize+chunkHeaderSize*4)
+	out := make([]byte, 0, len(payload)+headerSize+storedChunkHeaderSize*4)
 	out = binary.LittleEndian.AppendUint32(out, uint32(len(payload)))
 	out = binary.LittleEndian.AppendUint64(out, Magic)
 	out = binary.LittleEndian.AppendUint16(out, 1)
@@ -162,12 +199,15 @@ func Build(payload []byte, compression Compression) ([]byte, error) {
 		}
 		piece := payload[offset:end]
 
-		// Flag zero is the stored hypothesis; the compressed size equals the
-		// uncompressed size when nothing is compressed.
+		// A stored chunk: the flag, one length, and the bytes. Nothing else.
+		//
+		// This used to write the full thirteen-byte compressed header with a
+		// zero flag, which the client does not read -- it would take our
+		// uncompressed length and checksum as the first eight bytes of the
+		// payload and run off the end of the block. Every stored chunk written
+		// before this was malformed.
 		out = append(out, 0)
 		out = binary.LittleEndian.AppendUint32(out, uint32(len(piece)))
-		out = binary.LittleEndian.AppendUint32(out, uint32(len(piece)))
-		out = binary.LittleEndian.AppendUint32(out, 0)
 		out = append(out, piece...)
 
 		offset = end
