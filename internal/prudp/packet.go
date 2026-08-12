@@ -56,11 +56,22 @@ const (
 	TypeData
 	TypeDisconnect
 	TypePing
-	TypeNatPing
+
+	// The names above 4 are the client's own, from the packet-name jump table
+	// at 0x14569e8 whose targets run 0x1456adc..0x1456b68. TypeUser was
+	// previously called NATPING here, which the binary does not support.
+	//
+	// TypeRaw is special-cased throughout the client's transport: 0x1455e40
+	// skips header serialisation for it entirely and 0x1455d00 skips the size
+	// flag. We neither send nor expect any of these three, but a log that names
+	// them correctly is worth more than one that guesses.
+	TypeUser
+	TypeRoute
+	TypeRaw
 )
 
 func (t PacketType) String() string {
-	names := [...]string{"SYN", "CONNECT", "DATA", "DISCONNECT", "PING", "NATPING"}
+	names := [...]string{"SYN", "CONNECT", "DATA", "DISCONNECT", "PING", "USER", "ROUTE", "RAW"}
 	if int(t) < len(names) {
 		return names[t]
 	}
@@ -76,7 +87,17 @@ const (
 	FlagReliable
 	FlagNeedAck
 	FlagHasSize
-	FlagUnknown
+
+	// FlagV is bit 0x80. Quazal's own packet formatter at 0x1456800 prints one
+	// letter per flag -- R, A, W -- and this one as V, which is the only name
+	// the binary gives it.
+	//
+	// It does not change a packet's layout. Its sole effect is at 0x145d338:
+	// when a per-stream setting is enabled and several packets are coalesced
+	// into one datagram, packets carrying this bit accumulate into a different
+	// buffer from those without it. We never set it, and ignoring it on receive
+	// is correct.
+	FlagV
 )
 
 // Has reports whether every bit in f is set.
@@ -95,7 +116,7 @@ func (f Flags) String() string {
 		{FlagReliable, "RELIABLE"},
 		{FlagNeedAck, "NEED_ACK"},
 		{FlagHasSize, "HAS_SIZE"},
-		{FlagUnknown, "UNKNOWN"},
+		{FlagV, "V"},
 	} {
 		if f.Has(e.bit) {
 			if s != "" {

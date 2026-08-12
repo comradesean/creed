@@ -1,5 +1,7 @@
 package prudp
 
+import "encoding/binary"
+
 // ChecksumBase derives the checksum constant for a title from its access key.
 //
 // Quazal mixes a per-title constant into the packet checksum so that traffic
@@ -54,10 +56,18 @@ func (c *Codec) checksumWith(data []byte, base byte) byte {
 		return 0
 	}
 
+	// Little-endian regardless of what the codec's byte order is set to.
+	//
+	// The client assembles each word from four individually loaded bytes with
+	// explicit shifts of 8, 16 and 24 (0x1424d54 onward), which is byte-order-
+	// independent code that always produces a little-endian word -- even on
+	// this big-endian CPU. Reading c.ByteOrder here would agree today, because
+	// it is little-endian, and would silently break the checksum for every
+	// packet the moment anyone flipped it to chase a header-layout theory.
 	var sum uint32
 	words := len(data) / 4
 	for i := 0; i < words; i++ {
-		sum += c.ByteOrder.Uint32(data[i*4 : i*4+4])
+		sum += binary.LittleEndian.Uint32(data[i*4 : i*4+4])
 	}
 
 	leftover := len(data) & 3

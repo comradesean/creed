@@ -17,23 +17,23 @@ import (
 // It is distinct from the player port and keeps its own connection state.
 const trackingVPort = 14
 
-// defaultSessionKey is the key the client encrypts its CONNECT challenge with
-// before a real session key has been negotiated.
+// defaultSessionKey is a fallback for a CONNECT whose challenge we cannot
+// otherwise decrypt. It is a diagnostic aid, not a protocol constant.
 //
-// This value comes from the PC community server, where it is used verbatim for
-// every client. Whether the PS3 build agrees is unconfirmed; if the challenge
-// fails to decrypt sensibly this is the first thing to doubt.
+// It came from the PC community server and was long assumed to be what a
+// client uses before a session key is negotiated. It is not: these sixteen
+// bytes appear nowhere in any of the three PS3 binaries, and this client has no
+// key-less path to fall back to. The challenge blob is built at 0x13f3034,
+// which always encrypts with the session key at ticket+0x24, and the caller at
+// 0x140ca08 refuses to build one at all without a ticket -- it fails the
+// connect with 0x80050003 instead.
+//
+// So reaching this value means the handshake has already gone wrong somewhere
+// earlier. Keeping it turns that into a logged warning rather than a stall.
 var defaultSessionKey = []byte{
 	0x9C, 0xB0, 0x1D, 0x7A, 0x2C, 0x5A, 0x6C, 0x5B,
 	0xED, 0x12, 0x68, 0x45, 0x69, 0xAE, 0x09, 0x0D,
 }
-
-// trackingChallenge is the challenge response the telemetry connection expects.
-//
-// The reference server replies with this fixed value rather than deriving it,
-// having taken it from a recorded session. It is reproduced here for the same
-// reason: the derivation is not known.
-const trackingChallenge uint32 = 0xF94C56FB
 
 // Connection is the server's state for one client endpoint.
 type Connection struct {
@@ -420,11 +420,20 @@ func (h *Handshake) onConnect(ctx context.Context, peer net.Addr, p *prudp.Packe
 		return reply, nil
 	}
 
+	// Every port is answered the same way. There is exactly one CONNECT-response
+	// verifier in the client, at 0x13f3290, it has exactly one caller, and it
+	// compares against `challenge + 1` unconditionally -- there is no
+	// port-specific branch to match.
+	//
+	// This used to special-case the telemetry port with a fixed answer taken
+	// from the reference server. That constant was one recorded session's
+	// challenge plus one, and it survived only because it was never used: the
+	// telemetry port opens with an empty CONNECT and returns above, so the
+	// branch never ran. Our own logs show it -- seven telemetry CONNECTs, all
+	// with no challenge, against two on the player port carrying one.
 	answer := challenge.Answer()
-	if p.Source.Port == trackingVPort {
-		// The telemetry connection expects a fixed value instead.
-		answer = trackingChallenge
-	} else {
+
+	if p.Source.Port != trackingVPort {
 		// A ticket is the second way identity reaches a connection, and it is
 		// how the secure port learns who the client is without having witnessed
 		// the login that happened on the other port.
