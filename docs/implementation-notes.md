@@ -96,6 +96,37 @@ plausible reading of the structure, it did not:
 The reference server is known to get a real client into a lobby. That is worth more than a reading of
 what a field ought to mean.
 
+## A field that "works" is not a field that is understood
+
+Three values were copied from the reference server, produced working behaviour, and were still wrong:
+
+- The value heading a statistics container was taken for an opaque tag to reproduce. It is the
+  subject's **principal identifier**, and the client was being sent looking up a principal that does
+  not exist. This only surfaced because a later call quoted it back, and the quickest way to prove it
+  was to change the value and watch what the client asked about.
+- The byte trailing each statistic value was taken for a **present flag**, on the reasoning that
+  zeros made the client restart. It is a **variant type tag**. The reasoning was invention that
+  happened to fit, because the value that means "present" is the same one that means "32-bit
+  integer".
+- Two further value groups were copied verbatim. Nothing reads them.
+
+None of these could be settled by testing, because every one produced a client that behaved
+correctly. They were settled by finding the code that reads the field. If the goal is to understand
+the protocol rather than to elicit a behaviour, the binary is the only authority.
+
+## What the reference cannot tell you
+
+The PC community server is invaluable and got this project most of the way. But it is a different
+platform and build, and three limits showed up:
+
+- **`SonyNP` (0x53) does not exist in it at all.** Console-only protocols have no reference.
+- **Its statistic names are its author's guesses.** Eight are `Unk` even there, and the `x2` suffixes
+  some carry are unsupported. Repeating them as fact in documentation was a mistake.
+- **It omits four privilege identifiers** the client's own enumeration defines.
+
+Where the reference and the binary disagree, the binary wins. Where the reference is the only source,
+say so.
+
 ## Timing is bounded on both sides
 
 Fragment pacing has to be fast enough to meet the client's deadline and slow enough not to overrun
@@ -104,6 +135,12 @@ later. At 2 ms per fragment a 43-fragment archive takes 86 ms and fits; at 6 ms 
 does not.
 
 Do not tune one side of that without checking the other.
+
+A correction to the above, and a caution about measurement: the slow bound was originally described
+as a client deadline, on the strength of a session where it restarted 267 ms after requesting the
+settings archive. **The binary has no such deadline.** That interval matches the client's own
+retransmission schedule, and the restart had another cause. A number measured once and explained
+plausibly is not a finding.
 
 ## Working directory matters more than expected
 
