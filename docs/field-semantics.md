@@ -667,6 +667,44 @@ Note this group is *not* a homogeneous counter array, which is what we assumed w
 unknown. It mixes plain counts, streak accumulators and running maxima, and two of the pairs
 (`+0x36`/`+0x38`, `+0x3c`/`+0x3a`) are matched current/best.
 
+Also in the block: **`+0xa0` is a u64 record of which bonuses this player earned**, in the same bit
+numbering as the points mask, plus bits 29 and 30 as event-class markers for "was a stun" and "was an
+escape" (`0xa91be8`–`0xa91d78`). That is why those two bits have no entry in the points table.
+
+### The score events
+
+Every scoring event funnels through `0xa91694(this, actorPid, victimPid, eventId, …)` and dispatches
+on a 13-entry jump table at `0xa91fa0`.
+
+| id | handler | What the player did |
+|---|---|---|
+| 0, 4 | `0xa93b38` | A scoring kill — cause code 2, or cause 12 |
+| 1 | `0xa93864` | An actor-caused death with cause 13–15 that is *not* a scoring kill. Bumps `+0x28` |
+| 2 | `0xa938a4` | The victim died and nobody is credited |
+| 3, 5, 6, 7, 9 | `0xa93e60` → `0xa93998` | Escapes, by reason code. 9 additionally sets bonus bit 23 |
+| 8 | `0xa93cc8` | Escape reason 8, open-coded rather than sharing the body |
+| 10, 11 | `0xa92044` | Stuns — cause 3 and cause 5 |
+| 12 | `0xa93e68` | A stun-family report whose cause is neither. Bumps `+0x34` |
+
+Corroborated independently by four class predicates the funnel itself calls: `0x1013d9c` "is a kill"
+= `{0,4}`, `0x1013dc4` "produces a death" = mask `0x17` = `{0,1,2,4}`, `0x1013dfc` "is an escape" =
+mask `0x3e8` = `{3,5,6,7,8,9}`, `0x1013e34` "is a stun" = `{10,11}`.
+
+**There is a fourteenth event that is not in the table.** Id 13 is above the `cmplwi 0xc` bound, so it
+gets no flat base and touches no counter — it is **purely the bonus-mask sum**, issued in a loop over
+a bystander/assist pid list at five call sites.
+
+Two corrections to how the funnel was described: it takes **two** 64-bit masks, `r7` summed for
+points and `r8` bit-tested (only four bits of it are ever read); and there is a **flat per-event base**
+stage before the bonus sum, from a second table at `0xa91da4` — kill takes bonus index 11, escape 29,
+stun 35, event 1 takes 51 and event 12 takes 52.
+
+**`+0x28` and `+0x34` have their mechanism established but no English name.** Both are the "none of
+the above" actor-side tally of their family. `+0x28` surfaces as row 4 of the six-row personal
+end-of-match panel (`0x46126c`), between deaths and escapes-won, but the row label is an integer id
+rather than a string. Nothing in the binary reads `+0x34` at all. Naming either needs the cause-code
+enum built at `0xc27f8`, which was not traced.
+
 ### The part identifiers are not one set
 
 `6`, `7` and `8` were recorded here as not existing. That is wrong for two of them. The client

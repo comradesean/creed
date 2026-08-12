@@ -211,22 +211,65 @@ The loader is `0xa447c0`–`0xa44924`. Each call passes a literal `ScoreBonusDat
 00a447d4  sth   r3, 0x562(r28)    ; cache the Value in its slot
 ```
 
-Recovered index → slot: 12→`0x562`, 13→`0x560`, 14→`0x57e`, 15→`0x55a`, 16→`0x55c`, 17→`0x56c`,
-18→`0x55e`, 19→`0x568`, 20→`0x56a`, 21→`0x566`, 22→`0x590`, 23→`0x57c`, 24→`0x580`, 25→`0x564`,
-28→`0x586`, 29→`0x5a2`, 30→`0x59c`, 31→`0x59e`, 32→`0x5a0`, 33→`0x582`, 34→`0x584`, 35→`0x5a4`.
+The loader makes **36** such calls, not the 22 first recorded. The consumer is
+`0xa3edf8(gamemode, u64 bonusMask)`: it tests each bit and sums the matching slots, producing the
+base point value for a score event. That flows into the player's match score and — on a kill — into
+statistics part 11. **So the numbers in this XML are the numbers a player sees, and changing them
+changes scoring.**
 
-The consumer is `0xa3edf8(gamemode, u64 bonusMask)`. It tests each bit of the mask and sums the
-matching slots, producing the base point value for a score event. That value flows into both the
-player's match score and — on a kill — into statistics part 11, the lifetime kill-score total. So the
-numbers in this XML are the numbers a player sees, and changing them changes scoring.
+Full mask bit → slot → `Index`, read out of `0xa3edf8`–`0xa3f0c0`:
 
-Two things recorded rather than smoothed over:
+| bit | slot | Index | | bit | slot | Index | | bit | slot | Index |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | `0x568` | 19 | | 12 | `0x566` | 21 | | 24 | `0x572` | 40 |
+| 1 | `0x56a` | 20 | | 13 | `0x580` | 24 | | 25 | `0x574` | 42 |
+| 2 | `0x56c` | 17 | | 14 | `0x55c` | 16 | | 26 | `0x582` | 33 |
+| **3** | `0x558` | **none** | | 15 | `0x59c` | 30 | | 27 | `0x584` | 34 |
+| 4 | `0x55a` | 15 | | 16 | `0x59e` | 31 | | 28 | `0x586` | 28 |
+| 5 | `0x55e` | 18 | | 17 | `0x576` | 36 | | **29, 30** | — | class markers |
+| 6 | `0x560` | 13 | | 18 | `0x578` | 37 | | 31 | `0x588` | 26 |
+| 7 | `0x562` | 12 | | 19 | `0x57a` | 38 | | 32 | `0x58a` | 27 |
+| 8 | `0x564` | 25 | | **20** | — | aerial | | 33 | `0x58c` | 43 |
+| 9 | `0x5a0` | 32 | | 21 | `0x56e` | 39 | | 34 | `0x58e` | 44 |
+| 10 | `0x57c` | 23 | | **22** | — | unused | | 35 | `0x590` | 22 |
+| 11 | `0x57e` | 14 | | 23 | `0x570` | 41 | | | | |
 
-- **The mask bit is not the `Index`.** The bit→slot ordering in `0xa3edf8` is a permutation of the
-  index→slot ordering in the loader. Do not assume bit *N* is index *N*.
-- **The aerial-kill bit (20) has no slot in the summed table.** On this evidence it drives the
-  notification/HUD mask and the air-assassination counter (statistics part 21) rather than the point
-  total. If it awards points it does so through `0xa4bbc4`/`0xa4bb68`, which was not traced.
+Confirmed twice independently: a per-bit getter family at `0xa3e500`–`0xa3e940` reproduces the same
+pairs, and the end-of-match breakdown builder at `0x592900` writes a literal `Index` beside each
+getter call it makes.
+
+Five further indices are **flat per-event base scores** rather than bonuses, loaded by the same
+loader but never summed: 11→`0x5a8` (kill, 100), 29→`0x5a2` (escape, 100), 35→`0x5a4` (stun, 200),
+51→`0x5aa` (score event 1, **0**), 52→`0x5a6` (score event 12).
+
+Recorded rather than smoothed over:
+
+- **The mask bit is not the `Index`.** The two orderings are a permutation of each other.
+- **Bit 3 is a hole.** Slot `0x558` is summed at `0xa3ee14` and has a setter called from four sites,
+  but nothing ever loads it from the bonus table — its only write in the binary is the zeroing run at
+  construction. It always contributes 0 points in this build.
+- **Bits 29 and 30 are not bonuses.** They exist only in the *earned* mask recorded at stat block
+  `+0xa0`, where they mark "was a stun" and "was an escape".
+- **The aerial-kill bit (20) awards nothing, and this is now traced rather than suspected.**
+  `0xa3edf8` never tests it; its per-bit getter `0xa3e4b0` is the only one in the family that returns
+  the bare bit instead of a slot value, and both callers are display selection. The route through
+  `0xa4bbc4`/`0xa4bb68` that was suggested here is **refuted**: those take the actor pid and a flag
+  derived from bits 6 and 11, and never see the mask. An aerial kill is paid through the ordinary
+  kill base and tallied at stat block `+0x3e`.
+- **The funnel sets a bonus bit itself.** `0xa91b18` sets bit 26 (index 33, 50 points) when the time
+  since the actor's last event is inside a window at `gamemode+0x5b4` — a quick-succession bonus.
+
+#### Our archive against what the code reads
+
+There are **no dead entries**. All 41 indices in `scorebonusmanager.xml` are read: 36 by the loader
+above, and **45–50 by a second consumer at `0x396638`–`0x3966ac`** that was not previously known —
+exactly the `ID_Enum_ScoreBonusType="3"` group, cached into a six-field struct.
+
+The discrepancy runs the other way. **The code reads an index 52 our archive does not contain.**
+Verified: our file holds 41 entries, indices 11–51 contiguous, no 52. The lookup returns 0 on a miss,
+and score event 12's flat base is therefore zero — as is event 1's, since index 51 is present but
+carries `Value="0"` and no `OasisLineID`. Benign as it stands, but it suggests the retail 1.0 archive
+carried one entry more than the 1.05 file ours derives from.
 
 **Block names are class names, lowercased.** Only `globalparams` and `gamemodes` exist as literal
 strings in the binary. The rest come from the loop at `0x46e144`, which walks the universe-component

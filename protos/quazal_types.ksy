@@ -178,6 +178,19 @@ types:
           those are the values a session must carry when the client omits them.
           A plausible-looking level range such as 1 to 50 would match nothing.
 
+          0x69 and 0x6a are BOUNDS, not values. They appear in every search and
+          on no session; the matching rule is
+          session[0x66] within [criteria[0x69], criteria[0x6a]].
+
+          0x6d is a comparison against free slots rather than an equality, and
+          appears only when query mode is 2.
+
+          A MISSING ATTRIBUTE IS NOT A DEFAULT. Every miss in the result readers
+          compiles to `li r3,0 / addi r3,r3,8 / bl 0x1397544`, and that getter
+          dereferences absolute address 8. So every identifier the reader at
+          0x11afd0 looks for -- 5, 0x32, 0x65, 0x66, 0x67, 0x6b, 0x6c, 0x6e --
+          must be present on every session we return from a search.
+
   session_key:
     seq:
       - id: type_id
@@ -205,7 +218,31 @@ enums:
   # its capacity in the private pool and leaves the public one at zero. The
   # client's writer has PUBLIC, RANKED and PRIVATE branches differing only in
   # whether the count goes to identifier 3 or 4.
+  #
+  # THIS IS NOT ONE LIST. The client builds four different containers through
+  # 0x15bd208, identified by the allocation tag each passes, and they are not
+  # interchangeable:
+  #
+  #   0x14e2xx-0x14e800  TaskRDV2_CreateSession -- what goes ON a session
+  #                      we host: 3 or 4, 0x6c, 0x6b, 0x6e, 0x67, 0x70, 0x65,
+  #                      0x66, 0x68, 0x64
+  #   0x14d000-0x14d4a0  TaskRDV2_SearchSession -- the SEARCH CRITERIA:
+  #                      0, 0x6c, 0x6b, 0x6e, 0x64, 0x68, 0x67, 0x69, 0x6a,
+  #                      0x70, and 0x6d only in query mode 2
+  #   0x14b580-0x14b884  session-info update, mid-session republish
+  #   0x13aa0f4          session-description assembly; copies the caller's
+  #                      list verbatim, derives 0x32/0x33, appends 0x6f
+  #
+  # The session set and the search set are ALMOST DISJOINT, which is the trap:
+  # a session must satisfy every attribute in the search container, and the
+  # level filter crosses between them (0x69/0x6a bound the session's 0x66).
+  #
+  # The search relaxes through strictness levels loaded at 0x14d030. Level 4
+  # emits 0x67 and pins the band to the searcher's own; level 3 widens the band
+  # by a delta; levels 1-2 open it to 0-6; level 0 also drops the country.
   session_attribute:
+    # Values 1 or 2 rather than anything arbitrary. 2 is the private/group
+    # path and is the only mode that also emits 0x6d.
     0: query_mode
     3: max_public_slots
     4: max_private_slots
@@ -222,13 +259,70 @@ enums:
     0x65: map
 
     0x66: level_band
+
+    # DELIBERATELY UNNAMED. Characterised, not identified. Both writers take it
+    # live from a global gameplay registry -- 0xc81010 returns the singleton at
+    # 0x2346b30, and 0xc875c0 walks its 0x38-stride array, takes the first
+    # entry whose handle at +0x18 is live, and returns that object's +0xc. A
+    # sibling accessor 0xc87500 reads the handle at +0x1c instead, so entries
+    # reference a pair.
+    #
+    # What the registry HOLDS could not be established: the class has no
+    # allocation tag and its vtable at 0x1fc5ec0 carries no type name. Three
+    # names in this enum were once guesses that had to be deleted; this one
+    # stays blank until it is known.
+    #
+    # What is established about its ROLE: it is the fourth quality-of-match
+    # axis beside country and level band, emitted only on the strictest search
+    # pass and the first criterion dropped as the search relaxes. The reader at
+    # 0x11b490 keeps it on the session summary at +0xb8, so it is retained for
+    # match setup rather than merely displayed.
     0x67: unnamed_0x67
+
+    # An index into the 111-pointer table at 0x21aa12c: [0] is the empty string
+    # and [1..110] are ISO-3166 codes, matched by string compare at 0x14d238.
+    # Index 0 means no match was found.
     0x68: country_index
+
     0x69: level_band_minimum
     0x6a: level_band_maximum
+
+    # Always 1, on both the session and the search, and read back at 0x11b128.
+    # The name understates it: this is a live equality filter that happens to
+    # have one legal value, so a session missing it matches nothing.
     0x6b: constant_one
+
     0x6c: game_mode
+
+    # NAME POSSIBLY INVERTED -- flagged rather than asserted. The value is
+    # computed as maxPlayers - N (0x14d4f8, and again at 0x14d63c against
+    # gamemode+0x58 & 0x3fff), so if N is the local group size this is a
+    # capacity rather than a requirement. Re-derive the sense before a matcher
+    # relies on it. Compared against free slots, not matched for equality.
     0x6d: required_free_slots
+
+    # 0 = ranked, 1 = public, 2 = private. Recovered because one register
+    # supplies both this value and the public/private slot decision at
+    # 0x14b7c8, and the create writer picks the session name string from the
+    # same selector -- RANKED, PRIVATE, PUBLIC. Independently confirms that
+    # privacy is the slot split.
     0x6e: session_type
-    0x6f: hermes_boolean
-    0x70: unnamed_0x70
+
+    # Was "hermes boolean", which is wrong in kind: the code tests an
+    # individual bit, not the whole value. It is a byte-wide flag word the host
+    # owns and republishes. 0x13aa0f4 stores it as one byte at session +0x10,
+    # and the setter 0x13a3b68 tests bit 0 and broadcasts to the participant
+    # list when it is set. Never a search predicate, never read off a search
+    # result, so it cannot make a session invisible. What bit 0 means is not
+    # established. Echo what the host last sent; absent, it reads as 0.
+    0x6f: session_flags
+
+    # The twin of 0x64, and treated identically: a caller-chosen configuration
+    # word that rides on the session and is filtered on exactly in every
+    # search. It is the sixth word of the client's 0x24-byte session-config
+    # record (+0x14), beside 0x64 at +0x10; the constructor zeroes both
+    # together and nothing in this binary ever gives it a value except copying
+    # it back out of a session being joined. So a fresh host sends zero.
+    #
+    # Echo it. Synthesising either this or 0x64 makes every search miss.
+    0x70: opaque_caller_value_2
