@@ -1,126 +1,160 @@
 # Uplay
 
-Uplay is two surfaces, on two transports, sharing one set of facts.
+Everything established about the Uplay rewards path, including what turned out to be wrong.
+
+## State of play
+
+| Piece | Status |
+|---|---|
+| `UplayWin.GetRewards` (RMC `0x78` m5) | implemented, served from the player database |
+| `UplayWin` method 11 | answered with an empty body; the client accepts it and continues |
+| Overlay identity over RMC | fixed; `GetAccount` returns a real principal and GUID |
+| Package delivery (`Main.pkg`, `Main.pkz.cpf`) | served from a local mirror; the overlay loads and runs |
+| Profile services REST | implemented **against the disc-era API**, which the shipped package does not use |
+| Overlay rendering a usable page | **not reached.** It boots, then stops on a content-unavailable screen |
+
+The last two rows are the open problem, and they are the same problem: there are **two generations**
+of Uplay client, and this server implements the older one.
+
+## Two surfaces
 
 | Surface | Transport | Who calls it | What it is for |
 |---------|-----------|--------------|----------------|
 | `UplayWin.GetRewards` | RMC `0x78`, secure port | the game, at every boot | learning what the player owns |
 | Profile services REST | HTTP, port 80 | `UPlayBrowser.ppu.self` | browsing, earning and buying |
 
-Neither needs a host or a port of its own. The REST calls arrive on the same listener as the online
+Neither needs a host or port of its own. The REST calls arrive on the same listener as the online
 config bootstrap, because the URLs we advertise for them carry no port.
 
-A purchase is never handed back to the game in band. The overlay buys over HTTP and the game
-re-reads ownership over RMC the next time it starts, so both must read the same tables. That is why
+A purchase is never handed back to the game in band. The overlay buys over HTTP and the game re-reads
+ownership over RMC the next time it starts, so both must read the same tables. That is why
 `UplayWin.Lookup` and the REST handlers both go through `internal/store`.
 
-## How the overlay finds us
+## How the overlay is launched
 
-The game spawns the browser with `-rvkey=HgBfd54p`, `-gameid=`, `-gamecode=`, `-actionscompleted=`
-and `-mediapath=`, and the browser returns control by re-spawning the game with
-`/launchedfromotherexec`.
-
-The browser reads its endpoints from the same online config response the game does, building each
-setting name by concatenating the `uplay_` prefix with the bare key. It takes
-`uplay_WebServiceBaseUrl`, appends `XML/`, and resolves its URI templates against the result:
+The game spawns `UPlayBrowser.ppu.self` and returns control by re-spawning itself. Both command
+lines are literals in `EBOOT.elf`:
 
 ```
-/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/XML/
+-actionscompleted="   -gameid=%s   -rvkey=%s   -mediapath=%s
+-app="%s /launchedfromotherexec /userindex:%u"
 ```
 
-### What of that URL is actually recovered
+That is the **complete** launch line. Confidence **high** — these are the only such format strings in
+the binary. Two consequences:
 
-Very little, and it is worth being exact, because a path this server invented cannot afterwards be
-cited as evidence about the retail service.
+- No `-usrtoken=`. The game never hands the overlay a login token, so the overlay establishes its own
+  identity over Rendez-Vous.
+- No `-StartupPackage` / `-StartupFeuPage`. See below.
 
-| Part | Status |
-|---|---|
-| the URI templates, e.g. `{userId}/Rewards/{cultureName}/?pCode=…` | **recovered** — verbatim from the media file |
-| the `XML/` suffix, and the `RESTXML` token | **recovered** as tokens in the media |
-| `ProfileServicesFacade` | **recovered**, but only inside the DataContract namespace `…/2004/07/Ubisoft.OBD.ProfileServicesFacade.DataContracts` — never as a path segment |
-| `Main.pkg` | **recovered** — the client appended it to whatever package base it was given |
-| `/u/Uplay/Packages/1.0.1/`, `/u/Uplay/` | **the retail paths** — in no binary, but confirmed by fetching them from the live CDN |
-| `/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/` | **the retail path**, recorded in preservation projects for this title; the host is dead so it cannot be fetched back |
-| the hosts | **ours.** Retail was `static8.cdn.ubi.com` for content and `wsuplay.ubi.com` for the web service |
+### The overlay's settings block
 
-The retail values for this title were:
+At file offset `0x476e10`–`0x4770cc` in `UPlayBrowser.ppu.elf`, laid out as
+*command-line switch → setting name → default*:
+
+| Switch | Setting | Default |
+|---|---|---|
+| `usridx` | `UserIndex` | |
+| — | `AppName` | `#GameNameNotSupplied` |
+| `usrtoken` | `LoginToken` | |
+| `drmKey` | `DRMKey` | `#DRMKeyNotSupplied` |
+| — | `StartupPackage` | `Main` |
+| — | `StartupFeuPage` | `Main/Main.feu` |
+| `mediapath` | `LocalMediaPath` | `#LocalMediaPathNotSupplied`, then `resource/` |
+| `nosplash` | `SkipSplashPage` | |
+| `bypass` | `ByPassLSPServer` | |
+| `rvkey` | `RVKey_ps3` | `9umA5teT` |
+| `rvserviceid` | `RVServiceId` | `UP0001-BLUS30178_00` |
+
+**`StartupPackage` and `StartupFeuPage` have no lowercase switch**, unlike every other setting. That
+is the evidence for their not being settable from the launch line, which would otherwise be the
+cheapest way to point the overlay at a disc-local page. Confidence **medium-high**: it is an argument
+from the shape of the string table, and the code that reads them has not been traced — references go
+through PPC64 TOC-relative addressing, which two passes of `lis`/`addi` and pointer-table scanning
+did not find.
+
+The standalone defaults `RVKey_ps3 = 9umA5teT` and `RVServiceId = UP0001-BLUS30178_00` are unused
+when the game launches the overlay, because the game passes `-rvkey=HgBfd54p` — our access key.
+`gconnect.ubi.com` appears as an LSP host with a `ByPassLSPServer` switch; nothing was observed using
+that path.
+
+## The two client generations
+
+This is the central finding, and it was reached late.
+
+### Disc-era client — `UPlayBrowserMedia.ubf`
+
+Namespace `com.ubisoft.uplay.*`. Contains a complete REST client:
 
 ```
-uplay_PackageBaseUrl          http://static8.cdn.ubi.com/u/Uplay/Packages/1.0.1/
-uplay_DynContentBaseUrl       http://static8.cdn.ubi.com/u/Uplay/
-uplay_DynContentSecureBaseUrl http://static8.cdn.ubi.com/
-uplay_WebServiceBaseUrl       http://wsuplay.ubi.com/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/
-uplay_DownloadServiceUrl      http://wsuplay.ubi.com/UplayServices/UplayFacade/DownloadServicesRESTXML.svc/REST/XML/?url=
+service.UPlayServiceBase        g_uriTemplateList, createUriFromTemplate, callGet, callPost
+service.delegate.RewardsDelegate   doGetRewardsParse, sendBuyReward, sendGetRewards…
+service.delegate.UsersDelegate     doUserParse, sendGetUser, sendUpdateUser…
+service.delegate.ActionsDelegate   doGetAchievementsParse, sendSetAchievementCompleted…
+service.delegate.GamesDelegate, UserHistoryDelegate
+model.RewardObject, ActionObject, UserObject, RewardPlatformsObject…
+business.RewardsManager, ActionsManager, LastCallHistoryManager
 ```
 
-The content host answers today; `wsuplay.ubi.com` resolves but 404s every service path, and
-`onlineconfigservice.ubi.com` resolves without accepting a connection at all. So the web service is
-ours to reimplement and the content is ours to mirror, which is the split this server implements.
+Markers: `FN_GetRewards`, `g_uriTemplateList`, `createUriFromTemplate`, `{userId}`.
 
-ACB's own configuration named `Packages/1.0.3-RC-Shop/` rather than `1.0.1/`; the two `Main.pkg`
-files are byte-identical, so it makes no difference. It carried no `uplay_LinkappBaseUrl` at all --
-this server sends one, which is harmless, and every `linkapp` path on the CDN is now 404 regardless.
-Confidence **high** on the content values, which were fetched; **medium-high** on the web service
-values, which are transcribed in preservation projects rather than captured, though they agree
-across independent sources and match the paths this repo already used.
+**This is the API this server implements**, and the source of the 35 URI templates recorded below.
 
-The shape is at least corroborated externally: documented Uplay endpoints take the form
-`https://wspuplay-ext.ubi.com/UplayServices/WinServices/GameClientServices.svc/REST/JSON/…`, which
-is the same skeleton with `JSON` where this one has `XML`, and confirms that the format belongs
-after `/REST/` rather than in the `.svc` name. Confidence **medium** that the retail path resembled
-what is served here, **low** on any particular segment of it.
+### Package-era client — `Main.pkz.cpf`
 
-`1.0.1` matches the overlay's own build strings
-(`uplay-browser/release/1.0.1-release-candidate`), which is presumably why the package was versioned
-that way.
+Namespace `uplay.*`. A full rewrite on an MVC framework, 266 classes:
 
-None of this costs anything at runtime: the client uses whatever the config gives it, and the only
-requirement is that the config and the mounted routes agree.
+| Group | Count | Examples |
+|---|---|---|
+| `ui` | 91 | `Carousel`, `RewardDetailPage`, `ActionDetailPage`, `AvatarPanel`, **`ContentUnavailablePage`** |
+| `controller` | 43 | `BuyRewardCommand`, `DownloadRewardCommand`, `OpenRewardDetailCommand`, `OpenActionsListCommand` |
+| `model` | 32 | `ActionCollection`, `GameCollection`, `IconCollection` |
+| `framework` | 29 | `Injector`, `CommandMap`, `EventMap`, `Mediator` |
+| `events` | 14 | `BootstrapEvent`, `ServiceEvent`, `NavigationEvent` |
+| `service` | 9 | `BootstrapService`, `BuyRewardService`, `HistoryService`, `GetSecureUrlService` |
+| `net` | 7 | `HTTPPipe`, `URLRouter`, `URLMap`, `Route`, `FileLoader` |
+| `prompts`, `utils`, `device`, `vo`, `fire`, `browser` | 21 | `FatalError`, `Config`, `GamePad`, `SendToBrowser` |
 
-## The overlay's user interface
+**None of the disc-era markers are present.** The old templating API was replaced wholesale.
 
-The store front end is **not on the disc**. `UPlayBrowserMedia.ubf` carries only a bootstrap shell --
-`Splash`, `StartLoadingPage`, `connecting` and `UplayLinkApp` -- along with everything shared: the
-shaders, the `UplayFonts` atlases, the PS3 button glyphs, `WaveBank.bnk`, the splash Bink, and
-`resource/uPlayBrowserLng_*.xml`, the complete string table in 17 languages. The overlay's compiled
-default `StartupPackage` is `Main` and `StartupFeuPage` is `Main/Main.feu`, neither of which is
-present.
+The endpoints are not string literals: routing goes through `URLMap` / `Route` / `URLRouter`, so they
+are assembled at runtime from Uplay vars and/or config. Recovering them is the open problem.
 
-It downloads them. The chain is:
+### Why this matters
 
-1. `GET <uplay_PackageBaseUrl>Main.pkg` -- an XML manifest, ~6.7 KB. It names one `<BigFile>` and
-   lists its 122 entries with sizes.
-2. `GET <uplay_PackageBaseUrl>Main.pkz.cpf` -- 2,092,945 bytes, a raw zlib stream (`78 9c`).
-3. Inflate to 2,783,601 bytes, which begins `[ GEAR BigFile ]`: the same container as the disc's
-   `.ubf`. Inside are `Main/Main.feu` (710,244 bytes), `Main/config.xml`, `Main/UIDev.txt`, five
-   font atlases and about 110 bitmaps -- the carousel, the reward detail and confirmation panels,
-   video player chrome, combo boxes.
+The overlay loads the **package-era** client. The REST surface in `internal/uplay` answers the
+**disc-era** API. That is why a fully booted overlay makes zero calls to it: it is not that our
+answers are wrong, it is that it never asks those questions.
 
-It is the console build: it carries `../PS3/X.png` and `../Xbox/A.png` glyph references side by side.
+## Package delivery
 
-`internal/uplay` serves this from a local mirror under `assets/uplay/content/`, fetching anything
-absent from the upstream host once and caching it. The mirror is what matters -- the CDN is a
-convenience for the first run, not a dependency to design around.
+`StartupPackage` is `Main`, so the overlay requests `<uplay_PackageBaseUrl>Main.pkg`:
 
-Per-game artwork lives under `Games/<CODE>/` on the same host and is reached through
-`uplay_DynContentBaseUrl`, so it flows through the same mirror. For this title the game code is
-`ACB`, and all of it is still live: five `caroussel/` panels (`Help`, `Win`, `Uplay`, `Shop`,
-`Share`), `gameImg/boxArt_mobile.jpg`, and `rewards/reward1.jpg` through `reward7.jpg`.
+1. **`Main.pkg`** — 6,730 bytes, an XML manifest. Names one `<BigFile>` and lists 122 entries with
+   sizes. Not a container itself.
+   sha1 `067b0a3098706a266f78c054b379c9368b24c2bf`
+2. **`Main.pkz.cpf`** — 2,092,945 bytes, a raw zlib stream (`78 9c`).
+   sha1 `8414b692172d214638f382cae2429a60e60eef51`
+3. Inflates to 2,783,601 bytes beginning `[ GEAR BigFile ]` — the same container as the disc's
+   `.ubf`. Holds `Main/Main.feu` (710,244 B), `Main/config.xml` (3,307 B), `Main/UIDev.txt`, five
+   `Arial` font atlases and ~110 bitmaps.
 
-### What `Main/config.xml` says
+It is the console build: `../PS3/X.png` and `../Xbox/A.png` glyph references sit side by side.
 
-The package carries its own configuration, and it corroborates the shape of everything above. Its
-`<config>` block is a list of empty elements the browser fills in at runtime:
+`internal/uplay` serves this from `assets/uplay/content/`, fetching anything absent from upstream
+once and caching it. The mirror is the point; the CDN is convenience for the first run.
+
+### `Main/config.xml`
+
+Its `<config>` block is the list of values the browser injects at runtime — which is why the client
+resolves service URLs against a variable rather than a literal:
 
 ```
 titleID  platform  gameLanguage  loginToken  webServiceBaseUrl
 valGameCode  dynContentBaseUrl  systemUserName  userPassword
 ```
 
-So `webServiceBaseUrl` and `dynContentBaseUrl` are handed to the Flash layer directly, which is why
-the ActionScript resolves its URI templates against a variable rather than a literal.
-
-Its `<carousel>` defines the front page, and the middle panel is the one this server answers:
+Its `<carousel>` defines the front page. The middle panel is the one this server answers:
 
 | Item | URL | Value shown |
 |---|---|---|
@@ -128,52 +162,111 @@ Its `<carousel>` defines the front page, and the middle panel is the one this se
 | `Menu_Rewards` | `/{CURRENT_GAME}/rewards` | `{bought_rewards}` |
 | `Menu_Units` | `/units` | `{account_balance}` |
 
-Those three are exactly the counts served by the actions, rewards and balance calls. The other
-panels -- `/help`, `/shop`, `/share`, `/profile`, `/account` -- are Uplay-wide rather than
-title-specific, and nothing here implements them yet.
+Other panels — `/help`, `/shop`, `/share`, `/profile`, `/account` — are Uplay-wide and unimplemented.
+Image sources are `Games/{GAME}/caroussel/*.jpg`, `{GAME}` substituted with the game code and
+resolved against the dynamic content base.
 
-Image sources are written `Games/{GAME}/caroussel/HelpPanel.jpg`, confirming that `{GAME}` is
-substituted with the game code and the result resolved against the dynamic content base.
+### Observed boot sequence
 
-Not everything survived: every `Packages/linkapp/*` path returns 404, so the CDN copy of the
-account-linking package is gone. The disc has its own `UplayLinkApp`, which is why that matters
-less than it might.
+Recovered from the package's command map, and matching the server log exactly:
 
-`UPlayBrowser.ppu.elf` also carries its own standalone defaults — `RVKey_ps3 = 9umA5teT`,
-`RVServiceId = UP0001-BLUS30178_00`, and `gconnect.ubi.com` as an LSP host with a `ByPassLSPServer`
-switch. None of them is used when the browser is launched from the game, which passes our access key
-instead. Confidence **high** on the parameters, **medium** on the standalone path being unreachable
-here — nothing was observed taking it, but nothing rules it out either.
+```
+STARTUP
+  → RetrieveConfigCommand
+  → PreparePromptsCommand → ConfigureSplashPage
+  → CONFIGURATION_COMPLETED
+  → RetrieveUplayVarsCommand              → UPLAY_VARS_RETRIEVED
+  → RetrieveRemoteLocalizationFileCommand   GET /u/Uplay/UPlay10/Localized/en-us.xml   ✓
+  → RetrieveIconListCommand                 GET /u/Uplay/Games/Common/iconList.xml     ✓
+  → (stops here)
+```
 
-## Authentication
+Both fetches are in the log, so the overlay read its config, obtained its Uplay vars from the native
+host, and got through localisation and icons. Confidence **high** on the chain, **medium** on "stops
+immediately after the icon list" — that is inference from the log's last line.
 
-There is none on this surface. The requests carry no ticket, token or signature; the identity is the
-`{userId}` segment. The only `Authorization` strings anywhere in `UPlayBrowser.ppu.elf` belong to
-libcurl's HTTP client, not to any Uplay call.
+The overlay carries `"We are not running in the browser. Uplay vars will be taken from the config
+file."`, so the vars normally come from the native host over the `SendToBrowser` bridge.
 
-This is an argument from absence, so it is **inferred**, confidence **medium-high**. It is also
-consistent with the design: the overlay runs on the same console as a game that has already
-authenticated over Rendez-Vous, so there is no second credential for it to present.
+## Retail URLs
 
-What arrives in `{userId}` has **not** been confirmed against live traffic. The server accepts the
-account GUID that `UbiAccountManagement.GetAccount` hands out — `%08x-0000-4000-8000-%012x` of the
-principal ID, so the principal is recoverable from the first field — and a bare decimal principal as
-well. Anything else is refused and logged, because guessing at an unrecognised identity would serve
-one player's rewards to another.
+| Key | Retail value |
+|---|---|
+| `uplay_PackageBaseUrl` | `http://static8.cdn.ubi.com/u/Uplay/Packages/1.0.1/` |
+| `uplay_DynContentBaseUrl` | `http://static8.cdn.ubi.com/u/Uplay/` |
+| `uplay_DynContentSecureBaseUrl` | `http://static8.cdn.ubi.com/` |
+| `uplay_WebServiceBaseUrl` | `http://wsuplay.ubi.com/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/` |
+| `uplay_DownloadServiceUrl` | `http://wsuplay.ubi.com/UplayServices/UplayFacade/DownloadServicesRESTXML.svc/REST/XML/?url=` |
 
-## URI templates
+**Only the hosts were ever this server's own choice** — the paths under `/u/Uplay/` and
+`/UplayServices/` are the retail ones, so a mirror taken from the original host drops in unrewritten.
+Confidence **high** on the content values (fetched); **medium-high** on the web service values,
+transcribed in preservation projects rather than captured, but agreeing across independent sources.
 
-35 templates, recovered from `UPlayBrowserMedia.ubf`. That file is a `[ GEAR BigFile ]` holding the
-overlay's ActionScript; the templates sit in one constant pool with the function names
-(`FN_GetRewards`, `FN_BuyReward`, …) in a parallel pool, which is what pairs them.
+ACB's own configuration named `Packages/1.0.3-RC-Shop/` rather than `1.0.1/`; the two `Main.pkg`
+files are byte-identical. It carried no `uplay_LinkappBaseUrl`.
 
-All are relative to the prefix above. Every `?` parameter list is optional as far as this server is
-concerned — the handlers read what they need and ignore the rest.
+### Host liveness, measured
+
+| Host | State |
+|---|---|
+| `static8.cdn.ubi.com` | **alive**, still serving packages and per-game artwork |
+| `wsuplay.ubi.com` | resolves, 403 at root, **404 on every service path** |
+| `wspuplay-ext.ubi.com` | resolves, 404 on all UplayServices paths |
+| `onlineconfigservice.ubi.com` | resolves, **TCP connect times out** |
+| `gconnect.ubi.com` | same address as above |
+
+So the content is ours to mirror and the web service is ours to reimplement, which is the split this
+server implements.
+
+Live artwork for this title, all mirrored: `Games/ACB/caroussel/{Help,Win,Uplay,Shop,Share}Panel.jpg`,
+`Games/ACB/gameImg/boxArt_mobile.jpg`, `Games/ACB/rewards/reward1.jpg`–`reward7.jpg`,
+`Games/Common/iconList.xml`, `UPlay10/Localized/en-us.xml`.
+
+Every `Packages/linkapp/*` path returns 404 — the CDN copy of the account-linking package is gone.
+The disc has its own `UplayLinkApp`.
+
+## GEAR BigFile format, partially decoded
+
+Both `UPlayBrowserMedia.ubf` and the inflated `Main.pkz` use it.
+
+```
+0x000  "[ GEAR BigFile ]"       16 bytes
+0x010  u32  count               111 for the disc .ubf (110 files + FileList.txt)
+0x014  u32  0xAA080004          magic or version
+0x018  u32  count + 1
+0x01C  u32  1286225501          unidentified
+0x020  count × u64 LE           file offsets    ← verified: every one lands on a real header
+0x398  count × (u32, u32)       size table      ← ordering unresolved
+```
+
+The offset table is confirmed. The size table validates for only 1 entry in 9 when read in the same
+order as the offsets, so either the two tables are ordered differently or a name-hash table has been
+missed. Prior art exists and should be ported rather than re-derived: GameExtractor's
+`Plugin_BIG_GEARBIGFILE.java`, QuickBMS `gear_bigfile.bms`, and Ray1Map's `GEAR_BigFile.cs`.
+
+The disc `.ubf` is the right thing to validate a reader against, because its `FileList.txt` gives the
+correct answer for all 111 entries.
+
+The disc archive's top-level directories are `Splash`, `StartLoadingPage`, `connecting`,
+`UplayLinkApp`, `PS3`, `UplayFonts`, `Movies`, `shaders`, `resource`, `theme`. **There is no `Main`** —
+the store UI was never on the disc. `resource/uPlayBrowserLng_*.xml` is the full string table in 17
+languages, UTF-16, and it includes the store's own labels (`LABEL_PROFILE_UNIT_BALANCE`,
+`LABEL_REWARD_CONFIRM_REDEEM`, `LABEL_REWARD_NOT_ENOUGH_UNITS`, `LABEL_CAROUSEL`…).
+
+## Preserved: the disc-era REST API
+
+Kept in full because a manual recreation of this client is a live option. Everything here is
+**recovered verbatim** from the ActionScript constant pool in `UPlayBrowserMedia.ubf` — the function
+names sit in one pool and the templates in a parallel pool, in the same order, which is what pairs
+them.
+
+All paths are relative to `uplay_WebServiceBaseUrl` + `XML/`.
 
 ### Identity and profile
 
 | Function | Template | Method |
-|----------|----------|--------|
+|---|---|---|
 | `GetUser` | `{userId}/` | GET |
 | `GetUserProfile` | `{userId}/Profile` | GET |
 | `GetUserProfileFields` | `ProfileFields` | GET |
@@ -182,28 +275,28 @@ concerned — the handlers read what they need and ignore the rest.
 
 ### Virtual currency
 
-| Function | Template | Method |
-|----------|----------|--------|
-| `GetVirtualCurrencyAccounts` | `{userId}/Accounts/` | GET |
-| `GetVirtualCurrencyUserBalance` | `{userId}/Accounts/Balance/` | GET |
-| `GetVirtualCurrencyAccountBalance` | `{userId}/Accounts/Balance/{accountType}/` | GET |
-| `GetVirtualCurrencyAccountId` | `{userId}/Accounts/Id/{accountType}/` | GET |
+| Function | Template |
+|---|---|
+| `GetVirtualCurrencyAccounts` | `{userId}/Accounts/` |
+| `GetVirtualCurrencyUserBalance` | `{userId}/Accounts/Balance/` |
+| `GetVirtualCurrencyAccountBalance` | `{userId}/Accounts/Balance/{accountType}/` |
+| `GetVirtualCurrencyAccountId` | `{userId}/Accounts/Id/{accountType}/` |
+
+The account type is `UplayPoint`.
 
 ### Platforms and games
 
-| Function | Template | Method |
-|----------|----------|--------|
-| `GetPlatforms1` | `{userId}/Platforms/{cultureName}/` | GET |
-| `GetPlatforms2` | `Platforms/{cultureName}/` | GET |
-| `GetGames1` | `{userId}/Games/{cultureName}/?pCode={platformCode}` | GET |
-| `GetGames2` | `Games/{cultureName}/?pCode={platformCode}` | GET |
+| Function | Template |
+|---|---|
+| `GetPlatforms1` / `GetPlatforms2` | `{userId}/Platforms/{cultureName}/` / `Platforms/{cultureName}/` |
+| `GetGames1` / `GetGames2` | `{userId}/Games/{cultureName}/?pCode={platformCode}` / `Games/{cultureName}/?…` |
 
 ### Actions
 
-The overlay calls them achievements on the wire and actions in its interface.
+Called achievements on the wire, actions in the interface.
 
 | Function | Template | Method |
-|----------|----------|--------|
+|---|---|---|
 | `SetAchievementCompleted` | `{userId}/Actions/{platformCode}/{cultureName}` | POST |
 | `GetAchievements` | `{userId}/Actions/{cultureName}/?pCode=&gCode=&sort=&max=&start=` | GET |
 | `GetAchievementsCompleted` | `{userId}/Actions/Completed/{cultureName}/?…` | GET |
@@ -217,7 +310,7 @@ The overlay calls them achievements on the wire and actions in its interface.
 ### Rewards
 
 | Function | Template | Method |
-|----------|----------|--------|
+|---|---|---|
 | `BuyReward` | `{userId}/Rewards/{platformCode}` | POST |
 | `GetRewards` | `{userId}/Rewards/{cultureName}/?pCode=&gCode=&sort=&max=&start=` | GET |
 | `GetRewardsPurchased` | `{userId}/Rewards/Purchased/{cultureName}/?…` | GET |
@@ -230,110 +323,195 @@ The overlay calls them achievements on the wire and actions in its interface.
 
 ### Everything else
 
-| Function | Template | Method |
-|----------|----------|--------|
-| `GetUserHistory` | `{userId}/History/{cultureName}/?…` | GET |
-| `WelcomeUser` | `{userId}/WelcomeUser/{cultureName}/?pCode=&gCode=` | GET |
-| `GetSecureUrl` | `GetSecureURL/?url={url}` | GET |
+| Function | Template |
+|---|---|
+| `GetUserHistory` | `{userId}/History/{cultureName}/?…` |
+| `WelcomeUser` | `{userId}/WelcomeUser/{cultureName}/?pCode=&gCode=` |
+| `GetSecureUrl` | `GetSecureURL/?url={url}` |
 
-### Why these are not `ServeMux` patterns
-
-Most templates begin with the user identifier and some begin with a literal instead. `ServeMux`
-sees `{userId}/Accounts/` and `Platforms/{cultureName}/` as overlapping with neither more specific,
-and panics at registration. `internal/uplay` therefore takes the whole prefix on one route and
-matches the path by hand.
-
-## Responses
+### Responses
 
 WCF DataContract XML. Complex types carry
+`http://schemas.datacontract.org/2004/07/Ubisoft.OBD.ProfileServicesFacade.DataContracts`; bare
+scalars carry `http://schemas.microsoft.com/2003/10/Serialization/` with the element named for the
+type (`int`, `decimal`, `string`). POST parameters are wrapped in `http://tempuri.org/`.
 
-```
-http://schemas.datacontract.org/2004/07/Ubisoft.OBD.ProfileServicesFacade.DataContracts
-```
+**What the client reads**, from `RewardsDelegate.doGetRewardsParse`, iterating `Reward` elements:
 
-and bare scalars — the counts and the balance — carry
-`http://schemas.microsoft.com/2003/10/Serialization/` with the element named for the type (`int`,
-`decimal`, `string`). POST parameters are wrapped in `http://tempuri.org/`.
-
-### What the client reads
-
-From `RewardsDelegate.doGetRewardsParse`, iterating `Reward` elements:
-
-| Element | Becomes | Notes |
-|---------|---------|-------|
-| *(identity)* | `id` | element name unresolved; see below |
-| `Description` | `summary` | |
-| `GameCode` | `gameId` | |
-| `RewardTypeName` | `rewardTypeName` | groups the store's tabs |
-| *(price)* | `tokenCost` | element name unresolved |
-| `Platforms` → `RewardPlatformDataContract` → `PlatformCode`, `Purchased` | `platform` | |
-| `ImagesLocalized` → `ImageLocalized` → `background` | `imageUrl` | |
-| `DownloadSpecifications` → `RewardDownloadSpecification` → `Localisation` | `purchaseUrl` | |
+| Element | Becomes |
+|---|---|
+| *(identity)* | `id` — element name unresolved |
+| `Description` | `summary` |
+| `GameCode` | `gameId` |
+| `RewardTypeName` | `rewardTypeName` |
+| *(price)* | `tokenCost` — element name unresolved |
+| `Platforms` → `RewardPlatformDataContract` → `PlatformCode`, `Purchased` | `platform` |
+| `ImagesLocalized` → `ImageLocalized` → `background` | `imageUrl` |
+| `DownloadSpecifications` → `RewardDownloadSpecification` → `Localisation` | `purchaseUrl` |
 
 From `ActionsDelegate.doGetAchievementsParse`, iterating `Achievement` elements: `Description`,
 `GameCode`, `SpecificKey`, `Platforms` → `AchievementPlatform` → `PlatformCode`, `Completed`, and
-`ImagesLocalized` → `ImageLocalized` in three flavours (`background`, `thumbnail`,
-`thumbnailWebsite`, plus a `detailUrl`).
+`ImagesLocalized` → `ImageLocalized` in three kinds (`background`, `thumbnail`, `thumbnailWebsite`).
 
 From `UsersDelegate.doUserParse`: `BirthDate`, `CountryCode`, `FirstName`, `LastName`, `Gender`,
-`IsUplayUser`, `UserName`, `OptInUbisoft`, `OptInThirdParty`, and `Profile` → `Avatar`, `Timezone`.
+`IsUplayUser`, `UserName`, `OptInUbisoft`, `OptInThirdParty`, `Profile` → `Avatar`, `Timezone`.
 
-`IsUplayUser` has to be true. It is what separates a player with a Uplay account from one who has
-only played offline, and the latter is sent to an enrolment flow that has nowhere to go here.
+`IsUplayUser` must be true, or the client routes to an enrolment flow with nowhere to go.
 
-### Two unresolved element names
+**Two element names did not survive extraction.** A reward's identity and its price are read through
+string constants the bytecode shares with an earlier use. The server currently sends both plausible
+spellings of each — `Code` and `Id`, `Value` and `TokenCost` — which is the one deliberately
+over-broad part of the implementation. Confidence **low** on the names, **high** that one of each
+pair is right, since the RMC contract for the same data uses `Code` and `Value` in those positions.
 
-A reward's identity and its price are read through string constants that the ActionScript's
-bytecode shares with an earlier use, so unlike every other name above they did not survive
-extraction. The server currently sends both plausible spellings of each — `Code` and `Id`, `Value`
-and `TokenCost` — which costs a few bytes and means the first live run works either way.
+`ImagesLocalized` and `DownloadSpecifications` are sent empty. The artwork exists and is mirrored,
+but the structure inside `ImagesLocalized` is unknown — the client matches a lowercased
+`"background"`, so entries carry a kind alongside a URL — and which reward maps to which thumbnail is
+not established either.
 
-**This is the one place the implementation is deliberately over-broad.** A capture of the overlay
-will say which is read; the other should then be deleted. Confidence **low** on the names,
-**high** that one of each pair is right, since the RMC contract for the same data uses `Code` and
-`Value` in those positions.
+### Why the routes are hand-matched
 
-### What we do not send
+`ServeMux` patterns cannot express this template set: the user identifier leads most templates and a
+literal leads the rest, so `{userId}/Accounts/` and `Platforms/{cultureName}/` overlap without either
+being more specific, and registering both panics. `internal/uplay` takes the whole prefix on one
+route and matches the path itself.
 
-`ImagesLocalized` and `DownloadSpecifications` go out empty. There is no art server here and nothing
-to download — the game unlocks its own content from the reward code — so a fabricated URL would only
-become a request we then have to refuse. The tile renders without art.
+## The RMC side
 
-## What a reward unlocks
+### `UplayWin`, protocol `0x78`
 
-The game takes **three** fields off `UplayWin.GetRewards` and no others: the platform code, the
-purchased flag beside it, and the reward's own code. See `field-semantics.md` for the addresses.
+**Method 5, `GetRewards`** returns redeemable items:
 
-The accumulated codes are matched against `ACBREWARD02` through `ACBREWARD06`, each setting one
-single-player unlock flag. Those five strings are compiled in and are not ours to rename. Which
-named content each flag corresponds to was **not** identified — confidence **medium** on the
-mechanism, **low** on any mapping to content names.
+```
+u32 count
+    per reward: string code, string name, string description, u32 value,
+                string rewardTypeName, string gameCode,
+                u32 platformCount, per platform: string code, bool purchased
+```
 
-`assets/uplay/catalog.json` maps them to names, descriptions and prices. Those come from the PC
-reference server's seed data and are **inferred**, not recovered. Prices especially: the retail
-service priced rewards server side and nothing in the client carries a price, so they are a decision
-rather than a finding.
+The game reads **three fields and no others**: the platform code (compared against `"PS3"`), the
+`purchased` bool beside it, and the reward's own code. `name`, `description`, `value`,
+`rewardTypeName` and `gameCode` are never touched. Accumulated codes are matched against
+`ACBREWARD02`–`ACBREWARD06`, each setting one single-player unlock flag; which content each flag
+corresponds to is **not** identified. See `field-semantics.md` for addresses.
 
-The actions in that file are our own invention. No list of ACB Uplay actions was recovered from any
-binary. They exist so that units can be earned rather than only granted.
+`mp_scimitar_fin.elf` never registers `0x78` — this is answered to `EBOOT.elf`, not the lobby.
+
+**Method 11** is called at startup before anything else on this protocol, with an empty request body,
+so it takes no arguments. Its return type is unrecovered: `UplayWin` has no DDL tree in any binary
+and the PC reference server never implements it. An **empty response body is accepted** — the client
+proceeds to fetch its package about 7 ms later. `-uplay-method11` can vary the reply (`empty`, `zero`,
+`success`, `true`, `false`) for further experiment. Note the Quazal wire is little-endian, so
+`ResultSuccess` `0x00010001` goes out as `01000100`.
+
+### Identity
+
+The overlay presents its Kerberos ticket on **virtual port 14**, the same port the telemetry
+pseudo-user uses. CONNECT previously skipped identifying the connection on that port; the guard was
+both wrong and redundant, because a telemetry CONNECT carries no payload and returns earlier. With it
+removed, `GetAccount` returns a real principal instead of an all-zeros GUID.
+
+The account identifier handed out is `%08x-0000-4000-8000-%012x` of the principal, so the principal
+is recoverable from the first field.
+
+### Authentication on the REST surface
+
+There is none. The requests carry no ticket, token or signature; identity is the `{userId}` path
+segment, and the only `Authorization` strings in `UPlayBrowser.ppu.elf` belong to libcurl. Argument
+from absence, so **inferred**, confidence medium-high — and consistent with the overlay running on a
+console that has already authenticated over Rendez-Vous.
+
+What arrives in `{userId}` is **unconfirmed**. The disc-era client reads it from a variable named
+`UplayUserId`, supplied by the native host. The server accepts the account GUID or a bare decimal
+principal and logs anything else.
 
 ## Storage
 
-Three tables in the player database, all keyed on the principal:
+Three tables, all keyed on the principal:
 
 - `uplay_wallet` — the unit balance.
 - `uplay_rewards` — ownership, per platform, because the reward contract is per platform.
 - `uplay_actions` — which actions have been completed, which is what stops one paying out twice.
 
-`PurchaseUplayReward` debits and grants in one transaction, so a failed insert cannot spend units,
-and buying something already owned succeeds without charging again — the overlay re-sends a purchase
-it did not see acknowledged.
+`PurchaseUplayReward` debits and grants in one transaction, so a failed insert cannot spend units, and
+buying something already owned succeeds without charging again — the overlay re-sends purchases it
+did not see acknowledged. Everything hangs off an account row, so a purchase for a principal that has
+never logged in is refused with a logged warning rather than failing on a foreign key.
 
-Everything written here hangs off an account row, so a purchase for a principal that has never
-logged in is refused with a logged warning rather than failing on a foreign key. It should not
-happen; if it does, the identifier in the path is not the one we think it is.
+The catalog (`assets/uplay/catalog.json`) is content, not player data. The five codes are compiled
+into the game and cannot be renamed; the names, descriptions and prices come from the PC reference
+server's seed data and are **inferred**. The actions are invented — no list of ACB Uplay actions was
+recovered from any binary.
+
+## Dead ends and corrections
+
+Recorded because each cost time and because two of them were asserted confidently before being
+disproved.
+
+**"The package is gone."** It is not. `static8.cdn.ubi.com` still serves it. The initial conclusion
+came from searching only the disc and the local filesystem.
+
+**"The paths are this server's invention."** Wrong. `/u/Uplay/Packages/1.0.1/` and
+`/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/` are the retail paths; only the
+hosts were ours. A docs change was made on the mistaken basis and then reverted.
+
+**"Wayback has nothing."** Wrong, and asserted twice as a confirmed negative. The CDX query was
+missing `matchType=prefix`; without it the API returns an empty result rather than an error. With it,
+two captures appear: `Packages/1.5-Share-rc/Main.pkg` and `Packages/1.6-Share-rc/Main.pkg`, both from
+28 Jan 2024, both manifests only — the payloads were never captured. **Lesson: always run a control
+query against a URL known to be archived before trusting an empty CDX result.**
+
+**"The CDN package is a stripped tombstone."** Wrong, and the most misleading of the four. The
+reasoning was that `Main.feu` lacked `{userId}`, `FN_GetRewards`, `createUriFromTemplate` and
+`g_uriTemplateList` while containing `old_gen_redirect.png`. In fact those identifiers belong to the
+*disc-era* API, and the package contains a complete newer rewrite that replaced it —
+266 classes including a full service layer and 91 UI pages. `old_gen_redirect.png` is one asset among
+~110 and pairs with a `ContentUnavailablePage` class: a state the application can enter, not the
+whole application. **Lesson: absence of an expected identifier is evidence of a different design at
+least as often as it is evidence of removal.**
+
+**The sunset theory generally.** `1.5-Share-rc` is byte-identical to its January 2024 capture, so it
+was never replaced either. The `Last-Modified: 2024-04-18` on the 1.0.1 files is unexplained but is
+not evidence of content replacement.
+
+**Charset mismatch as the cause of the on-screen question marks.** `UPlay10/Localized/en-us.xml`
+declares `encoding="utf-16"` while its bytes are 8-bit, and the disc's own localisation files are
+genuinely UTF-16 — so the theory was plausible. It was wrong: the question marks are a literal
+background graphic, `old_gen_redirect.png`.
+
+**Disassembling for method 11's signature.** Scanning for `li rD, 0x78` across `EBOOT.elf` returns 388
+sites, nearly all noise, because 0x78 is a common small constant. Locating the protocol registration
+(`0x45481c`) was easy; recovering method IDs from it was not. The empty-reply experiment answered the
+question in one run instead.
+
+**Locating the overlay's setting reads.** Neither `lis`/`addi` pairs nor 32/64-bit pointer scans find
+references to the settings strings, because the PPU uses TOC-relative addressing. A TOC-aware pass is
+needed.
+
+## Open questions
+
+1. **What does the package-era client call?** Endpoints come from `URLMap` / `Route` / `URLRouter`,
+   assembled from Uplay vars rather than literals. This is the blocker.
+2. **What runs after `RetrieveIconListCommand`?** The next command in the map determines whether the
+   stall is a failed service call or something earlier.
+3. **What does the native host put in the Uplay vars?** Needs the TOC-aware pass over
+   `UPlayBrowser.ppu.elf`, or observation of the `SendToBrowser` bridge.
+4. **Which `.feu` holds the disc-era client?** Presumed `UplayLinkApp.feu`, unconfirmed pending a
+   BigFile reader.
+5. **The two unresolved reward element names**, settleable by one capture of a live request.
+6. **Whether `StartupFeuPage` can be redirected** without patching.
+
+## Routes not yet taken
+
+- **Recreate the disc-era client by hand.** The disc holds a complete REST client whose API is fully
+  recorded above, and this server already implements the server side of it. Building a `Main` package
+  around `UplayLinkApp.feu` would pair a client we understand with a service we control. Needs a GEAR
+  BigFile reader and writer, and rests on the unverified assumption that the 1.0.1 native host will
+  drive that page as a start page.
+- **Serve whatever the package-era client wants**, once question 1 is answered. Less work if the
+  endpoints turn out to be close to the disc-era ones; unknown if not.
 
 ## Facebook
 
-Not this. Facebook is RMC `0x79` (`ACBProxyGameProfile`) and is documented in `findings-log.md`. The
-console never contacts Facebook, and no handler exists yet.
+Not this. Facebook is RMC `0x79` (`ACBProxyGameProfile`), documented in `findings-log.md`. The console
+never contacts Facebook, and no handler exists yet.

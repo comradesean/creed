@@ -367,3 +367,45 @@ PersistentStore.GetItem          26
 The lobby services are answered before it, so reaching the archive means everything before it
 worked. Being dropped on receiving it is therefore the final obstacle rather than an early one, and
 the ladder of archive experiments needs running again now that fragments arrive reliably.
+
+## The Uplay overlay, end to end
+
+Established by running the retail overlay against this server and reading what it asked for. The
+full result is in [uplay.md](uplay.md); this is the order things were learned, and what each step
+cost.
+
+The overlay's own boot was traced by watching the server log rather than the binary. Each failure
+named the next thing to fix, which made the log the primary instrument throughout:
+
+1. `UplayWin.method11` UNIMPLEMENTED. Answering with an **empty body** was accepted -- the client
+   fetched its package 7 ms later. One live run settled a return type that disassembly had not:
+   scanning `EBOOT.elf` for `li rD, 0x78` yields 388 sites, almost all noise.
+2. `GET /u/Uplay/Packages/1.0.1/Main.pkg` 404. The overlay downloads its own user interface; the
+   disc carries only a bootstrap shell. Ubisoft's content host still serves the package.
+3. `Secure.RegisterEx pid=0`. CONNECT skipped identifying the connection on virtual port 14 because
+   telemetry uses that port -- but a telemetry CONNECT carries no payload and returns earlier, so
+   the condition only ever discarded a real ticketed login. The overlay presents its ticket on 14.
+4. The overlay then booted, fetched its localisation and icon list, and stopped without calling the
+   web service at all.
+
+Step 4 is unresolved, and the reason is the finding that matters most: **there are two generations of
+Uplay client.** The disc's `UPlayBrowserMedia.ubf` holds a `com.ubisoft.uplay.*` REST client with
+`g_uriTemplateList`, `createUriFromTemplate` and 35 URI templates -- the API this server implements.
+The downloaded package holds a `uplay.*` MVC rewrite of 266 classes that replaced it, routing through
+`URLMap`/`Route` rather than templates. The overlay runs the second and never asks the questions the
+server can answer.
+
+Four conclusions were asserted and then disproved, all recorded in uplay.md. Two are worth repeating
+as method:
+
+- **An empty Wayback CDX result is not a negative.** The query needs `matchType=prefix`; without it
+  the API returns nothing rather than an error. Run a control query against a URL known to be
+  archived before trusting an empty one.
+- **A missing identifier is not a missing feature.** The downloaded package was called a stripped
+  tombstone because it lacked `FN_GetRewards` and `g_uriTemplateList` while carrying an
+  `old_gen_redirect.png`. It lacked them because a later design replaced them, and that image is one
+  asset of ~110 belonging to a `ContentUnavailablePage` state.
+
+Retail values, recovered and cross-checked: content came from `static8.cdn.ubi.com` (alive) and the
+web service from `wsuplay.ubi.com` (resolves, 404s every service path). The paths under `/u/Uplay/`
+and `/UplayServices/` were retail; only the hosts were ever ours.
