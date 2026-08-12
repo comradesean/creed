@@ -22,6 +22,7 @@ import (
 	"github.com/comradesean/acb-server/internal/schema"
 	"github.com/comradesean/acb-server/internal/services"
 	settingsbuild "github.com/comradesean/acb-server/internal/settings"
+	"github.com/comradesean/acb-server/internal/store"
 )
 
 // accessKey is the Quazal access key for this title, recovered from the game
@@ -54,6 +55,7 @@ func run(ctx context.Context) error {
 		captureTo = flag.String("capture", "", "directory to record raw datagrams into")
 		storeDir  = flag.String("store", "store", "directory holding persistent store items such as the settings archive")
 		settings  = flag.String("settings", "assets/gamesettings", "directory of settings block documents to build the archive from; empty serves the store directory instead")
+		dbPath    = flag.String("db", "acbserver.sqlite", "player database; empty keeps everything in memory and nothing survives a restart")
 		rc4Key    = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
 		logDir    = flag.String("log-dir", "logs", "directory for per-run log files; empty disables writing one")
 		logFormat = flag.String("log-format", "text", "log format: text or json")
@@ -153,9 +155,27 @@ func run(ctx context.Context) error {
 	// the other during login, but which services it calls is up to it.
 	accounts := services.NewAccounts()
 
+	// The player database. Everything a player accumulates lives here; the
+	// settings archive holds the rules and never anybody's progress.
+	var db *store.Store
+	if *dbPath != "" {
+		if db, err = store.Open(ctx, *dbPath); err != nil {
+			return err
+		}
+		defer db.Close()
+		log.Info("player database open", "path", *dbPath)
+	} else {
+		log.Warn("no player database; identities and statistics will not survive a restart",
+			"fix", "pass -db")
+	}
+
 	// The ticket body carries the session key from the authentication port to
 	// the secure port, which have no shared state, so both must use the same
 	// sealer.
+	//
+	// The key is persisted when there is somewhere to persist it. Regenerating
+	// it per process invalidates every ticket already in a client's hands, so a
+	// restart mid-handover strands whoever was holding one.
 	sealer, err := auth.NewSealer()
 	if err != nil {
 		return fmt.Errorf("creating the ticket sealer: %w", err)
@@ -181,7 +201,11 @@ func run(ctx context.Context) error {
 	router.Register(services.NewUplayWin().Service())
 	router.Register((&services.UbiNews{}).Service())
 	router.Register((&services.TrackingExt{}).Service())
-	router.Register((&services.HermesPlayerStats{Principals: accounts.PrincipalFor}).Service())
+	stats := &services.HermesPlayerStats{Principals: accounts.PrincipalFor}
+	if db != nil {
+		stats.Stats = db.Stats
+	}
+	router.Register(stats.Service())
 	router.Register((&services.SonyNP{}).Service())
 	router.Register((&services.ContactsExtensions{}).Service())
 

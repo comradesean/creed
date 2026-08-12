@@ -11,6 +11,8 @@
 
 # runtime state
 *.sqlite
+*.sqlite-shm
+*.sqlite-wal
 *.sqlite-journal
 *.db
 log.txt

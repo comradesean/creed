@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -34,6 +35,21 @@ type HermesPlayerStats struct {
 	// container can be headed with the right one. When nil, containers are
 	// headed with zero, which suppresses the network identity lookup.
 	Principals func(name string) (uint32, bool)
+
+	// Stats reads what a principal has recorded, keyed by statistic and part.
+	// When nil, or when a player has no row for a part, that part is reported
+	// as zero -- which is what a new account genuinely looks like.
+	Stats func(ctx context.Context, principal uint32) (map[uint32]map[uint8]uint32, error)
+
+	// Record persists what the client submits at the end of a match.
+	Record func(ctx context.Context, principal uint32, stats []RecordedStat) error
+}
+
+// RecordedStat is one measurement the client submitted.
+type RecordedStat struct {
+	Stat  uint32
+	Part  uint8
+	Value uint32
 }
 
 // principalFor returns the identifier to head a container with.
@@ -144,7 +160,21 @@ func (h *HermesPlayerStats) readPlayerStats(ctx *rmc.Context, req *rmc.Message) 
 	w := qtypes.NewWriter()
 	w.ListLen(len(players))
 	for _, name := range players {
-		w.U32(h.principalFor(ctx, name))
+		principal := h.principalFor(ctx, name)
+
+		// What this player has actually recorded. A player with nothing
+		// recorded reports zeroes, which is what a new account is; the reply
+		// still has to mirror the request's shape either way.
+		var recorded map[uint32]map[uint8]uint32
+		if h.Stats != nil && principal != noPrincipal {
+			var err error
+			if recorded, err = h.Stats(ctx.Context(), principal); err != nil {
+				ctx.Logger().Error("could not read statistics; reporting zeroes",
+					"principal", principal, "err", err)
+			}
+		}
+
+		w.U32(principal)
 		w.String(name)
 
 		w.ListLen(len(queries))
@@ -171,7 +201,7 @@ func (h *HermesPlayerStats) readPlayerStats(ctx *rmc.Context, req *rmc.Message) 
 			w.ListLen(len(q.InfoIDs))
 			for _, id := range q.InfoIDs {
 				w.I8(int8(id))
-				writeStatValue(w, statValueFor(uint8(id), uint8(q.StatID)))
+				writeStatValue(w, statValue{Value: recorded[q.StatID][uint8(id)]})
 
 				// A signed byte with no consumer on the receive path. The
 				// client sign-extends it into the part record at +0x18 and
@@ -203,8 +233,26 @@ func (h *HermesPlayerStats) readPlayerStats(ctx *rmc.Context, req *rmc.Message) 
 //
 // Nothing persists them yet. Accepting the call is still worthwhile: refusing
 // it would make the client treat the end of a match as a failure.
-func (h *HermesPlayerStats) sendPlayerStats(ctx *rmc.Context, _ *rmc.Message) ([]byte, error) {
-	ctx.Logger().Info("player statistics submitted and discarded", "peer", ctx.Peer)
+func (h *HermesPlayerStats) sendPlayerStats(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	// The submission's layout is not established. The client's own send type is
+	// the read structure with the trailing pair of values absent -- 32 bytes of
+	// {id, variant, int32} per part -- but that was read from the runtime
+	// record, not from a decoder, and no capture of a real submission has been
+	// examined.
+	//
+	// So the body is logged rather than guessed at. Inventing a parse here
+	// would persist whatever the guess produced and make the mistake permanent,
+	// which is worse than persisting nothing. Accepting the call still matters:
+	// refusing it makes the client treat the end of a match as a failure.
+	if h.Record == nil {
+		ctx.Logger().Info("player statistics submitted; nothing persists them yet",
+			"bytes", len(req.Body))
+		return nil, nil
+	}
+
+	ctx.Logger().Info("player statistics submitted; the layout is not established, so they are recorded nowhere",
+		"bytes", len(req.Body), "body", fmt.Sprintf("%x", req.Body),
+		"next", "establish the request layout from this body and a capture, then parse it here")
 	return nil, nil
 }
 

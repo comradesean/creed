@@ -261,3 +261,97 @@ func (s *Store) ServerKey(ctx context.Context, name int, size int, generate func
 	}
 	return key, nil
 }
+
+// Stat is one measurement: a part of a statistic.
+//
+// Valid part identifiers are 1 to 5 and 9 to 28. Six, seven and eight do not
+// exist -- the game neither requests nor submits them -- so a row carrying one
+// came from somewhere other than this client.
+type Stat struct {
+	Stat  uint32
+	Part  uint8
+	Value uint32
+}
+
+// Stats returns everything recorded for a principal, keyed by statistic and
+// part so a reply can be assembled in whatever shape the request asks for.
+func (s *Store) Stats(ctx context.Context, principal uint32) (map[uint32]map[uint8]uint32, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT stat, part, value FROM statistics WHERE principal = ?`, principal)
+	if err != nil {
+		return nil, fmt.Errorf("store: reading statistics: %w", err)
+	}
+	defer rows.Close()
+
+	out := map[uint32]map[uint8]uint32{}
+	for rows.Next() {
+		var st Stat
+		if err := rows.Scan(&st.Stat, &st.Part, &st.Value); err != nil {
+			return nil, err
+		}
+		if out[st.Stat] == nil {
+			out[st.Stat] = map[uint8]uint32{}
+		}
+		out[st.Stat][st.Part] = st.Value
+	}
+	return out, rows.Err()
+}
+
+// RecordStats stores measurements, replacing any already held for the same
+// statistic and part.
+func (s *Store) RecordStats(ctx context.Context, principal uint32, stats []Stat, now int64) error {
+	if len(stats) == 0 {
+		return nil
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.PrepareContext(ctx,
+		`INSERT INTO statistics (principal, stat, part, value, updated) VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT (principal, stat, part) DO UPDATE SET value = excluded.value, updated = excluded.updated`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for _, st := range stats {
+		if _, err := stmt.ExecContext(ctx, principal, st.Stat, st.Part, st.Value, now); err != nil {
+			return fmt.Errorf("store: recording statistic %d part %d: %w", st.Stat, st.Part, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// XP returns a principal's experience, and whether a row existed.
+func (s *Store) XP(ctx context.Context, principal uint32) (uint32, bool, error) {
+	var xp uint32
+	err := s.db.QueryRowContext(ctx, `SELECT xp FROM progression WHERE principal = ?`, principal).Scan(&xp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return xp, true, nil
+}
+
+// SetXP records a principal's experience.
+//
+// The level is not stored. It is derived from this against the XP curve in the
+// settings archive, and storing both would let them disagree the moment the
+// curve is retuned -- which is exactly the sort of thing the archive exists to
+// allow.
+func (s *Store) SetXP(ctx context.Context, principal uint32, xp uint32, now int64) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO progression (principal, xp, updated) VALUES (?, ?, ?)
+		 ON CONFLICT (principal) DO UPDATE SET xp = excluded.xp, updated = excluded.updated`,
+		principal, xp, now)
+	if err != nil {
+		return fmt.Errorf("store: recording experience: %w", err)
+	}
+	return nil
+}
