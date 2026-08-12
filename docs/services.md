@@ -279,8 +279,83 @@ The client asks this to turn the principal identifiers it received in `ReadPlaye
 PlayStation Network online IDs, so it can show names. A principal the reply omits comes back as a
 zeroed `SceNpId` rather than an error.
 
+## SonyNP, 0x53
+
+Console-only, which is why the PC community server has no such protocol.
+
+**LookupSceNpIds(qlist&lt;u32&gt; pids)** returns a map of principal to PlayStation Network identity:
+
+```
+u32  count
+     per entry: u32 principal, qBuffer identity
+```
+
+The identity is a 36-byte `SceNpId`: a sixteen-byte name, a terminator, three bytes of padding, then
+eight bytes of options and eight reserved. The client copies nine words and never consults a length,
+so a shorter buffer is read past.
+
+Omitting a principal is not an error; the client inserts a zeroed identity on a miss.
+
+## ContactsExtensions, 0x72
+
+**RetrieveGameSessionFromContact(u32 sessionType, qlist&lt;string&gt; names)** reports which contacts are
+in a game:
+
+```
+u32  count
+     per contact: string name, u32 principal, bool, bool,
+                  then the session as a search result
+```
+
+Only contacts actually in a session appear, so a shorter reply than the request is normal.
+
+## GameSession, 0x2A
+
+Matchmaking. A session is described entirely by numbered properties rather than named fields, so
+those identifiers are its vocabulary:
+
+| ID | Meaning |
+|---|---|
+| 3 | maximum public slots |
+| 7 | is private |
+| 0x62 | currently occupied slots |
+| 0x64 | settings archive checksum; the client sends the archive's trailer identifier |
+| 0x65 | map |
+| 0x69, 0x6A | minimum and maximum player level |
+| 0x6C | game mode |
+| 0x6E | session type |
+| 0x72 | NAT type |
+
+**CreateSession(GameSession session)** takes a type identifier and a property list, and returns the
+key identifying the new session:
+
+```
+u32  type identifier
+u32  session identifier
+```
+
+Fill in the level bounds when the client omits them, or its own session will not match its own
+search query.
+
+**AddParticipants(GameSessionKey key, qlist&lt;u32&gt; public, qlist&lt;u32&gt; private)** returns nothing. The
+host calls it immediately after creating a session, to place itself in it, so do not also add the
+host during creation or the occupied slots are counted twice.
+
+**RegisterURLs(qlist&lt;StationURL&gt; urls)** returns nothing. Note it carries **no session key**: the
+addresses belong to whichever session the caller hosts. This publishes what a joining player is
+eventually handed, and is the last thing the server does before two peers talk directly.
+
+**LeaveSession** and **AbandonSession** take a session key and return nothing.
+
 ## Not yet implemented
 
-`MatchMaking` (0x15), `GameSession` (0x2A), `NATTraversalRelay` (0x03) and
-`GlobalNotificationEvent` (0x0E) are what remains between this and a playable match. The session
-methods are listed in [rmc.md](rmc.md).
+A player can host a session and play. Finding somebody else's is what remains:
+
+- `GameSession.SearchSessions` (7) and `GetSession` (6) — discovery
+- `GameSession.SendInvitation` (12) and the accept, decline and cancel calls
+- `GameSession.MigrateSession` (4) — surviving the host leaving
+- `NATTraversalRelay` (0x03) — introducing two peers so they can reach each other
+- `GlobalNotificationEvent` (0x0E) — server-initiated messages, which nothing currently sends
+
+`MatchMaking` (0x15) and `MatchMakingExt` (0x32) are the older Rendez-Vous discovery protocols; this
+title appears to use `GameSession` instead, but that is not confirmed.

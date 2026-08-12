@@ -126,6 +126,7 @@ enums:
     0x2a: game_session
     0x2b: game_session_admin
     0x32: match_making_ext
+    0x53: sony_np
     0x65: single_player_stats
     0x6c: hermes_player_stats
     0x6d: rich_presence

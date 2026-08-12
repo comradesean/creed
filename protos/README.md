@@ -29,6 +29,13 @@ compressed, for which no implementation exists in Kaitai or in Go.
 entire directory rather than each entry, so a block's offset is the sum of every preceding size.
 Kaitai has no way to accumulate that, so the blocks are described as a type and located in code.
 
+## Field meanings
+
+The wire *layout* is only half of it. What individual fields mean, and which are read at all, is in
+[`../docs/field-semantics.md`](../docs/field-semantics.md), with the address of the client code that
+reads each one. Several fields that look like flags or identifiers are neither, and two were misread
+here before the binary settled them.
+
 ## Per-protocol definitions
 
 The RMC method signatures for the services with an embedded definition are in `docs/ddl/`, extracted
