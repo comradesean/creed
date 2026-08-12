@@ -3,6 +3,8 @@ package cxb
 import (
 	"bytes"
 	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -117,5 +119,67 @@ func TestBuildEmptyArchiveHasATrailer(t *testing.T) {
 	}
 	if len(data) != entryLen {
 		t.Errorf("empty archive is %d bytes, want %d", len(data), entryLen)
+	}
+}
+
+// The trailer identifier is a CRC-32 of the whole file with its own thirty-two
+// bytes zeroed, and the client rejects an archive whose value disagrees
+// (0x46e7fc), so the settings never load. Any archive we build has to compute
+// it, and the reference file is the only proof we have that we compute it the
+// same way the client does.
+func TestTrailerCRCMatchesTheReferenceArchive(t *testing.T) {
+	const referenceID = 781866825
+
+	data, err := os.ReadFile(filepath.Join("..", "..", "store", "gamesettings_C50049_D50041_S6155.cxb"))
+	if err != nil {
+		t.Skipf("reference archive not available: %v", err)
+	}
+
+	if got := TrailerCRC(data); got != referenceID {
+		t.Errorf("TrailerCRC = %d, want %d", got, referenceID)
+	}
+
+	// And the file says so itself, so the two agree without the constant above
+	// being the only thing under test.
+	a, err := Parse(data)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if a.TrailerID != strconv.Itoa(referenceID) {
+		t.Errorf("archive carries trailer %q, want %d", a.TrailerID, referenceID)
+	}
+}
+
+// A rebuilt archive must carry a correct identifier without the caller having
+// to know one exists. Round-tripping the reference file is the strongest form
+// of that: the bytes should come back identical.
+func TestBuildComputesTheTrailerIdentifier(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "store", "gamesettings_C50049_D50041_S6155.cxb"))
+	if err != nil {
+		t.Skipf("reference archive not available: %v", err)
+	}
+
+	a, err := Parse(data)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+
+	// Discard the identifier the file came with, so Build has to derive it.
+	a.TrailerID = ""
+
+	rebuilt, err := Build(a)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if !bytes.Equal(rebuilt, data) {
+		t.Errorf("rebuilt archive differs from the original (%d bytes vs %d)", len(rebuilt), len(data))
+	}
+
+	again, err := Parse(rebuilt)
+	if err != nil {
+		t.Fatalf("Parse(rebuilt): %v", err)
+	}
+	if again.TrailerID != strconv.Itoa(781866825) {
+		t.Errorf("rebuilt trailer is %q, want the reference identifier", again.TrailerID)
 	}
 }

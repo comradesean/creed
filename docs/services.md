@@ -26,8 +26,22 @@ Privileges, UplayWin and TrackingExt also appear, earlier and less often.
 
 **Login(string username)** and **LoginEx(string username, AnyData customData)**
 
-The custom data names how the player authenticated: `UbiAuthenticationLoginCustomData` on PC,
-a PlayStation Network ticket on PS3. Neither can be verified.
+**This build only ever calls `Login`.** Both marshallers exist — `Login` at `0x141fd18` writes method
+1, `LoginEx` at `0x141f8e8` writes method 2 — and the choice is one branch at `0x13fa8a4` on whether
+a custom-data object is installed. The construction path that actually runs stores zero there
+(`0x13f3bc8`), so the branch always takes `Login`. There is no login custom data on PS3, ever.
+
+An earlier note here said the custom data was `UbiAuthenticationLoginCustomData` on PC and a
+PlayStation Network ticket on PS3. Both halves are wrong for this title.
+`UbiAuthenticationLoginCustomData` is **dead code**: no pointer to the class name exists anywhere in
+the data segment, so nothing can reference it, and the name survives only as text inside the DDL
+reflection blob. The network ticket does not travel on login at all — it arrives on
+`Secure.RegisterEx`.
+
+**The username is the cached PlayStation Network online ID**, copied sixteen bytes at a time from a
+global at `0x13efec0`. So the name a player logs in with and the `npOnlineID` in their ticket agree by
+construction rather than by coincidence — worth knowing before treating a match between them as
+evidence of anything.
 
 Response: see [authentication.md](authentication.md).
 

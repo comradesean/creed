@@ -109,11 +109,21 @@ func (a *Authentication) login(ctx *rmc.Context, req *rmc.Message) ([]byte, erro
 
 // loginEx handles LoginEx(string username, AnyData customData).
 //
-// The custom data identifies how the player authenticated: the PC build sends
-// UbiAuthenticationLoginCustomData carrying a username and password, and the
-// PS3 build sends a PlayStation Network ticket. Neither is verified. We have
-// no way to check a Sony signature, and there is nothing to check a Ubisoft
-// password against, so identity is taken at face value.
+// This build never calls it. Both marshallers exist -- Login at 0x141fd18
+// writing method 1, LoginEx at 0x141f8e8 writing method 2 -- and which one runs
+// is a single branch at 0x13fa8a4 on whether a custom-data object is installed.
+// The only construction path that actually runs stores zero there (0x13f3bc8),
+// so the branch always takes Login.
+//
+// The custom data was documented here as UbiAuthenticationLoginCustomData on PC
+// and a PlayStation Network ticket on PS3. That is wrong for this title on both
+// halves. UbiAuthenticationLoginCustomData is dead: no pointer to the class
+// name exists anywhere in the data segment, so no code can reach it, and the
+// name survives only as text inside the DDL reflection blob. And the network
+// ticket does not ride on login at all -- it arrives on Secure.RegisterEx.
+//
+// Kept because answering a call the client might make costs nothing, and
+// because a client that did send custom data should not be refused.
 func (a *Authentication) loginEx(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	r := qtypes.NewReader(req.Body)
 
@@ -151,11 +161,25 @@ func (a *Authentication) loginResponse(ctx *rmc.Context, account *rmc.Account) (
 	w.U32(account.PID)
 	w.Buffer(sealed)
 
-	// RVConnectionData: where the secure services live.
+	// RVConnectionData, decoded at 0x141d3c4, which reads exactly three fields
+	// and returns: a string, a list of bytes, and a second string.
 	w.String(SecureStationURL(ctx))
-	w.ListLen(0) // special protocols
+
+	// Special protocols, a list of single bytes rather than of anything wider.
+	// An empty list is a count of zero and no elements.
+	w.ListLen(0)
 	w.String("") // special protocol URL
-	w.String("") // server build, which the client does not require
+
+	// The return message, and the last field of the response rather than part
+	// of RVConnectionData.
+	//
+	// It is not optional and it is not read for content. Every path consumes it
+	// off the wire: when the caller supplies nowhere to put it, 0x1ae783c still
+	// builds a temporary string, reads into it and destroys it. Nothing in the
+	// login job ever dereferences the result. So the field must be present and
+	// its contents are ignored -- a real Quazal banner would be as correct as
+	// this empty string.
+	w.String("")
 
 	return w.Bytes(), nil
 }

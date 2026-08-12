@@ -12,20 +12,26 @@
 //	trailer   { char id[32];   byte rest[8]  }  ends the directory
 //	blocks    the payloads, in directory order
 //
-// The directory has no count. It ends at the first record whose name is not a
-// name, which in practice is the trailer, whose name field holds a number.
+// The directory has no count. It ends at the first record whose SIZE field is
+// an empty string, which is the trailer: the client's parser at 0x46e064 walks
+// records taking strlen of the size field and stops when it is zero. That is
+// not the same as "the first name that is not a name" -- a block whose recorded
+// size were the string "0" would not terminate it.
 package cxb
 
 import (
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"strconv"
 	"strings"
 )
 
 const (
-	nameLen  = 32
-	sizeLen  = 8
+	nameLen = 32
+	sizeLen = 8
+
+	// entryLen is one directory record: a name and a size, side by side.
 	entryLen = nameLen + sizeLen
 )
 
@@ -52,9 +58,17 @@ type Archive struct {
 	// Entries are the blocks in directory order.
 	Entries []Entry
 
-	// TrailerID is the identifier that terminates the directory. Its meaning
-	// is not established; it is a decimal number and is preserved so the file
-	// can be rebuilt.
+	// TrailerID is the identifier that terminates the directory, written as a
+	// decimal number.
+	//
+	// It is a CRC-32 of the entire file with its own thirty-two bytes zeroed,
+	// and the client verifies it: 0x46e7f4 computes the same CRC over the whole
+	// archive and 0x46e7fc rejects the file outright on a mismatch, so the
+	// settings never load. Building an archive without recomputing this is a
+	// hard failure, not a cosmetic one.
+	//
+	// Two escape hatches exist. The check is skipped when the field's first
+	// byte is NUL (0x46e0a8), and when the parsed value is zero (0x46e0e0).
 	TrailerID string
 
 	// TrailerRest is the eight bytes following the trailer identifier.
@@ -93,9 +107,8 @@ func Parse(data []byte) (*Archive, error) {
 		name := trimField(data[pos : pos+nameLen])
 		size := trimField(data[pos+nameLen : pos+entryLen])
 
-		// The directory ends where a record stops looking like one. The
-		// trailer gives itself away by having a numeric name.
-		if name == "" || isNumeric(name) {
+		// The directory ends at the first record with an empty size field.
+		if size == "" {
 			a.TrailerID = name
 			a.TrailerRest = data[pos+nameLen : pos+entryLen]
 			pos += entryLen
@@ -159,14 +172,10 @@ func Build(a *Archive) ([]byte, error) {
 		out = appendField(out, strconv.Itoa(len(e.Data)), sizeLen)
 	}
 
-	trailerID := a.TrailerID
-	if trailerID == "" {
-		// The directory ends at the first record whose name is numeric, so the
-		// trailer must have one even when we have nothing meaningful to put
-		// there.
-		trailerID = "0"
-	}
-	out = appendField(out, trailerID, nameLen)
+	// The identifier is a checksum of the finished file, so the field is laid
+	// down empty and filled in once everything after it exists.
+	idAt := len(out)
+	out = appendField(out, "", nameLen)
 
 	rest := a.TrailerRest
 	if len(rest) > sizeLen {
@@ -178,7 +187,49 @@ func Build(a *Archive) ([]byte, error) {
 	for _, e := range a.Entries {
 		out = append(out, e.Data...)
 	}
+
+	copy(out[idAt:idAt+nameLen], strconv.FormatUint(uint64(TrailerCRC(out)), 10))
 	return out, nil
+}
+
+// TrailerCRC computes the identifier an archive's trailer must carry.
+//
+// The client zeroes the thirty-two identifier bytes in place (0x46e768 to
+// 0x46e7e4) and takes a CRC-32 of the whole file including them, so the value
+// covers everything else -- the directory, the trailer's own eight trailing
+// bytes, and every block. Any edit to any of that changes it.
+//
+// The polynomial is the ordinary IEEE one; the client's routine at 0x10a5ffc is
+// the byte-swapped-state form of the same function, which is why it does not
+// look like a textbook CRC at the call site.
+//
+// data is expected to be a complete archive. The identifier field is treated as
+// zero whatever it currently holds, so this can be called on a file that
+// already carries one to check it.
+func TrailerCRC(data []byte) uint32 {
+	idAt := trailerIDOffset(data)
+	if idAt < 0 {
+		return 0
+	}
+
+	// Zero the identifier without disturbing the caller's buffer.
+	scratch := make([]byte, len(data))
+	copy(scratch, data)
+	for i := idAt; i < idAt+nameLen && i < len(scratch); i++ {
+		scratch[i] = 0
+	}
+	return crc32.ChecksumIEEE(scratch)
+}
+
+// trailerIDOffset locates the trailer's identifier field, or -1.
+func trailerIDOffset(data []byte) int {
+	for off := 0; off+entryLen <= len(data); off += entryLen {
+		// The directory ends at the first record whose size field is empty.
+		if data[off+nameLen] == 0 {
+			return off
+		}
+	}
+	return -1
 }
 
 // appendField writes a NUL-padded fixed-width ASCII field.

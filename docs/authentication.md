@@ -73,11 +73,26 @@ disconnects immediately.
 u32     result code, 0x00010001
 u32     the caller's principal identifier
 buffer  the ticket
-string  station URL of the secure server
-u32     count of special protocols, zero
-string  special protocol URL, empty
-string  server build, empty
+                                         -- RVConnectionData, decoded at 0x141d3c4:
+string    station URL of the secure server
+u32       count of special protocols, zero -- a list of single BYTES, not of words
+string    special protocol URL, empty
+string  return message, empty
 ```
+
+Five fields, and the decoder reads exactly three inside `RVConnectionData` before returning, so
+there is no fourth hiding in it. The special-protocol list is `list<byte>`: a count followed by one
+byte each, which matters only if it is ever non-empty.
+
+The last field was previously described as a server build string the client does not require. It
+does require it — it just does not care what is in it. Every path consumes it off the wire, and when
+the caller supplies nowhere to put it, `0x1ae783c` still builds a temporary string, reads into it and
+destroys it. Nothing in the login job ever dereferences the result. **The field must be present; its
+contents are ignored.**
+
+The client reserves 1024 bytes for the ticket buffer before reading it (`0x13f146c`). Ours are far
+smaller, so this is headroom rather than a constraint, but it is the one size the client picks in
+advance on this path.
 
 The station URL is the entire point of the response — it is how the client discovers the secure
 server:
