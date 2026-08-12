@@ -93,3 +93,27 @@ func TestBuiltArchiveCarriesTheSamePayloadsAsTheOriginal(t *testing.T) {
 		}
 	}
 }
+
+// The whole thing: rebuild the reference archive from the documents decoded out
+// of it, compressing as the game does, and compare the files.
+//
+// This is the bar. Every layer has to be right at once -- the directory, the
+// block order, the sizes, the trailer CRC, the container headers, the chunk
+// splits, the Adler-32 seed, and every parsing decision the compressor makes.
+// A single differing byte anywhere fails it.
+func TestReferenceArchiveRebuildsByteIdentically(t *testing.T) {
+	orig := filepath.Join("..", "..", "store", "reference", "pc105-renamed.cxb")
+	want, err := os.ReadFile(orig)
+	if err != nil {
+		t.Skipf("reference archive not available: %v", err)
+	}
+
+	got, err := BuildCompressed(filepath.Join("..", "..", "TODO", "1.05", "gamesettings"))
+	if err != nil {
+		t.Fatalf("BuildCompressed: %v", err)
+	}
+	if !bytes.Equal(got.Data, want) {
+		t.Fatalf("rebuilt archive differs: %d bytes vs %d", len(got.Data), len(want))
+	}
+	t.Logf("rebuilt %d bytes identically, %d blocks, trailer %s", len(got.Data), len(got.Blocks), got.TrailerID)
+}

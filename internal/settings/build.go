@@ -104,7 +104,13 @@ func orderBlocks(names []string) []string {
 // Build assembles an archive from every XML document in dir.
 //
 // Blocks are written in the reference archive's order; see referenceOrder.
-func Build(dir string) (*Archive, error) {
+func Build(dir string) (*Archive, error) { return build(dir, false) }
+
+// BuildCompressed assembles an archive whose blocks are compressed the way the
+// game compresses them, rather than stored.
+func BuildCompressed(dir string) (*Archive, error) { return build(dir, true) }
+
+func build(dir string, compress bool) (*Archive, error) {
 	names, err := blockNames(dir)
 	if err != nil {
 		return nil, err
@@ -129,7 +135,12 @@ func Build(dir string) (*Archive, error) {
 		// declares. Our chunks are all stored and so never reach a codec, but a
 		// container that names a codec no chunk uses is inconsistent, and this
 		// is the one field where matching the original costs nothing.
-		block, err := scimitar.Build(doc, scimitar.CompressionLZO2A)
+		var block []byte
+		if compress {
+			block, err = scimitar.BuildCompressed(doc)
+		} else {
+			block, err = scimitar.Build(doc, scimitar.CompressionLZO2A)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("settings: wrapping block %q: %w", name, err)
 		}

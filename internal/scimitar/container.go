@@ -226,6 +226,35 @@ func Build(payload []byte, compression Compression) ([]byte, error) {
 	return out, nil
 }
 
+// BuildCompressed wraps a payload in a container whose chunks are compressed,
+// which is what the game itself produces.
+func BuildCompressed(payload []byte) ([]byte, error) {
+	out := make([]byte, 0, len(payload)/2+headerSize)
+	out = binary.LittleEndian.AppendUint32(out, uint32(len(payload)))
+	out = binary.LittleEndian.AppendUint64(out, Magic)
+	out = binary.LittleEndian.AppendUint16(out, 1)
+	out = append(out, byte(CompressionLZO2A))
+	out = binary.LittleEndian.AppendUint32(out, DefaultChunkSize)
+
+	for offset := 0; offset < len(payload); {
+		end := offset + DefaultChunkSize
+		if end > len(payload) {
+			end = len(payload)
+		}
+		piece := payload[offset:end]
+		packed := Compress(piece)
+
+		out = append(out, 1)
+		out = binary.LittleEndian.AppendUint32(out, uint32(len(packed)))
+		out = binary.LittleEndian.AppendUint32(out, uint32(len(piece)))
+		out = binary.LittleEndian.AppendUint32(out, Adler32(packed))
+		out = append(out, packed...)
+
+		offset = end
+	}
+	return out, nil
+}
+
 // Payload returns the uncompressed contents.
 func (c *Container) Payload() ([]byte, error) {
 	out := make([]byte, 0, c.Header.TotalSize)

@@ -197,7 +197,7 @@ func run(ctx context.Context) error {
 	// mode this is meant to remove.
 	if *settings != "" {
 		dir := services.ResolveDir(*settings)
-		built, err := settingsbuild.Build(dir)
+		built, err := settingsbuild.BuildCompressed(dir)
 		if err != nil {
 			return fmt.Errorf("building the settings archive from %s: %w "+
 				"(pass -settings= to serve the store directory instead)", dir, err)
