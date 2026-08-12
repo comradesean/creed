@@ -15,11 +15,22 @@ const (
 	// MethodUnknown11 is called at startup, before anything else on this
 	// protocol, with an empty request body -- so it takes no arguments.
 	//
-	// What it is for is not established. There is no DDL tree for UplayWin in
-	// any binary and the PC reference server never implements it, so neither
-	// its name nor its return type is recovered. What is known is that leaving
-	// it unimplemented is followed by the game reporting that the Uplay server
-	// is unavailable.
+	// Its name is not recovered: UplayWin has no DDL tree in any binary and the
+	// PC reference server never implements it. Its *shape* is: the overlay
+	// registers exactly one output destination for the reply, so the body must
+	// carry exactly one value of a type its deserialiser accepts.
+	//
+	// Getting that wrong is expensive, and not in a way the logs show. The
+	// overlay keeps one state word for its whole RendezVous services object,
+	// this call sets it to "pending", and only a reply the CallContext accepts
+	// clears it. A rejected reply leaves it pending forever, and every later
+	// operation on that object -- signing in, creating an account -- is then
+	// refused before any packet is built. An empty body looked fine because the
+	// package download that follows belongs to a different subsystem and
+	// carried on regardless.
+	//
+	// So the test for a candidate reply is not that the server logged it. It is
+	// whether the overlay sends anything at all afterwards.
 	MethodUnknown11 = 11
 )
 
@@ -46,6 +57,10 @@ const (
 	// Unknown11True and Unknown11False answer with a single bool.
 	Unknown11True  Unknown11Reply = "true"
 	Unknown11False Unknown11Reply = "false"
+
+	// Unknown11String answers with an empty string, the remaining shape a
+	// single output value can take.
+	Unknown11String Unknown11Reply = "string"
 )
 
 // UbiNews method IDs.
@@ -184,6 +199,10 @@ func (u *UplayWin) unknown11(ctx *rmc.Context, req *rmc.Message) ([]byte, error)
 		w := qtypes.NewWriter()
 		w.Bool(reply == Unknown11True)
 		body = w.Bytes()
+	case Unknown11String:
+		w := qtypes.NewWriter()
+		w.String("")
+		body = w.Bytes()
 	default:
 		body = nil
 	}
@@ -193,7 +212,7 @@ func (u *UplayWin) unknown11(ctx *rmc.Context, req *rmc.Message) ([]byte, error)
 		"reply", string(reply),
 		"requestBody", fmt.Sprintf("%x", req.Body),
 		"responseBody", fmt.Sprintf("%x", body),
-		"note", "the return type is unknown; vary -uplay-method11 and watch what the client does next")
+		"note", "the reply must carry exactly one value; if the overlay sends nothing after this, it was rejected and the overlay is now wedged")
 	return body, nil
 }
 

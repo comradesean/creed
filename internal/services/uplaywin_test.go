@@ -83,8 +83,9 @@ func TestUnknown11Replies(t *testing.T) {
 		// Quazal's generic success, 0x00010001, little-endian like everything
 		// else on this wire.
 		{Unknown11Success, "01000100"},
-		{Unknown11True, "01"},  // bool
-		{Unknown11False, "00"}, //
+		{Unknown11True, "01"},       // bool
+		{Unknown11False, "00"},      //
+		{Unknown11String, "010000"}, // an empty string: a u16 length of 1, then the NUL
 	}
 	for _, c := range cases {
 		u := NewUplayWin()

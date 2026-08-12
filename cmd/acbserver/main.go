@@ -60,7 +60,7 @@ func run(ctx context.Context) error {
 		storeDir   = flag.String("store", "store", "directory holding persistent store items such as the settings archive")
 		settings   = flag.String("settings", "assets/gamesettings", "directory of settings block documents to build the archive from; empty serves the store directory instead")
 		uplayFile  = flag.String("uplay-catalog", "assets/uplay/catalog.json", "Uplay reward catalog served to the browser overlay")
-		uplayM11   = flag.String("uplay-method11", "empty", "what UplayWin method 11 answers with: empty, zero, success, true or false (its return type is unknown)")
+		uplayM11   = flag.String("uplay-method11", "empty", "what UplayWin method 11 answers with: empty, zero, success, true, false or string; the reply must carry exactly one value or the overlay wedges")
 		uplayCDN   = flag.String("uplay-content", "assets/uplay/content", "local mirror of the Uplay browser's packages and artwork")
 		uplayUp    = flag.String("uplay-upstream", uplay.DefaultUpstream, "where to fetch unmirrored Uplay content from; empty serves only what is mirrored")
 		uplayProbe = flag.String("uplay-probe", "uplay-probe", "marker segment in the advertised Uplay web service URL, to tell whether the overlay ever uses it; empty disables")
@@ -312,10 +312,10 @@ func run(ctx context.Context) error {
 	uplayWin := services.NewUplayWin()
 	switch services.Unknown11Reply(*uplayM11) {
 	case services.Unknown11Empty, services.Unknown11Zero, services.Unknown11Success,
-		services.Unknown11True, services.Unknown11False:
+		services.Unknown11True, services.Unknown11False, services.Unknown11String:
 		uplayWin.Unknown11 = services.Unknown11Reply(*uplayM11)
 	default:
-		return fmt.Errorf("-uplay-method11: unknown reply %q (want empty, zero, success, true or false)", *uplayM11)
+		return fmt.Errorf("-uplay-method11: unknown reply %q (want empty, zero, success, true, false or string)", *uplayM11)
 	}
 	if db != nil {
 		uplayWin.Lookup = func(ctx context.Context, principal uint32) ([]services.UplayReward, error) {
