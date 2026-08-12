@@ -409,3 +409,37 @@ as method:
 Retail values, recovered and cross-checked: content came from `static8.cdn.ubi.com` (alive) and the
 web service from `wsuplay.ubi.com` (resolves, 404s every service path). The paths under `/u/Uplay/`
 and `/UplayServices/` were retail; only the hosts were ever ours.
+
+### Correction: the variable bridge was never dead
+
+The account above of step 4 was wrong in its diagnosis, and the mistake is worth keeping because of
+how it was made.
+
+The overlay's Flash layer asks the host for settings named `UPlayVar_WebServiceBaseUrl` and friends.
+Searching `UPlayBrowser.ppu.elf` for those names -- and for `uplay_WebServiceBaseUrl`, `getVariable`,
+`UPlayServiceCallGET`, and every other identifier in the bridge -- returned **nothing**, in every
+binary. That absence was taken as proof that the 2010 host predates the mechanism, which explained
+the silence neatly: no bridge, no base URL, no request. A package patch was written to supply the
+settings through `config.xml` instead, and tested against the live client.
+
+The overlay stayed silent, so the patch was inspected rather than believed, and the reason turned up:
+
+```
+UPlayServiceCallGET          ascii=0  utf16le=1
+UPlayVar_WebServiceBaseUrl   ascii=0  utf16le=1
+uplay_                       ascii=0  utf16le=1
+```
+
+The binary stores its identifiers as UTF-16 -- everything in it is `Gear::GearBasicString<wchar_t>`.
+The host implements all 21 `UPlayVar_` names, the full `SendToBrowser` command vocabulary, the
+`uplay_` prefix and the bare keys it composes with. Both client generations send an identical command
+set. Nothing about the bridge is missing.
+
+Two conclusions had rested on that same flawed search: this one, and an earlier note marking the
+`uplay_`-prefix mechanism "unverified". Both are corrected; the prefix mechanism is confirmed.
+
+**`strings` is meaningless on this binary.** Use `strings -e l`, or count both encodings, before
+concluding an identifier is absent. Absence of evidence was twice read as evidence of absence, and
+the second time it cost a theory, an implementation and a test run.
+
+Why `UPlayServiceCallGET` is never issued is once again open.

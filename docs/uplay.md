@@ -223,53 +223,35 @@ Quazal OnlineConfig client (`JobPopulateConfig.cpp`, `JobPopulateConfigPS3.cpp`,
 `onlineconfigservice.ubi.com`, `&target=client&psnTicket=`). The server log confirms it: an
 `online config requested` line immediately precedes the overlay's own RMC burst.
 
-But **none** of the key names are literals in any binary. Absent from `EBOOT.elf`,
-`mp_scimitar_fin.elf` and `UPlayBrowser.ppu.elf` alike:
+The Flash layer names a variable `UPlayVar_<Key>` and asks the host for it through
+`SendToBrowser.getVariable`; the host resolves it against the configuration it fetched, composing the
+config key from a stored `uplay_` prefix and the bare name.
+
+**All of this is in `UPlayBrowser.ppu.elf`, as UTF-16.** Everything in this binary is
+`Gear::GearBasicString<wchar_t>`, so none of it shows up in an ASCII string dump. The host carries 21
+`UPlayVar_` names:
 
 ```
-uplay_WebServiceBaseUrl   WebServiceBaseUrl   webServiceBaseUrl
-uplay_PackageBaseUrl      PackageBaseUrl      dynContentBaseUrl
-UplayUserId   valGameCode   uplayVars   UplayVarObject
+UPlayVar_WebServiceBaseUrl   UPlayVar_DynContentBaseUrl   UPlayVar_DynContentSecureBaseUrl
+UPlayVar_GameCode  UPlayVar_GameId  UPlayVar_GameLanguage  UPlayVar_PlatformLanguage
+UPlayVar_LoginToken  UPlayVar_TitleId  UPlayVar_Platform  UPlayVar_UserIndex
+UPlayVar_UbiUserName  UPlayVar_UbiPassword  UPlayVar_SystemUserName  UPlayVar_DRMKey
+UPlayVar_Version  UPlayVar_AllocatedMemory  UPlayVar_BrowserLoadingPage
+UPlayVar_LaunchingApplicationName  UPlayVar_GetAll  UPlayVar_StrXML
 ```
 
-They appear only in the disc's Flash media, and in a different spelling:
+along with `uplay_`, `WebServiceBaseUrl`, `PackageBaseUrl`, `DynContentBaseUrl` and
+`DynContentSecureBaseUrl` -- the prefix and the bare keys it composes with. It also implements the
+whole `SendToBrowser` command vocabulary the Flash side sends, `UPlayServiceCallGET` and
+`UPlayServiceCallPOST` among them.
 
-```
-UPlayVar_WebServiceBaseUrl
-UPlayVar_DynContentBaseUrl
-UPLAY_VAR_DELEGATE
-UPLAY_SYNCH_FUNCTION_CALL
-```
+So the bridge is **not** the problem, the `uplay_`-prefix mechanism is confirmed rather than
+inferred, and both client generations send an identical set of bridge commands. Why the service call
+is never issued remains open.
 
-So the Flash side names a variable `UPlayVar_<Key>` and asks the host for it across a synchronous
-bridge; the host resolves it against the configuration it fetched. Neither the `UPlayVar_` prefix nor
-the `uplay_` prefix is a literal in the ELF, so the mapping is assembled at runtime and cannot be
-recovered from strings. Settling it needs disassembly of `JobPopulateConfig` / `JsonParser`.
-
-This also means the repo's long-standing comment that the browser "builds each setting name by
-concatenating the `uplay_` prefix with the bare key" is **unverified**. It is consistent with the
-observed behaviour -- the overlay did request `/u/Uplay/Packages/1.0.1/Main.pkg`, which can only have
-come from the `uplay_PackageBaseUrl` we served -- but the mechanism has not been read out of the
-binary.
-
-### A version-mismatch hypothesis
-
-The disc's Flash asks for `UPlayVar_WebServiceBaseUrl`; the downloaded package asks its injected
-`UplayVarObject` for `webServiceBaseUrl`. Those are different names for the same idea, one per client
-generation. If the 2010 native host answers only the older spelling, the package-era client would
-receive an empty `webServiceBaseUrl`, build an unusable URL, and never issue a request -- which is
-exactly the observed stall, with no HTTP request reaching the server at all.
-
-Confidence **medium**. Against it: the package's own bootstrap plainly works far enough to fetch
-localisation and the icon list through the same host, and `Packages/1.0.1/` matches the browser's
-own `1.0.1-release-candidate` build string. For it: `uplay_PackageBaseUrl` and
-`uplay_DynContentBaseUrl` are resolved by the **host** before Flash runs, whereas
-`webServiceBaseUrl` is resolved by **Flash** through the bridge -- so the two working fetches do not
-demonstrate that the bridge works.
-
-Distinguishing test: serve a deliberately distinctive `uplay_WebServiceBaseUrl` and watch whether any
-request ever carries it. Silence implicates the bridge; a malformed request implicates the URL
-assembly.
+> **Method note.** This section previously said the opposite, on the strength of `strings` returning
+> nothing for every one of those names. On this binary an ASCII search is meaningless. Search for
+> UTF-16 before concluding that a name is absent.
 
 ## Retail URLs
 
@@ -571,14 +553,30 @@ question in one run instead.
 references to the settings strings, because the PPU uses TOC-relative addressing. A TOC-aware pass is
 needed.
 
+**Reading `UPlayBrowser.ppu.elf` with `strings`.** The single most expensive mistake in this whole
+investigation. The binary stores its identifiers as UTF-16, because everything in it is
+`Gear::GearBasicString<wchar_t>`. An ASCII search therefore returns nothing for names that are
+plainly there, and that nothing was twice mistaken for evidence: first to mark the `uplay_` prefix
+mechanism "unverified", then to diagnose a dead variable bridge and build a package patch to route
+around it. Both were wrong, and the second cost a working theory, an implementation and a live test
+run.
+
+Search for both encodings. `strings -e l` will do it, or compare
+`data.count(name.encode())` against `data.count(name.encode('utf-16-le'))`.
+
 ## Open questions
 
-1. **What does the package-era client call?** Endpoints come from `URLMap` / `Route` / `URLRouter`,
-   assembled from Uplay vars rather than literals. This is the blocker.
-2. **What runs after `RetrieveIconListCommand`?** The next command in the map determines whether the
-   stall is a failed service call or something earlier.
-3. **What does the native host put in the Uplay vars?** Needs the TOC-aware pass over
-   `UPlayBrowser.ppu.elf`, or observation of the `SendToBrowser` bridge.
+1. **Why is `UPlayServiceCallGET` never issued?** Everything needed is present: the host implements
+   the command, implements `UPlayVar_WebServiceBaseUrl`, and composes the config key from the
+   `uplay_` prefix. `CallGlobalServiceCommand` is next in the boot chain and the overlay reaches it.
+   Yet no HTTP request is made, with the probe armed and with the settings supplied through
+   config.xml instead. This is the blocker, and it is now genuinely unexplained rather than
+   attributable to a missing bridge.
+2. **Does the host answer `UPlayVar_WebServiceBaseUrl` with what we serve?** Knowing the name exists
+   is not knowing the lookup succeeds. A TOC-aware disassembly pass over `JobPopulateConfig` /
+   `JsonParser` would show how a key is matched, and whether anything about our response fails it.
+3. **Does `CallGlobalServiceCommand` run, or is the chain broken before it?** The overlay is known to
+   reach `RetrieveIconListCommand`; nothing yet proves it gets further.
 4. **Which `.feu` holds the disc-era client?** Presumed `UplayLinkApp.feu`, unconfirmed pending a
    BigFile reader.
 5. **The two unresolved reward element names**, settleable by one capture of a live request.

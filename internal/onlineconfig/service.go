@@ -98,12 +98,12 @@ func (s *Service) Entries() []Entry {
 		// own copy of the Quazal online config client -- and hands the values
 		// to its Flash layer across a variable bridge.
 		//
-		// None of these key names is a literal in any game binary, so how the
-		// overlay matches them is unverified: the Flash side spells them
-		// UPlayVar_WebServiceBaseUrl and the mapping is assembled at runtime.
-		// That it works at all for the content keys is established by
-		// observation -- the overlay requests the package path we serve here,
-		// which it can have learned nowhere else.
+		// The overlay composes each name from a stored "uplay_" prefix and the
+		// bare key. Both are in UPlayBrowser.ppu.elf as UTF-16 -- "uplay_",
+		// "WebServiceBaseUrl", "PackageBaseUrl", "DynContentBaseUrl",
+		// "DynContentSecureBaseUrl" -- alongside the 21 UPlayVar_ names its
+		// Flash layer asks for. Searching that binary for ASCII finds none of
+		// them and is how this was briefly, wrongly, marked unverified.
 		//
 		// The browser appends "XML/" to the web service base and resolves its
 		// REST templates against the result.

@@ -11,27 +11,27 @@ import (
 )
 
 // The overlay's Flash layer asks the native host for its settings by name,
-// through SendToBrowser.getVariable, reading the answer back out of
-// _root.strUPlayVar_TMP. It asks for most of them under a UPlayVar_ prefix:
-//
-//	UPlayVar_WebServiceBaseUrl  UPlayVar_GameCode  UPlayVar_LoginToken …
-//
-// The 2010 host on the disc knows none of that. `UPlayVar`, `strUPlayVar_TMP`
-// and `getVariable` do not occur anywhere in UPlayBrowser.ppu.elf; the only
-// bridge it has is SetVariable, which pushes. So every prefixed name comes back
-// empty.
-//
-// Two names in that list carry no prefix -- DynContentBaseUrl and
-// DownloadServiceUrl -- and those are exactly the two observed to work: the
-// overlay fetched its localisation and icon list from the address we advertise.
-// That is the whole diagnosis. The web service base is empty, so no URL is
-// built and no request is ever issued.
-//
-// The package ships an alternative. RetrieveUplayVarsCommand branches on
-// config.inBrowser, and carries the string "We are not running in the browser.
+// through SendToBrowser.getVariable, under a UPlayVar_ prefix. The package
+// also ships an alternative: RetrieveUplayVarsCommand branches on
+// config.inBrowser and carries the string "We are not running in the browser.
 // Uplay vars will be taken from the config file." That config file is
-// Main/config.xml, inside the package, which we serve. Setting inBrowser to 0
-// and filling in the values routes around a bridge the host cannot answer.
+// Main/config.xml, inside the package we serve, so its values are ours to
+// supply.
+//
+// This was written to route around a bridge believed dead. **That belief was
+// wrong.** The host implements all 21 UPlayVar_ names, including
+// UPlayVar_WebServiceBaseUrl, and carries the "uplay_" prefix and the bare key
+// names it composes with. They were invisible because the host stores them as
+// UTF-16 -- everything here is Gear::GearBasicString<wchar_t> -- so an ASCII
+// search of the binary found nothing and the absence was read as proof.
+//
+// The lesson is worth more than the code: on this binary, search for wide
+// strings before concluding a name is missing.
+//
+// It is kept, and off by default, because it is a working way to supply the
+// settings without the bridge, and because whatever is really stopping the
+// service call may yet make that useful. It should not be enabled on the
+// theory that the bridge does not work.
 
 // PatchVars are the settings written into the package's config.xml.
 type PatchVars struct {
