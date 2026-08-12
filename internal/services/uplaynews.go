@@ -2,13 +2,51 @@ package services
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/comradesean/acb-server/internal/qtypes"
 	"github.com/comradesean/acb-server/internal/rmc"
 )
 
 // UplayWin method IDs.
-const MethodGetRewards = 5
+const (
+	MethodGetRewards = 5
+
+	// MethodUnknown11 is called at startup, before anything else on this
+	// protocol, with an empty request body -- so it takes no arguments.
+	//
+	// What it is for is not established. There is no DDL tree for UplayWin in
+	// any binary and the PC reference server never implements it, so neither
+	// its name nor its return type is recovered. What is known is that leaving
+	// it unimplemented is followed by the game reporting that the Uplay server
+	// is unavailable.
+	MethodUnknown11 = 11
+)
+
+// Unknown11Reply selects what method 11 answers with.
+//
+// The return type is unknown, so this exists to be varied against a live
+// client rather than guessed at once. Every option below is a plausible
+// encoding of "nothing is wrong": the RMC header carries success separately,
+// so the body is purely the return value and an empty one is a valid void.
+type Unknown11Reply string
+
+const (
+	// Unknown11Empty answers with no body: a method returning void.
+	Unknown11Empty Unknown11Reply = "empty"
+
+	// Unknown11Zero answers with a zero uint32. That is also an empty list,
+	// since a list is a count followed by its elements.
+	Unknown11Zero Unknown11Reply = "zero"
+
+	// Unknown11Success answers with Quazal's generic success code, for a
+	// method returning qresult.
+	Unknown11Success Unknown11Reply = "success"
+
+	// Unknown11True and Unknown11False answer with a single bool.
+	Unknown11True  Unknown11Reply = "true"
+	Unknown11False Unknown11Reply = "false"
+)
 
 // UbiNews method IDs.
 const MethodGetNewsChannel = 1
@@ -74,6 +112,9 @@ type UplayWin struct {
 	// Lookup returns what a principal owns. It is nil until a player database
 	// is configured.
 	Lookup func(ctx context.Context, principal uint32) ([]UplayReward, error)
+
+	// Unknown11 is what method 11 answers with. Empty selects the default.
+	Unknown11 Unknown11Reply
 }
 
 // UplayReward is one redeemable item.
@@ -107,11 +148,53 @@ func (u *UplayWin) Service() *rmc.Service {
 		Protocol: rmc.ProtoUplayWin,
 		Methods: map[uint32]rmc.MethodHandler{
 			MethodGetRewards: u.getRewards,
+			MethodUnknown11:  u.unknown11,
 		},
 		Names: map[uint32]string{
 			MethodGetRewards: "GetRewards",
+			// Named for what it is rather than what it might do. Calling it
+			// something plausible would make the logs read as though the
+			// method were understood.
+			MethodUnknown11: "Unknown11",
 		},
 	}
+}
+
+// unknown11 answers method 11.
+//
+// The request body is logged whole. It has been empty every time so far, and a
+// day when it is not is the day we learn the method takes arguments.
+func (u *UplayWin) unknown11(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	reply := u.Unknown11
+	if reply == "" {
+		reply = Unknown11Empty
+	}
+
+	var body []byte
+	switch reply {
+	case Unknown11Zero:
+		w := qtypes.NewWriter()
+		w.U32(0)
+		body = w.Bytes()
+	case Unknown11Success:
+		w := qtypes.NewWriter()
+		w.U32(rmc.ResultSuccess)
+		body = w.Bytes()
+	case Unknown11True, Unknown11False:
+		w := qtypes.NewWriter()
+		w.Bool(reply == Unknown11True)
+		body = w.Bytes()
+	default:
+		body = nil
+	}
+
+	ctx.Logger().Info("uplay method 11 answered",
+		"peer", ctx.Peer,
+		"reply", string(reply),
+		"requestBody", fmt.Sprintf("%x", req.Body),
+		"responseBody", fmt.Sprintf("%x", body),
+		"note", "the return type is unknown; vary -uplay-method11 and watch what the client does next")
+	return body, nil
 }
 
 func (u *UplayWin) getRewards(ctx *rmc.Context, _ *rmc.Message) ([]byte, error) {

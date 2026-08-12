@@ -460,7 +460,7 @@ func (s *Service) handleGetAccounts(w http.ResponseWriter, r *http.Request) {
 		Accounts: []struct {
 			AccountType string `xml:"AccountType"`
 			Balance     uint32 `xml:"Balance"`
-		}{{AccountType: "UPLAY", Balance: s.balance(r.Context(), principal)}},
+		}{{AccountType: AccountTypeUplayPoint, Balance: s.balance(r.Context(), principal)}},
 	})
 }
 

@@ -59,6 +59,7 @@ func run(ctx context.Context) error {
 		storeDir   = flag.String("store", "store", "directory holding persistent store items such as the settings archive")
 		settings   = flag.String("settings", "assets/gamesettings", "directory of settings block documents to build the archive from; empty serves the store directory instead")
 		uplayFile  = flag.String("uplay-catalog", "assets/uplay/catalog.json", "Uplay reward catalog served to the browser overlay")
+		uplayM11   = flag.String("uplay-method11", "empty", "what UplayWin method 11 answers with: empty, zero, success, true or false (its return type is unknown)")
 		dbPath     = flag.String("db", "acbserver.sqlite", "player database; empty keeps everything in memory and nothing survives a restart")
 		rc4Key     = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
 		logDir     = flag.String("log-dir", "logs", "directory for per-run log files; empty disables writing one")
@@ -254,6 +255,13 @@ func run(ctx context.Context) error {
 	// Uplay browser writes to over HTTP. Without a database it stays empty,
 	// which is what a player who has bought nothing would see anyway.
 	uplayWin := services.NewUplayWin()
+	switch services.Unknown11Reply(*uplayM11) {
+	case services.Unknown11Empty, services.Unknown11Zero, services.Unknown11Success,
+		services.Unknown11True, services.Unknown11False:
+		uplayWin.Unknown11 = services.Unknown11Reply(*uplayM11)
+	default:
+		return fmt.Errorf("-uplay-method11: unknown reply %q (want empty, zero, success, true or false)", *uplayM11)
+	}
 	if db != nil {
 		uplayWin.Lookup = func(ctx context.Context, principal uint32) ([]services.UplayReward, error) {
 			owned, err := db.UplayRewards(ctx, principal)

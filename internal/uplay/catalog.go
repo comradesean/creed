@@ -13,6 +13,14 @@ import (
 // reward carrying the wrong code is invisible to it.
 const PlatformPS3 = "PS3"
 
+// AccountTypeUplayPoint is the currency account the overlay asks for.
+//
+// It is the literal the ActionScript passes as {accountType}: the startup
+// sequence calls sendGetVirtualCurrencyAccountBalance with it, and the string
+// sits beside that call in the media file. Uplay units are the only currency
+// here, so it is also the only account we report.
+const AccountTypeUplayPoint = "UplayPoint"
+
 // Catalog is the set of rewards that exist and the actions that pay for them.
 //
 // This is content, not player data: it says what may be bought and at what

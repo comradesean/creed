@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"testing"
 
@@ -63,6 +64,46 @@ func TestOwnedRewardsAreServedToTheGame(t *testing.T) {
 	// the platform and purchased flag beside it.
 	if code != "ACBREWARD02" {
 		t.Errorf("code = %q, want ACBREWARD02", code)
+	}
+}
+
+// Method 11 is called before anything else on this protocol and leaving it
+// unimplemented is followed by the game declaring Uplay unavailable. Its
+// return type is unknown, so each reply is an experiment: what matters is that
+// the bytes are what the mode says they are, since the log reports them and a
+// live run is read against that.
+func TestUnknown11Replies(t *testing.T) {
+	cases := []struct {
+		reply Unknown11Reply
+		want  string
+	}{
+		{"", ""},                    // the default is an empty body
+		{Unknown11Empty, ""},        // void
+		{Unknown11Zero, "00000000"}, // zero uint32, and an empty list
+		// Quazal's generic success, 0x00010001, little-endian like everything
+		// else on this wire.
+		{Unknown11Success, "01000100"},
+		{Unknown11True, "01"},  // bool
+		{Unknown11False, "00"}, //
+	}
+	for _, c := range cases {
+		u := NewUplayWin()
+		u.Unknown11 = c.reply
+
+		router := rmc.NewRouter()
+		router.Register(u.Service())
+		out, err := router.Dispatch(&rmc.Context{}, &rmc.Message{
+			Protocol:  rmc.ProtoUplayWin,
+			MethodID:  MethodUnknown11,
+			IsRequest: true,
+			CallID:    27,
+		})
+		if err != nil {
+			t.Fatalf("%s: Dispatch: %v", c.reply, err)
+		}
+		if got := hex.EncodeToString(out); got != c.want {
+			t.Errorf("%s: body = %q, want %q", c.reply, got, c.want)
+		}
 	}
 }
 
