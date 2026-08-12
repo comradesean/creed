@@ -52,6 +52,11 @@ type Config struct {
 	// with an empty wallet and nothing owned -- so that the overlay can be
 	// exercised before persistence is configured.
 	Store *store.Store
+
+	// Probe is the marker segment the online config puts in front of the web
+	// service path, or empty for none. The service answers on the marked path
+	// as well as the plain one; see onlineconfig.Config.Probe for why.
+	Probe string
 }
 
 // Service serves the Uplay REST surface.
@@ -79,7 +84,18 @@ func New(cfg Config, log *slog.Logger) *Service {
 // literal instead, so "{userId}/Accounts/" and "Platforms/{cultureName}/"
 // overlap without either being more specific, and registering both panics.
 func (s *Service) Mount(mux *http.ServeMux) {
-	mux.HandleFunc(Prefix, s.dispatch)
+	for _, p := range s.prefixes() {
+		mux.HandleFunc(p, s.dispatch)
+	}
+}
+
+// prefixes lists the mounted paths, longest first so that matching picks the
+// marked one when both would fit.
+func (s *Service) prefixes() []string {
+	if s.cfg.Probe == "" {
+		return []string{Prefix}
+	}
+	return []string{"/" + strings.Trim(s.cfg.Probe, "/") + Prefix, Prefix}
 }
 
 // Literal first segments. Anything else in that position is a user identifier.
@@ -98,10 +114,38 @@ var globalRoots = map[string]bool{
 
 // dispatch routes a request by the shape of its path.
 func (s *Service) dispatch(w http.ResponseWriter, r *http.Request) {
-	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, Prefix), "/")
+	rest := r.URL.Path
+	marked := false
+	for _, p := range s.prefixes() {
+		if strings.HasPrefix(rest, p) {
+			marked = p != Prefix
+			rest = strings.TrimPrefix(rest, p)
+			break
+		}
+	}
+
+	// The marker travelled from our online config response, through the
+	// overlay's own config client, across the host's variable bridge and into
+	// the Flash layer that built this URL. Saying so once per request is worth
+	// the noise: it is the single fact the probe exists to establish.
+	if marked {
+		s.log.InfoContext(r.Context(), "uplay web service base url reached us",
+			"uri", r.RequestURI,
+			"note", "the overlay used the base URL we advertised")
+	}
+
+	rest = strings.Trim(rest, "/")
 	var seg []string
 	if rest != "" {
 		seg = strings.Split(rest, "/")
+	}
+
+	// An unsubstituted token means the client built its URL but never filled
+	// it in, which is a different fault from never building one.
+	if strings.Contains(r.URL.Path, "UplayUserId") {
+		s.log.WarnContext(r.Context(), "uplay request carries an unsubstituted variable",
+			"uri", r.RequestURI,
+			"note", "the URL template reached us with its token intact; variable substitution failed")
 	}
 
 	// Split the identifier off the front, where there is one, so that the rest

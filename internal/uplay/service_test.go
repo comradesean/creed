@@ -351,3 +351,59 @@ func TestUserIsReportedAsAUplayUser(t *testing.T) {
 		t.Error("the user has no name")
 	}
 }
+
+// The probe marker exists to prove the overlay read our config and built its
+// URL from it. The service has to answer on the marked path as well as the
+// plain one, or arming the probe would break the very calls it is watching for.
+func TestProbeMarkedPathIsServed(t *testing.T) {
+	svc := New(Config{Catalog: testCatalog(), Probe: "uplay-probe"}, discardLogger())
+	mux := mount(svc)
+	id := guid(0x10000)
+
+	for _, target := range []string{
+		Prefix + id + "/Rewards/en-US/",
+		"/uplay-probe" + Prefix + id + "/Rewards/en-US/",
+	} {
+		rec := do(t, mux, http.MethodGet, target, "")
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: status = %d, want 200", target, rec.Code)
+			continue
+		}
+		if got := rootElement(t, rec.Body.Bytes()); got != "ArrayOfReward" {
+			t.Errorf("%s: root = %q, want ArrayOfReward", target, got)
+		}
+	}
+}
+
+// With no probe configured only the plain path exists, so the marked one must
+// not be silently accepted.
+func TestUnprobedServiceIgnoresTheMarker(t *testing.T) {
+	svc := New(Config{Catalog: testCatalog()}, discardLogger())
+	rec := do(t, mount(svc), http.MethodGet,
+		"/uplay-probe"+Prefix+guid(0x10000)+"/Rewards/en-US/", "")
+	if rec.Code == http.StatusOK {
+		t.Error("the marked path answered without a probe configured")
+	}
+}
+
+// A service call whose base URL was empty resolves relative to wherever the
+// movie loaded, which is the content tree. Recognising it is the difference
+// between a diagnosis and a confusing 404.
+func TestServiceCallOnTheContentPathIsRecognised(t *testing.T) {
+	for _, rel := range []string{
+		"Packages/1.0.1/XML/00010000-0000-4000-8000-000000010000/PS3/",
+		"Packages/1.0.1/XML/UplayUserId/PS3/",
+	} {
+		if !looksLikeServiceCall(rel) {
+			t.Errorf("looksLikeServiceCall(%q) = false, want true", rel)
+		}
+	}
+	for _, rel := range []string{
+		"Packages/1.0.1/Main.pkg",
+		"Games/ACB/rewards/reward1.jpg",
+	} {
+		if looksLikeServiceCall(rel) {
+			t.Errorf("looksLikeServiceCall(%q) = true, want false", rel)
+		}
+	}
+}

@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 // Path is the only route the game ever requests.
@@ -41,6 +42,18 @@ type Config struct {
 
 	// AuthPort is the UDP port of the authentication (PRUDP) server.
 	AuthPort uint16
+
+	// Probe is a marker segment inserted at the front of the Uplay web
+	// service path, or empty for none.
+	//
+	// It exists to answer one question: does the overlay ever use the web
+	// service base URL we hand it? The value reaches the Flash layer only by
+	// being read back out of this response and passed across the host's
+	// variable bridge, so a request carrying the marker proves that whole
+	// chain works, and silence localises the fault to it. Nothing else about
+	// the URL changes, and the service answers on the marked path as well as
+	// the plain one, so serving it costs nothing.
+	Probe string
 }
 
 // Service serves the online configuration.
@@ -81,9 +94,16 @@ func (s *Service) Entries() []Entry {
 		{Name: "SandboxUrlWS", Values: []string{addr + ":" + port}},
 
 		// Uplay service endpoints, served by us so the client never reaches
-		// Ubisoft. These four are the keys the PS3 Uplay browser actually
-		// reads; it builds each setting name by concatenating the "uplay_"
-		// prefix with the bare key.
+		// Ubisoft. The overlay fetches this response itself -- it carries its
+		// own copy of the Quazal online config client -- and hands the values
+		// to its Flash layer across a variable bridge.
+		//
+		// None of these key names is a literal in any game binary, so how the
+		// overlay matches them is unverified: the Flash side spells them
+		// UPlayVar_WebServiceBaseUrl and the mapping is assembled at runtime.
+		// That it works at all for the content keys is established by
+		// observation -- the overlay requests the package path we serve here,
+		// which it can have learned nowhere else.
 		//
 		// The browser appends "XML/" to the web service base and resolves its
 		// REST templates against the result.
@@ -93,7 +113,7 @@ func (s *Service) Entries() []Entry {
 		// and the web service from wsuplay.ubi.com, which is not. Keeping the
 		// paths means content mirrored from the original host needs no
 		// rewriting. See docs/uplay.md.
-		{Name: "uplay_WebServiceBaseUrl", Values: []string{base + "/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/"}},
+		{Name: "uplay_WebServiceBaseUrl", Values: []string{base + s.probe() + "/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/"}},
 		{Name: "uplay_PackageBaseUrl", Values: []string{base + "/u/Uplay/Packages/1.0.1/"}},
 		{Name: "uplay_DynContentBaseUrl", Values: []string{base + "/u/Uplay/"}},
 		{Name: "uplay_DynContentSecureBaseUrl", Values: []string{base + "/"}},
@@ -103,6 +123,14 @@ func (s *Service) Entries() []Entry {
 		{Name: "uplay_DownloadServiceUrl", Values: []string{base + "/UplayServices/UplayFacade/DownloadServicesRESTXML.svc/REST/XML/?url="}},
 		{Name: "uplay_LinkappBaseUrl", Values: []string{base + "/u/Uplay/Packages/linkapp/1.1/"}},
 	}
+}
+
+// probe returns the marker as a leading path segment, or empty.
+func (s *Service) probe() string {
+	if s.cfg.Probe == "" {
+		return ""
+	}
+	return "/" + strings.Trim(s.cfg.Probe, "/")
 }
 
 // Mount registers the config route on a shared mux.

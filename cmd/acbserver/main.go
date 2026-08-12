@@ -62,6 +62,7 @@ func run(ctx context.Context) error {
 		uplayM11   = flag.String("uplay-method11", "empty", "what UplayWin method 11 answers with: empty, zero, success, true or false (its return type is unknown)")
 		uplayCDN   = flag.String("uplay-content", "assets/uplay/content", "local mirror of the Uplay browser's packages and artwork")
 		uplayUp    = flag.String("uplay-upstream", uplay.DefaultUpstream, "where to fetch unmirrored Uplay content from; empty serves only what is mirrored")
+		uplayProbe = flag.String("uplay-probe", "uplay-probe", "marker segment in the advertised Uplay web service URL, to tell whether the overlay ever uses it; empty disables")
 		dbPath     = flag.String("db", "acbserver.sqlite", "player database; empty keeps everything in memory and nothing survives a restart")
 		rc4Key     = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
 		logDir     = flag.String("log-dir", "logs", "directory for per-run log files; empty disables writing one")
@@ -433,8 +434,23 @@ func run(ctx context.Context) error {
 	// the Uplay URLs we advertise carry no port of their own, so they have to
 	// arrive on the same one.
 	httpSrv := web.New(log)
-	onlineconfig.New(onlineconfig.Config{Advertise: addr, AuthPort: uint16(*authPort)}, log).Mount(httpSrv.Mux())
-	uplay.New(uplay.Config{Catalog: rewardCatalog, Store: db}, log).Mount(httpSrv.Mux())
+	onlineconfig.New(onlineconfig.Config{
+		Advertise: addr,
+		AuthPort:  uint16(*authPort),
+		Probe:     *uplayProbe,
+	}, log).Mount(httpSrv.Mux())
+	uplay.New(uplay.Config{
+		Catalog: rewardCatalog,
+		Store:   db,
+		Probe:   *uplayProbe,
+	}, log).Mount(httpSrv.Mux())
+
+	if *uplayProbe != "" {
+		log.Info("uplay web service probe armed",
+			"marker", *uplayProbe,
+			"watch", "uplay web service base url reached us",
+			"means", "a request carrying the marker proves the overlay read our config and built its URL from it")
+	}
 
 	// The overlay's own user interface. It is not on the disc -- only a
 	// bootstrap shell is -- so it has to be served, and the paths below are the

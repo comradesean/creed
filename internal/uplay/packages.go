@@ -77,6 +77,19 @@ func (c *Content) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A service call that lands here is a service call whose base URL was
+	// empty: the Flash layer resolved a relative URL against wherever it was
+	// loaded from, which is this tree. Say so, and do not go upstream -- the
+	// content host has no idea what this is either, and fetching would bury
+	// the finding in a failed request.
+	if looksLikeServiceCall(rel) {
+		c.log.WarnContext(r.Context(), "a uplay service call arrived on the content path",
+			"path", rel, "uri", r.RequestURI,
+			"note", "the web service base URL was empty, so the client resolved a relative URL against the package base")
+		http.Error(w, "", http.StatusNotFound)
+		return
+	}
+
 	local := filepath.Join(c.Dir, filepath.FromSlash(rel))
 	if body, err := os.ReadFile(local); err == nil {
 		c.log.InfoContext(r.Context(), "uplay content served", "path", rel, "bytes", len(body), "from", "mirror")
@@ -164,6 +177,16 @@ func contentPath(p string) (string, bool) {
 		return "", false
 	}
 	return rel, true
+}
+
+// looksLikeServiceCall reports whether a content path is really a profile
+// services request that lost its host.
+//
+// The markers are the ones the client's own URL template is built from: the
+// XML/ format segment it appends to the web service base, and the variable
+// token it substitutes into the path.
+func looksLikeServiceCall(rel string) bool {
+	return strings.Contains(rel, "XML/") || strings.Contains(rel, "UplayUserId")
 }
 
 func writeMirror(local string, body []byte) error {
