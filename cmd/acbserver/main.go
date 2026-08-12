@@ -47,6 +47,7 @@ func run() error {
 		rc4Key    = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
 		logFile   = flag.String("log", "acbserver.log", "also write the log here; empty disables")
 		fragDelay = flag.Duration("fragment-delay", 0, "pacing between fragments of a large response; zero uses the default")
+		followUp  = flag.String("follow-up-reply", "pairs", "candidate response for protocol 0x53: pairs, echo, empty or none")
 		statsTag  = flag.Uint("stats-tag", 0, "value heading each statistics container; zero uses the default. The client passes it to protocol 0x53, so changing it identifies what that call refers to")
 		verbose   = flag.Bool("v", false, "verbose logging")
 	)
@@ -157,6 +158,7 @@ func run() error {
 	router.Register((&services.UbiNews{}).Service())
 	router.Register((&services.TrackingExt{}).Service())
 	router.Register((&services.HermesPlayerStats{ContainerTag: uint32(*statsTag)}).Service())
+	router.Register((&services.StatsFollowUp{Reply: *followUp}).Service())
 
 	// Without a settings archive the client is handed empty settings and drops
 	// back to the menu, so say so at startup rather than leaving it to be

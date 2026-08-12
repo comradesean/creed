@@ -35,6 +35,13 @@ const (
 	ProtoGameSessionAdmin        ProtocolID = 0x2B
 	ProtoMatchMakingExt          ProtocolID = 0x32
 
+	// ProtoStatsFollowUp is unidentified. It exists on the PlayStation 3 build
+	// and not in the PC community server, whose registry skips from 0x32 to
+	// 0x65. The client calls method 1 immediately after reading player
+	// statistics, passing back the container handles that response assigned,
+	// which is confirmed: changing the handle changed what this call carries.
+	ProtoStatsFollowUp ProtocolID = 0x53
+
 	ProtoSinglePlayerStats   ProtocolID = 0x65
 	ProtoHermesPlayerStats   ProtocolID = 0x6C
 	ProtoRichPresence        ProtocolID = 0x6D
@@ -77,6 +84,7 @@ var protocolNames = map[ProtocolID]string{
 	ProtoGameSession:             "GameSession",
 	ProtoGameSessionAdmin:        "GameSessionAdmin",
 	ProtoMatchMakingExt:          "MatchMakingExt",
+	ProtoStatsFollowUp:           "StatsFollowUp(0x53)",
 	ProtoSinglePlayerStats:       "SinglePlayerStats",
 	ProtoHermesPlayerStats:       "HermesPlayerStats",
 	ProtoRichPresence:            "RichPresence",
