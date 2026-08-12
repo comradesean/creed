@@ -25,25 +25,82 @@ const (
 // Session attributes. A session is described entirely by numbered properties
 // rather than named fields, so these identifiers are the vocabulary of
 // matchmaking.
+//
+// The set below is the client's, recovered by enumerating every call site of
+// its addAttribute helper at 0x15bd208 and reading back the identifier each one
+// passes. Three identifiers this server used to send are not in that set at all
+// and have been removed: 7 ("is private"), 0x62 ("current slots") and 0x72
+// ("NAT type"). They came from a PC community server; 0x72 in particular looks
+// like a protocol identifier misread as an attribute, since 0x72 is
+// ContactsExtensions.
 const (
-	AttrMaxPublicSlots = 3
-	AttrIsPrivate      = 7
-	AttrCurrentSlots   = 0x62
-	AttrCxbChecksum    = 0x64
-	AttrMapID          = 0x65
-	AttrGamerLevelMin  = 0x69
-	AttrGamerLevelMax  = 0x6A
-	AttrGameMode       = 0x6C
-	AttrSessionType    = 0x6E
-	AttrSessionNatType = 0x72
+	// Capacity is split into two pools rather than flagged private. A private
+	// session puts all of its slots in the private pool and leaves the public
+	// one at zero -- that is what "private" means on the wire, and there is no
+	// boolean anywhere saying so.
+	AttrMaxPublicSlots  = 3
+	AttrMaxPrivateSlots = 4
+
+	// Occupancy, one per pool. The client insists on all four of 3, 4, 5 and 6
+	// being present: 0x13aa680 scans for each and logs a specific complaint per
+	// miss ("max public slot not found" and so on) before deriving the free
+	// counts below.
+	AttrCurrentPublicSlots  = 5
+	AttrCurrentPrivateSlots = 6
+
+	// Free slots, which the CLIENT derives for itself as 3-5 and 4-6 at
+	// 0x13aaa5c and 0x13aaaa0. Listed because they appear on the wire; the
+	// server does not need to send them.
+	AttrFreePublicSlots  = 0x32
+	AttrFreePrivateSlots = 0x33
+
+	AttrCxbChecksum = 0x64
+	AttrMapID       = 0x65
+
+	// The player's level band, and the bounds a search asks for. NOT raw
+	// levels: see the level band note below.
+	AttrLevelBand    = 0x66
+	AttrLevelBandMin = 0x69
+	AttrLevelBandMax = 0x6A
+
+	// The ISO-3166 country index, resolved against the 110-entry table at
+	// 0x021aa12c by the loop at 0x14e5f4, which stores the index and 0 on miss.
+	AttrCountryIndex = 0x68
+
+	AttrGameMode = 0x6C
+
+	// Required free public slots: the mode's capacity less the caller's party
+	// size, computed at 0x14d4f8.
+	AttrRequiredFreeSlots = 0x6D
+
+	AttrSessionType = 0x6E
 )
 
-// natTypeOpen reports a session as directly reachable.
+// attrQueryMode is identifier 0, which is reserved and must never be stored on
+// a session or matched against one.
 //
-// Nothing probes the actual connectivity yet, and claiming otherwise would stop
-// players finding each other. This will need revisiting when peers are brokered
-// across real networks rather than a loopback.
-const natTypeOpen = 0
+// The client writes it into its search parameters (1 at 0x14d130, 2 at
+// 0x14d4e8 and 0x14d630) and then lifts it out again at 0x13b607c into the
+// request header, where it becomes the second word of a SearchSessions call. It
+// refuses to issue the search at all while that word is still zero
+// (0x13b49b8). Echoing it back as an ordinary attribute would make a session
+// carry a property no query can match.
+const attrQueryMode = 0
+
+// Level bands. The client does not search on raw player levels; it searches on
+// the index of a band, resolved against the table at 0x020d1520:
+//
+//	0: 0-5   1: 6-10   2: 11-20   3: 21-40   4: 41-50   5: 51-1000
+//
+// and 6 for anything above every range (0x14e978). A player asking for no level
+// restriction emits the full span 0 to 6 (0x14d730, 0x14d760), which is why
+// those are the values a session must carry when the client omits them: filling
+// in a plausible level range such as 1 to 50 instead would mean no session ever
+// matches any query.
+const (
+	levelBandMin = 0
+	levelBandMax = 6
+)
 
 // Session is a game one player is hosting and others may join.
 type Session struct {
@@ -83,6 +140,26 @@ func (s *Session) SetAttribute(id, value uint32) {
 		}
 	}
 	s.Attributes = append(s.Attributes, SessionAttribute{ID: id, Value: value})
+}
+
+// RemoveAttribute drops a property, if it is present.
+func (s *Session) RemoveAttribute(id uint32) {
+	for i := range s.Attributes {
+		if s.Attributes[i].ID == id {
+			s.Attributes = append(s.Attributes[:i], s.Attributes[i+1:]...)
+			return
+		}
+	}
+}
+
+// setOccupancy records how many of each pool's slots are taken.
+//
+// The two pools are counted separately because that is the only thing that
+// distinguishes a private session from a public one: privacy is not a flag,
+// it is which pool holds the capacity.
+func (s *Session) setOccupancy() {
+	s.SetAttribute(AttrCurrentPublicSlots, uint32(len(s.Public)))
+	s.SetAttribute(AttrCurrentPrivateSlots, uint32(len(s.Private)))
 }
 
 // Sessions holds every live session.
@@ -236,21 +313,36 @@ func (g *GameSessionService) createSession(ctx *rmc.Context, req *rmc.Message) (
 
 	session := &Session{TypeID: typeID, HostPID: pid, Attributes: attrs}
 
-	// The client searches on level bounds and slot counts even when it did not
-	// set them, so absent ones are filled in. Without them its own session
-	// never matches its own query.
-	if _, ok := session.Attribute(AttrGamerLevelMin); !ok {
-		session.SetAttribute(AttrGamerLevelMin, 0)
-	}
-	if _, ok := session.Attribute(AttrGamerLevelMax); !ok {
-		session.SetAttribute(AttrGamerLevelMax, 6)
-	}
-	session.SetAttribute(AttrSessionNatType, natTypeOpen)
+	// Identifier 0 is the query-mode selector and belongs in a search request's
+	// header, not on a session. Drop it if the client's property list carried
+	// one through.
+	session.RemoveAttribute(attrQueryMode)
 
+	// The client searches on level bounds even when it did not set them, so
+	// absent ones are filled with the span that means "no restriction". These
+	// are band indices, not levels.
+	if _, ok := session.Attribute(AttrLevelBandMin); !ok {
+		session.SetAttribute(AttrLevelBandMin, levelBandMin)
+	}
+	if _, ok := session.Attribute(AttrLevelBandMax); !ok {
+		session.SetAttribute(AttrLevelBandMax, levelBandMax)
+	}
+
+	// All four slot counts must exist or the client complains about each
+	// missing one by name and cannot derive the free counts. The capacities
+	// come from the client; the occupancies start empty.
+	//
 	// The host is not placed in the session here. It joins itself immediately
 	// afterwards through AddParticipants, and adding it in both places counts
 	// it twice and misreports the free slots.
-	session.SetAttribute(AttrCurrentSlots, 0)
+	if _, ok := session.Attribute(AttrMaxPublicSlots); !ok {
+		session.SetAttribute(AttrMaxPublicSlots, 0)
+	}
+	if _, ok := session.Attribute(AttrMaxPrivateSlots); !ok {
+		session.SetAttribute(AttrMaxPrivateSlots, 0)
+	}
+	session.SetAttribute(AttrCurrentPublicSlots, 0)
+	session.SetAttribute(AttrCurrentPrivateSlots, 0)
 
 	g.Sessions.Create(session)
 
@@ -419,7 +511,7 @@ func (g *GameSessionService) addParticipants(ctx *rmc.Context, req *rmc.Message)
 
 	session.Public = addMissing(session.Public, public)
 	session.Private = addMissing(session.Private, private)
-	session.SetAttribute(AttrCurrentSlots, uint32(len(session.Public)+len(session.Private)))
+	session.setOccupancy()
 
 	ctx.Logger().Info("participants added",
 		"peer", ctx.Peer, "sessionID", sessionID,
@@ -448,7 +540,7 @@ func (g *GameSessionService) removeParticipants(ctx *rmc.Context, req *rmc.Messa
 
 	session.Public = removeAll(session.Public, leaving)
 	session.Private = removeAll(session.Private, leaving)
-	session.SetAttribute(AttrCurrentSlots, uint32(len(session.Public)+len(session.Private)))
+	session.setOccupancy()
 
 	ctx.Logger().Info("participants removed",
 		"peer", ctx.Peer, "sessionID", sessionID, "removed", leaving)
@@ -527,7 +619,7 @@ func (g *GameSessionService) leaveSession(ctx *rmc.Context, req *rmc.Message) ([
 		}
 	}
 	session.Public = remaining
-	session.SetAttribute(AttrCurrentSlots, uint32(len(session.Public)))
+	session.setOccupancy()
 
 	ctx.Logger().Info("participant left",
 		"peer", ctx.Peer, "sessionID", sessionID, "remaining", len(session.Public))

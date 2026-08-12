@@ -107,7 +107,24 @@ func (c *ContactsExtensions) retrieveGameSessionFromContact(ctx *rmc.Context, re
 	for _, f := range playing {
 		w.String(f.name)
 		w.U32(f.session.PID)
+
+		// "A session follows; import it." The consumer at 0x139f698 takes the
+		// principal identifier unconditionally and then branches on this: false
+		// skips the session entirely and leaves the contact marked as not
+		// playing. It is not is-friend, is-online or is-invitable, all of which
+		// this was guessed to be at various points.
+		//
+		// We only report contacts who are in a session, so this is always true.
+		// Should that change, note that the session must still be written even
+		// when this is false -- the deserialiser runs unconditionally, and
+		// omitting it desynchronises the rest of the list.
 		w.Bool(true)
+
+		// Decoded into the element at +0x0d, copied around by the container,
+		// and never inspected. The only instruction in the binary that touches
+		// that offset as a field is the copy inside push_back at 0x1b0eb14.
+		// The byte must be present; its value is not read, so what it was meant
+		// to mean is unrecoverable from this build.
 		w.Bool(true)
 
 		// The session itself, as a search result.

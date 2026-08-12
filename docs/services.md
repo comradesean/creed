@@ -314,17 +314,51 @@ Only contacts actually in a session appear, so a shorter reply than the request 
 Matchmaking. A session is described entirely by numbered properties rather than named fields, so
 those identifiers are its vocabulary:
 
-| ID | Meaning |
-|---|---|
-| 3 | maximum public slots |
-| 7 | is private |
-| 0x62 | currently occupied slots |
-| 0x64 | settings archive checksum; the client sends the archive's trailer identifier |
-| 0x65 | map |
-| 0x69, 0x6A | minimum and maximum player level |
-| 0x6C | game mode |
-| 0x6E | session type |
-| 0x72 | NAT type |
+This vocabulary is the client's own, recovered by enumerating every call site of its `addAttribute`
+helper at `0x15bd208` and reading back the identifier each passes.
+
+| ID | Meaning | |
+|---|---|---|
+| 0 | **reserved** — the search's query mode, never a session property | established |
+| 3 | maximum **public** slots | established |
+| 4 | maximum **private** slots | established |
+| 5 | currently occupied public slots | established |
+| 6 | currently occupied private slots | established |
+| 0x32 | free public slots, `3 − 5` — the client derives this itself | established |
+| 0x33 | free private slots, `4 − 6` — likewise | established |
+| 0x64 | settings archive checksum; the client sends the archive's trailer identifier | id only |
+| 0x65 | map | id only |
+| 0x66 | the local player's level **band** | established |
+| 0x67 | — | id only |
+| 0x68 | ISO-3166 country index, into the 110-entry table at `0x021aa12c` | established |
+| 0x69, 0x6A | minimum and maximum level **band** | established |
+| 0x6B | constant 1 | value only |
+| 0x6C | game mode | established |
+| 0x6D | required free public slots: mode capacity less party size | established |
+| 0x6E | session type | inferred |
+| 0x6F | a boolean owned by Hermes | type only |
+| 0x70 | — | id only |
+
+**Three identifiers previously listed here do not exist.** `7` ("is private"), `0x62` ("currently
+occupied slots") and `0x72` ("NAT type") appear at no attribute write site and in no read loop. They
+came from the PC community server. `0x72` is almost certainly a protocol identifier misread as an
+attribute — `0x72` is `ContactsExtensions`.
+
+**There is no privacy flag.** Privacy is the slot split: a private session puts its capacity in the
+private pool (4) and leaves the public one (3) at zero. The client's own writer has three branches,
+logging `PUBLIC`, `RANKED` and `PRIVATE`, and the only difference between them is which of 3 and 4
+receives the count.
+
+**All four of 3, 4, 5 and 6 must be present.** `0x13aa680` scans for each and logs a specific
+complaint per miss — "max public slot not found", "max private slot not found", and so on — before
+deriving `0x32` and `0x33` from them.
+
+**Levels are bands, not levels.** `0x66`, `0x69` and `0x6A` carry an index into the table at
+`0x020d1520`:
+
+| Band | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|
+| Levels | 0–5 | 6–10 | 11–20 | 21–40 | 41–50 | 51–1000 | above all |
 
 **CreateSession(GameSession session)** takes a type identifier and a property list, and returns the
 key identifying the new session:
@@ -335,7 +369,9 @@ u32  session identifier
 ```
 
 Fill in the level bounds when the client omits them, or its own session will not match its own
-search query.
+search query — and fill them with **0 and 6**, the band span meaning "no restriction", which is what
+the client itself emits for an unrestricted search. A plausible-looking level range such as 1 to 50
+would match nothing at all.
 
 **AddParticipants(GameSessionKey key, qlist&lt;u32&gt; public, qlist&lt;u32&gt; private)** returns nothing. The
 host calls it immediately after creating a session, to place itself in it, so do not also add the
@@ -347,11 +383,46 @@ eventually handed, and is the last thing the server does before two peers talk d
 
 **LeaveSession** and **AbandonSession** take a session key and return nothing.
 
+### Discovery — the shapes, recovered but not yet implemented
+
+The response dispatcher is `0x14a3db0`, whose 23-entry jump table at `0x014a3e44` is indexed by
+method − 1. The request encoders are `0x14a2a60` (method 6) and `0x14a4f58` (method 7).
+
+A **search result** (decoder `0x14a3608`) is:
+
+```
+u32     type identifier
+u32     session identifier
+u32     host principal
+u32     count, then that many strings   -- the host's URLs
+u32     count, then that many { u32 id, u32 value }   -- attributes
+```
+
+Note the attribute pair is two plain `u32`s here, not the variant used elsewhere.
+
+```
+GetSession     (6)  request:  u32 A, u32 B
+                    response: exactly one search result, with no count
+
+SearchSessions (7)  request:  u32 A, u32 B, u32 count, count x { u32 id, u32 value }
+                    response: u32 count, then that many search results
+```
+
+**The query is a flat list of equality pairs.** There is no comparison operator, no range and no
+result limit anywhere in the request — the encoder writes nothing else.
+
+`A` is hardcoded to 1 (`0x13b6020`). `B` is the query mode, attribute 0 lifted out of the property
+list at `0x13b607c`; the client refuses to issue the search at all while it is still zero
+(`0x13b49b8`). Neither has a recoverable name — no DDL type names survive for the GameSession types.
+
+**There is no NAT-compatibility filter on search results.** The client probes connectivity itself
+afterwards, launching `TaskRDV2_QOS` and `TaskRDV2_ProbeSession` once a search returns.
+
 ## Not yet implemented
 
 A player can host a session and play. Finding somebody else's is what remains:
 
-- `GameSession.SearchSessions` (7) and `GetSession` (6) — discovery
+- `GameSession.SearchSessions` (7) and `GetSession` (6) — shapes above, handlers not written
 - `GameSession.SendInvitation` (12) and the accept, decline and cancel calls
 - `GameSession.MigrateSession` (4) — surviving the host leaving
 - `NATTraversalRelay` (0x03) — introducing two peers so they can reach each other
