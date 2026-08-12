@@ -23,7 +23,7 @@ import (
 	"github.com/comradesean/acb-server/internal/schema"
 	"github.com/comradesean/acb-server/internal/services"
 	settingsbuild "github.com/comradesean/acb-server/internal/settings"
-	"github.com/comradesean/acb-server/internal/store"
+	playerstore "github.com/comradesean/acb-server/internal/store"
 )
 
 // accessKey is the Quazal access key for this title, recovered from the game
@@ -159,9 +159,9 @@ func run(ctx context.Context) error {
 
 	// The player database. Everything a player accumulates lives here; the
 	// settings archive holds the rules and never anybody's progress.
-	var db *store.Store
+	var db *playerstore.Store
 	if *dbPath != "" {
-		if db, err = store.Open(ctx, *dbPath); err != nil {
+		if db, err = playerstore.Open(ctx, *dbPath); err != nil {
 			return err
 		}
 		defer db.Close()
@@ -180,7 +180,7 @@ func run(ctx context.Context) error {
 	// restart mid-handover strands whoever was holding one.
 	var sealer *auth.Sealer
 	if db != nil {
-		secret, err := db.ServerKey(ctx, store.KeyTicketSealer, 32, auth.NewSecret)
+		secret, err := db.ServerKey(ctx, playerstore.KeyTicketSealer, 32, auth.NewSecret)
 		if err != nil {
 			return err
 		}
@@ -235,6 +235,18 @@ func run(ctx context.Context) error {
 	}
 	if db != nil {
 		stats.Stats = db.Stats
+		stats.Record = func(ctx context.Context, principal uint32, recorded []services.RecordedStat) error {
+			// The client sends absolute lifetime totals rather than the match's
+			// deltas -- it seeds its own block from the reply we gave it and
+			// folds the match into that. So these replace what we hold, and
+			// RecordStats replaces rather than accumulates. Adding would
+			// double-count from the second match of a session onwards.
+			out := make([]playerstore.Stat, len(recorded))
+			for i, r := range recorded {
+				out[i] = playerstore.Stat{Stat: r.Stat, Part: r.Part, Value: r.Value}
+			}
+			return db.RecordStats(ctx, principal, out, time.Now().Unix())
+		}
 	}
 	router.Register(stats.Service())
 	router.Register((&services.SonyNP{}).Service())
@@ -259,8 +271,13 @@ func run(ctx context.Context) error {
 		// nothing, an unknown brick is dropped by the factory, a block named
 		// for no class is never requested -- so the archive would build and
 		// serve and the game would simply behave differently from the file.
-		if s, err := schema.Load(filepath.Join("docs", "client-schema.txt")); err == nil {
-			bricks, _ := settingsbuild.LoadBricks(filepath.Join("docs", "client-gamebricks.txt"))
+		// Resolve the notes the same way the settings and store directories are
+		// resolved. A relative path against the working directory alone means
+		// running the server from elsewhere silently drops validation, and the
+		// only symptom is a warning nobody reads.
+		docs := services.ResolveDir("docs")
+		if s, err := schema.Load(filepath.Join(docs, "client-schema.txt")); err == nil {
+			bricks, _ := settingsbuild.LoadBricks(filepath.Join(docs, "client-gamebricks.txt"))
 			report, err := settingsbuild.Validate(dir, s, bricks)
 			if err != nil {
 				return fmt.Errorf("validating %s: %w", dir, err)

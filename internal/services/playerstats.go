@@ -269,27 +269,178 @@ func (h *HermesPlayerStats) readPlayerStats(ctx *rmc.Context, req *rmc.Message) 
 //
 // Nothing persists them yet. Accepting the call is still worthwhile: refusing
 // it would make the client treat the end of a match as a failure.
+// sendPlayerStats handles SendPlayerStats(qlist<Statistic> statistics), which
+// the client sends once a match ends.
+//
+//	u32  statistic count
+//	  u32  statistic identifier          -- which board: 1, or 10 or 11
+//	  u32  part count
+//	    u8   part identifier
+//	    ---- one variant ----
+//	    i32  the figure                  -- the only field that carries anything
+//	    i64  long value                  -- uninitialised; see below
+//	    f64  double value                -- uninitialised; see below
+//	    str  string value                -- always empty
+//	    u8   type tag                    -- always 1, "the int32 is live"
+//	    ---- end variant ----
+//	    u8   trailing byte               -- 2, or 0 on statistic 1
+//
+// Nothing else. No principal, no name, no timestamp, no session identifier and
+// no checksum: **the caller is implicit**, so the submission belongs to whoever
+// is on this connection and there is no way to submit on another player's
+// behalf.
+//
+// **The figures are absolute lifetime totals, not per-match deltas.** The
+// client seeds its own block from the reply we gave it to ReadPlayerStats,
+// folds the finished match into it, and sends the whole block back. Adding
+// these to what we already hold would double-count from the second match of a
+// session onwards; they must replace it.
 func (h *HermesPlayerStats) sendPlayerStats(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
-	// The submission's layout is not established. The client's own send type is
-	// the read structure with the trailing pair of values absent -- 32 bytes of
-	// {id, variant, int32} per part -- but that was read from the runtime
-	// record, not from a decoder, and no capture of a real submission has been
-	// examined.
-	//
-	// So the body is logged rather than guessed at. Inventing a parse here
-	// would persist whatever the guess produced and make the mistake permanent,
-	// which is worse than persisting nothing. Accepting the call still matters:
-	// refusing it makes the client treat the end of a match as a failure.
-	if h.Record == nil {
-		ctx.Logger().Info("player statistics submitted; nothing persists them yet",
-			"bytes", len(req.Body))
+	stats, err := readSubmittedStats(qtypes.NewReader(req.Body))
+	if err != nil {
+		// A submission we cannot read is worth reporting loudly, but not worth
+		// failing: the response body is never looked at, and the end of a match
+		// is a bad moment to hand the client an error.
+		ctx.Logger().Error("could not read submitted statistics",
+			"err", err, "bytes", len(req.Body), "body", fmt.Sprintf("%x", req.Body))
 		return nil, nil
 	}
 
-	ctx.Logger().Info("player statistics submitted; the layout is not established, so they are recorded nowhere",
-		"bytes", len(req.Body), "body", fmt.Sprintf("%x", req.Body),
-		"next", "establish the request layout from this body and a capture, then parse it here")
+	if ctx.Account == nil || ctx.Account.PID == noPrincipal {
+		ctx.Logger().Warn("statistics submitted by an unidentified connection; discarding",
+			"measurements", len(stats))
+		return nil, nil
+	}
+
+	if h.Record == nil {
+		ctx.Logger().Info("statistics submitted; nothing persists them",
+			"principal", ctx.Account.PID, "measurements", len(stats))
+		return nil, nil
+	}
+
+	if err := h.Record(ctx.Context(), ctx.Account.PID, stats); err != nil {
+		ctx.Logger().Error("could not record submitted statistics",
+			"principal", ctx.Account.PID, "err", err)
+		return nil, nil
+	}
+
+	ctx.Logger().Info("statistics recorded",
+		"principal", ctx.Account.PID, "measurements", len(stats),
+		"sessions", sessionsPlayed(stats))
 	return nil, nil
+}
+
+// sessionsPlayed pulls the match counter out of a submission, for the log. It
+// steps by exactly one per match, so a jump is worth seeing.
+func sessionsPlayed(stats []RecordedStat) uint32 {
+	for _, s := range stats {
+		if s.Part == PartSessionsPlayed && s.Stat != StatExperience {
+			return s.Value
+		}
+	}
+	return 0
+}
+
+// readSubmittedStats decodes a submission.
+//
+// Later measurements win over earlier ones for the same statistic and part. The
+// client's AddStat appends rather than replaces, and the code that clears its
+// vector between matches was never found, so a duplicate is possible and the
+// later element is the later call.
+func readSubmittedStats(r *qtypes.Reader) ([]RecordedStat, error) {
+	statCount, err := r.ListLen()
+	if err != nil {
+		return nil, fmt.Errorf("reading statistic count: %w", err)
+	}
+	if statCount < 0 || statCount > 64 {
+		return nil, fmt.Errorf("implausible statistic count %d", statCount)
+	}
+
+	seen := make(map[[2]uint32]int)
+	var out []RecordedStat
+
+	for i := 0; i < statCount; i++ {
+		statID, err := r.U32()
+		if err != nil {
+			return nil, fmt.Errorf("reading statistic %d: %w", i, err)
+		}
+		partCount, err := r.ListLen()
+		if err != nil {
+			return nil, fmt.Errorf("reading statistic %d part count: %w", statID, err)
+		}
+		if partCount < 0 || partCount > 256 {
+			return nil, fmt.Errorf("implausible part count %d in statistic %d", partCount, statID)
+		}
+
+		for j := 0; j < partCount; j++ {
+			partID, err := r.U8()
+			if err != nil {
+				return nil, fmt.Errorf("reading statistic %d part %d: %w", statID, j, err)
+			}
+
+			value, err := readSubmittedValue(r)
+			if err != nil {
+				return nil, fmt.Errorf("reading statistic %d part %d: %w", statID, partID, err)
+			}
+
+			// The trailing byte. Its meaning is not established: nothing on
+			// either side reads it, the client writes 2 on the ranked boards
+			// and 0 on statistic 1, and the closest naming evidence -- a
+			// sibling NEX protocol calling the equivalent field writePolicy --
+			// does not survive contact with the rest of the code, because the
+			// client has already done all the aggregation itself. Read past it
+			// and let it influence nothing.
+			if _, err := r.U8(); err != nil {
+				return nil, fmt.Errorf("reading statistic %d part %d trailing byte: %w", statID, partID, err)
+			}
+
+			key := [2]uint32{statID, uint32(partID)}
+			if at, dup := seen[key]; dup {
+				out[at].Value = value
+				continue
+			}
+			seen[key] = len(out)
+			out = append(out, RecordedStat{Stat: statID, Part: partID, Value: value})
+		}
+	}
+	return out, nil
+}
+
+// readSubmittedValue reads one variant and returns the only field that carries
+// anything.
+//
+// The client builds nothing but Variant(int32), so the type tag is always 1 and
+// the string is always empty. The 64-bit and floating fields are read past and
+// thrown away: the client assembles the value on its stack and writes only the
+// integer and the tag, so those sixteen bytes are whatever happened to be in
+// the frame. Persisting them would store noise, and comparing two submissions
+// byte for byte would never match.
+func readSubmittedValue(r *qtypes.Reader) (uint32, error) {
+	value, err := r.U32()
+	if err != nil {
+		return 0, fmt.Errorf("reading the integer: %w", err)
+	}
+	if _, err := r.U64(); err != nil {
+		return 0, fmt.Errorf("reading past the long: %w", err)
+	}
+	if _, err := r.Double(); err != nil {
+		return 0, fmt.Errorf("reading past the double: %w", err)
+	}
+	if _, err := r.String(); err != nil {
+		return 0, fmt.Errorf("reading the string: %w", err)
+	}
+
+	tag, err := r.U8()
+	if err != nil {
+		return 0, fmt.Errorf("reading the type tag: %w", err)
+	}
+	if tag != variantInt32 {
+		// Only the integer is ever live in practice. A different tag means the
+		// figure is somewhere we are discarding, so report zero rather than the
+		// integer we did not read.
+		return 0, nil
+	}
+	return value, nil
 }
 
 // Variant type tags. The byte trailing a value says how to read it, and the
