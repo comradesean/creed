@@ -540,8 +540,7 @@ The probe corroborates all three conventions at once: `Kills/Deaths Ratio` showe
 because part 22 is the one formula without the ×100.
 
 **Part 21 is submitted and never requested.** Its source is match-record `+0xd6` (`0x238690`),
-accumulated with `+=` like kills and stuns -- so it is a plain event count, not a derived figure.
-What event it counts is still unnamed.
+accumulated with `+=` like kills and stuns. It counts air assassinations; see below.
 
 ### Part 11 -- the lifetime kill-score total
 
@@ -567,13 +566,106 @@ Corroborating: the request list at `0x23d064` asks in the order `1,2,3,4,5,6,7,`
 uses `+=` rather than `max`, and nothing recomputes it. It is not write-only like part 21. It is
 *accumulated and requested, but only ever shown divided.*
 
-*Inference, not proof:* that `+0xb0` is specifically **kill** score. The instruction that writes
-`+0xb0` was not found -- that whole field group appears to be filled wholesale from the peer-to-peer
-end-of-match report, outside the statistics module. The reasoning is that it is the numerator over
-kills and over nothing else, that it is the only 32-bit magnitude among `u16` event counts at
-`+0xb8`–`+0xd6`, and that it comes from a different source than All-Time Score (which is
-`obj[0x24] − obj[0x28]` via `0x3ea184`). What would settle it: serve part 11 = 500 with kills = 10
-and see whether `Average Kill Score` reads 50.
+**Established, not inferred.** Every score event funnels through `0xa91694`, which computes the
+event's point value into `r17` and commits it to the all-events match score. The kill branch then
+adds the same `r17` to part 11's field:
+
+```
+00a93b68  lhz   r9, 0x2c(r11)    ; Kills++, part 13
+00a93c00  extsh r8, r17          ; the points awarded for THIS kill
+00a93c14  lwz   r0, 0x18(r9)     ; statblock+0x18 == record+0xb0 == part 11
+00a93c18  add   r0, r0, r8
+00a93c1c  stw   r0, 0x18(r9)
+```
+
+That is the **only** write to `+0x18` among all 146 block-access sites in the binary, it sits inside
+the kill branch under the same guard as the kill counter, and it takes the identical value that fed
+the match score. So in game terms: every assassination earns a number of points -- a base band plus
+whatever bonuses that kill qualified for -- and part 11 is the lifetime sum of exactly those numbers.
+
+The points themselves come from the settings archive. `0xa3edf8` sums the `scorebonusmanager` values
+named by a 64-bit bonus mask to produce `r17`, so **our own archive feeds this figure**. See
+[`game-data.md`](game-data.md).
+
+### Part 21 -- air assassinations
+
+`statblock+0x3e` (`record+0xd6`) has exactly one writer, a small "find this player, bump this
+counter" method at `0xa44f5c`, and that method has exactly **one** call site, `0x44ab08`. It sits at
+the end of a chain of tests on the kill descriptor, and the final test is not a flag but geometry:
+
+```
+0044aad4  fsubs f13, f30, f31    ; posA[2] - posB[2]
+0044aadc  lfs   f0, -0x1e50(r9)  ; 2.0, the constant at 0x1c7e1b0
+0044aae0  fcmpu cr7, f13, f0
+0044aae4  ble   cr7, 0x44a850    ; the difference must EXCEED 2.0
+0044ab08  bl    0xa44f5c         ; ++part 21
+```
+
+`descriptor+0x20` and `+0x30` are two world positions, each read by `0x156ac84` (row 3 of the
+entity's transform). The counter is credited to the killer: `r4` at the call is the same value handed
+to `0xa91694` as the *actor*.
+
+**So part 21 counts kills made from more than two units above the victim -- rooftop, ledge and beam
+drop kills.** Kill types `0x25` and above are excluded.
+
+*Two inferences, flagged rather than buried:*
+
+- That component **[2] is the vertical axis** is argued, not proven. What is proven is that the code
+  takes a single-component difference of two world positions and compares it against a fixed `2.0` --
+  which is only meaningful on the up axis, since on X or Y it would depend on map orientation.
+- That `+0x20` is the **killer** and `+0x30` the **victim**. `+0x20` is unambiguously the local
+  player and `+0x30` unambiguously the damage routine's target argument. Reversed, the meaning would
+  become "killed from more than two units *below*", which reads far less naturally.
+
+Neither can be settled from our side, because part 21 is never requested back and so never displayed.
+What would settle it is a memory watch on `record+0xd6` in RPCS3 across one round, doing one ground
+kill and one drop kill.
+
+### The per-player match record
+
+Corrections to what this document previously recorded, all three of them wrong in the same way --
+they described the structure by where the statistics module reads it rather than by where it is
+built.
+
+**It is constructed, not decoded from the wire.** `0x26607c` builds it and `memcpy`s a `0xC0`-byte
+per-round stat block into `record+0x98`, so **`record+0x98 + k` is `statblock + k`**. The
+"filled wholesale from the peer-to-peer end-of-match report" guess had the origin wrong.
+
+**"No store to `+0xb0` exists" is wrong as a global claim.** It is true of the statistics module. The
+writers are in the gameplay module around `0xa9xxxx`, where the field is `+0x18` of the stat block --
+which is why searching for the offset `0xb0` found nothing.
+
+**`record+0x00` is a per-match sequence number, not a principal.** It comes from a counter at
+`manager+0x2550`. This was recorded as "keyed by player identifier".
+
+The stat block is `u32` at `+0x00`, `u16` at `+0x04`, `u32` at `+0x08`–`+0x1c`, then **48 `u16`
+counters at `+0x20`–`+0x7e`**, then `u32`s to `+0xbc`. The submission uses only the first sixteen
+counters. `statblock+0x08` is the all-events match score; `record+0x158` is the match score and
+`record+0x160` the time played.
+
+| record | block | What increments it |
+|---|---|---|
+| `+0xb0` | `+0x18` | **Kill points** (part 11) |
+| `+0xb8` | `+0x20` | Session won — set to literal 1 by `0xa44c20` (part 9) |
+| `+0xba` | `+0x22` | Chases/escapes won (part 23) |
+| `+0xbc` | `+0x24` | Chases triggered (part 24) |
+| `+0xbe` | `+0x26` | Deaths, victim side (part 14) |
+| `+0xc0` | `+0x28` | Actor-side counter for score event 1 |
+| `+0xc2` | `+0x2a` | Bumped on the **pursuer** when his target escapes — chases lost |
+| `+0xc4` | `+0x2c` | Kills (part 13) |
+| `+0xc6` | `+0x2e` | Escapes won (part 26) |
+| `+0xc8` | `+0x30` | Escapes triggered (part 27) |
+| `+0xca` | `+0x32` | Stuns (part 17) |
+| `+0xcc` | `+0x34` | Actor-side counter for score event 12 |
+| `+0xce` | `+0x36` | **Current** stun streak; zeroed on death |
+| `+0xd0` | `+0x38` | **Best** stun streak, running max of `+0x36` (part 19) |
+| `+0xd2` | `+0x3a` | **Best** kill streak, running max of `+0x3c` (part 20) |
+| `+0xd4` | `+0x3c` | **Current** kill streak; zeroed on death |
+| `+0xd6` | `+0x3e` | **Air assassinations** (part 21) |
+
+Note this group is *not* a homogeneous counter array, which is what we assumed while the offsets were
+unknown. It mixes plain counts, streak accumulators and running maxima, and two of the pairs
+(`+0x36`/`+0x38`, `+0x3c`/`+0x3a`) are matched current/best.
 
 ### The part identifiers are not one set
 
@@ -604,8 +696,8 @@ rediscovered as open questions:
 
 - *"The 28 part identifiers are not established."* Fifteen of them are, plus experience on statistic
   1 — see the table above. The eight derived parts (3, 10, 12, 16, 18, 22, 25, 28) now have their
-  formulas, part 11 is the lifetime kill-score total, and only **21** is left with no meaning at all
-  — and it is submitted but never requested, so it costs us nothing.
+  formulas, part 11 is the lifetime kill-score total and part 21 counts air assassinations. **All
+  twenty-five submitted identifiers now have a meaning.**
 - *"The `x2` suffixes in the PC reference are a guess and nothing supports or refutes a division by
   two."* The doubling is real but it is not scaling: the interface **sums statistics 10 and 11** for
   lifetime totals and takes the **maximum** of the two for records. There is no scaling code because
@@ -620,12 +712,15 @@ rediscovered as open questions:
 - *"Part identifiers 6, 7 and 8 do not exist."* Only 8 does not. The client requests 6 and 7 and
   never submits them.
 
+- *"No store to `+0xb0` exists."* True of the statistics module only. The writer is `0xa93c1c`, in
+  the gameplay module, where the field is `+0x18` of the stat block.
+
 What is still open:
 
-- **What match event feeds `+0xb0`**, and therefore whether part 11 is kill score specifically. No
-  store to that field exists in the statistics module.
-- **What part 21 counts.** Source is match-record `+0xd6`, accumulated like any event count, but
-  never requested back and so never displayed.
+- **Which axis component `[2]` is**, and therefore whether part 21 is *above* rather than *below*.
+  Argued, not proven; see the two flagged inferences above.
+- **What score events 1 and 12 are**, the actor-side counters at block `+0x28` and `+0x34`. Neither
+  is submitted, so neither costs us anything.
 - **What distinguishes the three value groups.** They are three identical conversions
   (`0x13d3948`, `0x13d395c`, `0x13d3970`, all calling `0x13ccff4`) and all 114 variant-getter call
   sites in the binary read the first. Whatever the second and third were for, this build does not

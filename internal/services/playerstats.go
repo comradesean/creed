@@ -572,8 +572,17 @@ const (
 	// by PartAllTimeKills.
 	//
 	// It is a raw counter despite only ever being shown divided -- one writer,
-	// accumulated with += at 0x238704, never recomputed.
+	// accumulated with += at 0x238704, never recomputed. What a single kill
+	// contributes is summed by 0xa3edf8 out of the scorebonusmanager block of
+	// the settings archive, so this figure is coupled to what we ship there.
 	PartKillScore = 11
+
+	// PartAirAssassinations counts kills made from more than two units above
+	// the victim -- rooftop, ledge and beam drops. The client submits it and
+	// never asks for it back, so nothing we report for it is ever read; it is
+	// named because the submission decoder sees it and an unnamed field in a
+	// log is not worth having.
+	PartAirAssassinations = 21
 )
 
 // The identifiers the game never displays as sent.
@@ -593,8 +602,7 @@ const (
 //	                                         28  EscapesWon / EscapesTriggered
 //
 // Part 21 is submitted and never requested, so nothing we send for it can be
-// read. Its source is a match event count like any other; what it counts is
-// still unnamed.
+// read. See PartAirAssassinations for what it counts.
 
 // packDateTime encodes a time the way Quazal does: a single 64-bit value with
 // the fields bit-packed rather than an epoch offset.

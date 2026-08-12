@@ -194,7 +194,39 @@ only the ten `gamemode_*` use the hand-authored dialect.
 | `mapmanagermulti` | `MapManagerMulti` | 12 maps and 15 level-gated unlock conditions |
 | `abilitymanagermulti` | `AbilityManagerMulti` | 75 abilities with their real tuning, and 75 unlock conditions |
 | `custommanagermulti` | `CustomManagerMulti` | 197 character customisations and 29 unlock conditions |
-| `scorebonusmanager` | `ScoreBonusManager` | 41 scoring bonuses with localised names. Consumer **not found** |
+| `scorebonusmanager` | `ScoreBonusManager` | 41 scoring bonuses with localised names. **This is what a kill is worth**; see below |
+
+#### `scorebonusmanager` — the consumer, which was open for a long time
+
+This block was recorded as having no consumer. It has one, and it turns out to be load-bearing: it
+is where the points a player earns actually come from.
+
+The loader is `0xa447c0`–`0xa44924`. Each call passes a literal `ScoreBonusData.Index` from our own
+`scorebonusmanager.xml` and caches the returned `Value` into a fixed `u16` slot in a table at
+`gamemode+0x558`:
+
+```
+00a447c4  li    r4, 0xc
+00a447cc  bl    0x50559c          ; look up ScoreBonusData by Index
+00a447d4  sth   r3, 0x562(r28)    ; cache the Value in its slot
+```
+
+Recovered index → slot: 12→`0x562`, 13→`0x560`, 14→`0x57e`, 15→`0x55a`, 16→`0x55c`, 17→`0x56c`,
+18→`0x55e`, 19→`0x568`, 20→`0x56a`, 21→`0x566`, 22→`0x590`, 23→`0x57c`, 24→`0x580`, 25→`0x564`,
+28→`0x586`, 29→`0x5a2`, 30→`0x59c`, 31→`0x59e`, 32→`0x5a0`, 33→`0x582`, 34→`0x584`, 35→`0x5a4`.
+
+The consumer is `0xa3edf8(gamemode, u64 bonusMask)`. It tests each bit of the mask and sums the
+matching slots, producing the base point value for a score event. That value flows into both the
+player's match score and — on a kill — into statistics part 11, the lifetime kill-score total. So the
+numbers in this XML are the numbers a player sees, and changing them changes scoring.
+
+Two things recorded rather than smoothed over:
+
+- **The mask bit is not the `Index`.** The bit→slot ordering in `0xa3edf8` is a permutation of the
+  index→slot ordering in the loader. Do not assume bit *N* is index *N*.
+- **The aerial-kill bit (20) has no slot in the summed table.** On this evidence it drives the
+  notification/HUD mask and the air-assassination counter (statistics part 21) rather than the point
+  total. If it awards points it does so through `0xa4bbc4`/`0xa4bb68`, which was not traced.
 
 **Block names are class names, lowercased.** Only `globalparams` and `gamemodes` exist as literal
 strings in the binary. The rest come from the loop at `0x46e144`, which walks the universe-component

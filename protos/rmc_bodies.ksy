@@ -543,25 +543,37 @@ types:
         25  round(ChasesWon    * 100 / ChasesTriggered)
         28  round(EscapesWon   * 100 / EscapesTriggered)
 
-      Part 11 is the LIFETIME KILL-SCORE TOTAL. The player never sees it; its
-      only role is to be the numerator of part 22, "Average Kill Score". It is
-      accumulated at 0x238704 from match record +0xb0 with += rather than max,
-      has exactly one writer, and nothing recomputes it -- so it is a raw
-      counter that happens only ever to be shown divided.
+      Part 11 is the LIFETIME KILL-SCORE TOTAL: the sum of the points a player
+      was awarded for assassinations, and nothing else. The player never sees
+      it; its only role is to be the numerator of part 22, "Average Kill
+      Score". Established rather than inferred -- 0xa93c1c is the sole write to
+      the field among all 146 block-access sites in the binary, it sits inside
+      the kill branch under the same guard as the kill counter, and it adds the
+      identical value that fed the match score.
 
-      That closes the arithmetic that made it look anomalous: probed, part 11
-      summed to 22 across both boards and kills to 26, and trunc(22/26 + 0.5)
-      is 1, which is what the screen showed. It showed a bare 1 rather than
-      0.01 because part 22 is the one formula without the x100.
+      What a kill is worth comes from OUR OWN SETTINGS ARCHIVE: 0xa3edf8 sums
+      the scorebonusmanager values named by a bonus mask to produce it. So this
+      figure and the archive are coupled.
 
-      Not proved: that +0xb0 is specifically KILL score. No store to that field
-      exists in the statistics module; the group looks to be filled wholesale
-      from the peer-to-peer end-of-match report.
+      That closes the arithmetic that made this part look anomalous: probed,
+      part 11 summed to 22 across both boards and kills to 26, and
+      trunc(22/26 + 0.5) is 1, which is what the screen showed. It showed a
+      bare 1 rather than 0.01 because part 22 is the one formula without x100.
 
-      Part 21 is submitted and never requested. Its source is match record
-      +0xd6 (0x238690), accumulated like any event count, so it is a plain
-      counter -- but what it counts is unnamed, and since the client never asks
-      for it back, nothing we send for it can matter.
+      Part 21 counts AIR ASSASSINATIONS -- kills made from more than two units
+      above the victim, which is to say rooftop and ledge drops. Its field has
+      one writer (0xa44f5c) with one call site (0x44ab08), at the end of a
+      chain of kill-descriptor tests whose last link is geometry rather than a
+      flag: fsubs of two world positions against a literal 2.0.
+
+      Two inferences inside that, flagged rather than buried: that the
+      component differenced is the vertical axis (argued from the fact that a
+      single-component difference against a fixed constant is only meaningful
+      on the up axis), and that the first position is the killer's rather than
+      the victim's. Reversed, it would mean "killed from below".
+
+      Part 21 is submitted and never requested, so nothing we send for it can
+      be read; it is documented because the submission decoder sees it.
     seq:
       - id: part
         type: s1
