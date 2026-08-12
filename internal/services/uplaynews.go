@@ -32,6 +32,17 @@ const (
 	// So the test for a candidate reply is not that the server logged it. It is
 	// whether the overlay sends anything at all afterwards.
 	MethodUnknown11 = 11
+
+	// MethodUnknown9 is asked by the game, not the overlay, and only once it
+	// owns something: it appeared the first time GetRewards answered with a
+	// non-empty list, and never before that.
+	//
+	// Its arguments are a uint32 and two strings -- observed as 1, "1" and
+	// "en-US" -- so the last is a culture and the call is very likely asking
+	// for a reward's localised detail. Its reply shape is unknown, and an
+	// error is certainly wrong, so an empty list is offered as the least
+	// committal answer that is still an answer.
+	MethodUnknown9 = 9
 )
 
 // Unknown11Reply selects what method 11 answers with.
@@ -163,16 +174,41 @@ func (u *UplayWin) Service() *rmc.Service {
 		Protocol: rmc.ProtoUplayWin,
 		Methods: map[uint32]rmc.MethodHandler{
 			MethodGetRewards: u.getRewards,
+			MethodUnknown9:   u.unknown9,
 			MethodUnknown11:  u.unknown11,
 		},
 		Names: map[uint32]string{
 			MethodGetRewards: "GetRewards",
+			MethodUnknown9:   "Unknown9",
 			// Named for what it is rather than what it might do. Calling it
 			// something plausible would make the logs read as though the
 			// method were understood.
 			MethodUnknown11: "Unknown11",
 		},
 	}
+}
+
+// unknown9 answers method 9, which the game asks once it owns a reward.
+//
+// The arguments are decoded and logged rather than acted on, because what the
+// call is for is not established. Answering an empty list is a guess, but a
+// considered one: the previous behaviour was an error reply, and an error is
+// the one answer that is definitely wrong for a call the game makes only after
+// being told it owns something.
+func (u *UplayWin) unknown9(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	r := qtypes.NewReader(req.Body)
+	n, _ := r.U32()
+	first, _ := r.String()
+	culture, _ := r.String()
+
+	ctx.Logger().Warn("uplay method 9 asked",
+		"peer", ctx.Peer, "u32", n, "string1", first, "culture", culture,
+		"body", fmt.Sprintf("%x", req.Body),
+		"note", "the game asks this only once it owns a reward; the reply shape is a guess")
+
+	w := qtypes.NewWriter()
+	w.ListLen(0)
+	return w.Bytes(), nil
 }
 
 // unknown11 answers method 11.
