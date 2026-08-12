@@ -10,6 +10,8 @@
 log.txt
 packetLog.bin
 /captures/
+/logs/
+acbserver.log
 
 # local config
 config.local.yml

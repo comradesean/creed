@@ -23,6 +23,7 @@ internal/prudp     PRUDP transport codec
 internal/rmc       RMC remote-method-call layer and protocol dispatch
 internal/qtypes    Quazal primitive (de)serialisation
 internal/auth      Kerberos tickets, Sony NP and Ubisoft authentication
+internal/obs       logging: levels, output formats, per-run files
 internal/protocols one file per RMC protocol
 protos/            Kaitai Struct (.ksy) protocol catalog
 docs/              protocol notes and extracted DDL definitions
