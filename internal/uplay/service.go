@@ -395,13 +395,11 @@ func (s *Service) rewards(ctx context.Context, principal uint32, onlyPurchased b
 		}
 		out = append(out, reward{
 			Code:           c.Code,
-			ID:             c.Code,
 			Name:           c.Name,
 			Description:    c.Description,
 			GameCode:       c.GameCode,
 			RewardTypeName: c.RewardTypeName,
 			Value:          c.TokenCost,
-			TokenCost:      c.TokenCost,
 			Platforms: rewardPlatforms{Entries: []rewardPlatform{
 				{PlatformCode: PlatformPS3, Purchased: purchased},
 			}},
@@ -421,12 +419,10 @@ func (s *Service) actions(ctx context.Context, principal uint32, onlyCompleted b
 		out = append(out, achievement{
 			SpecificKey: a.Code,
 			Code:        a.Code,
-			ID:          a.Code,
 			Name:        a.Name,
 			Description: a.Description,
 			GameCode:    a.GameCode,
 			Value:       a.Award,
-			TokenValue:  a.Award,
 			Platforms: achievementPlatforms{Entries: []achievementPlatform{
 				{PlatformCode: PlatformPS3, Completed: done[a.Code]},
 			}},
@@ -469,7 +465,12 @@ func (s *Service) handleGetUser(w http.ResponseWriter, r *http.Request) {
 		IsUplayUser:     true,
 		OptInUbisoft:    false,
 		OptInThirdParty: false,
-		Profile:         userProfile{Avatar: "", Timezone: "UTC"},
+		// Only the timezone is worth sending. An avatar would name an image the
+		// browser then has to fetch, and no avatar art is mirrored; a quote is
+		// the player's own and is empty until they set one.
+		Profile: userProfile{Entries: []userProfileField{
+			{Field: "Timezone", Value: "UTC"},
+		}},
 	})
 }
 

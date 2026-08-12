@@ -11,13 +11,12 @@ const (
 	primitiveNS = "http://schemas.microsoft.com/2003/10/Serialization/"
 )
 
-// Several element names below are sent under more than one spelling: Code and
-// Id for a reward's identity, Value and TokenCost for its price. The
-// ActionScript reads each of these through a string constant that its bytecode
-// shares with an earlier use, so the name did not survive extraction the way
-// the others did. Sending both spellings costs a few bytes and means the first
-// live run works; the unread one should be deleted once a capture says which it
-// is. See docs/uplay.md.
+// A reward's identity is Code and its price is Value, and likewise for an
+// action. Both were once sent under a second spelling as well, because the
+// names had not survived extraction; decompiling the page settled it, so the
+// unread spellings are gone. The browser matches these names exactly and
+// case-sensitively, which is why the ones here are not negotiable.
+// See docs/uplay.md.
 
 // rewardList is the response to any of the reward queries.
 type rewardList struct {
@@ -28,13 +27,11 @@ type rewardList struct {
 
 type reward struct {
 	Code           string `xml:"Code"`
-	ID             string `xml:"Id"`
 	Name           string `xml:"Name"`
 	Description    string `xml:"Description"`
 	GameCode       string `xml:"GameCode"`
 	RewardTypeName string `xml:"RewardTypeName"`
 	Value          uint32 `xml:"Value"`
-	TokenCost      uint32 `xml:"TokenCost"`
 
 	// Left empty for now, for different reasons each.
 	//
@@ -77,12 +74,10 @@ type achievementList struct {
 type achievement struct {
 	SpecificKey string `xml:"SpecificKey"`
 	Code        string `xml:"Code"`
-	ID          string `xml:"Id"`
 	Name        string `xml:"Name"`
 	Description string `xml:"Description"`
 	GameCode    string `xml:"GameCode"`
 	Value       uint32 `xml:"Value"`
-	TokenValue  uint32 `xml:"TokenValue"`
 
 	Images struct{} `xml:"ImagesLocalized"`
 
@@ -104,7 +99,10 @@ type user struct {
 	XMLName xml.Name `xml:"User"`
 	NS      string   `xml:"xmlns,attr"`
 
-	UserID   string `xml:"UserId"`
+	// Id, not UserId. The browser reads this element by exact name, and the
+	// name was confirmed by decompiling the page rather than guessed from the
+	// template that carries it in its path.
+	UserID   string `xml:"Id"`
 	UserName string `xml:"UserName"`
 
 	// The browser shows these on the profile page and nothing gates on them.
@@ -129,9 +127,18 @@ type user struct {
 	Profile userProfile `xml:"Profile"`
 }
 
+// userProfile is a list of named fields rather than an element per setting.
+// The browser walks it and lowercases each Field before comparing, accepting
+// only avatar, quote and timezone; anything else it ignores. Sending Avatar and
+// Timezone as elements of their own, which is what this was before, produces a
+// profile the page reads as empty.
 type userProfile struct {
-	Avatar   string `xml:"Avatar"`
-	Timezone string `xml:"Timezone"`
+	Entries []userProfileField `xml:"UserProfileData"`
+}
+
+type userProfileField struct {
+	Field string `xml:"Field"`
+	Value string `xml:"Value"`
 }
 
 // scalarInt is a bare count, as WCF serialises a primitive return value.
