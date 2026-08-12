@@ -27,6 +27,13 @@ Names come from the reference 1.05 archive, resolved by hashing every element,
 propertyName and memberName in it. A member printed as <unknown:hhhhhhhh> is one
 the 1.05 content never writes, so no name was available to hash.
 
+This dump is a SUBSET: 56 of the 9691 class records, and the selection is not
+exhaustive over the classes the archive touches. GamemodeParameters was missing
+from it despite nine blocks being instances of that class, and was recovered
+separately from the record at 0x21d7f24 (37 members at 0x20e3cd8, size 152).
+If another class turns up unreachable, suspect the same cause before suspecting
+the binary.
+
 class Ability  size=84  crc=fa72d7a0  base=Unlockable<-ManagedObject
     Icon                                     crc=c5a686e5 type=7   offset=0x0008  (from Unlockable)
     NameString                               crc=92510a96 type=22  offset=0x0010  (from Unlockable)
@@ -624,3 +631,41 @@ class WinBonusAbility  size=92  crc=3b7a292d  base=StreakAbility<-Ability<-Unloc
 class XPElement  size=8  crc=6934bcdd  base=(none)
     XP                                       crc=58d09457 type=7   offset=0x0004  (from XPElement)
 
+class GamemodeParameters  size=152  crc=3b7ea3fe  base=ManagedObject
+    CatchupSpawnDistanceFromOthers           crc=0ec289f3 type=10  offset=0x0018  (from GamemodeParameters)
+    CatchupSpawnDistanceFromNoContracts      crc=afd6e22e type=10  offset=0x001c  (from GamemodeParameters)
+    CatchupSpawnDistanceMax                  crc=086718ef type=10  offset=0x0020  (from GamemodeParameters)
+    CatchupSpawnDistanceMin                  crc=346a27b6 type=10  offset=0x0024  (from GamemodeParameters)
+    CatchupSpawnLastMinuteDistanceRatio      crc=33bcf3b5 type=10  offset=0x0028  (from GamemodeParameters)
+    FixedSpawnDistanceMin                    crc=175d7c67 type=10  offset=0x002c  (from GamemodeParameters)
+    FixedSpawnDistanceMax                    crc=2b50433e type=10  offset=0x0030  (from GamemodeParameters)
+    ThreatmeterFastSpeed                     crc=8e622183 type=10  offset=0x0034  (from GamemodeParameters)
+    ThreatmeterNeutralSpeed                  crc=b6f30615 type=10  offset=0x0038  (from GamemodeParameters)
+    ThreatmeterHiddenSpeed                   crc=00fb7bb6 type=10  offset=0x003c  (from GamemodeParameters)
+    ThreatmeterFastSpeedOOS                  crc=cd54f0ab type=10  offset=0x0040  (from GamemodeParameters)
+    ThreatmeterNeutralSpeedOOS               crc=69072566 type=10  offset=0x0044  (from GamemodeParameters)
+    ThreatmeterHiddenSpeedOOS                crc=26734960 type=10  offset=0x0048  (from GamemodeParameters)
+    ThreatmeterInAirFastSpeed                crc=5cce4dd7 type=10  offset=0x004c  (from GamemodeParameters)
+    ThreatmeterInAirSlowSpeed                crc=0776db2c type=10  offset=0x0050  (from GamemodeParameters)
+    ThreatmeterInAirFastSpeedOOS             crc=b0c9bd7d type=10  offset=0x0054  (from GamemodeParameters)
+    ThreatmeterInAirSlowSpeedOOS             crc=ebf93735 type=10  offset=0x0058  (from GamemodeParameters)
+    ThreatmeterFarSpeed                      crc=b4747bb3 type=10  offset=0x005c  (from GamemodeParameters)
+    ScalePlayerFastMoveThreshold             crc=6f673165 type=10  offset=0x0060  (from GamemodeParameters)
+    ThreatCloseDistance                      crc=0359ba5f type=10  offset=0x0064  (from GamemodeParameters)
+    ThreatFarDistance                        crc=b6647b15 type=10  offset=0x0068  (from GamemodeParameters)
+    ThreatDistanceDowning                    crc=f9d46d65 type=10  offset=0x006c  (from GamemodeParameters)
+    ThreatLowSpeed                           crc=dc5a1ccc type=10  offset=0x0070  (from GamemodeParameters)
+    ThreatHighSpeed                          crc=608e6e58 type=10  offset=0x0074  (from GamemodeParameters)
+    ThreatToTargetFrontAngle                 crc=27fae229 type=10  offset=0x0078  (from GamemodeParameters)
+    ThreatToTargetBackAngle                  crc=cb15bd4f type=10  offset=0x007c  (from GamemodeParameters)
+    ThreatToTargetDowning                    crc=17c8afe2 type=10  offset=0x0080  (from GamemodeParameters)
+    ThreatBehindTargetFrontAngle             crc=48086b5c type=10  offset=0x0084  (from GamemodeParameters)
+    ThreatBehindTargetBackAngle              crc=89eb2999 type=10  offset=0x0088  (from GamemodeParameters)
+    ThreatBehindTargetDowning                crc=7262d8c3 type=10  offset=0x008c  (from GamemodeParameters)
+    GameModeEngineName                       crc=c815560b type=26  offset=0x0008  (from GamemodeParameters)
+    AllowDynamicCote                         crc=f79babc0 type=0   offset=0x0090  (from GamemodeParameters)
+    DisableLOSInfo                           crc=7de1909f type=0   offset=0x0091  (from GamemodeParameters)
+    AutoTargetLTicon                         crc=965ae553 type=0   offset=0x0092  (from GamemodeParameters)
+    TargetLockFastMoveSpeed                  crc=96cebe86 type=10  offset=0x000c  (from GamemodeParameters)
+    Dist_kill_run                            crc=7e30f601 type=10  offset=0x0010  (from GamemodeParameters)
+    Dist_kill_droptech                       crc=279dfc78 type=10  offset=0x0014  (from GamemodeParameters)

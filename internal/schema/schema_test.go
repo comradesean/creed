@@ -116,16 +116,42 @@ func TestMemberCRCStripsTheArrayPrefix(t *testing.T) {
 	}
 }
 
-// GamemodeParameters is absent from the recovered table even though ten blocks
-// in the archive are instances of it, so a validator cannot schema-check those
-// ten. This test records the gap rather than asserting the class exists: if
-// someone extracts it later, this failing is the signal to lift that
-// restriction.
-func TestGamemodeParametersIsStillMissing(t *testing.T) {
+// GamemodeParameters was missing from the recovered table even though nine
+// blocks in the archive are instances of it. It was not missing from the
+// binary: the class record is at 0x21d7f24 with 37 members at 0x20e3cd8, and
+// every one of those member hashes resolves against a field name the archive
+// itself uses. Whatever produced the dump simply skipped it.
+//
+// It is checked here specifically because it was the one class a validator
+// could not reach, and because 37 of 37 resolving is what makes it trustworthy.
+func TestGamemodeParametersWasRecovered(t *testing.T) {
 	s := load(t)
 
-	if _, ok := s.Class("GamemodeParameters"); ok {
-		t.Error("GamemodeParameters is now in the schema -- the ten gamemodeparams_ blocks " +
-			"can be schema-checked, and the validator's cross-file fallback can be replaced")
+	c, ok := s.Class("GamemodeParameters")
+	if !ok {
+		t.Fatal("GamemodeParameters is missing from the schema")
+	}
+	if got, want := c.Size, uint32(152); got != want {
+		t.Errorf("instance size %d, want %d", got, want)
+	}
+	if got, want := len(c.Members), 37; got != want {
+		t.Errorf("%d members, want %d", got, want)
+	}
+	for _, m := range c.Members {
+		if !m.Named() {
+			t.Errorf("member at offset %#x has no name", m.Offset)
+			continue
+		}
+		if got := MemberCRC(m.Name); got != m.CRC {
+			t.Errorf("%s: MemberCRC = %08x, table says %08x", m.Name, got, m.CRC)
+		}
+	}
+
+	// The string member is the one that is not a float or a bool, and it is
+	// what ties a params block to its mode.
+	if m, ok := c.Member("GameModeEngineName"); !ok {
+		t.Error("GameModeEngineName is missing")
+	} else if m.Type != TypeString {
+		t.Errorf("GameModeEngineName is %s, want %s", m.Type, TypeString)
 	}
 }
