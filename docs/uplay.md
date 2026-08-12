@@ -503,13 +503,26 @@ needed.
 
 ## Routes not yet taken
 
-- **Recreate the disc-era client by hand.** The disc holds a complete REST client whose API is fully
-  recorded above, and this server already implements the server side of it. Building a `Main` package
-  around `UplayLinkApp.feu` would pair a client we understand with a service we control. Needs a GEAR
-  BigFile reader and writer, and rests on the unverified assumption that the 1.0.1 native host will
-  drive that page as a start page.
-- **Serve whatever the package-era client wants**, once question 1 is answered. Less work if the
-  endpoints turn out to be close to the disc-era ones; unknown if not.
+**The primary route: serve what the package-era client wants.** Nothing about its user interface is
+missing -- the downloaded package is a complete application, and all 107 of its bitmaps, its fonts
+and its 710 KB of compiled ActionScript are mirrored locally. The single unknown is which endpoints
+it calls, which is open question 1. Answer that and the work is ordinary service implementation.
+
+**The fallback: recreate the disc-era client by hand.** The disc holds a complete REST client whose
+API is recorded in full above, and this server already implements the server side of it. Building a
+`Main` package around `UplayLinkApp.feu` would pair a client we understand with a service we control.
+
+Three things make this a fallback rather than a plan:
+
+- It needs a GEAR BigFile reader *and* writer.
+- It rests on the unverified assumption that the 1.0.1 native host will drive that page as a start
+  page.
+- **It would not produce a store.** `UplayLinkApp` is an account-linking form: 24 bitmaps of input
+  fields, dropdowns and panels. Only 13 of the store's 107 bitmaps exist on the disc, and all 13 are
+  generic widgets. There is no carousel, reward tile or detail panel artwork to build a store from.
+
+The earlier version of this section ranked these the other way round. That was a consequence of
+believing the downloaded package was a stripped redirect stub, which it is not.
 
 ## Facebook
 
