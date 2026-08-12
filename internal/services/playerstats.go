@@ -150,19 +150,49 @@ func (h *HermesPlayerStats) readPlayerStats(ctx *rmc.Context, req *rmc.Message) 
 		w.ListLen(len(queries))
 		for _, q := range queries {
 			w.U32(q.StatID)
+
+			// A leaderboard ordinal: the 1-based rank of the first row in the
+			// page being returned. Read by the accessor at 0x13cd1ac, whose
+			// callers are all in the leaderboard UI, where it is the base for
+			// the row numbering and the paging arithmetic.
+			//
+			// ReadPlayerStats itself never calls that accessor, so zero is
+			// correct here -- there is no page and no rank. It would be wrong
+			// for the leaderboard methods, which we do not implement: zero
+			// there collapses the paging maths.
 			w.U32(0)
-			w.U32(0)
+
+			// A float, not an integer: the client loads it with lfs at
+			// 0x13d316c. It is stored to a stack slot and never read again,
+			// and the 152-byte runtime record it feeds has no float member to
+			// hold it. Zero is a valid 0.0f and nothing consumes it.
+			w.Float(0)
 
 			w.ListLen(len(q.InfoIDs))
 			for _, id := range q.InfoIDs {
-				w.U8(uint8(id))
+				w.I8(int8(id))
 				writeStatValue(w, statValueFor(uint8(id), uint8(q.StatID)))
-				w.U8(1)
-				// The two further values are read the same way as the first.
-				// Nothing distinguishes them that could be established.
-				writeStatValue(w, statValue{Value: 522})
-				writeStatValue(w, statValue{Value: 622})
+
+				// A signed byte with no consumer on the receive path. The
+				// client sign-extends it into the part record at +0x18 and
+				// nothing ever reads that offset. When the client submits
+				// statistics of its own it writes 2 here, so 2 is what it
+				// considers normal; the value is inert either way.
+				w.I8(2)
+
+				// Two further values, decoded into the part record at +0x20
+				// and +0x30 and never read. Every one of the 114 variant-getter
+				// call sites in the binary reads +8, the first value; none
+				// reads either of these. The client's own submission type is
+				// the same structure with this pair absent, so they are a
+				// server-to-client extension nothing consumes.
+				writeStatValue(w, statValue{})
+				writeStatValue(w, statValue{})
 			}
+
+			// A Quazal DateTime, bit-packed. The client decodes it and copies
+			// it to a stack temporary that is never read; the runtime record
+			// has no field for it. Sent because the structure requires it.
 			w.U64(now)
 		}
 	}
@@ -207,15 +237,34 @@ func writeStatValue(w *qtypes.Writer, v statValue) {
 	w.U8(variantInt32)
 }
 
-// Identifiers for the parts of a statistic the client asks for. The names come
-// from the reference server, which recovered them by observing which figure
-// each one moved in the game's own display.
+// The parts of a statistic the client asks for.
+//
+// The identifier SET and its ordering are established from the binary, from
+// both directions independently. Reading, 0x24fab0 makes 24 consecutive
+// FindPart calls filling a 100-byte struct; writing, 0x23caa0 walks the same
+// struct submitting each field with the matching identifier. Both agree:
+//
+//	valid identifiers are 1-5 and 9-28
+//	slot = id-1 for id <= 5, and id-4 for id >= 9
+//
+// So **6, 7 and 8 do not exist** -- the game neither requests nor submits them,
+// and the previous statUnknown6 constant was a phantom. Identifier 21 is the
+// opposite case: the client submits it, and allocates a slot for it, but never
+// reads it back.
+//
+// The NAMES are a different matter and remain unconfirmed. They come from the
+// reference server's author, who inferred them by watching which figure each
+// one moved. No statistic label of any kind exists in this binary: the only
+// strings the statistics code touches are assertion paths and one error
+// message, and the UI path is entirely index-driven, copying 100 bytes into a
+// widget struct. That absence corroborates the belief that labels live in the
+// settings archive rather than the executable, but it also means nothing here
+// can confirm which figure a given identifier drives.
 const (
 	statExperienceOrTime = 1
 	statAllTimeScore     = 2
 	statBestSessionScore = 4
 	statSessionsPlayed   = 5
-	statUnknown6         = 6
 	statSessionsWon      = 9
 	statKillScore        = 11
 	statAllTimeKills     = 13
@@ -231,6 +280,9 @@ const (
 	statEscapesWon       = 26
 	statEscapesTriggered = 27
 
+	// maxStatID is the highest identifier the game uses. Anything above it is
+	// answered with a filler value rather than refused, since the reply has to
+	// mirror the request's shape whatever the client asked for.
 	maxStatID = 28
 )
 
@@ -288,7 +340,7 @@ func statValueFor(id, statID uint8) statValue {
 		return statValue{24, 10, 90}
 	case statEscapesTriggered:
 		return statValue{23, 111, 7111}
-	case statUnknown6, statKillScore:
+	case statKillScore:
 		return statValue{26, 48, 26}
 	default:
 		return statValue{26, 48, 26}

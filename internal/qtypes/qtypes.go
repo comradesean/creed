@@ -42,6 +42,15 @@ func (w *Writer) U8(v uint8) *Writer {
 	return w
 }
 
+// I8 writes a signed byte.
+//
+// Distinct from U8 because the client sign-extends some single-byte fields as
+// it decodes them -- statistic part identifiers among them, with extsb at
+// 0x13d3910 -- so the two are not interchangeable for any value above 127.
+func (w *Writer) I8(v int8) *Writer {
+	return w.U8(uint8(v))
+}
+
 // Bool writes a boolean as a single byte.
 func (w *Writer) Bool(v bool) *Writer {
 	if v {
@@ -66,6 +75,15 @@ func (w *Writer) U32(v uint32) *Writer {
 func (w *Writer) U64(v uint64) *Writer {
 	w.buf = binary.LittleEndian.AppendUint64(w.buf, v)
 	return w
+}
+
+// Float writes an IEEE 754 single.
+//
+// Some fields that look like integers are not: the statistic record's third
+// word is loaded with lfs at 0x13d316c, so writing it as an integer is right
+// only by the accident that zero has the same bits either way.
+func (w *Writer) Float(v float32) *Writer {
+	return w.U32(math.Float32bits(v))
 }
 
 // Double writes an IEEE 754 double.
