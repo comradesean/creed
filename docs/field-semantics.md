@@ -235,6 +235,59 @@ and destination pointers. **Nothing in the conversion distinguishes them.** What
 what the byte between the first and second is for — was not established; that needs the game-side
 reader of the resulting 64-byte part records, which I did not find.
 
+### What each part identifier actually is
+
+Established by serving each part its own identifier as its value and reading the game's own
+Progression → Statistics screens. The binary cannot supply these names -- it holds no statistic label
+at all, and the labels arrive from the settings archive as numeric localisation identifiers -- and
+the PC reference server calls every field `UnkInt`, so its author never learned them either. The
+client's display is the only source, and this is what it showed.
+
+Two boards are read together. Statistics **10** and **11** both answered with part *N* = *N*, and the
+screens showed lifetime figures at **2N** and record figures at **N** -- so the interface **sums** the
+two boards for all-time totals and takes the **maximum** for bests. The doubling is an artefact of
+probing both boards with identical values, not something the game does with real data.
+
+| Part | What it is | Kind |
+|---|---|---|
+| **statistic 1**, part 1 | **Experience.** The figure the XP curve in `levelxpmanager` converts into a level, which becomes the player's matchmaking band | total |
+| 1 | Time Played | total |
+| 2 | All-Time Score | total |
+| 4 | Best Session Score | maximum |
+| 5 | **Sessions Played.** The match counter, and the divisor for every per-session average | total |
+| 9 | Sessions Won | total |
+| 13 | All-Time Kills | total |
+| 14 | All-Time Deaths | total |
+| 15 | Best Kills/Deaths Ratio, ×100 | maximum |
+| 17 | All-Time Stuns | total |
+| 19 | Maximum Stuns In A Row | maximum |
+| 20 | Maximum Kills Streak | maximum |
+| 23 | All-Time Chases and Escapes Won | total |
+| 24 | All-Time Chases and Escapes Triggered | total |
+| 26 | Escapes Won | total |
+| 27 | Escapes Triggered | total |
+
+**Part 1 means two different things depending on which board is being read** -- experience on
+statistic 1, elapsed time on statistics 10 and 11. That was claimed by the reference server's author
+and unverified until this test; it is now confirmed, and it is why a decoder must never key a part on
+its identifier alone.
+
+**Parts 3, 10, 12, 16, 18, 22, 25 and 28 never appear on any screen.** They are the derived figures --
+averages, ratios, percentages -- and the interface recomputes every one of them from the raw counters
+rather than displaying what we send. `Kills/Deaths Ratio` showed 0.93, which is 26÷28; `Percentage of
+Escapes Won` showed 96%, which is 52÷54. So these eight exist for the submission arithmetic and are
+inert as far as the display is concerned. They still have to be sent, and sent consistently, because
+the client folds them into what it submits back.
+
+**Part 21 appears nowhere**, as expected: the client submits it and never asks for it back.
+
+**Part 11 is unexplained.** `Average Kill Score` showed 1, which fits neither the doubled nor the
+undoubled pattern, and 11 is the only plain counter left unaccounted for. Not established; do not
+guess it.
+
+`Content Unlocked Progress` and `Challenges Progress` come from the unlock system, not from these
+statistics.
+
 ### The 28 part identifiers
 
 **Not established.** Recorded plainly rather than guessed.

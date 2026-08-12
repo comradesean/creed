@@ -321,29 +321,62 @@ func writeStatValue(w *qtypes.Writer, v statValue) {
 	w.U8(variantInt32)
 }
 
-// The parts of a statistic the client asks for.
+// The parts of a statistic, named by what the game displays for each.
 //
-// The identifier SET is established, from both directions independently.
-// Reading, 0x24fab0 makes 24 consecutive FindPart calls filling a 100-byte
-// struct; writing, 0x23caa0 walks that same struct submitting each field with
-// the matching identifier. Both agree: valid identifiers are 1 to 5 and 9 to
-// 28, 6 and 7 and 8 do not exist, and 21 is submitted but never read back.
+// Established by serving every part its own identifier and reading the
+// Progression -> Statistics screens. Nothing in the executable could have
+// supplied these: it holds no statistic label at all, the labels reach the
+// client from the settings archive as numeric localisation identifiers, and the
+// PC reference server calls every field UnkInt.
 //
-// What each one MEANS is not established and cannot be settled from this
-// binary. No statistic label of any kind appears in it -- the only strings the
-// statistics code touches are assertion paths and one error message, and the UI
-// path is index-driven, copying 100 bytes into a widget struct. The labels live
-// in the settings archive.
+// Valid identifiers are 1 to 5 and 9 to 28. Six, seven and eight do not exist.
+const (
+	// StatExperience is part 1 OF STATISTIC 1 -- experience, which the XP curve
+	// in levelxpmanager turns into a level, which becomes the player's
+	// matchmaking band.
+	//
+	// Part 1 of statistics 10 and 11 is elapsed time instead. The same
+	// identifier means two different things depending on the board, so a part
+	// must never be keyed on its identifier alone.
+	StatExperience = 1
+
+	PartTimePlayed       = 1
+	PartAllTimeScore     = 2
+	PartBestSessionScore = 4
+
+	// PartSessionsPlayed is the match counter, and the divisor under every
+	// per-session average the game displays.
+	PartSessionsPlayed = 5
+
+	PartSessionsWon = 9
+
+	PartAllTimeKills  = 13
+	PartAllTimeDeaths = 14
+
+	// PartBestKillDeathRatio is stored multiplied by a hundred.
+	PartBestKillDeathRatio = 15
+
+	PartAllTimeStuns     = 17
+	PartMaxStunsInARow   = 19
+	PartMaxKillStreak    = 20
+	PartChasesWon        = 23
+	PartChasesTriggered  = 24
+	PartEscapesWon       = 26
+	PartEscapesTriggered = 27
+)
+
+// The identifiers the game never displays.
 //
-// So a value can be stored and returned faithfully without anyone knowing
-// whether it counts kills or deaths. That is enough to give a player back what
-// they earned, and not enough to invent a starting figure or build a
-// leaderboard that means anything.
+// Parts 3, 10, 12, 16, 18, 22, 25 and 28 are the derived figures -- averages,
+// ratios and percentages. The interface recomputes every one of them from the
+// raw counters rather than showing what we send, so nothing we put in them is
+// ever read by a player. They still have to be present and consistent, because
+// the client folds them into the totals it submits back.
 //
-// A table of names inferred by the PC reference server's author used to sit
-// here, with placeholder values it returned. Both are gone: values come from
-// the database now, and restating an inference as though it were a fact is
-// what this project has been burned by more than once.
+// Part 21 is submitted by the client and never requested, so it can appear
+// nowhere. Part 11 is the one plain counter still unexplained: the screen's
+// "Average Kill Score" fits no pattern the probe established, and guessing it
+// is exactly the habit this project keeps being burned by.
 
 // packDateTime encodes a time the way Quazal does: a single 64-bit value with
 // the fields bit-packed rather than an epoch offset.

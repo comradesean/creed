@@ -268,6 +268,11 @@ from the reference are dead. See [field-semantics.md](field-semantics.md) for th
 establishes this, and for what the container's principal identifier does — the PS3 client feeds it
 straight back to `SonyNP.LookupSceNpIds` on protocol `0x53`, which the PC reference has no notion of.
 
+The part identifiers are named in [field-semantics.md](field-semantics.md): part 5 is Sessions
+Played, 13 and 14 are All-Time Kills and Deaths, and part 1 is experience on statistic 1 but elapsed
+time on statistics 10 and 11. Eight of the twenty-five are derived figures the interface recomputes
+and never displays.
+
 **Set the present flag to 1 and return non-zero figures.** Zeros throughout appear to read as the
 player having no statistics at all rather than statistics that are zero, and the client responds by
 restarting the entire lobby load. Part 1 means experience on one statistic and elapsed time on
