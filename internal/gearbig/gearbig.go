@@ -84,6 +84,42 @@ type Archive struct {
 	// Compressed records that the archive arrived wrapped in zlib, so that
 	// writing it back can wrap it again.
 	Compressed bool
+
+	// raw and source are the archive exactly as it arrived: the compressed
+	// stream, and the bytes inside it. Keeping both lets an unmodified archive
+	// be written back as the identical file rather than re-encoded, which
+	// matters because our deflate does not reproduce the original's. See
+	// Deflate.
+	raw    []byte
+	source []byte
+}
+
+// Deflate wraps an archive in a zlib stream.
+//
+// The archives shipped with this title were produced by stock zlib at level 6,
+// its default: compressing the downloaded package with C zlib at that level
+// reproduces the original file byte for byte, sha1 and all. Go's
+// compress/flate is a different implementation and matches it at no level, so
+// this cannot currently regenerate an original stream -- only an equivalent
+// one.
+//
+// It is a variable so that a byte-faithful encoder can replace it without
+// touching anything else here.
+var Deflate = func(archive []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	// DefaultCompression is level 6, which is what the originals used. It will
+	// not match byte for byte, but it is the right thing to aim at.
+	zw, err := zlib.NewWriterLevel(&buf, zlib.DefaultCompression)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := zw.Write(archive); err != nil {
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // Inflate returns the archive bytes with any zlib wrapper removed, and whether
@@ -110,6 +146,7 @@ func Inflate(raw []byte) ([]byte, bool, error) {
 
 // Read parses an archive, transparently inflating a zlib-wrapped one.
 func Read(raw []byte) (*Archive, error) {
+	original := raw
 	raw, compressed, err := Inflate(raw)
 	if err != nil {
 		return nil, err
@@ -131,6 +168,9 @@ func Read(raw []byte) (*Archive, error) {
 	}
 
 	a := &Archive{Version: version, ID: id, Compressed: compressed, Files: make([]File, count)}
+	if compressed {
+		a.raw, a.source = original, raw
+	}
 	for i := range a.Files {
 		off := binary.LittleEndian.Uint64(raw[headerSize+8*i:])
 		size := binary.LittleEndian.Uint32(raw[headerSize+int(count)*8+4*i:])
@@ -278,18 +318,13 @@ func (a *Archive) Write() ([]byte, error) {
 		return out, nil
 	}
 
-	var buf bytes.Buffer
-	zw, err := zlib.NewWriterLevel(&buf, zlib.BestCompression)
-	if err != nil {
-		return nil, err
+	// An archive that came back unchanged is written back as the file it came
+	// from. Re-encoding it would produce a valid but different stream, and an
+	// archiver that cannot return what it was given is hard to trust.
+	if a.raw != nil && bytes.Equal(out, a.source) {
+		return a.raw, nil
 	}
-	if _, err := zw.Write(out); err != nil {
-		return nil, err
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	return Deflate(out)
 }
 
 // Relayout repacks the data region, recomputing every offset and size.

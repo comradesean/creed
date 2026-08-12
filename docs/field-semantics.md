@@ -211,9 +211,9 @@ u8      type   0 empty | 1 int32 | 2 int64 | 3 or 4 double | 5 string
 Consequences for what we send:
 
 - The trailing byte we copy as `1` from the reference means **"the 32-bit integer field is the live
-  one"**. It is not a boolean, and it is a different field from the "present flag" byte that sits
-  between the first and second value — the reference calls that one `UnkByte` and this one is inside
-  each value. Sending `0` here makes the value read as *absent* rather than as zero. Whether that is
+  one"**. It is not a boolean, and it is a different field from the byte that sits between the first
+  and second value — the reference calls that one `UnkByte`, it is inert (see below), and this one is
+  inside each value and load-bearing. Sending `0` here makes the value read as *absent* rather than as zero. Whether that is
   what made a zeroed response restart the lobby load is **an inference, not established**: the
   earlier experiment zeroed figures, and it is not recorded whether the type bytes went with them.
 - The reference's second and third value groups, `522/722/28` and `622/22/25`, are
@@ -231,9 +231,17 @@ Only the latter is explained above.
 
 Structurally they are three instances of the same variant type, converted by three consecutive,
 identical calls to `0x13ccff4` at `0x13d3948`, `0x13d395c` and `0x13d3970`, differing only in source
-and destination pointers. **Nothing in the conversion distinguishes them.** What each is *for* — and
-what the byte between the first and second is for — was not established; that needs the game-side
-reader of the resulting 64-byte part records, which I did not find.
+and destination pointers. **Nothing in the conversion distinguishes them.**
+
+They are distinguished by what happens afterwards, and the answer is nothing: the second and third
+land in the part record at `+0x20` and `+0x30`, and **all 114 variant-getter call sites in the binary
+read the first**. Neither of the others is read anywhere. The client's own submission type is this
+structure with the pair absent altogether.
+
+The byte between the first and second value is likewise inert — sign-extended into the record at
+`+0x18`, with no instruction reading that offset. It was called a present flag, then a variant type
+tag; it is neither, since each value carries its own tag as its last field. The client writes 2 when
+submitting, so 2 is what it considers normal.
 
 ### What each part identifier actually is
 
@@ -288,33 +296,46 @@ guess it.
 `Content Unlocked Progress` and `Challenges Progress` come from the unlock system, not from these
 statistics.
 
-### The 28 part identifiers
+### The receiving machinery, and what is still open
 
-**Not established.** Recorded plainly rather than guessed.
+The response is converted into three nested fixed-size records: containers of **236** bytes
+(`0x13d4480`), statistics of **152** bytes (`0x13d4418`), and parts of **64** bytes (`0x13d43a0`,
+`0x13d43dc` — a shift by 6). The conversion is one large function ending at `0x13d44a4`.
 
-What is known:
+No statistic label of any kind appears as a string in `mp_scimitar_fin.elf`. The labels are not in
+the executable; they arrive from the settings archive as numeric localisation identifiers. That is
+why the table above had to be recovered by experiment and could not have been read out of the
+binary.
 
-- The names in the PC reference (`ExperiencePointsX1AndTimeX2`, `AllTimeScoreX2`, `MaxKillStreak`,
-  and so on, in `QuazalWV/RMC/Services/HermesPlayerStatisticsService/Data/PlayerStatisticInfoExt.cs`)
-  are that author's inferences. Eight of the twenty-eight are named `UnkN` even there. The `x2`
-  suffixes are a guess at why displayed figures looked doubled; **nothing in the PS3 binary
-  supports or refutes a division by two**, and no scaling code was found.
-- None of those names, and no statistic label of any kind, appears as a string in
-  `mp_scimitar_fin.elf`. The labels are not in the executable. They will be in the settings archive
-  or the localisation data.
-- The response is converted into three nested fixed-size records: containers of **236** bytes
-  (`0x13d4480`), statistics of **152** bytes (`0x13d4418`), and parts of **64** bytes
-  (`0x13d43a0`, `0x13d43dc` — a shift by 6). The conversion is one large function ending at
-  `0x13d44a4`.
-- The present flag between the first and second value: **I did not find the code that reads it.**
-  The generic RMC deserialiser was not located either — Quazal does not use the byte-reversing
-  PowerPC instructions for it, so the obvious search for `lwbrx` turns up only the game's own asset
-  reader at `0x1541900` and a bulk word-swap loop at `0x191d0f0`.
+Three claims this section used to make are **superseded** and are recorded here so they are not
+rediscovered as open questions:
 
-What would find them: locate the RMC stream primitives (they will be small functions called with
-very high frequency from the `0x13d3000`–`0x13d4500` conversion and from every generated DDL client),
-then read the fill order into the 64-byte part record. From there, find the game-side reader that
-indexes those records by identifier.
+- *"The 28 part identifiers are not established."* Fifteen of them are, plus experience on statistic
+  1 — see the table above. Ten remain unnamed (3, 10, 11, 12, 16, 18, 21, 22, 25, 28), but eight of
+  those are accounted for as the derived figures the interface recomputes, and 21 is write-only.
+  Only **11** is genuinely unexplained.
+- *"The `x2` suffixes in the PC reference are a guess and nothing supports or refutes a division by
+  two."* The doubling is real but it is not scaling: the interface **sums statistics 10 and 11** for
+  lifetime totals and takes the **maximum** of the two for records. There is no scaling code because
+  there is no scaling — the reference author saw the sum of two boards and named it `x2`.
+- *"The present flag between the first and second value: I did not find the code that reads it."*
+  There is no such code. The byte is sign-extended into the part record at `+0x18` and **nothing
+  anywhere reads that offset**; it is not a present flag and not a variant tag, since the variant
+  carries its own tag as its last field. The client writes 2 when submitting, so 2 is what it
+  considers normal.
+
+What is still open:
+
+- **Part 11.** `Average Kill Score` displayed 1 under the probe, fitting neither the doubled nor the
+  undoubled pattern. Do not guess it.
+- **What distinguishes the three value groups.** They are three identical conversions
+  (`0x13d3948`, `0x13d395c`, `0x13d3970`, all calling `0x13ccff4`) and all 114 variant-getter call
+  sites in the binary read the first. Whatever the second and third were for, this build does not
+  use them.
+- **The generic RMC deserialiser was never located.** Quazal does not use the byte-reversing
+  PowerPC instructions for it, so searching for `lwbrx` finds only the game's own asset reader at
+  `0x1541900` and a bulk word-swap loop at `0x191d0f0`. Not needed for the statistics work, but it
+  would settle several smaller questions elsewhere.
 
 ---
 
