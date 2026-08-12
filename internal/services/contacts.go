@@ -105,14 +105,26 @@ func (c *ContactsExtensions) retrieveGameSessionFromContact(ctx *rmc.Context, re
 	w := qtypes.NewWriter()
 	w.ListLen(len(playing))
 	for _, f := range playing {
+		// The name is what the client matches on. It walks its own contact
+		// array and strcmps each entry's name (0x154ef10, against the buffer
+		// 0xbb4ca8 returns at contact+0xb0); an entry we name that it does not
+		// hold is simply never found, so this must be the account name it knows
+		// the contact by and not a display name.
 		w.String(f.name)
+
+		// The contact's principal identifier, stored straight onto the contact
+		// object at +0xa8 (0x139f6a4). That store is on the fall-through path
+		// before the gate below, so it happens whether or not a session
+		// follows: this is how the client learns a friend's PID at all, which
+		// is what it later addresses invites and joins to.
 		w.U32(f.session.PID)
 
-		// "A session follows; import it." The consumer at 0x139f698 takes the
-		// principal identifier unconditionally and then branches on this: false
-		// skips the session entirely and leaves the contact marked as not
-		// playing. It is not is-friend, is-online or is-invitable, all of which
-		// this was guessed to be at various points.
+		// "A session follows; import it." The consumer reads it at 0x139f698 as
+		// the byte at +0xc of the element and branches on it two instructions
+		// later; zero jumps to 0x139f620, the list-advance, skipping the whole
+		// session-import block and leaving the contact marked as not playing.
+		// It is not is-friend, is-online or is-invitable, all of which this was
+		// guessed to be at various points.
 		//
 		// We only report contacts who are in a session, so this is always true.
 		// Should that change, note that the session must still be written even
