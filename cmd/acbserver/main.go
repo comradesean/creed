@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -63,6 +64,7 @@ func run(ctx context.Context) error {
 		uplayCDN   = flag.String("uplay-content", "assets/uplay/content", "local mirror of the Uplay browser's packages and artwork")
 		uplayUp    = flag.String("uplay-upstream", uplay.DefaultUpstream, "where to fetch unmirrored Uplay content from; empty serves only what is mirrored")
 		uplayProbe = flag.String("uplay-probe", "uplay-probe", "marker segment in the advertised Uplay web service URL, to tell whether the overlay ever uses it; empty disables")
+		uplayPatch = flag.Bool("uplay-patch-vars", true, "write the overlay's settings into the package's config.xml as it is served, because the 2010 host cannot answer the variable bridge the package uses")
 		dbPath     = flag.String("db", "acbserver.sqlite", "player database; empty keeps everything in memory and nothing survives a restart")
 		rc4Key     = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
 		logDir     = flag.String("log-dir", "logs", "directory for per-run log files; empty disables writing one")
@@ -459,7 +461,30 @@ func run(ctx context.Context) error {
 	if contentDir != "" && !filepath.IsAbs(contentDir) {
 		contentDir = filepath.Join(services.ResolveDir(filepath.Dir(contentDir)), filepath.Base(contentDir))
 	}
-	uplay.NewContent(contentDir, *uplayUp, log).Mount(httpSrv.Mux())
+	content := uplay.NewContent(contentDir, *uplayUp, log)
+	if *uplayPatch {
+		probe := ""
+		if *uplayProbe != "" {
+			probe = "/" + strings.Trim(*uplayProbe, "/")
+		}
+		base := "http://" + addr
+		content.Vars = &uplay.PatchVars{
+			WebServiceBaseURL: base + probe + "/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/",
+			DynContentBaseURL: base + uplay.ContentPrefix,
+			Platform:          uplay.PlatformPS3,
+			GameLanguage:      "en-US",
+			// The content host files this title's artwork under ACB, which is
+			// what the carousel's Games/{GAME}/ paths resolve against. It is
+			// not the game code the RMC side uses.
+			GameCode: "ACB",
+			TitleID:  "UP0001-BLUS30537_00",
+		}
+		log.Info("uplay package will be patched as it is served",
+			"webServiceBaseUrl", content.Vars.WebServiceBaseURL,
+			"why", "the package asks the host for UPlayVar_* settings and the 2010 host has no such bridge",
+			"disable", "-uplay-patch-vars=false")
+	}
+	content.Mount(httpSrv.Mux())
 	log.Info("uplay content", "mirror", contentDir, "upstream", *uplayUp)
 
 	endpoints := []struct {

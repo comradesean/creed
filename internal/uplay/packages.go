@@ -47,8 +47,17 @@ type Content struct {
 	// for a server that must not reach the internet.
 	Upstream string
 
+	// Vars, when set, are written into the package's config.xml as it is
+	// served, and the package is told to read its settings from there rather
+	// than from the host. See patch.go for why that is necessary.
+	Vars *PatchVars
+
 	log    *slog.Logger
 	client *http.Client
+
+	// patchedSize is the compressed length of the patched payload, so the
+	// manifest can declare it. Written once and read thereafter.
+	patchedSize int
 }
 
 // NewContent builds the content server.
@@ -92,6 +101,7 @@ func (c *Content) handle(w http.ResponseWriter, r *http.Request) {
 
 	local := filepath.Join(c.Dir, filepath.FromSlash(rel))
 	if body, err := os.ReadFile(local); err == nil {
+		body = c.transform(r.Context(), rel, body)
 		c.log.InfoContext(r.Context(), "uplay content served", "path", rel, "bytes", len(body), "from", "mirror")
 		c.write(w, r, rel, body)
 		return
@@ -120,8 +130,67 @@ func (c *Content) handle(w http.ResponseWriter, r *http.Request) {
 		c.log.WarnContext(r.Context(), "could not mirror uplay content", "path", rel, "err", err)
 	}
 
+	body = c.transform(r.Context(), rel, body)
 	c.log.InfoContext(r.Context(), "uplay content served", "path", rel, "bytes", len(body), "from", "upstream")
 	c.write(w, r, rel, body)
+}
+
+// transform applies the config patch to the two files it affects.
+//
+// The mirror on disk is never rewritten. Patching on the way out keeps the
+// originals pristine, lets the values follow the advertised address, and makes
+// the whole experiment reversible by restarting without the flag.
+func (c *Content) transform(ctx context.Context, rel string, body []byte) []byte {
+	if c.Vars == nil {
+		return body
+	}
+
+	switch {
+	case strings.HasSuffix(rel, ".pkz.cpf"):
+		patched, err := patchPackage(body, *c.Vars)
+		if err != nil {
+			c.log.ErrorContext(ctx, "patching the uplay package failed; serving it unchanged",
+				"path", rel, "err", err)
+			return body
+		}
+		c.patchedSize = len(patched)
+		c.log.InfoContext(ctx, "uplay package patched",
+			"path", rel, "was", len(body), "now", len(patched),
+			"note", "config.xml now supplies the settings the host bridge does not")
+		return patched
+
+	case strings.HasSuffix(rel, ".pkg"):
+		// The manifest declares the compressed size, which recompression
+		// changes. It is requested before the payload, so the size is not known
+		// yet on the first run; patch the payload first by doing the work here
+		// too rather than serving a stale number.
+		if c.patchedSize == 0 {
+			if payload, err := c.load(ctx, strings.TrimSuffix(rel, ".pkg")+".pkz.cpf"); err == nil {
+				if patched, err := patchPackage(payload, *c.Vars); err == nil {
+					c.patchedSize = len(patched)
+				}
+			}
+		}
+		if c.patchedSize == 0 {
+			return body
+		}
+		out := patchManifest(body, c.patchedSize)
+		c.log.InfoContext(ctx, "uplay manifest patched", "path", rel, "bigFileSize", c.patchedSize)
+		return out
+	}
+	return body
+}
+
+// load reads a mirrored file, fetching it if necessary. It is the same path as
+// serving one, without the response.
+func (c *Content) load(ctx context.Context, rel string) ([]byte, error) {
+	if body, err := os.ReadFile(filepath.Join(c.Dir, filepath.FromSlash(rel))); err == nil {
+		return body, nil
+	}
+	if c.Upstream == "" {
+		return nil, fmt.Errorf("uplay: %s is not mirrored", rel)
+	}
+	return c.fetch(ctx, rel)
 }
 
 func (c *Content) write(w http.ResponseWriter, r *http.Request, rel string, body []byte) {
