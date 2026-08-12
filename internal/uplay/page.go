@@ -2,7 +2,9 @@ package uplay
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 
@@ -23,7 +25,7 @@ const MainPageEntry = "Main/Main.feu"
 // ActionScript class library -- the service base, the delegates, the URI
 // templates -- because every .feu bundles it, so any of them has the client
 // code needed to talk to us.
-func substitutePage(pkz, page []byte) ([]byte, error) {
+func substitutePage(pkz, page []byte, assets map[string][]byte) ([]byte, error) {
 	a, err := gearbig.Read(pkz)
 	if err != nil {
 		return nil, fmt.Errorf("uplay: reading the package: %w", err)
@@ -31,6 +33,25 @@ func substitutePage(pkz, page []byte) ([]byte, error) {
 	if err := a.Replace(MainPageEntry, page); err != nil {
 		return nil, fmt.Errorf("uplay: %w", err)
 	}
+
+	// A page's asset references are relative to itself -- Bitmaps/bg.png,
+	// ../PS3/X.png -- so a page moved to Main/Main.feu looks for its art under
+	// Main/. The package already holds the store's bitmaps there, under
+	// different names, which is why a substituted page renders without its
+	// background.
+	for name, data := range assets {
+		entry := "Main/" + name
+		if a.Find(entry) != nil {
+			if err := a.Replace(entry, data); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if err := a.Add(entry, data); err != nil {
+			return nil, fmt.Errorf("uplay: adding %s: %w", entry, err)
+		}
+	}
+
 	a.Relayout()
 	return a.Write()
 }
@@ -61,4 +82,36 @@ func LoadPage(path string) ([]byte, error) {
 		return nil, fmt.Errorf("uplay: %s is not a .feu page (no UEF magic)", path)
 	}
 	return body, nil
+}
+
+// LoadPageAssets reads a directory of files to add to the package under Main/.
+//
+// Paths are kept relative to dir, so a tree laid out as the page expects --
+// Bitmaps/whatever.png -- lands where its references point. This is how a
+// substituted page gets its own art, and how hand-made replacements for missing
+// artwork can be dropped in.
+func LoadPageAssets(dir string) (map[string][]byte, error) {
+	if dir == "" {
+		return nil, nil
+	}
+	out := map[string][]byte{}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		out[filepath.ToSlash(rel)] = body
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("uplay: reading page assets: %w", err)
+	}
+	return out, nil
 }

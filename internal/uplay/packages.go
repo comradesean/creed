@@ -56,6 +56,10 @@ type Content struct {
 	// the archive goes out. See page.go.
 	Page []byte
 
+	// PageAssets are added to the package under Main/, so that a substituted
+	// page finds the art it refers to.
+	PageAssets map[string][]byte
+
 	log    *slog.Logger
 	client *http.Client
 
@@ -154,7 +158,17 @@ func (c *Content) transform(ctx context.Context, rel string, body []byte) []byte
 	switch {
 	case strings.HasSuffix(rel, ".pkz.cpf"):
 		if c.Page != nil {
-			out, err := substitutePage(body, c.Page)
+			// Patch the settings first when both are asked for. The page needs
+			// somewhere to send its requests as much as it needs to render.
+			base := body
+			if c.Vars != nil {
+				if p, err := patchPackage(body, *c.Vars); err == nil {
+					base = p
+				} else {
+					c.log.WarnContext(ctx, "patching settings alongside the page swap failed", "err", err)
+				}
+			}
+			out, err := substitutePage(base, c.Page, c.PageAssets)
 			if err != nil {
 				c.log.ErrorContext(ctx, "substituting the uplay start page failed; serving the package unchanged",
 					"path", rel, "err", err)
@@ -186,7 +200,13 @@ func (c *Content) transform(ctx context.Context, rel string, body []byte) []byte
 		if c.patchedSize == 0 {
 			if payload, err := c.load(ctx, strings.TrimSuffix(rel, ".pkg")+".pkz.cpf"); err == nil {
 				if c.Page != nil {
-					if out, err := substitutePage(payload, c.Page); err == nil {
+					base := payload
+					if c.Vars != nil {
+						if p, err := patchPackage(payload, *c.Vars); err == nil {
+							base = p
+						}
+					}
+					if out, err := substitutePage(base, c.Page, c.PageAssets); err == nil {
 						c.patchedSize, c.pageSize = len(out), len(c.Page)
 					}
 				} else if patched, err := patchPackage(payload, *c.Vars); err == nil {

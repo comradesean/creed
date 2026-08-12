@@ -66,6 +66,7 @@ func run(ctx context.Context) error {
 		uplayProbe = flag.String("uplay-probe", "uplay-probe", "marker segment in the advertised Uplay web service URL, to tell whether the overlay ever uses it; empty disables")
 		uplayPatch = flag.Bool("uplay-patch-vars", false, "write the overlay's settings into the package's config.xml as it is served, bypassing the host's variable bridge")
 		uplayPage  = flag.String("uplay-page", "", "a .feu served in place of the overlay's start page; the disc's own pages are the candidates")
+		uplayArt   = flag.String("uplay-page-assets", "", "directory of files added to the package under Main/, so a substituted page finds the art it refers to")
 		dbPath     = flag.String("db", "acbserver.sqlite", "player database; empty keeps everything in memory and nothing survives a restart")
 		rc4Key     = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
 		logDir     = flag.String("log-dir", "logs", "directory for per-run log files; empty disables writing one")
@@ -491,6 +492,12 @@ func run(ctx context.Context) error {
 			return err
 		}
 		content.Page = page
+		if assets, err := uplay.LoadPageAssets(*uplayArt); err != nil {
+			return err
+		} else if len(assets) > 0 {
+			content.PageAssets = assets
+			log.Info("uplay page assets will be added", "dir", *uplayArt, "files", len(assets))
+		}
 		log.Info("uplay start page will be substituted",
 			"file", *uplayPage, "bytes", len(page), "entry", uplay.MainPageEntry,
 			"note", "the rest of the package is served as it came, so a failure now is the page's")
