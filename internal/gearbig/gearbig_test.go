@@ -2,6 +2,7 @@ package gearbig
 
 import (
 	"bytes"
+	"compress/zlib"
 	"encoding/binary"
 	"strings"
 	"testing"
@@ -157,5 +158,74 @@ func TestWriteRefusesAStaleLength(t *testing.T) {
 func TestRejectsSomethingElse(t *testing.T) {
 	if _, err := Read([]byte("not an archive at all, not even close")); err == nil {
 		t.Fatal("accepted a non-archive")
+	}
+}
+
+// A compressed archive that came back unchanged must be written back as the
+// identical file.
+//
+// This matters because our deflate is not the one the originals were made
+// with: they came from stock zlib at level 6, and Go's compress/flate matches
+// that at no level. Until an encoder that does exists, returning the stream we
+// were handed is the only way an untouched round trip is exact -- and an
+// archiver that cannot give back what it was given is hard to trust.
+func TestCompressedRoundTripIsExact(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zlib.NewWriter(&buf)
+	if _, err := zw.Write(build(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	original := buf.Bytes()
+
+	a, err := Read(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.Compressed {
+		t.Fatal("the wrapper was not noticed")
+	}
+
+	got, err := a.Write()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(original, got) {
+		t.Errorf("compressed round trip differs: %d bytes in, %d out", len(original), len(got))
+	}
+}
+
+// Once a file changes, the stream has to be re-encoded. The result will not be
+// byte-identical to anything, but it must still be a readable archive carrying
+// the edit.
+func TestEditedArchiveIsReEncodedAndValid(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zlib.NewWriter(&buf)
+	zw.Write(build(t))
+	zw.Close()
+
+	a, err := Read(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Find("second.bin").Data = []byte("EDITED")
+	a.Relayout()
+
+	got, err := a.Write()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(got, buf.Bytes()) {
+		t.Fatal("an edited archive came back as the original stream")
+	}
+
+	b, err := Read(got)
+	if err != nil {
+		t.Fatalf("the re-encoded archive does not read back: %v", err)
+	}
+	if f := b.Find("second.bin"); f == nil || string(f.Data) != "EDITED" {
+		t.Error("the edit did not survive re-encoding")
 	}
 }

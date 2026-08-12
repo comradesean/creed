@@ -336,9 +336,32 @@ Main.pkz.cpf            2783601 bytes  sha1 2b85d300…  IDENTICAL  121/121 name
 UPlayBrowserMedia.ubf  10623460 bytes  sha1 69c6329c…  IDENTICAL  112/112 named
 ```
 
-The zlib wrapper is a separate matter. Reproducing a deflate stream byte-exactly needs the encoder
-the original was made with, and ours is not it -- `Main.pkz.cpf` recompresses to a different length.
-So the round trip is measured on the archive inside the wrapper, which is the form the game reads.
+### The zlib wrapper
+
+`Main.pkz.cpf` was produced by **stock zlib at level 6**, its default. Compressing the archive with C
+zlib at that level reproduces the file byte for byte:
+
+```
+level 6  →  2,092,945 bytes, sha1 8414b692172d214638f382cae2429a60e60eef51   EXACT MATCH
+```
+
+Other levels do not, so the setting is pinned rather than guessed: level 5 gives 2,095,645 and level
+7 gives 2,092,047.
+
+Go's `compress/flate` is a different implementation and matches C zlib at **no** level — its level 6
+gives 2,105,735 and even level 9 gives 2,104,704, larger than zlib's level 6. So the wrapper cannot
+currently be regenerated in pure Go, only reproduced by handing back the original stream.
+
+`gearbig` therefore keeps the bytes it was given and returns them when nothing changed, which makes
+an untouched round trip exact for the file as well as the archive:
+
+```
+file  2092945 bytes, sha1 8414b692…  round trip IDENTICAL
+```
+
+`gearbig.Deflate` is a variable so a byte-faithful encoder can replace it without touching anything
+else. Until one exists, an archive whose contents changed is re-encoded to a valid but different
+stream — which the client does not care about, since it only inflates.
 
 The disc archive's top-level directories are `Splash`, `StartLoadingPage`, `connecting`,
 `UplayLinkApp`, `PS3`, `UplayFonts`, `Movies`, `shaders`, `resource`, `theme`. **There is no `Main`** —

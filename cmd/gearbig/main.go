@@ -248,7 +248,24 @@ func verify(path string) error {
 	if !equal(original, rebuilt) {
 		return fmt.Errorf("round trip does NOT match")
 	}
-	fmt.Println("  round trip   IDENTICAL")
+	fmt.Println("  archive      round trip IDENTICAL")
+
+	if wrapped {
+		// And the file as it sits on disk, wrapper included.
+		b, err := gearbig.Read(raw)
+		if err != nil {
+			return err
+		}
+		whole, err := b.Write()
+		if err != nil {
+			return err
+		}
+		fmt.Printf("  file         %d bytes, sha1 %s\n", len(whole), sha(whole))
+		if !equal(raw, whole) {
+			return fmt.Errorf("the compressed file does NOT match: %d bytes out vs %d in", len(whole), len(raw))
+		}
+		fmt.Println("  file         round trip IDENTICAL")
+	}
 
 	named := 0
 	for _, f := range a.Files {

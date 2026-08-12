@@ -84,7 +84,7 @@ func patchPackage(cpf []byte, vars PatchVars) ([]byte, error) {
 	}
 
 	var out bytes.Buffer
-	zw, err := zlib.NewWriterLevel(&out, zlib.BestCompression)
+	zw, err := zlib.NewWriterLevel(&out, zlib.DefaultCompression)
 	if err != nil {
 		return nil, err
 	}
@@ -124,8 +124,6 @@ func configWindow(big []byte) (start, end int, err error) {
 	}
 	return start, marker + closing + len("</data>"), nil
 }
-
-var emptyElement = regexp.MustCompile(`<([A-Za-z]+)></([A-Za-z]+)>`)
 
 func patchConfigXML(big []byte, vars PatchVars) ([]byte, error) {
 	start, end, err := configWindow(big)
