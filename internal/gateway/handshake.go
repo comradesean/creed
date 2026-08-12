@@ -437,12 +437,21 @@ func (h *Handshake) onConnect(ctx context.Context, peer net.Addr, p *prudp.Packe
 	// with no challenge, against two on the player port carrying one.
 	answer := challenge.Answer()
 
-	if p.Source.Port != trackingVPort {
-		// A ticket is the second way identity reaches a connection, and it is
-		// how the secure port learns who the client is without having witnessed
-		// the login that happened on the other port.
-		conn.identify(challenge.PrincipalID, conn.Name)
-	}
+	// A ticket is the second way identity reaches a connection, and it is how
+	// the secure port learns who the client is without having witnessed the
+	// login that happened on the other port.
+	//
+	// This is not conditional on the virtual port. It used to skip port 14 on
+	// the grounds that telemetry connects there, but the telemetry CONNECT
+	// carries no payload and has already returned above -- so the only thing
+	// the condition ever excluded was a real ticketed login that happened to
+	// arrive on that port. The Uplay browser is exactly that: it connects on
+	// 14 with a ticket, and dropping its identity left UbiAccountManagement
+	// answering with an empty account, which is as good as never signing in.
+	//
+	// identify ignores a zero principal, so an unidentified CONNECT still
+	// costs nothing here.
+	conn.identify(challenge.PrincipalID, conn.Name)
 
 	log.InfoContext(ctx, "CONNECT",
 		"vport", p.Source,

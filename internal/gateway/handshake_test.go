@@ -277,6 +277,60 @@ func TestConnectChallengeIsAnswered(t *testing.T) {
 	}
 }
 
+// The Uplay browser presents its ticket on virtual port 14, the same port the
+// telemetry pseudo-user uses. Identity must still bind: telemetry opens with an
+// empty CONNECT and never reaches this code, so a payload arriving here is a
+// real login whichever port carried it.
+//
+// When this regressed, UbiAccountManagement.GetAccount answered with an empty
+// account and an all-zeros identifier, the browser had nobody to ask about, and
+// it sat on its pre-login screen making no web service calls at all.
+func TestTicketedConnectOnTheTrackingPortStillIdentifies(t *testing.T) {
+	h, codec := newTestHandshake()
+
+	const (
+		wantPID       = uint32(0x10000)
+		wantCID       = uint32(3)
+		wantChallenge = uint32(0x11223344)
+	)
+
+	plain := make([]byte, 12)
+	binary.LittleEndian.PutUint32(plain[0:4], wantPID)
+	binary.LittleEndian.PutUint32(plain[4:8], wantCID)
+	binary.LittleEndian.PutUint32(plain[8:12], wantChallenge)
+
+	sealed := rc4Seal(t, h.SessionKey, plain)
+
+	payload := make([]byte, 0, 8+len(sealed))
+	payload = binary.LittleEndian.AppendUint32(payload, 0)
+	payload = binary.LittleEndian.AppendUint32(payload, uint32(len(sealed)+16))
+	payload = append(payload, sealed...)
+	payload = append(payload, make([]byte, 16)...)
+
+	raw, err := codec.Encode(&prudp.Packet{
+		Source:  prudp.VPort{Type: prudp.StreamOldRVSec, Port: trackingVPort},
+		Dest:    prudp.VPort{Type: prudp.StreamOldRVSec, Port: 1},
+		Type:    prudp.TypeConnect,
+		Flags:   prudp.FlagNeedAck | prudp.FlagHasSize,
+		Payload: payload,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := codec.Decode(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := h.HandlePacket(t.Context(), &recorder{}, testPeer(), p); err != nil {
+		t.Fatalf("HandlePacket: %v", err)
+	}
+
+	if got := h.Registry.Get(testPeer()).PrincipalID; got != wantPID {
+		t.Errorf("principal ID = %#x, want %#x -- the browser's identity was discarded", got, wantPID)
+	}
+}
+
 // A CONNECT we cannot decrypt must still be answered. Refusing to reply would
 // strand the client, and the payload being unreadable is exactly the situation
 // we expect while the session key is unconfirmed.
