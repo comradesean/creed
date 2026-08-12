@@ -575,6 +575,79 @@ Slot 3 is reachable, and its path carries **no PlayStation Network or ticket che
 not in the gate. The job's ordered call sequence is **not yet decoded**, and neither is where an action
 of type 4 is created — those are the two things between here and a working login.
 
+### The overlay's boot sequencer
+
+The object at `[singleton+8]` (allocated `0x110e78`, constructed `0x1687d0`) is a linear step machine,
+not the command dispatcher it was first read as. `+0x24` is the current step, `+0x28` its status
+(0 not started, 1 running, 2 succeeded, 3 failed), `+0x2C` the step to stop at, `+0x30` a skip-list.
+`0x111304` runs one step per frame from the main loop; `0x169058` is `IsFinished()`, i.e. step 10.
+
+Boot order, from the transition table at `0x169108`–`0x169274`:
+
+```
+0 → 1 → 2 → 3 → 9 → 4 → 5 → 6 → 7 → 10        8 is the error branch
+```
+
+| step | handler | what it is |
+|---|---|---|
+| 3 | `0x16c794` | Rendez-Vous connect, using RVKey and RVServiceId |
+| 9 | `0x16bcb0` | LSP web request, query `UPLAY_START version=Uplay&…&Advset=FreeTime` at `0x489BD4` |
+| **4** | `0x16b8f4` | **login** — arms the job, then polls `RVOS+0x84` for 2 (success) or 3 (error) |
+| 5 | `0x16b574` | same shape as 4, on a different slot |
+| 6 | `0x16b010` | loads `Splash/Splash.feu` |
+| 7 | `0x16a924` | loads `StartLoadingPage/StartLoadingPage.feu` |
+
+**A failed step sets `currentStep = 10` and aborts the machine**, so anything after it never runs.
+
+Two config keys change this, and both matter to us. `usrtoken` / `LoginToken` (getter `0x10749c`)
+puts **steps 4 and 5 in the skip-list** — supply a login token and the entire signin is skipped, which
+would leave `RVOS+0x8A` clear and the Login button permanently dead. We do not advertise it.
+`nosplash` / `SkipSplashPage` skips step 6 only. A third, `bypass` / `ByPassLSPServer` (getter
+`0x10a3a0`), is **not yet traced**, and whether it gates step 9 — and whether it is read from a file we
+serve or from the browser's command line — is the open question, because the first case is a lever we
+already control and the second is not.
+
+**Measured against the live server: the sequencer never gets past step 4 or 5.** `Splash.feu` and
+`StartLoadingPage.feu` have never been requested in any session, so steps 6 and 7 have never run.
+Everything the overlay does fetch — `Main.pkg`, `Main.pkz.cpf`, `iconList.xml`, `en-us.xml` — belongs
+to the browser package's own subsystem, not to this machine.
+
+### What the login job asks for
+
+Step 4 starts `JobSonyNPLogin` (`SonyNPClient.cpp:309`, vtable `0x4E2FA8`). Jobs here have no `Start`
+slot; they run a named step machine, each step a `{OPD*, 0, const char* name}` triple, so the steps
+self-label. The job issues **exactly two RMC calls**:
+
+| # | protocol | method | issued by |
+|---|---|---|---|
+| 1 | 10 Authentication | 1 `Login`, or 2 `LoginEx` when `[job+0xE4] != 0` | `JobTicketManagerLogin::InitiateLogin` `0x2CCC18` |
+| 2 | 11 SecureConnection | 1 `Register`, or 4 `RegisterEx` | `JobBackEndServicesLogin::RegisterURLs` `0x2D0FCC` |
+
+`Login`'s reply is decoded at `0x44AD84` as **five values, all required**: `retval` u32,
+`pidPrincipal` u32, `pbufResponse` Buffer, `RVConnectionData`, `strReturnMsg` String. `Register`'s is
+decoded at `0x2EDDF0` as **three**: `retval` u32, `pidConnectionID` u32, `urlPublic` StationURL. Any
+missing value fails the call with `0x80010002` and the CallContext never reaches state 2.
+
+**This server already answers both with exactly those fields**, so the two calls are not the problem.
+There is also a deadline at `JobSonyNPLogin+0x180`: miss it and the job aborts with `0x8001000B`
+having sent nothing, which is worth remembering when a run looks like silence.
+
+`RequestTicket` (protocol 10 method 3) is **not** on the login path; its only caller is
+`JobManageAccount::CallChangePasswordByGuest`.
+
+### The server cannot start the login itself
+
+Quazal is bidirectional, so the obvious idea is to have the server call the client and start the job.
+It does not work, and this is settled rather than assumed. Only **three** decoders in the whole binary
+accept inbound requests (`0x2c5430`, `0x2e8a4c`, `0x2e8c98`), all match method id 1 only, and all stay
+inside the transport library — none calls into the Uplay or RVOS range at all. UplayWin's decoder
+`0x13f390` is response-only: a request without the `0x8000` bit fails every comparison and falls into
+an error path that logs a string and returns.
+
+The discriminator is that `0x8000` bit on the method id, tested inside each protocol's decoder rather
+than in the dispatcher. So the only lever the server has on this machinery is **replies that drive an
+outstanding CallContext to state 2** — never a call into the client.
+
 ### Protocol ids
 
 Read from the `SetProtocolID` (`0x2e5330`, `stb r4,24(r3)`) call sites:
