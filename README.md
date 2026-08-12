@@ -27,6 +27,7 @@ internal/auth      Kerberos tickets, Sony NP and Ubisoft authentication
 internal/obs       logging: levels, output formats, per-run files
 internal/scimitar  the block container and its LZSS codec
 internal/gearbig   the GEAR BigFile archive format
+internal/zlibexact  zlib, transpiled to Go, for byte-identical archives
 internal/settings  builds the settings archive from XML at startup
 internal/schema    the client's reflection table, for validating settings
 internal/services  one file per cluster of RMC protocols
@@ -87,6 +88,13 @@ protocol comparison. It is not used at runtime and is not part of the build.
 
 MIT, see `LICENSE`.
 
-All code here is original. Other Quazal server implementations were consulted for protocol
-behaviour but none was copied, which is what leaves the licence unencumbered — several of them are
-AGPL-3.0 or GPL-2.0 and vendoring one would have imposed those terms on this server.
+All code here is original, with one exception noted below. Other Quazal server implementations were
+consulted for protocol behaviour but none was copied, which is what leaves the licence unencumbered —
+several of them are AGPL-3.0 or GPL-2.0 and vendoring one would have imposed those terms on this
+server.
+
+The exception is `internal/zlibexact`: the zlib compression library, mechanically transpiled to Go
+and redistributed under [zlib's own licence](internal/zlibexact/LICENSE), which is permissive and
+compatible with this one. It is there because the game's archives were produced by C zlib and Go's
+`compress/flate` reproduces its output at no level, so repacking one without it yields a valid but
+visibly different file.

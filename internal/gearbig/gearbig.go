@@ -40,6 +40,8 @@ import (
 	"io"
 	"sort"
 	"strings"
+
+	"github.com/comradesean/acb-server/internal/zlibexact"
 )
 
 // Magic is the 16-byte tag every archive opens with.
@@ -94,32 +96,25 @@ type Archive struct {
 	source []byte
 }
 
+// DefaultLevel is the zlib level the shipped archives were made with.
+//
+// It is not a guess: compressing the downloaded package with C zlib at level 6
+// reproduces the original file byte for byte, sha1 and all, and no other level
+// comes close -- 5 gives 2,095,645 bytes and 7 gives 2,092,047 against the
+// original's 2,092,945.
+const DefaultLevel = 6
+
 // Deflate wraps an archive in a zlib stream.
 //
-// The archives shipped with this title were produced by stock zlib at level 6,
-// its default: compressing the downloaded package with C zlib at that level
-// reproduces the original file byte for byte, sha1 and all. Go's
-// compress/flate is a different implementation and matches it at no level, so
-// this cannot currently regenerate an original stream -- only an equivalent
-// one.
+// It uses internal/zlibexact rather than compress/zlib, because the standard
+// library's flate is a different implementation and matches C zlib at no level
+// -- its 6 and even its 9 are both larger than zlib's 6. Byte-exactness is what
+// lets a repacked archive be indistinguishable from one the original tools
+// made.
 //
-// It is a variable so that a byte-faithful encoder can replace it without
-// touching anything else here.
+// It is a variable so a caller can substitute a different encoder.
 var Deflate = func(archive []byte) ([]byte, error) {
-	var buf bytes.Buffer
-	// DefaultCompression is level 6, which is what the originals used. It will
-	// not match byte for byte, but it is the right thing to aim at.
-	zw, err := zlib.NewWriterLevel(&buf, zlib.DefaultCompression)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := zw.Write(archive); err != nil {
-		return nil, err
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	return zlibexact.Compress(archive, DefaultLevel)
 }
 
 // Inflate returns the archive bytes with any zlib wrapper removed, and whether

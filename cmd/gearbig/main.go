@@ -265,6 +265,20 @@ func verify(path string) error {
 			return fmt.Errorf("the compressed file does NOT match: %d bytes out vs %d in", len(whole), len(raw))
 		}
 		fmt.Println("  file         round trip IDENTICAL")
+
+		// The above can be satisfied by handing back the stream we were given,
+		// so it does not on its own show the encoder works. Re-encode from the
+		// archive alone and compare that too -- this is the path pack takes,
+		// where there is no original stream to return.
+		reencoded, err := gearbig.Deflate(original)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("  re-encoded   %d bytes, sha1 %s\n", len(reencoded), sha(reencoded))
+		if !equal(raw, reencoded) {
+			return fmt.Errorf("re-encoding does NOT reproduce the original stream")
+		}
+		fmt.Println("  re-encoded   IDENTICAL (compressor reproduces the original)")
 	}
 
 	named := 0
