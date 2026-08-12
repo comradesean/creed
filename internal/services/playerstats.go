@@ -255,7 +255,7 @@ func (h *HermesPlayerStats) readPlayerStats(ctx *rmc.Context, req *rmc.Message) 
 				// We send what the client would send for the same part, on the
 				// standing principle that a consumer we have not found should
 				// see the value it expects.
-				w.I8(submitByte(q.StatID))
+				w.I8(writePolicy(q.StatID))
 
 				// Two further values, decoded into the part record at +0x20
 				// and +0x30 and never read. Every one of the 114 variant-getter
@@ -454,27 +454,36 @@ func readSubmittedValue(r *qtypes.Reader) (uint32, error) {
 	return value, nil
 }
 
-// Submission-path byte values, as the client's own two producers write them.
+// Write policies. The byte after the first value says how the receiver should
+// merge it, and the name is the client's own: the DDL tree compiled into this
+// title's EBOOT.elf declares PlayerStatistics::Statistic ending in
+// "int8 typeValue; int8 writePolicy", which is field for field this structure.
 const (
-	// submitBulk is what the end-of-match writer at 0x23caa0 stamps on every
-	// one of the twenty-five parts it sends.
-	submitBulk = 2
+	// policyReplace marks an absolute lifetime total. The client stamps it on
+	// all twenty-five parts of the end-of-match block at 0x23caa0, which it
+	// builds by adding the match to the block we last sent it -- so the figure
+	// it carries supersedes whatever we hold.
+	policyReplace = 2
 
-	// submitExperience is what 0x266310 stamps on its single measurement,
-	// statistic 1 part 1.
-	submitExperience = 0
+	// policyAccumulate marks a single match's earnings, to be added. The
+	// client stamps it on the one measurement it cannot report as a total:
+	// experience, at 0x266310. It keeps no lifetime experience block, so it
+	// has nothing but the delta to send.
+	policyAccumulate = 0
 )
 
-// submitByte returns the byte the client itself would write for a statistic.
+// writePolicy returns the policy the client itself would stamp on a statistic.
 //
-// Nothing reads it in the direction we send, so this buys nothing today. It
-// costs nothing either, and it keeps the reply consistent with the only two
-// examples of this field we have.
-func submitByte(stat uint32) int8 {
+// Nothing reads it in the direction we send, and no byte we send can influence
+// one the client sends later -- all twenty-six of its submission call sites
+// pass a literal. So this changes nothing today. It costs nothing either, and
+// it keeps our reply consistent with the only two examples of the field that
+// exist.
+func writePolicy(stat uint32) int8 {
 	if stat == StatExperience {
-		return submitExperience
+		return policyAccumulate
 	}
-	return submitBulk
+	return policyReplace
 }
 
 // Variant type tags. The byte trailing a value says how to read it, and the
@@ -514,7 +523,15 @@ func writeStatValue(w *qtypes.Writer, v statValue) {
 // client from the settings archive as numeric localisation identifiers, and the
 // PC reference server calls every field UnkInt.
 //
-// Valid identifiers are 1 to 5 and 9 to 28. Six, seven and eight do not exist.
+// The client REQUESTS 27 identifiers (1-7, 11, 22, 9, 10, 12..28) and SUBMITS
+// 25 (1-5, 9..28). Only 8 appears in neither. We answer whatever the request
+// asks for rather than working from a fixed list, which is what keeps 6 and 7
+// from being a problem.
+//
+// What we return is not a display. The client copies it into a lifetime block,
+// adds the finished match to that copy, and submits the result back as the new
+// total -- so a wrong figure here is not shown wrong once, it is written back
+// as truth and never corrected. See docs/field-semantics.md.
 const (
 	// StatExperience is part 1 OF STATISTIC 1 -- experience, which the XP curve
 	// in levelxpmanager turns into a level, which becomes the player's
@@ -548,20 +565,36 @@ const (
 	PartChasesTriggered  = 24
 	PartEscapesWon       = 26
 	PartEscapesTriggered = 27
+
+	// PartKillScore is the lifetime total of score awarded for kills. The
+	// player never sees it: its only role is to be the numerator of the
+	// "Average Kill Score" screen, which the client computes as this divided
+	// by PartAllTimeKills.
+	//
+	// It is a raw counter despite only ever being shown divided -- one writer,
+	// accumulated with += at 0x238704, never recomputed.
+	PartKillScore = 11
 )
 
-// The identifiers the game never displays.
+// The identifiers the game never displays as sent.
 //
-// Parts 3, 10, 12, 16, 18, 22, 25 and 28 are the derived figures -- averages,
-// ratios and percentages. The interface recomputes every one of them from the
-// raw counters rather than showing what we send, so nothing we put in them is
-// ever read by a player. They still have to be present and consistent, because
-// the client folds them into the totals it submits back.
+// Parts 3, 10, 12, 16, 18, 22, 25 and 28 are the derived figures. The client
+// recomputes all of them at 0x238608 from the block's own raw counters before
+// submitting, so what we put in them affects only what the screen shows until
+// the next match ends -- the raw counters are what accumulate and persist.
 //
-// Part 21 is submitted by the client and never requested, so it can appear
-// nowhere. Part 11 is the one plain counter still unexplained: the screen's
-// "Average Kill Score" fits no pattern the probe established, and guessing it
-// is exactly the habit this project keeps being burned by.
+// Every formula is trunc(a*100/b + 0.5), a rounded percentage in hundredths,
+// except part 22 which has no *100 and is therefore a plain average:
+//
+//	 3  AllTimeScore / SessionsPlayed        16  Kills / SessionsPlayed
+//	10  SessionsWon  / SessionsPlayed        18  Stuns / SessionsPlayed
+//	12  Kills / Deaths        (lifetime)     22  PartKillScore / Kills  (no *100)
+//	15  Kills / Deaths        (best match)   25  ChasesWon / ChasesTriggered
+//	                                         28  EscapesWon / EscapesTriggered
+//
+// Part 21 is submitted and never requested, so nothing we send for it can be
+// read. Its source is a match event count like any other; what it counts is
+// still unnamed.
 
 // packDateTime encodes a time the way Quazal does: a single 64-bit value with
 // the fields bit-packed rather than an epoch offset.

@@ -402,21 +402,60 @@ recorded "2, or 0 on statistic 1" from captured traffic before the producer was 
 The helper does not test it. `0x13cdc38` passes it through to `0x13cd42c`, which stores it into the
 staged part record (`0x13cd49c stw r27, 0x98(r1)`) with no comparison and no branch anywhere.
 
-**What it means is not established.** Two readings fit equally:
+**Its name is `writePolicy`, and it says how the server should merge the value.**
 
-- **Provenance** — which subsystem produced the submission.
-- **Merge policy** — how a server should fold it in. `2` marks the bulk block, which is absolute
-  lifetime totals that must *replace* what we hold; `0` could mark a delta to *add*. This would
-  explain why the value is constant per call site rather than per part.
+The name comes from a retail binary rather than from guesswork. `docs/ddl/EBOOT.ddl.json` — the DDL
+tree compiled into this title's own `EBOOT.elf`, version `1.2.4.36646` — declares:
 
-The producer side cannot separate them, because the client never reads its own byte back. What would
-settle it is a live experiment: submit the same experience figure twice and see whether the displayed
-total moves once or twice.
+```
+namespace PlayerStatistics
+  class Statistic : Data {
+    int8 propertyId; int32 valueInt; string valueString; float valueFloat;
+    int8 typeValue; int8 writePolicy;
+  }
+  protocol PlayerStatisticsProtocol {
+    (1) WritePlayerStats(in int32 boardId, in uint32 pid, in std_list<Statistic> playerStats);
+  }
+```
 
-*Consequence for what we send.* We currently write `2` on every part of every reply, including
-statistic 1 part 1, where the client itself would write `0`. Nothing reads it on the receive path, so
-this is cosmetic — but our standing policy is to mirror what the client writes, against the
-possibility of a consumer we have not found.
+Field for field this is our layout: `propertyId` is the part identifier, the three value fields plus
+`typeValue` are the variant and its tag, `boardId` is the statistic, and **`writePolicy` sits
+immediately after `typeValue`** — exactly where our byte sits.
+
+*Caveat, stated plainly:* this is a simpler, flatter declaration than the Hermes protocol
+`mp_scimitar_fin.elf` actually calls, which nests the variant. Identifying our byte with
+`writePolicy` is therefore an inference — but from a name Ubisoft compiled into this game, over a
+structure with the same members in the same order. The DDL declares no enum, so `0` and `2` remain
+unnamed.
+
+**Provenance is refuted; merge policy is right.** The decisive point is that *both producers are the
+same function at the same instant* — `0x266310` and `0x266504`/`0x266568` all live in the routine
+entered at `0x26607c` and fire back to back. There is no second subsystem.
+
+Two things then support the merge reading positively:
+
+- **The client keeps a lifetime total for boards 10 and 11 and keeps none for experience.** It loads
+  our reply into the 100-byte blocks, adds the match, and returns the absolute total. Statistic 1 is
+  never loaded into a block, so for experience the client has only this match's earnings to send —
+  and the server must add them.
+- **The experience figure is a consume-once latch.** Its getter at `0x3ea198` stamps two flags on
+  read; the sibling accessors for match score (`0x3ea184`) and best session score (`0x3ea168`) do
+  not. That is the signature of a value that must not be counted twice, which is a hazard only for
+  something the receiver adds.
+
+So: **`2` means the value is an absolute lifetime total, replace what you hold. `0` means it is this
+match's delta, add it.** The correlation holds across all 26 call sites and is forced by what the
+client does and does not keep.
+
+*Still inference:* the client never reads its own byte back, so nothing proves the server is meant to
+branch on it rather than on the statistic identifier. The live experiment settles it — submit the
+same experience figure twice and see whether the displayed total moves once or twice.
+
+**Round-trip is impossible, and that is proved.** All 26 call sites pass `r7` as a literal `li`, so
+no byte we send can influence a byte the client later submits. What we put in this field on the
+receive path cannot change behaviour. We still send what the client would send for the same
+statistic, on the standing principle that a consumer we have not found should see the value it
+expects.
 
 ### What each part identifier actually is
 
@@ -455,18 +494,96 @@ statistic 1, elapsed time on statistics 10 and 11. That was claimed by the refer
 and unverified until this test; it is now confirmed, and it is why a decoder must never key a part on
 its identifier alone.
 
-**Parts 3, 10, 12, 16, 18, 22, 25 and 28 never appear on any screen.** They are the derived figures --
-averages, ratios, percentages -- and the interface recomputes every one of them from the raw counters
-rather than displaying what we send. `Kills/Deaths Ratio` showed 0.93, which is 26÷28; `Percentage of
-Escapes Won` showed 96%, which is 52÷54. So these eight exist for the submission arithmetic and are
-inert as far as the display is concerned. They still have to be sent, and sent consistently, because
-the client folds them into what it submits back.
+### What we send is the seed of a read-modify-write loop
 
-**Part 21 appears nowhere**, as expected: the client submits it and never asks for it back.
+This is the most important fact about the whole protocol and it is easy to miss while cataloguing
+which individual bytes have no reader.
 
-**Part 11 is unexplained.** `Average Kill Score` showed 1, which fits neither the doubled nor the
-undoubled pattern, and 11 is the only plain counter left unaccounted for. Not established; do not
-guess it.
+The client `memcpy`s our reply into two 100-byte blocks it keeps at `manager+0x2640` (statistic 11)
+and `manager+0x26a4` (statistic 10) -- the copy is at `0x2625b8`/`0x2625d8` with `r5 = 0x64`, fed by
+the reader at `0x24fab0`. At the end of a match `0x238608` **adds the match to that copy**, and
+`0x23caa0` submits the result back as the new lifetime total.
+
+So a wrong value in our reply is not displayed wrong once. The client adds a real match to it and
+writes it back as truth, and nothing ever corrects it. **Errors here are laundered into permanence.**
+
+That is the sense in which the part values are the opposite of inert, and it is a different question
+from whether any particular byte beside them has a consumer.
+
+One consequence worth separating out: `0x238608` **recomputes** every derived part from the block's
+own raw counters before submitting. So the derived values we send are overwritten and only affect
+what the screen shows before the next match ends. **The raw counters we send are what accumulate and
+persist.** Get those right first.
+
+### The derived parts, and their formulas
+
+**Parts 3, 10, 12, 16, 18, 22, 25 and 28 never appear on any screen as sent.** The interface
+recomputes them, and the arithmetic is recovered from `0x238608`. The float constants are `100.0` at
+`0x1c6743c` and `0.5` at `0x1c67440`, so the idiom throughout is `trunc(a * 100 / b + 0.5)` -- a
+percentage in hundredths, rounded.
+
+| Part | Block offset | Formula |
+|---|---|---|
+| 3 | `+0x08` | `round(AllTimeScore × 100 / SessionsPlayed)` |
+| 10 | `+0x18` | `round(SessionsWon × 100 / SessionsPlayed)` — **win percentage** |
+| 12 | `+0x20` | `round(Kills × 100 / Deaths)` — **lifetime K/D, ×100** |
+| 15 | `+0x2c` | running `max` of `round(matchKills × 100 / matchDeaths)` — best K/D, ×100 |
+| 16 | `+0x30` | `round(Kills × 100 / SessionsPlayed)` |
+| 18 | `+0x38` | `round(Stuns × 100 / SessionsPlayed)` |
+| 22 | `+0x48` | `round(part11 / Kills)` — **the only one with no ×100** |
+| 25 | `+0x54` | `round(ChasesWon × 100 / ChasesTriggered)` |
+| 28 | `+0x60` | `round(EscapesWon × 100 / EscapesTriggered)` |
+
+The probe corroborates all three conventions at once: `Kills/Deaths Ratio` showed 0.93 = part 12 =
+`trunc(26×100/28 + 0.5)` = 93 shown as hundredths; `Percentage of Escapes Won` showed 96% = part 28 =
+`trunc(52×100/54 + 0.5)`; and `Average Kill Score` showed a bare `1` rather than `0.01` precisely
+because part 22 is the one formula without the ×100.
+
+**Part 21 is submitted and never requested.** Its source is match-record `+0xd6` (`0x238690`),
+accumulated with `+=` like kills and stuns -- so it is a plain event count, not a derived figure.
+What event it counts is still unnamed.
+
+### Part 11 -- the lifetime kill-score total
+
+**Established.** It is a raw lifetime total of the score awarded *for kills*, and the player never
+sees it directly: its only role is to be the numerator of `Average Kill Score`, which is part 22.
+
+```
+00238704  lwzu  r9, 0x1c(r10)    ; block+0x1c = part 11
+00238708  lwz   r0, 0xb0(r6)     ; match record +0xb0
+0023870c  add   r9, r9, r0
+00238710  stw   r9, 0(r10)       ; +=, not max
+```
+
+Part 22's divisor is part 13, All-Time Kills, and the quotient is stored without the ×100
+(`0x2388cc`–`0x238910`). Under the probe part 11 summed to 22 across both boards and kills to 26, so
+`trunc(22/26 + 0.5)` = **1** -- exactly what the screen showed. That closes the arithmetic that made
+this part look anomalous.
+
+Corroborating: the request list at `0x23d064` asks in the order `1,2,3,4,5,6,7,`**`11,22,`**`9,10,12,…`
+-- 11 and 22 pulled out of sequence and requested as an adjacent pair, numerator beside quotient.
+
+**Part 11 is a third class this document did not have.** It is not derived: it has exactly one writer,
+uses `+=` rather than `max`, and nothing recomputes it. It is not write-only like part 21. It is
+*accumulated and requested, but only ever shown divided.*
+
+*Inference, not proof:* that `+0xb0` is specifically **kill** score. The instruction that writes
+`+0xb0` was not found -- that whole field group appears to be filled wholesale from the peer-to-peer
+end-of-match report, outside the statistics module. The reasoning is that it is the numerator over
+kills and over nothing else, that it is the only 32-bit magnitude among `u16` event counts at
+`+0xb8`–`+0xd6`, and that it comes from a different source than All-Time Score (which is
+`obj[0x24] − obj[0x28]` via `0x3ea184`). What would settle it: serve part 11 = 500 with kills = 10
+and see whether `Average Kill Score` reads 50.
+
+### The part identifiers are not one set
+
+`6`, `7` and `8` were recorded here as not existing. That is wrong for two of them. The client
+**requests 27 identifiers** at `0x23d064` -- `1,2,3,4,5,6,7,11,22,9,10,12,…,28` -- and **submits 25**
+at `0x23caa0` -- `1,2,3,4,5,9,…,28`. Only `8` is absent from both.
+
+So `6` and `7` are requested-but-never-submitted, and a reply must be prepared to answer them. We
+already are, because we echo whatever identifiers the request asked for rather than working from a
+fixed list -- but the asymmetry is real and the old wording hid it.
 
 `Content Unlocked Progress` and `Challenges Progress` come from the unlock system, not from these
 statistics.
@@ -486,23 +603,29 @@ Three claims this section used to make are **superseded** and are recorded here 
 rediscovered as open questions:
 
 - *"The 28 part identifiers are not established."* Fifteen of them are, plus experience on statistic
-  1 — see the table above. Ten remain unnamed (3, 10, 11, 12, 16, 18, 21, 22, 25, 28), but eight of
-  those are accounted for as the derived figures the interface recomputes, and 21 is write-only.
-  Only **11** is genuinely unexplained.
+  1 — see the table above. The eight derived parts (3, 10, 12, 16, 18, 22, 25, 28) now have their
+  formulas, part 11 is the lifetime kill-score total, and only **21** is left with no meaning at all
+  — and it is submitted but never requested, so it costs us nothing.
 - *"The `x2` suffixes in the PC reference are a guess and nothing supports or refutes a division by
   two."* The doubling is real but it is not scaling: the interface **sums statistics 10 and 11** for
   lifetime totals and takes the **maximum** of the two for records. There is no scaling code because
   there is no scaling — the reference author saw the sum of two boards and named it `x2`.
 - *"The present flag between the first and second value: I did not find the code that reads it."*
   There is no such code on the receive path: the byte is sign-extended into the part record at
-  `+0x18` and nothing reads that offset. It is not a present flag and not a variant tag. But it is
-  not meaningless either — on the *submit* path it takes two values, `2` from the bulk writer and `0`
-  from the experience submission. See above.
+  `+0x18` and nothing reads that offset. It is not a present flag and not a variant tag. It is
+  `writePolicy`, and on the *submit* path it says whether the value replaces or accumulates. See
+  above.
+- *"Part 11 is unexplained; do not guess it."* It is the lifetime kill-score total, accumulated at
+  `0x238704` and consumed as the numerator of part 22. See above.
+- *"Part identifiers 6, 7 and 8 do not exist."* Only 8 does not. The client requests 6 and 7 and
+  never submits them.
 
 What is still open:
 
-- **Part 11.** `Average Kill Score` displayed 1 under the probe, fitting neither the doubled nor the
-  undoubled pattern. Do not guess it.
+- **What match event feeds `+0xb0`**, and therefore whether part 11 is kill score specifically. No
+  store to that field exists in the statistics module.
+- **What part 21 counts.** Source is match-record `+0xd6`, accumulated like any event count, but
+  never requested back and so never displayed.
 - **What distinguishes the three value groups.** They are three identical conversions
   (`0x13d3948`, `0x13d395c`, `0x13d3970`, all calling `0x13ccff4`) and all 114 variant-getter call
   sites in the binary read the first. Whatever the second and third were for, this build does not

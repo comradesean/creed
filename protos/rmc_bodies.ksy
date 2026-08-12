@@ -464,12 +464,30 @@ types:
 
   stat_part:
     doc: |
-      Valid part identifiers are 1 to 5 and 9 to 28 -- 6, 7 and 8 do not exist.
-      Established from both directions: the reader at 0x24fab0 makes 24
-      consecutive FindPart calls filling a 100-byte struct, and the writer at
-      0x23caa0 walks the same struct submitting each field with the matching
-      identifier. Both agree, with slot = id-1 below 6 and id-4 above 8.
-      Identifier 21 is submitted by the client but never read back.
+      WHAT WE SEND HERE IS NOT A DISPLAY. It is the seed of a read-modify-write
+      loop, and that is the single most important thing about this reply.
+
+      The client memcpys it into two 100-byte blocks (0x2625b8 / 0x2625d8 with
+      r5 = 0x64, filled by the reader at 0x24fab0), adds the finished match to
+      that copy at 0x238608, and submits the result back at 0x23caa0 as the new
+      lifetime total. So a wrong value is not shown wrong once -- the client
+      adds a real match to it and writes it back as truth, and nothing ever
+      corrects it. Errors here become permanent.
+
+      One useful split: 0x238608 RECOMPUTES every derived part from the block's
+      raw counters before submitting, so the derived values we send only affect
+      what the screen shows until the next match ends. The raw counters we send
+      are what accumulate and persist.
+
+      The identifier set is not one set. The client REQUESTS 27 identifiers at
+      0x23d064 -- 1,2,3,4,5,6,7,11,22,9,10,12..28 -- and SUBMITS 25 at 0x23caa0
+      -- 1,2,3,4,5,9..28. Only 8 is absent from both. This file used to say 6, 7
+      and 8 do not exist; 6 and 7 are requested and must be answerable, they are
+      simply never submitted. Identifier 21 is the reverse: submitted, never
+      requested.
+
+      Slot arithmetic in the 100-byte block is slot = id-1 below 6 and id-4
+      above 8, agreeing in both directions.
 
       WHAT EACH IDENTIFIER MEANS was recovered by experiment, not from the
       binary: no statistic label of any kind exists in the executable, the UI
@@ -509,19 +527,41 @@ types:
       real data -- but a server writing the same value to both boards will see
       every lifetime figure display doubled.
 
-      Parts 3, 10, 12, 16, 18, 22, 25 and 28 appear on no screen. They are the
-      derived figures, and the interface recomputes each one from the raw
-      counters rather than displaying what we send: Kills/Deaths showed 26/28
-      and Percentage of Escapes Won showed 52/54, both from the counters. They
-      still have to be sent and be consistent, because the client folds them
-      into what it submits back.
+      Parts 3, 10, 12, 16, 18, 22, 25 and 28 appear on no screen as sent: they
+      are the derived figures and the interface recomputes each one. The
+      formulas are recovered from 0x238608, whose constants are 100.0 at
+      0x1c6743c and 0.5 at 0x1c67440, so every one is trunc(a*100/b + 0.5) --
+      a rounded percentage in hundredths -- EXCEPT part 22:
 
-      Part 21 appears nowhere, as expected: the client submits it and never
-      asks for it back.
+        3   round(AllTimeScore * 100 / SessionsPlayed)
+        10  round(SessionsWon  * 100 / SessionsPlayed)   win percentage
+        12  round(Kills        * 100 / Deaths)           lifetime K/D, x100
+        15  max of round(matchKills * 100 / matchDeaths) best K/D, x100
+        16  round(Kills        * 100 / SessionsPlayed)
+        18  round(Stuns        * 100 / SessionsPlayed)
+        22  round(part11 / Kills)                        NO x100
+        25  round(ChasesWon    * 100 / ChasesTriggered)
+        28  round(EscapesWon   * 100 / EscapesTriggered)
 
-      Part 11 is NOT established. Average Kill Score showed 1, which fits
-      neither the doubled nor the undoubled pattern, and it is the only plain
-      counter left unaccounted for. Do not guess it.
+      Part 11 is the LIFETIME KILL-SCORE TOTAL. The player never sees it; its
+      only role is to be the numerator of part 22, "Average Kill Score". It is
+      accumulated at 0x238704 from match record +0xb0 with += rather than max,
+      has exactly one writer, and nothing recomputes it -- so it is a raw
+      counter that happens only ever to be shown divided.
+
+      That closes the arithmetic that made it look anomalous: probed, part 11
+      summed to 22 across both boards and kills to 26, and trunc(22/26 + 0.5)
+      is 1, which is what the screen showed. It showed a bare 1 rather than
+      0.01 because part 22 is the one formula without the x100.
+
+      Not proved: that +0xb0 is specifically KILL score. No store to that field
+      exists in the statistics module; the group looks to be filled wholesale
+      from the peer-to-peer end-of-match report.
+
+      Part 21 is submitted and never requested. Its source is match record
+      +0xd6 (0x238690), accumulated like any event count, so it is a plain
+      counter -- but what it counts is unnamed, and since the client never asks
+      for it back, nothing we send for it can matter.
     seq:
       - id: part
         type: s1
@@ -529,25 +569,44 @@ types:
           Signed. The client sign-extends it with extsb at 0x13d3910.
       - id: value
         type: stat_value
-      - id: flags
+      - id: write_policy
         type: s1
         doc: |
-          A signed byte with no consumer on the RECEIVE path: the client
-          sign-extends it into the part record at +0x18 and nothing reads that
-          offset. This was called a present flag, then a variant type tag. It
-          is neither -- the variant's own tag is the last field of stat_value.
+          How the receiver should merge this value: 2 = it is an absolute
+          lifetime total, replace what you hold; 0 = it is this match's delta,
+          add it.
 
-          On the SUBMIT path it is a two-valued discriminator, and calling it
-          simply inert was wrong. The part-adding helper 0x13cdc38 has 26 call
-          sites. Twenty-five are the bulk end-of-match writer at 0x23caa0,
-          fully unrolled, every one passing a literal 2 with no branch anywhere
-          that could vary it. The twenty-sixth is 0x266310, which submits
-          statistic 1 part 1 -- experience -- and passes 0.
+          The NAME is not ours. docs/ddl/EBOOT.ddl.json, the DDL tree compiled
+          into this title's own EBOOT.elf, declares PlayerStatistics::Statistic
+          as {int8 propertyId; int32 valueInt; string valueString; float
+          valueFloat; int8 typeValue; int8 writePolicy}. Field for field that
+          is this structure, with writePolicy immediately after typeValue --
+          exactly where this byte sits. Caveat: that declaration is flatter
+          than the Hermes protocol the multiplayer binary actually calls, so
+          the identification is an inference, though from a name Ubisoft
+          compiled into this game. The DDL declares no enum, so 0 and 2 are
+          still unnamed values.
 
-          So the two values track the two producers, not the two parts. What
-          the distinction MEANS is not established: it is either provenance, or
-          a merge policy separating the absolute lifetime block from a delta.
-          The client never reads its own byte back, so the binary cannot say.
+          The two producers are both in the routine at 0x26607c and fire back
+          to back, which rules out the earlier reading that the byte recorded
+          which subsystem submitted. What supports the merge reading: the
+          client keeps a lifetime block for statistics 10 and 11 and keeps none
+          for statistic 1, so for experience it can only send this match's
+          earnings; and the experience getter at 0x3ea198 stamps a consumed
+          flag its siblings do not, which is what a value guards itself with
+          when the receiver is going to add it.
+
+          Still inference -- the client never reads its own byte back, so
+          nothing proves a server is meant to branch on it. The experiment that
+          settles it is submitting the same experience figure twice.
+
+          On the RECEIVE path this byte has no consumer at all: it is
+          sign-extended into the part record at +0x18 and nothing reads that
+          offset. Nor can it round-trip -- all 26 submission call sites pass it
+          as a literal, so nothing we send can influence what the client sends
+          later. It was called a present flag and then a variant type tag; it
+          is neither, since the variant's own tag is the last field of
+          stat_value.
       - id: value2
         type: stat_value
         doc: |
