@@ -26,22 +26,38 @@ func adler32_fast(adler int32, buf []byte) int32 {
 
 		for len(chunk) >= 16 {
 			sub := chunk[:16]
-			s1 += uint32(sub[0]); s2 += s1
-			s1 += uint32(sub[1]); s2 += s1
-			s1 += uint32(sub[2]); s2 += s1
-			s1 += uint32(sub[3]); s2 += s1
-			s1 += uint32(sub[4]); s2 += s1
-			s1 += uint32(sub[5]); s2 += s1
-			s1 += uint32(sub[6]); s2 += s1
-			s1 += uint32(sub[7]); s2 += s1
-			s1 += uint32(sub[8]); s2 += s1
-			s1 += uint32(sub[9]); s2 += s1
-			s1 += uint32(sub[10]); s2 += s1
-			s1 += uint32(sub[11]); s2 += s1
-			s1 += uint32(sub[12]); s2 += s1
-			s1 += uint32(sub[13]); s2 += s1
-			s1 += uint32(sub[14]); s2 += s1
-			s1 += uint32(sub[15]); s2 += s1
+			s1 += uint32(sub[0])
+			s2 += s1
+			s1 += uint32(sub[1])
+			s2 += s1
+			s1 += uint32(sub[2])
+			s2 += s1
+			s1 += uint32(sub[3])
+			s2 += s1
+			s1 += uint32(sub[4])
+			s2 += s1
+			s1 += uint32(sub[5])
+			s2 += s1
+			s1 += uint32(sub[6])
+			s2 += s1
+			s1 += uint32(sub[7])
+			s2 += s1
+			s1 += uint32(sub[8])
+			s2 += s1
+			s1 += uint32(sub[9])
+			s2 += s1
+			s1 += uint32(sub[10])
+			s2 += s1
+			s1 += uint32(sub[11])
+			s2 += s1
+			s1 += uint32(sub[12])
+			s2 += s1
+			s1 += uint32(sub[13])
+			s2 += s1
+			s1 += uint32(sub[14])
+			s2 += s1
+			s1 += uint32(sub[15])
+			s2 += s1
 			chunk = chunk[16:]
 		}
 		for _, b := range chunk {
@@ -3706,17 +3722,17 @@ l8:
 					v12 = t48
 					t49 := int32(load32(m.memory[int64(uint32(v0))+88:]))
 					v13 = t49
-//			l7:
-				{
-					endPos := v2 + v5 + i32(1)
-					masks := uint64(uint32(v8)) | (uint64(uint32(v11)) << 32)
-					v3 = updateHashChain(unsafe.Pointer(&m.memory[0]), v2, endPos, v12+i32(2), v10, v9, masks, v13, v3)
-					v2 = endPos
-					v5 = i32(-1)
-					store32(m.memory[int64(uint32(v0))+108:], uint32(v2))
-					store32(m.memory[int64(uint32(v0))+96:], uint32(i32(0)))
-					store32(m.memory[int64(uint32(v0))+72:], uint32(v3))
-				}
+					//			l7:
+					{
+						endPos := v2 + v5 + i32(1)
+						masks := uint64(uint32(v8)) | (uint64(uint32(v11)) << 32)
+						v3 = updateHashChain(unsafe.Pointer(&m.memory[0]), v2, endPos, v12+i32(2), v10, v9, masks, v13, v3)
+						v2 = endPos
+						v5 = i32(-1)
+						store32(m.memory[int64(uint32(v0))+108:], uint32(v2))
+						store32(m.memory[int64(uint32(v0))+96:], uint32(i32(0)))
+						store32(m.memory[int64(uint32(v0))+72:], uint32(v3))
+					}
 					store32(m.memory[int64(uint32(v0))+108:], uint32(v2))
 					if v7 != v6 {
 						goto l8
@@ -4085,7 +4101,7 @@ l6:
 				}
 
 				v18 = v18 + i32(8)
-				if uint32(v18 - i32(6)) > uint32(i32(249)) {
+				if uint32(v18-i32(6)) > uint32(i32(249)) {
 					goto l2
 				}
 				goto l3
@@ -4481,7 +4497,7 @@ l17:
 			v5 = v8 + v5 + i32(-3)
 			t110 := int32(load32(m.memory[int64(uint32(v0))+108:]))
 			v3 = t110 + i32(1)
-			
+
 			v4 = v2 + i32(-3)
 			t111 := int32(load32(m.memory[int64(uint32(v0))+5796:]))
 			v6 = t111
@@ -4516,7 +4532,7 @@ l17:
 			*(*uint32)(unsafe.Pointer(uintptr(mem_base) + uintptr(state_offset+108))) = uint32(v3)
 			*(*uint32)(unsafe.Pointer(uintptr(mem_base) + uintptr(state_offset+120))) = uint32(v4)
 			*(*uint32)(unsafe.Pointer(uintptr(mem_base) + uintptr(state_offset+72))) = uint32(opt_hash)
-            store32(m.memory[int64(uint32(v0))+96:], uint32(i32(2)))
+			store32(m.memory[int64(uint32(v0))+96:], uint32(i32(2)))
 			store32(m.memory[int64(uint32(v0))+104:], uint32(i32(0)))
 			if v7 != v6 {
 				goto l17
@@ -7712,16 +7728,16 @@ func (m *Module) _inflate(v0, v1 int32) int32 {
 							if uint32(v26) < uint32(i32(7)) {
 								goto l220
 							}
-				l221:
-					{
-						*(*uint64)(unsafe.Pointer(&m.memory[v6])) = *(*uint64)(unsafe.Pointer(&m.memory[v5]))
-						v6 = v6 + i32(8)
-						v5 = v5 + i32(8)
-						v23 = v23 + i32(-8)
-						if v23 != 0 {
-							goto l221
-						}
-					}
+						l221:
+							{
+								*(*uint64)(unsafe.Pointer(&m.memory[v6])) = *(*uint64)(unsafe.Pointer(&m.memory[v5]))
+								v6 = v6 + i32(8)
+								v5 = v5 + i32(8)
+								v23 = v23 + i32(-8)
+								if v23 != 0 {
+									goto l221
+								}
+							}
 						l220:
 							v20 = v20 - v25
 							t255 := int32(load32(m.memory[int64(uint32(v4))+68:]))
