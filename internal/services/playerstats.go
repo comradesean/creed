@@ -287,113 +287,27 @@ func writeStatValue(w *qtypes.Writer, v statValue) {
 
 // The parts of a statistic the client asks for.
 //
-// The identifier SET and its ordering are established from the binary, from
-// both directions independently. Reading, 0x24fab0 makes 24 consecutive
-// FindPart calls filling a 100-byte struct; writing, 0x23caa0 walks the same
-// struct submitting each field with the matching identifier. Both agree:
+// The identifier SET is established, from both directions independently.
+// Reading, 0x24fab0 makes 24 consecutive FindPart calls filling a 100-byte
+// struct; writing, 0x23caa0 walks that same struct submitting each field with
+// the matching identifier. Both agree: valid identifiers are 1 to 5 and 9 to
+// 28, 6 and 7 and 8 do not exist, and 21 is submitted but never read back.
 //
-//	valid identifiers are 1-5 and 9-28
-//	slot = id-1 for id <= 5, and id-4 for id >= 9
+// What each one MEANS is not established and cannot be settled from this
+// binary. No statistic label of any kind appears in it -- the only strings the
+// statistics code touches are assertion paths and one error message, and the UI
+// path is index-driven, copying 100 bytes into a widget struct. The labels live
+// in the settings archive.
 //
-// So **6, 7 and 8 do not exist** -- the game neither requests nor submits them,
-// and the previous statUnknown6 constant was a phantom. Identifier 21 is the
-// opposite case: the client submits it, and allocates a slot for it, but never
-// reads it back.
+// So a value can be stored and returned faithfully without anyone knowing
+// whether it counts kills or deaths. That is enough to give a player back what
+// they earned, and not enough to invent a starting figure or build a
+// leaderboard that means anything.
 //
-// The NAMES are a different matter and remain unconfirmed. They come from the
-// reference server's author, who inferred them by watching which figure each
-// one moved. No statistic label of any kind exists in this binary: the only
-// strings the statistics code touches are assertion paths and one error
-// message, and the UI path is entirely index-driven, copying 100 bytes into a
-// widget struct. That absence corroborates the belief that labels live in the
-// settings archive rather than the executable, but it also means nothing here
-// can confirm which figure a given identifier drives.
-const (
-	statExperienceOrTime = 1
-	statAllTimeScore     = 2
-	statBestSessionScore = 4
-	statSessionsPlayed   = 5
-	statSessionsWon      = 9
-	statKillScore        = 11
-	statAllTimeKills     = 13
-	statAllTimeDeaths    = 14
-	statBestKillDeath    = 15
-	statAverageKills     = 16
-	statAllTimeStunts    = 17
-	statStunsInARow      = 18
-	statMaxStunsInARow   = 19
-	statMaxKillStreak    = 20
-	statChasesWon        = 23
-	statChasesTriggered  = 24
-	statEscapesWon       = 26
-	statEscapesTriggered = 27
-
-	// maxStatID is the highest identifier the game uses. Anything above it is
-	// answered with a filler value rather than refused, since the reply has to
-	// mirror the request's shape whatever the client asked for.
-	maxStatID = 28
-)
-
-// statValueFor returns what to report for one part of a statistic.
-//
-// These are placeholders taken from the reference server rather than real
-// figures: nothing is persisted yet, so there is nothing to report.
-//
-// The part names below come from the reference server's author and could not be
-// confirmed. No statistic label of any kind exists in the game binary -- they
-// live in the settings archive -- so which figure each part drives is not
-// established, and eight are unnamed even in the reference.
-func statValueFor(id, statID uint8) statValue {
-	if id > maxStatID {
-		return statValue{1, 2, 3}
-	}
-
-	switch id {
-	case statExperienceOrTime:
-		// The same part means experience on one statistic and elapsed time on
-		// another, distinguished by which statistic is being read.
-		if statID == 1 {
-			return statValue{650000, 10, 20}
-		}
-		return statValue{300, 10, 20}
-	case statAllTimeScore:
-		return statValue{9990, 30, 50}
-	case statBestSessionScore:
-		return statValue{1000, 30, 50}
-	case statSessionsPlayed:
-		return statValue{100, 111, 7111}
-	case statSessionsWon:
-		return statValue{300, 111, 7111}
-	case statAllTimeKills:
-		return statValue{4, 111, 7111}
-	case statAllTimeDeaths:
-		return statValue{2, 111, 7111}
-	case statBestKillDeath:
-		return statValue{212, 111, 7111}
-	case statAverageKills:
-		return statValue{200, 111, 7111}
-	case statAllTimeStunts:
-		return statValue{222, 111, 7111}
-	case statStunsInARow:
-		return statValue{667, 111, 7111}
-	case statMaxStunsInARow:
-		return statValue{668, 111, 7111}
-	case statMaxKillStreak:
-		return statValue{669, 111, 7111}
-	case statChasesWon:
-		return statValue{322, 111, 7111}
-	case statChasesTriggered:
-		return statValue{333, 111, 7111}
-	case statEscapesWon:
-		return statValue{24, 10, 90}
-	case statEscapesTriggered:
-		return statValue{23, 111, 7111}
-	case statKillScore:
-		return statValue{26, 48, 26}
-	default:
-		return statValue{26, 48, 26}
-	}
-}
+// A table of names inferred by the PC reference server's author used to sit
+// here, with placeholder values it returned. Both are gone: values come from
+// the database now, and restating an inference as though it were a fact is
+// what this project has been burned by more than once.
 
 // packDateTime encodes a time the way Quazal does: a single 64-bit value with
 // the fields bit-packed rather than an epoch offset.
