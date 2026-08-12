@@ -28,6 +28,13 @@
 // repository that is not original, and it is here because byte-exactness is not
 // otherwise obtainable in pure Go.
 //
+// It is a candidate for extraction into its own module, to keep this
+// repository's licence story simple. Nothing here depends on the rest of the
+// project and it imports only the standard library, so a split is: move the
+// directory out, publish it, and change the one import in internal/gearbig.
+// gearbig.Deflate is a variable, so a caller that would rather not depend on
+// this at all can replace it instead.
+//
 // Two changes were made to the generated code, each verified to leave the
 // output byte-identical: upstream's Compress ignored its level argument and
 // always emitted level 6, and the generated code held pointers into a Go slice

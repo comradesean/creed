@@ -47,6 +47,119 @@ constructed through `0x14b1b18` and their identifiers were not resolved this way
 
 ---
 
+## The stream primitives (`Core/ByteStream.cpp`)
+
+Everything below this line is built out of six functions. They matter more than any individual field,
+because **they decide what happens when we get a field wrong** — and the answer is nothing visible.
+
+`0x1446898` is the generic reader: `ByteStream::Read(dst, elemSize, count)`, **348 call sites in 166
+functions**, which is every generated DDL decoder in the binary. There is no `ReadU32` or `ReadFloat`;
+the caller passes a *width*, not a type. That is why a decoder written against the wrong width does
+not fail — it produces a byte-swapped value of the wrong size and carries on.
+
+The whole protocol is little endian on a big-endian console, so every scalar passes through here to
+be reversed. The reversal is `rlwinm`/`or` shift-and-merge on a register after an ordinary load
+(`0x14469e0`), **not** a byte-reversing load — which is why searching for `lwbrx` finds only the
+game's own asset reader at `0x1541900` and a bulk word-swap loop at `0x191d0f0`. That search was
+recorded here for a long time as evidence the deserialiser could not be found. It was evidence of
+nothing.
+
+Nothing in this family is virtual. No function descriptor exists for any of it, so every decoder
+calls by direct `bl` — which is why looking for a vtable slot also found nothing.
+
+| Read | Write | What it is for |
+|---|---|---|
+| `0x1446898` scalar + swap | `0x1432608` | every integer and float field on the wire |
+| `0x14467f4` raw bytes | `0x1432570` | payload bodies |
+| `0x1446c1c` bool | `0x1432920` | flags |
+| `0x1494370` qString | `0x149463c` | names, URLs, messages |
+| `0x149459c` StationURL | `0x14948dc` | station addresses |
+| `0x14941ac` u16-prefixed blob | `0x14942e8` | opaque payloads |
+| `0x1446e88` / `0x1446f04` length check | `0x1432ab0` backpatch | message framing |
+
+The write side is a structural mirror of the read side, so the table predicts the shape of replies we
+have never captured. It is also **total**: `0x143227c` grows the buffer by doubling, and every write
+path returns a hardcoded success. Only decoding can fail.
+
+### A short read saturates. It does not fault.
+
+`0x14467f4` on an underrun copies **whatever bytes remain**, advances the cursor to the end, sets a
+sticky flag at `ByteStream+0`, and returns 0. `0x1446898` then byte-swaps the destination **regardless
+of that return value**. The bytes past the real data are left as they were: uninitialised stack for a
+temporary, or the member's previous value for a direct read.
+
+And the decoders discard the status. In the Gathering decoder (`0x13d79a0`), the Hermes variant
+(`0x14b459c`), the session search result (`0x14a3608`) and the list reader (`0x1b03b04`), every call
+is followed by `nop` and then the next field's setup — no compare, no branch.
+
+**So a reply we truncate or mis-size produces no error at the client.** It produces a struct with
+some fields byte-swapped out of stale memory, and the client proceeds. Every silent failure this
+project has chased has this shape, and it is why "the client did something odd" is never evidence
+about *which* field was wrong.
+
+*Not established:* whether anything above the decoders ever reads the sticky flag. The cheapest
+places to look are `0x13e6ed4`, the sole caller of the Gathering decoder, and `0x1ae76d8` /
+`0x1ae77fc`, callers of the RVConnectionData decoder.
+
+### Layout
+
+`ByteStream`: `+0x00` sticky failure flag, set once and never cleared by the read path; `+0x04`
+buffer object; `+0x08` cursor; `+0x0c` bit position, used only by the bit-packed variant. The buffer
+holds `+0x08` base, `+0x0c` size in use, `+0x10` capacity.
+
+`0x1425164` is the bounds check — remaining = size − cursor, and it sets the sticky flag on failure.
+`0x1425194` seeks, and refuses to move the cursor past the end rather than clamping.
+
+### Strings
+
+**The u16 length includes the NUL.** Confirmed from the writer, which is the decisive direction:
+`0x1494834` calls `strlen`, `0x1494840` adds one, and `0x1494870` writes that many bytes.
+
+Two encodings of empty are both legal: a null string writes a bare `00 00`, an allocated empty one
+writes `01 00 00`. On read, length 0 returns success and leaves the destination untouched. A length
+that overruns is caught by the bounds check, consumes nothing, and returns 0 — this path is safe.
+
+One oddity, observed rather than understood: if the *2-byte length itself* cannot be read,
+`0x1494370` returns 1, the same value every success path returns. A reply truncated exactly at a
+string boundary therefore reads as a successful empty string.
+
+`0x1446c78` is a second, fixed-capacity `char[]` reader used in six places. It differs: length 0 is a
+failure, and an oversized length is truncated into the destination with a forced NUL and the sticky
+flag set. No overflow is reachable through it.
+
+### Bools
+
+`0x1446c1c` normalises on read — `neg` then extract the sign bit, so **any non-zero byte becomes 1**.
+It returns the stream rather than a status, so a bool at the end of a truncated reply reads as
+whatever was already in the destination.
+
+Its counterpart `0x1432920` does **not** normalise on write. Send `01` for true.
+
+### Lists
+
+There is no generic list primitive. Every element type inlines its own count-then-loop as a template
+instantiation, mostly in `0x1b03000`–`0x1b20000`. The shape is the obvious one: `u32` count, then
+that many elements.
+
+Two properties worth knowing, since we control the bytes. **The count is never validated against the
+bytes remaining** — the only ceiling is an STL `length_error` carrying the string `list<T> too long`.
+And **element read failures do not break the loop**; the condition is purely `index < count` and the
+sticky flag is never consulted. Whether a huge declared count is a usable denial of service is an
+*inference from the control flow, not an observation.*
+
+### The other binaries
+
+The same code is in all three. `mfcr r12` followed by `cmpwi cr7,r5,4` occurs exactly twice per
+binary — once for the reader, once for the writer.
+
+| | reader | writer | bounds check | buffer size |
+|---|---|---|---|---|
+| `mp_scimitar_fin.elf` | `0x1446898` | `0x1432608` | `0x1425164` | `0x142496c` |
+| `EBOOT.elf` | `0x6f6e58` | `0x6e7f48` | `0x6dcaec` | `0x6dc52c` |
+| `UPlayBrowser.ppu.elf` | `0x31d96c` | `0x316230` | `0x3098e0` | `0x3090ac` |
+
+---
+
 ## Protocol `0x53` — SonyNP
 
 **This is `SonyNPProtocol`.** Method 1 is `LookupSceNpIds`, method 2 is `LookupPrincipalIds`.
@@ -238,10 +351,72 @@ land in the part record at `+0x20` and `+0x30`, and **all 114 variant-getter cal
 read the first**. Neither of the others is read anywhere. The client's own submission type is this
 structure with the pair absent altogether.
 
-The byte between the first and second value is likewise inert — sign-extended into the record at
-`+0x18`, with no instruction reading that offset. It was called a present flag, then a variant type
-tag; it is neither, since each value carries its own tag as its last field. The client writes 2 when
-submitting, so 2 is what it considers normal.
+The byte between the first and second value is **inert on this path but not meaningless** — see
+below. When *we* send it, it is sign-extended into the record at `+0x18` and no instruction reads
+that offset. It was called a present flag, then a variant type tag; it is neither, since each value
+carries its own tag as its last field.
+
+### The byte between the values is a two-valued discriminator on submit
+
+It carries nothing in a reply we send. It carries something in a submission the client sends, and
+that is a different question that was conflated with the first for a long time.
+
+There are exactly **two** producers in the binary, found by scanning every `bl` to the part-adding
+helper `0x13cdc38` — 26 call sites, not the 25 the bulk writer accounts for.
+
+**Twenty-five of them are the bulk end-of-match writer at `0x23caa0`**, and it is fully unrolled
+straight-line code:
+
+```
+0023cadc  li    r5, 1        ; part identifier
+0023cae0  li    r7, 2        ; the byte
+0023cae8  bl    0x13cdc38
+0023cb10  li    r5, 2
+0023cb14  li    r7, 2
+...
+```
+
+Part identifiers run `1 2 3 4 5 9 0xa`–`0x1c`, all twenty-five. Across the whole function `r7` is
+written by exactly those twenty-five `li` instructions and nothing else — no `mr r7`, no conditional,
+one branch in the entire body. **Within the bulk path the byte cannot discriminate anything**, which
+is what made it look like a constant.
+
+**The twenty-sixth is `0x266310`, in a different function, and it passes zero:**
+
+```
+002662e8  lwz   r4, 0x15c(r31)   ; the figure
+002662f8  bl    0x13974a8        ; wrap as a variant
+002662fc  li    r4, 1            ; statistic 1
+00266304  li    r5, 1            ; part 1
+0026630c  li    r7, 0            ; the byte
+00266310  bl    0x13cdc38
+```
+
+Statistic 1 part 1 is **experience**. So the two values correspond exactly to the two producers: `2`
+for the bulk block, `0` for a separate single-measurement experience submission. The bulk writer takes
+its statistic identifier as a parameter; this one hard-codes 1.
+
+Corroborated from the other direction: the submission decoder in `internal/services/playerstats.go`
+recorded "2, or 0 on statistic 1" from captured traffic before the producer was found.
+
+The helper does not test it. `0x13cdc38` passes it through to `0x13cd42c`, which stores it into the
+staged part record (`0x13cd49c stw r27, 0x98(r1)`) with no comparison and no branch anywhere.
+
+**What it means is not established.** Two readings fit equally:
+
+- **Provenance** — which subsystem produced the submission.
+- **Merge policy** — how a server should fold it in. `2` marks the bulk block, which is absolute
+  lifetime totals that must *replace* what we hold; `0` could mark a delta to *add*. This would
+  explain why the value is constant per call site rather than per part.
+
+The producer side cannot separate them, because the client never reads its own byte back. What would
+settle it is a live experiment: submit the same experience figure twice and see whether the displayed
+total moves once or twice.
+
+*Consequence for what we send.* We currently write `2` on every part of every reply, including
+statistic 1 part 1, where the client itself would write `0`. Nothing reads it on the receive path, so
+this is cosmetic — but our standing policy is to mirror what the client writes, against the
+possibility of a consumer we have not found.
 
 ### What each part identifier actually is
 
@@ -319,10 +494,10 @@ rediscovered as open questions:
   lifetime totals and takes the **maximum** of the two for records. There is no scaling code because
   there is no scaling — the reference author saw the sum of two boards and named it `x2`.
 - *"The present flag between the first and second value: I did not find the code that reads it."*
-  There is no such code. The byte is sign-extended into the part record at `+0x18` and **nothing
-  anywhere reads that offset**; it is not a present flag and not a variant tag, since the variant
-  carries its own tag as its last field. The client writes 2 when submitting, so 2 is what it
-  considers normal.
+  There is no such code on the receive path: the byte is sign-extended into the part record at
+  `+0x18` and nothing reads that offset. It is not a present flag and not a variant tag. But it is
+  not meaningless either — on the *submit* path it takes two values, `2` from the bulk writer and `0`
+  from the experience submission. See above.
 
 What is still open:
 
@@ -332,10 +507,9 @@ What is still open:
   (`0x13d3948`, `0x13d395c`, `0x13d3970`, all calling `0x13ccff4`) and all 114 variant-getter call
   sites in the binary read the first. Whatever the second and third were for, this build does not
   use them.
-- **The generic RMC deserialiser was never located.** Quazal does not use the byte-reversing
-  PowerPC instructions for it, so searching for `lwbrx` finds only the game's own asset reader at
-  `0x1541900` and a bulk word-swap loop at `0x191d0f0`. Not needed for the statistics work, but it
-  would settle several smaller questions elsewhere.
+The generic RMC deserialiser used to be listed here as never located. It was located, and this file
+had been citing it at lines 157 and 354 the whole time. See
+[the stream primitives](#the-stream-primitives-corebytestreamcpp) below.
 
 ---
 

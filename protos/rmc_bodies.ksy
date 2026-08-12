@@ -532,13 +532,22 @@ types:
       - id: flags
         type: s1
         doc: |
-          A signed byte with no consumer on the receive path. The client
-          sign-extends it into the part record at +0x18 and nothing anywhere
-          reads that offset. When the client submits statistics of its own it
-          writes 2 here, so 2 is what it considers normal.
+          A signed byte with no consumer on the RECEIVE path: the client
+          sign-extends it into the part record at +0x18 and nothing reads that
+          offset. This was called a present flag, then a variant type tag. It
+          is neither -- the variant's own tag is the last field of stat_value.
 
-          This was called a present flag, then a variant type tag. It is
-          neither: the variant's own tag is the last field of stat_value.
+          On the SUBMIT path it is a two-valued discriminator, and calling it
+          simply inert was wrong. The part-adding helper 0x13cdc38 has 26 call
+          sites. Twenty-five are the bulk end-of-match writer at 0x23caa0,
+          fully unrolled, every one passing a literal 2 with no branch anywhere
+          that could vary it. The twenty-sixth is 0x266310, which submits
+          statistic 1 part 1 -- experience -- and passes 0.
+
+          So the two values track the two producers, not the two parts. What
+          the distinction MEANS is not established: it is either provenance, or
+          a merge policy separating the absolute lifetime block from a delta.
+          The client never reads its own byte back, so the binary cannot say.
       - id: value2
         type: stat_value
         doc: |
