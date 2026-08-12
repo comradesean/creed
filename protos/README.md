@@ -9,8 +9,16 @@ them, so the two are kept in step deliberately: a change to one should be reflec
 |---|---|---|
 | `prudp_packet.ksy` | The transport: packet header, virtual ports, flags, checksum, the CONNECT payload | Confirmed against captures |
 | `rmc_message.ksy` | The call layer: framing, protocol registry, result codes | Confirmed against captures |
+| `quazal_types.ksy` | The primitives every message is built from, plus station URLs, gatherings and session properties | Confirmed against captures |
+| `rmc_bodies.ksy` | Request and result layouts for every call the server answers | Confirmed against captures |
 | `npticket.ksy` | The PlayStation Network ticket presented at registration | Confirmed against a captured ticket |
-| `cxb_archive.ksy` | The game settings archive and its per-block container | Confirmed by rebuilding the reference archive byte for byte |
+| `cxb_archive.ksy` | The game settings archive | Confirmed by rebuilding the reference archive byte for byte |
+| `scimitar_container.ksy` | The compressed container wrapping each settings block | Framing confirmed against all 28 blocks |
+
+`rmc_bodies.ksy` is a type library rather than something to parse from the top. Kaitai cannot choose
+among the bodies automatically: which one applies depends on the protocol and method in the enclosing
+message, and a result is only meaningful alongside the request that prompted it. Read the header with
+`rmc_message.ksy`, then pick the body by hand.
 
 ## What Kaitai cannot express
 
