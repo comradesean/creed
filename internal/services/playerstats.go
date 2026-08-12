@@ -14,16 +14,32 @@ const (
 	MethodReadPlayerStats = 3
 )
 
-// containerTag is a constant the reference server places at the head of every
-// stat container, taken from recorded traffic. Its meaning is not established.
-const containerTag uint32 = 0x2E5FF0
+// DefaultContainerTag is the value the reference server places at the head of
+// every statistics container, taken from recorded traffic.
+//
+// It is not a constant to be reproduced. The client passes it straight back to
+// protocol 0x53, so it behaves as a handle the server mints and is later asked
+// to resolve. Making it configurable is what establishes that: send a
+// distinctive value and see whether the follow-up call carries it.
+const DefaultContainerTag uint32 = 0x2E5FF0
 
 // HermesPlayerStats implements protocol 0x6C.
 //
 // The client reads a player's multiplayer statistics while bringing up the
 // lobby: level, experience, kills and so on. Nothing is stored yet, so every
 // statistic reads as zero, which is what a new account would look like anyway.
-type HermesPlayerStats struct{}
+type HermesPlayerStats struct {
+	// ContainerTag heads each statistics container. Zero selects the default.
+	ContainerTag uint32
+}
+
+// tag returns the container tag to send.
+func (h *HermesPlayerStats) tag() uint32 {
+	if h.ContainerTag != 0 {
+		return h.ContainerTag
+	}
+	return DefaultContainerTag
+}
 
 // Service returns the RMC registration.
 func (h *HermesPlayerStats) Service() *rmc.Service {
@@ -113,14 +129,15 @@ func (h *HermesPlayerStats) readPlayerStats(ctx *rmc.Context, req *rmc.Message) 
 	}
 
 	ctx.Logger().Info("player statistics read",
-		"peer", ctx.Peer, "players", players, "queries", len(queries))
+		"peer", ctx.Peer, "players", players, "queries", len(queries),
+		"containerTag", fmt.Sprintf("%#x", h.tag()))
 
 	now := packDateTime(time.Now().UTC())
 
 	w := qtypes.NewWriter()
 	w.ListLen(len(players))
 	for _, name := range players {
-		w.U32(containerTag)
+		w.U32(h.tag())
 		w.String(name)
 
 		w.ListLen(len(queries))
