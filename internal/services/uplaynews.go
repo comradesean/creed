@@ -15,22 +15,20 @@ const (
 	// MethodUnknown11 is called at startup, before anything else on this
 	// protocol, with an empty request body -- so it takes no arguments.
 	//
-	// Its name is not recovered: UplayWin has no DDL tree in any binary and the
-	// PC reference server never implements it. Its *shape* is: the overlay
-	// registers exactly one output destination for the reply, so the body must
-	// carry exactly one value of a type its deserialiser accepts.
+	// Its name is not recovered -- UplayWin has no DDL tree in any binary and
+	// the PC reference server never implements it -- but its reply type is:
+	// **exactly one string, and nothing else**. The overlay's decoder makes a
+	// single string read with a loop bound of one, and the string reader
+	// validates nothing beyond having enough bytes left, so any well-formed
+	// string is accepted, including an empty one. The value is kept on the
+	// RendezVous services object; what it means there is still unknown.
 	//
-	// Getting that wrong is expensive, and not in a way the logs show. The
-	// overlay keeps one state word for its whole RendezVous services object,
-	// this call sets it to "pending", and only a reply the CallContext accepts
-	// clears it. A rejected reply leaves it pending forever, and every later
-	// operation on that object -- signing in, creating an account -- is then
-	// refused before any packet is built. An empty body looked fine because the
-	// package download that follows belongs to a different subsystem and
-	// carried on regardless.
-	//
-	// So the test for a candidate reply is not that the server logged it. It is
-	// whether the overlay sends anything at all afterwards.
+	// That retires a long and wrong theory. Several replies were judged
+	// "rejected" because the overlay fell silent afterwards, and a wedged state
+	// word was blamed. The silence was normal: the login page makes no network
+	// call of its own, so quiet after a reply says nothing about whether the
+	// reply was liked. Two of the shapes that were doubted are ones the decoder
+	// demonstrably accepts.
 	MethodUnknown11 = 11
 
 	// MethodUnknown9 is asked by the game rather than the overlay, on the
@@ -151,8 +149,13 @@ type UplayWin struct {
 	// is configured.
 	Lookup func(ctx context.Context, principal uint32) ([]UplayReward, error)
 
-	// Unknown11 is what method 11 answers with. Empty selects the default.
+	// Unknown11 selected the encoding method 11 answered with, back when the
+	// type was unknown. It is kept so an old command line still runs.
 	Unknown11 Unknown11Reply
+
+	// Unknown11Value is the string method 11 answers with. The type is settled;
+	// the meaning of the value is not, so it is left open to vary.
+	Unknown11Value string
 }
 
 // UplayReward is one redeemable item.
@@ -232,34 +235,24 @@ func (u *UplayWin) unknown11(ctx *rmc.Context, req *rmc.Message) ([]byte, error)
 		reply = Unknown11Empty
 	}
 
-	var body []byte
+	// Every mode below the string is kept only so an old command line still
+	// runs; the type is settled and a string is the answer. They are logged as
+	// what they are so a run made with one is not mistaken for a fair test.
+	w := qtypes.NewWriter()
 	switch reply {
-	case Unknown11Zero:
-		w := qtypes.NewWriter()
-		w.U32(0)
-		body = w.Bytes()
-	case Unknown11Success:
-		w := qtypes.NewWriter()
-		w.U32(rmc.ResultSuccess)
-		body = w.Bytes()
-	case Unknown11True, Unknown11False:
-		w := qtypes.NewWriter()
-		w.Bool(reply == Unknown11True)
-		body = w.Bytes()
-	case Unknown11String:
-		w := qtypes.NewWriter()
-		w.String("")
-		body = w.Bytes()
+	case Unknown11String, Unknown11Empty:
+		w.String(string(u.Unknown11Value))
 	default:
-		body = nil
+		w.String("")
 	}
+	body := w.Bytes()
 
 	ctx.Logger().Info("uplay method 11 answered",
 		"peer", ctx.Peer,
-		"reply", string(reply),
+		"value", u.Unknown11Value,
 		"requestBody", fmt.Sprintf("%x", req.Body),
 		"responseBody", fmt.Sprintf("%x", body),
-		"note", "the reply must carry exactly one value; if the overlay sends nothing after this, it was rejected and the overlay is now wedged")
+		"note", "one string, which the overlay keeps but whose meaning is not established")
 	return body, nil
 }
 

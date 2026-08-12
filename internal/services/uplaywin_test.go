@@ -67,29 +67,24 @@ func TestOwnedRewardsAreServedToTheGame(t *testing.T) {
 	}
 }
 
-// Method 11 is called before anything else on this protocol and leaving it
-// unimplemented is followed by the game declaring Uplay unavailable. Its
-// return type is unknown, so each reply is an experiment: what matters is that
-// the bytes are what the mode says they are, since the log reports them and a
-// live run is read against that.
-func TestUnknown11Replies(t *testing.T) {
+// Method 11 is called before anything else on this protocol, and the overlay
+// decodes its reply as exactly one string: a uint16 byte count, then that many
+// bytes ending in a NUL. Sending any other encoding leaves the overlay reading
+// a length off whatever bytes it finds, so this is the one call whose wire
+// shape is not negotiable.
+func TestUnknown11AnswersOneString(t *testing.T) {
 	cases := []struct {
-		reply Unknown11Reply
+		value string
 		want  string
 	}{
-		{"", ""},                    // the default is an empty body
-		{Unknown11Empty, ""},        // void
-		{Unknown11Zero, "00000000"}, // zero uint32, and an empty list
-		// Quazal's generic success, 0x00010001, little-endian like everything
-		// else on this wire.
-		{Unknown11Success, "01000100"},
-		{Unknown11True, "01"},       // bool
-		{Unknown11False, "00"},      //
-		{Unknown11String, "010000"}, // an empty string: a u16 length of 1, then the NUL
+		// The empty string still occupies three bytes: a count of one, then the
+		// terminator it counts.
+		{"", "010000"},
+		{"Main", "05004d61696e00"},
 	}
 	for _, c := range cases {
 		u := NewUplayWin()
-		u.Unknown11 = c.reply
+		u.Unknown11Value = c.value
 
 		router := rmc.NewRouter()
 		router.Register(u.Service())
@@ -100,10 +95,10 @@ func TestUnknown11Replies(t *testing.T) {
 			CallID:    27,
 		})
 		if err != nil {
-			t.Fatalf("%s: Dispatch: %v", c.reply, err)
+			t.Fatalf("%q: Dispatch: %v", c.value, err)
 		}
 		if got := hex.EncodeToString(out); got != c.want {
-			t.Errorf("%s: body = %q, want %q", c.reply, got, c.want)
+			t.Errorf("%q: body = %q, want %q", c.value, got, c.want)
 		}
 	}
 }
