@@ -7,7 +7,8 @@ Everything established about the Uplay rewards path, including what turned out t
 | Piece | Status |
 |---|---|
 | `UplayWin.GetRewards` (RMC `0x78` m5) | implemented, served from the player database |
-| `UplayWin` method 11 | answered with an empty body; the client accepts it and continues |
+| `UplayWin` method 11 | solved: it returns one string, and any well-formed string is accepted |
+| Overlay login (`UplayUbiSignin`) | blocked on one byte the client sets itself; the gate is found, what runs it is not |
 | Overlay identity over RMC | fixed; `GetAccount` returns a real principal and GUID |
 | Package delivery (`Main.pkg`, `Main.pkz.cpf`) | served from a local mirror; the overlay loads and runs |
 | Profile services REST | implemented **against the disc-era API**, which the shipped package does not use |
@@ -513,11 +514,93 @@ corresponds to is **not** identified. See `field-semantics.md` for addresses.
 `mp_scimitar_fin.elf` never registers `0x78` — this is answered to `EBOOT.elf`, not the lobby.
 
 **Method 11** is called at startup before anything else on this protocol, with an empty request body,
-so it takes no arguments. Its return type is unrecovered: `UplayWin` has no DDL tree in any binary
-and the PC reference server never implements it. An **empty response body is accepted** — the client
-proceeds to fetch its package about 7 ms later. `-uplay-method11` can vary the reply (`empty`, `zero`,
-`success`, `true`, `false`) for further experiment. Note the Quazal wire is little-endian, so
-`ResultSuccess` `0x00010001` goes out as `01000100`.
+so it takes no arguments. Its name is still unrecovered — `UplayWin` has no DDL tree in any binary and
+the PC reference server never implements it — but its **return type is settled: exactly one string**.
+
+The reply decoder is `UplayWinProtocol` vtable slot 23, `0x13f390`. It reads a `u32` of
+`methodID | 0x8000` and dispatches on `0x8001`–`0x800E`; method 11's arm is `0x13f660`, which makes a
+single call to the string reader `0x3046c0` with a loop bound of 1. Nothing precedes it and nothing
+follows it. `0x3046c0` reads a `u16` byte count then that many bytes, and validates **nothing** beyond
+having the bytes: no length floor, no character test, no parse. So any well-formed string is accepted,
+including the empty one (`010000`, a count of 1 and the NUL it counts) and a zero-length one (`0000`).
+The value is stored on the RendezVous services object at `+4`; what it means there is not established,
+which is why `-uplay-method11` now sets the string's *value* rather than choosing an encoding.
+
+**A wrong theory died here, and it is worth recording why.** Five reply shapes were each judged
+"rejected" because the overlay fell silent afterwards, and the silence was blamed on a wedged state
+word that supposedly refused every later operation. Two of those shapes are ones the decoder
+demonstrably accepts. The silence was never evidence: the login page makes no network call of its own
+(see below), so nothing was due to arrive. **"The client went quiet" says nothing about whether a
+reply was liked**, and reasoning of that shape should not be trusted anywhere in this document.
+
+### The login path, decoded end to end
+
+The overlay's UI is Flash and its login button issues **no network request at all**. It calls the
+native bridge — `Send("UplayUbiSignin", email, password)` — and shows a spinner that nothing in Flash
+ever times out. Only three host-raised events clear it: `UplayLinkAppGoToPage` (success, page id `"1"`
+to `"4"` as a *string*), `UplayLoadCreationPage` (register), and `UPlayMessageBox` (failure).
+
+Host side, all read from `UPlayBrowser.ppu.elf`:
+
+| Step | Address | What it does |
+|---|---|---|
+| `UplayUbiSignin` handler | `0x14932c` | reads byte `RVOS+0x8A` via vtable slot 11 (`0x3f7798`) |
+| — if that byte is **0** | `0x149554` | **returns code 2 having sent nothing on the wire** |
+| — otherwise | slot 19 → `0x2fdea8` → `0x2fdb04` | protocol `0x1D`, method **4**, two strings |
+
+So the spinner with zero traffic is not a rejected reply or a broken request. It is the client
+declining to make the call at all.
+
+**Sign-in's reply carries no return values.** Protocol `0x1D`'s decoder `0x2ff9b4` is a jump table
+indexed by `methodID - 1`; method 4's entry lands on the function epilogue without reading anything.
+An empty body is the whole reply, and it is what makes the CallContext succeed.
+
+**What sets `RVOS+0x8A`.** It was once recorded here that nothing does — that the only writes are the
+constructor and teardown, both zeroing it, making login impossible by construction. **That was wrong.**
+The store is indirect: RVOS vtable slot 3 (`0x136434`) arms `RVOS+0x90 = &RVOS[0x8A]`, and `0x13b624`,
+reached from `RVOS::Update` when a CallContext's state at `+0x0C` becomes 2, writes `1` through that
+pointer. A search for a direct `stb …,138(rN)` finds only the two zeroing writes and misses it.
+
+Slot 3 is reachable, and its path carries **no PlayStation Network or ticket check**:
+
+```
+0x111304  if (0x169058(action) == 0) -> 0x16db68(action, arg)
+0x16db68  switch ([action+0x24]) ; case 4 -> 0x16b8f4
+0x16b8f4  if ([action+0x28] != 1) { [action+0x28] = 1; RVOS->vtable[slot 3] }
+```
+
+`0x136434` itself checks nothing about Sony state; it lazily builds `[RVOS+0x48]` (a
+`Quazal::SonyNPClient`) and calls `0x2dec98`, which starts a 464-byte multi-step login **job**
+(`SonyNPClient.cpp:309`, vtable `0x4E3008`, Start `0x2c4e44`). Any NP dependency lives inside that job,
+not in the gate. The job's ordered call sequence is **not yet decoded**, and neither is where an action
+of type 4 is created — those are the two things between here and a working login.
+
+### Protocol ids
+
+Read from the `SetProtocolID` (`0x2e5330`, `stb r4,24(r3)`) call sites:
+
+| id | set at | owner |
+|---|---|---|
+| 10 `0x0A` | `0x2e4748` | base `Client`, member `+0x10` |
+| 11 `0x0B` | `0x2e45ec` | base `Client` |
+| 14 `0x0E` | `0x2dc274` | `SonyNPClient`, member `+0x78` |
+| 21 `0x15` | `0x302a7c` | — |
+| 25 `0x19` | `0x2e3628` | — |
+| 29 `0x1D` | `0x2fc72c` | `UbiAccountManagementClient`, member `+0x10` |
+| 36 `0x24` | `0x2f4a5c` | — |
+| 50 `0x32` | `0x302a8c` | — |
+| 120 `0x78` | `0x13bc30` | `UplayWin` |
+
+Request stubs found, by the `0x2e870c(stream, N)` method-id write: `0x78` has methods 7, 9, 11; `0x1D`
+has 1, 3, 4, 5, 6, 7, 8, 9 — of which this server implements three.
+
+The SonyNP-family decoder is `0x2ca920`, jump table `0x2ca98c`, index `methodID - 1`, 27 methods.
+Reply shapes: **2, 15, 16, 17, 21, 23, 24 return nothing**; **4, 5, 20 return one bool**; **26, 27
+return one u32**; **1, 3, 11, 12, 13** return a shape beginning with a `u32`. Reader primitives:
+`0x3046c0` string, `0x31dc90` bool, `0x31d96c(s, p, size, count)` raw bytes.
+
+Note the Quazal wire is little-endian despite the big-endian CPU, so `ResultSuccess` `0x00010001` goes
+out as `01000100`.
 
 ### Identity
 
