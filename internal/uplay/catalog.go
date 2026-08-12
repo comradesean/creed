@@ -1,0 +1,124 @@
+package uplay
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+)
+
+// PlatformPS3 is the platform code the PS3 client identifies itself by.
+//
+// It matters beyond labelling: the game walks the platform list of each reward
+// and compares this string, skipping any entry that does not match, so a
+// reward carrying the wrong code is invisible to it.
+const PlatformPS3 = "PS3"
+
+// Catalog is the set of rewards that exist and the actions that pay for them.
+//
+// This is content, not player data: it says what may be bought and at what
+// price, never who owns what. Ownership lives in the player database, because
+// the catalog is reloaded from a file at every startup and progress must not
+// be.
+type Catalog struct {
+	Rewards []Reward `json:"rewards"`
+	Actions []Action `json:"actions"`
+}
+
+// Reward is one purchasable item.
+type Reward struct {
+	// Code identifies the reward to the game. Five of these are compiled into
+	// EBOOT.elf and compared literally, so they are not ours to rename.
+	Code string `json:"code"`
+
+	Name        string `json:"name"`
+	Description string `json:"description"`
+
+	// TokenCost is the price in Uplay units. The retail service priced these
+	// server side and the client never carries a price of its own, so the
+	// numbers here are a decision rather than a recovered fact.
+	TokenCost uint32 `json:"tokenCost"`
+
+	// RewardTypeName groups rewards in the browser's UI.
+	RewardTypeName string `json:"rewardTypeName"`
+
+	// GameCode ties the reward to a title.
+	GameCode string `json:"gameCode"`
+
+	// Asset names the game data the reward unlocks. Nothing on the wire
+	// carries it -- the game maps its own code to its own content -- so it is
+	// recorded here only to say what each code was found to stand for.
+	Asset string `json:"asset,omitempty"`
+}
+
+// Action is something a player can do to earn units.
+type Action struct {
+	Code        string `json:"code"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+
+	// Award is how many units completing it pays, once.
+	Award uint32 `json:"award"`
+
+	GameCode string `json:"gameCode"`
+}
+
+// LoadCatalog reads a catalog from a JSON file.
+//
+// A malformed or missing catalog is fatal at startup rather than tolerated:
+// serving an empty reward list looks identical to a player who owns nothing,
+// so a silent failure here would be invisible until someone wondered why the
+// store was empty.
+func LoadCatalog(path string) (*Catalog, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("uplay: reading the reward catalog: %w", err)
+	}
+
+	var c Catalog
+	if err := json.Unmarshal(data, &c); err != nil {
+		return nil, fmt.Errorf("uplay: parsing %s: %w", path, err)
+	}
+
+	seen := map[string]bool{}
+	for _, r := range c.Rewards {
+		if r.Code == "" {
+			return nil, fmt.Errorf("uplay: %s: a reward has no code", path)
+		}
+		if seen[r.Code] {
+			return nil, fmt.Errorf("uplay: %s: duplicate reward code %q", path, r.Code)
+		}
+		seen[r.Code] = true
+	}
+
+	seen = map[string]bool{}
+	for _, a := range c.Actions {
+		if a.Code == "" {
+			return nil, fmt.Errorf("uplay: %s: an action has no code", path)
+		}
+		if seen[a.Code] {
+			return nil, fmt.Errorf("uplay: %s: duplicate action code %q", path, a.Code)
+		}
+		seen[a.Code] = true
+	}
+	return &c, nil
+}
+
+// Reward returns the catalog entry for a code.
+func (c *Catalog) Reward(code string) (Reward, bool) {
+	for _, r := range c.Rewards {
+		if r.Code == code {
+			return r, true
+		}
+	}
+	return Reward{}, false
+}
+
+// Action returns the catalog entry for a code.
+func (c *Catalog) Action(code string) (Action, bool) {
+	for _, a := range c.Actions {
+		if a.Code == code {
+			return a, true
+		}
+	}
+	return Action{}, false
+}

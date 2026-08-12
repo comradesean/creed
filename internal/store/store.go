@@ -112,6 +112,42 @@ var schema = []string{
 		name INTEGER PRIMARY KEY,
 		key  BLOB NOT NULL
 	)`,
+
+	// The player's balance of Uplay units, the currency rewards are bought
+	// with. The browser overlay spends it and the catalog prices against it,
+	// so it is player data even though the prices are not.
+	`CREATE TABLE IF NOT EXISTS uplay_wallet (
+		principal INTEGER PRIMARY KEY REFERENCES accounts(principal) ON DELETE CASCADE,
+		tokens    INTEGER NOT NULL DEFAULT 0,
+		updated   INTEGER NOT NULL
+	)`,
+
+	// What the player owns. Two different clients read this: the browser
+	// overlay over HTTP, and the game over RMC 0x78 at every boot. A purchase
+	// is not handed back to the game in band -- it re-queries -- so this table
+	// is the only thing connecting the two, and both must read it rather than
+	// keeping their own idea of ownership.
+	//
+	// Ownership is per platform because the reward contract is: the client
+	// compares each platform code against "PS3" and reads that entry's
+	// purchased flag, ignoring the others.
+	`CREATE TABLE IF NOT EXISTS uplay_rewards (
+		principal     INTEGER NOT NULL REFERENCES accounts(principal) ON DELETE CASCADE,
+		code          TEXT    NOT NULL,
+		platform_code TEXT    NOT NULL,
+		purchased_at  INTEGER NOT NULL,
+		PRIMARY KEY (principal, code, platform_code)
+	) WITHOUT ROWID`,
+
+	// Actions are what earn units: the browser marks one complete and the
+	// player is credited. Recording which have been completed is what stops
+	// the same action paying out twice.
+	`CREATE TABLE IF NOT EXISTS uplay_actions (
+		principal    INTEGER NOT NULL REFERENCES accounts(principal) ON DELETE CASCADE,
+		code         TEXT    NOT NULL,
+		completed_at INTEGER NOT NULL,
+		PRIMARY KEY (principal, code)
+	) WITHOUT ROWID`,
 }
 
 // Named server keys. The number is what the row is keyed on, so a value here

@@ -1,0 +1,105 @@
+{
+  "_comment": [
+    "The Uplay reward catalog.",
+    "",
+    "The five codes ACBREWARD02..ACBREWARD06 are compiled into EBOOT.elf and",
+    "compared literally (0x114e2f8..0x114e49c); each sets one single-player",
+    "unlock flag. They cannot be renamed. Which named content each flag turns on",
+    "was not identified in the binary, so the name and description below are",
+    "taken from the PC reference server's seed data and translated -- inferred,",
+    "not recovered. ACBREWARD07 appears in that same seed but the game matches",
+    "only 02..06, so it is listed for the browser and unlocks nothing in game.",
+    "",
+    "Token costs are the reference server's values. The retail service priced",
+    "rewards server side and nothing in the client carries a price, so these are",
+    "ours to set; they are kept as found for want of a better source.",
+    "",
+    "Actions are our own: no list of ACB Uplay actions was recovered from the",
+    "binaries. They exist so units can be earned rather than only granted."
+  ],
+  "rewards": [
+    {
+      "code": "ACBREWARD02",
+      "name": "Florentine Noble Attire",
+      "description": "Dress Ezio in the outfit he wore as a Florentine noble.",
+      "tokenCost": 20,
+      "rewardTypeName": "Single Player",
+      "gameCode": "AC_BH_PS3_LT_MULTI_A",
+      "asset": "CU_EzioFlorentin_Uplay_OverrideBuilder"
+    },
+    {
+      "code": "ACBREWARD03",
+      "name": "Altair's Armor",
+      "description": "Dress Ezio in the armor of Altair.",
+      "tokenCost": 20,
+      "rewardTypeName": "Single Player",
+      "gameCode": "AC_BH_PS3_LT_MULTI_A",
+      "asset": "CU_Altair_Uplay_OverrideBuilder"
+    },
+    {
+      "code": "ACBREWARD04",
+      "name": "Altair's Robes",
+      "description": "Dress Ezio in the Assassin robes of Altair.",
+      "tokenCost": 20,
+      "rewardTypeName": "Single Player",
+      "gameCode": "AC_BH_PS3_LT_MULTI_A",
+      "asset": "_Ezio_Ultimate_NoHood_UPLAY_OverrideBuilder"
+    },
+    {
+      "code": "ACBREWARD05",
+      "name": "Gun Capacity Upgrade",
+      "description": "Increase the capacity of your gun to ten rounds.",
+      "tokenCost": 30,
+      "rewardTypeName": "Single Player",
+      "gameCode": "AC_BH_PS3_LT_MULTI_A"
+    },
+    {
+      "code": "ACBREWARD06",
+      "name": "Desmond's Outfit",
+      "description": "Play as Desmond Miles.",
+      "tokenCost": 40,
+      "rewardTypeName": "Single Player",
+      "gameCode": "AC_BH_PS3_LT_MULTI_A",
+      "asset": "CR_U_Desmond_Uplay_OverrideBuilder"
+    },
+    {
+      "code": "ACBREWARD07",
+      "name": "Trajan Market",
+      "description": "Unlock the Trajan Market bonus location.",
+      "tokenCost": 0,
+      "rewardTypeName": "Bonus Location",
+      "gameCode": "AC_BH_PS3_LT_MULTI_A",
+      "asset": "LGS304_TrajanMarket"
+    }
+  ],
+  "actions": [
+    {
+      "code": "ACBACTION01",
+      "name": "Welcome to the Brotherhood",
+      "description": "Complete the first sequence.",
+      "award": 20,
+      "gameCode": "AC_BH_PS3_LT_MULTI_A"
+    },
+    {
+      "code": "ACBACTION02",
+      "name": "Recruit an Assassin",
+      "description": "Rescue a citizen and recruit them into the Brotherhood.",
+      "award": 20,
+      "gameCode": "AC_BH_PS3_LT_MULTI_A"
+    },
+    {
+      "code": "ACBACTION03",
+      "name": "Rome Rebuilt",
+      "description": "Renovate every shop in one district.",
+      "award": 30,
+      "gameCode": "AC_BH_PS3_LT_MULTI_A"
+    },
+    {
+      "code": "ACBACTION04",
+      "name": "First Blood",
+      "description": "Win a multiplayer session.",
+      "award": 40,
+      "gameCode": "AC_BH_PS3_LT_MULTI_A"
+    }
+  ]
+}

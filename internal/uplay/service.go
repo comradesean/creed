@@ -1,0 +1,744 @@
+// Package uplay implements the REST API the Uplay browser overlay talks to.
+//
+// The game spawns UPlayBrowser.ppu.self as a separate process to show the
+// rewards store. That overlay reads its endpoints from the online config we
+// already serve: it takes uplay_WebServiceBaseUrl, appends "XML/", and resolves
+// a table of URI templates against the result. So the requests arrive on the
+// same host and port as the bootstrap, under
+//
+//	/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/XML/
+//
+// The templates were recovered from UPlayBrowserMedia.ubf, which is a GEAR
+// BigFile carrying the overlay's ActionScript; docs/uplay.md lists them all and
+// records which response fields the client actually reads.
+//
+// Two clients share the reward state. The overlay buys rewards here over HTTP,
+// and the game asks what the player owns over RMC 0x78 at the next boot --
+// purchases are never handed back in band. Both therefore read the same tables
+// through internal/store, or the overlay would sell content the game refuses to
+// honour.
+//
+// Nothing here authenticates. The requests carry no ticket, token or signature:
+// the only Authorization strings anywhere in the browser's binary belong to
+// libcurl, and the identity is simply the {userId} in the path. The overlay is
+// launched by the game on the same console, having already authenticated over
+// Rendez-Vous, so there is no second credential to check even in principle.
+package uplay
+
+import (
+	"context"
+	"encoding/xml"
+	"errors"
+
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/comradesean/acb-server/internal/store"
+)
+
+// Prefix is where every template resolves. It is the online config's
+// uplay_WebServiceBaseUrl with the "XML/" the browser appends.
+const Prefix = "/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/XML/"
+
+// Config describes what the service needs to answer.
+type Config struct {
+	// Catalog is what may be bought and at what price.
+	Catalog *Catalog
+
+	// Store is the player database. Without one the service still answers --
+	// with an empty wallet and nothing owned -- so that the overlay can be
+	// exercised before persistence is configured.
+	Store *store.Store
+}
+
+// Service serves the Uplay REST surface.
+type Service struct {
+	cfg Config
+	log *slog.Logger
+}
+
+// New builds a Service.
+func New(cfg Config, log *slog.Logger) *Service {
+	if log == nil {
+		log = slog.Default()
+	}
+	if cfg.Catalog == nil {
+		cfg.Catalog = &Catalog{}
+	}
+	return &Service{cfg: cfg, log: log}
+}
+
+// Mount registers the service on a shared mux.
+//
+// One route takes everything under the prefix and the path is matched by hand
+// below. ServeMux patterns cannot express this template set: the user
+// identifier is the first segment of most templates but some begin with a
+// literal instead, so "{userId}/Accounts/" and "Platforms/{cultureName}/"
+// overlap without either being more specific, and registering both panics.
+func (s *Service) Mount(mux *http.ServeMux) {
+	mux.HandleFunc(Prefix, s.dispatch)
+}
+
+// Literal first segments. Anything else in that position is a user identifier.
+//
+// The overlay has a call for a list scoped to the player and a second for the
+// same list across every player, and the only thing telling them apart is
+// whether the path starts with an identifier.
+var globalRoots = map[string]bool{
+	"Platforms":     true,
+	"Games":         true,
+	"Actions":       true,
+	"Rewards":       true,
+	"ProfileFields": true,
+	"GetSecureURL":  true,
+}
+
+// dispatch routes a request by the shape of its path.
+func (s *Service) dispatch(w http.ResponseWriter, r *http.Request) {
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, Prefix), "/")
+	var seg []string
+	if rest != "" {
+		seg = strings.Split(rest, "/")
+	}
+
+	// Split the identifier off the front, where there is one, so that the rest
+	// of the match reads the same for both forms of every call.
+	if len(seg) > 0 && !globalRoots[seg[0]] {
+		r.SetPathValue("userId", seg[0])
+		seg = seg[1:]
+	}
+
+	if h := s.route(r.Method, seg, r); h != nil {
+		h(w, r)
+		return
+	}
+
+	// Unmatched templates are the thing worth knowing about: each one is a
+	// call the overlay makes that we have not accounted for.
+	s.log.WarnContext(r.Context(), "unhandled uplay request",
+		"method", r.Method, "uri", r.RequestURI)
+	w.Header().Set("Content-Length", "0")
+	w.WriteHeader(http.StatusNotFound)
+}
+
+// route picks the handler for a path already split into segments, with the
+// user identifier removed. It records the trailing parameters it consumes.
+func (s *Service) route(method string, seg []string, r *http.Request) http.HandlerFunc {
+	post := method == http.MethodPost
+	get := method == http.MethodGet
+
+	if len(seg) == 0 {
+		if get {
+			return s.handleGetUser
+		}
+		return nil
+	}
+
+	switch {
+	case len(seg) == 1 && get && (seg[0] == "Profile" || seg[0] == "UserInfos"):
+		return s.handleGetUserProfile
+	case len(seg) == 1 && get && seg[0] == "ProfileFields":
+		return s.handleGetUserProfileFields
+	case len(seg) == 1 && get && seg[0] == "GetSecureURL":
+		return s.handleGetSecureURL
+
+	case seg[0] == "Accounts" && get:
+		switch {
+		case len(seg) == 1:
+			return s.handleGetAccounts
+		case seg[1] == "Balance":
+			return s.handleGetBalance
+		case seg[1] == "Id":
+			return s.handleGetAccountID
+		}
+
+	case seg[0] == "Platforms" && get:
+		return s.handleGetPlatforms
+	case seg[0] == "Games" && get:
+		return s.handleGetGames
+	case seg[0] == "History" && get:
+		return s.handleHistory
+	case seg[0] == "WelcomeUser" && get:
+		return s.handleWelcomeUser
+
+	case seg[0] == "Actions":
+		if post {
+			// {userId}/Actions/{platformCode}/{cultureName}
+			if len(seg) > 1 {
+				r.SetPathValue("platformCode", seg[1])
+			}
+			return s.handleSetAchievementCompleted
+		}
+		if !get {
+			return nil
+		}
+		completed := len(seg) > 1 && seg[1] == "Completed"
+		if last(seg) == "Count" {
+			if completed {
+				return s.handleActionsCompletedCount
+			}
+			return s.handleActionsCount
+		}
+		if completed {
+			return s.handleActionsCompleted
+		}
+		return s.handleActions
+
+	case seg[0] == "Rewards":
+		if post {
+			// {userId}/Rewards/{platformCode}
+			if len(seg) > 1 {
+				r.SetPathValue("platformCode", seg[1])
+			}
+			return s.handleBuyReward
+		}
+		if !get {
+			return nil
+		}
+		purchased := len(seg) > 1 && seg[1] == "Purchased"
+		if last(seg) == "Count" {
+			if purchased {
+				return s.handleRewardsPurchasedCount
+			}
+			return s.handleRewardsCount
+		}
+		if purchased {
+			return s.handleRewardsPurchased
+		}
+		return s.handleRewards
+	}
+	return nil
+}
+
+func last(seg []string) string {
+	if len(seg) == 0 {
+		return ""
+	}
+	return seg[len(seg)-1]
+}
+
+// principal resolves the {userId} path segment to a player.
+//
+// The identifier the overlay carries is whatever UbiAccountManagement.GetAccount
+// handed it over RMC, which is a GUID synthesised from the principal ID with
+// the principal in its first field. Both that form and a bare decimal are
+// accepted: the GUID is what we expect, and the decimal costs nothing to allow
+// in case the overlay passes the principal through unchanged.
+//
+// An unrecognised identifier is logged rather than guessed at. It would mean
+// the overlay carries an identity from somewhere we have not found yet, which
+// is worth knowing about explicitly.
+func (s *Service) principal(r *http.Request) (uint32, bool) {
+	id := r.PathValue("userId")
+	if id == "" {
+		return 0, false
+	}
+	if hyphen := strings.IndexByte(id, '-'); hyphen > 0 {
+		if v, err := strconv.ParseUint(id[:hyphen], 16, 32); err == nil {
+			return uint32(v), true
+		}
+	}
+	if v, err := strconv.ParseUint(id, 10, 32); err == nil {
+		return uint32(v), true
+	}
+
+	s.log.WarnContext(r.Context(), "unrecognised Uplay user identifier",
+		"userId", id, "uri", r.RequestURI,
+		"note", "expected the account GUID handed out by UbiAccountManagement.GetAccount")
+	return 0, false
+}
+
+// write marshals a response.
+func (s *Service) write(w http.ResponseWriter, r *http.Request, v any) {
+	body, err := xml.Marshal(v)
+	if err != nil {
+		s.log.ErrorContext(r.Context(), "encoding a Uplay response failed", "uri", r.RequestURI, "err", err)
+		http.Error(w, "", http.StatusInternalServerError)
+		return
+	}
+	body = append([]byte(xml.Header), body...)
+
+	h := w.Header()
+	h.Set("Content-Type", "application/xml; charset=utf-8")
+	h.Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(body); err != nil {
+		s.log.WarnContext(r.Context(), "writing a Uplay response failed", "uri", r.RequestURI, "err", err)
+	}
+}
+
+// owned reports which rewards the player has bought, on which platforms.
+func (s *Service) owned(ctx context.Context, principal uint32) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	if s.cfg.Store == nil {
+		return out
+	}
+	rows, err := s.cfg.Store.UplayRewards(ctx, principal)
+	if err != nil {
+		s.log.ErrorContext(ctx, "reading Uplay rewards failed", "principal", principal, "err", err)
+		return out
+	}
+	for _, row := range rows {
+		if out[row.Code] == nil {
+			out[row.Code] = map[string]bool{}
+		}
+		out[row.Code][row.PlatformCode] = true
+	}
+	return out
+}
+
+// completed reports which actions the player has finished.
+func (s *Service) completed(ctx context.Context, principal uint32) map[string]bool {
+	out := map[string]bool{}
+	if s.cfg.Store == nil {
+		return out
+	}
+	codes, err := s.cfg.Store.UplayActions(ctx, principal)
+	if err != nil {
+		s.log.ErrorContext(ctx, "reading Uplay actions failed", "principal", principal, "err", err)
+		return out
+	}
+	for _, code := range codes {
+		out[code] = true
+	}
+	return out
+}
+
+// known reports whether the player exists in the database.
+//
+// Everything written here hangs off an account row, so writing for a principal
+// that has never logged in fails on a foreign key -- an internal error for what
+// is really a request about somebody we have never met. Checking first turns
+// that into an answer. It should not happen: the overlay is launched by a game
+// that has already authenticated, so a miss means the identifier in the path is
+// not the one we think it is.
+func (s *Service) known(ctx context.Context, principal uint32) bool {
+	if s.cfg.Store == nil {
+		return false
+	}
+	_, found, err := s.cfg.Store.AccountByPrincipal(ctx, principal)
+	if err != nil {
+		s.log.ErrorContext(ctx, "looking up a Uplay player failed", "principal", principal, "err", err)
+		return false
+	}
+	return found
+}
+
+func (s *Service) balance(ctx context.Context, principal uint32) uint32 {
+	if s.cfg.Store == nil {
+		return 0
+	}
+	tokens, err := s.cfg.Store.UplayWallet(ctx, principal)
+	if err != nil {
+		s.log.ErrorContext(ctx, "reading the Uplay wallet failed", "principal", principal, "err", err)
+		return 0
+	}
+	return tokens
+}
+
+// rewards builds the reward list, marking what the player owns.
+func (s *Service) rewards(ctx context.Context, principal uint32, onlyPurchased bool) []reward {
+	owned := s.owned(ctx, principal)
+
+	out := make([]reward, 0, len(s.cfg.Catalog.Rewards))
+	for _, c := range s.cfg.Catalog.Rewards {
+		purchased := owned[c.Code][PlatformPS3]
+		if onlyPurchased && !purchased {
+			continue
+		}
+		out = append(out, reward{
+			Code:           c.Code,
+			ID:             c.Code,
+			Name:           c.Name,
+			Description:    c.Description,
+			GameCode:       c.GameCode,
+			RewardTypeName: c.RewardTypeName,
+			Value:          c.TokenCost,
+			TokenCost:      c.TokenCost,
+			Platforms: rewardPlatforms{Entries: []rewardPlatform{
+				{PlatformCode: PlatformPS3, Purchased: purchased},
+			}},
+		})
+	}
+	return out
+}
+
+func (s *Service) actions(ctx context.Context, principal uint32, onlyCompleted bool) []achievement {
+	done := s.completed(ctx, principal)
+
+	out := make([]achievement, 0, len(s.cfg.Catalog.Actions))
+	for _, a := range s.cfg.Catalog.Actions {
+		if onlyCompleted && !done[a.Code] {
+			continue
+		}
+		out = append(out, achievement{
+			SpecificKey: a.Code,
+			Code:        a.Code,
+			ID:          a.Code,
+			Name:        a.Name,
+			Description: a.Description,
+			GameCode:    a.GameCode,
+			Value:       a.Award,
+			TokenValue:  a.Award,
+			Platforms: achievementPlatforms{Entries: []achievementPlatform{
+				{PlatformCode: PlatformPS3, Completed: done[a.Code]},
+			}},
+		})
+	}
+	return out
+}
+
+func (s *Service) handleGetUser(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.principal(r)
+	if !ok {
+		http.Error(w, "", http.StatusBadRequest)
+		return
+	}
+
+	name := "Player"
+	if s.cfg.Store != nil {
+		if acct, found, err := s.cfg.Store.AccountByPrincipal(r.Context(), principal); err == nil && found && acct.OnlineID != "" {
+			name = acct.OnlineID
+		}
+	}
+
+	s.log.InfoContext(r.Context(), "uplay user requested", "principal", principal, "username", name)
+
+	s.write(w, r, user{
+		NS:       contractNS,
+		UserID:   r.PathValue("userId"),
+		UserName: name,
+		// A first and last name are shown on the profile page. There is no
+		// real name behind a console account, so the online ID stands in
+		// rather than inventing one.
+		FirstName: name,
+		LastName:  "",
+		Email:     strings.ToLower(name) + "@example.invalid",
+		// The overlay refuses players it believes are under age, so a date has
+		// to be present and comfortably in the past. It matches the one
+		// UbiAccountManagement reports for the same player.
+		BirthDate:       "2001-09-27T00:00:00",
+		CountryCode:     "US",
+		IsUplayUser:     true,
+		OptInUbisoft:    false,
+		OptInThirdParty: false,
+		Profile:         userProfile{Avatar: "", Timezone: "UTC"},
+	})
+}
+
+func (s *Service) handleGetUserProfile(w http.ResponseWriter, r *http.Request) {
+	s.handleGetUser(w, r)
+}
+
+// handleGetUserProfileFields lists the editable profile fields. There are none:
+// nothing here stores a profile the player could edit.
+func (s *Service) handleGetUserProfileFields(w http.ResponseWriter, r *http.Request) {
+	s.write(w, r, struct {
+		XMLName xml.Name `xml:"ArrayOfProfileField"`
+		NS      string   `xml:"xmlns,attr"`
+	}{NS: contractNS})
+}
+
+func (s *Service) handleGetAccounts(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.principal(r)
+	if !ok {
+		http.Error(w, "", http.StatusBadRequest)
+		return
+	}
+	s.write(w, r, struct {
+		XMLName  xml.Name `xml:"ArrayOfAccount"`
+		NS       string   `xml:"xmlns,attr"`
+		Accounts []struct {
+			AccountType string `xml:"AccountType"`
+			Balance     uint32 `xml:"Balance"`
+		} `xml:"Account"`
+	}{
+		NS: contractNS,
+		Accounts: []struct {
+			AccountType string `xml:"AccountType"`
+			Balance     uint32 `xml:"Balance"`
+		}{{AccountType: "UPLAY", Balance: s.balance(r.Context(), principal)}},
+	})
+}
+
+func (s *Service) handleGetAccountID(w http.ResponseWriter, r *http.Request) {
+	// The account identifier is the player's own: one wallet per player, so
+	// there is nothing to distinguish beyond who is asking.
+	s.write(w, r, struct {
+		XMLName xml.Name `xml:"string"`
+		NS      string   `xml:"xmlns,attr"`
+		Value   string   `xml:",chardata"`
+	}{NS: primitiveNS, Value: r.PathValue("userId")})
+}
+
+func (s *Service) handleGetBalance(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.principal(r)
+	if !ok {
+		http.Error(w, "", http.StatusBadRequest)
+		return
+	}
+	tokens := s.balance(r.Context(), principal)
+	s.log.InfoContext(r.Context(), "uplay balance requested", "principal", principal, "tokens", tokens)
+	s.write(w, r, newScalarDecimal(tokens))
+}
+
+func (s *Service) handleGetPlatforms(w http.ResponseWriter, r *http.Request) {
+	s.write(w, r, struct {
+		XMLName   xml.Name `xml:"ArrayOfPlatform"`
+		NS        string   `xml:"xmlns,attr"`
+		Platforms []struct {
+			PlatformCode string `xml:"PlatformCode"`
+			PlatformName string `xml:"PlatformName"`
+		} `xml:"Platform"`
+	}{
+		NS: contractNS,
+		Platforms: []struct {
+			PlatformCode string `xml:"PlatformCode"`
+			PlatformName string `xml:"PlatformName"`
+		}{{PlatformCode: PlatformPS3, PlatformName: "PlayStation 3"}},
+	})
+}
+
+// handleGetGames lists the titles the player has Uplay data for. Only this one
+// exists here, and its code is the one the catalog prices against.
+func (s *Service) handleGetGames(w http.ResponseWriter, r *http.Request) {
+	gameCode := ""
+	if len(s.cfg.Catalog.Rewards) > 0 {
+		gameCode = s.cfg.Catalog.Rewards[0].GameCode
+	}
+	s.write(w, r, struct {
+		XMLName xml.Name `xml:"ArrayOfGame"`
+		NS      string   `xml:"xmlns,attr"`
+		Games   []struct {
+			GameCode string `xml:"GameCode"`
+			GameName string `xml:"GameName"`
+		} `xml:"Game"`
+	}{
+		NS: contractNS,
+		Games: []struct {
+			GameCode string `xml:"GameCode"`
+			GameName string `xml:"GameName"`
+		}{{GameCode: gameCode, GameName: "Assassin's Creed Brotherhood"}},
+	})
+}
+
+func (s *Service) handleRewards(w http.ResponseWriter, r *http.Request) {
+	s.serveRewards(w, r, false)
+}
+
+func (s *Service) handleRewardsPurchased(w http.ResponseWriter, r *http.Request) {
+	s.serveRewards(w, r, true)
+}
+
+func (s *Service) serveRewards(w http.ResponseWriter, r *http.Request, onlyPurchased bool) {
+	principal, _ := s.principal(r)
+	list := s.rewards(r.Context(), principal, onlyPurchased)
+	s.log.InfoContext(r.Context(), "uplay rewards listed",
+		"principal", principal, "count", len(list), "purchasedOnly", onlyPurchased)
+	s.write(w, r, rewardList{NS: contractNS, Rewards: list})
+}
+
+func (s *Service) handleRewardsCount(w http.ResponseWriter, r *http.Request) {
+	principal, _ := s.principal(r)
+	s.write(w, r, newScalarInt(uint32(len(s.rewards(r.Context(), principal, false)))))
+}
+
+func (s *Service) handleRewardsPurchasedCount(w http.ResponseWriter, r *http.Request) {
+	principal, _ := s.principal(r)
+	s.write(w, r, newScalarInt(uint32(len(s.rewards(r.Context(), principal, true)))))
+}
+
+func (s *Service) handleActions(w http.ResponseWriter, r *http.Request) {
+	s.serveActions(w, r, false)
+}
+
+func (s *Service) handleActionsCompleted(w http.ResponseWriter, r *http.Request) {
+	s.serveActions(w, r, true)
+}
+
+func (s *Service) serveActions(w http.ResponseWriter, r *http.Request, onlyCompleted bool) {
+	principal, _ := s.principal(r)
+	list := s.actions(r.Context(), principal, onlyCompleted)
+	s.log.InfoContext(r.Context(), "uplay actions listed",
+		"principal", principal, "count", len(list), "completedOnly", onlyCompleted)
+	s.write(w, r, achievementList{NS: contractNS, Entries: list})
+}
+
+func (s *Service) handleActionsCount(w http.ResponseWriter, r *http.Request) {
+	principal, _ := s.principal(r)
+	s.write(w, r, newScalarInt(uint32(len(s.actions(r.Context(), principal, false)))))
+}
+
+func (s *Service) handleActionsCompletedCount(w http.ResponseWriter, r *http.Request) {
+	principal, _ := s.principal(r)
+	s.write(w, r, newScalarInt(uint32(len(s.actions(r.Context(), principal, true)))))
+}
+
+// handleHistory lists what the player has done recently. Nothing records a
+// history yet, so the list is empty rather than absent: the page has to render.
+func (s *Service) handleHistory(w http.ResponseWriter, r *http.Request) {
+	s.write(w, r, struct {
+		XMLName xml.Name `xml:"ArrayOfUserHistory"`
+		NS      string   `xml:"xmlns,attr"`
+	}{NS: contractNS})
+}
+
+// handleWelcomeUser is the banner shown on entry. An empty list means no
+// banner, which is the correct answer when there is nothing to announce.
+func (s *Service) handleWelcomeUser(w http.ResponseWriter, r *http.Request) {
+	s.write(w, r, struct {
+		XMLName xml.Name `xml:"ArrayOfWelcomeMessage"`
+		NS      string   `xml:"xmlns,attr"`
+	}{NS: contractNS})
+}
+
+func (s *Service) handleGetSecureURL(w http.ResponseWriter, r *http.Request) {
+	s.write(w, r, struct {
+		XMLName xml.Name `xml:"string"`
+		NS      string   `xml:"xmlns,attr"`
+		Value   string   `xml:",chardata"`
+	}{NS: primitiveNS, Value: r.URL.Query().Get("url")})
+}
+
+// handleBuyReward spends the player's units on a reward.
+//
+// The purchase is not reported back to the game. It re-reads ownership over
+// RMC 0x78 the next time it starts, which is why this has to persist rather
+// than answer from memory.
+func (s *Service) handleBuyReward(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.principal(r)
+	if !ok {
+		http.Error(w, "", http.StatusBadRequest)
+		return
+	}
+
+	code := s.postParam(r, "rewardCode")
+	platform := r.PathValue("platformCode")
+	if platform == "" {
+		platform = PlatformPS3
+	}
+
+	entry, found := s.cfg.Catalog.Reward(code)
+	if !found {
+		s.log.WarnContext(r.Context(), "uplay purchase of an unknown reward refused",
+			"principal", principal, "code", code)
+		http.Error(w, "", http.StatusNotFound)
+		return
+	}
+
+	if s.cfg.Store == nil {
+		s.log.WarnContext(r.Context(), "uplay purchase discarded: no player database",
+			"principal", principal, "code", code)
+		s.write(w, r, newScalarDecimal(0))
+		return
+	}
+	if !s.known(r.Context(), principal) {
+		s.log.WarnContext(r.Context(), "uplay purchase refused: no such player",
+			"principal", principal, "userId", r.PathValue("userId"), "code", code,
+			"note", "the overlay should only run for a player who has already logged in")
+		http.Error(w, "", http.StatusNotFound)
+		return
+	}
+
+	err := s.cfg.Store.PurchaseUplayReward(r.Context(), principal, code, platform, entry.TokenCost, time.Now().Unix())
+	switch {
+	case errors.Is(err, store.ErrInsufficientTokens):
+		// Not an error condition on the wire: the browser asked whether the
+		// player could afford it by trying, and the answer is no.
+		s.log.InfoContext(r.Context(), "uplay purchase refused: not enough units",
+			"principal", principal, "code", code, "cost", entry.TokenCost)
+		http.Error(w, "", http.StatusPaymentRequired)
+		return
+	case err != nil:
+		s.log.ErrorContext(r.Context(), "uplay purchase failed",
+			"principal", principal, "code", code, "err", err)
+		http.Error(w, "", http.StatusInternalServerError)
+		return
+	}
+
+	tokens := s.balance(r.Context(), principal)
+	s.log.InfoContext(r.Context(), "uplay reward bought",
+		"principal", principal, "code", code, "platform", platform,
+		"cost", entry.TokenCost, "balance", tokens)
+
+	// The reply is the new balance: the browser updates its token counter from
+	// whatever the purchase returns.
+	s.write(w, r, newScalarDecimal(tokens))
+}
+
+// handleSetAchievementCompleted marks an action done and credits its award.
+func (s *Service) handleSetAchievementCompleted(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.principal(r)
+	if !ok {
+		http.Error(w, "", http.StatusBadRequest)
+		return
+	}
+
+	code := s.postParam(r, "achievementCode")
+	if code == "" {
+		code = s.postParam(r, "specificKey")
+	}
+
+	entry, found := s.cfg.Catalog.Action(code)
+	if !found {
+		s.log.WarnContext(r.Context(), "uplay completion of an unknown action refused",
+			"principal", principal, "code", code)
+		http.Error(w, "", http.StatusNotFound)
+		return
+	}
+	if s.cfg.Store == nil {
+		s.write(w, r, newScalarDecimal(0))
+		return
+	}
+	if !s.known(r.Context(), principal) {
+		s.log.WarnContext(r.Context(), "uplay action refused: no such player",
+			"principal", principal, "userId", r.PathValue("userId"), "code", code)
+		http.Error(w, "", http.StatusNotFound)
+		return
+	}
+
+	first, err := s.cfg.Store.CompleteUplayAction(r.Context(), principal, code, entry.Award, time.Now().Unix())
+	if err != nil {
+		s.log.ErrorContext(r.Context(), "recording a Uplay action failed",
+			"principal", principal, "code", code, "err", err)
+		http.Error(w, "", http.StatusInternalServerError)
+		return
+	}
+
+	tokens := s.balance(r.Context(), principal)
+	s.log.InfoContext(r.Context(), "uplay action completed",
+		"principal", principal, "code", code, "credited", first,
+		"award", entry.Award, "balance", tokens)
+	s.write(w, r, newScalarDecimal(tokens))
+}
+
+// postParam reads a value the browser sent with a POST.
+//
+// It builds an XML body with one element per parameter, but form encoding is
+// accepted too: which of the two goes out has not been confirmed against a
+// live request, and reading both removes the need to guess. The query string
+// is checked last because some templates carry their parameters there.
+func (s *Service) postParam(r *http.Request, name string) string {
+	if v := r.URL.Query().Get(name); v != "" {
+		return v
+	}
+
+	body, err := readBody(r)
+	if err != nil {
+		s.log.WarnContext(r.Context(), "reading a Uplay POST body failed", "uri", r.RequestURI, "err", err)
+		return ""
+	}
+	if v := valueFromXML(body, name); v != "" {
+		return v
+	}
+	if v := valueFromForm(body, name); v != "" {
+		return v
+	}
+
+	s.log.WarnContext(r.Context(), "a Uplay POST parameter was missing",
+		"param", name, "uri", r.RequestURI, "body", string(body))
+	return ""
+}

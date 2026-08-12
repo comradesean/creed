@@ -1,0 +1,228 @@
+# Uplay
+
+Uplay is two surfaces, on two transports, sharing one set of facts.
+
+| Surface | Transport | Who calls it | What it is for |
+|---------|-----------|--------------|----------------|
+| `UplayWin.GetRewards` | RMC `0x78`, secure port | the game, at every boot | learning what the player owns |
+| Profile services REST | HTTP, port 80 | `UPlayBrowser.ppu.self` | browsing, earning and buying |
+
+Neither needs a host or a port of its own. The REST calls arrive on the same listener as the online
+config bootstrap, because the URLs we advertise for them carry no port.
+
+A purchase is never handed back to the game in band. The overlay buys over HTTP and the game
+re-reads ownership over RMC the next time it starts, so both must read the same tables. That is why
+`UplayWin.Lookup` and the REST handlers both go through `internal/store`.
+
+## How the overlay finds us
+
+The game spawns the browser with `-rvkey=HgBfd54p`, `-gameid=`, `-gamecode=`, `-actionscompleted=`
+and `-mediapath=`, and the browser returns control by re-spawning the game with
+`/launchedfromotherexec`.
+
+The browser reads its endpoints from the same online config response the game does, building each
+setting name by concatenating the `uplay_` prefix with the bare key. It takes
+`uplay_WebServiceBaseUrl`, appends `XML/`, and resolves its URI templates against the result:
+
+```
+/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/XML/
+```
+
+`UPlayBrowser.ppu.elf` also carries its own standalone defaults — `RVKey_ps3 = 9umA5teT`,
+`RVServiceId = UP0001-BLUS30178_00`, and `gconnect.ubi.com` as an LSP host with a `ByPassLSPServer`
+switch. None of them is used when the browser is launched from the game, which passes our access key
+instead. Confidence **high** on the parameters, **medium** on the standalone path being unreachable
+here — nothing was observed taking it, but nothing rules it out either.
+
+## Authentication
+
+There is none on this surface. The requests carry no ticket, token or signature; the identity is the
+`{userId}` segment. The only `Authorization` strings anywhere in `UPlayBrowser.ppu.elf` belong to
+libcurl's HTTP client, not to any Uplay call.
+
+This is an argument from absence, so it is **inferred**, confidence **medium-high**. It is also
+consistent with the design: the overlay runs on the same console as a game that has already
+authenticated over Rendez-Vous, so there is no second credential for it to present.
+
+What arrives in `{userId}` has **not** been confirmed against live traffic. The server accepts the
+account GUID that `UbiAccountManagement.GetAccount` hands out — `%08x-0000-4000-8000-%012x` of the
+principal ID, so the principal is recoverable from the first field — and a bare decimal principal as
+well. Anything else is refused and logged, because guessing at an unrecognised identity would serve
+one player's rewards to another.
+
+## URI templates
+
+35 templates, recovered from `UPlayBrowserMedia.ubf`. That file is a `[ GEAR BigFile ]` holding the
+overlay's ActionScript; the templates sit in one constant pool with the function names
+(`FN_GetRewards`, `FN_BuyReward`, …) in a parallel pool, which is what pairs them.
+
+All are relative to the prefix above. Every `?` parameter list is optional as far as this server is
+concerned — the handlers read what they need and ignore the rest.
+
+### Identity and profile
+
+| Function | Template | Method |
+|----------|----------|--------|
+| `GetUser` | `{userId}/` | GET |
+| `GetUserProfile` | `{userId}/Profile` | GET |
+| `GetUserProfileFields` | `ProfileFields` | GET |
+| `EditUserProfile` | `{userId}/Profile/` | POST |
+| `UpdateUser` | `{userId}/UserInfos` | POST |
+
+### Virtual currency
+
+| Function | Template | Method |
+|----------|----------|--------|
+| `GetVirtualCurrencyAccounts` | `{userId}/Accounts/` | GET |
+| `GetVirtualCurrencyUserBalance` | `{userId}/Accounts/Balance/` | GET |
+| `GetVirtualCurrencyAccountBalance` | `{userId}/Accounts/Balance/{accountType}/` | GET |
+| `GetVirtualCurrencyAccountId` | `{userId}/Accounts/Id/{accountType}/` | GET |
+
+### Platforms and games
+
+| Function | Template | Method |
+|----------|----------|--------|
+| `GetPlatforms1` | `{userId}/Platforms/{cultureName}/` | GET |
+| `GetPlatforms2` | `Platforms/{cultureName}/` | GET |
+| `GetGames1` | `{userId}/Games/{cultureName}/?pCode={platformCode}` | GET |
+| `GetGames2` | `Games/{cultureName}/?pCode={platformCode}` | GET |
+
+### Actions
+
+The overlay calls them achievements on the wire and actions in its interface.
+
+| Function | Template | Method |
+|----------|----------|--------|
+| `SetAchievementCompleted` | `{userId}/Actions/{platformCode}/{cultureName}` | POST |
+| `GetAchievements` | `{userId}/Actions/{cultureName}/?pCode=&gCode=&sort=&max=&start=` | GET |
+| `GetAchievementsCompleted` | `{userId}/Actions/Completed/{cultureName}/?…` | GET |
+| `GetAllAchievements` | `{userId}/Actions/All/{cultureName}/?…` | GET |
+| `GetAchievementsForAllGames` | `Actions/{cultureName}/?…` | GET |
+| `GetAchievementsCount` | `{userId}/Actions/Count/?pCode=&gCode=` | GET |
+| `GetAchievementsCompletedCount` | `{userId}/Actions/Completed/Count/?…` | GET |
+| `GetAllAchievementsCount` | `{userId}/Actions/All/Count/?…` | GET |
+| `GetAchievementsForAllGamesCount` | `Actions/Count/?…` | GET |
+
+### Rewards
+
+| Function | Template | Method |
+|----------|----------|--------|
+| `BuyReward` | `{userId}/Rewards/{platformCode}` | POST |
+| `GetRewards` | `{userId}/Rewards/{cultureName}/?pCode=&gCode=&sort=&max=&start=` | GET |
+| `GetRewardsPurchased` | `{userId}/Rewards/Purchased/{cultureName}/?…` | GET |
+| `GetAllRewards` | `{userId}/Rewards/All/{cultureName}/?…` | GET |
+| `GetRewardsForAllGames` | `Rewards/{cultureName}/?…` | GET |
+| `GetRewardsCount` | `{userId}/Rewards/Count/?pCode=&gCode=` | GET |
+| `GetRewardsPurchasedCount` | `{userId}/Rewards/Purchased/Count/?…` | GET |
+| `GetAllRewardsCount` | `{userId}/Rewards/All/Count/?…` | GET |
+| `GetRewardsForAllGamesCount` | `Rewards/Count/?…` | GET |
+
+### Everything else
+
+| Function | Template | Method |
+|----------|----------|--------|
+| `GetUserHistory` | `{userId}/History/{cultureName}/?…` | GET |
+| `WelcomeUser` | `{userId}/WelcomeUser/{cultureName}/?pCode=&gCode=` | GET |
+| `GetSecureUrl` | `GetSecureURL/?url={url}` | GET |
+
+### Why these are not `ServeMux` patterns
+
+Most templates begin with the user identifier and some begin with a literal instead. `ServeMux`
+sees `{userId}/Accounts/` and `Platforms/{cultureName}/` as overlapping with neither more specific,
+and panics at registration. `internal/uplay` therefore takes the whole prefix on one route and
+matches the path by hand.
+
+## Responses
+
+WCF DataContract XML. Complex types carry
+
+```
+http://schemas.datacontract.org/2004/07/Ubisoft.OBD.ProfileServicesFacade.DataContracts
+```
+
+and bare scalars — the counts and the balance — carry
+`http://schemas.microsoft.com/2003/10/Serialization/` with the element named for the type (`int`,
+`decimal`, `string`). POST parameters are wrapped in `http://tempuri.org/`.
+
+### What the client reads
+
+From `RewardsDelegate.doGetRewardsParse`, iterating `Reward` elements:
+
+| Element | Becomes | Notes |
+|---------|---------|-------|
+| *(identity)* | `id` | element name unresolved; see below |
+| `Description` | `summary` | |
+| `GameCode` | `gameId` | |
+| `RewardTypeName` | `rewardTypeName` | groups the store's tabs |
+| *(price)* | `tokenCost` | element name unresolved |
+| `Platforms` → `RewardPlatformDataContract` → `PlatformCode`, `Purchased` | `platform` | |
+| `ImagesLocalized` → `ImageLocalized` → `background` | `imageUrl` | |
+| `DownloadSpecifications` → `RewardDownloadSpecification` → `Localisation` | `purchaseUrl` | |
+
+From `ActionsDelegate.doGetAchievementsParse`, iterating `Achievement` elements: `Description`,
+`GameCode`, `SpecificKey`, `Platforms` → `AchievementPlatform` → `PlatformCode`, `Completed`, and
+`ImagesLocalized` → `ImageLocalized` in three flavours (`background`, `thumbnail`,
+`thumbnailWebsite`, plus a `detailUrl`).
+
+From `UsersDelegate.doUserParse`: `BirthDate`, `CountryCode`, `FirstName`, `LastName`, `Gender`,
+`IsUplayUser`, `UserName`, `OptInUbisoft`, `OptInThirdParty`, and `Profile` → `Avatar`, `Timezone`.
+
+`IsUplayUser` has to be true. It is what separates a player with a Uplay account from one who has
+only played offline, and the latter is sent to an enrolment flow that has nowhere to go here.
+
+### Two unresolved element names
+
+A reward's identity and its price are read through string constants that the ActionScript's
+bytecode shares with an earlier use, so unlike every other name above they did not survive
+extraction. The server currently sends both plausible spellings of each — `Code` and `Id`, `Value`
+and `TokenCost` — which costs a few bytes and means the first live run works either way.
+
+**This is the one place the implementation is deliberately over-broad.** A capture of the overlay
+will say which is read; the other should then be deleted. Confidence **low** on the names,
+**high** that one of each pair is right, since the RMC contract for the same data uses `Code` and
+`Value` in those positions.
+
+### What we do not send
+
+`ImagesLocalized` and `DownloadSpecifications` go out empty. There is no art server here and nothing
+to download — the game unlocks its own content from the reward code — so a fabricated URL would only
+become a request we then have to refuse. The tile renders without art.
+
+## What a reward unlocks
+
+The game takes **three** fields off `UplayWin.GetRewards` and no others: the platform code, the
+purchased flag beside it, and the reward's own code. See `field-semantics.md` for the addresses.
+
+The accumulated codes are matched against `ACBREWARD02` through `ACBREWARD06`, each setting one
+single-player unlock flag. Those five strings are compiled in and are not ours to rename. Which
+named content each flag corresponds to was **not** identified — confidence **medium** on the
+mechanism, **low** on any mapping to content names.
+
+`assets/uplay/catalog.json` maps them to names, descriptions and prices. Those come from the PC
+reference server's seed data and are **inferred**, not recovered. Prices especially: the retail
+service priced rewards server side and nothing in the client carries a price, so they are a decision
+rather than a finding.
+
+The actions in that file are our own invention. No list of ACB Uplay actions was recovered from any
+binary. They exist so that units can be earned rather than only granted.
+
+## Storage
+
+Three tables in the player database, all keyed on the principal:
+
+- `uplay_wallet` — the unit balance.
+- `uplay_rewards` — ownership, per platform, because the reward contract is per platform.
+- `uplay_actions` — which actions have been completed, which is what stops one paying out twice.
+
+`PurchaseUplayReward` debits and grants in one transaction, so a failed insert cannot spend units,
+and buying something already owned succeeds without charging again — the overlay re-sends a purchase
+it did not see acknowledged.
+
+Everything written here hangs off an account row, so a purchase for a principal that has never
+logged in is refused with a logged warning rather than failing on a foreign key. It should not
+happen; if it does, the identifier in the path is not the one we think it is.
+
+## Facebook
+
+Not this. Facebook is RMC `0x79` (`ACBProxyGameProfile`) and is documented in `findings-log.md`. The
+console never contacts Facebook, and no handler exists yet.

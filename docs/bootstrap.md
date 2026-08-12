@@ -45,7 +45,14 @@ The PC build reads `SandboxUrl` and `SandboxUrlWS` instead. Serving both sets is
 names are ignored, so one response works for either platform.
 
 The Uplay browser builds each setting name by concatenating a stored `uplay_` prefix with the bare
-key, and appends `XML/` to the web service base before resolving its REST templates.
+key, and appends `XML/` to the web service base before resolving its REST templates. Those requests
+therefore land on this same listener, under
+
+```
+/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/XML/
+```
+
+which is served by `internal/uplay`. See [uplay.md](uplay.md) for the templates and their responses.
 
 ## Station URL syntax
 

@@ -24,6 +24,8 @@ import (
 	"github.com/comradesean/acb-server/internal/services"
 	settingsbuild "github.com/comradesean/acb-server/internal/settings"
 	playerstore "github.com/comradesean/acb-server/internal/store"
+	"github.com/comradesean/acb-server/internal/uplay"
+	"github.com/comradesean/acb-server/internal/web"
 )
 
 // accessKey is the Quazal access key for this title, recovered from the game
@@ -56,6 +58,7 @@ func run(ctx context.Context) error {
 		captureTo  = flag.String("capture", "", "directory to record raw datagrams into")
 		storeDir   = flag.String("store", "store", "directory holding persistent store items such as the settings archive")
 		settings   = flag.String("settings", "assets/gamesettings", "directory of settings block documents to build the archive from; empty serves the store directory instead")
+		uplayFile  = flag.String("uplay-catalog", "assets/uplay/catalog.json", "Uplay reward catalog served to the browser overlay")
 		dbPath     = flag.String("db", "acbserver.sqlite", "player database; empty keeps everything in memory and nothing survives a restart")
 		rc4Key     = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
 		logDir     = flag.String("log-dir", "logs", "directory for per-run log files; empty disables writing one")
@@ -207,6 +210,29 @@ func run(ctx context.Context) error {
 		}
 	}
 
+	// The Uplay reward catalog. Both the browser overlay and the game read
+	// from it, so it is loaded once here rather than by each. Resolve it the
+	// same way the settings directory is, so running the server from elsewhere
+	// still finds the assets shipped beside the binary.
+	//
+	// A failure is fatal for the same reason a broken settings archive is: an
+	// empty catalog is indistinguishable from a player who owns nothing, so the
+	// mistake would only surface as an empty store nobody could explain.
+	catalogPath := *uplayFile
+	if catalogPath != "" && !filepath.IsAbs(catalogPath) {
+		catalogPath = filepath.Join(services.ResolveDir(filepath.Dir(catalogPath)), filepath.Base(catalogPath))
+	}
+	rewardCatalog := &uplay.Catalog{}
+	if catalogPath != "" {
+		loaded, err := uplay.LoadCatalog(catalogPath)
+		if err != nil {
+			return err
+		}
+		rewardCatalog = loaded
+		log.Info("uplay catalog loaded",
+			"path", catalogPath, "rewards", len(rewardCatalog.Rewards), "actions", len(rewardCatalog.Actions))
+	}
+
 	stations := services.NewStations()
 
 	router := rmc.NewRouter()
@@ -224,7 +250,41 @@ func run(ctx context.Context) error {
 	router.Register((&services.News{}).Service())
 	router.Register((&services.Messaging{}).Service())
 	router.Register((&services.Friends{}).Service())
-	router.Register(services.NewUplayWin().Service())
+	// The reward list the game reads at boot comes from the same tables the
+	// Uplay browser writes to over HTTP. Without a database it stays empty,
+	// which is what a player who has bought nothing would see anyway.
+	uplayWin := services.NewUplayWin()
+	if db != nil {
+		uplayWin.Lookup = func(ctx context.Context, principal uint32) ([]services.UplayReward, error) {
+			owned, err := db.UplayRewards(ctx, principal)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]services.UplayReward, 0, len(owned))
+			for _, row := range owned {
+				entry, found := rewardCatalog.Reward(row.Code)
+				if !found {
+					// The catalog was edited after the purchase. The code is
+					// what the game matches on, so ownership still stands; only
+					// the description is lost.
+					entry.Code = row.Code
+				}
+				out = append(out, services.UplayReward{
+					Code:           entry.Code,
+					Name:           entry.Name,
+					Description:    entry.Description,
+					Value:          entry.TokenCost,
+					RewardTypeName: entry.RewardTypeName,
+					GameCode:       entry.GameCode,
+					Platforms: []services.UplayRewardPlatform{
+						{PlatformCode: row.PlatformCode, Purchased: true},
+					},
+				})
+			}
+			return out, nil
+		}
+	}
+	router.Register(uplayWin.Service())
 	router.Register((&services.UbiNews{}).Service())
 	router.Register((&services.TrackingExt{}).Service())
 	stats := &services.HermesPlayerStats{Principals: accounts.PrincipalFor, Probe: *probeStats}
@@ -359,7 +419,12 @@ func run(ctx context.Context) error {
 		Log:     log,
 	}
 
-	svc := onlineconfig.New(onlineconfig.Config{Advertise: addr, AuthPort: uint16(*authPort)}, log)
+	// One HTTP listener carries both the bootstrap and the Uplay REST surface:
+	// the Uplay URLs we advertise carry no port of their own, so they have to
+	// arrive on the same one.
+	httpSrv := web.New(log)
+	onlineconfig.New(onlineconfig.Config{Advertise: addr, AuthPort: uint16(*authPort)}, log).Mount(httpSrv.Mux())
+	uplay.New(uplay.Config{Catalog: rewardCatalog, Store: db}, log).Mount(httpSrv.Mux())
 
 	endpoints := []struct {
 		name string
@@ -367,7 +432,7 @@ func run(ctx context.Context) error {
 	}{
 		{"auth", func() error { return authSrv.ListenAndServe(ctx, fmt.Sprintf(":%d", *authPort)) }},
 		{"rdv", func() error { return rdvSrv.ListenAndServe(ctx, fmt.Sprintf(":%d", *rdvPort)) }},
-		{"onlineconfig", func() error { return svc.Serve(ctx, *httpAddr) }},
+		{"http", func() error { return httpSrv.Serve(ctx, *httpAddr) }},
 	}
 
 	var wg sync.WaitGroup

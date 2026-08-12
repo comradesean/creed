@@ -1,0 +1,353 @@
+package uplay
+
+import (
+	"context"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/comradesean/acb-server/internal/store"
+)
+
+// testCatalog is small enough to reason about and priced so that a wallet can
+// afford one reward and not the other.
+func testCatalog() *Catalog {
+	return &Catalog{
+		Rewards: []Reward{
+			{Code: "ACBREWARD02", Name: "Cheap", TokenCost: 20, GameCode: "AC_BH", RewardTypeName: "Single Player"},
+			{Code: "ACBREWARD03", Name: "Dear", TokenCost: 500, GameCode: "AC_BH", RewardTypeName: "Single Player"},
+		},
+		Actions: []Action{
+			{Code: "ACBACTION01", Name: "First", Award: 20, GameCode: "AC_BH"},
+		},
+	}
+}
+
+func testDB(t *testing.T) *store.Store {
+	t.Helper()
+	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "test.sqlite"))
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+// testAccount creates a player and returns their principal, so that the
+// foreign keys on the Uplay tables have something to point at.
+func testAccount(t *testing.T, db *store.Store) uint32 {
+	t.Helper()
+	a, err := db.AccountFor(context.Background(), "tester", 0)
+	if err != nil {
+		t.Fatalf("creating an account: %v", err)
+	}
+	return a.Principal
+}
+
+func mount(svc *Service) *http.ServeMux {
+	mux := http.NewServeMux()
+	svc.Mount(mux)
+	return mux
+}
+
+func do(t *testing.T, mux *http.ServeMux, method, target string, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	var r *http.Request
+	if body == "" {
+		r = httptest.NewRequest(method, target, nil)
+	} else {
+		r = httptest.NewRequest(method, target, strings.NewReader(body))
+	}
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, r)
+	return rec
+}
+
+// guid is the account identifier UbiAccountManagement hands the client, which
+// is what arrives in the {userId} segment. It must stay in step with
+// services.accountGUID.
+func guid(pid uint32) string {
+	return fmt.Sprintf("%08x-0000-4000-8000-%012x", pid, uint64(pid))
+}
+
+// discardLogger keeps the test output readable. The handlers log every request.
+func discardLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+// A reward list and a user request differ only in the segments after the user
+// identifier. If ServeMux resolved "{userId}/" first, every other route would
+// be shadowed and the overlay would receive a profile in place of everything
+// it asked for.
+func TestRoutePrecedence(t *testing.T) {
+	svc := New(Config{Catalog: testCatalog()}, discardLogger())
+	mux := mount(svc)
+	id := guid(0x10000)
+
+	cases := []struct {
+		target string
+		root   string
+	}{
+		{Prefix + id + "/", "User"},
+		{Prefix + id + "/Rewards/en-US/", "ArrayOfReward"},
+		{Prefix + id + "/Rewards/Purchased/en-US/", "ArrayOfReward"},
+		{Prefix + id + "/Rewards/Count/", "int"},
+		{Prefix + id + "/Actions/en-US/", "ArrayOfAchievement"},
+		{Prefix + id + "/Actions/Completed/Count/", "int"},
+		{Prefix + id + "/Accounts/Balance/", "decimal"},
+		{Prefix + id + "/WelcomeUser/en-US/", "ArrayOfWelcomeMessage"},
+	}
+	for _, c := range cases {
+		rec := do(t, mux, http.MethodGet, c.target, "")
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: status = %d, want 200", c.target, rec.Code)
+			continue
+		}
+		if got := rootElement(t, rec.Body.Bytes()); got != c.root {
+			t.Errorf("%s: root element = %q, want %q", c.target, got, c.root)
+		}
+	}
+}
+
+func rootElement(t *testing.T, body []byte) string {
+	t.Helper()
+	dec := xml.NewDecoder(strings.NewReader(string(body)))
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			return ""
+		}
+		if err != nil {
+			t.Fatalf("parsing the response: %v", err)
+		}
+		if start, ok := tok.(xml.StartElement); ok {
+			return start.Name.Local
+		}
+	}
+}
+
+// The game reads three things and no more: the platform code, the purchased
+// flag beside it, and the reward's own code. If any of those element names
+// drifts, the overlay renders a store the game cannot honour.
+func TestRewardXMLCarriesTheFieldsTheClientReads(t *testing.T) {
+	svc := New(Config{Catalog: testCatalog()}, discardLogger())
+	rec := do(t, mount(svc), http.MethodGet, Prefix+guid(0x10000)+"/Rewards/en-US/", "")
+
+	var parsed struct {
+		XMLName xml.Name
+		Rewards []struct {
+			Code      string `xml:"Code"`
+			Platforms struct {
+				Entries []struct {
+					PlatformCode string `xml:"PlatformCode"`
+					Purchased    bool   `xml:"Purchased"`
+				} `xml:"RewardPlatformDataContract"`
+			} `xml:"Platforms"`
+		} `xml:"Reward"`
+	}
+	if err := xml.Unmarshal(rec.Body.Bytes(), &parsed); err != nil {
+		t.Fatalf("parsing the reward list: %v", err)
+	}
+
+	if parsed.XMLName.Space != contractNS {
+		t.Errorf("namespace = %q, want %q", parsed.XMLName.Space, contractNS)
+	}
+	if len(parsed.Rewards) != 2 {
+		t.Fatalf("rewards = %d, want 2", len(parsed.Rewards))
+	}
+	first := parsed.Rewards[0]
+	if first.Code != "ACBREWARD02" {
+		t.Errorf("code = %q, want ACBREWARD02", first.Code)
+	}
+	if len(first.Platforms.Entries) != 1 {
+		t.Fatalf("platform entries = %d, want 1", len(first.Platforms.Entries))
+	}
+	if got := first.Platforms.Entries[0].PlatformCode; got != PlatformPS3 {
+		t.Errorf("platform code = %q, want %q -- the game skips any entry that does not match", got, PlatformPS3)
+	}
+	if first.Platforms.Entries[0].Purchased {
+		t.Error("a reward nobody bought is marked purchased")
+	}
+}
+
+// A purchase the player cannot afford must leave the wallet alone. Debiting
+// and then failing to record ownership would take the units and give nothing.
+func TestBuyingBeyondTheBalanceChangesNothing(t *testing.T) {
+	db := testDB(t)
+	principal := testAccount(t, db)
+	ctx := context.Background()
+	if err := db.SetUplayWallet(ctx, principal, 100, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
+	rec := do(t, mount(svc), http.MethodPost,
+		Prefix+guid(principal)+"/Rewards/PS3", "<rewardCode>ACBREWARD03</rewardCode>")
+
+	if rec.Code != http.StatusPaymentRequired {
+		t.Errorf("status = %d, want %d", rec.Code, http.StatusPaymentRequired)
+	}
+	tokens, err := db.UplayWallet(ctx, principal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tokens != 100 {
+		t.Errorf("balance = %d, want 100 -- a refused purchase spent units", tokens)
+	}
+	owned, err := db.UplayRewards(ctx, principal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(owned) != 0 {
+		t.Errorf("owned = %d, want 0 -- a refused purchase granted the reward", len(owned))
+	}
+}
+
+// The whole point of the feature: what the overlay sells over HTTP is what the
+// game reads back over RMC.
+func TestBuyingDebitsAndGrants(t *testing.T) {
+	db := testDB(t)
+	principal := testAccount(t, db)
+	ctx := context.Background()
+	if err := db.SetUplayWallet(ctx, principal, 100, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
+	mux := mount(svc)
+	rec := do(t, mux, http.MethodPost,
+		Prefix+guid(principal)+"/Rewards/PS3", "<rewardCode>ACBREWARD02</rewardCode>")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+
+	tokens, err := db.UplayWallet(ctx, principal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tokens != 80 {
+		t.Errorf("balance = %d, want 80", tokens)
+	}
+
+	owned, err := db.UplayRewards(ctx, principal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(owned) != 1 || owned[0].Code != "ACBREWARD02" || owned[0].PlatformCode != PlatformPS3 {
+		t.Fatalf("owned = %+v, want one ACBREWARD02 on PS3", owned)
+	}
+
+	// And the overlay now reports it as purchased.
+	rec = do(t, mux, http.MethodGet, Prefix+guid(principal)+"/Rewards/Purchased/en-US/", "")
+	if !strings.Contains(rec.Body.String(), "ACBREWARD02") {
+		t.Error("the purchased list does not contain the reward just bought")
+	}
+}
+
+// Buying the same thing twice must not charge twice. The overlay re-sends a
+// purchase it did not see acknowledged.
+func TestBuyingTwiceChargesOnce(t *testing.T) {
+	db := testDB(t)
+	principal := testAccount(t, db)
+	ctx := context.Background()
+	if err := db.SetUplayWallet(ctx, principal, 100, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
+	mux := mount(svc)
+	for range 2 {
+		if rec := do(t, mux, http.MethodPost, Prefix+guid(principal)+"/Rewards/PS3",
+			"<rewardCode>ACBREWARD02</rewardCode>"); rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+	}
+
+	tokens, err := db.UplayWallet(ctx, principal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tokens != 80 {
+		t.Errorf("balance = %d, want 80 -- the second purchase charged again", tokens)
+	}
+}
+
+// Completing an action pays out once. The client has no record of what the
+// server knows and re-sends completions freely.
+func TestCompletingAnActionCreditsOnce(t *testing.T) {
+	db := testDB(t)
+	principal := testAccount(t, db)
+	ctx := context.Background()
+
+	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
+	mux := mount(svc)
+	target := Prefix + guid(principal) + "/Actions/PS3/en-US"
+	for range 3 {
+		if rec := do(t, mux, http.MethodPost, target,
+			"<achievementCode>ACBACTION01</achievementCode>"); rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+	}
+
+	tokens, err := db.UplayWallet(ctx, principal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tokens != 20 {
+		t.Errorf("balance = %d, want 20 -- the award paid out more than once", tokens)
+	}
+}
+
+// The overlay is refused a player it cannot name, rather than being served
+// somebody else's rewards.
+func TestUnknownUserIdentifierIsRefused(t *testing.T) {
+	svc := New(Config{Catalog: testCatalog()}, discardLogger())
+	rec := do(t, mount(svc), http.MethodGet, Prefix+"not-an-identifier/", "")
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+}
+
+// Everything written hangs off an account row. Buying for a player who has
+// never logged in must be refused rather than failing on a foreign key, which
+// would report an internal error for a request that is merely about a stranger.
+func TestBuyingForAnUnknownPlayerIsRefused(t *testing.T) {
+	db := testDB(t)
+	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
+
+	// ACBREWARD07 is free, so nothing stops this before the write.
+	svc.cfg.Catalog.Rewards = append(svc.cfg.Catalog.Rewards, Reward{Code: "ACBREWARD07", TokenCost: 0})
+
+	rec := do(t, mount(svc), http.MethodPost,
+		Prefix+guid(0x99999)+"/Rewards/PS3", "<rewardCode>ACBREWARD07</rewardCode>")
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("status = %d, want %d", rec.Code, http.StatusNotFound)
+	}
+}
+
+// The signed-in flag is what separates a player with a Uplay account from one
+// the overlay sends to an enrolment flow that has nowhere to go here.
+func TestUserIsReportedAsAUplayUser(t *testing.T) {
+	svc := New(Config{Catalog: testCatalog()}, discardLogger())
+	rec := do(t, mount(svc), http.MethodGet, Prefix+guid(0x10000)+"/", "")
+
+	var parsed struct {
+		IsUplayUser bool   `xml:"IsUplayUser"`
+		UserName    string `xml:"UserName"`
+	}
+	if err := xml.Unmarshal(rec.Body.Bytes(), &parsed); err != nil {
+		t.Fatalf("parsing the user: %v", err)
+	}
+	if !parsed.IsUplayUser {
+		t.Error("IsUplayUser is false; the overlay will not consider the player signed in")
+	}
+	if parsed.UserName == "" {
+		t.Error("the user has no name")
+	}
+}

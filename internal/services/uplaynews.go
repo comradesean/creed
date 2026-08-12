@@ -1,6 +1,8 @@
 package services
 
 import (
+	"context"
+
 	"github.com/comradesean/acb-server/internal/qtypes"
 	"github.com/comradesean/acb-server/internal/rmc"
 )
@@ -58,10 +60,20 @@ func (g *Gathering) write(w *qtypes.Writer) {
 // UplayWin implements protocol 0x78.
 //
 // It reports which Uplay rewards the player owns. The client asks during
-// startup and blocks on the answer, so it has to be served even though no
-// reward economy exists here.
+// startup and blocks on the answer, so it has to be served.
+//
+// This is the only way a purchase reaches the game. The browser overlay does
+// the buying over HTTP, in a separate process, and never hands the result back
+// in band -- the game simply re-asks here the next time it starts. So what this
+// returns has to come from the same place the overlay wrote to.
 type UplayWin struct {
+	// Rewards is served when there is no Lookup, and to players we cannot
+	// identify.
 	Rewards []UplayReward
+
+	// Lookup returns what a principal owns. It is nil until a player database
+	// is configured.
+	Lookup func(ctx context.Context, principal uint32) ([]UplayReward, error)
 }
 
 // UplayReward is one redeemable item.
@@ -83,10 +95,10 @@ type UplayRewardPlatform struct {
 
 // NewUplayWin builds the service with no rewards.
 //
-// An empty list means the player has redeemed nothing, which is accurate and
-// keeps the client moving. Granting rewards here is a separate decision from
-// answering the call, and the entitlements that actually gate content are
-// delivered through Privileges instead.
+// An empty list means the player has redeemed nothing, which is accurate for a
+// player who has bought nothing and keeps the client moving either way. The
+// entitlements that gate multiplayer content are delivered through Privileges
+// instead; these five codes gate single-player unlocks.
 func NewUplayWin() *UplayWin { return &UplayWin{} }
 
 // Service returns the RMC registration.
@@ -103,11 +115,25 @@ func (u *UplayWin) Service() *rmc.Service {
 }
 
 func (u *UplayWin) getRewards(ctx *rmc.Context, _ *rmc.Message) ([]byte, error) {
-	ctx.Logger().Info("uplay rewards requested", "peer", ctx.Peer, "count", len(u.Rewards))
+	rewards := u.Rewards
+	if u.Lookup != nil && ctx.Account != nil {
+		owned, err := u.Lookup(ctx.Context(), ctx.Account.PID)
+		if err != nil {
+			// Answer with nothing rather than failing the call. The client
+			// blocks on this during startup, and a player who briefly appears
+			// to own nothing recovers at the next boot; one that never gets
+			// past the loading screen does not.
+			ctx.Logger().Error("reading owned uplay rewards failed", "peer", ctx.Peer, "err", err)
+		} else {
+			rewards = owned
+		}
+	}
+
+	ctx.Logger().Info("uplay rewards requested", "peer", ctx.Peer, "count", len(rewards))
 
 	w := qtypes.NewWriter()
-	w.ListLen(len(u.Rewards))
-	for _, r := range u.Rewards {
+	w.ListLen(len(rewards))
+	for _, r := range rewards {
 		w.String(r.Code)
 		w.String(r.Name)
 		w.String(r.Description)

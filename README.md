@@ -27,7 +27,10 @@ internal/obs       logging: levels, output formats, per-run files
 internal/scimitar  the block container and its LZSS codec
 internal/settings  builds the settings archive from XML at startup
 internal/schema    the client's reflection table, for validating settings
-internal/protocols one file per RMC protocol
+internal/services  one file per cluster of RMC protocols
+internal/web       the shared HTTP listener
+internal/onlineconfig  the bootstrap the client contacts first
+internal/uplay     the REST API the Uplay browser overlay talks to
 protos/            Kaitai Struct (.ksy) protocol catalog
 docs/              protocol notes and extracted DDL definitions
 ref/               reference material (the PC community server, for comparison)
@@ -56,11 +59,14 @@ with `Internet enabled` set to `Connected`.
 
 ## Services
 
-| Protocol | Port  | Purpose                               |
-|----------|-------|---------------------------------------|
-| TCP/HTTP | 80    | online config bootstrap               |
-| UDP      | 21030 | authentication (PRUDP)                |
-| UDP      | 21031 | secure / Rendez-Vous services (PRUDP) |
+| Protocol | Port  | Purpose                                      |
+|----------|-------|----------------------------------------------|
+| TCP/HTTP | 80    | online config bootstrap, and the Uplay REST API |
+| UDP      | 21030 | authentication (PRUDP)                       |
+| UDP      | 21031 | secure / Rendez-Vous services (PRUDP)        |
+
+Both HTTP surfaces share one listener because the Uplay URLs the client is given carry no port of
+their own. See [docs/uplay.md](docs/uplay.md).
 
 ## Building
 

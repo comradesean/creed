@@ -15,10 +15,10 @@ called out.
 | [`rmc.md`](rmc.md) | The call layer: framing, every protocol and method identifier, result codes |
 | [`authentication.md`](authentication.md) | Kerberos tickets, the two-port handover, PlayStation Network tickets |
 | [`services.md`](services.md) | Each service the client calls, with request and response layouts |
+| [`uplay.md`](uplay.md) | The rewards economy: the browser overlay's REST API and the game's RMC view of it |
 | [`game-data.md`](game-data.md) | The settings archive: container, compression, XML, and the class schema |
 | [`binaries.md`](binaries.md) | Constants, file offsets and tables recovered from the game executables |
 | [`field-semantics.md`](field-semantics.md) | What individual fields *mean*, with the address of the code that reads each |
-| [`field-semantics.md`](field-semantics.md) | What individual fields mean, with the address of the code that reads each |
 | [`implementation-notes.md`](implementation-notes.md) | Mistakes that cost time, and what the symptoms looked like |
 | [`capture.md`](capture.md) | Running a session against a real client and reading what comes back |
 | [`findings-log.md`](findings-log.md) | How each of the above was established, in the order it was found |

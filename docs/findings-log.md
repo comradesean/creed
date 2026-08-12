@@ -196,9 +196,21 @@ Uplay's reward flow runs through the browser process rather than the game. The g
 protocol 0x78 on the next boot, which is why that protocol must exist server side even though the
 browser does the buying.
 
-`UPlayBrowserMedia.ubf` is a `[ GEAR BigFile ]`, not Flash. It contains 34 REST URI templates
-resolved against `uplay_WebServiceBaseUrl + "XML/"`, with XML responses and two POST endpoints:
+`UPlayBrowserMedia.ubf` is a `[ GEAR BigFile ]`, not Flash. It carries the overlay's ActionScript,
+and the REST URI templates sit in one constant pool with the function names (`FN_GetRewards`,
+`FN_BuyReward`, …) in a parallel pool — which is what pairs them. 35 templates, resolved against
+`uplay_WebServiceBaseUrl + "XML/"`, with WCF DataContract XML responses and two POST endpoints,
 `SetAchievementCompleted` and `BuyReward`.
+
+They are listed in full in `uplay.md`, along with the response contracts, which fields the
+ActionScript actually reads, and the two element names that did not survive extraction. Extracting
+them needs nothing more than `strings` over the `.ubf`: the templates are the run of literals
+beginning `{userId}/Games/{cultureName}/`, and the `FN_`-prefixed names sit a few hundred entries
+earlier in the same order.
+
+Nothing on that surface authenticates. The identity is the `{userId}` path segment, and the only
+`Authorization` strings in `UPlayBrowser.ppu.elf` belong to libcurl. Argument from absence, so
+**inferred**, confidence medium-high.
 
 Reward asset identifiers found in the forges: `CU_Altair_Uplay_OverrideBuilder`,
 `CU_EzioFlorentin_Uplay_OverrideBuilder`, `CR_U_Desmond_Uplay_OverrideBuilder`,

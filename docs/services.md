@@ -198,8 +198,13 @@ u32  count
                  u32 platform count, per platform: string code, bool purchased
 ```
 
-An empty list means nothing redeemed. The entitlements that actually gate content come through
-`Privileges` instead.
+An empty list means nothing redeemed. The entitlements that gate *multiplayer* content come through
+`Privileges` instead; these codes gate single-player unlocks.
+
+The list is read from the player database, which is also what the Uplay browser overlay writes to
+when it sells a reward over HTTP. A purchase is never handed back to the game in band — it re-asks
+here at the next boot — so this call is the only path by which one reaches the game. See
+[uplay.md](uplay.md).
 
 **`mp_scimitar_fin.elf` never registers `0x78`** — `EBOOT.elf` does, at `0x45481c`. So this is
 answered to the single-player executable, not to the lobby. Only three fields are read at all
