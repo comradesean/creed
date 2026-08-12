@@ -33,6 +33,26 @@ Machine-readable companions:
 
 ## Conventions
 
+**Every field must answer "what is this for?"** That is the point of all of this — the Kaitai
+catalogue, the opcode maps, the addresses — and none of it is the goal in itself. An address proves a
+field is consumed; it does not say what the field means, and the two have been confused here before.
+
+A field's purpose has to be explicable as one of three things:
+
+- **game logic** — it changes what happens in the game: a rule, a tuning value, a capacity, a filter
+- **notification** — it tells one side that something occurred, or lets it find out
+- **authentication** — it establishes or carries identity, permission or session state
+
+If a field cannot be placed in one of those, it is not understood yet, and the honest entry says so.
+"The client reads this at `0x1234` and nothing acts on the result" is a complete and useful finding.
+"Read at `0x1234`" on its own is not: it describes the evidence and leaves the reader no wiser about
+the field.
+
+Write the purpose in plain language, for someone who has not read the disassembly. "The player this
+row of statistics belongs to, which the client hands back to us to look up their network name" says
+the same thing as "container principal, read at `0x13d4c70`" and is worth having. Keep the address —
+it is what makes the claim checkable — but it is the citation, not the explanation.
+
 Values recovered from the binaries or observed on the wire are stated as fact. Values inferred from
 other Quazal titles or from the PC community server are marked as inferred. Anything unverified says
 so; there are several such items and they are not disguised.
