@@ -4,6 +4,8 @@ import (
 	"crypto/rc4"
 	"encoding/binary"
 	"encoding/hex"
+	"io"
+	"log/slog"
 	"net"
 	"testing"
 
@@ -34,7 +36,13 @@ func testPeer() net.Addr {
 
 func newTestHandshake() (*Handshake, *prudp.Codec) {
 	codec := prudp.NewCodec("HgBfd54p", []byte("CD&ML"))
-	return NewHandshake(codec, nil), codec
+	return NewHandshake(codec, testLog()), codec
+}
+
+// testLog discards log output. The tests assert on packets, not on lines, and
+// a real handler would bury the failure message when one of them fails.
+func testLog() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelError}))
 }
 
 // The client retried its SYN 125 times and gave up because nothing answered.
@@ -57,7 +65,7 @@ func TestSynIsAnswered(t *testing.T) {
 	}
 
 	rec := &recorder{}
-	if err := h.HandlePacket(rec, testPeer(), p); err != nil {
+	if err := h.HandlePacket(t.Context(), rec, testPeer(), p); err != nil {
 		t.Fatalf("HandlePacket: %v", err)
 	}
 	if len(rec.sent) != 1 {
@@ -119,7 +127,7 @@ func TestBothVirtualPortsAreAnswered(t *testing.T) {
 		if p.Source.Port != sample.port {
 			t.Fatalf("%s: source port = %d, want %d", sample.name, p.Source.Port, sample.port)
 		}
-		if err := h.HandlePacket(rec, testPeer(), p); err != nil {
+		if err := h.HandlePacket(t.Context(), rec, testPeer(), p); err != nil {
 			t.Fatalf("%s: HandlePacket: %v", sample.name, err)
 		}
 	}
@@ -148,7 +156,7 @@ func TestAcksAreNotAnswered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.HandlePacket(rec, testPeer(), p); err != nil {
+	if err := h.HandlePacket(t.Context(), rec, testPeer(), p); err != nil {
 		t.Fatalf("HandlePacket: %v", err)
 	}
 	if len(rec.sent) != 0 {
@@ -172,7 +180,7 @@ func TestRepeatedSynReusesConnection(t *testing.T) {
 
 	rec := &recorder{}
 	for i := 0; i < 5; i++ {
-		if err := h.HandlePacket(rec, testPeer(), p); err != nil {
+		if err := h.HandlePacket(t.Context(), rec, testPeer(), p); err != nil {
 			t.Fatalf("HandlePacket %d: %v", i, err)
 		}
 	}
@@ -240,7 +248,7 @@ func TestConnectChallengeIsAnswered(t *testing.T) {
 	}
 
 	rec := &recorder{}
-	if err := h.HandlePacket(rec, testPeer(), p); err != nil {
+	if err := h.HandlePacket(t.Context(), rec, testPeer(), p); err != nil {
 		t.Fatalf("HandlePacket: %v", err)
 	}
 	if len(rec.sent) != 1 {
@@ -291,7 +299,7 @@ func TestUnparseableConnectStillReplies(t *testing.T) {
 	}
 
 	rec := &recorder{}
-	if err := h.HandlePacket(rec, testPeer(), p); err != nil {
+	if err := h.HandlePacket(t.Context(), rec, testPeer(), p); err != nil {
 		t.Fatalf("HandlePacket: %v", err)
 	}
 	if len(rec.sent) != 1 {
@@ -347,7 +355,7 @@ func TestDataAcknowledgementCarriesTheClientSignature(t *testing.T) {
 	}
 
 	rec := &recorder{}
-	if err := h.HandlePacket(rec, testPeer(), p); err != nil {
+	if err := h.HandlePacket(t.Context(), rec, testPeer(), p); err != nil {
 		t.Fatalf("HandlePacket: %v", err)
 	}
 	if len(rec.sent) == 0 {

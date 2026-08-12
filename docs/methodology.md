@@ -79,10 +79,39 @@ carefully (§3.4).
 
 ### The server's own log
 
-`acbserver.log`, written alongside stderr, structured key/value.
+`logs/acbserver-<stamp>.log`, written alongside stderr, structured key/value or JSON
+(`-log-format json`). The stamp is the same one the captures carry, so a log and a capture from the
+same run are identifiable as two halves of one session rather than paired by their timestamps.
+
+Three tiers, because they answer different questions:
+
+| Level | Contents | Flag |
+|---|---|---|
+| `INFO` | what the server decided | default |
+| `DEBUG` | why it decided it | `-v` |
+| `TRACE` | every packet, including the ten-second keepalives | `-trace` |
+
+Per-packet output sits below debug deliberately. It is continuous on a live connection whether or
+not anything is happening, and at the same level as the decisions it buries them.
+
+Each connection's lines carry its peer, and its principal and player name once the client has
+logged in, without any call site having to attach them. When a connection ends the server states
+what happened on it — packets and bytes each way, calls dispatched, retransmissions, and whether
+anything was left unacknowledged. That last number is the cheapest check on a session that
+misbehaved, and a session that ends with anything outstanding is logged as a warning rather than as
+an ordinary goodbye.
 
 **Answers:** everything the capture cannot. It is the cheapest source in the project and was the
 last one added.
+
+**Query it.** In JSON every line is a record, so a question about a session is a filter rather than
+a read:
+
+```
+jq -r 'select(.msg=="RMC call") | "\(.callID)\t\(.call)"'   logs/acbserver-*.log
+jq -r 'select(.msg|startswith("client disconnected"))'      logs/acbserver-*.log
+jq -r 'select(.level=="WARN" or .level=="ERROR") | .msg'    logs/acbserver-*.log | sort | uniq -c
+```
 
 **State this plainly:** nine test sessions were run on captures alone while the answer was being
 printed to the console every single run —

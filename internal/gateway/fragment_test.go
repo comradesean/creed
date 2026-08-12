@@ -26,7 +26,7 @@ func TestFragmentedResponseUsesTheReliableSubstream(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := &recorder{}
-	if err := h.HandlePacket(rec, testPeer(), syn); err != nil {
+	if err := h.HandlePacket(t.Context(), rec, testPeer(), syn); err != nil {
 		t.Fatal(err)
 	}
 
@@ -35,7 +35,7 @@ func TestFragmentedResponseUsesTheReliableSubstream(t *testing.T) {
 	// A small response first, which goes out unreliably.
 	small := bytes.Repeat([]byte{0xAA}, 32)
 	rec.sent = nil
-	if err := h.sendRMC(rec, testPeer(), conn, syn, small); err != nil {
+	if err := h.sendRMC(t.Context(), testLog(), rec, testPeer(), conn, syn, small); err != nil {
 		t.Fatalf("sendRMC small: %v", err)
 	}
 	if len(rec.sent) != 1 {
@@ -55,7 +55,7 @@ func TestFragmentedResponseUsesTheReliableSubstream(t *testing.T) {
 	// Call the fragment path directly: sendRMC hands it to a goroutine so the
 	// receive loop is not blocked by pacing.
 	h.FragmentDelay = time.Microsecond
-	if err := h.sendFragments(rec, testPeer(), conn, syn, large); err != nil {
+	if err := h.sendFragments(t.Context(), testLog(), rec, testPeer(), conn, syn, large); err != nil {
 		t.Fatalf("sendFragments: %v", err)
 	}
 	if len(rec.sent) != 4 {

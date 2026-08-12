@@ -16,7 +16,9 @@
 package onlineconfig
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -116,7 +118,7 @@ func (s *Service) handleGetOnlineConfig(w http.ResponseWriter, r *http.Request) 
 	// The PS3 build sends its PSN ticket here. We do not validate it: the
 	// ticket is signed by Sony and we have no way to verify it, nor any need
 	// to -- identity is established later over RMC.
-	s.log.Info("online config requested",
+	s.log.InfoContext(r.Context(), "online config requested",
 		"remote", r.RemoteAddr,
 		"onlineConfigID", q.Get("onlineConfigID"),
 		"target", q.Get("target"),
@@ -125,7 +127,7 @@ func (s *Service) handleGetOnlineConfig(w http.ResponseWriter, r *http.Request) 
 
 	body, err := json.Marshal(s.Entries())
 	if err != nil {
-		s.log.Error("encoding online config failed", "err", err)
+		s.log.ErrorContext(r.Context(), "encoding online config failed", "err", err)
 		http.Error(w, "", http.StatusInternalServerError)
 		return
 	}
@@ -142,7 +144,7 @@ func (s *Service) handleGetOnlineConfig(w http.ResponseWriter, r *http.Request) 
 
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write(body); err != nil {
-		s.log.Warn("writing online config failed", "err", err)
+		s.log.WarnContext(r.Context(), "writing online config failed", "err", err)
 	}
 }
 
@@ -150,28 +152,64 @@ func (s *Service) handleNotFound(w http.ResponseWriter, r *http.Request) {
 	// Log these loudly: an unexpected request is usually the client asking for
 	// a service we have not implemented yet, which is exactly what we want to
 	// find out about.
-	s.log.Warn("unhandled request", "remote", r.RemoteAddr, "method", r.Method, "uri", r.RequestURI)
+	s.log.WarnContext(r.Context(), "unhandled request", "remote", r.RemoteAddr, "method", r.Method, "uri", r.RequestURI)
 	w.Header().Set("Content-Length", "0")
 	w.WriteHeader(http.StatusNotFound)
 }
 
-// Serve listens on addr and serves the config service until the listener fails.
-func (s *Service) Serve(addr string) error {
+// shutdownGrace bounds how long a graceful shutdown waits for in-flight
+// requests. The only request this service serves is a single small JSON
+// response, so anything still running after this is stuck rather than busy.
+const shutdownGrace = 5 * time.Second
+
+// Serve listens on addr and serves the config service until ctx is cancelled or
+// the listener fails.
+func (s *Service) Serve(ctx context.Context, addr string) error {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", addr, err)
 	}
-	return s.ServeListener(ln)
+	return s.ServeListener(ctx, ln)
 }
 
-// ServeListener serves on an existing listener.
-func (s *Service) ServeListener(ln net.Listener) error {
+// ServeListener serves on an existing listener until ctx is cancelled.
+//
+// Cancellation returns nil: being asked to stop is not a failure. The bootstrap
+// is the client's first contact with us, so a request in flight when we stop is
+// worth finishing rather than cutting off.
+func (s *Service) ServeListener(ctx context.Context, ln net.Listener) error {
 	srv := &http.Server{
 		Handler: s.Handler(),
 		// The client opens a connection per request and can be slow to send it.
 		ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout:       60 * time.Second,
+
+		// Give handlers the server's context, so a request that outlives the
+		// shutdown can tell that it has.
+		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
-	s.log.Info("online config service listening", "addr", ln.Addr().String(), "advertise", s.cfg.Advertise)
-	return srv.Serve(ln)
+
+	s.log.InfoContext(ctx, "online config service listening",
+		"addr", ln.Addr().String(), "advertise", s.cfg.Advertise)
+
+	idle := make(chan struct{})
+	go func() {
+		defer close(idle)
+		<-ctx.Done()
+
+		// A fresh context: the one that just expired cannot bound the wait.
+		grace, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)
+		defer cancel()
+		if err := srv.Shutdown(grace); err != nil {
+			s.log.Warn("online config service did not shut down cleanly", "err", err)
+		}
+	}()
+
+	err := srv.Serve(ln)
+	if errors.Is(err, http.ErrServerClosed) {
+		<-idle
+		s.log.Info("online config service stopped")
+		return nil
+	}
+	return err
 }

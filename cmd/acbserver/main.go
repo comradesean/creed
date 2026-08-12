@@ -2,19 +2,20 @@
 package main
 
 import (
-	"errors"
+	"context"
 	"flag"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
-	"time"
+	"sync"
+	"syscall"
 
 	"github.com/comradesean/acb-server/internal/auth"
 	"github.com/comradesean/acb-server/internal/gateway"
+	"github.com/comradesean/acb-server/internal/obs"
 	"github.com/comradesean/acb-server/internal/onlineconfig"
 	"github.com/comradesean/acb-server/internal/prudp"
 	"github.com/comradesean/acb-server/internal/rmc"
@@ -30,13 +31,19 @@ const accessKey = "HgBfd54p"
 const serverPID = 0x1000
 
 func main() {
-	if err := run(); err != nil {
+	// Ctrl-C, or a supervisor stopping the service, cancels this. Everything
+	// below is shut down through it rather than by killing the process, so that
+	// a transfer in flight is either finished or reported as unfinished.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := run(ctx); err != nil {
 		slog.Error("fatal", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func run(ctx context.Context) error {
 	var (
 		advertise = flag.String("advertise", "", "address to advertise to clients (defaults to the primary local IP)")
 		httpAddr  = flag.String("http", ":80", "listen address for the online config service")
@@ -45,38 +52,58 @@ func run() error {
 		captureTo = flag.String("capture", "", "directory to record raw datagrams into")
 		storeDir  = flag.String("store", "store", "directory holding persistent store items such as the settings archive")
 		rc4Key    = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
-		logFile   = flag.String("log", "acbserver.log", "also write the log here; empty disables")
+		logDir    = flag.String("log-dir", "logs", "directory for per-run log files; empty disables writing one")
+		logFormat = flag.String("log-format", "text", "log format: text or json")
+		logSource = flag.Bool("log-source", false, "record the file and line that emitted each log record")
 		fragDelay = flag.Duration("fragment-delay", 0, "pacing between fragments of a large response; zero uses the default")
-		verbose   = flag.Bool("v", false, "verbose logging")
+		verbose   = flag.Bool("v", false, "debug logging: the server's decisions in detail")
+		trace     = flag.Bool("trace", false, "trace logging: every packet, including keepalives (implies -v)")
 	)
 	flag.Parse()
 
-	level := slog.LevelInfo
-	if *verbose {
-		level = slog.LevelDebug
-	}
-	// Always keep a copy of the log on disk. Diagnosing a session means
-	// correlating what the client sent with what we decided, and scrollback in
-	// a console window is a poor place to keep the second half of that.
-	var out io.Writer = os.Stderr
-	if *logFile != "" {
-		f, err := os.Create(*logFile)
-		if err != nil {
-			return fmt.Errorf("creating log file: %w", err)
-		}
-		defer f.Close()
-		out = io.MultiWriter(os.Stderr, f)
+	format, err := obs.ParseFormat(*logFormat)
+	if err != nil {
+		return err
 	}
 
-	log := slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: level}))
-	slog.SetDefault(log)
-	if *logFile != "" {
-		log.Info("writing a copy of this log", "file", *logFile)
+	// Three tiers, because they answer different questions. Info is what the
+	// server decided. Debug is why. Trace is the traffic itself, which is
+	// continuous on a live connection and would bury the other two.
+	level := slog.LevelInfo
+	switch {
+	case *trace:
+		level = obs.LevelTrace
+	case *verbose:
+		level = slog.LevelDebug
+	}
+
+	// One stamp for the whole run, shared with the captures below. A log and a
+	// capture that carry the same stamp are known to be two halves of the same
+	// session, which is the thing that makes them worth reading together.
+	stamp := obs.NewStamp()
+
+	logger, err := obs.Setup(obs.Options{
+		Level:     level,
+		Format:    format,
+		Dir:       *logDir,
+		Stamp:     stamp,
+		AddSource: *logSource,
+	})
+	if err != nil {
+		return err
+	}
+	defer logger.Close()
+
+	log := logger.Logger
+	if logger.Path != "" {
+		// Not "level": slog writes the record's own level under that key, and a
+		// second one collides with it -- silently in text, and as a duplicate
+		// key in JSON, where a parser keeps whichever it saw last.
+		log.Info("writing a copy of this log", "file", logger.Path, "format", format, "minLevel", level)
 	}
 
 	addr := *advertise
 	if addr == "" {
-		var err error
 		if addr, err = primaryIP(); err != nil {
 			return fmt.Errorf("determining advertise address: %w (pass -advertise)", err)
 		}
@@ -100,9 +127,7 @@ func run() error {
 		if err := os.MkdirAll(*captureTo, 0o755); err != nil {
 			return fmt.Errorf("creating capture directory: %w", err)
 		}
-		stamp := time.Now().Format("20060102-150405")
 
-		var err error
 		if capAuth, err = gateway.NewCapture(filepath.Join(*captureTo, stamp+"-auth.acbcap")); err != nil {
 			return err
 		}
@@ -113,15 +138,13 @@ func run() error {
 		}
 		defer capRDV.Close()
 
-		log.Info("recording datagrams", "dir", *captureTo)
+		log.Info("recording datagrams", "dir", *captureTo, "stamp", stamp)
 	}
 
 	newCodec := func() *prudp.Codec {
 		c := prudp.NewCodec(accessKey, []byte(*rc4Key))
 		return c
 	}
-
-	errs := make(chan error, 3)
 
 	// Both endpoints serve the same protocols. The client is handed from one to
 	// the other during login, but which services it calls is up to it.
@@ -132,7 +155,7 @@ func run() error {
 	// sealer.
 	sealer, err := auth.NewSealer()
 	if err != nil {
-		return err
+		return fmt.Errorf("creating the ticket sealer: %w", err)
 	}
 
 	stations := services.NewStations()
@@ -188,36 +211,68 @@ func run() error {
 		return h
 	}
 
+	// Each endpoint runs until the shared context is cancelled. The first one
+	// to fail cancels the others, so a server that cannot bind its port stops
+	// the whole thing rather than leaving a half-started backend that answers
+	// some of the client's calls and not others.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	authCodec := newCodec()
-	auth := &gateway.Server{
+	authSrv := &gateway.Server{
 		Name:    "auth",
 		Codec:   authCodec,
 		Capture: capAuth,
 		Handler: newHandshake(authCodec),
 		Log:     log,
 	}
-	go func() { errs <- auth.ListenAndServe(fmt.Sprintf(":%d", *authPort)) }()
 
 	rdvCodec := newCodec()
-	rdv := &gateway.Server{
+	rdvSrv := &gateway.Server{
 		Name:    "rdv",
 		Codec:   rdvCodec,
 		Capture: capRDV,
 		Handler: newHandshake(rdvCodec),
 		Log:     log,
 	}
-	go func() { errs <- rdv.ListenAndServe(fmt.Sprintf(":%d", *rdvPort)) }()
 
 	svc := onlineconfig.New(onlineconfig.Config{Advertise: addr, AuthPort: uint16(*authPort)}, log)
-	go func() {
-		err := svc.Serve(*httpAddr)
-		if errors.Is(err, http.ErrServerClosed) {
-			err = nil
-		}
-		errs <- err
-	}()
 
-	return <-errs
+	endpoints := []struct {
+		name string
+		run  func() error
+	}{
+		{"auth", func() error { return authSrv.ListenAndServe(ctx, fmt.Sprintf(":%d", *authPort)) }},
+		{"rdv", func() error { return rdvSrv.ListenAndServe(ctx, fmt.Sprintf(":%d", *rdvPort)) }},
+		{"onlineconfig", func() error { return svc.Serve(ctx, *httpAddr) }},
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, len(endpoints))
+	for _, ep := range endpoints {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := ep.run(); err != nil {
+				errs <- fmt.Errorf("%s: %w", ep.name, err)
+				cancel()
+			}
+		}()
+	}
+
+	// Wait for a failure or for the signal that cancels everything.
+	<-ctx.Done()
+	log.Info("shutting down")
+	wg.Wait()
+	close(errs)
+
+	// Report the first failure, if there was one. A clean stop leaves the
+	// channel empty and returns nil.
+	for err := range errs {
+		return err
+	}
+	log.Info("stopped cleanly")
+	return nil
 }
 
 // primaryIP reports the local address that would be used to reach the outside

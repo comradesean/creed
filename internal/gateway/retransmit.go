@@ -1,9 +1,11 @@
 package gateway
 
 import (
+	"context"
 	"net"
 	"time"
 
+	"github.com/comradesean/acb-server/internal/obs"
 	"github.com/comradesean/acb-server/internal/prudp"
 )
 
@@ -133,43 +135,55 @@ func (c *Connection) dueForResend(now time.Time, limit int) (resend [][]byte, ab
 
 // resendDue retransmits every unacknowledged packet that is overdue, across all
 // connections.
-func (h *Handshake) resendDue(r Responder) {
+func (h *Handshake) resendDue(ctx context.Context, r Responder) {
 	now := time.Now()
 
-	for peer, conn := range h.Registry.snapshot() {
+	for _, conn := range h.Registry.snapshot() {
+		log := conn.logger()
+
 		packets, abandoned := conn.dueForResend(now, resendBatch)
 		if abandoned > 0 {
-			h.log().Warn("giving up on unacknowledged packets",
-				"peer", peer, "count", abandoned, "afterAttempts", maxResends)
+			// A packet given up on is a message the client will never finish
+			// reassembling. Nothing recovers from here, so this is the single
+			// most important line in a failed session.
+			conn.Counters.Abandoned.Add(uint64(abandoned))
+			log.WarnContext(ctx, "giving up on unacknowledged packets",
+				"count", abandoned, "afterAttempts", maxResends,
+				"stillPending", conn.pendingCount())
 		}
 		// Pace the batch. Whatever is left over is picked up on the next pass.
 		for i, data := range packets {
 			if i > 0 {
-				h.pause()
+				if err := h.pause(ctx); err != nil {
+					return
+				}
 			}
 			if err := r.Send(conn.Peer, data); err != nil {
-				h.log().Warn("retransmission failed", "peer", peer, "err", err)
+				log.WarnContext(ctx, "retransmission failed", "err", err)
 				break
 			}
+			conn.Counters.Retransmits.Add(1)
+			conn.Counters.PacketsOut.Add(1)
+			conn.Counters.BytesOut.Add(uint64(len(data)))
 		}
 		if n := len(packets); n > 0 {
-			h.log().Debug("retransmitted", "peer", peer, "packets", n)
+			obs.Trace(ctx, log, "retransmitted", "packets", n, "stillPending", conn.pendingCount())
 		}
 	}
 }
 
-// RunRetransmit resends unacknowledged packets until the context is done. It is
+// RunRetransmit resends unacknowledged packets until ctx is cancelled. It is
 // started by the server that owns this handshake.
-func (h *Handshake) RunRetransmit(r Responder, stop <-chan struct{}) {
+func (h *Handshake) RunRetransmit(ctx context.Context, r Responder) {
 	ticker := time.NewTicker(resendInterval)
 	defer ticker.Stop()
 
 	for {
 		select {
-		case <-stop:
+		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			h.resendDue(r)
+			h.resendDue(ctx, r)
 		}
 	}
 }
@@ -194,5 +208,7 @@ func (r *Registry) snapshot() map[string]*Connection {
 // acknowledgement carries that port as its *source*; its destination is our own
 // port, which is the same for every connection and so identifies nothing.
 func (h *Handshake) noteAck(peer net.Addr, p *prudp.Packet) {
-	h.Registry.Get(peer).ackReliable(p.Source.Port, p.SequenceID)
+	conn := h.Registry.Get(peer)
+	conn.Counters.AcksIn.Add(1)
+	conn.ackReliable(p.Source.Port, p.SequenceID)
 }

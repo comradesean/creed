@@ -22,7 +22,7 @@ func TestUnacknowledgedReliablePacketsAreResent(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := &recorder{}
-	if err := h.HandlePacket(rec, testPeer(), syn); err != nil {
+	if err := h.HandlePacket(t.Context(), rec, testPeer(), syn); err != nil {
 		t.Fatal(err)
 	}
 
@@ -31,7 +31,7 @@ func TestUnacknowledgedReliablePacketsAreResent(t *testing.T) {
 	// Send a message large enough to fragment.
 	body := make([]byte, prudp.MaxRMCPayload*3)
 	rec.sent = nil
-	if err := h.sendFragments(rec, testPeer(), conn, syn, body); err != nil {
+	if err := h.sendFragments(t.Context(), testLog(), rec, testPeer(), conn, syn, body); err != nil {
 		t.Fatalf("sendFragments: %v", err)
 	}
 	sentFirst := len(rec.sent)
@@ -75,13 +75,13 @@ func TestAcknowledgementStopsRetransmission(t *testing.T) {
 	synBytes, _ := hex.DecodeString(realSyn)
 	syn, _ := codec.Decode(synBytes)
 	rec := &recorder{}
-	if err := h.HandlePacket(rec, testPeer(), syn); err != nil {
+	if err := h.HandlePacket(t.Context(), rec, testPeer(), syn); err != nil {
 		t.Fatal(err)
 	}
 	conn := h.Registry.Get(testPeer())
 
 	rec.sent = nil
-	if err := h.sendFragments(rec, testPeer(), conn, syn, make([]byte, prudp.MaxRMCPayload*2)); err != nil {
+	if err := h.sendFragments(t.Context(), testLog(), rec, testPeer(), conn, syn, make([]byte, prudp.MaxRMCPayload*2)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -112,7 +112,7 @@ func TestAcknowledgementStopsRetransmission(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := h.HandlePacket(rec, testPeer(), ack); err != nil {
+		if err := h.HandlePacket(t.Context(), rec, testPeer(), ack); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -164,13 +164,13 @@ func TestSynResetsSequenceNumbering(t *testing.T) {
 	}
 
 	rec := &recorder{}
-	if err := h.HandlePacket(rec, testPeer(), syn); err != nil {
+	if err := h.HandlePacket(t.Context(), rec, testPeer(), syn); err != nil {
 		t.Fatal(err)
 	}
 	conn := h.Registry.Get(testPeer())
 
 	// Run a transfer so the counters advance and packets are left pending.
-	if err := h.sendFragments(rec, testPeer(), conn, syn, make([]byte, prudp.MaxRMCPayload*3)); err != nil {
+	if err := h.sendFragments(t.Context(), testLog(), rec, testPeer(), conn, syn, make([]byte, prudp.MaxRMCPayload*3)); err != nil {
 		t.Fatal(err)
 	}
 	if conn.pendingCount() == 0 {
@@ -181,7 +181,7 @@ func TestSynResetsSequenceNumbering(t *testing.T) {
 	}
 
 	// The client restarts.
-	if err := h.HandlePacket(rec, testPeer(), syn); err != nil {
+	if err := h.HandlePacket(t.Context(), rec, testPeer(), syn); err != nil {
 		t.Fatal(err)
 	}
 
@@ -210,7 +210,7 @@ func TestSynResetIsPerVirtualPort(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := h.HandlePacket(rec, testPeer(), p); err != nil {
+		if err := h.HandlePacket(t.Context(), rec, testPeer(), p); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -221,7 +221,7 @@ func TestSynResetIsPerVirtualPort(t *testing.T) {
 
 	// Restart only the player port.
 	p, _ := codec.Decode(playerSyn)
-	if err := h.HandlePacket(rec, testPeer(), p); err != nil {
+	if err := h.HandlePacket(t.Context(), rec, testPeer(), p); err != nil {
 		t.Fatal(err)
 	}
 

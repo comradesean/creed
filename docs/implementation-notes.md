@@ -18,6 +18,45 @@ WARN  UNIMPLEMENTED  protocol=UbiAccountManagement  method=3  callID=24   x9
 Write a log file from the beginning. It answers questions faster than a capture, and the two together
 answer questions neither can alone.
 
+## A log for reading and a log for querying are not the same log
+
+The first version of the logging served someone watching a console. Every investigation since has
+been the other job: correlating a saved log against a saved capture, hours later. Three things
+followed from taking that second reader seriously.
+
+**Per-packet output does not belong at the same level as decisions.** A quiet session is mostly
+keepalives — 190 of 306 lines in one log were packet traces, 29 of them PINGs from an idle
+connection. They now sit at a `TRACE` level below debug, so the default view is what the server
+decided and the firehose is one flag away.
+
+**A fixed filename destroys the evidence you are about to want.** The log was truncated on every
+start, so the moment a session became interesting enough to compare against the previous one, the
+previous one was already gone — while forty captures sat next to it. Logs are now per-run and share
+the captures' stamp, which is also what identifies the two as halves of the same session.
+
+**Text cannot be queried.** `-log-format json` makes a session's history a `jq` filter rather than a
+read.
+
+The counters are the same idea applied to the transport: the summary logged when a connection ends
+states what happened on it, so "did anything go unacknowledged" is a number the server reports
+rather than something to be counted by hand.
+
+## Instrument the entry point, not the layer you happen to be in
+
+The connection summary was wrong twice before it was right, both times because the counting was in
+the wrong place, and neither would have been caught by a test that called the handler directly.
+
+Counting inbound packets *before* dispatch missed the SYN, because the connection does not exist
+until that packet opens it. Counting *after* dispatch missed the DISCONNECT, because handling one
+removes the connection and logs the summary — so a later count had nowhere to go and would have been
+too late to appear anyway. Both versions produced a plausible number that disagreed with the capture
+beside it.
+
+This is [the earlier lesson about tests](#tests-can-confirm-the-bug-instead-of-the-behaviour) in a
+new place. The test that caught it drives a real UDP socket and sends the bytes a real client sent;
+a test that called `HandlePacket` directly would have agreed with a version that never counted at
+all, because the counting happens a layer above it.
+
 ## The failure modes look nothing like their causes
 
 Nearly every transport bug presented as a *content* problem, and several hours went into

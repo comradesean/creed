@@ -1,6 +1,7 @@
 package rmc
 
 import (
+	"context"
 	"log/slog"
 	"net"
 )
@@ -16,7 +17,19 @@ type Account struct {
 }
 
 // Context carries what a handler needs about the caller and the server.
+//
+// This is deliberately not a [context.Context] itself. It is a bag of
+// per-call facts, which is a different job from carrying cancellation, and
+// conflating the two would mean every handler that wanted a field had to
+// unwrap a value from a context to get it. The standard context is held
+// alongside, in Ctx.
 type Context struct {
+	// Ctx carries cancellation from the server that accepted this call, and is
+	// what a handler should pass to anything that can block or that takes a
+	// context of its own. Reaching it through [Context.Context] rather than
+	// this field directly is safe when it may be unset.
+	Ctx context.Context
+
 	// Peer is the client's network address.
 	Peer net.Addr
 
@@ -46,4 +59,15 @@ func (c *Context) Logger() *slog.Logger {
 		return c.Log
 	}
 	return slog.Default()
+}
+
+// Context returns the cancellation context for this call, falling back to
+// [context.Background] when there is none. Handlers written before the
+// plumbing existed, and tests that build a Context by hand, both leave Ctx
+// unset, and neither should have to nil-check it.
+func (c *Context) Context() context.Context {
+	if c == nil || c.Ctx == nil {
+		return context.Background()
+	}
+	return c.Ctx
 }

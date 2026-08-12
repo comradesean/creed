@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net"
@@ -37,6 +38,16 @@ const trackingChallenge uint32 = 0xF94C56FB
 // Connection is the server's state for one client endpoint.
 type Connection struct {
 	Peer net.Addr
+
+	// Log carries this connection's identity, so that every line about it says
+	// which peer it concerns without each call site having to remember to
+	// attach that. Identity accumulates: the principal is added to it once the
+	// client says who it is, and lines logged afterwards carry that too.
+	Log *slog.Logger
+
+	// Counters record what happened here, for the summary logged when the
+	// connection closes.
+	Counters Counters
 
 	// RecvSignature is the signature we generate and expect the client to
 	// quote back to us.
@@ -146,22 +157,65 @@ func (c *Connection) SignatureFor(vport uint8) uint32 {
 	return c.PlayerSignature
 }
 
+// identify records who this connection is acting as and folds that identity
+// into its logger, so that every line logged afterwards names the player
+// without the call site having to know it.
+//
+// Identity arrives in one of two ways — a login on this port, or a ticket
+// presented at CONNECT — and both come through here so that neither has to
+// remember to update the logger.
+func (c *Connection) identify(pid uint32, name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if pid == 0 || (c.PrincipalID == pid && c.Name == name) {
+		return
+	}
+	c.PrincipalID = pid
+	c.Name = name
+	c.Log = c.logLocked().With("pid", pid, "player", name)
+}
+
+// logger returns this connection's scoped logger.
+func (c *Connection) logger() *slog.Logger {
+	if c == nil {
+		return slog.Default()
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.logLocked()
+}
+
+func (c *Connection) logLocked() *slog.Logger {
+	if c.Log == nil {
+		return slog.Default()
+	}
+	return c.Log
+}
+
 // Registry holds the live connections.
 type Registry struct {
 	mu sync.Mutex
 	by map[string]*Connection
 
+	// log is the base that every connection's scoped logger derives from.
+	log *slog.Logger
+
 	nextSignature uint32
 }
 
-// NewRegistry returns an empty registry.
+// NewRegistry returns an empty registry whose connections log through base.
 //
-// The counters start where the reference server's do. Nothing is known to
-// depend on the particular values, but matching them removes a variable when
-// comparing traffic against a known-good session.
-func NewRegistry() *Registry {
+// The signature counter starts where the reference server's does. Nothing is
+// known to depend on the particular values, but matching them removes a
+// variable when comparing traffic against a known-good session.
+func NewRegistry(base *slog.Logger) *Registry {
+	if base == nil {
+		base = slog.Default()
+	}
 	return &Registry{
 		by:            make(map[string]*Connection),
+		log:           base,
 		nextSignature: 0x12345678,
 	}
 }
@@ -180,6 +234,7 @@ func (r *Registry) Get(peer net.Addr) *Connection {
 	// logging in or by presenting a ticket we issued.
 	c := &Connection{
 		Peer:          peer,
+		Log:           r.log.With("peer", key),
 		RecvSignature: r.nextSignature,
 	}
 	r.nextSignature++
@@ -242,14 +297,14 @@ type Handshake struct {
 func NewHandshake(codec *prudp.Codec, log *slog.Logger) *Handshake {
 	return &Handshake{
 		Codec:      codec,
-		Registry:   NewRegistry(),
+		Registry:   NewRegistry(log),
 		Log:        log,
 		SessionKey: defaultSessionKey,
 	}
 }
 
 // HandlePacket implements Handler.
-func (h *Handshake) HandlePacket(r Responder, peer net.Addr, p *prudp.Packet) error {
+func (h *Handshake) HandlePacket(ctx context.Context, r Responder, peer net.Addr, p *prudp.Packet) error {
 	// Acknowledgements need no reply; treating one as a fresh packet would
 	// bounce traffic back and forth forever. They do retire whatever they
 	// acknowledge, which is what stops it being resent.
@@ -260,19 +315,31 @@ func (h *Handshake) HandlePacket(r Responder, peer net.Addr, p *prudp.Packet) er
 
 	switch p.Type {
 	case prudp.TypeSyn:
-		return h.reply(r, peer, h.onSyn(peer, p))
+		return h.reply(r, peer, h.onSyn(ctx, peer, p))
 	case prudp.TypeConnect:
-		reply, err := h.onConnect(peer, p)
+		reply, err := h.onConnect(ctx, peer, p)
 		if err != nil {
 			return err
 		}
 		return h.reply(r, peer, reply)
 	case prudp.TypeData:
-		return h.onData(r, peer, p)
+		return h.onData(ctx, r, peer, p)
 	case prudp.TypePing:
 		return h.reply(r, peer, h.ack(peer, p))
 	case prudp.TypeDisconnect:
-		h.log().Info("client disconnected", "peer", peer)
+		// The summary is the point of the counters: it turns "did the transport
+		// behave?" from an investigation into a line. Logged before the
+		// connection is dropped, since removing it discards the numbers.
+		conn := h.Registry.Get(peer)
+		attrs := append([]any{"healthy", conn.Healthy()}, conn.Summary()...)
+		if conn.Healthy() {
+			conn.logger().InfoContext(ctx, "client disconnected", attrs...)
+		} else {
+			// Something went unacknowledged or was abandoned. That is a
+			// transport fault and it should not be reported at the same level
+			// as an ordinary goodbye.
+			conn.logger().WarnContext(ctx, "client disconnected with unfinished business", attrs...)
+		}
 		defer h.Registry.Remove(peer)
 		return h.reply(r, peer, h.ack(peer, p))
 	default:
@@ -282,7 +349,7 @@ func (h *Handshake) HandlePacket(r Responder, peer net.Addr, p *prudp.Packet) er
 }
 
 // onSyn opens a connection and offers the client our signature.
-func (h *Handshake) onSyn(peer net.Addr, p *prudp.Packet) *prudp.Packet {
+func (h *Handshake) onSyn(ctx context.Context, peer net.Addr, p *prudp.Packet) *prudp.Packet {
 	conn := h.Registry.Get(peer)
 
 	// A SYN opens a connection, including when one was already open on this
@@ -292,8 +359,8 @@ func (h *Handshake) onSyn(peer net.Addr, p *prudp.Packet) *prudp.Packet {
 	conn.resetVPort(p.Source.Port)
 	conn.SessionID = p.SessionID
 
-	h.log().Info("SYN",
-		"peer", peer, "vport", p.Source,
+	conn.logger().InfoContext(ctx, "SYN",
+		"vport", p.Source,
 		"signature", fmt.Sprintf("%#08x", conn.RecvSignature))
 
 	reply := h.ack(peer, p)
@@ -302,8 +369,9 @@ func (h *Handshake) onSyn(peer net.Addr, p *prudp.Packet) *prudp.Packet {
 }
 
 // onConnect completes the handshake by answering the client's challenge.
-func (h *Handshake) onConnect(peer net.Addr, p *prudp.Packet) (*prudp.Packet, error) {
+func (h *Handshake) onConnect(ctx context.Context, peer net.Addr, p *prudp.Packet) (*prudp.Packet, error) {
 	conn := h.Registry.Get(peer)
+	log := conn.logger()
 
 	// The client's connection signature is what we must quote back on
 	// everything we send it from now on.
@@ -320,7 +388,7 @@ func (h *Handshake) onConnect(peer net.Addr, p *prudp.Packet) (*prudp.Packet, er
 	reply.ConnectionSignature = conn.RecvSignature
 
 	if len(p.RawPayload) == 0 {
-		h.log().Info("CONNECT (no challenge)", "peer", peer, "vport", p.Source)
+		log.InfoContext(ctx, "CONNECT (no challenge)", "vport", p.Source)
 		return reply, nil
 	}
 
@@ -329,26 +397,26 @@ func (h *Handshake) onConnect(peer net.Addr, p *prudp.Packet) (*prudp.Packet, er
 	// can be read. A failure here means the stream key is wrong, which is
 	// worth saying plainly because it is the likeliest thing to be wrong.
 	if err := h.Codec.Unseal(p); err != nil {
-		h.log().Warn("CONNECT payload could not be decrypted; the RC4 key is probably wrong",
-			"peer", peer, "vport", p.Source, "err", err,
+		log.WarnContext(ctx, "CONNECT payload could not be decrypted; the RC4 key is probably wrong",
+			"vport", p.Source, "err", err,
 			"hex", fmt.Sprintf("%x", p.RawPayload))
 		return reply, nil
 	}
 
 	payload, err := prudp.ParseConnectPayload(p.Payload, h.Codec.ByteOrder)
 	if err != nil {
-		h.log().Warn("CONNECT payload could not be split",
-			"peer", peer, "vport", p.Source, "err", err,
+		log.WarnContext(ctx, "CONNECT payload could not be split",
+			"vport", p.Source, "err", err,
 			"hex", fmt.Sprintf("%x", p.Payload))
 		return reply, nil
 	}
 
-	key, sealed := h.sessionKeyFor(payload.TicketBody)
+	key, sealed := h.sessionKeyFor(ctx, log, payload.TicketBody)
 
 	challenge, err := payload.Open(key, h.Codec.ByteOrder)
 	if err != nil {
-		h.log().Warn("CONNECT challenge could not be decrypted",
-			"peer", peer, "vport", p.Source, "err", err, "payload", payload.String())
+		log.WarnContext(ctx, "CONNECT challenge could not be decrypted",
+			"vport", p.Source, "err", err, "payload", payload.String())
 		return reply, nil
 	}
 
@@ -357,11 +425,14 @@ func (h *Handshake) onConnect(peer net.Addr, p *prudp.Packet) (*prudp.Packet, er
 		// The telemetry connection expects a fixed value instead.
 		answer = trackingChallenge
 	} else {
-		conn.PrincipalID = challenge.PrincipalID
+		// A ticket is the second way identity reaches a connection, and it is
+		// how the secure port learns who the client is without having witnessed
+		// the login that happened on the other port.
+		conn.identify(challenge.PrincipalID, conn.Name)
 	}
 
-	h.log().Info("CONNECT",
-		"peer", peer, "vport", p.Source,
+	log.InfoContext(ctx, "CONNECT",
+		"vport", p.Source,
 		"pid", challenge.PrincipalID, "cid", challenge.ConnectionID,
 		"challenge", fmt.Sprintf("%#08x", challenge.Challenge),
 		"answer", fmt.Sprintf("%#08x", answer),
@@ -376,14 +447,14 @@ func (h *Handshake) onConnect(peer net.Addr, p *prudp.Packet) (*prudp.Packet, er
 // If the body cannot be opened the fixed fallback key is used, which keeps a
 // client that presents something unexpected from being stranded and makes the
 // failure visible in the log rather than silent.
-func (h *Handshake) sessionKeyFor(body []byte) (key []byte, fromTicket bool) {
+func (h *Handshake) sessionKeyFor(ctx context.Context, log *slog.Logger, body []byte) (key []byte, fromTicket bool) {
 	if h.Sealer == nil || len(body) == 0 {
 		return h.SessionKey, false
 	}
 
 	data, err := h.Sealer.Open(body)
 	if err != nil {
-		h.log().Warn("ticket body could not be opened; falling back to the fixed session key",
+		log.WarnContext(ctx, "ticket body could not be opened; falling back to the fixed session key",
 			"err", err, "bytes", len(body))
 		return h.SessionKey, false
 	}
@@ -427,7 +498,17 @@ func (h *Handshake) reply(r Responder, peer net.Addr, p *prudp.Packet) error {
 	if err != nil {
 		return fmt.Errorf("encoding %s reply: %w", p.Type, err)
 	}
+	h.countOut(peer, len(raw))
 	return r.Send(peer, raw)
+}
+
+// countOut records an outbound datagram against its connection. Lookup rather
+// than Get, so that counting never opens a connection as a side effect.
+func (h *Handshake) countOut(peer net.Addr, n int) {
+	if c := h.Registry.Lookup(peer); c != nil {
+		c.Counters.PacketsOut.Add(1)
+		c.Counters.BytesOut.Add(uint64(n))
+	}
 }
 
 func (h *Handshake) log() *slog.Logger {
