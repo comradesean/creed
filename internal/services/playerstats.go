@@ -239,12 +239,23 @@ func (h *HermesPlayerStats) readPlayerStats(ctx *rmc.Context, req *rmc.Message) 
 				}
 				writeStatValue(w, statValue{Value: value})
 
-				// A signed byte with no consumer on the receive path. The
+				// A signed byte with no consumer on the receive path: the
 				// client sign-extends it into the part record at +0x18 and
-				// nothing ever reads that offset. When the client submits
-				// statistics of its own it writes 2 here, so 2 is what it
-				// considers normal; the value is inert either way.
-				w.I8(2)
+				// nothing reads that offset, so what we put here cannot
+				// change what the game does with this reply.
+				//
+				// It is not inert in the other direction. The client's two
+				// producers pass different values -- the bulk end-of-match
+				// writer at 0x23caa0 passes 2 on all twenty-five parts, and
+				// the experience submission at 0x266310 passes 0 -- so it
+				// separates the two submission paths rather than the parts.
+				// Whether that is provenance or a merge policy is not
+				// established; see docs/field-semantics.md.
+				//
+				// We send what the client would send for the same part, on the
+				// standing principle that a consumer we have not found should
+				// see the value it expects.
+				w.I8(submitByte(q.StatID))
 
 				// Two further values, decoded into the part record at +0x20
 				// and +0x30 and never read. Every one of the 114 variant-getter
@@ -441,6 +452,29 @@ func readSubmittedValue(r *qtypes.Reader) (uint32, error) {
 		return 0, nil
 	}
 	return value, nil
+}
+
+// Submission-path byte values, as the client's own two producers write them.
+const (
+	// submitBulk is what the end-of-match writer at 0x23caa0 stamps on every
+	// one of the twenty-five parts it sends.
+	submitBulk = 2
+
+	// submitExperience is what 0x266310 stamps on its single measurement,
+	// statistic 1 part 1.
+	submitExperience = 0
+)
+
+// submitByte returns the byte the client itself would write for a statistic.
+//
+// Nothing reads it in the direction we send, so this buys nothing today. It
+// costs nothing either, and it keeps the reply consistent with the only two
+// examples of this field we have.
+func submitByte(stat uint32) int8 {
+	if stat == StatExperience {
+		return submitExperience
+	}
+	return submitBulk
 }
 
 // Variant type tags. The byte trailing a value says how to read it, and the
