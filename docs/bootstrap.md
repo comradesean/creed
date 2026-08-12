@@ -41,20 +41,23 @@ not guaranteed to unescape `\/`, and a plain slash is correct either way.
 | `uplay_DynContentBaseUrl` | `http://<addr>/u/Uplay/` |
 | `uplay_DynContentSecureBaseUrl` | `http://<addr>/` |
 
-**The key names are recovered; the four URL values are not.** They never existed in any binary,
-because they arrived at runtime in Ubisoft's config response, and no capture of a real one survives.
-What is in the table is what this server chooses to advertise, and the client accepts whatever it is
-told -- the log confirms it requested `/u/Uplay/Packages/1.0.1/Main.pkg` purely because that is what
-we handed it. Only the suffixes the client appends itself are facts: `XML/` and a URI template on
-the web service base, and `Main.pkg` on the package base.
+The values appear in no binary -- they arrived at runtime in Ubisoft's config response -- but the
+**paths are the retail ones**, not this server's invention. Only the host is ours. The retail
+service returned:
 
-`1.0.1` looks derived from the overlay's own build strings
-(`uplay-browser/release/1.0.1-release-candidate`), which is the only place that version occurs. That
-is a plausible reconstruction rather than a finding.
+```
+uplay_PackageBaseUrl   http://static8.cdn.ubi.com/u/Uplay/Packages/1.0.1/
+uplay_DynContentBaseUrl  http://static8.cdn.ubi.com/u/Uplay/
+```
 
-Being free to choose them is not a problem: the host is ours either way, and the paths only have to
-agree between the config we serve and the routes we mount. It matters for a different reason -- a
-path invented here cannot be used as evidence about what the retail service looked like.
+Confirmed by fetching them: that CDN outlived the game services and still serves the overlay's
+packages today. A capture of a live response from 2022 records
+`Packages/1.0.3-RC-Shop/` for the PC build, whose payload is byte-identical to `1.0.1/`. So swapping
+the host for ours and keeping the path is exactly right, and a mirror taken from the original host
+drops in without rewriting anything.
+
+The client appends the rest itself: `XML/` and a URI template on the web service base, `Main.pkg` on
+the package base.
 
 The PC build reads `SandboxUrl` and `SandboxUrlWS` instead. Serving both sets is harmless: unknown
 names are ignored, so one response works for either platform.

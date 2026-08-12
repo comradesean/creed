@@ -39,8 +39,9 @@ cited as evidence about the retail service.
 | the `XML/` suffix, and the `RESTXML` token | **recovered** as tokens in the media |
 | `ProfileServicesFacade` | **recovered**, but only inside the DataContract namespace `…/2004/07/Ubisoft.OBD.ProfileServicesFacade.DataContracts` — never as a path segment |
 | `Main.pkg` | **recovered** — the client appended it to whatever package base it was given |
-| `/UplayServices/UplayFacade/…svc/REST/`, `/u/Uplay/Packages/1.0.1/` | **ours.** In no binary. This server's chosen paths |
-| the scheme and host | **unknown.** They arrived in Ubisoft's config response, and no capture of one survives |
+| `/u/Uplay/Packages/1.0.1/`, `/u/Uplay/` | **the retail paths** — in no binary, but confirmed against the live CDN and a captured 2022 config response |
+| `/UplayServices/UplayFacade/…svc/REST/` | in no binary; the shape is corroborated externally but the exact segments are not confirmed |
+| the host | **ours.** Retail was `static8.cdn.ubi.com` for content; the web service host is still unknown |
 
 The shape is at least corroborated externally: documented Uplay endpoints take the form
 `https://wspuplay-ext.ubi.com/UplayServices/WinServices/GameClientServices.svc/REST/JSON/…`, which
@@ -48,11 +49,45 @@ is the same skeleton with `JSON` where this one has `XML`, and confirms that the
 after `/REST/` rather than in the `.svc` name. Confidence **medium** that the retail path resembled
 what is served here, **low** on any particular segment of it.
 
-`1.0.1` appears to be taken from the overlay's build strings
-(`uplay-browser/release/1.0.1-release-candidate`), the only place that version occurs.
+`1.0.1` matches the overlay's own build strings
+(`uplay-browser/release/1.0.1-release-candidate`), which is presumably why the package was versioned
+that way.
 
 None of this costs anything at runtime: the client uses whatever the config gives it, and the only
 requirement is that the config and the mounted routes agree.
+
+## The overlay's user interface
+
+The store front end is **not on the disc**. `UPlayBrowserMedia.ubf` carries only a bootstrap shell --
+`Splash`, `StartLoadingPage`, `connecting` and `UplayLinkApp` -- along with everything shared: the
+shaders, the `UplayFonts` atlases, the PS3 button glyphs, `WaveBank.bnk`, the splash Bink, and
+`resource/uPlayBrowserLng_*.xml`, the complete string table in 17 languages. The overlay's compiled
+default `StartupPackage` is `Main` and `StartupFeuPage` is `Main/Main.feu`, neither of which is
+present.
+
+It downloads them. The chain is:
+
+1. `GET <uplay_PackageBaseUrl>Main.pkg` -- an XML manifest, ~6.7 KB. It names one `<BigFile>` and
+   lists its 122 entries with sizes.
+2. `GET <uplay_PackageBaseUrl>Main.pkz.cpf` -- 2,092,945 bytes, a raw zlib stream (`78 9c`).
+3. Inflate to 2,783,601 bytes, which begins `[ GEAR BigFile ]`: the same container as the disc's
+   `.ubf`. Inside are `Main/Main.feu` (710,244 bytes), `Main/config.xml`, `Main/UIDev.txt`, five
+   font atlases and about 110 bitmaps -- the carousel, the reward detail and confirmation panels,
+   video player chrome, combo boxes.
+
+It is the console build: it carries `../PS3/X.png` and `../Xbox/A.png` glyph references side by side.
+
+`internal/uplay` serves this from a local mirror under `assets/uplay/content/`, fetching anything
+absent from the upstream host once and caching it. The mirror is what matters -- the CDN is a
+convenience for the first run, not a dependency to design around.
+
+Per-game artwork lives under `Games/<CODE>/` on the same host (`Games/ACB/rewards/`,
+`Games/ACB/caroussel/`) and is reached through `uplay_DynContentBaseUrl`, so it flows through the
+same mirror.
+
+Not everything survived: every `Packages/linkapp/*` path returns 404, so the CDN copy of the
+account-linking package is gone. The disc has its own `UplayLinkApp`, which is why that matters
+less than it might.
 
 `UPlayBrowser.ppu.elf` also carries its own standalone defaults — `RVKey_ps3 = 9umA5teT`,
 `RVServiceId = UP0001-BLUS30178_00`, and `gconnect.ubi.com` as an LSP host with a `ByPassLSPServer`

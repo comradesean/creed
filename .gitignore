@@ -41,3 +41,8 @@ Thumbs.db
 # persistent store contents (game data, not ours to redistribute)
 /store/
 /store/experiments/
+
+# The Uplay browser's own user interface, mirrored from Ubisoft's content host
+# at runtime. Ubisoft's assets are not ours to redistribute, and the server
+# fetches them on first use, so the mirror is cache rather than source.
+/assets/uplay/content/
