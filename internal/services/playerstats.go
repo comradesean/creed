@@ -43,6 +43,29 @@ type HermesPlayerStats struct {
 
 	// Record persists what the client submits at the end of a match.
 	Record func(ctx context.Context, principal uint32, stats []RecordedStat) error
+
+	// Probe reports each part as its own identifier instead of the stored
+	// value, so that reading a number off a screen names the part that carries
+	// it.
+	//
+	// This is the only way to learn what these figures mean. The binary holds
+	// no statistic label of any kind -- the labels come from the settings
+	// archive as numeric localisation identifiers -- and the PC reference
+	// server calls every one of them UnkInt, UnkLong1, UnkByte. So the client's
+	// own display is the sole remaining source, and this makes it legible:
+	// whatever shows 13 on screen is part 13.
+	//
+	// Statistic 1 part 1 is offset by a thousand, because otherwise it and part
+	// 1 of the other boards both read as 1 and could not be told apart.
+	Probe bool
+}
+
+// probeValue is what a part reports when probing.
+func probeValue(stat uint32, part uint8) uint32 {
+	if stat == 1 {
+		return 1000 + uint32(part)
+	}
+	return uint32(part)
 }
 
 // RecordedStat is one measurement the client submitted.
@@ -153,7 +176,15 @@ func (h *HermesPlayerStats) readPlayerStats(ctx *rmc.Context, req *rmc.Message) 
 	}
 
 	ctx.Logger().Info("player statistics read",
-		"peer", ctx.Peer, "players", players, "queries", len(queries))
+		"peer", ctx.Peer, "players", players, "queries", len(queries), "probe", h.Probe)
+
+	if h.Probe {
+		for _, q := range queries {
+			ctx.Logger().Info("probing a statistic; each part reports its own identifier",
+				"statistic", q.StatID, "parts", q.InfoIDs,
+				"read", "whatever the game shows as N is part N; statistic 1 reports 1000+N")
+		}
+	}
 
 	now := packDateTime(time.Now().UTC())
 
@@ -201,7 +232,12 @@ func (h *HermesPlayerStats) readPlayerStats(ctx *rmc.Context, req *rmc.Message) 
 			w.ListLen(len(q.InfoIDs))
 			for _, id := range q.InfoIDs {
 				w.I8(int8(id))
-				writeStatValue(w, statValue{Value: recorded[q.StatID][uint8(id)]})
+
+				value := recorded[q.StatID][uint8(id)]
+				if h.Probe {
+					value = probeValue(q.StatID, uint8(id))
+				}
+				writeStatValue(w, statValue{Value: value})
 
 				// A signed byte with no consumer on the receive path. The
 				// client sign-extends it into the part record at +0x18 and

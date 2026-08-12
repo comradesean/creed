@@ -49,21 +49,22 @@ func main() {
 
 func run(ctx context.Context) error {
 	var (
-		advertise = flag.String("advertise", "", "address to advertise to clients (defaults to the primary local IP)")
-		httpAddr  = flag.String("http", ":80", "listen address for the online config service")
-		authPort  = flag.Uint("auth-port", 21030, "UDP port for the authentication server")
-		rdvPort   = flag.Uint("rdv-port", 21031, "UDP port for the secure Rendez-Vous server")
-		captureTo = flag.String("capture", "", "directory to record raw datagrams into")
-		storeDir  = flag.String("store", "store", "directory holding persistent store items such as the settings archive")
-		settings  = flag.String("settings", "assets/gamesettings", "directory of settings block documents to build the archive from; empty serves the store directory instead")
-		dbPath    = flag.String("db", "acbserver.sqlite", "player database; empty keeps everything in memory and nothing survives a restart")
-		rc4Key    = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
-		logDir    = flag.String("log-dir", "logs", "directory for per-run log files; empty disables writing one")
-		logFormat = flag.String("log-format", "text", "log format: text or json")
-		logSource = flag.Bool("log-source", false, "record the file and line that emitted each log record")
-		fragDelay = flag.Duration("fragment-delay", 0, "pacing between fragments of a large response; zero uses the default")
-		verbose   = flag.Bool("v", false, "debug logging: the server's decisions in detail")
-		trace     = flag.Bool("trace", false, "trace logging: every packet, including keepalives (implies -v)")
+		advertise  = flag.String("advertise", "", "address to advertise to clients (defaults to the primary local IP)")
+		httpAddr   = flag.String("http", ":80", "listen address for the online config service")
+		authPort   = flag.Uint("auth-port", 21030, "UDP port for the authentication server")
+		rdvPort    = flag.Uint("rdv-port", 21031, "UDP port for the secure Rendez-Vous server")
+		captureTo  = flag.String("capture", "", "directory to record raw datagrams into")
+		storeDir   = flag.String("store", "store", "directory holding persistent store items such as the settings archive")
+		settings   = flag.String("settings", "assets/gamesettings", "directory of settings block documents to build the archive from; empty serves the store directory instead")
+		dbPath     = flag.String("db", "acbserver.sqlite", "player database; empty keeps everything in memory and nothing survives a restart")
+		rc4Key     = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
+		logDir     = flag.String("log-dir", "logs", "directory for per-run log files; empty disables writing one")
+		logFormat  = flag.String("log-format", "text", "log format: text or json")
+		logSource  = flag.Bool("log-source", false, "record the file and line that emitted each log record")
+		fragDelay  = flag.Duration("fragment-delay", 0, "pacing between fragments of a large response; zero uses the default")
+		verbose    = flag.Bool("v", false, "debug logging: the server's decisions in detail")
+		probeStats = flag.Bool("probe-stats", false, "report each statistic part as its own identifier, to find out which figure on screen is which part")
+		trace      = flag.Bool("trace", false, "trace logging: every packet, including keepalives (implies -v)")
 	)
 	flag.Parse()
 
@@ -226,7 +227,12 @@ func run(ctx context.Context) error {
 	router.Register(services.NewUplayWin().Service())
 	router.Register((&services.UbiNews{}).Service())
 	router.Register((&services.TrackingExt{}).Service())
-	stats := &services.HermesPlayerStats{Principals: accounts.PrincipalFor}
+	stats := &services.HermesPlayerStats{Principals: accounts.PrincipalFor, Probe: *probeStats}
+	if *probeStats {
+		log.Warn("probing statistics: every part reports its own identifier instead of its value",
+			"read", "a figure showing N on screen is part N; statistic 1's parts show 1000+N",
+			"note", "do not leave this on, and expect the client to submit these values back as its own totals")
+	}
 	if db != nil {
 		stats.Stats = db.Stats
 	}
