@@ -82,6 +82,9 @@ type Connection struct {
 	seq     [4]uint16
 	pending map[pendingKey]*pending
 
+	// inbound holds messages arriving in fragments, one per virtual port.
+	inbound map[uint8]*reassembly
+
 	// sending serialises fragmented responses. Two of them running at once
 	// interleave their sequence numbers on the same substream, and the client
 	// reassembles the mixture into nonsense. The client repeats a request it
@@ -140,6 +143,7 @@ func (c *Connection) resetVPort(vport uint8) {
 			delete(c.pending, key)
 		}
 	}
+	c.dropReassembly(vport)
 
 	if vport == trackingVPort {
 		c.TrackingSignature = 0

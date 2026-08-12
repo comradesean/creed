@@ -63,10 +63,25 @@ func (h *Handshake) onData(ctx context.Context, r Responder, peer net.Addr, p *p
 		return nil
 	}
 
-	msg, err := h.rmcCodec().Decode(p.Payload)
+	// A request larger than one packet arrives in fragments, exactly as our
+	// replies go out. Decoding a fragment on its own yields a size prefix that
+	// disagrees with the buffer, which is how this gap first showed itself.
+	payload, err := conn.reassemble(p.Source.Port, p)
+	if err != nil {
+		log.WarnContext(ctx, "could not reassemble a fragmented request",
+			"err", err, "part", p.PartNumber)
+		return nil
+	}
+	if payload == nil {
+		obs.Trace(ctx, log, "buffered a request fragment",
+			"part", p.PartNumber, "bytes", len(p.Payload))
+		return nil
+	}
+
+	msg, err := h.rmcCodec().Decode(payload)
 	if err != nil {
 		log.WarnContext(ctx, "could not decode RMC message",
-			"err", err, "hex", fmt.Sprintf("%x", p.Payload))
+			"err", err, "bytes", len(payload), "hex", fmt.Sprintf("%x", payload))
 		return nil
 	}
 
