@@ -188,6 +188,89 @@ immediately after the icon list" — that is inference from the log's last line.
 The overlay carries `"We are not running in the browser. Uplay vars will be taken from the config
 file."`, so the vars normally come from the native host over the `SendToBrowser` bridge.
 
+### What runs after the icon list
+
+`BootstrapEvent` declares eight constants: `BROWSER_LOCALIZATION_RETRIEVED`, `CONFIGURATION_COMPLETED`,
+`UPLAY_VARS_RETRIEVED`, `REMOTE_LOCALIZATION_RETRIEVED`, `ICON_LIST_RETRIEVED`,
+**`GLOBAL_SERVICE_RETRIEVED`**, `HELP_SERVICE_RETRIEVED`, `VIEWS_CONFIGURED`.
+
+`ICON_LIST_RETRIEVED` is followed by `CallGlobalServiceCommand`, which is where the overlay stops.
+It injects `UplayVarObject`, `UserObject`, `RewardCollection`, `ActionCollection`, `GameCollection`,
+`UserHistoryCollection` and `IconCollection`, instantiates `BootstrapService`, listens for
+`ServiceEvent.COMPLETE` and `ON_TIMEOUT`, and calls it.
+
+So the package-era client populates **everything in one request**, rather than the disc-era client's
+call-per-resource. `BootstrapService.call` builds, from the constant pool in order:
+
+```
+uplayVars.webServiceBaseUrl
+"XML/UplayUserId/"          <- one literal; the pool is NUL-separated, so the token is inside it
+uplayVars.platform
+"/"
+uplayVars.valGameCode
+uplayVars.culture
+→ __set__URL, METHOD_GET
+```
+
+The embedded `UplayUserId` token is substituted rather than sent literally -- the package carries a
+`replaceVarsInString` helper. Confidence **high** on the components and the method, **medium** on the
+assembled shape, which needs SWF bytecode disassembly to settle rather than constant-pool order.
+
+### Where the Uplay vars come from
+
+The overlay fetches the online configuration **itself**: `UPlayBrowser.ppu.elf` carries a complete
+Quazal OnlineConfig client (`JobPopulateConfig.cpp`, `JobPopulateConfigPS3.cpp`, `JsonParser.cpp`,
+`onlineconfigservice.ubi.com`, `&target=client&psnTicket=`). The server log confirms it: an
+`online config requested` line immediately precedes the overlay's own RMC burst.
+
+But **none** of the key names are literals in any binary. Absent from `EBOOT.elf`,
+`mp_scimitar_fin.elf` and `UPlayBrowser.ppu.elf` alike:
+
+```
+uplay_WebServiceBaseUrl   WebServiceBaseUrl   webServiceBaseUrl
+uplay_PackageBaseUrl      PackageBaseUrl      dynContentBaseUrl
+UplayUserId   valGameCode   uplayVars   UplayVarObject
+```
+
+They appear only in the disc's Flash media, and in a different spelling:
+
+```
+UPlayVar_WebServiceBaseUrl
+UPlayVar_DynContentBaseUrl
+UPLAY_VAR_DELEGATE
+UPLAY_SYNCH_FUNCTION_CALL
+```
+
+So the Flash side names a variable `UPlayVar_<Key>` and asks the host for it across a synchronous
+bridge; the host resolves it against the configuration it fetched. Neither the `UPlayVar_` prefix nor
+the `uplay_` prefix is a literal in the ELF, so the mapping is assembled at runtime and cannot be
+recovered from strings. Settling it needs disassembly of `JobPopulateConfig` / `JsonParser`.
+
+This also means the repo's long-standing comment that the browser "builds each setting name by
+concatenating the `uplay_` prefix with the bare key" is **unverified**. It is consistent with the
+observed behaviour -- the overlay did request `/u/Uplay/Packages/1.0.1/Main.pkg`, which can only have
+come from the `uplay_PackageBaseUrl` we served -- but the mechanism has not been read out of the
+binary.
+
+### A version-mismatch hypothesis
+
+The disc's Flash asks for `UPlayVar_WebServiceBaseUrl`; the downloaded package asks its injected
+`UplayVarObject` for `webServiceBaseUrl`. Those are different names for the same idea, one per client
+generation. If the 2010 native host answers only the older spelling, the package-era client would
+receive an empty `webServiceBaseUrl`, build an unusable URL, and never issue a request -- which is
+exactly the observed stall, with no HTTP request reaching the server at all.
+
+Confidence **medium**. Against it: the package's own bootstrap plainly works far enough to fetch
+localisation and the icon list through the same host, and `Packages/1.0.1/` matches the browser's
+own `1.0.1-release-candidate` build string. For it: `uplay_PackageBaseUrl` and
+`uplay_DynContentBaseUrl` are resolved by the **host** before Flash runs, whereas
+`webServiceBaseUrl` is resolved by **Flash** through the bridge -- so the two working fetches do not
+demonstrate that the bridge works.
+
+Distinguishing test: serve a deliberately distinctive `uplay_WebServiceBaseUrl` and watch whether any
+request ever carries it. Silence implicates the bridge; a malformed request implicates the URL
+assembly.
+
 ## Retail URLs
 
 | Key | Retail value |
