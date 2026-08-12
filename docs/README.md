@@ -22,6 +22,7 @@ called out.
 | [`implementation-notes.md`](implementation-notes.md) | Mistakes that cost time, and what the symptoms looked like |
 | [`capture.md`](capture.md) | Running a session against a real client and reading what comes back |
 | [`findings-log.md`](findings-log.md) | How each of the above was established, in the order it was found |
+| [`methodology.md`](methodology.md) | The sources and techniques themselves, as recipes to repeat on a new question, build or title |
 
 Machine-readable companions:
 
