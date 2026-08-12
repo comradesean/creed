@@ -33,21 +33,27 @@ const (
 	// whether the overlay sends anything at all afterwards.
 	MethodUnknown11 = 11
 
-	// MethodUnknown9 is asked by the game rather than the overlay. It has been
-	// seen exactly once, in one session out of the thirty-seven that have
-	// reached GetRewards.
+	// MethodUnknown9 is asked by the game rather than the overlay, on the
+	// secure port during the boot sequence, between Privileges.GetPrivileges
+	// and GetRewards. It is routine: every session since it was first noticed
+	// has made the call, on the same save, with no reward granted in any of
+	// them. Neither a grant nor a fresh save summons it, though both were
+	// claimed to at different points.
 	//
-	// What brought it out is **not** established. That session was the first
-	// with rewards granted and also the first after the save was deleted, so
-	// either could be the cause, and attributing it to the grant was a
-	// conclusion drawn from a single observation with a confound in it. The
-	// way to separate them is a run on the same save with rewards still
-	// granted: if it appears again, a fresh save is not what summons it.
+	// Its body decodes exactly, with no bytes left over:
 	//
-	// Its arguments are a uint32 and two strings -- observed as 1, "1" and
-	// "en-US" -- so the last is a culture. Its reply shape is unknown; an
-	// empty list is a guess, made because an error is the one answer that is
-	// certainly wrong.
+	//	01000000            a list of one
+	//	0200 3100           "1"
+	//	0600 656e2d5553 00  "en-US"
+	//
+	// so the signature is a list of codes and a culture name. That pairing is
+	// the browser facade's own -- its REST templates take ?gCode= and
+	// {cultureName} together -- and the call sits directly before GetRewards,
+	// which is how the facade pairs actions with the rewards they unlock.
+	//
+	// Its reply shape is still unknown. An empty list is a guess, made only
+	// because an error is the one answer that is certainly wrong: leaving it
+	// unimplemented sends one on every boot.
 	MethodUnknown9 = 9
 )
 
@@ -206,10 +212,10 @@ func (u *UplayWin) unknown9(ctx *rmc.Context, req *rmc.Message) ([]byte, error) 
 	first, _ := r.String()
 	culture, _ := r.String()
 
-	ctx.Logger().Warn("uplay method 9 asked",
-		"peer", ctx.Peer, "u32", n, "string1", first, "culture", culture,
+	ctx.Logger().Info("uplay method 9 asked",
+		"peer", ctx.Peer, "codes", n, "code", first, "culture", culture,
 		"body", fmt.Sprintf("%x", req.Body),
-		"note", "seen once, in a session that was both freshly saved and freshly granted; the reply shape is a guess")
+		"note", "a routine boot call; the arguments decode exactly but the reply shape is still a guess")
 
 	w := qtypes.NewWriter()
 	w.ListLen(0)
