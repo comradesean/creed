@@ -226,14 +226,19 @@ func Build(payload []byte, compression Compression) ([]byte, error) {
 	return out, nil
 }
 
-// Payload returns the uncompressed contents, if they can be recovered.
+// Payload returns the uncompressed contents.
 func (c *Container) Payload() ([]byte, error) {
 	out := make([]byte, 0, c.Header.TotalSize)
 	for i, ch := range c.Chunks {
-		if ch.Flag != 0 && c.Header.Compression == CompressionLZO2A {
-			return nil, fmt.Errorf("%w: chunk %d", ErrCompressed, i)
+		if ch.Flag == 0 {
+			out = append(out, ch.Data...)
+			continue
 		}
-		out = append(out, ch.Data...)
+		expanded, err := Decompress(ch.Data, int(ch.Size))
+		if err != nil {
+			return nil, fmt.Errorf("chunk %d: %w", i, err)
+		}
+		out = append(out, expanded...)
 	}
 	return out, nil
 }
