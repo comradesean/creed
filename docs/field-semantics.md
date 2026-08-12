@@ -554,3 +554,22 @@ are the read-only lookups at `0x1453224` and `0x1455c4c`. No named-setting strin
 transport parameter. The only named setting in that region is `UseDistinctPortForStreamManager`
 (`0x1d31040`, read at `0x1417824`), and the online-configuration parser only yields URL and port
 material (`SandboxUrlPS3` at `0x1d2fd58`, read at `0x13f7bec`; `TrackingSandboxURLPS3`; `serviceid`).
+
+## Still unexplained, and where to pick up
+
+These are the fields this server sends or receives without understanding them. The binary work on
+each was scoped and started but not finished; resuming means answering the question, not repeating
+the search.
+
+| Field | Where | Question |
+|---|---|---|
+| `RVConnectionData` tail | `authentication.go`, login reply | We send an empty special-protocols list, an empty special-protocol URL and an empty server build string. Does any code path parse them? The claim that the build string is not required is untested. |
+| Station URL parameters | `authentication.go`, `secure.go` | What `CID`, `PID`, `sid`, `stream` and `type` mean. We send `type=2` in one place and `type=3` in another, and `sid=1` against `sid=15`, for no recorded reason. Are there parameters the client reads that we omit? This matters for NAT traversal. |
+| `SceNpId` tail | `sonynp.go` | 20 bytes past the name, sent as zeros: a terminator, padding, then options and reserved. Does anything read them? |
+| Game storage file size | `gameinfo.go` | `defaultGameFileSize` is 58484 and we do not know whether the client treats it as a byte count or an identifier. **If it sizes a buffer from it, a wrong value is a latent overflow.** |
+| The received PSN ticket | `npticket`, `secure.go` | Much of the ticket is parsed but unused. Does it carry an identity more reliable than the name we currently hash? Principal IDs are a CRC-32 of the account name and can collide. |
+| `Login` vs `LoginEx` | `authentication.go` | Which this build calls, on which virtual port, and what the custom data actually holds. |
+| The settings archive | `store/*.cxb` | The largest blob we send. Separately scoped; see [`game-data.md`](game-data.md). |
+
+The technique that unlocks all of these is in [How this was established](#how-this-was-established):
+string references go through the TOC, so a conventional cross-reference scan finds nothing.
