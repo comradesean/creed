@@ -101,9 +101,9 @@ types:
         doc: |
           One on every chunk of the reference archive. Whether zero selects a
           stored payload is untested.
-      - id: len_compressed
+      - id: len_data
         type: u4
-      - id: len_uncompressed
+      - id: len_expanded
         type: u4
         doc: The maximum chunk size except on the last chunk.
       - id: checksum
@@ -112,7 +112,7 @@ types:
           Not CRC-32, not Adler-32, and not a byte sum of either form of the
           data. Whether the client verifies it is unknown.
       - id: data
-        size: len_compressed
+        size: len_data
         doc: |
           LZO2A compressed. Kaitai cannot decompress this, and neither can Go:
           no implementation exists in either.

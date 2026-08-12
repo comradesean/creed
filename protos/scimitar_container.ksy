@@ -39,9 +39,9 @@ types:
           stored payload was never confirmed, and it matters: no
           implementation of LZO2A exists in Go, so a stored form would be the
           only way to write these.
-      - id: len_compressed
+      - id: len_data
         type: u4
-      - id: len_uncompressed
+      - id: len_expanded
         type: u4
         doc: Equal to the maximum chunk size except on the last chunk.
       - id: checksum
@@ -50,7 +50,7 @@ types:
           Not CRC-32, not Adler-32, and not a byte sum of either form of the
           data. Whether the client verifies it is unknown.
       - id: data
-        size: len_compressed
+        size: len_data
         doc: |
           Kaitai cannot decompress LZO2A, so this stays opaque. The result is
           an XML document.

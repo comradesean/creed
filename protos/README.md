@@ -20,6 +20,18 @@ among the bodies automatically: which one applies depends on the protocol and me
 message, and a result is only meaningful alongside the request that prompted it. Read the header with
 `rmc_message.ksy`, then pick the body by hand.
 
+## Checking them
+
+Every file compiles cleanly:
+
+```
+ksc --target python --outdir /tmp/ks protos/*.ksy
+```
+
+One style warning remains, on `npticket.ksy`: the compiler suggests renaming `len_buffer` to
+`len_ticket`, which would collide with the distinct field of that name already preceding it. It is
+left alone deliberately.
+
 ## What Kaitai cannot express
 
 Three things in this protocol are outside what a declarative description can capture, and each is

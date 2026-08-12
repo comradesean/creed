@@ -23,15 +23,17 @@ seq:
     type: u4
   - id: len_buffer
     type: u2
+    doc: |
+      Named separately from the ticket size above, which is a distinct field.
   - id: ticket
     type: ticket_body
     size: len_buffer
 
 types:
   ticket_body:
+    doc: Sony's format is big endian, unlike the Quazal wrapper around it.
     meta:
       endian: be
-      doc: Sony's format is big endian, unlike the Quazal wrapper around it.
     seq:
       - id: version
         type: u4
@@ -58,6 +60,11 @@ types:
           switch-on: is_section
           cases:
             true: section
+    instances:
+      is_section:
+        value: >-
+          field_type == field_type::section_body
+          or field_type == field_type::section_footer
 
   section:
     seq:
