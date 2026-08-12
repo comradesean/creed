@@ -16,6 +16,19 @@ const MethodIsTrackingSessionActive = 1
 
 // Gathering is Quazal's base type for anything players congregate around: a
 // news channel, a chat room or a game session.
+//
+// The layout below is established rather than inherited: the client's decoder
+// at 0x13d79a0 reads these fields in this order at these widths, and its
+// encoder at 0x13d7af0 is the exact mirror.
+//
+// The four numeric fields after the participant counts are a different matter.
+// Nothing in the binary tests ParticipationPolicy, PolicyArgument, Flags or
+// State -- there is no comparison against any of them, and no participation
+// policy enum exists in the executable at all. The values we send come from the
+// PC reference server and cannot be verified here; they work because they are
+// never inspected. Two are at least corroborated as what the client itself
+// would write: SetDefaults at 0x13d7774 stores policy 1, and NewsChannel::Reset
+// at 0x13e6e8c overrides it to 9 and sets flags bit 0 at 0x13e6e78.
 type Gathering struct {
 	ID                  uint32
 	OwnerPID            uint32

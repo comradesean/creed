@@ -152,6 +152,41 @@ func (s *Session) RemoveAttribute(id uint32) {
 	}
 }
 
+// WithRequiredSlotAttributes returns attrs with the four slot counts present,
+// defaulting any that are missing to zero.
+//
+// Anywhere a session is described to the client -- a search result, a contact's
+// session -- it is turned into a client-side session object by 0x13aa0f4, which
+// looks up identifiers 3, 4, 5 and 6 and logs a named complaint for each one it
+// cannot find before deriving the free counts from them. A description missing
+// any of the four produces a session object with holes in it.
+//
+// Sessions this server creates always carry all four. This exists for the paths
+// that describe a session assembled somewhere else.
+func WithRequiredSlotAttributes(attrs []SessionAttribute) []SessionAttribute {
+	required := [...]uint32{
+		AttrMaxPublicSlots,
+		AttrMaxPrivateSlots,
+		AttrCurrentPublicSlots,
+		AttrCurrentPrivateSlots,
+	}
+
+	out := attrs
+	for _, id := range required {
+		found := false
+		for _, a := range out {
+			if a.ID == id {
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, SessionAttribute{ID: id})
+		}
+	}
+	return out
+}
+
 // setOccupancy records how many of each pool's slots are taken.
 //
 // The two pools are counted separately because that is the only thing that

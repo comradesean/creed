@@ -135,8 +135,12 @@ func (c *ContactsExtensions) retrieveGameSessionFromContact(ctx *rmc.Context, re
 		for _, u := range f.session.URLs {
 			w.String(u)
 		}
-		w.ListLen(len(f.session.Attributes))
-		for _, a := range f.session.Attributes {
+		// The client turns this description into a session object with the same
+		// routine a search result goes through, and that routine requires all
+		// four slot counts. Whatever supplied this summary may not know that.
+		attrs := WithRequiredSlotAttributes(f.session.Attributes)
+		w.ListLen(len(attrs))
+		for _, a := range attrs {
 			w.U32(a.ID)
 			w.U32(a.Value)
 		}
