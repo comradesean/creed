@@ -17,6 +17,7 @@ called out.
 | [`services.md`](services.md) | Each service the client calls, with request and response layouts |
 | [`game-data.md`](game-data.md) | The settings archive: container, compression, XML, and the class schema |
 | [`binaries.md`](binaries.md) | Constants, file offsets and tables recovered from the game executables |
+| [`field-semantics.md`](field-semantics.md) | What individual fields *mean*, with the address of the code that reads each |
 | [`implementation-notes.md`](implementation-notes.md) | Mistakes that cost time, and what the symptoms looked like |
 | [`capture.md`](capture.md) | Running a session against a real client and reading what comes back |
 | [`findings-log.md`](findings-log.md) | How each of the above was established, in the order it was found |

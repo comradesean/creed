@@ -87,6 +87,17 @@ layer and per-title extensions.
 | 0x24 | Tracking | | | |
 | 0x27 | Localization | | | |
 | 0x28 | LocalizationAdmin | | | |
+| **0x53** | **SonyNP** — PlayStation 3 only | | | |
+
+`0x53` is **SonyNP**, and it exists only on the console build; the PC community server has no such
+protocol and its enumeration skips straight from `0x32` to `0x65`. The identifier is not inferred:
+`SonyNPClient.cpp` line 551 constructs the client at `0x1408ee4` and calls `SetProtocolID(83)` at
+`0x1408f14`. See [field-semantics.md](field-semantics.md) for how the client uses it and what a
+correct reply contains.
+
+Protocol identifiers can be read straight out of `mp_scimitar_fin.elf`: `0x1413914` is
+`SetProtocolID(u8)` — `stb r4,24(r3); blr` — and the constant appears in the `li r4,N` before each
+of its call sites. The table in [field-semantics.md](field-semantics.md) lists them.
 
 `ACBProxyGameProfile` is the Facebook link. The console never contacts Facebook; everything goes
 through Ubisoft's proxy.
@@ -106,7 +117,14 @@ Recovered from the binaries:
 **AC2RomeLeaderboard (0x77)** — 1 `SubmitStats`, 2 `GetFriendScores`, 3 `GetPlayerRanks`,
 4 `GetRanksCount`, 5 `GetRanks`, 6 `GetRanksNearPlayer`
 
-**SonyNP** — 1 `LookupSceNpIds`, 2 `LookupPrincipalIds`
+**SonyNP (0x53)** — 1 `LookupSceNpIds`, 2 `LookupPrincipalIds`
+
+```
+LookupSceNpIds(list<u32> pids) -> map<u32, qBuffer> npids
+```
+
+The buffer is a 36-byte `SceNpId`. The client calls this immediately after `ReadPlayerStats`, to
+resolve the principal identifiers that response carried.
 
 **TrackingProtocol3 (0x24)** — 1 `SendTag`, 2 `SendTagAndUpdateUserInfo`, 3 `SendUserInfo`,
 4 `GetConfiguration`

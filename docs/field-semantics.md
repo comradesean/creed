@@ -1,0 +1,556 @@
+# Field semantics
+
+What the values we send actually *mean*, established from `mp_scimitar_fin.elf` rather than copied
+from the PC community server. Every entry says what reads the field, at which address, and how
+confident that is.
+
+Addresses are **runtime** addresses (file offset + `0x10000`), as RPCS3 reports them.
+
+Confidence is one of:
+
+- **high** — the instruction that consumes the value was read, and it can only mean this
+- **medium** — the surrounding code makes it near-certain but one link is inferred
+- **low** — consistent with the code but not pinned to a consuming instruction
+- **unknown** — recorded so it is not guessed at again
+
+## How this was established
+
+Facts about the binary that make it navigable, so the search is not repeated:
+
+- Text `0x10230`–`0x1b565b8`; string rodata `0x1b5be00`–`0x1d3f9f0`; data from `0x1d3fa00`.
+- **`r2` (the TOC) is `0x20c9110`**, and the TOC slot region is `0x20c1110`–`0x20c9c6c`. Code takes
+  the address of a string or a global almost exclusively as `lwz rX, <signed>(r2)` against a
+  32-bit pointer in that region. A conventional `lis`/`addi` cross-reference scan finds nothing,
+  which is why earlier searches came up empty.
+- The `objdump` in this environment has no PowerPC support. `powerpc64-linux-gnu-objdump` does.
+- Entry OPD at `0x1fffff0` gives `{entry 0x10230, toc 0x20c9110}`.
+
+`0x1413914` is **`SetProtocolID(u8)`** — the whole function is `stb r4,24(r3); blr`. The RMC
+protocol identifier is a byte at offset 24 of a protocol-client object. Enumerating the 42 call
+sites of `0x1413914` and the `li r4,N` preceding each one gives the client's protocol map directly:
+
+| Call site | Protocol | | Call site | Protocol |
+|---|---|---|---|---|
+| `0x13f1048` | `0x01` RemoteLogDevice | | `0x13e8284` | `0x1F` News |
+| `0x14c478c`, `0x14c47cc` | `0x03` NATTraversal | | `0x13e6814` | `0x21` UbiNews |
+| `0x14092c0` | `0x0A` Authentication | | `0x14c0574` | `0x23` Privileges |
+| `0x1409164` | `0x0B` Secure | | `0x13e0d24` | `0x24` Tracking |
+| `0x1409fb8` | `0x0E` GlobalNotificationEvent | | `0x13e9a84` | `0x27` Localization |
+| `0x14bb9f0` | `0x14` Friends | | `0x14a3470` | `0x2A` GameSession |
+| `0x13d9fd4` | `0x18` PersistentStore | | **`0x1408f14`** | **`0x53` SonyNP** |
+| `0x1408b00` | `0x19` AccountManagement | | | |
+| `0x13ebc0c` | `0x1D` UbiAccountManagement | | | |
+
+Sites that take the identifier in a register are the generic base constructor `0x1407c58` and the
+registry helper `0x1407da8`; the Hermes `RDVCustomised` protocols (`0x6C` and friends) are
+constructed through `0x14b1b18` and their identifiers were not resolved this way.
+
+---
+
+## Protocol `0x53` — SonyNP
+
+**This is `SonyNPProtocol`.** Method 1 is `LookupSceNpIds`, method 2 is `LookupPrincipalIds`.
+
+Evidence, confidence **high**:
+
+- `0x1408ee4`–`0x1408f34` allocates a 60-byte object with the allocation tag
+  `Client/SonyNP/SonyNPClient.cpp` line 551 (the file string is at `0x1d30060`, reached through TOC
+  slot `0x20c6648`), runs the generic protocol-client constructor `0x1407c58`, then calls
+  `SetProtocolID(83)` at `0x1408f14`, and caches the result at offset 280 of the RDV interface
+  object. 83 is `0x53`.
+- `SonyNPProtocol` has an embedded DDL tree in this binary; see `docs/ddl/mp_scimitar_fin.ddl.md`.
+  Methods are declaration order, so method 1 is `LookupSceNpIds`.
+
+The PC reference server has no `0x53` because it has no `SonyNP` protocol — that protocol only
+exists on the PlayStation 3 build. This is the one service in the pre-match sequence that cannot be
+copied from the reference.
+
+### Method 1 `LookupSceNpIds`
+
+```
+request   u32 count, then that many u32 principal identifiers
+response  u32 count, then that many entries:
+              u32      principal identifier
+              qBuffer  the SceNpId for that principal   (u16 length, then bytes)
+```
+
+That is a `std_list<uint32> pids` in and a `std_map<uint32,qBuffer> npids` out, straight from the
+embedded DDL.
+
+**The buffer must be 36 bytes**, the size of Sony's `SceNpId`. Confidence **high**: at
+`0x13d4d50`–`0x13d4df8` the client copies exactly nine words — offsets 16 through 48 of the map
+value — into the per-player record. It does not consult a length.
+
+`SceNpId` is a 16-character online-ID handle, a terminator and three padding bytes (20 bytes), then
+eight bytes of `opt` and eight reserved, all zero for our purposes.
+
+On the wire, one entry answering a request for principal `0x2E5FF0` is:
+
+```
+01 00 00 00                 one entry
+f0 5f 2e 00                 the principal identifier, echoed
+24 00                       qBuffer length, 36
+<16 bytes of online ID> 00 00 00 00      the handle, NUL-terminated, padded
+<8 bytes zero> <8 bytes zero>            opt and reserved
+```
+
+`internal/services/statsfollowup.go` currently offers four guessed shapes behind a flag; none of
+them is this one, and `internal/rmc/protocol.go` names the protocol `ProtoStatsFollowUp`. Both are
+noted here rather than changed, per the terms of this investigation.
+
+**A principal the response omits is not an error.** The lookup at `0x13d4c88`–`0x13d5060` uses the
+insert-on-miss form of the map (`0x1acc620`), so an absent key yields a default-constructed, zeroed
+`SceNpId` and the 36-byte copy proceeds. Confidence **medium** — the map operation was identified by
+shape, not by a symbol.
+
+---
+
+## `HermesPlayerStats.ReadPlayerStats` (`0x6C` method 3)
+
+### The container `u32` is a principal identifier, not a tag
+
+We had this recorded as "u32 tag, 0x2E5FF0", a constant copied from the reference. It is not a tag.
+It is the **principal identifier of the player the container describes**, and the client hands it
+straight to `SonyNP.LookupSceNpIds` to turn into a PlayStation Network online ID.
+
+Confidence **high**, from two directions.
+
+Empirically: we sent `0x2E5FF0` in that field and the client immediately sent
+`01 00 00 00 f0 5f 2e 00` — a one-element list containing `0x2E5FF0` — to protocol `0x53` method 1,
+whose only argument is `std_list<uint32> pids`.
+
+Statically, the client's parsed statistics are converted into 236-byte per-player records
+(built at `0x13d3bec`, the first 88 bytes copied wholesale from the decoded response at
+`0x13d3c14`–`0x13d3ca0`, with the identifier landing at record offset **+36** at `0x13d3c8c`).
+Two independent later passes read that field:
+
+- `0x13d4794` walks those records — an array at task offset 432, stride **236** — reads the `u32` at
+  **+36** (`lwz r31,36(r9)` at `0x13d486c`), and **appends it to a list only when it is non-zero**
+  (`cmpwi`/`beq` at `0x13d4870`–`0x13d4874`).
+- If that list comes back non-empty (`0x13d4af8`), `0x13d4b04`–`0x13d4b58` allocates a 536-byte task
+  tagged `TaskRDV_Statistics.cpp` line 802 — `TaskRDV2_RetrieveNpIdForPS3` — and hands it the list.
+  That task issues the `0x53` call.
+- On the reply, `0x13d4c64` walks the same 236-byte array again, reads the same `+36` field, looks
+  it up in the returned map, and copies the 36-byte `SceNpId` into the record.
+
+So `0x2E5FF0` has no meaning at all. It is a value the reference server invented, we copied, and the
+PS3 client dutifully asked us to resolve. **We mint this value**, and its only constraint found in
+the code is the non-zero test at `0x13d4870`.
+
+That test is the actionable part: **sending zero suppresses the `0x53` call entirely.** With an
+empty list the task logs at `TaskRDV_Statistics.cpp` line 816 (`0x13d4c20`) and completes without
+contacting the server. Confidence **high** for the branch; **medium** that completing by that path
+is benign, because the task's return code there (5) versus on the `0x53` path (2) was not traced to
+its consumer.
+
+This is reported, not acted on. Which of the two is correct — put the player's real principal
+identifier there and answer `0x53`, or send zero and skip the call — is a decision for elsewhere.
+Answering `0x53` properly is the only route that gets a PlayStation Network name in front of the
+user, and the server already knows both halves of the mapping: the principal identifier it issued at
+login and the online ID from the PlayStation Network ticket. That the field should carry the
+*queried player's own* principal identifier rather than an arbitrary number is an inference from
+what the field is used for, not something a comparison in the code forced.
+
+### The decoders, found
+
+The whole response is decoded by four generated functions. The read primitives are
+`0x1446898` = `Stream::Read(dst, size, count)` — it byte-swaps by size — and `0x1494370` = read
+string. Confidence **high** throughout: these are literal reads in declaration order.
+
+| Function | Decodes | Reads, in order |
+|---|---|---|
+| `0x14b377c` | container | `u32` → +4; string → +8; list → +12 (count read at `0x14b3974`) |
+| `0x14b3c30` | statistic | `u32` → +4, `u32` → +8, `u32` → +12; list → count at `0x14b3dd4`; then 8 bytes at `0x14b4370`, the timestamp |
+| `0x14b44f8` | part | **1 byte** → +4; value → +8; **1 byte** → +40; value → +48; value → +80 |
+| `0x14b459c` | value | 4 bytes → +4; 8 bytes → +8; 8 bytes → +16; string → +24; **1 byte** → +28 |
+
+So the shape in `services.md` is right, and two details are now pinned rather than assumed: the part
+identifier and the byte between the first and second value are each **one** byte, and a value object
+is 32 bytes (+8 to +40, +48 to +80).
+
+A neighbouring decoder, `0x14b1408`, reads `u32, u32, string, list` and `0x14b36e0` reads
+`u32, string, u32, u32`. Those belong to the leaderboard methods (4–6), not to `ReadPlayerStats`;
+do not mistake either for the container.
+
+### A "value" is a variant, and its last byte is the type tag
+
+We record a value as `u32 figure; u64 unknown; u64 unknown; string unknown; u8 flag`. It is in fact a
+Hermes variant, and the trailing byte is **the type discriminator that says which of the four
+payloads is live**.
+
+Two independent sights of the same layout, so confidence **high**.
+
+The decoder `0x14b459c` writes, in wire order, 4 bytes to +4, 8 to +8, 8 to +16, a string to +24 and
+**one byte to +28**. The consumer `0x13ccff4` then reads a byte at **offset 28** and uses it to choose
+which of those four it takes. Producer and consumer agree exactly.
+
+`0x13ccff4` converts one such value. It reads the byte at **offset 28**
+of the source object, rejects anything above 5 (`cmplwi cr7,r0,5` at `0x13cd00c`), and dispatches
+through a six-entry jump table at `0x13cd030`:
+
+| Type | Target | What it reads |
+|---|---|---|
+| 0 | `0x13cd058` | nothing — returns immediately, the value is empty |
+| 1 | `0x13cd068` | `lwz r4,4(r10)` — a signed 32-bit integer |
+| 2 | `0x13cd0ac` | `ld r4,8(r10)` — a 64-bit integer |
+| 3 | `0x13cd08c` | `lfd f1,16(r10)` — a double |
+| 4 | `0x13cd08c` | the same double |
+| 5 | `0x13cd048` | `lwz r4,24(r10)` — the string |
+
+The object is a Quazal DDL class, so offset 0 is its vtable pointer and the members begin at 4. So
+the wire layout is:
+
+```
+int32   integer value
+int64   long value
+double  floating value      -- eight bytes, read with lfd, not an integer
+string  string value
+u8      type   0 empty | 1 int32 | 2 int64 | 3 or 4 double | 5 string
+```
+
+Consequences for what we send:
+
+- The trailing byte we copy as `1` from the reference means **"the 32-bit integer field is the live
+  one"**. It is not a boolean, and it is a different field from the "present flag" byte that sits
+  between the first and second value — the reference calls that one `UnkByte` and this one is inside
+  each value. Sending `0` here makes the value read as *absent* rather than as zero. Whether that is
+  what made a zeroed response restart the lobby load is **an inference, not established**: the
+  earlier experiment zeroed figures, and it is not recorded whether the type bytes went with them.
+- The reference's second and third value groups, `522/722/28` and `622/22/25`, are
+  `(int32, int64, double-bits)` triples with the type byte set to 1. **Only `522` and `622` are ever
+  read.** The `722/28` and `22/25` are dead — and `28` and `25` as double bit patterns are denormals
+  near 1.4e-322, plainly not intended as numbers.
+- The reference's own fallback for an unrecognised part sets the type byte to `0` — an explicitly
+  empty value — which corroborates the reading.
+
+Note the reference's naming here is misleading: its `PlayerStatisticInfoExt.UnkByte`, the byte
+*between* the first and second value, is a different field from the type byte inside each value.
+Only the latter is explained above.
+
+### The three value groups
+
+Structurally they are three instances of the same variant type, converted by three consecutive,
+identical calls to `0x13ccff4` at `0x13d3948`, `0x13d395c` and `0x13d3970`, differing only in source
+and destination pointers. **Nothing in the conversion distinguishes them.** What each is *for* — and
+what the byte between the first and second is for — was not established; that needs the game-side
+reader of the resulting 64-byte part records, which I did not find.
+
+### The 28 part identifiers
+
+**Not established.** Recorded plainly rather than guessed.
+
+What is known:
+
+- The names in the PC reference (`ExperiencePointsX1AndTimeX2`, `AllTimeScoreX2`, `MaxKillStreak`,
+  and so on, in `QuazalWV/RMC/Services/HermesPlayerStatisticsService/Data/PlayerStatisticInfoExt.cs`)
+  are that author's inferences. Eight of the twenty-eight are named `UnkN` even there. The `x2`
+  suffixes are a guess at why displayed figures looked doubled; **nothing in the PS3 binary
+  supports or refutes a division by two**, and no scaling code was found.
+- None of those names, and no statistic label of any kind, appears as a string in
+  `mp_scimitar_fin.elf`. The labels are not in the executable. They will be in the settings archive
+  or the localisation data.
+- The response is converted into three nested fixed-size records: containers of **236** bytes
+  (`0x13d4480`), statistics of **152** bytes (`0x13d4418`), and parts of **64** bytes
+  (`0x13d43a0`, `0x13d43dc` — a shift by 6). The conversion is one large function ending at
+  `0x13d44a4`.
+- The present flag between the first and second value: **I did not find the code that reads it.**
+  The generic RMC deserialiser was not located either — Quazal does not use the byte-reversing
+  PowerPC instructions for it, so the obvious search for `lwbrx` turns up only the game's own asset
+  reader at `0x1541900` and a bulk word-swap loop at `0x191d0f0`.
+
+What would find them: locate the RMC stream primitives (they will be small functions called with
+very high frequency from the `0x13d3000`–`0x13d4500` conversion and from every generated DDL client),
+then read the fill order into the 64-byte part record. From there, find the game-side reader that
+indexes those records by identifier.
+
+---
+
+## `UbiAccountManagement.GetAccount` (`0x1D` method 3)
+
+The short version: **the client decodes every field faithfully and then throws the whole object
+away.** Nothing we put in a `UbiAccount` is tested by this executable.
+
+### Where it is decoded
+
+The `0x1D` response dispatcher is `0x13ec8a4`. It reads the method identifier, then indexes a
+ten-entry jump table at `0x13ec928`; case *N* is method *N*+1, so **GetAccount lands at
+`0x13ec950`**. That handler decodes out-parameter 0 with `UbiAccount::Decode` at **`0x13eb1fc`**,
+then reads out-parameter 1 as a single bool.
+
+Read primitives: `0x1446898` is `Stream::Read(dst, size, count)` and byte-swaps by size;
+`0x1494370` reads a string (u16 length at `0x1494384`); `0x1446c1c` reads a bool; `0x1420a3c`
+stores a raw `u64` into a DateTime member.
+
+### Field order — one correction to `services.md`
+
+The order and types below are certain (read out of `0x13eb1fc` and cross-checked against the
+constructor at `0x13eae0c`). The *names* are carried over from the existing documentation; the
+binary holds no reflection strings for them.
+
+| # | Struct offset | Type | Read at | Field |
+|---|---|---|---|---|
+| 1 | +4 | string | `0x13eb24c` | account identifier |
+| 2 | +8 | string | `0x13eb264` | username |
+| 3 | +12 | string | `0x13eb27c` | password |
+| 4 | +16 | nested (`0x13ead10`) | `0x13eb290` | status |
+| | +20 | u32 | `0x13ead3c` | basic status |
+| | +24 | bool | `0x13ead50` | missing information |
+| | +25 | bool | `0x13ead68` | recovering password |
+| | +26 | bool | `0x13ead78` | pending deactivation |
+| 5 | +28 | string | `0x13eb2a0` | email |
+| 6 | +32 | u64 | `0x13eb2bc` | date of birth |
+| 7 | +40 | u32 | `0x13eb2f4` | gender |
+| 8 | +44 | string | `0x13eb308` | country code |
+| 9 | +48 | bool | `0x13eb31c` | opt in |
+| 10 | +49 | bool | `0x13eb330` | third party opt in |
+| 11 | +52 | string | `0x13eb344` | first name |
+| 12 | +56 | string | `0x13eb35c` | last name |
+| 13 | +60 | string | `0x13eb36c` | preferred language |
+| 14 | +64 | list | `0x13eb3d4` | external accounts |
+
+**`exists` is not a member of the structure.** It is a second, top-level return value read *after*
+the account including its external-account list (`0x13ec950`, out-parameter 1). `services.md` lists
+it in a two-column table that reads as though it sits between the date of birth and the gender; it
+does not. `internal/services/ubiaccount.go` already writes it in the right place, so this is a
+documentation defect only.
+
+The external-accounts field is a **list**: a u32 count followed by that many elements. Element
+decode is `0x13ead98` and reads `{u32, string, string}` — *not* the `{u32, bool, bool, bool}` status
+record our writer would emit. We send a count of zero, so the difference is invisible today; it
+would matter the moment anyone populated it. Confidence **medium**: the element decoder was
+identified by its call site, not by a name.
+
+### What is actually tested
+
+**Nothing.** Confidence **high** for "no test exists in this executable", from a whole-binary scan:
+
+- `UbiAccount` is constructed at exactly one address, `0x13eae0c`, and it has exactly three callers —
+  `0x13ed168`, `0x13ed1ac`, `0x13ed1f0` — all of them the dispatcher's "the caller supplied no
+  out-parameter" fallback, which builds a temporary, decodes into it, destroys it and returns.
+- The two `UbiAccount` vtable pointers (`0x1ff8f20` and `0x1ff8f30`, via TOC `r2-12092` and
+  `r2-12108`) are referenced only by that constructor and by the destructors at `0x1ac9840`–
+  `0x1ac9de0`. No other code touches a `UbiAccount`.
+
+Per field:
+
+- **status** — decoded at `0x13ead3c`, never compared. There is no test against `2` and no bitmask.
+  The `cmpwi ...,2` instructions nearby (`0x13eecc0`, `0x13ef0ec`) belong to unrelated enum-to-string
+  tables (`KeyActivationNeeded`, `InvalidKey`, `UbiAccountNotFound`, strings at `0x1d2ed98` onward).
+  Sending `2` is harmless and so, on this evidence, is sending anything else.
+- **date of birth** — read as eight raw bytes at `0x13eb2bc` and copied verbatim into the member by
+  `0x1420a3c`. Nothing decomposes it. **There is no age gate.** The 2001-09-27 we send is arbitrary
+  and could be anything.
+- **account identifier** — read by the generic string reader at `0x13eb24c`. No GUID parse, no
+  length check, no character validation, and the member is never read again. The synthesised GUID
+  shape is not required by this build.
+- **missing information / recovering password / pending deactivation** — read at `0x13ead50`,
+  `0x13ead68`, `0x13ead78`; never tested.
+- **preferred language / country code** — read at `0x13eb36c` and `0x13eb308`; feed nothing. The
+  client's locale comes from its own `Localization.SetLocaleCode` call instead.
+- **exists** — read into out-parameter 1 at `0x13ec950`. **Whether anything binds a variable to that
+  out-parameter could not be determined**, so what `false` would do is unknown. Confidence **low**.
+
+### What could not be found
+
+The request-side stub. The only external call into the whole `0x13ea300`–`0x13ed300` region is
+`0x14a9b08 → 0x13ebba0`, the client constructor (tagged `src/Client/UbiAccountManagementClient.cpp`
+at `0x13ebbcc`, and `RDVInterface.cpp(Ln 412) - UbiAccountManagementClient` at `0x14a9adc`).
+Everything else reaching into the region is template code for lists and strings. So the call site
+and the owner of the out-parameters are not identified, and the Hermes-level consumer was not found:
+the strings `TaskRDV_GetUbiAccount` (`0x1d292d8`) and `No struct ubiAccount found in parameters`
+(`0x1d28fc0`) have **zero** references anywhere in the file, meaning those log sites are compiled out
+in retail — which is not evidence that the code around them is absent.
+
+**Read this as "the account is not validated here", not as "the account is not validated".** The
+absence of a test in `mp_scimitar_fin.elf` is strong for the fields above, but the caller that
+receives `exists` is outside what was traced.
+
+## Which protocols the multiplayer binary actually speaks
+
+Enumerating every call site of `SetProtocolID` (`0x1413914`) and of the registration helpers
+`0x1407da8` / `0x1407ab8` gives the complete set the multiplayer executable registers:
+
+```
+0x01 0x03 0x0A 0x0B 0x0E 0x14 0x18 0x19 0x1D 0x1F 0x21 0x23 0x24 0x27 0x2A
+0x53 0x6C 0x6D 0x6E 0x70 0x71 0x72 0x74 0x75
+```
+
+**`0x6F` (TrackingExt) and `0x78` (UplayWin) are not in that set.** Both are registered by
+`EBOOT.elf` instead — 0x6F at `0x45f63c` and 0x78 at `0x45481c`. Whatever we answer them with is
+answered to the single-player executable, not to the lobby. Confidence **high**.
+
+## `Privileges.GetPrivileges` (`0x23` method 1)
+
+The multiplayer binary does speak `0x23`: the client is allocated at `0x14c052c` with the tag
+`src/Client/PrivilegesClient.cpp` (`0x1d39128`), constructed at `0x14c0564`, given its identifier at
+`0x14c0574` and registered at `0x14c05bc`.
+
+### What the identifiers are
+
+The identifier space is a **reflected enum in the multiplayer binary**: descriptor at `0x2234b08`,
+table at `0x22346b8`, ten entries, named `PlayerProgressionManager::KeyIDs` (`0x1cad990`).
+
+| Value | Name | | Value | Name |
+|---|---|---|---|---|
+| 1 | `PLAY_ONLINE` | | 1004 | `SKIN01` |
+| 1000 | `LGS01` | | 1005 | `SKIN02` |
+| 1001 | `LGS02` | | 1006 | `SKIN03` |
+| 1002 | `LGS03` | | 1007 | `SKIN04` |
+| 1003 | `LGS04` | | 1008 | `UPLAY` |
+
+Every one of the six identifiers we grant appears here with the same number. So privilege 1 is
+`PLAY_ONLINE`, the 1000-series are four downloadable map slots, the 1004-series are four character
+skins, and 1008 is a Uplay entitlement.
+
+**Identifiers this build knows that we do not grant: `1002` (LGS03), `1003` (LGS04), `1007` (SKIN04)
+and `1008` (UPLAY).** Reported, not acted on.
+
+Confidence **high** for the table; **medium-high** for the reading that `KeyIDs` *is* the privilege
+identifier space — the evidence is the exact numeric coincidence with six values we already know are
+accepted, plus the enum existing only in the multiplayer binary and not in `EBOOT.elf`.
+
+Do not confuse it with the adjacent `PlayerProgressionManager::RewardIDs` (table `0x2234730`, four
+entries: `FanPack` 10, `SharpestBlades` 20, `EziosDisguise` 30, `Mansion` 40).
+
+### Where a privilege is checked
+
+**Not found.** An exhaustive scan for `cmpwi`/`cmplwi` against 1000–1010 finds no privilege-shaped
+comparison anywhere in the multiplayer text, and a scan for calls passing those values in `r3`/`r4`/
+`r5` finds only the logging helper `0x15af72c` — where the literal is a source line number, not a
+privilege.
+
+So the gating looks data-driven: content descriptors name a key by string (`"LGS01"`,
+`"PLAY_ONLINE"`) and the lookup happens through the reflection table rather than in hardcoded
+branches. **I cannot say whether privilege 1 is checked at login, before matchmaking, or before
+online play**, and I will not guess. `PrivilegesChangeEvent` does exist (`0x1cf04e0`, descriptor
+`0x22a1900`), so changes are broadcast as an engine event, but the descriptor has no code
+cross-reference — event dispatch is by hash and was not chased.
+
+## `TrackingExt` (`0x6F` method 1)
+
+**The method is not `IsTrackingSessionActive`.** The embedded DDL in `EBOOT.elf` declares
+`TrackingExtensionProtocol` with one method:
+
+```
+GetTagConfiguration(string pid) -> bool isVIP
+```
+
+The client builds the argument by `sprintf`-ing `"%llu"` (format at `0x1c6a6e8`) of a 64-bit
+identifier at `0x442718`–`0x442724`. So it sends a **string**, not nothing. The bool response shape
+we implement happens to be right; the name and the argument list in `services.md` were wrong.
+Confidence **high**.
+
+### What the bool controls
+
+The returned byte is stored to `TrackingExtensionManager+40` at `0x45fdfc`–`0x45fe08` (singleton
+getter `0x45f38c`, which zeroes the field at `0x45f418`). The only readers of `+40` are `0x45f1fc`
+and `0x45f234`, both inside the tag-dispatch function `0x45f0a8`. At `0x45f234` a tag is emitted
+through `0x7594ac` **only if `+40` (isVIP) and `+52` are both non-zero**; otherwise the function
+returns success and silently drops the tag.
+
+So `false` suppresses a subset of telemetry tag categories and nothing else on those paths.
+**Nothing the lobby needs is gated on it.** Confidence **medium-high**.
+
+Note that this is all in `EBOOT.elf`; the multiplayer binary never registers `0x6F` at all. And the
+client-side "session active" flag is separate and locally driven — byte 69 of a different object,
+set at `0x4601d0` alongside a 5000 ms timer. **No writer of manager+52 other than the zero-init was
+found**, so what turns that second gate on is unknown.
+
+## `UplayWin.GetRewards` (`0x78` method 5)
+
+Also absent from the multiplayer binary; registered by `EBOOT.elf` at `0x45481c`, client built at
+`0x4548a8`–`0x4548b8` with the `uplaywinservices.cpp` tag (`0x1c6a6f0`). Response handler
+`0x4548c8`, reached from the dispatcher at `0x454b04`.
+
+**Three fields are consumed and no others.** Confidence **high**:
+
+- the platform list, at reward offset 40;
+- per platform entry, the **platform code string** at `+12`, compared with `"PS3"` (`0x1c6aa98`) by
+  the string compare at `0x454968`; a mismatch skips the entry;
+- the **purchased** bool at `+16`, read at `0x45497c`; zero skips the entry;
+- only then is the **reward's own code string** (`+12`) taken at `0x45498c` and inserted into a
+  container.
+
+`name`, `description`, `value`, `rewardType` and `gameCode` are never touched on this path.
+
+### What a populated reward would unlock
+
+The accumulated code strings are matched against `"ACBREWARD02"` through `"ACBREWARD06"`
+(`0x1cde138`, `…148`, `…158`, `…168`, `…178`) at `0x114e2f8`, `0x114e378`, `0x114e410`, `0x114e45c`
+and `0x114e49c`, each setting one distinct boolean. These are the **single-player** Uplay rewards.
+Which named content each of the five flags corresponds to was **not** identified — confidence
+**medium** on the mechanism, **low** on any mapping to content names.
+
+### Is an empty list safe
+
+**Yes.** For the multiplayer client it is unreachable code. For `EBOOT.elf` the empty loop falls
+straight through to `0x454a40`, which still sets the rewards-loaded flag and still fires the change
+event at `0x454a58`; the five reward flags simply stay off. Confidence **high**.
+
+## Transport parameters
+
+All five live in **one 88-byte settings structure**, default-constructed at `0x1422788` and copied
+into a per-stream-type table (192-byte stride) by the init loop at `0x144c7ec`–`0x144cad8`. The
+accessor is `0x1453208`. They are therefore **per virtual-port stream type**, not global.
+
+| Offset | Default | Set at | Meaning |
+|---|---|---|---|
+| +40 | **20** | `0x14227ac` | maximum retransmissions before giving up |
+| +44 | **1000** | `0x14227c8` | ping / keep-alive interval, ms |
+| +48 | **5000** | `0x14227b8` | inactivity timeout, ms |
+| +52 | **8** | `0x14227d0` | sliding-window size |
+| +56 | **1.25f** | `0x14227cc` | retransmission backoff multiplier |
+| +60 | **1.0f** | `0x14227d4` | multiplier once attempts reach +64 |
+| +64 | **50** | `0x14227dc` | attempt count at which the multiplier switches |
+| +68 | **250** | `0x14227ec` | initial round-trip seed, ms |
+| +72 | **50** | `0x1422800` | maximum attempt count still sampled for RTT |
+| +77 | **1** | `0x1422814` | whether pings are resent |
+
+**Window of 8 — confirmed, confidence high.** The stream constructor `0x1468b78` reads setting +52
+at `0x1468c9c`, allocates the window object (allocation tag `Transport/PRUDP/PRUDPEndPoint.cpp`
+line 93) and passes the size to `0x1467bf4`, which stores it at `window+16` (`0x1467c84`) and sets
+base and next to 1. Enforcement is `0x14544cc` and `0x145451c`: send only while
+`window_size > (seq - base)`, so distances 0 to 7 — **eight unacknowledged reliable packets**.
+
+**250 ms is a round-trip seed, not a deadline — confidence high.** The constructor feeds setting +68
+to `0x1422d7c`, which sets `srtt = 250 * 8` and `rttvar = 0`. From then on it is a Jacobson estimator
+updated at `0x1422d94`, sampled on each acknowledgement at `0x146b6f4`. Only the *first* reliable
+packet has a 250 ms timeout; after that it tracks the measured round trip.
+
+**Retransmission is a formula, not an interval — confidence high.** `0x146b2cc` increments the
+per-packet attempt counter at `packet+200`, picks 1.25 while the count is below 50 (`0x146b380`) and
+1.0 above it (`0x146b494`), then computes at `0x146b3c0`–`0x146b400`:
+
+```
+RTO = ((srtt >> 3) + (rttvar & ~3)) * attempts * multiplier
+```
+
+So the first resend is at about 250 ms and each subsequent one grows; there is no ceiling other than
+the attempt limit.
+
+**Give up after 20 attempts, not 10 — confidence high.** The timeout handler `0x146bb34` compares
+the attempt count against setting +40 at `0x146bb90`; below it retransmits via `0x146bc6c`, at or
+above it falls into the failure path ending at `0x146bcdc`, which invokes vtable+116 with argument 2
+— the connection-is-dead transition.
+
+**Keep-alive 1000 ms and inactivity 5000 ms — confidence medium.** Setting +44 lands at `stream+108`
+(`0x1468d64`) and is compared in the ping handler at `0x146ba30`; setting +48 lands at `stream+104`
+(`0x1468d50`) and is compared at `0x146b9e0`, whose failure branch calls `0x1466358(this, 2)`, the
+disconnect path. Medium rather than high because which of `stream+136` and `stream+144` pairs with
+which limit was inferred from the branch targets, not from a label.
+
+**Maximum fragment size — not found.** There is no `963`, `0x3C3` or `964` immediate anywhere in the
+Quazal code, and no MTU literal. The fragmenter is `0x146d2a8`, called once from `0x146d720`, and the
+chunk size arrives in `r7` from a virtual call at vtable offset 112 on `*(stream+4)` (`0x146d610`).
+That vtable was not resolved to a concrete implementation. **963 remains observation-only.**
+
+**No RMC-level call deadline found.** `CallContextRegister::CheckExpiredCalls` is `0x145a608` and
+only sets a **100 ms poll period** (`li r0,100; stw r0,60(r9)` at `0x145a698`). The per-call timeout
+value itself was not located.
+
+**None of this is configurable from the bootstrap — confidence medium-high.** The settings table is
+written in exactly one place, the init loop, from compiled-in defaults; the only other references
+are the read-only lookups at `0x1453224` and `0x1455c4c`. No named-setting strings exist for any
+transport parameter. The only named setting in that region is `UseDistinctPortForStreamManager`
+(`0x1d31040`, read at `0x1417824`), and the online-configuration parser only yields URL and port
+material (`SandboxUrlPS3` at `0x1d2fd58`, read at `0x13f7bec`; `TrackingSandboxURLPS3`; `serviceid`).

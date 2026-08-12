@@ -196,6 +196,30 @@ Working parameters:
 - Examine the queue every **100 ms**
 - Send at most **8** per pass, paced
 
+**What the client itself does**, now read out of the binary rather than inferred. Its own defaults
+are built at `0x1422788` and are per stream type:
+
+| | Value | Enforced at |
+|---|---|---|
+| Outstanding reliable packets | **8** | `0x14544cc`, `0x145451c` — send while `size > seq - base` |
+| First retransmission | **250 ms**, as a round-trip *seed* | `0x1422d7c` sets `srtt = 250 × 8` |
+| Later retransmissions | `((srtt >> 3) + (rttvar & ~3)) × attempts × 1.25` | `0x146b3c0` |
+| Attempts before the connection is declared dead | **20** | `0x146bb90` |
+| Ping interval | **1000 ms** | `0x146ba30` |
+| Silence before disconnect | **5000 ms** | `0x146b9e0` |
+
+So our window of 8 is right. Our 300 ms resend is close enough to the client's own 250 ms seed, and
+our limit of 10 attempts is *stricter* than the client's 20 — which is a choice, not a mismatch.
+
+The maximum fragment size is **not** in the binary: the fragmenter `0x146d2a8` takes the chunk size
+from a virtual call at vtable offset 112 (`0x146d610`) that was not resolved, and neither `963` nor
+`0x3C3` appears as an immediate anywhere. **963 remains an observation.**
+
+There is no RMC-level call deadline either; `CallContextRegister::CheckExpiredCalls` (`0x145a608`)
+only sets a 100 ms poll period. And none of these numbers is configurable from the bootstrap — the
+settings table is written once from compiled-in defaults and no named setting exists for any of
+them. Addresses and confidence in [field-semantics.md](field-semantics.md).
+
 **Pace everything.** The receiver is an emulated console whose socket buffer drains only when the
 game next runs, so a burst overruns it. Both the original send and retransmissions need spacing.
 

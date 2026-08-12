@@ -53,22 +53,37 @@ peer handoff.
 
 **GetAccount()**, no arguments. Asked *before* the settings archive; refusing it stops the client.
 
+One `UbiAccount`, then a separate `bool`. Written out in order, so the two are not confused:
+
 ```
-string  account identifier      u32     gender
-string  username                string  country code
-string  password, empty         bool    opt in
-u32     status basic            bool    third party opt in
-bool    missing information     string  first name
-bool    recovering password     string  last name
-bool    pending deactivation    string  preferred language
-string  email                   u32     count of external accounts
+string  account identifier
+string  username
+string  password, empty
+u32     status basic
+bool    missing information
+bool    recovering password
+bool    pending deactivation
+string  email
 u64     date of birth
-bool    exists
+u32     gender
+string  country code
+bool    opt in
+bool    third party opt in
+string  first name
+string  last name
+string  preferred language
+u32     count of external accounts, then that many: u32, string, string
+---
+bool    exists          -- a second return value, after the account
 ```
 
 On PS3 the player has no Ubisoft account unless they linked one, so synthesise it from the
 PlayStation Network identity. Report it as **existing and complete**: anything else sends the client
 into an account creation or profile completion flow with nowhere to go.
+
+None of the account's own fields is tested by the multiplayer executable — it decodes the whole
+structure into a temporary and destroys it. See [field-semantics.md](field-semantics.md) for the
+decode addresses and for the one field, `exists`, whose consumer was not found.
 
 ## GameInfo, 0x71
 
@@ -113,6 +128,12 @@ rest are downloadable content, and granting them makes that content available to
 1000  Trajan Market Map             1005  Harlequin
 1001  Aqueduct Map                  1006  Officer
 ```
+
+The identifiers are an enum in the multiplayer binary, `PlayerProgressionManager::KeyIDs` at
+`0x2234b08`: `PLAY_ONLINE` 1, `LGS01`–`LGS04` 1000–1003, `SKIN01`–`SKIN04` 1004–1007, `UPLAY` 1008.
+So **1002, 1003, 1007 and 1008 exist and we do not grant them.** No comparison against any privilege
+identifier could be found in the code, so what privilege 1 gates and when is *not* established; see
+[field-semantics.md](field-semantics.md).
 
 ## News, 0x1F
 
@@ -166,10 +187,21 @@ u32  count
 An empty list means nothing redeemed. The entitlements that actually gate content come through
 `Privileges` instead.
 
+**`mp_scimitar_fin.elf` never registers `0x78`** — `EBOOT.elf` does, at `0x45481c`. So this is
+answered to the single-player executable, not to the lobby. Only three fields are read at all
+(platform code, purchased, and the reward's own code) and an empty list is harmless; see
+[field-semantics.md](field-semantics.md).
+
 ## TrackingExt, 0x6F
 
-**IsTrackingSessionActive()** returns a single `bool`. Reporting false stops the client gathering
-statistics nobody will read.
+**GetTagConfiguration(string pid)** returns a single `bool`, `isVIP`.
+
+Not `IsTrackingSessionActive()`, and not argument-less: the client sends the principal identifier as
+a decimal string. The embedded DDL in `EBOOT.elf` names the method, and `0x442718` builds the
+argument with `"%llu"`.
+
+**`mp_scimitar_fin.elf` never registers `0x6F`** either. `false` suppresses a category of telemetry
+tags and gates nothing the lobby needs.
 
 ## HermesPlayerStats, 0x6C
 
@@ -190,7 +222,7 @@ query, one entry per requested part. Fewer leaves the client reading past the en
 ```
 u32  container count
      per container:
-       u32     tag, 0x2E5FF0
+       u32     principal identifier of this player  (we send 0x2E5FF0)
        string  player name
        u32     entry count
          per entry:
@@ -207,23 +239,45 @@ u32  container count
            u64  timestamp, packed
 ```
 
-where a value is:
+where a value is a **variant**, whose last byte says which payload is live:
 
 ```
-u32     figure
-u64     unknown
-u64     unknown
-string  unknown, empty
-u8      flag
+int32   integer value
+int64   long value
+double  floating value
+string  string value
+u8      type   0 empty | 1 int32 | 2 int64 | 3 or 4 double | 5 string
 ```
+
+We send type 1 throughout, so only the `int32` is ever read; the long and floating fields we copy
+from the reference are dead. See [field-semantics.md](field-semantics.md) for the jump table that
+establishes this, and for what the container's principal identifier does — the PS3 client feeds it
+straight back to `SonyNP.LookupSceNpIds` on protocol `0x53`, which the PC reference has no notion of.
 
 **Set the present flag to 1 and return non-zero figures.** Zeros throughout appear to read as the
 player having no statistics at all rather than statistics that are zero, and the client responds by
 restarting the entire lobby load. Part 1 means experience on one statistic and elapsed time on
-another, distinguished by which statistic is being read.
+another, distinguished by which statistic is being read — though the part identifiers overall are
+the reference author's inference and are *not* corroborated by the PS3 binary.
 
 **SendPlayerStats** should be accepted even if discarded; refusing it makes the client treat the end
 of a match as a failure.
+
+## SonyNP, 0x53
+
+PlayStation 3 only. **Not implemented, and it currently blocks the sequence** — the client alternates
+`ReadPlayerStats` and this call for as long as we answer it with an error.
+
+**LookupSceNpIds(list&lt;u32&gt; pids)**
+
+```
+u32  count
+     per entry: u32 principal identifier, qBuffer SceNpId (u16 length, then 36 bytes)
+```
+
+The client asks this to turn the principal identifiers it received in `ReadPlayerStats` into
+PlayStation Network online IDs, so it can show names. A principal the reply omits comes back as a
+zeroed `SceNpId` rather than an error.
 
 ## Not yet implemented
 
