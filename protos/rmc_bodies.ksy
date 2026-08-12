@@ -122,8 +122,27 @@ types:
         type: u4
       - id: connection_id
         type: u4
+        doc: |
+          Must not be zero. It becomes the client's RVCID, and a non-zero RVCID
+          is the sole condition that arms NAT traversal -- the client's probe
+          path tests GetRVCID != 0 and does nothing at all when it is zero.
+          A random identifier therefore has to reject zero explicitly, or one
+          session in four billion loses peer connectivity with no diagnostic.
       - id: public_url
         type: quazal_types::qstring
+        doc: |
+          The address the server observed. Two things have to be right about it
+          beyond the address itself.
+
+          It must carry a stream: a URL with no stream key yields the virtual
+          port byte (0 << 4) | sid, and stream 0 is "unused" rather than a
+          transport a peer can address. See prudp_packet.ksy.
+
+          It should be the client's own URL with the address and port
+          corrected, not one synthesised from scratch. Synthesising it discards
+          the scheme the client chose (prudp, not prudps), its sid and its
+          stream, all of which the peer that receives this URL will use
+          verbatim.
 
   # ---------------------------------------------------------------- 0x18, 0x71
   # PersistentStore and GameInfo
@@ -142,6 +161,11 @@ types:
         type: quazal_types::buffer
       - id: success
         type: u1
+        doc: |
+          Inert on this build. The only GetItem stub hard-codes the out-pointer
+          this would land in to NULL (0x13da43c), so the byte is decoded into
+          scratch and discarded. Reporting failure here does not stop a load;
+          the size field in get_file_list_response is what actually gates it.
 
   get_file_list_request:
     seq:
@@ -167,15 +191,34 @@ types:
         type: quazal_types::qstring
       - id: size
         type: u4
-        doc: Must match what PersistentStore will actually deliver.
+        doc: |
+          The single most load-bearing integer this server sends. It is not
+          advisory and it is not a hint for a progress bar.
+
+          The download callback at 0x46367c reads it (0x4638b4), reserves the
+          receive buffer to exactly that many bytes (0x4638bc), and then seeds
+          the buffer's own length field with it (0x4638c0, stw r29, 4(r27)).
+          The archive's trailer CRC-32 check at 0x46e7f4 hashes {ptr, len}
+          taken from that buffer and rejects the file at 0x46e7fc when the
+          digest disagrees.
+
+          So a size that does not equal the bytes actually delivered does not
+          truncate or overflow -- it silently fails the checksum, the settings
+          never load, and the failure is indistinguishable from a corrupt
+          archive. Never advertise a size for a file the store cannot serve.
+
+          The transfer runs over GameInfo's own TaskRDV_GetFile, not over
+          PersistentStore.GetItem, which docs/services.md previously had wrong.
 
   # ---------------------------------------------------------------- 0x1D
   # UbiAccountManagement. GetAccount takes no arguments.
 
   ubi_account_response:
     doc: |
-      The client decodes every field and discards the object. No status test,
-      no age check, no parse of the identifier could be found.
+      Every field of the account object is decoded and discarded -- no status
+      test, no age check, no parse of the identifier. The trailing `exists`
+      flag is the exception, and it is the only part of this reply that does
+      anything.
     seq:
       - id: account_id
         type: quazal_types::qstring
@@ -209,8 +252,24 @@ types:
         type: account_status
         repeat: expr
         repeat-expr: num_external_accounts
+        doc: |
+          Links to accounts on other platforms. We send none, so the element
+          shape has never been exercised in either direction.
+
+          It is also disputed. This file reuses account_status; a later reading
+          of the decoder puts the element at {u32, string, string} with a
+          0x10-byte stride. Neither has been tested against a client because
+          the count is always zero. Do not send one of these without settling
+          it first.
       - id: exists
         type: u1
+        doc: |
+          Must be true. This is the one field of the reply with a consumer, and
+          it is in the other process: UPlayBrowser.ppu.elf at 0x13bb0c gates
+          RendezVousOnlineServices on it, and a false value means the follow-up
+          client is never allocated at all.
+
+          Long recorded here as unknown. It is not unknown any more.
 
   account_status:
     seq:
@@ -228,9 +287,15 @@ types:
 
   privileges_response:
     doc: |
-      Keyed by identifier, so each entry carries it twice. Identifier 1 permits
-      online play; the rest are downloadable content. They are the client's own
-      PlayerProgressionManager::KeyIDs enumeration.
+      Keyed by identifier, so each entry carries it twice. They are the
+      client's own PlayerProgressionManager::KeyIDs enumeration.
+
+      Identifier 1 was described here as the one that permits online play. It
+      does not: PLAY_ONLINE is never tested anywhere in either binary. The
+      entries that do gate content are 1000 to 1008, and even those are not
+      read from this reply -- the code that consults them reads booleans out of
+      the local save file. Nothing here has been shown to change what the
+      client will let a player do.
     seq:
       - id: num_entries
         type: u4
@@ -247,6 +312,9 @@ types:
         type: u4
       - id: description
         type: quazal_types::qstring
+        doc: |
+          Decoded and dropped. No display path reads it, so it exists to
+          satisfy the decoder rather than to say anything to the player.
 
   # ---------------------------------------------------------------- 0x21
   # UbiNews. GetNewsChannel takes no arguments and returns one channel, not a
@@ -403,11 +471,57 @@ types:
       identifier. Both agree, with slot = id-1 below 6 and id-4 above 8.
       Identifier 21 is submitted by the client but never read back.
 
-      Their NAMES remain the reference server author's inference. No statistic
-      label of any kind exists in the game binary -- the only strings the
-      statistics code touches are assertion paths and one error message, and
-      the UI path is index-driven -- which corroborates the belief that labels
-      live in the settings archive but confirms no individual name.
+      WHAT EACH IDENTIFIER MEANS was recovered by experiment, not from the
+      binary: no statistic label of any kind exists in the executable, the UI
+      path is index-driven, and the PC reference server calls every field
+      UnkInt. Serving each part its own identifier as its value and reading the
+      game's own Progression screens is the only source, and it gives:
+
+        statistic 1, part 1  Experience. The figure levelxpmanager's curve
+                             turns into a level, which becomes the player's
+                             matchmaking band -- so this one decides who a
+                             player is matched against.
+        1   Time Played                      total
+        2   All-Time Score                   total
+        4   Best Session Score               maximum
+        5   Sessions Played -- the match counter, and the divisor under
+            every per-session average the screens compute
+        9   Sessions Won                     total
+        13  All-Time Kills                   total
+        14  All-Time Deaths                  total
+        15  Best Kills/Deaths Ratio, x100    maximum
+        17  All-Time Stuns                   total
+        19  Maximum Stuns In A Row           maximum
+        20  Maximum Kills Streak             maximum
+        23  All-Time Chases and Escapes Won  total
+        24  All-Time Chases and Escapes Triggered   total
+        26  Escapes Won                      total
+        27  Escapes Triggered                total
+
+      Part 1 means two different things depending on the board: experience on
+      statistic 1, elapsed time on 10 and 11. A decoder must never key a part
+      on its identifier alone.
+
+      Statistics 10 and 11 are read TOGETHER. Probed with identical values the
+      screens showed lifetime figures at 2N and record figures at N, so the
+      interface sums the two boards for totals and takes the maximum for bests.
+      The doubling is an artefact of the probe, not something the game does to
+      real data -- but a server writing the same value to both boards will see
+      every lifetime figure display doubled.
+
+      Parts 3, 10, 12, 16, 18, 22, 25 and 28 appear on no screen. They are the
+      derived figures, and the interface recomputes each one from the raw
+      counters rather than displaying what we send: Kills/Deaths showed 26/28
+      and Percentage of Escapes Won showed 52/54, both from the counters. They
+      still have to be sent and be consistent, because the client folds them
+      into what it submits back.
+
+      Part 21 appears nowhere, as expected: the client submits it and never
+      asks for it back.
+
+      Part 11 is NOT established. Average Kill Score showed 1, which fits
+      neither the doubled nor the undoubled pattern, and it is the only plain
+      counter left unaccounted for. Do not guess it.
     seq:
       - id: part
         type: s1
@@ -484,15 +598,35 @@ types:
     seq:
       - id: name
         type: quazal_types::qstring
+        doc: |
+          What the client matches on. It walks its own contact array and
+          strcmps each entry's name (0x154ef10, against the buffer the accessor
+          at 0xbb4ca8 returns at contact+0xb0); a name it does not already hold
+          is simply never found and the entry is dropped. So this must be the
+          account name the client knows the contact by, not a display name.
       - id: principal
         type: u4
+        doc: |
+          Stored straight onto the matched contact object at +0xa8 (0x139f6a4).
+          That store sits on the fall-through path BEFORE the gate below, so it
+          happens whether or not a session follows -- this is how the client
+          learns a friend's principal identifier at all, and it is what it
+          later addresses invites and joins to.
       - id: has_session
         type: u1
         doc: |
-          "A session follows; import it." The consumer at 0x139f698 takes the
-          principal unconditionally and then branches on this: false skips the
-          session entirely and leaves the contact marked as not playing. It is
-          not is-friend, is-online or is-invitable.
+          "A session follows; import it." Read at 0x139f698 as the byte at +0xc
+          of the decoded element:
+
+            0139f698  lbz   r0, 0xc(r31)
+            0139f69c  lwz   r9, 8(r31)      ; the principal, taken regardless
+            0139f6a0  cmpwi cr7, r0, 0
+            0139f6a4  stw   r9, 0xa8(r23)
+            0139f6a8  beq   cr7, 0x139f620  ; zero -> next list node
+
+          The branch target is the list-advance, so a false value skips the
+          whole session-import block that follows and leaves the contact marked
+          as not playing. It is not is-friend, is-online or is-invitable.
 
           The session below is still written when this is false -- the
           deserialiser runs unconditionally, so omitting it desynchronises the

@@ -1,0 +1,278 @@
+// Command gearbig reads, writes and verifies GEAR BigFile archives.
+//
+//	gearbig list    <archive>              index, offset, size and name of every entry
+//	gearbig extract <archive> <dir>        write every entry, plus the index needed to rebuild
+//	gearbig pack    <dir> <archive>        rebuild from a directory produced by extract
+//	gearbig verify  <archive>              read and write it back, and report whether it matches
+//
+// Archives may be plain or wrapped in zlib, as Main.pkz.cpf is; the wrapper is
+// detected on read and reapplied on write.
+//
+// A note on what "matches" means. The archive itself round-trips byte for byte:
+// verify reads one, writes it back and compares. A zlib-wrapped archive is a
+// different question, because reproducing a deflate stream exactly needs the
+// same encoder the original was made with, and ours is not it. So verify
+// compares the archive inside the wrapper, and reports the compressed sizes
+// separately rather than pretending they will agree.
+package main
+
+import (
+	"crypto/sha1"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/comradesean/acb-server/internal/gearbig"
+)
+
+// indexName holds what extract must remember to rebuild an archive exactly:
+// the header fields, the order entries appear in the index, and the padding
+// between the index and the data.
+const indexName = "gearbig-index.json"
+
+type savedIndex struct {
+	Version    uint32   `json:"version"`
+	ID         uint32   `json:"id"`
+	Compressed bool     `json:"compressed"`
+	PaddingHex string   `json:"paddingHex"`
+	Order      []string `json:"order"`
+	Offsets    []uint64 `json:"offsets"`
+	Sizes      []uint32 `json:"sizes"`
+}
+
+func main() {
+	if len(os.Args) < 3 {
+		usage()
+	}
+
+	var err error
+	switch os.Args[1] {
+	case "list":
+		err = list(os.Args[2])
+	case "extract":
+		if len(os.Args) < 4 {
+			usage()
+		}
+		err = extract(os.Args[2], os.Args[3])
+	case "pack":
+		if len(os.Args) < 4 {
+			usage()
+		}
+		err = pack(os.Args[2], os.Args[3])
+	case "verify":
+		err = verify(os.Args[2])
+	default:
+		usage()
+	}
+
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "gearbig:", err)
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Fprintln(os.Stderr, "usage: gearbig list|verify <archive> | extract <archive> <dir> | pack <dir> <archive>")
+	os.Exit(2)
+}
+
+func read(path string) (*gearbig.Archive, []byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	a, err := gearbig.Read(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	return a, raw, nil
+}
+
+func list(path string) error {
+	a, raw, err := read(path)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s: %d entries, version %d, id %d, %d bytes on disk", filepath.Base(path), len(a.Files), a.Version, a.ID, len(raw))
+	if a.Compressed {
+		fmt.Print(" (zlib)")
+	}
+	fmt.Printf("\n%d bytes of padding before the data\n\n", len(a.Padding))
+
+	for i, f := range a.Files {
+		name := f.Name
+		if name == "" {
+			name = "(unnamed)"
+		}
+		fmt.Printf("%4d  %10d  %9d  %s\n", i, f.Offset, f.Size, name)
+	}
+	return nil
+}
+
+func extract(archive, dir string) error {
+	a, _, err := read(archive)
+	if err != nil {
+		return err
+	}
+
+	idx := savedIndex{
+		Version:    a.Version,
+		ID:         a.ID,
+		Compressed: a.Compressed,
+		PaddingHex: hex.EncodeToString(a.Padding),
+	}
+
+	for i, f := range a.Files {
+		name := f.Name
+		if name == "" {
+			name = fmt.Sprintf("unnamed/%04d.bin", i)
+		}
+		// The names are relative paths using forward slashes; keep the tree.
+		out := filepath.Join(dir, filepath.FromSlash(name))
+		if !strings.HasPrefix(filepath.Clean(out), filepath.Clean(dir)) {
+			return fmt.Errorf("entry %d escapes the output directory: %s", i, name)
+		}
+		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(out, f.Data, 0o644); err != nil {
+			return err
+		}
+		idx.Order = append(idx.Order, name)
+		idx.Offsets = append(idx.Offsets, f.Offset)
+		idx.Sizes = append(idx.Sizes, f.Size)
+	}
+
+	body, err := json.MarshalIndent(idx, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, indexName), body, 0o644); err != nil {
+		return err
+	}
+
+	fmt.Printf("extracted %d entries to %s\n", len(a.Files), dir)
+	return nil
+}
+
+func pack(dir, archive string) error {
+	body, err := os.ReadFile(filepath.Join(dir, indexName))
+	if err != nil {
+		return fmt.Errorf("reading %s: %w (was this directory produced by extract?)", indexName, err)
+	}
+	var idx savedIndex
+	if err := json.Unmarshal(body, &idx); err != nil {
+		return err
+	}
+	padding, err := hex.DecodeString(idx.PaddingHex)
+	if err != nil {
+		return err
+	}
+
+	a := &gearbig.Archive{
+		Version:    idx.Version,
+		ID:         idx.ID,
+		Compressed: idx.Compressed,
+		Padding:    padding,
+		Files:      make([]gearbig.File, len(idx.Order)),
+	}
+
+	changed := false
+	for i, name := range idx.Order {
+		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+		if err != nil {
+			return err
+		}
+		if uint32(len(data)) != idx.Sizes[i] {
+			changed = true
+		}
+		a.Files[i] = gearbig.File{
+			Name:   name,
+			Offset: idx.Offsets[i],
+			Size:   uint32(len(data)),
+			Data:   data,
+		}
+	}
+
+	// Only move things when something actually changed length. Leaving the
+	// recorded offsets alone is what makes an untouched round trip exact.
+	if changed {
+		fmt.Fprintln(os.Stderr, "gearbig: a file changed length; recomputing the layout")
+		a.Relayout()
+	}
+
+	out, err := a.Write()
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(archive, out, 0o644); err != nil {
+		return err
+	}
+
+	fmt.Printf("packed %d entries into %s (%d bytes)\n", len(a.Files), archive, len(out))
+	return nil
+}
+
+func verify(path string) error {
+	a, raw, err := read(path)
+	if err != nil {
+		return err
+	}
+
+	// The original archive as the game sees it: the bytes inside any wrapper,
+	// read straight from the file rather than reconstructed.
+	original, wrapped, err := gearbig.Inflate(raw)
+	if err != nil {
+		return err
+	}
+
+	// Compare the archive itself, which is the part this tool is responsible
+	// for. Re-deflating is not expected to reproduce someone else's encoder.
+	a.Compressed = false
+	rebuilt, err := a.Write()
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("%s\n", filepath.Base(path))
+	fmt.Printf("  entries      %d\n", len(a.Files))
+	if wrapped {
+		fmt.Printf("  wrapper      zlib, %d bytes on disk\n", len(raw))
+	}
+	fmt.Printf("  original     %d bytes, sha1 %s\n", len(original), sha(original))
+	fmt.Printf("  rebuilt      %d bytes, sha1 %s\n", len(rebuilt), sha(rebuilt))
+
+	if !equal(original, rebuilt) {
+		return fmt.Errorf("round trip does NOT match")
+	}
+	fmt.Println("  round trip   IDENTICAL")
+
+	named := 0
+	for _, f := range a.Files {
+		if f.Name != "" {
+			named++
+		}
+	}
+	fmt.Printf("  named        %d of %d\n", named, len(a.Files))
+	return nil
+}
+
+func equal(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func sha(b []byte) string {
+	sum := sha1.Sum(b)
+	return hex.EncodeToString(sum[:])
+}

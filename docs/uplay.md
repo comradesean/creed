@@ -291,27 +291,54 @@ Live artwork for this title, all mirrored: `Games/ACB/caroussel/{Help,Win,Uplay,
 Every `Packages/linkapp/*` path returns 404 — the CDN copy of the account-linking package is gone.
 The disc has its own `UplayLinkApp`.
 
-## GEAR BigFile format, partially decoded
+## GEAR BigFile format
 
-Both `UPlayBrowserMedia.ubf` and the inflated `Main.pkz` use it.
+Solved, and implemented in `internal/gearbig` with `cmd/gearbig` as the tool. Both
+`UPlayBrowserMedia.ubf` and the inflated `Main.pkz` use it.
 
 ```
-0x000  "[ GEAR BigFile ]"       16 bytes
-0x010  u32  count               111 for the disc .ubf (110 files + FileList.txt)
-0x014  u32  0xAA080004          magic or version
-0x018  u32  count + 1
-0x01C  u32  1286225501          unidentified
-0x020  count × u64 LE           file offsets    ← verified: every one lands on a real header
-0x398  count × (u32, u32)       size table      ← ordering unresolved
+0x00  char[16]        "[ GEAR BigFile ]"
+0x10  u32             version, 111 in both archives
+0x14  u32             magic, 0xAA080004
+0x18  u32             entry count
+0x1C  u32             identifier, differs per archive
+0x20  count × u64 LE  file offsets
+      count × u32 LE  file sizes
+      ...             padding to the first file
+      file data
 ```
 
-The offset table is confirmed. The size table validates for only 1 entry in 9 when read in the same
-order as the offsets, so either the two tables are ordered differently or a name-hash table has been
-missed. Prior art exists and should be ported rather than re-derived: GameExtractor's
-`Plugin_BIG_GEARBIGFILE.java`, QuickBMS `gear_bigfile.bms`, and Ray1Map's `GEAR_BigFile.cs`.
+Little endian throughout, despite the PS3 being big endian.
 
-The disc `.ubf` is the right thing to validate a reader against, because its `FileList.txt` gives the
-correct answer for all 111 entries.
+Two things cost time here and are worth stating plainly:
+
+- **The count is at `0x18`, not `0x10`.** The field at `0x10` reads 111 in *both* archives, which is
+  a coincidence of version number against the disc archive's entry count, and reading it as the count
+  produced an index that almost worked -- 110 of 111 entries validating -- which is far more
+  misleading than one that fails outright.
+- **Sizes are authoritative, not derivable.** The data region tiles without overlap, so a size can
+  usually be inferred from the next offset; but the disc archive has one entry followed by slack,
+  which that method silently overstates.
+
+Entries are named by a file list stored as one of the entries: CRLF separated, holding exactly
+`count` names including its own. It is at no fixed index -- entry 9 in the disc archive, entry 5 in
+the downloaded one -- and at no fixed position within itself, since one archive lists its own name
+first and the other last. It is found by content.
+
+**The list is in data layout order, not index order.** The two differ in both archives. Checking each
+declared extension against the file's magic confirms the layout-order reading with no mismatches on
+the disc archive.
+
+Verified round trip, byte for byte, on both:
+
+```
+Main.pkz.cpf            2783601 bytes  sha1 2b85d300…  IDENTICAL  121/121 named
+UPlayBrowserMedia.ubf  10623460 bytes  sha1 69c6329c…  IDENTICAL  112/112 named
+```
+
+The zlib wrapper is a separate matter. Reproducing a deflate stream byte-exactly needs the encoder
+the original was made with, and ours is not it -- `Main.pkz.cpf` recompresses to a different length.
+So the round trip is measured on the archive inside the wrapper, which is the form the game reads.
 
 The disc archive's top-level directories are `Splash`, `StartLoadingPage`, `connecting`,
 `UplayLinkApp`, `PS3`, `UplayFonts`, `Movies`, `shaders`, `resource`, `theme`. **There is no `Main`** —

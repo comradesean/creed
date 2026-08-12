@@ -18,6 +18,7 @@ Early. See `docs/` for the protocol catalog and `ksy/` for the Kaitai Struct def
 ```
 cmd/acbserver      server entrypoint
 cmd/ddlparse       extracts Quazal DDL parse trees from the game binaries
+cmd/gearbig        reads, writes and verifies GEAR BigFile archives
 cmd/ksygen         generates the .ksy catalog and Wireshark dissector from DDL output
 internal/prudp     PRUDP transport codec
 internal/rmc       RMC remote-method-call layer and protocol dispatch
@@ -25,6 +26,7 @@ internal/qtypes    Quazal primitive (de)serialisation
 internal/auth      Kerberos tickets, Sony NP and Ubisoft authentication
 internal/obs       logging: levels, output formats, per-run files
 internal/scimitar  the block container and its LZSS codec
+internal/gearbig   the GEAR BigFile archive format
 internal/settings  builds the settings archive from XML at startup
 internal/schema    the client's reflection table, for validating settings
 internal/services  one file per cluster of RMC protocols
