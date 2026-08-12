@@ -185,27 +185,32 @@ func (s *UbiAccountStatus) write(w *qtypes.Writer) {
 	w.Bool(s.PendingDeactivation)
 }
 
-// signin handles method 4, the account screen's Login button.
+// signin handles method 4, the account screen's Login button. It takes two
+// strings, a username and a password, and returns nothing at all: the overlay's
+// decoder for this protocol is a jump table, and method 4's entry lands on the
+// function epilogue without reading a single value. An empty body is therefore
+// the whole reply, and it is what marks the call succeeded.
 //
-// It takes two strings, a username and a password. Whether it can ever arrive
-// is another matter: the overlay's own handler checks a flag on its
-// RendezVousOnlineServices object before building the call, and that byte is
-// written in exactly two places in the binary, both to zero -- the constructor
-// and the teardown. Nothing sets it. So on this build Login reports
-// UplayLinkAppError("Unknown") without touching the network, and this handler
-// exists to be certain of that rather than to assume it.
+// Whether the call can arrive is a separate question, and the answer is not the
+// one recorded here before. The overlay checks a byte on its
+// RendezVousOnlineServices object first and sends nothing if it is zero, and
+// that byte was reported as having no setter anywhere in the binary, which would
+// have made login impossible by construction. It does have one: the store is
+// indirect, through a pointer the object arms at itself, so a search for a
+// direct write missed it. The byte is set when a login job the same object
+// starts runs to completion, and what that job asks of us is still unknown.
 //
-// If it ever does fire, the body is logged whole, because the reply shape is
-// not established and guessing one would be worse than answering nothing.
+// So a login that never reaches here means the job did not finish, not that the
+// client refuses to try.
 func (u *UbiAccountManagement) signin(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	r := qtypes.NewReader(req.Body)
 	user, _ := r.String()
 	pass, _ := r.String()
 
-	ctx.Logger().Warn("uplay account signin attempted",
+	ctx.Logger().Info("uplay account signin attempted",
 		"peer", ctx.Peer, "username", user, "passwordLen", len(pass),
 		"body", fmt.Sprintf("%x", req.Body),
-		"note", "this was believed unreachable; the client's own gate should have stopped it")
+		"note", "answered with an empty body, which is this method's whole reply and is what reports success")
 
 	return nil, nil
 }
