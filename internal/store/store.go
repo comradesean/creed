@@ -114,6 +114,14 @@ var schema = []string{
 	)`,
 }
 
+// Named server keys. The number is what the row is keyed on, so a value here
+// must never be reused for a different purpose.
+const (
+	// KeyTicketSealer protects the ticket body carrying the session key from
+	// the authentication port to the secure port.
+	KeyTicketSealer = 1
+)
+
 // firstPrincipal is where allocation starts.
 //
 // Quazal reserves low values, and the telemetry pseudo-user is a fixed 105, so

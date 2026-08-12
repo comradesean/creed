@@ -2,10 +2,13 @@
 package services
 
 import (
+	"context"
 	"crypto/rand"
 	"fmt"
 	"hash/crc32"
+	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/comradesean/acb-server/internal/auth"
@@ -97,7 +100,7 @@ func (a *Authentication) login(ctx *rmc.Context, req *rmc.Message) ([]byte, erro
 		return nil, fmt.Errorf("reading username: %w", err)
 	}
 
-	account := a.Accounts.Lookup(name)
+	account := a.Accounts.Lookup(ctx.Context(), name)
 	ctx.Account = account
 
 	ctx.Logger().Info("login",
@@ -136,7 +139,7 @@ func (a *Authentication) loginEx(ctx *rmc.Context, req *rmc.Message) ([]byte, er
 	// not fail the login if it is shaped unexpectedly.
 	className, _ := r.String()
 
-	account := a.Accounts.Lookup(name)
+	account := a.Accounts.Lookup(ctx.Context(), name)
 	ctx.Account = account
 
 	ctx.Logger().Info("login (extended)",
@@ -243,28 +246,64 @@ type Accounts struct {
 	// Base is the lowest principal ID handed out. Quazal reserves low values,
 	// so player IDs start well above them.
 	Base uint32
+
+	// Allocate returns a player's stored principal, creating it on first
+	// sight. When nil the hash below is used instead, which is a stopgap: it
+	// is stable but two names that hash alike become one player, and nothing
+	// anywhere would report it.
+	Allocate func(ctx context.Context, onlineID string) (uint32, error)
+
+	// seen caches what has been allocated this run, so a lookup that cannot
+	// reach the database still answers consistently rather than falling back
+	// to a hash mid-session and changing a player's identity underneath them.
+	mu   sync.Mutex
+	seen map[string]uint32
 }
 
 // NewAccounts returns an Accounts with sensible defaults.
-func NewAccounts() *Accounts { return &Accounts{Base: 0x10000} }
+func NewAccounts() *Accounts { return &Accounts{Base: 0x10000, seen: map[string]uint32{}} }
 
 // PrincipalFor returns a name's principal identifier.
 func (a *Accounts) PrincipalFor(name string) (uint32, bool) {
 	if name == "" {
 		return 0, false
 	}
-	return a.Lookup(name).PID, true
+	return a.Lookup(context.Background(), name).PID, true
 }
 
-// Lookup returns the account for a name.
-func (a *Accounts) Lookup(name string) *rmc.Account {
+// Lookup returns the account for a name, allocating a principal on first sight.
+func (a *Accounts) Lookup(ctx context.Context, name string) *rmc.Account {
 	if name == TrackingAccount {
 		// Telemetry is not a player. Give it a fixed low ID so it is obvious
 		// in logs and can never collide with a real account.
 		return &rmc.Account{PID: 105, Name: name}
 	}
-	// A hash keeps the mapping stable without storing anything. Collisions
-	// would merge two players' identities, which is why this is a stopgap.
-	pid := a.Base + crc32.ChecksumIEEE([]byte(strings.ToLower(name)))%0x7F000000
+
+	a.mu.Lock()
+	pid, known := a.seen[name]
+	a.mu.Unlock()
+	if known {
+		return &rmc.Account{PID: pid, Name: name}
+	}
+
+	if a.Allocate != nil {
+		if pid, err := a.Allocate(ctx, name); err == nil {
+			a.mu.Lock()
+			a.seen[name] = pid
+			a.mu.Unlock()
+			return &rmc.Account{PID: pid, Name: name}
+		} else {
+			slog.Error("could not allocate a principal; falling back to a hash of the name",
+				"name", name, "err", err,
+				"consequence", "the identifier is stable but can collide, and will differ from any already stored")
+		}
+	}
+
+	// The fallback. A hash keeps the mapping stable without storing anything,
+	// and collisions merge two players' identities.
+	pid = a.Base + crc32.ChecksumIEEE([]byte(strings.ToLower(name)))%0x7F000000
+	a.mu.Lock()
+	a.seen[name] = pid
+	a.mu.Unlock()
 	return &rmc.Account{PID: pid, Name: name}
 }

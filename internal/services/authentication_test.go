@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -174,20 +175,20 @@ func assertLoginResponse(t *testing.T, ctx *rmc.Context, body []byte) {
 func TestPrincipalIDsAreStable(t *testing.T) {
 	a := NewAccounts()
 
-	first := a.Lookup("comradesean").PID
-	if second := a.Lookup("comradesean").PID; first != second {
+	first := a.Lookup(t.Context(), "comradesean").PID
+	if second := a.Lookup(t.Context(), "comradesean").PID; first != second {
 		t.Errorf("PID changed between lookups: %d then %d", first, second)
 	}
-	if a.Lookup("someoneelse").PID == first {
+	if a.Lookup(t.Context(), "someoneelse").PID == first {
 		t.Error("two different names collided onto one PID")
 	}
 	// Names are matched case-insensitively so that a differently-cased login
 	// is the same player.
-	if a.Lookup("ComradeSean").PID != first {
+	if a.Lookup(t.Context(), "ComradeSean").PID != first {
 		t.Error("PID is case sensitive; it should not be")
 	}
 	// Telemetry must not be reachable as a player name.
-	if a.Lookup(TrackingAccount).PID == first {
+	if a.Lookup(t.Context(), TrackingAccount).PID == first {
 		t.Error("the telemetry account collided with a player")
 	}
 }
@@ -242,5 +243,60 @@ func TestUnknownMethodIsReportedAsUnimplemented(t *testing.T) {
 	var unimpl *rmc.ErrUnimplemented
 	if !errors.As(err, &unimpl) {
 		t.Errorf("error is %T, want *rmc.ErrUnimplemented", err)
+	}
+}
+
+// A principal must come from the allocator when one is available, so that a
+// player keeps one identity and two names that hash alike stay two players.
+func TestLookupPrefersTheAllocator(t *testing.T) {
+	a := NewAccounts()
+	var asked []string
+	a.Allocate = func(_ context.Context, name string) (uint32, error) {
+		asked = append(asked, name)
+		return 0x20000 + uint32(len(asked)), nil
+	}
+
+	first := a.Lookup(t.Context(), "comradesean").PID
+	if first != 0x20001 {
+		t.Errorf("principal %#x, want the allocated 0x20001", first)
+	}
+
+	// A second lookup must not allocate again.
+	if again := a.Lookup(t.Context(), "comradesean").PID; again != first {
+		t.Errorf("principal changed from %#x to %#x", first, again)
+	}
+	if len(asked) != 1 {
+		t.Errorf("allocator was consulted %d times for one name", len(asked))
+	}
+
+	// Telemetry is not a player and never reaches the allocator.
+	if pid := a.Lookup(t.Context(), TrackingAccount).PID; pid != 105 {
+		t.Errorf("telemetry principal is %d, want 105", pid)
+	}
+	if len(asked) != 1 {
+		t.Errorf("telemetry was allocated a principal")
+	}
+}
+
+// When the allocator fails the hash still answers, and keeps answering the same
+// way for the rest of the run -- an identity that changes underneath a player
+// mid-session is worse than one that is merely imperfect.
+func TestLookupFallsBackConsistently(t *testing.T) {
+	a := NewAccounts()
+	calls := 0
+	a.Allocate = func(context.Context, string) (uint32, error) {
+		calls++
+		return 0, errors.New("database is unavailable")
+	}
+
+	first := a.Lookup(t.Context(), "comradesean").PID
+	if first == 0 {
+		t.Fatal("no principal was produced")
+	}
+	if again := a.Lookup(t.Context(), "comradesean").PID; again != first {
+		t.Errorf("principal changed from %#x to %#x after a failure", first, again)
+	}
+	if calls != 1 {
+		t.Errorf("the failing allocator was consulted %d times; the fallback should stick", calls)
 	}
 }

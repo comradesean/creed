@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/comradesean/acb-server/internal/auth"
 	"github.com/comradesean/acb-server/internal/gateway"
@@ -176,9 +177,33 @@ func run(ctx context.Context) error {
 	// The key is persisted when there is somewhere to persist it. Regenerating
 	// it per process invalidates every ticket already in a client's hands, so a
 	// restart mid-handover strands whoever was holding one.
-	sealer, err := auth.NewSealer()
-	if err != nil {
-		return fmt.Errorf("creating the ticket sealer: %w", err)
+	var sealer *auth.Sealer
+	if db != nil {
+		secret, err := db.ServerKey(ctx, store.KeyTicketSealer, 32, auth.NewSecret)
+		if err != nil {
+			return err
+		}
+		if sealer, err = auth.NewSealerWithSecret(secret); err != nil {
+			return fmt.Errorf("creating the ticket sealer: %w", err)
+		}
+		log.Info("ticket sealer key loaded", "source", "database")
+	} else {
+		if sealer, err = auth.NewSealer(); err != nil {
+			return fmt.Errorf("creating the ticket sealer: %w", err)
+		}
+		log.Warn("ticket sealer key is per-process; a restart invalidates outstanding tickets")
+	}
+
+	// Principals come from the database when there is one, so a player keeps
+	// one identity and two names that hash alike stay two players.
+	if db != nil {
+		accounts.Allocate = func(ctx context.Context, onlineID string) (uint32, error) {
+			a, err := db.AccountFor(ctx, onlineID, time.Now().Unix())
+			if err != nil {
+				return 0, err
+			}
+			return a.Principal, nil
+		}
 	}
 
 	stations := services.NewStations()

@@ -42,14 +42,26 @@ type Sealer struct {
 
 // NewSealer creates a Sealer with a freshly generated secret.
 //
-// Regenerating the secret on every start invalidates outstanding tickets, which
-// is acceptable: a client that was mid-login simply logs in again.
+// Regenerating the secret on every start invalidates every ticket already
+// issued, so a client mid-handover between the two ports is stranded. Prefer
+// NewSealerWithSecret over a persisted key; this remains for when there is
+// nowhere to persist one.
 func NewSealer() (*Sealer, error) {
-	secret := make([]byte, 32)
+	secret, err := NewSecret(32)
+	if err != nil {
+		return nil, err
+	}
+	return NewSealerWithSecret(secret)
+}
+
+// NewSecret returns n random bytes, for a caller that wants to persist the
+// secret rather than let it die with the process.
+func NewSecret(n int) ([]byte, error) {
+	secret := make([]byte, n)
 	if _, err := rand.Read(secret); err != nil {
 		return nil, fmt.Errorf("auth: generating server secret: %w", err)
 	}
-	return NewSealerWithSecret(secret)
+	return secret, nil
 }
 
 // NewSealerWithSecret creates a Sealer from a 32-byte secret.
