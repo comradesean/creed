@@ -177,3 +177,42 @@ func (s *Store) CompleteUplayAction(ctx context.Context, principal uint32, code 
 	}
 	return true, tx.Commit()
 }
+
+// Principals lists every account, oldest first.
+//
+// Only administrative work needs this -- granting a reward to whoever is on
+// this machine, so the game can be shown honouring it. Ordinary paths always
+// know which principal they are acting for.
+func (s *Store) Principals(ctx context.Context) ([]uint32, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT principal FROM accounts ORDER BY first_seen`)
+	if err != nil {
+		return nil, fmt.Errorf("store: listing accounts: %w", err)
+	}
+	defer rows.Close()
+
+	var out []uint32
+	for rows.Next() {
+		var p uint32
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// GrantUplayReward records ownership without charging for it.
+//
+// Buying goes through PurchaseUplayReward; this is the way to put a reward in
+// somebody's account to find out what the game does with it, which is a
+// question the reward economy cannot answer on its own.
+func (s *Store) GrantUplayReward(ctx context.Context, principal uint32, code, platformCode string, now int64) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO uplay_rewards (principal, code, platform_code, purchased_at) VALUES (?, ?, ?, ?)
+		 ON CONFLICT (principal, code, platform_code) DO NOTHING`,
+		principal, code, platformCode, now)
+	if err != nil {
+		return fmt.Errorf("store: granting Uplay reward %s: %w", code, err)
+	}
+	return nil
+}

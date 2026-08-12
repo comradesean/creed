@@ -66,6 +66,8 @@ func run(ctx context.Context) error {
 		uplayProbe = flag.String("uplay-probe", "uplay-probe", "marker segment in the advertised Uplay web service URL, to tell whether the overlay ever uses it; empty disables")
 		uplayPatch = flag.Bool("uplay-patch-vars", false, "write the overlay's settings into the package's config.xml as it is served, bypassing the host's variable bridge")
 		uplayPage  = flag.String("uplay-page", "", "a .feu served in place of the overlay's start page; the disc's own pages are the candidates")
+		uplayGrant = flag.String("uplay-grant", "", "reward codes to grant every known player at startup, comma separated, or \"all\" for the whole catalog")
+		uplayUnits = flag.Int("uplay-units", -1, "Uplay unit balance to set for every known player at startup; negative leaves it alone")
 		uplayArt   = flag.String("uplay-page-assets", "", "directory of files added to the package under Main/, so a substituted page finds the art it refers to")
 		dbPath     = flag.String("db", "acbserver.sqlite", "player database; empty keeps everything in memory and nothing survives a restart")
 		rc4Key     = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
@@ -239,6 +241,52 @@ func run(ctx context.Context) error {
 		rewardCatalog = loaded
 		log.Info("uplay catalog loaded",
 			"path", catalogPath, "rewards", len(rewardCatalog.Rewards), "actions", len(rewardCatalog.Actions))
+	}
+
+	// Granting is how the game gets asked what it does with a reward it owns.
+	// The overlay's store is the intended way to acquire one and does not
+	// currently work, so without this there is no way to exercise the half of
+	// the feature that runs inside the game.
+	if db != nil && (*uplayGrant != "" || *uplayUnits >= 0) {
+		principals, err := db.Principals(ctx)
+		if err != nil {
+			return err
+		}
+		if len(principals) == 0 {
+			log.Warn("nothing to grant to: no player has logged in yet",
+				"fix", "start the game once so an account exists, then restart with -uplay-grant")
+		}
+
+		codes := strings.Split(*uplayGrant, ",")
+		if *uplayGrant == "all" {
+			codes = nil
+			for _, r := range rewardCatalog.Rewards {
+				codes = append(codes, r.Code)
+			}
+		}
+
+		now := time.Now().Unix()
+		for _, p := range principals {
+			if *uplayUnits >= 0 {
+				if err := db.SetUplayWallet(ctx, p, uint32(*uplayUnits), now); err != nil {
+					return err
+				}
+			}
+			for _, code := range codes {
+				if code = strings.TrimSpace(code); code == "" {
+					continue
+				}
+				if _, known := rewardCatalog.Reward(code); !known {
+					log.Warn("granting a reward the catalog does not describe",
+						"code", code, "note", "the game matches on the code alone, so this may still work")
+				}
+				if err := db.GrantUplayReward(ctx, p, code, uplay.PlatformPS3, now); err != nil {
+					return err
+				}
+			}
+			log.Info("uplay rewards granted", "principal", p, "codes", codes, "units", *uplayUnits,
+				"note", "the game re-reads ownership over UplayWin.GetRewards at every boot")
+		}
 	}
 
 	stations := services.NewStations()
