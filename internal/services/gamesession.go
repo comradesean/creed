@@ -116,6 +116,19 @@ func (s *Sessions) Get(id uint32) (*Session, bool) {
 	return session, ok
 }
 
+// ByHost returns the session a player is hosting.
+func (s *Sessions) ByHost(pid uint32) (*Session, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, session := range s.byID {
+		if session.HostPID == pid {
+			return session, true
+		}
+	}
+	return nil, false
+}
+
 // Remove deletes a session.
 func (s *Sessions) Remove(id uint32) {
 	s.mu.Lock()
@@ -234,9 +247,10 @@ func (g *GameSessionService) createSession(ctx *rmc.Context, req *rmc.Message) (
 	}
 	session.SetAttribute(AttrSessionNatType, natTypeOpen)
 
-	// The host occupies a slot from the moment the session exists.
-	session.Public = []uint32{pid}
-	session.SetAttribute(AttrCurrentSlots, 1)
+	// The host is not placed in the session here. It joins itself immediately
+	// afterwards through AddParticipants, and adding it in both places counts
+	// it twice and misreports the free slots.
+	session.SetAttribute(AttrCurrentSlots, 0)
 
 	g.Sessions.Create(session)
 
@@ -310,33 +324,31 @@ func (g *GameSessionService) updateSession(ctx *rmc.Context, req *rmc.Message) (
 	return nil, nil
 }
 
-// registerURLs handles RegisterURLs(GameSessionKey key, qlist<StationURL> urls).
+// registerURLs handles RegisterURLs(qlist<StationURL> urls).
 //
-// This publishes the host's addresses, which is what a joining player is
-// eventually handed.
+// It carries no session key: the addresses belong to whichever session the
+// caller is hosting. This publishes what a joining player is eventually handed,
+// so it is the last thing the server does before the two peers talk directly.
 func (g *GameSessionService) registerURLs(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
-	r := qtypes.NewReader(req.Body)
-
-	if _, err := r.U32(); err != nil {
-		return nil, fmt.Errorf("reading session type: %w", err)
-	}
-	sessionID, err := r.U32()
-	if err != nil {
-		return nil, fmt.Errorf("reading session identifier: %w", err)
-	}
-
-	urls, err := readStationURLs(r)
+	urls, err := readStationURLs(qtypes.NewReader(req.Body))
 	if err != nil {
 		return nil, err
 	}
 
-	session, ok := g.Sessions.Get(sessionID)
+	var pid uint32
+	if ctx.Account != nil {
+		pid = ctx.Account.PID
+	}
+
+	session, ok := g.Sessions.ByHost(pid)
 	if !ok {
-		return nil, rmc.Error(rmc.ErrGameSessionInvalidSessionKey)
+		ctx.Logger().Warn("addresses published by a player hosting nothing",
+			"peer", ctx.Peer, "pid", pid)
+		return nil, nil
 	}
 	session.HostURL = urls
 
-	attrs := []any{"peer", ctx.Peer, "sessionID", sessionID}
+	attrs := []any{"peer", ctx.Peer, "sessionID", session.SessionID}
 	for i, u := range urls {
 		attrs = append(attrs, fmt.Sprintf("url%d", i), u.String())
 	}
