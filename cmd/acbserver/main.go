@@ -19,6 +19,7 @@ import (
 	"github.com/comradesean/acb-server/internal/onlineconfig"
 	"github.com/comradesean/acb-server/internal/prudp"
 	"github.com/comradesean/acb-server/internal/rmc"
+	"github.com/comradesean/acb-server/internal/schema"
 	"github.com/comradesean/acb-server/internal/services"
 	settingsbuild "github.com/comradesean/acb-server/internal/settings"
 )
@@ -197,6 +198,36 @@ func run(ctx context.Context) error {
 	// mode this is meant to remove.
 	if *settings != "" {
 		dir := services.ResolveDir(*settings)
+
+		// Validate before building. Almost every way of breaking these
+		// documents is silent -- a misspelt field binds to a hash matching
+		// nothing, an unknown brick is dropped by the factory, a block named
+		// for no class is never requested -- so the archive would build and
+		// serve and the game would simply behave differently from the file.
+		if s, err := schema.Load(filepath.Join("docs", "client-schema.txt")); err == nil {
+			bricks, _ := settingsbuild.LoadBricks(filepath.Join("docs", "client-gamebricks.txt"))
+			report, err := settingsbuild.Validate(dir, s, bricks)
+			if err != nil {
+				return fmt.Errorf("validating %s: %w", dir, err)
+			}
+			for _, d := range report.Diagnostics {
+				if d.Severity == settingsbuild.Error {
+					log.Error("settings", "block", d.Block, "field", d.Field, "problem", d.Message, "why", d.Why)
+				} else {
+					log.Warn("settings", "block", d.Block, "field", d.Field, "problem", d.Message, "why", d.Why)
+				}
+			}
+			if !report.OK() {
+				return fmt.Errorf("%s has %d error(s); refusing to serve settings the client would misread",
+					dir, report.Errors())
+			}
+			log.Info("settings validated", "dir", dir, "blocks", report.Blocks,
+				"warnings", len(report.Diagnostics))
+		} else {
+			log.Warn("settings not validated; the reflection schema could not be read",
+				"err", err, "consequence", "a misspelt field or a bad value will be served in silence")
+		}
+
 		built, err := settingsbuild.BuildCompressed(dir)
 		if err != nil {
 			return fmt.Errorf("building the settings archive from %s: %w "+

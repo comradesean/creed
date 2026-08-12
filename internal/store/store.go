@@ -1,0 +1,263 @@
+// Package store persists what a player accumulates: who they are, and what
+// they have done.
+//
+// Nothing in this server survived a restart before it. Principal identifiers
+// were a CRC-32 of the account name, which is stable but collides -- two
+// players whose names happen to hash alike become one player. Statistics were
+// fixed constants copied from a reference server, and everything the client
+// submitted was logged and discarded.
+//
+// The settings archive is not involved. It carries the XP curve -- the
+// thresholds -- and never anybody's XP. Rules and player data are separate
+// systems and conflating them would put a player's progress in a file we
+// regenerate at every startup.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	_ "modernc.org/sqlite"
+)
+
+// Store is the player database.
+type Store struct {
+	db *sql.DB
+}
+
+// Open opens or creates the database at path.
+//
+// A pure-Go SQLite driver is used deliberately: it needs no cgo, so
+// cross-compiling the server to Windows stays a single command.
+func Open(ctx context.Context, path string) (*Store, error) {
+	// Foreign keys are off by default in SQLite and have to be asked for.
+	// Without them the statistics of a deleted account would linger.
+	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, fmt.Errorf("store: opening %s: %w", path, err)
+	}
+	if err := db.PingContext(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("store: opening %s: %w", path, err)
+	}
+
+	s := &Store{db: db}
+	if err := s.migrate(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// Close releases the database.
+func (s *Store) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
+
+// schema is applied in order, and each statement must be safe to re-run.
+//
+// Migrations are numbered rather than inferred, because a settings archive can
+// be rebuilt from source and a player database cannot.
+var schema = []string{
+	`CREATE TABLE IF NOT EXISTS accounts (
+		principal    INTEGER PRIMARY KEY,
+		online_id    TEXT    NOT NULL UNIQUE,
+		np_account   INTEGER,
+		first_seen   INTEGER NOT NULL,
+		last_seen    INTEGER NOT NULL
+	)`,
+
+	// The network account identifier is the only stable, collision-free
+	// identity the client offers: an online ID can be changed, and a name
+	// cannot promise uniqueness. It arrives later than the principal does, so
+	// it is filled in rather than required.
+	`CREATE INDEX IF NOT EXISTS accounts_np_account ON accounts(np_account)`,
+
+	// One row per statistic and part. The client asks for particular parts of
+	// particular statistics and the reply has to mirror the request's shape,
+	// so storing them individually is what lets any shape be answered.
+	//
+	// Valid part identifiers are 1 to 5 and 9 to 28; 6, 7 and 8 do not exist.
+	`CREATE TABLE IF NOT EXISTS statistics (
+		principal INTEGER NOT NULL REFERENCES accounts(principal) ON DELETE CASCADE,
+		stat      INTEGER NOT NULL,
+		part      INTEGER NOT NULL,
+		value     INTEGER NOT NULL,
+		updated   INTEGER NOT NULL,
+		PRIMARY KEY (principal, stat, part)
+	) WITHOUT ROWID`,
+
+	`CREATE TABLE IF NOT EXISTS progression (
+		principal INTEGER PRIMARY KEY REFERENCES accounts(principal) ON DELETE CASCADE,
+		xp        INTEGER NOT NULL DEFAULT 0,
+		updated   INTEGER NOT NULL
+	)`,
+
+	// nextPrincipal is a single-row table holding the allocator's position.
+	// Principals must be handed out rather than derived, or two names that
+	// hash alike become one player.
+	`CREATE TABLE IF NOT EXISTS allocator (
+		id        INTEGER PRIMARY KEY CHECK (id = 0),
+		next      INTEGER NOT NULL
+	)`,
+
+	// The sealer's key lives here so that restarting the server stops
+	// invalidating every ticket already in a client's hands.
+	`CREATE TABLE IF NOT EXISTS server_keys (
+		name INTEGER PRIMARY KEY,
+		key  BLOB NOT NULL
+	)`,
+}
+
+// firstPrincipal is where allocation starts.
+//
+// Quazal reserves low values, and the telemetry pseudo-user is a fixed 105, so
+// real players begin well above both.
+const firstPrincipal = 0x10000
+
+func (s *Store) migrate(ctx context.Context) error {
+	for i, stmt := range schema {
+		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("store: migration %d: %w", i, err)
+		}
+	}
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO allocator (id, next) VALUES (0, ?) ON CONFLICT (id) DO NOTHING`, firstPrincipal)
+	if err != nil {
+		return fmt.Errorf("store: seeding the allocator: %w", err)
+	}
+	return nil
+}
+
+// Account is a player's identity.
+type Account struct {
+	Principal uint32
+	OnlineID  string
+
+	// NPAccount is the PlayStation Network account identifier, zero until a
+	// ticket has been seen.
+	NPAccount uint64
+}
+
+// AccountFor returns the account for an online ID, creating it on first sight.
+//
+// The principal is allocated and stored, never derived. A player keeps the same
+// identifier for as long as the database survives, and two players never share
+// one however their names hash.
+func (s *Store) AccountFor(ctx context.Context, onlineID string, now int64) (Account, error) {
+	if onlineID == "" {
+		return Account{}, errors.New("store: empty online ID")
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Account{}, err
+	}
+	defer tx.Rollback()
+
+	var a Account
+	var np sql.NullInt64
+	err = tx.QueryRowContext(ctx,
+		`SELECT principal, online_id, np_account FROM accounts WHERE online_id = ?`,
+		onlineID).Scan(&a.Principal, &a.OnlineID, &np)
+
+	switch {
+	case err == nil:
+		a.NPAccount = uint64(np.Int64)
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE accounts SET last_seen = ? WHERE principal = ?`, now, a.Principal); err != nil {
+			return Account{}, err
+		}
+		return a, tx.Commit()
+
+	case !errors.Is(err, sql.ErrNoRows):
+		return Account{}, fmt.Errorf("store: looking up %q: %w", onlineID, err)
+	}
+
+	// First sight: take the next principal and advance the allocator.
+	var principal uint32
+	if err := tx.QueryRowContext(ctx,
+		`UPDATE allocator SET next = next + 1 WHERE id = 0 RETURNING next - 1`).Scan(&principal); err != nil {
+		return Account{}, fmt.Errorf("store: allocating a principal: %w", err)
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO accounts (principal, online_id, first_seen, last_seen) VALUES (?, ?, ?, ?)`,
+		principal, onlineID, now, now); err != nil {
+		return Account{}, fmt.Errorf("store: creating %q: %w", onlineID, err)
+	}
+
+	return Account{Principal: principal, OnlineID: onlineID}, tx.Commit()
+}
+
+// LinkNPAccount records the network account identifier for a principal.
+//
+// It arrives on Secure.RegisterEx, on the secure port, while the principal was
+// minted at Login on the authentication port -- which happens first. So the
+// identity cannot be keyed on it at allocation time, and is reconciled here on
+// first sight of a ticket instead.
+func (s *Store) LinkNPAccount(ctx context.Context, principal uint32, npAccount uint64) error {
+	if npAccount == 0 {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE accounts SET np_account = ? WHERE principal = ?`, int64(npAccount), principal)
+	if err != nil {
+		return fmt.Errorf("store: linking network account: %w", err)
+	}
+	return nil
+}
+
+// AccountByPrincipal returns an account by identifier.
+func (s *Store) AccountByPrincipal(ctx context.Context, principal uint32) (Account, bool, error) {
+	var a Account
+	var np sql.NullInt64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT principal, online_id, np_account FROM accounts WHERE principal = ?`,
+		principal).Scan(&a.Principal, &a.OnlineID, &np)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Account{}, false, nil
+	}
+	if err != nil {
+		return Account{}, false, err
+	}
+	a.NPAccount = uint64(np.Int64)
+	return a, true, nil
+}
+
+// ServerKey returns a stored key, generating and saving one on first use.
+//
+// The ticket sealer's key was regenerated per process, so every restart
+// invalidated tickets already issued and a client mid-handover was stranded.
+func (s *Store) ServerKey(ctx context.Context, name int, size int, generate func(int) ([]byte, error)) ([]byte, error) {
+	var key []byte
+	err := s.db.QueryRowContext(ctx, `SELECT key FROM server_keys WHERE name = ?`, name).Scan(&key)
+	if err == nil {
+		return key, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("store: reading key %d: %w", name, err)
+	}
+
+	key, err = generate(size)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`INSERT INTO server_keys (name, key) VALUES (?, ?) ON CONFLICT (name) DO NOTHING`,
+		name, key); err != nil {
+		return nil, fmt.Errorf("store: saving key %d: %w", name, err)
+	}
+
+	// Re-read rather than trust the insert: another process may have won.
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT key FROM server_keys WHERE name = ?`, name).Scan(&key); err != nil {
+		return nil, fmt.Errorf("store: reading back key %d: %w", name, err)
+	}
+	return key, nil
+}
