@@ -39,9 +39,30 @@ cited as evidence about the retail service.
 | the `XML/` suffix, and the `RESTXML` token | **recovered** as tokens in the media |
 | `ProfileServicesFacade` | **recovered**, but only inside the DataContract namespace `…/2004/07/Ubisoft.OBD.ProfileServicesFacade.DataContracts` — never as a path segment |
 | `Main.pkg` | **recovered** — the client appended it to whatever package base it was given |
-| `/u/Uplay/Packages/1.0.1/`, `/u/Uplay/` | **the retail paths** — in no binary, but confirmed against the live CDN and a captured 2022 config response |
-| `/UplayServices/UplayFacade/…svc/REST/` | in no binary; the shape is corroborated externally but the exact segments are not confirmed |
-| the host | **ours.** Retail was `static8.cdn.ubi.com` for content; the web service host is still unknown |
+| `/u/Uplay/Packages/1.0.1/`, `/u/Uplay/` | **the retail paths** — in no binary, but confirmed by fetching them from the live CDN |
+| `/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/` | **the retail path**, recorded in preservation projects for this title; the host is dead so it cannot be fetched back |
+| the hosts | **ours.** Retail was `static8.cdn.ubi.com` for content and `wsuplay.ubi.com` for the web service |
+
+The retail values for this title were:
+
+```
+uplay_PackageBaseUrl          http://static8.cdn.ubi.com/u/Uplay/Packages/1.0.1/
+uplay_DynContentBaseUrl       http://static8.cdn.ubi.com/u/Uplay/
+uplay_DynContentSecureBaseUrl http://static8.cdn.ubi.com/
+uplay_WebServiceBaseUrl       http://wsuplay.ubi.com/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/
+uplay_DownloadServiceUrl      http://wsuplay.ubi.com/UplayServices/UplayFacade/DownloadServicesRESTXML.svc/REST/XML/?url=
+```
+
+The content host answers today; `wsuplay.ubi.com` resolves but 404s every service path, and
+`onlineconfigservice.ubi.com` resolves without accepting a connection at all. So the web service is
+ours to reimplement and the content is ours to mirror, which is the split this server implements.
+
+ACB's own configuration named `Packages/1.0.3-RC-Shop/` rather than `1.0.1/`; the two `Main.pkg`
+files are byte-identical, so it makes no difference. It carried no `uplay_LinkappBaseUrl` at all --
+this server sends one, which is harmless, and every `linkapp` path on the CDN is now 404 regardless.
+Confidence **high** on the content values, which were fetched; **medium-high** on the web service
+values, which are transcribed in preservation projects rather than captured, though they agree
+across independent sources and match the paths this repo already used.
 
 The shape is at least corroborated externally: documented Uplay endpoints take the form
 `https://wspuplay-ext.ubi.com/UplayServices/WinServices/GameClientServices.svc/REST/JSON/…`, which
@@ -81,9 +102,38 @@ It is the console build: it carries `../PS3/X.png` and `../Xbox/A.png` glyph ref
 absent from the upstream host once and caching it. The mirror is what matters -- the CDN is a
 convenience for the first run, not a dependency to design around.
 
-Per-game artwork lives under `Games/<CODE>/` on the same host (`Games/ACB/rewards/`,
-`Games/ACB/caroussel/`) and is reached through `uplay_DynContentBaseUrl`, so it flows through the
-same mirror.
+Per-game artwork lives under `Games/<CODE>/` on the same host and is reached through
+`uplay_DynContentBaseUrl`, so it flows through the same mirror. For this title the game code is
+`ACB`, and all of it is still live: five `caroussel/` panels (`Help`, `Win`, `Uplay`, `Shop`,
+`Share`), `gameImg/boxArt_mobile.jpg`, and `rewards/reward1.jpg` through `reward7.jpg`.
+
+### What `Main/config.xml` says
+
+The package carries its own configuration, and it corroborates the shape of everything above. Its
+`<config>` block is a list of empty elements the browser fills in at runtime:
+
+```
+titleID  platform  gameLanguage  loginToken  webServiceBaseUrl
+valGameCode  dynContentBaseUrl  systemUserName  userPassword
+```
+
+So `webServiceBaseUrl` and `dynContentBaseUrl` are handed to the Flash layer directly, which is why
+the ActionScript resolves its URI templates against a variable rather than a literal.
+
+Its `<carousel>` defines the front page, and the middle panel is the one this server answers:
+
+| Item | URL | Value shown |
+|---|---|---|
+| `Menu_Actions` | `/{CURRENT_GAME}/actions` | `{accomplished_actions}` |
+| `Menu_Rewards` | `/{CURRENT_GAME}/rewards` | `{bought_rewards}` |
+| `Menu_Units` | `/units` | `{account_balance}` |
+
+Those three are exactly the counts served by the actions, rewards and balance calls. The other
+panels -- `/help`, `/shop`, `/share`, `/profile`, `/account` -- are Uplay-wide rather than
+title-specific, and nothing here implements them yet.
+
+Image sources are written `Games/{GAME}/caroussel/HelpPanel.jpg`, confirming that `{GAME}` is
+substituted with the game code and the result resolved against the dynamic content base.
 
 Not everything survived: every `Packages/linkapp/*` path returns 404, so the CDN copy of the
 account-linking package is gone. The disc has its own `UplayLinkApp`, which is why that matters

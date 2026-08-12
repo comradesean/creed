@@ -36,11 +36,18 @@ type reward struct {
 	Value          uint32 `xml:"Value"`
 	TokenCost      uint32 `xml:"TokenCost"`
 
-	// Left empty deliberately. The browser reads an image URL and a download
-	// specification out of these, and we host neither: there is no art server
-	// and nothing to download, since the game unlocks its own content from the
-	// reward code. An absent value leaves the tile without art, which is
-	// honest; a fabricated URL would be a request we then have to 404.
+	// Left empty for now, for different reasons each.
+	//
+	// The artwork does exist: the reward thumbnails are mirrored under
+	// Games/ACB/rewards/ and reachable through uplay_DynContentBaseUrl. What
+	// is not established is the shape inside ImagesLocalized -- the
+	// ActionScript walks ImageLocalized and matches a lowercased "background",
+	// so each entry carries a kind alongside its URL, and neither the element
+	// names nor which reward maps to which thumbnail is known. Sending a
+	// guessed structure would be worse than sending none.
+	//
+	// DownloadSpecifications stays empty because there is genuinely nothing to
+	// download: the game unlocks its own content from the reward code.
 	Images    struct{} `xml:"ImagesLocalized"`
 	Downloads struct{} `xml:"DownloadSpecifications"`
 

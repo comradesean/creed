@@ -87,6 +87,12 @@ func (s *Service) Entries() []Entry {
 		//
 		// The browser appends "XML/" to the web service base and resolves its
 		// REST templates against the result.
+		//
+		// The paths are the retail ones and only the host is ours. Retail
+		// served the content keys from static8.cdn.ubi.com, which is still up,
+		// and the web service from wsuplay.ubi.com, which is not. Keeping the
+		// paths means content mirrored from the original host needs no
+		// rewriting. See docs/uplay.md.
 		{Name: "uplay_WebServiceBaseUrl", Values: []string{base + "/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/"}},
 		{Name: "uplay_PackageBaseUrl", Values: []string{base + "/u/Uplay/Packages/1.0.1/"}},
 		{Name: "uplay_DynContentBaseUrl", Values: []string{base + "/u/Uplay/"}},
