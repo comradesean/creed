@@ -52,12 +52,18 @@ type Content struct {
 	// than from the host. See patch.go for why that is necessary.
 	Vars *PatchVars
 
+	// Page, when set, is a .feu substituted for the overlay's start page as
+	// the archive goes out. See page.go.
+	Page []byte
+
 	log    *slog.Logger
 	client *http.Client
 
-	// patchedSize is the compressed length of the patched payload, so the
-	// manifest can declare it. Written once and read thereafter.
+	// patchedSize is the compressed length of the patched payload, and
+	// pageSize the length of a substituted page, so the manifest can declare
+	// them. Written once and read thereafter.
 	patchedSize int
+	pageSize    int
 }
 
 // NewContent builds the content server.
@@ -141,12 +147,25 @@ func (c *Content) handle(w http.ResponseWriter, r *http.Request) {
 // originals pristine, lets the values follow the advertised address, and makes
 // the whole experiment reversible by restarting without the flag.
 func (c *Content) transform(ctx context.Context, rel string, body []byte) []byte {
-	if c.Vars == nil {
+	if c.Vars == nil && c.Page == nil {
 		return body
 	}
 
 	switch {
 	case strings.HasSuffix(rel, ".pkz.cpf"):
+		if c.Page != nil {
+			out, err := substitutePage(body, c.Page)
+			if err != nil {
+				c.log.ErrorContext(ctx, "substituting the uplay start page failed; serving the package unchanged",
+					"path", rel, "err", err)
+				return body
+			}
+			c.patchedSize, c.pageSize = len(out), len(c.Page)
+			c.log.InfoContext(ctx, "uplay start page substituted",
+				"path", rel, "entry", MainPageEntry, "pageBytes", len(c.Page),
+				"archiveWas", len(body), "archiveNow", len(out))
+			return out
+		}
 		patched, err := patchPackage(body, *c.Vars)
 		if err != nil {
 			c.log.ErrorContext(ctx, "patching the uplay package failed; serving it unchanged",
@@ -166,13 +185,23 @@ func (c *Content) transform(ctx context.Context, rel string, body []byte) []byte
 		// too rather than serving a stale number.
 		if c.patchedSize == 0 {
 			if payload, err := c.load(ctx, strings.TrimSuffix(rel, ".pkg")+".pkz.cpf"); err == nil {
-				if patched, err := patchPackage(payload, *c.Vars); err == nil {
+				if c.Page != nil {
+					if out, err := substitutePage(payload, c.Page); err == nil {
+						c.patchedSize, c.pageSize = len(out), len(c.Page)
+					}
+				} else if patched, err := patchPackage(payload, *c.Vars); err == nil {
 					c.patchedSize = len(patched)
 				}
 			}
 		}
 		if c.patchedSize == 0 {
 			return body
+		}
+		if c.pageSize != 0 {
+			out := retitleManifest(body, c.patchedSize, c.pageSize)
+			c.log.InfoContext(ctx, "uplay manifest retitled for the substituted page",
+				"path", rel, "bigFileSize", c.patchedSize, "pageSize", c.pageSize)
+			return out
 		}
 		out := patchManifest(body, c.patchedSize)
 		c.log.InfoContext(ctx, "uplay manifest patched", "path", rel, "bigFileSize", c.patchedSize)

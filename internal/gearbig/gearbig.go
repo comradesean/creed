@@ -345,3 +345,58 @@ func (a *Archive) Find(name string) *File {
 	}
 	return nil
 }
+
+// Replace swaps an entry's contents, keeping its name and position.
+//
+// The archive must be relaid out afterwards if the length changed, which
+// Write will insist on rather than silently corrupt the index.
+func (a *Archive) Replace(name string, data []byte) error {
+	f := a.Find(name)
+	if f == nil {
+		return fmt.Errorf("gearbig: no entry named %s", name)
+	}
+	f.Data = data
+	f.Size = uint32(len(data))
+	return nil
+}
+
+// Add appends an entry and rebuilds the file list.
+//
+// The list is one of the entries and has to hold exactly one name per entry
+// including itself, so adding a file means rewriting it -- and rewriting it
+// changes its own length, which is why this relayouts unconditionally.
+func (a *Archive) Add(name string, data []byte) error {
+	if a.Find(name) != nil {
+		return fmt.Errorf("gearbig: %s is already in the archive", name)
+	}
+	a.Files = append(a.Files, File{Name: name, Data: data, Size: uint32(len(data))})
+	return a.RebuildFileList()
+}
+
+// RebuildFileList regenerates the entry holding the names, so that it matches
+// the entries actually present.
+//
+// The list is written in data layout order, which is the order the reader
+// expects, so this must run before the final Relayout rather than after.
+func (a *Archive) RebuildFileList() error {
+	list := a.Find(FileListName)
+	if list == nil {
+		return fmt.Errorf("gearbig: no %s to rebuild", FileListName)
+	}
+
+	// Give the new entries somewhere to sit before ordering by offset: an
+	// entry added with no offset would otherwise sort to the front and take
+	// the file list's own name with it.
+	a.Relayout()
+
+	var b strings.Builder
+	for _, i := range a.layoutOrder() {
+		b.WriteString(a.Files[i].Name)
+		b.WriteString("\r\n")
+	}
+	list.Data = []byte(b.String())
+	list.Size = uint32(len(list.Data))
+
+	a.Relayout()
+	return nil
+}

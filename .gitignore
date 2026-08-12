@@ -46,3 +46,8 @@ Thumbs.db
 # at runtime. Ubisoft's assets are not ours to redistribute, and the server
 # fetches them on first use, so the mirror is cache rather than source.
 /assets/uplay/content/
+
+# Pages extracted from the disc's own media archive with `gearbig extract`.
+# They are Ubisoft's, and they come off hardware the user already owns, so they
+# are reproduced locally rather than committed.
+/assets/uplay/pages/

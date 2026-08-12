@@ -64,6 +64,11 @@ func main() {
 		err = pack(os.Args[2], os.Args[3])
 	case "verify":
 		err = verify(os.Args[2])
+	case "replace":
+		if len(os.Args) < 6 {
+			usage()
+		}
+		err = replace(os.Args[2], os.Args[3], os.Args[4], os.Args[5])
 	default:
 		usage()
 	}
@@ -75,7 +80,8 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: gearbig list|verify <archive> | extract <archive> <dir> | pack <dir> <archive>")
+	fmt.Fprintln(os.Stderr, "usage: gearbig list|verify <archive> | extract <archive> <dir> | pack <dir> <archive>\n"+
+		"       gearbig replace <archive> <entry> <file> <out>")
 	os.Exit(2)
 }
 
@@ -213,6 +219,45 @@ func pack(dir, archive string) error {
 	}
 
 	fmt.Printf("packed %d entries into %s (%d bytes)\n", len(a.Files), archive, len(out))
+	return nil
+}
+
+// replace swaps one entry's contents and writes a new archive.
+//
+// This is how a page is substituted: the archive is otherwise the one the
+// client already loads, so anything that goes wrong afterwards is attributable
+// to the page rather than to the container.
+func replace(archive, entry, file, out string) error {
+	a, _, err := read(archive)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+
+	before := a.Find(entry)
+	if before == nil {
+		return fmt.Errorf("no entry named %s", entry)
+	}
+	wasSize := before.Size
+
+	if err := a.Replace(entry, data); err != nil {
+		return err
+	}
+	a.Relayout()
+
+	body, err := a.Write()
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(out, body, 0o644); err != nil {
+		return err
+	}
+
+	fmt.Printf("%s: %d -> %d bytes\n", entry, wasSize, len(data))
+	fmt.Printf("wrote %s (%d bytes)\n", out, len(body))
 	return nil
 }
 
