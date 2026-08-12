@@ -1,0 +1,387 @@
+package services
+
+import (
+	"fmt"
+	"sync"
+
+	"github.com/comradesean/acb-server/internal/qtypes"
+	"github.com/comradesean/acb-server/internal/rmc"
+)
+
+// GameSession method IDs.
+const (
+	MethodCreateSession      = 1
+	MethodUpdateSession      = 2
+	MethodMigrateSession     = 4
+	MethodLeaveSession       = 5
+	MethodGetSession         = 6
+	MethodSearchSessions     = 7
+	MethodAddParticipants    = 8
+	MethodRemoveParticipants = 9
+	MethodRegisterURLs       = 21
+	MethodAbandonSession     = 23
+)
+
+// Session attributes. A session is described entirely by numbered properties
+// rather than named fields, so these identifiers are the vocabulary of
+// matchmaking.
+const (
+	AttrMaxPublicSlots = 3
+	AttrIsPrivate      = 7
+	AttrCurrentSlots   = 0x62
+	AttrCxbChecksum    = 0x64
+	AttrMapID          = 0x65
+	AttrGamerLevelMin  = 0x69
+	AttrGamerLevelMax  = 0x6A
+	AttrGameMode       = 0x6C
+	AttrSessionType    = 0x6E
+	AttrSessionNatType = 0x72
+)
+
+// natTypeOpen reports a session as directly reachable.
+//
+// Nothing probes the actual connectivity yet, and claiming otherwise would stop
+// players finding each other. This will need revisiting when peers are brokered
+// across real networks rather than a loopback.
+const natTypeOpen = 0
+
+// Session is a game one player is hosting and others may join.
+type Session struct {
+	TypeID    uint32
+	SessionID uint32
+
+	// HostPID is the player hosting. Their addresses are what a joiner is
+	// given, which is where the server's involvement ends and peer-to-peer
+	// begins.
+	HostPID uint32
+	HostURL []*qtypes.StationURL
+
+	// Attributes describe the session: its map, mode, slots and so on.
+	Attributes []SessionAttribute
+
+	// Public and Private are the participants, by principal.
+	Public  []uint32
+	Private []uint32
+}
+
+// Attribute returns a session property.
+func (s *Session) Attribute(id uint32) (uint32, bool) {
+	for _, a := range s.Attributes {
+		if a.ID == id {
+			return a.Value, true
+		}
+	}
+	return 0, false
+}
+
+// SetAttribute adds or replaces a property.
+func (s *Session) SetAttribute(id, value uint32) {
+	for i := range s.Attributes {
+		if s.Attributes[i].ID == id {
+			s.Attributes[i].Value = value
+			return
+		}
+	}
+	s.Attributes = append(s.Attributes, SessionAttribute{ID: id, Value: value})
+}
+
+// Sessions holds every live session.
+type Sessions struct {
+	mu     sync.Mutex
+	byID   map[uint32]*Session
+	nextID uint32
+}
+
+// NewSessions returns an empty registry.
+func NewSessions() *Sessions {
+	return &Sessions{byID: make(map[uint32]*Session), nextID: 1}
+}
+
+// Create registers a new session and assigns it an identifier.
+func (s *Sessions) Create(session *Session) *Session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	session.SessionID = s.nextID
+	s.nextID++
+	s.byID[session.SessionID] = session
+	return session
+}
+
+// Get returns a session by identifier.
+func (s *Sessions) Get(id uint32) (*Session, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, ok := s.byID[id]
+	return session, ok
+}
+
+// Remove deletes a session.
+func (s *Sessions) Remove(id uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.byID, id)
+}
+
+// All returns every live session.
+func (s *Sessions) All() []*Session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	out := make([]*Session, 0, len(s.byID))
+	for _, session := range s.byID {
+		out = append(out, session)
+	}
+	return out
+}
+
+// GameSessionService implements protocol 0x2A.
+//
+// This is matchmaking. A player creates a session, others search for it and
+// join, and the server hands joiners the host's addresses. Gameplay itself is
+// peer-to-peer and never passes through here.
+type GameSessionService struct {
+	Sessions *Sessions
+	Stations *Stations
+}
+
+// NewGameSessionService builds the service.
+func NewGameSessionService(sessions *Sessions, stations *Stations) *GameSessionService {
+	return &GameSessionService{Sessions: sessions, Stations: stations}
+}
+
+// Service returns the RMC registration.
+func (g *GameSessionService) Service() *rmc.Service {
+	return &rmc.Service{
+		Protocol: rmc.ProtoGameSession,
+		Methods: map[uint32]rmc.MethodHandler{
+			MethodCreateSession:  g.createSession,
+			MethodUpdateSession:  g.updateSession,
+			MethodLeaveSession:   g.leaveSession,
+			MethodAbandonSession: g.leaveSession,
+			MethodRegisterURLs:   g.registerURLs,
+		},
+		Names: map[uint32]string{
+			MethodCreateSession:      "CreateSession",
+			MethodUpdateSession:      "UpdateSession",
+			MethodMigrateSession:     "MigrateSession",
+			MethodLeaveSession:       "LeaveSession",
+			MethodGetSession:         "GetSession",
+			MethodSearchSessions:     "SearchSessions",
+			MethodAddParticipants:    "AddParticipants",
+			MethodRemoveParticipants: "RemoveParticipants",
+			MethodRegisterURLs:       "RegisterURLs",
+			MethodAbandonSession:     "AbandonSession",
+		},
+	}
+}
+
+// readSession reads a GameSession: a type identifier and a list of properties.
+func readSession(r *qtypes.Reader) (uint32, []SessionAttribute, error) {
+	typeID, err := r.U32()
+	if err != nil {
+		return 0, nil, fmt.Errorf("reading session type: %w", err)
+	}
+
+	count, err := r.ListLen()
+	if err != nil {
+		return 0, nil, fmt.Errorf("reading attribute count: %w", err)
+	}
+	if count < 0 || count > 256 {
+		return 0, nil, fmt.Errorf("implausible attribute count %d", count)
+	}
+
+	attrs := make([]SessionAttribute, 0, count)
+	for i := 0; i < count; i++ {
+		id, err := r.U32()
+		if err != nil {
+			return 0, nil, fmt.Errorf("reading attribute %d: %w", i, err)
+		}
+		value, err := r.U32()
+		if err != nil {
+			return 0, nil, fmt.Errorf("reading attribute %d value: %w", i, err)
+		}
+		attrs = append(attrs, SessionAttribute{ID: id, Value: value})
+	}
+	return typeID, attrs, nil
+}
+
+// createSession handles CreateSession(GameSession session) and returns the key
+// identifying it.
+func (g *GameSessionService) createSession(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	typeID, attrs, err := readSession(qtypes.NewReader(req.Body))
+	if err != nil {
+		return nil, err
+	}
+
+	var pid uint32
+	if ctx.Account != nil {
+		pid = ctx.Account.PID
+	}
+
+	session := &Session{TypeID: typeID, HostPID: pid, Attributes: attrs}
+
+	// The client searches on level bounds and slot counts even when it did not
+	// set them, so absent ones are filled in. Without them its own session
+	// never matches its own query.
+	if _, ok := session.Attribute(AttrGamerLevelMin); !ok {
+		session.SetAttribute(AttrGamerLevelMin, 0)
+	}
+	if _, ok := session.Attribute(AttrGamerLevelMax); !ok {
+		session.SetAttribute(AttrGamerLevelMax, 6)
+	}
+	session.SetAttribute(AttrSessionNatType, natTypeOpen)
+
+	// The host occupies a slot from the moment the session exists.
+	session.Public = []uint32{pid}
+	session.SetAttribute(AttrCurrentSlots, 1)
+
+	g.Sessions.Create(session)
+
+	// Adopt whatever addresses the host registered when it connected. It may
+	// also publish them explicitly through RegisterURLs.
+	if g.Stations != nil {
+		if station, ok := g.Stations.ByPID(pid); ok {
+			session.HostURL = append([]*qtypes.StationURL(nil), station.URLs...)
+			if station.Public != nil {
+				session.HostURL = append(session.HostURL, station.Public)
+			}
+		}
+	}
+
+	attrsLog := make([]any, 0, len(attrs)*2+8)
+	attrsLog = append(attrsLog,
+		"peer", ctx.Peer, "host", pid,
+		"typeID", typeID, "sessionID", session.SessionID,
+		"urls", len(session.HostURL))
+	for _, a := range attrs {
+		attrsLog = append(attrsLog, fmt.Sprintf("attr%#x", a.ID), a.Value)
+	}
+	ctx.Logger().Info("session created", attrsLog...)
+
+	w := qtypes.NewWriter()
+	w.U32(session.TypeID)
+	w.U32(session.SessionID)
+	return w.Bytes(), nil
+}
+
+// updateSession handles UpdateSession(GameSessionUpdate update), which is a
+// session key followed by the properties to change.
+func (g *GameSessionService) updateSession(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	r := qtypes.NewReader(req.Body)
+
+	typeID, err := r.U32()
+	if err != nil {
+		return nil, fmt.Errorf("reading session type: %w", err)
+	}
+	sessionID, err := r.U32()
+	if err != nil {
+		return nil, fmt.Errorf("reading session identifier: %w", err)
+	}
+
+	count, err := r.ListLen()
+	if err != nil {
+		return nil, fmt.Errorf("reading attribute count: %w", err)
+	}
+
+	session, ok := g.Sessions.Get(sessionID)
+	if !ok {
+		ctx.Logger().Warn("update for an unknown session",
+			"peer", ctx.Peer, "sessionID", sessionID)
+		return nil, rmc.Error(rmc.ErrGameSessionInvalidSessionKey)
+	}
+
+	for i := 0; i < count; i++ {
+		id, err := r.U32()
+		if err != nil {
+			return nil, fmt.Errorf("reading attribute %d: %w", i, err)
+		}
+		value, err := r.U32()
+		if err != nil {
+			return nil, fmt.Errorf("reading attribute %d value: %w", i, err)
+		}
+		session.SetAttribute(id, value)
+	}
+
+	ctx.Logger().Info("session updated",
+		"peer", ctx.Peer, "typeID", typeID, "sessionID", sessionID, "changed", count)
+	return nil, nil
+}
+
+// registerURLs handles RegisterURLs(GameSessionKey key, qlist<StationURL> urls).
+//
+// This publishes the host's addresses, which is what a joining player is
+// eventually handed.
+func (g *GameSessionService) registerURLs(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	r := qtypes.NewReader(req.Body)
+
+	if _, err := r.U32(); err != nil {
+		return nil, fmt.Errorf("reading session type: %w", err)
+	}
+	sessionID, err := r.U32()
+	if err != nil {
+		return nil, fmt.Errorf("reading session identifier: %w", err)
+	}
+
+	urls, err := readStationURLs(r)
+	if err != nil {
+		return nil, err
+	}
+
+	session, ok := g.Sessions.Get(sessionID)
+	if !ok {
+		return nil, rmc.Error(rmc.ErrGameSessionInvalidSessionKey)
+	}
+	session.HostURL = urls
+
+	attrs := []any{"peer", ctx.Peer, "sessionID", sessionID}
+	for i, u := range urls {
+		attrs = append(attrs, fmt.Sprintf("url%d", i), u.String())
+	}
+	ctx.Logger().Info("session addresses published", attrs...)
+	return nil, nil
+}
+
+// leaveSession handles both LeaveSession and AbandonSession.
+func (g *GameSessionService) leaveSession(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	r := qtypes.NewReader(req.Body)
+
+	if _, err := r.U32(); err != nil {
+		return nil, fmt.Errorf("reading session type: %w", err)
+	}
+	sessionID, err := r.U32()
+	if err != nil {
+		return nil, fmt.Errorf("reading session identifier: %w", err)
+	}
+
+	var pid uint32
+	if ctx.Account != nil {
+		pid = ctx.Account.PID
+	}
+
+	session, ok := g.Sessions.Get(sessionID)
+	if !ok {
+		return nil, nil
+	}
+
+	// A session nobody hosts is over. Host migration would change this, and is
+	// not implemented.
+	if session.HostPID == pid {
+		g.Sessions.Remove(sessionID)
+		ctx.Logger().Info("session ended", "peer", ctx.Peer, "sessionID", sessionID)
+		return nil, nil
+	}
+
+	remaining := session.Public[:0]
+	for _, p := range session.Public {
+		if p != pid {
+			remaining = append(remaining, p)
+		}
+	}
+	session.Public = remaining
+	session.SetAttribute(AttrCurrentSlots, uint32(len(session.Public)))
+
+	ctx.Logger().Info("participant left",
+		"peer", ctx.Peer, "sessionID", sessionID, "remaining", len(session.Public))
+	return nil, nil
+}

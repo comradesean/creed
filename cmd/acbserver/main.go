@@ -159,6 +159,10 @@ func run() error {
 	router.Register((&services.TrackingExt{}).Service())
 	router.Register((&services.HermesPlayerStats{ContainerTag: uint32(*statsTag)}).Service())
 	router.Register((&services.StatsFollowUp{Reply: *followUp}).Service())
+	router.Register((&services.ContactsExtensions{}).Service())
+
+	sessions := services.NewSessions()
+	router.Register(services.NewGameSessionService(sessions, stations).Service())
 
 	// Without a settings archive the client is handed empty settings and drops
 	// back to the menu, so say so at startup rather than leaving it to be
