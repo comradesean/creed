@@ -28,6 +28,32 @@ setting name by concatenating the `uplay_` prefix with the bare key. It takes
 /UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/XML/
 ```
 
+### What of that URL is actually recovered
+
+Very little, and it is worth being exact, because a path this server invented cannot afterwards be
+cited as evidence about the retail service.
+
+| Part | Status |
+|---|---|
+| the URI templates, e.g. `{userId}/Rewards/{cultureName}/?pCode=…` | **recovered** — verbatim from the media file |
+| the `XML/` suffix, and the `RESTXML` token | **recovered** as tokens in the media |
+| `ProfileServicesFacade` | **recovered**, but only inside the DataContract namespace `…/2004/07/Ubisoft.OBD.ProfileServicesFacade.DataContracts` — never as a path segment |
+| `Main.pkg` | **recovered** — the client appended it to whatever package base it was given |
+| `/UplayServices/UplayFacade/…svc/REST/`, `/u/Uplay/Packages/1.0.1/` | **ours.** In no binary. This server's chosen paths |
+| the scheme and host | **unknown.** They arrived in Ubisoft's config response, and no capture of one survives |
+
+The shape is at least corroborated externally: documented Uplay endpoints take the form
+`https://wspuplay-ext.ubi.com/UplayServices/WinServices/GameClientServices.svc/REST/JSON/…`, which
+is the same skeleton with `JSON` where this one has `XML`, and confirms that the format belongs
+after `/REST/` rather than in the `.svc` name. Confidence **medium** that the retail path resembled
+what is served here, **low** on any particular segment of it.
+
+`1.0.1` appears to be taken from the overlay's build strings
+(`uplay-browser/release/1.0.1-release-candidate`), the only place that version occurs.
+
+None of this costs anything at runtime: the client uses whatever the config gives it, and the only
+requirement is that the config and the mounted routes agree.
+
 `UPlayBrowser.ppu.elf` also carries its own standalone defaults — `RVKey_ps3 = 9umA5teT`,
 `RVServiceId = UP0001-BLUS30178_00`, and `gconnect.ubi.com` as an LSP host with a `ByPassLSPServer`
 switch. None of them is used when the browser is launched from the game, which passes our access key

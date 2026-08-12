@@ -41,6 +41,21 @@ not guaranteed to unescape `\/`, and a plain slash is correct either way.
 | `uplay_DynContentBaseUrl` | `http://<addr>/u/Uplay/` |
 | `uplay_DynContentSecureBaseUrl` | `http://<addr>/` |
 
+**The key names are recovered; the four URL values are not.** They never existed in any binary,
+because they arrived at runtime in Ubisoft's config response, and no capture of a real one survives.
+What is in the table is what this server chooses to advertise, and the client accepts whatever it is
+told -- the log confirms it requested `/u/Uplay/Packages/1.0.1/Main.pkg` purely because that is what
+we handed it. Only the suffixes the client appends itself are facts: `XML/` and a URI template on
+the web service base, and `Main.pkg` on the package base.
+
+`1.0.1` looks derived from the overlay's own build strings
+(`uplay-browser/release/1.0.1-release-candidate`), which is the only place that version occurs. That
+is a plausible reconstruction rather than a finding.
+
+Being free to choose them is not a problem: the host is ours either way, and the paths only have to
+agree between the config we serve and the routes we mount. It matters for a different reason -- a
+path invented here cannot be used as evidence about what the retail service looked like.
+
 The PC build reads `SandboxUrl` and `SandboxUrlWS` instead. Serving both sets is harmless: unknown
 names are ignored, so one response works for either platform.
 
