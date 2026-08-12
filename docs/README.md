@@ -40,6 +40,11 @@ so; there are several such items and they are not disguised.
 Byte offsets into the game binaries are **file** offsets unless stated otherwise. Runtime addresses
 as RPCS3 reports them are file offset plus `0x10000`.
 
+Two documents state otherwise and it is worth knowing which before quoting an address at a
+disassembler: every address in [`field-semantics.md`](field-semantics.md) is a **runtime** address,
+because those were recorded from RPCS3 while watching the client run. Reading one of them as a file
+offset lands `0x10000` bytes away, in unrelated code that disassembles perfectly and means nothing.
+
 ## Status
 
 **A player can log in, host a session, play, leave and log out.** That path works end to end.
