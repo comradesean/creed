@@ -37,18 +37,79 @@ type Archive struct {
 	TrailerID string
 }
 
+// referenceOrder is the block order of the reference archive.
+//
+// Sorting the names does NOT reproduce it -- only 7 of 28 blocks land in the
+// same position, because gamemode_ sorts before gamemodemanagermulti while the
+// original interleaves them. Nothing observed indexes a block positionally (the
+// client resolves them by name through FindBlock at 0x4478b8), so this is not
+// known to matter. It is matched anyway, because the goal is an archive that
+// differs from a known-good one in as few ways as possible, and an unexplained
+// difference is one that has to be ruled out later.
+var referenceOrder = []string{
+	"abilitymanagermulti",
+	"communityinfo",
+	"custommanagermulti",
+	"gamemodemanagermulti",
+	"gamemodeparams_advteamwanted",
+	"gamemodeparams_advwanted",
+	"gamemodeparams_assassinate",
+	"gamemodeparams_catsmice",
+	"gamemodeparams_free",
+	"gamemodeparams_pacman",
+	"gamemodeparams_teamvip",
+	"gamemodeparams_teamwanted",
+	"gamemodeparams_vip",
+	"gamemodeparams_wanted_2",
+	"gamemode_advteamwanted",
+	"gamemode_advwanted",
+	"gamemode_assassinate",
+	"gamemode_catsmice",
+	"gamemode_free",
+	"gamemode_pacman",
+	"gamemode_teamvip",
+	"gamemode_teamwanted",
+	"gamemode_vip",
+	"gamemode_wanted_2",
+	"globalparams",
+	"levelxpmanager",
+	"mapmanagermulti",
+	"scorebonusmanager",
+}
+
+// orderBlocks puts names into the reference archive's order, with anything it
+// does not name appended alphabetically so a new block is never silently lost.
+func orderBlocks(names []string) []string {
+	have := make(map[string]bool, len(names))
+	for _, n := range names {
+		have[n] = true
+	}
+
+	out := make([]string, 0, len(names))
+	for _, n := range referenceOrder {
+		if have[n] {
+			out = append(out, n)
+			delete(have, n)
+		}
+	}
+
+	var extra []string
+	for n := range have {
+		extra = append(extra, n)
+	}
+	sort.Strings(extra)
+	return append(out, extra...)
+}
+
 // Build assembles an archive from every XML document in dir.
 //
-// Block order is the directory order of the names, sorted, which is the order
-// the reference archive uses. Nothing depends on it -- the client looks blocks
-// up by name -- but a stable order makes two builds of the same sources
-// byte-identical, which is what lets a change to the output be attributed to a
-// change in the input.
+// Blocks are written in the reference archive's order; see referenceOrder.
 func Build(dir string) (*Archive, error) {
 	names, err := blockNames(dir)
 	if err != nil {
 		return nil, err
 	}
+	names = orderBlocks(names)
 	if len(names) == 0 {
 		return nil, fmt.Errorf("settings: no %s documents in %s", Ext, dir)
 	}
