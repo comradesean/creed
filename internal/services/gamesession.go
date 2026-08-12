@@ -155,11 +155,13 @@ func (g *GameSessionService) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoGameSession,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodCreateSession:  g.createSession,
-			MethodUpdateSession:  g.updateSession,
-			MethodLeaveSession:   g.leaveSession,
-			MethodAbandonSession: g.leaveSession,
-			MethodRegisterURLs:   g.registerURLs,
+			MethodCreateSession:      g.createSession,
+			MethodAddParticipants:    g.addParticipants,
+			MethodRemoveParticipants: g.removeParticipants,
+			MethodUpdateSession:      g.updateSession,
+			MethodLeaveSession:       g.leaveSession,
+			MethodAbandonSession:     g.leaveSession,
+			MethodRegisterURLs:       g.registerURLs,
 		},
 		Names: map[uint32]string{
 			MethodCreateSession:      "CreateSession",
@@ -340,6 +342,140 @@ func (g *GameSessionService) registerURLs(ctx *rmc.Context, req *rmc.Message) ([
 	}
 	ctx.Logger().Info("session addresses published", attrs...)
 	return nil, nil
+}
+
+// readSessionKey reads a GameSessionKey: a type identifier and a session
+// identifier.
+func readSessionKey(r *qtypes.Reader) (typeID, sessionID uint32, err error) {
+	if typeID, err = r.U32(); err != nil {
+		return 0, 0, fmt.Errorf("reading session type: %w", err)
+	}
+	if sessionID, err = r.U32(); err != nil {
+		return 0, 0, fmt.Errorf("reading session identifier: %w", err)
+	}
+	return typeID, sessionID, nil
+}
+
+// readPIDList reads a list of principal identifiers.
+func readPIDList(r *qtypes.Reader, what string) ([]uint32, error) {
+	count, err := r.ListLen()
+	if err != nil {
+		return nil, fmt.Errorf("reading %s count: %w", what, err)
+	}
+	if count < 0 || count > 64 {
+		return nil, fmt.Errorf("implausible %s count %d", what, count)
+	}
+
+	out := make([]uint32, 0, count)
+	for i := 0; i < count; i++ {
+		pid, err := r.U32()
+		if err != nil {
+			return nil, fmt.Errorf("reading %s %d: %w", what, i, err)
+		}
+		out = append(out, pid)
+	}
+	return out, nil
+}
+
+// addParticipants handles
+// AddParticipants(GameSessionKey key, qlist<u32> public, qlist<u32> private).
+//
+// The host calls it immediately after creating a session, to place itself in
+// it. Refusing the call makes the client abandon the session it just made.
+func (g *GameSessionService) addParticipants(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	r := qtypes.NewReader(req.Body)
+
+	_, sessionID, err := readSessionKey(r)
+	if err != nil {
+		return nil, err
+	}
+	public, err := readPIDList(r, "public participant")
+	if err != nil {
+		return nil, err
+	}
+	private, err := readPIDList(r, "private participant")
+	if err != nil {
+		return nil, err
+	}
+
+	session, ok := g.Sessions.Get(sessionID)
+	if !ok {
+		ctx.Logger().Warn("participants added to an unknown session",
+			"peer", ctx.Peer, "sessionID", sessionID)
+		return nil, rmc.Error(rmc.ErrGameSessionInvalidSessionKey)
+	}
+
+	session.Public = addMissing(session.Public, public)
+	session.Private = addMissing(session.Private, private)
+	session.SetAttribute(AttrCurrentSlots, uint32(len(session.Public)+len(session.Private)))
+
+	ctx.Logger().Info("participants added",
+		"peer", ctx.Peer, "sessionID", sessionID,
+		"public", public, "private", private,
+		"nowInSession", len(session.Public)+len(session.Private))
+	return nil, nil
+}
+
+// removeParticipants is the inverse.
+func (g *GameSessionService) removeParticipants(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	r := qtypes.NewReader(req.Body)
+
+	_, sessionID, err := readSessionKey(r)
+	if err != nil {
+		return nil, err
+	}
+	leaving, err := readPIDList(r, "participant")
+	if err != nil {
+		return nil, err
+	}
+
+	session, ok := g.Sessions.Get(sessionID)
+	if !ok {
+		return nil, nil
+	}
+
+	session.Public = removeAll(session.Public, leaving)
+	session.Private = removeAll(session.Private, leaving)
+	session.SetAttribute(AttrCurrentSlots, uint32(len(session.Public)+len(session.Private)))
+
+	ctx.Logger().Info("participants removed",
+		"peer", ctx.Peer, "sessionID", sessionID, "removed", leaving)
+	return nil, nil
+}
+
+// addMissing appends the principals not already present.
+func addMissing(existing, adding []uint32) []uint32 {
+	for _, pid := range adding {
+		found := false
+		for _, have := range existing {
+			if have == pid {
+				found = true
+				break
+			}
+		}
+		if !found {
+			existing = append(existing, pid)
+		}
+	}
+	return existing
+}
+
+// removeAll drops every named principal.
+func removeAll(existing, removing []uint32) []uint32 {
+	out := existing[:0]
+	for _, have := range existing {
+		drop := false
+		for _, pid := range removing {
+			if have == pid {
+				drop = true
+				break
+			}
+		}
+		if !drop {
+			out = append(out, have)
+		}
+	}
+	return out
 }
 
 // leaveSession handles both LeaveSession and AbandonSession.
