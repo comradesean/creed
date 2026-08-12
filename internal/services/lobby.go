@@ -52,13 +52,25 @@ type Privilege struct {
 // Privilege 1 is what permits online play at all, so it is not optional. The
 // rest correspond to downloadable content; granting them makes the maps and
 // skins available to everyone, which is the behaviour a private server wants.
+// The identifiers are the client's own PlayerProgressionManager::KeyIDs
+// enumeration, found at 0x2234b08: PLAY_ONLINE is 1, LGS01 to LGS04 are
+// 1000-1003, SKIN01 to SKIN04 are 1004-1007, and UPLAY is 1008. The reference
+// server grants only six of the ten.
+//
+// No comparison against a privilege identifier appears anywhere in the code, so
+// gating is data-driven and what each one unlocks is not established. Granting
+// all of them is the behaviour a private server wants regardless.
 var DefaultPrivileges = []Privilege{
 	{1, "Allow to play online"},
 	{1000, "Trajan Market Map"},
 	{1001, "Aqueduct Map"},
+	{1002, "Lair of Romulus"},
+	{1003, "Lair of Romulus"},
 	{1004, "Ezio's Helmschmied Drachen Armor Skin"},
 	{1005, "Harlequin"},
 	{1006, "Officer"},
+	{1007, "Skin"},
+	{1008, "Uplay"},
 }
 
 // Localization implements protocol 0x27.

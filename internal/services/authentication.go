@@ -224,6 +224,14 @@ type Accounts struct {
 // NewAccounts returns an Accounts with sensible defaults.
 func NewAccounts() *Accounts { return &Accounts{Base: 0x10000} }
 
+// PrincipalFor returns a name's principal identifier.
+func (a *Accounts) PrincipalFor(name string) (uint32, bool) {
+	if name == "" {
+		return 0, false
+	}
+	return a.Lookup(name).PID, true
+}
+
 // Lookup returns the account for a name.
 func (a *Accounts) Lookup(name string) *rmc.Account {
 	if name == TrackingAccount {

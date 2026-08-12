@@ -35,12 +35,13 @@ const (
 	ProtoGameSessionAdmin        ProtocolID = 0x2B
 	ProtoMatchMakingExt          ProtocolID = 0x32
 
-	// ProtoStatsFollowUp is unidentified. It exists on the PlayStation 3 build
-	// and not in the PC community server, whose registry skips from 0x32 to
-	// 0x65. The client calls method 1 immediately after reading player
-	// statistics, passing back the container handles that response assigned,
-	// which is confirmed: changing the handle changed what this call carries.
-	ProtoStatsFollowUp ProtocolID = 0x53
+	// ProtoSonyNP translates between Quazal principals and PlayStation Network
+	// identities. It exists only on the console build, which is why the PC
+	// community server's registry skips from 0x32 to 0x65.
+	//
+	// The identifier is not inferred: SonyNPClient.cpp calls SetProtocolID(83)
+	// at 0x1408f14.
+	ProtoSonyNP ProtocolID = 0x53
 
 	ProtoSinglePlayerStats   ProtocolID = 0x65
 	ProtoHermesPlayerStats   ProtocolID = 0x6C
@@ -84,7 +85,7 @@ var protocolNames = map[ProtocolID]string{
 	ProtoGameSession:             "GameSession",
 	ProtoGameSessionAdmin:        "GameSessionAdmin",
 	ProtoMatchMakingExt:          "MatchMakingExt",
-	ProtoStatsFollowUp:           "StatsFollowUp(0x53)",
+	ProtoSonyNP:                  "SonyNP",
 	ProtoSinglePlayerStats:       "SinglePlayerStats",
 	ProtoHermesPlayerStats:       "HermesPlayerStats",
 	ProtoRichPresence:            "RichPresence",

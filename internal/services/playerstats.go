@@ -14,14 +14,15 @@ const (
 	MethodReadPlayerStats = 3
 )
 
-// DefaultContainerTag is the value the reference server places at the head of
-// every statistics container, taken from recorded traffic.
+// The value heading a statistics container is the subject's **principal
+// identifier**, not an opaque tag. The client collects every non-zero one and
+// asks SonyNP.LookupSceNpIds to resolve them into PlayStation Network
+// identities, so a meaningless constant sends it looking up a principal that
+// does not exist.
 //
-// It is not a constant to be reproduced. The client passes it straight back to
-// protocol 0x53, so it behaves as a handle the server mints and is later asked
-// to resolve. Making it configurable is what establishes that: send a
-// distinctive value and see whether the follow-up call carries it.
-const DefaultContainerTag uint32 = 0x2E5FF0
+// Zero is meaningful: the client skips it when gathering, so a container headed
+// with zero suppresses the lookup for that player entirely.
+const noPrincipal uint32 = 0
 
 // HermesPlayerStats implements protocol 0x6C.
 //
@@ -29,16 +30,23 @@ const DefaultContainerTag uint32 = 0x2E5FF0
 // lobby: level, experience, kills and so on. Nothing is stored yet, so every
 // statistic reads as zero, which is what a new account would look like anyway.
 type HermesPlayerStats struct {
-	// ContainerTag heads each statistics container. Zero selects the default.
-	ContainerTag uint32
+	// Principals resolves a player name to their principal identifier, so each
+	// container can be headed with the right one. When nil, containers are
+	// headed with zero, which suppresses the network identity lookup.
+	Principals func(name string) (uint32, bool)
 }
 
-// tag returns the container tag to send.
-func (h *HermesPlayerStats) tag() uint32 {
-	if h.ContainerTag != 0 {
-		return h.ContainerTag
+// principalFor returns the identifier to head a container with.
+func (h *HermesPlayerStats) principalFor(ctx *rmc.Context, name string) uint32 {
+	if h.Principals != nil {
+		if pid, ok := h.Principals(name); ok {
+			return pid
+		}
 	}
-	return DefaultContainerTag
+	if ctx.Account != nil && ctx.Account.Name == name {
+		return ctx.Account.PID
+	}
+	return noPrincipal
 }
 
 // Service returns the RMC registration.
@@ -129,15 +137,14 @@ func (h *HermesPlayerStats) readPlayerStats(ctx *rmc.Context, req *rmc.Message) 
 	}
 
 	ctx.Logger().Info("player statistics read",
-		"peer", ctx.Peer, "players", players, "queries", len(queries),
-		"containerTag", fmt.Sprintf("%#x", h.tag()))
+		"peer", ctx.Peer, "players", players, "queries", len(queries))
 
 	now := packDateTime(time.Now().UTC())
 
 	w := qtypes.NewWriter()
 	w.ListLen(len(players))
 	for _, name := range players {
-		w.U32(h.tag())
+		w.U32(h.principalFor(ctx, name))
 		w.String(name)
 
 		w.ListLen(len(queries))
@@ -150,12 +157,11 @@ func (h *HermesPlayerStats) readPlayerStats(ctx *rmc.Context, req *rmc.Message) 
 			for _, id := range q.InfoIDs {
 				w.U8(uint8(id))
 				writeStatValue(w, statValueFor(uint8(id), uint8(q.StatID)))
-				// A one here marks the value as present. Writing zero appears
-				// to read as "this player has no statistics", and the client
-				// responds by restarting the whole lobby load.
 				w.U8(1)
-				writeStatValue(w, statValue{522, 722, 28, 1})
-				writeStatValue(w, statValue{622, 22, 25, 1})
+				// The two further values are read the same way as the first.
+				// Nothing distinguishes them that could be established.
+				writeStatValue(w, statValue{Value: 522})
+				writeStatValue(w, statValue{Value: 622})
 			}
 			w.U64(now)
 		}
@@ -172,11 +178,25 @@ func (h *HermesPlayerStats) sendPlayerStats(ctx *rmc.Context, _ *rmc.Message) ([
 	return nil, nil
 }
 
+// Variant type tags. The byte trailing a value says how to read it, and the
+// client switches on it through a six-entry jump table. It is not a flag saying
+// whether a value is present, which is what it was first taken for.
+const (
+	variantEmpty  = 0
+	variantInt32  = 1
+	variantInt64  = 2
+	variantDouble = 3
+	variantString = 5
+)
+
 // statValue is one reported measurement.
+//
+// Only Value is ever read, because we tag every value as a 32-bit integer. The
+// wider fields exist because the structure is a variant: a different tag would
+// have the client read the same bytes as a 64-bit integer or a double.
 type statValue struct {
 	Value uint32
 	A, B  uint64
-	Flag  uint8
 }
 
 func writeStatValue(w *qtypes.Writer, v statValue) {
@@ -184,7 +204,7 @@ func writeStatValue(w *qtypes.Writer, v statValue) {
 	w.U64(v.A)
 	w.U64(v.B)
 	w.String("")
-	w.U8(v.Flag)
+	w.U8(variantInt32)
 }
 
 // Identifiers for the parts of a statistic the client asks for. The names come
@@ -217,12 +237,15 @@ const (
 // statValueFor returns what to report for one part of a statistic.
 //
 // These are placeholders taken from the reference server rather than real
-// figures: nothing is persisted yet, so there is nothing to report. They are
-// non-zero deliberately, because a player whose statistics are all zero appears
-// to be treated as having none at all.
+// figures: nothing is persisted yet, so there is nothing to report.
+//
+// The part names below come from the reference server's author and could not be
+// confirmed. No statistic label of any kind exists in the game binary -- they
+// live in the settings archive -- so which figure each part drives is not
+// established, and eight are unnamed even in the reference.
 func statValueFor(id, statID uint8) statValue {
 	if id > maxStatID {
-		return statValue{1, 2, 3, 1}
+		return statValue{1, 2, 3}
 	}
 
 	switch id {
@@ -230,45 +253,45 @@ func statValueFor(id, statID uint8) statValue {
 		// The same part means experience on one statistic and elapsed time on
 		// another, distinguished by which statistic is being read.
 		if statID == 1 {
-			return statValue{650000, 10, 20, 1}
+			return statValue{650000, 10, 20}
 		}
-		return statValue{300, 10, 20, 1}
+		return statValue{300, 10, 20}
 	case statAllTimeScore:
-		return statValue{9990, 30, 50, 1}
+		return statValue{9990, 30, 50}
 	case statBestSessionScore:
-		return statValue{1000, 30, 50, 1}
+		return statValue{1000, 30, 50}
 	case statSessionsPlayed:
-		return statValue{100, 111, 7111, 1}
+		return statValue{100, 111, 7111}
 	case statSessionsWon:
-		return statValue{300, 111, 7111, 1}
+		return statValue{300, 111, 7111}
 	case statAllTimeKills:
-		return statValue{4, 111, 7111, 1}
+		return statValue{4, 111, 7111}
 	case statAllTimeDeaths:
-		return statValue{2, 111, 7111, 1}
+		return statValue{2, 111, 7111}
 	case statBestKillDeath:
-		return statValue{212, 111, 7111, 1}
+		return statValue{212, 111, 7111}
 	case statAverageKills:
-		return statValue{200, 111, 7111, 1}
+		return statValue{200, 111, 7111}
 	case statAllTimeStunts:
-		return statValue{222, 111, 7111, 1}
+		return statValue{222, 111, 7111}
 	case statStunsInARow:
-		return statValue{667, 111, 7111, 1}
+		return statValue{667, 111, 7111}
 	case statMaxStunsInARow:
-		return statValue{668, 111, 7111, 1}
+		return statValue{668, 111, 7111}
 	case statMaxKillStreak:
-		return statValue{669, 111, 7111, 1}
+		return statValue{669, 111, 7111}
 	case statChasesWon:
-		return statValue{322, 111, 7111, 1}
+		return statValue{322, 111, 7111}
 	case statChasesTriggered:
-		return statValue{333, 111, 7111, 1}
+		return statValue{333, 111, 7111}
 	case statEscapesWon:
-		return statValue{24, 10, 90, 1}
+		return statValue{24, 10, 90}
 	case statEscapesTriggered:
-		return statValue{23, 111, 7111, 1}
+		return statValue{23, 111, 7111}
 	case statUnknown6, statKillScore:
-		return statValue{26, 48, 26, 1}
+		return statValue{26, 48, 26}
 	default:
-		return statValue{26, 48, 26, 0}
+		return statValue{26, 48, 26}
 	}
 }
 
