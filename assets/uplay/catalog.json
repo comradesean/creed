@@ -29,8 +29,9 @@
       "name": "AC Brotherhood Theme",
       "description": "Download the exclusive Uplay Theme for Assassin's Creed Brotherhood",
       "tokenCost": 10,
-      "rewardTypeName": "Theme",
+      "rewardTypeName": "Downloadable",
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
+      "download": "ondisk://media/theme/acbtheme.p3t",
       "image": "Games/ACB/rewards/reward1.jpg"
     },
     {

@@ -272,6 +272,26 @@ type bootstrapReward struct {
 	RewardTypeName string                    `xml:"RewardTypeName"`
 	Images         []bootstrapImage          `xml:"ImagesLocalized>ImageLocalized"`
 	Platforms      []bootstrapRewardPlatform `xml:"Platforms>RewardPlatformDataContract"`
+
+	// Download is where the reward's payload lives, and it is read only for a
+	// reward whose type is Downloadable. It is a pointer so that the element is
+	// absent altogether for the rewards that have nothing to download, which is
+	// what leaves purchaseUrl undefined on the page -- the state every other
+	// reward is already in.
+	Download *bootstrapDownload `xml:"DownloadSpecifications,omitempty"`
+}
+
+// bootstrapDownload carries one location, not a list.
+//
+// The page dereferences it as a single child --
+// DownloadSpecifications.RewardDownloadSpecification.Localisation -- in the
+// same shape as Platforms.RewardPlatformDataContract.
+type bootstrapDownload struct {
+	Spec bootstrapDownloadSpec `xml:"RewardDownloadSpecification"`
+}
+
+type bootstrapDownloadSpec struct {
+	Localisation string `xml:"Localisation"`
 }
 
 type bootstrapRewardPlatform struct {

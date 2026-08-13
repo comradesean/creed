@@ -2,8 +2,11 @@ package uplay
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/xml"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -324,5 +327,76 @@ func TestHelpSectionsIsNotMistakenForTheBootstrapCall(t *testing.T) {
 	}
 	if rec.Body.Len() == 0 {
 		t.Error("empty body, which the overlay treats as a failure")
+	}
+}
+
+// The theme carries a download location; nothing else does.
+//
+// RewardTypeName is the switch and DownloadSpecifications is the payload, and
+// the page needs both: "Downloadable" is what makes it draw a Download button
+// instead of Back only, and the location is what the button hands to the native
+// installer. A reward with the type and no location would draw the button and
+// then route the press to the PlayStation Store, which cannot answer here.
+func TestOnlyTheThemeCarriesADownload(t *testing.T) {
+	doc := bootstrapRewards{Entries: []bootstrapReward{
+		{Code: "ACBREWARD01", RewardTypeName: "Downloadable",
+			Download: &bootstrapDownload{Spec: bootstrapDownloadSpec{
+				Localisation: "ondisk://media/theme/acbtheme.p3t"}}},
+		{Code: "ACBREWARD02", RewardTypeName: "Single Player"},
+	}}
+
+	out, err := xml.Marshal(doc)
+	if err != nil {
+		t.Fatalf("marshalling rewards: %v", err)
+	}
+	got := string(out)
+
+	// The path the client walks, element for element.
+	const want = "<DownloadSpecifications><RewardDownloadSpecification>" +
+		"<Localisation>ondisk://media/theme/acbtheme.p3t</Localisation>" +
+		"</RewardDownloadSpecification></DownloadSpecifications>"
+	if !strings.Contains(got, want) {
+		t.Errorf("the download location is not where the page looks for it\ngot: %s", got)
+	}
+	// The prefix is compared without folding case by the command that acts on
+	// the press, so it has to be lower case.
+	if strings.Contains(got, "OnDisk://") || strings.Contains(got, "ONDISK://") {
+		t.Error("the ondisk:// prefix must be lower case or the press routes to the store")
+	}
+	if n := strings.Count(got, "<DownloadSpecifications>"); n != 1 {
+		t.Errorf("%d rewards carry a download element, want exactly the one", n)
+	}
+}
+
+// The shipped catalogue is what actually reaches the console, so it is asserted
+// rather than assumed: the theme is the reward this applies to, and marking any
+// other one Downloadable without a location would hang the purchase on a
+// PlayStation Store call that never returns.
+func TestTheShippedCatalogueMarksOnlyTheTheme(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "assets", "uplay", "catalog.json"))
+	if err != nil {
+		t.Skipf("no catalogue to check: %v", err)
+	}
+	var cat struct {
+		Rewards []struct {
+			Code           string `json:"code"`
+			RewardTypeName string `json:"rewardTypeName"`
+			Download       string `json:"download"`
+		} `json:"rewards"`
+	}
+	if err := json.Unmarshal(raw, &cat); err != nil {
+		t.Fatalf("reading the catalogue: %v", err)
+	}
+
+	for _, r := range cat.Rewards {
+		downloadable := strings.EqualFold(r.RewardTypeName, "Downloadable")
+		if downloadable != (r.Download != "") {
+			t.Errorf("%s: type %q with download %q -- the two must agree",
+				r.Code, r.RewardTypeName, r.Download)
+		}
+		if r.Download != "" && !strings.HasPrefix(r.Download, "ondisk://") {
+			t.Errorf("%s: download %q is not on the disc, so the press goes to the store",
+				r.Code, r.Download)
+		}
 	}
 }

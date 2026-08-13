@@ -939,7 +939,7 @@ func (s *Service) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for _, c := range s.cfg.Catalog.Rewards {
-		doc.Rewards.Entries = append(doc.Rewards.Entries, bootstrapReward{
+		entry := bootstrapReward{
 			Code:           c.Code,
 			Name:           c.Name,
 			Description:    c.Description,
@@ -951,7 +951,13 @@ func (s *Service) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 				PlatformCode: platform,
 				Purchased:    owned[c.Code][platform],
 			}},
-		})
+		}
+		if c.Download != "" {
+			entry.Download = &bootstrapDownload{
+				Spec: bootstrapDownloadSpec{Localisation: c.Download},
+			}
+		}
+		doc.Rewards.Entries = append(doc.Rewards.Entries, entry)
 	}
 
 	doc.History = s.history(ctx, principal, game)
@@ -1070,6 +1076,7 @@ func (s *Service) history(ctx context.Context, principal uint32, game string) bo
 // alone and is sent only for completeness.
 func (s *Service) bootstrapUser(ctx context.Context, principal uint32, identified bool) bootstrapUser {
 	name, email, country := s.identity(ctx, principal, identified)
+	avatar, quote := s.profile(ctx, principal)
 
 	return bootstrapUser{
 		ID:       strconv.FormatUint(uint64(principal), 10),
@@ -1088,12 +1095,63 @@ func (s *Service) bootstrapUser(ctx context.Context, principal uint32, identifie
 		// with nowhere to go.
 		IsUplayUser: true,
 		Profile: []userProfileField{
-			{Field: "avatar", Value: "1"},
-			{Field: "quote", Value: ""},
+			{Field: "avatar", Value: avatar},
+			{Field: "quote", Value: quote},
 			{Field: "timezone", Value: "0"},
 		},
 		External: []bootstrapExternalAcc{{Type: "psn"}},
 	}
+}
+
+// DefaultAvatarIcon is the icon a player has before they choose one.
+//
+// The value is an identifier into Games/Common/iconList.xml, not a URL: the
+// overlay looks it up in the collection it built from that file and takes the
+// image address from there. Nine is the Brotherhood Ezio. The retail default in
+// this slot was one, which is Major Joe Sheridan from R.U.S.E. -- a real icon,
+// correctly resolved, from the wrong game.
+const DefaultAvatarIcon = "9"
+
+// profile returns the avatar and quote the player has chosen.
+//
+// Both are stored by the overlay's own edit pages, and both were previously
+// sent as constants, so the quote a player submitted came back empty and their
+// icon reverted on every boot. The store already kept them; nothing asked.
+//
+// A player with no account has nowhere to have stored anything, so they get the
+// default icon and no quote -- which is also what a registered player gets
+// until they set one.
+func (s *Service) profile(ctx context.Context, principal uint32) (avatar, quote string) {
+	avatar = DefaultAvatarIcon
+
+	id, ok := s.account(ctx, principal)
+	if !ok || s.cfg.Store == nil {
+		return avatar, ""
+	}
+
+	fields, err := s.cfg.Store.UbiProfile(ctx, id)
+	if err != nil {
+		s.log.ErrorContext(ctx, "reading the Uplay profile failed",
+			"principal", principal, "account", id, "err", err)
+		return avatar, ""
+	}
+
+	// The edit pages post one field name and the profile page another, and the
+	// store keeps whichever arrived, so both spellings are looked for.
+	if v := firstOf(fields, "avatar", "Avatar"); v != "" {
+		avatar = v
+	}
+	return avatar, firstOf(fields, "quote", "Quote")
+}
+
+// firstOf returns the first key that is present and non-empty.
+func firstOf(fields map[string]string, keys ...string) string {
+	for _, k := range keys {
+		if v := fields[k]; v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // account resolves the caller to the Ubisoft account their progress belongs to.

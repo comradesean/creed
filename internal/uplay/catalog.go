@@ -46,8 +46,35 @@ type Reward struct {
 	// numbers here are a decision rather than a recovered fact.
 	TokenCost uint32 `json:"tokenCost"`
 
-	// RewardTypeName groups rewards in the browser's UI.
+	// RewardTypeName decides whether the reward can be installed, and it is a
+	// boolean wearing a label's clothes.
+	//
+	// "Downloadable" is the only value the overlay ever tests, at four sites in
+	// RewardDetailPage and always case-insensitively against that one literal.
+	// With it, a purchased reward gets a Download button and installs itself
+	// the moment the purchase succeeds; without it the page falls into
+	// back-only mode, which is the correct state for a reward the game unlocks
+	// from its own code. It groups nothing.
+	//
+	// The value is echoed to the game as well, over UplayWin.GetRewards. That
+	// is safe: EBOOT.elf contains no reward type name at all -- not
+	// "Downloadable", "Theme", "Single Player" or "Bonus Location" -- and
+	// compares reward *codes*, of which it carries ACBREWARD02 to 06.
 	RewardTypeName string `json:"rewardTypeName"`
+
+	// Download is where the payload lives, for a Downloadable reward.
+	//
+	// "ondisk://" is a prefix the overlay strips before handing the rest to the
+	// native bridge as UplayInstallTheme, which reads the file off the disc and
+	// passes it to cellGameThemeInstallFromBuffer. So this is a path relative
+	// to /dev_bdvd/PS3_GAME/USRDIR/ and not a URL: nothing is fetched, and no
+	// route of ours is involved.
+	//
+	// The prefix must be lower case. The page folds case before deciding
+	// whether to draw the button, but the command that acts on the press does a
+	// raw indexOf, so a differently-cased prefix draws a button that then routes
+	// the press to the PlayStation Store instead.
+	Download string `json:"download,omitempty"`
 
 	// GameCode ties the reward to a title.
 	GameCode string `json:"gameCode"`

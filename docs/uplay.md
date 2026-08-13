@@ -1127,6 +1127,54 @@ This is the same shape the Uplay rewards take: the server asserts, the game unlo
 different call, `UplayWin.GetRewards`, as codes `ACBREWARD02`-`ACBREWARD06`. It has answered `count=0`
 in every session ever logged, because `-uplay-grant` has never been run.
 
+
+## The theme is the one reward that installs
+
+`ACBREWARD01`, the Assassin's Creed Brotherhood theme, is not an in-game unlock. It is a `.p3t` the
+console installs, and it travels a pathway none of the other six touch. Two fields switch it on:
+
+- **`RewardTypeName` must read `Downloadable`.** This is a boolean wearing a label's clothes. The
+  overlay tests it at four sites in `RewardDetailPage`, always case-insensitively against that one
+  literal, and it groups nothing. With it, a purchased reward gets a Download button and installs the
+  moment the purchase succeeds; without it the page falls into back-only mode — which is exactly the
+  missing button.
+- **`DownloadSpecifications/RewardDownloadSpecification/Localisation` must carry
+  `ondisk://media/theme/acbtheme.p3t`.** The element was previously absent from the bootstrap reward
+  altogether, so `purchaseUrl` was `undefined`.
+
+**Nothing is fetched.** `DownloadRewardCommand` strips the `ondisk://` prefix and calls the native
+bridge as `UplayInstallTheme`, which reads the file off the disc and hands it to
+`cellGameThemeInstallFromBuffer`. No route of ours is involved, and the path is relative to
+`/dev_bdvd/PS3_GAME/USRDIR/` — the file is there, 7,445,280 bytes, magic `P3TF`.
+
+The prefix must be lower case. The page folds case before deciding whether to draw the button, but the
+command that acts on the press does a raw `indexOf`, so `OnDisk://` would draw a button and then route
+the press to the PlayStation Store.
+
+**Echoing the type to the game is safe.** The same catalogue field feeds `UplayWin.GetRewards`, but
+`EBOOT.elf` contains no reward type name at all — not `Downloadable`, `Theme`, `Single Player` or
+`Bonus Location` — and compares reward *codes*, of which it carries `ACBREWARD02` to `06`. The lone
+`Downloadable` in that binary is a substring of the Scaleform key `IsDownloadableContentEnabled`, and
+it has no code reference as a string in its own right.
+
+### The ceiling, stated plainly
+
+RPCS3 implements `cellGameThemeInstallFromBuffer`: it checks the `P3TF` magic and writes the file to
+`/dev_hdd0/theme/<TITLEID>_<sha256>.p3t`. So the button appears, the purchase auto-installs, and the
+real success message is shown. **But RPCS3 has no XMB and nothing consumes `/dev_hdd0/theme`, so the
+theme is never rendered.** What this buys is a correct and complete pathway with an inert file at the
+end of it. That is worth having and worth being honest about.
+
+### What must not be marked Downloadable
+
+`ACBREWARD07`, the Da Vinci Disappearance, is the other non-unlock, and in retail it was almost
+certainly `Downloadable` with a PlayStation Store SKU rather than an `ondisk://` path. **Do not mark
+it.** On a successful purchase the page calls the download handler unconditionally for any
+`Downloadable` reward, and a location that is not `ondisk://` routes into `getPS3SKUInfo` →
+`sceNpCommerce2`, which cannot answer here — and the overlay arms no timeout anywhere in this build.
+Left as it is, it stays in back-only mode, which is inert and safe. A test asserts that the type and
+the location always agree, and that any location is an `ondisk://` one.
+
 ## The "Coming Soon" caption
 
 The Shop and Share carousel panels displayed **"Visit us at Uplay.com"** where they should have said
