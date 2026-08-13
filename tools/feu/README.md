@@ -70,3 +70,39 @@ carries are referenced by index and the rest are pushed as inline literals.
 Rebuild the package the console downloads with `cmd/gearbig`, which recomputes the BigFile's
 absolute-offset index, and correct the `<File Size=…>Main\Main.feu` figure in `Main.pkg` --
 the server rewrites `<BigFile Size=…>` for itself but not that one.
+
+## Building the package we serve
+
+`assets/uplay/content/Packages/1.0.1/` is the sunset package with our edits applied. It is gitignored
+(Ubisoft's asset, and re-downloadable), so the pristine copy is kept beside it in
+`assets/uplay/package-original/` and the build is reproducible from that:
+
+```sh
+gearbig extract assets/uplay/package-original/Main.pkz.cpf build
+python3 tools/feu/restore_bootstrap.py build/Main/Main.feu build/Main/Main.feu.new
+mv build/Main/Main.feu.new build/Main/Main.feu
+cp assets/uplay/splash/uplay-splash.png build/Main/Bitmaps/old_gen_redirect.png
+gearbig pack build assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
+```
+
+Then correct `Main.pkg`: it declares a size for `Main\Main.feu` and for the splash, and a `BigFile`
+size for the archive. The server rewrites `<BigFile Size=…>` as it serves, but not the per-file ones.
+
+**The splash.** The sunset build replaced the package's splash bitmap with `old_gen_redirect.png`, the
+Ubisoft Club screen with the QR code. The entry keeps that name -- the SWF names it in a tag and the
+name is not worth moving -- but the picture in it is the original Uplay logo, recovered from the disc:
+
+```sh
+ffmpeg -sseof -1 -i media/Movies/bink_uplaysplash.bik -vframes 1 -pix_fmt rgba \
+       assets/uplay/splash/uplay-splash.png
+```
+
+That file is a Bink video in `UPlayBrowserMedia.ubf` on the disc, and the last frame is the logo it
+settles on. It comes out 1280x720 8-bit RGBA, which is what the replaced bitmap was and what the
+SWF's tag declares, so nothing else has to change.
+
+**`highlight_font.py` is gone, and deliberately.** It repointed the hovered row's font from
+`ArialUplayMedium`, which nothing registers, to `Arial`, which everything does. It made no difference
+on the console, so the missing font was never why a hovered row draws no text. It is in the history
+at `61da84a` if the reasoning is ever wanted; it is not in the tree because it is a fix for something
+that turned out not to be the problem.
