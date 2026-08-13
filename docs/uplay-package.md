@@ -366,8 +366,18 @@ tag  39  char 906   one frame, holding a PlaceObject2 of char 905 at depth 1
 tag  26  char 906   depth 10, (40, 24), named uPlayLogo
 ```
 
-**An external image is not a display object**, and this was learned the hard way: the first attempt
-placed char 904 directly and drew nothing at all, silently. Every one of the file's own image
+**Two things had to be learned the hard way here, and both fail silently.**
+
+*An external image is not a display object.* The first attempt placed char 904 directly and drew
+nothing.
+
+*The rectangle has to be wound the exporter's way.* `fill1` is the fill on one side of the path, so a
+rectangle traced in the opposite direction puts the bitmap on the **outside** of its own outline — a
+correct, well-formed, completely invisible shape. Char 352 begins at the far corner and goes left, up,
+right, down; an anticlockwise-from-the-origin version of the same rectangle renders nothing. This cost
+three build-and-test cycles and was only settled by placing char 352 itself beside the new shape as a
+control: the control drew, the new shape did not, which proved the placement, the depth and the image
+path were all fine and put the fault where it actually was. Every one of the file's own image
 characters is consumed by a `DefineShape` carrying a **type 0x43** fill — clipped, non-smoothed — that
 names the image and scales it by 20, twips per pixel, so the bitmap covers the rectangle one to one.
 `old_gen_redirect.png` is char 351 and its shape is char 352; that pair is what this one copies.

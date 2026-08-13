@@ -212,7 +212,14 @@ def define_shape(shape_id, bitmap_id, width_px, height_px):
     sh.u(2, 4)                      # NumFillBits
     sh.u(0, 4)                      # NumLineBits
 
-    # StyleChangeRecord: move to the origin and select fill style 1.
+    # StyleChangeRecord: start at the far corner and select the real fill.
+    #
+    # **The traversal direction matters and this is where the first attempts
+    # failed.** `fill1` is the fill on one side of the path, so a rectangle
+    # wound the other way puts the bitmap on the outside of its own outline and
+    # draws nothing at all -- a correct, well-formed, invisible shape. The order
+    # below is the exporter's own, read back out of char 352: begin at (w, h)
+    # and go left, up, right, down.
     sh.u(0, 1)                      # not an edge
     sh.u(0, 1)                      # StateNewStyles
     sh.u(0, 1)                      # StateLineStyle
@@ -221,19 +228,20 @@ def define_shape(shape_id, bitmap_id, width_px, height_px):
     sh.u(1, 1)                      # StateMoveTo
     mb = _sbits(0, w, h)
     sh.u(mb, 5)
-    sh.s(0, mb)
-    sh.s(0, mb)
+    sh.s(w, mb)
+    sh.s(h, mb)
     sh.u(2, 2)                      # fill style index 2 -- the real bitmap
 
-    # Four straight edges, anticlockwise, closing the rectangle.
-    for dx, dy in ((w, 0), (0, h), (-w, 0), (0, -h)):
-        nbits = max(2, _sbits(dx, dy))
+    # Four straight edges, written as horizontal and vertical records exactly as
+    # the exporter does rather than as general lines.
+    for vertical, delta in ((0, -w), (1, -h), (0, w), (1, h)):
+        nbits = max(2, _sbits(delta))
         sh.u(1, 1)                  # edge
         sh.u(1, 1)                  # straight
         sh.u(nbits - 2, 4)
-        sh.u(1, 1)                  # general line, both deltas present
-        sh.s(dx, nbits)
-        sh.s(dy, nbits)
+        sh.u(0, 1)                  # not a general line
+        sh.u(vertical, 1)           # 0 horizontal, 1 vertical
+        sh.s(delta, nbits)
 
     sh.u(0, 6)                      # EndShapeRecord
     body += sh.bytes()
