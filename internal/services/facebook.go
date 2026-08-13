@@ -89,16 +89,42 @@ type FacebookProfile struct {
 	// in Project Legacy, and commit (0x9DD284) pays out that entry's own Reward
 	// figure -- which comes from the shipped game data, not from us. This is a
 	// second and itemised source of florins, independent of Cash.
+	//
+	// **The table has 13 entries**, read out of dataps3.forge; 0x1FFF is all of
+	// them and comes to 174,750 florins. Bits past 12 are never examined,
+	// because the loop is bounded by the array count at 0xA04900.
+	//
+	// Its gate (0xA048D8) is that the landmark's object is in the loaded world,
+	// which in Rome it is -- so this is the field most likely to work.
 	Landmarks uint32
 
 	// Contracts is the same idea over the game's contract table. A contract here
 	// is a Brotherhood recruit assignment: commit (0x9DD2C0) resolves each newly
 	// set bit, splits that entry's XP evenly among the recruits assigned to it,
 	// and adds its Reward to the florins.
+	//
+	// **The table has 25 entries**; 0x01FFFFFF is all of them, 36,000 florins
+	// and 27,900 XP.
+	//
+	// It is gated twice, which is why a real index can still do nothing. The
+	// render pass (0xA049A8) drops any contract whose assignment the player has
+	// not unlocked, before the bit is tested; and the XP is divided among the
+	// recruits assigned to it (0x9DD448), so with nobody assigned only the
+	// florins are paid.
 	Contracts uint32
 
-	// Assassins is the per-recruit experience list. Empty is valid and is what
-	// "no recruit was trained in Project Legacy" looks like.
+	// Assassins is the per-recruit experience list. Empty is valid, and for a
+	// server with one profile it is the only correct value.
+	//
+	// **There is no table to aim at.** These entries are save state rather than
+	// shipped data: the field carries the 0x00000000 descriptor tag where every
+	// sibling carries 0x02000001, ACFacebookAssassinEntry appears nowhere in any
+	// of the 38 disc archives, and commit resolves each Index against the
+	// player's live recruit roster (0x9DD570), granting nothing on a miss.
+	//
+	// So no id can be known in advance. The only source is the console, which
+	// reports its roster back on UpdateAssassins -- which is why that handler
+	// decodes and logs what it receives.
 	Assassins []FacebookAssassin
 }
 

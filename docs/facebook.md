@@ -316,9 +316,78 @@ somewhere else. Numbers accept `0x` and `0b` prefixes.
 | `ACB_FACEBOOK_SGID` | 1 | The save handle. Must not be zero. |
 | `ACB_FACEBOOK_CASH` | 0 | Florin lifetime total. |
 | `ACB_FACEBOOK_COLLECTIONS` | 0 | Non-zero grants both capes, once, irreversibly. |
-| `ACB_FACEBOOK_LANDMARKS` | 0 | Bitmask, e.g. `0xFF`. |
-| `ACB_FACEBOOK_CONTRACTS` | 0 | Bitmask. |
-| `ACB_FACEBOOK_ASSASSINS` | empty | `id:xp,id:xp` — e.g. `3:1200,7:40`. |
+| `ACB_FACEBOOK_LANDMARKS` | 0 | 13 bits. Everything is `0x1FFF`. |
+| `ACB_FACEBOOK_CONTRACTS` | 0 | 25 bits. Everything is `0x01FFFFFF`. |
+| `ACB_FACEBOOK_ASSASSINS` | empty | `id:xp,id:xp`. **Leave empty** — see below. |
+
+### The three tables, read out of the shipped data
+
+They are in `dataps3.forge`, entry 28, `Game Bootstrap Settings` — **not** in `dataps3_acr_rome.forge`
+or `dataps3_extra.forge`, where one would look first. The title update does not replace that archive,
+so 01.00 and 01.01 read the same bytes. Reading it needed an LZO1X decoder and a container framed
+differently from the `.cxb` one: big-endian, `u64` magic `0x1004FA9957FBAA33`, codec 1.
+
+Serialisation is schema-driven off the class table in the executable, and the deciding detail is the
+member descriptor's `+0x00` tag: **`0x02000001` means the field is in the shipped data,
+`0x00000000` means it is runtime or save state only.**
+
+**Landmarks** — `ACFacebookLandmarkEntry`, CRC `0x935FDC80`, 16 bytes, **13 entries**. Full mask
+`0x1FFF`, total **174,750 florins**.
+
+| bit | ƒ | | bit | ƒ | | bit | ƒ |
+|---:|---:|---|---:|---:|---|---:|---:|
+| 0 | 20,500 | | 5 | 12,300 | | 10 | 12,200 |
+| 1 | 11,000 | | 6 | 10,500 | | 11 | 17,000 |
+| 2 | 17,000 | | 7 | **10,000** | | 12 | 11,750 |
+| 3 | 11,000 | | 8 | 10,500 | | | |
+| 4 | 20,000 | | 9 | 11,000 | | | |
+
+The grant is **pure cash**: commit reads `Reward`, sets `Unlocked` and adds to the purse. It never
+touches the `WorldUpgradeSettings` the entry points at, so nothing is renovated.
+
+Their names could not be recovered — each entry's display name is empty and resolves through an
+`OasisLineID` into `LocalizationPackage_English`, which is Huffman-compressed. What identifies them
+instead is that each is a `WorldUpgradeSettings` object with a known **renovation price**, and those
+are on the wikis: 49,750 / 29,000 / 46,200 / 27,000 / 38,100 / 30,300 / 28,400 / 28,350 / 28,700 /
+27,200 / 30,200 / 35,000 / 29,750 for bits 0–12. Match that column to name a bit.
+
+**Contracts** — `ACFacebookContractEntry`, CRC `0x3AE0F1D7`, 20 bytes, **25 entries**. Full mask
+`0x01FFFFFF`, **36,000 florins and 27,900 XP**. Rewards cluster at 500/1,000/1,500/2,000 with bit 5
+paying 5,000 and 2,500 XP.
+
+**Assassins** — **there is no table.** `ACFacebookDataManager.Assassins` carries the `0x00000000` tag
+where every sibling carries `0x02000001`; `ACFacebookSaveGameData.Assassins` carries `0x02000001`, so
+it lives in the save; and `ACFacebookAssassinEntry` (CRC `0xD8937B27`) appears **zero times in all 38
+archives**. The commit resolves each `Index` through the player's live recruit roster at `0x9DD570`
+and grants nothing on a miss.
+
+So **no id is knowable server-side and none can be published**. The only source is the client: method
+7 `UpdateAssassins` reports the player's roster back to us. A per-player implementation would record
+those ids and echo them with higher XP; a single shared profile cannot.
+
+One correction to §7 above: "an id no entry carries is ignored" is not quite right. A miss at
+`0xA04C9C` *creates* an entry with that index and zero XP. The filter is the roster lookup at commit,
+not the match at render.
+
+### The gates, which is why guessing failed
+
+Both masks are gated before the bit is even tested, and this is what produced "no new awards
+available" from indexes that were real:
+
+- **Contracts** (`0xA049A8`–`0xA049C0`): the entry's `ContractAssignment` must be present *and* that
+  record's byte at `+0x20` non-zero. A contract the player has not unlocked in their Brotherhood is
+  dropped silently. The XP is gated again separately — `0x9DD448` divides it among the recruits
+  assigned to that contract, so with nobody assigned only the florins are paid.
+- **Landmarks** (`0xA048D8`–`0xA048F8`): the entry's `WorldUpgradeSettings` must be in the loaded
+  world's upgrade list, which in Rome it is.
+
+**So landmarks are the field to test first.** Their gate is satisfied in ordinary play; contracts
+additionally need the assignment unlocked in that save.
+
+The bitmask reading survives contact with the data. 13 and 25 both fit a `u32`, and both loops are
+bounded by the array count (`0xA04900`, `0xA04A4C`), so bits past the end are **never examined** —
+setting them is inert rather than harmful. Send exact masks anyway: `0xFFFFFFFF` would be safe and
+dishonest, claiming grants that cannot happen.
 
 The defaults link successfully and grant nothing, so the whole sequence can be watched end to end —
 the page should reach `FacebookRefresh` rather than `FacebookNotLinked` — before anything irreversible
