@@ -43,14 +43,22 @@ The built artefacts are force-added on a branch of their own:
 git checkout uplay-package
 ```
 
-One commit per stage, each touching only `Main.pkz.cpf` and `Main.pkg`, each recording its own
-checksums in the commit message:
+**The branch is orphaned.** It shares no history with `master` — it is five commits, each holding
+nothing but `Main.pkz.cpf` and `Main.pkg`, so checking it out gets you the package and none of the
+source tree. One commit per stage, with its checksums in the commit message:
 
 | commit | contains | `Main.pkz.cpf` sha1 |
 |---|---|---|
-| `725ed67` | edits 1–3: bootstrap, highlight, splash | `89b48395322aa2589f39fa861cd3575fdb34828b` |
-| `53c8d7c` | + edit 4: the account strip | `bbdbffd2e3a268eb5f6a4c2d16a4e45ad86fe158` |
-| `495f612` | + edits 5–6: the avatar, optional | `2ed6fdb9d0e71ff940fc3f6f3d7eab61b7cc4be0` |
+| `f1ef6f9` | edits 1–3: bootstrap, highlight, splash | `89b48395322aa2589f39fa861cd3575fdb34828b` |
+| `afdbd03` | + edit 4: the account strip | `bbdbffd2e3a268eb5f6a4c2d16a4e45ad86fe158` |
+| `6f87f9b` | + edits 5–6: the avatar, optional | `2ed6fdb9d0e71ff940fc3f6f3d7eab61b7cc4be0` |
+| `0913014` | + edit 7: the Uplay logo | `bb495a65b649ce65af0b692e7e5cbd083717f146` |
+| `9591630` | + edit 8: the button-prompt bar | `a18798d83a590c0cfe1d8a63564eda3d42bac8db` |
+
+**Build on `master`, never on the branch.** The branch has no tools on it at all now, which is the
+point: there is nothing there to build with, and nothing to go stale. An earlier version of this
+branch carried a copy of the whole source tree, and building while it was checked out silently used a
+`gearbig` that predated the name-table fix and produced a corrupt archive.
 
 To install any stage without building anything:
 
