@@ -517,22 +517,23 @@ func (s *Service) handleGetUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	name, email, country := s.identity(r.Context(), principal, true)
+	who := s.identity(r.Context(), principal, true)
 	avatar, quote := s.profile(r.Context(), principal)
 
 	s.log.InfoContext(r.Context(), "uplay user requested",
-		"principal", principal, "username", name, "avatar", avatar)
+		"principal", principal, "username", who.Name, "avatar", avatar,
+		"optInUbisoft", who.OptInUbisoft, "optInThirdParty", who.OptInThirdParty)
 
 	s.write(w, r, user{
 		NS:       contractNS,
 		UserID:   r.PathValue("userId"),
-		UserName: name,
+		UserName: who.Name,
 		// A first and last name are shown on the profile page. There is no
 		// real name behind a console account, so the online ID stands in
 		// rather than inventing one.
-		FirstName: name,
+		FirstName: who.Name,
 		LastName:  "",
-		Email:     email,
+		Email:     who.Email,
 		// A date has to be present and comfortably in the past: the overlay is
 		// believed to refuse players it thinks are under age, and this is the
 		// one place a date is asked for.
@@ -551,10 +552,13 @@ func (s *Service) handleGetUser(w http.ResponseWriter, r *http.Request) {
 		// The registered country, upper-cased by identity because the console
 		// registers a lower-case code and the overlay's table is keyed the other
 		// way. "US" only when nobody is registered.
-		CountryCode:     country,
-		IsUplayUser:     true,
-		OptInUbisoft:    false,
-		OptInThirdParty: false,
+		CountryCode: who.Country,
+		IsUplayUser: true,
+		// The two boxes the player ticked on the registration screen, shown back
+		// to them under Account > Notifications. These were hardcoded false, so
+		// the page reported both unchecked however they had been answered.
+		OptInUbisoft:    who.OptInUbisoft,
+		OptInThirdParty: who.OptInThirdParty,
 		// The avatar is an identifier into iconList.xml, not an image address,
 		// so sending it costs nothing here; the browser resolves it against the
 		// collection it already built. An earlier note said it was omitted
@@ -1101,25 +1105,30 @@ func (s *Service) history(ctx context.Context, principal uint32, game string) bo
 // and only when an account of type "psn" is present. UserName is read on PC
 // alone and is sent only for completeness.
 func (s *Service) bootstrapUser(ctx context.Context, principal uint32, identified bool) bootstrapUser {
-	name, email, country := s.identity(ctx, principal, identified)
+	who := s.identity(ctx, principal, identified)
 	avatar, quote := s.profile(ctx, principal)
 
 	return bootstrapUser{
 		ID:       strconv.FormatUint(uint64(principal), 10),
-		UserName: name,
+		UserName: who.Name,
 		// A console player has no Ubisoft profile to draw these from, and
 		// nothing gates on them; they are shown on the profile page and
 		// nowhere else.
-		FirstName:   name,
+		FirstName:   who.Name,
 		LastName:    "",
-		Email:       email,
+		Email:       who.Email,
 		BirthDate:   "1980-01-01T00:00:00",
 		Gender:      "M",
-		CountryCode: country,
+		CountryCode: who.Country,
 		// This is the flag that separates a Uplay member from someone who has
 		// only played offline. False sends the overlay to an enrolment flow
 		// with nowhere to go.
 		IsUplayUser: true,
+		// The registration checkboxes. These fields existed here and were never
+		// assigned, so they went out false however the player had answered --
+		// the same defect as the one on the user document.
+		OptInUbisoft:    who.OptInUbisoft,
+		OptInThirdParty: who.OptInThirdParty,
 		Profile: []userProfileField{
 			{Field: "avatar", Value: avatar},
 			{Field: "quote", Value: quote},
@@ -1199,7 +1208,20 @@ func (s *Service) account(ctx context.Context, principal uint32) (int64, bool) {
 	return id, found
 }
 
-// identity is who the overlay should say this player is.
+// identity is what the overlay is told about who is asking.
+type identity struct {
+	Name    string
+	Email   string
+	Country string
+
+	// OptInUbisoft and OptInThirdParty are the two checkboxes on the
+	// registration screen, shown back to the player under
+	// Account > Notifications.
+	OptInUbisoft    bool
+	OptInThirdParty bool
+}
+
+// identity resolves who the overlay should say this player is.
 //
 // A player who has registered a Ubisoft account is that account -- its username
 // and its e-mail -- because that is the identity they chose and the one the
@@ -1212,29 +1234,35 @@ func (s *Service) account(ctx context.Context, principal uint32) (int64, bool) {
 // account is registered deliberately and has a password behind it. Reporting
 // the first while the player is signed in to the second is what made a
 // freshly-registered "sstreight" appear in the overlay as "comradesean".
-func (s *Service) identity(ctx context.Context, principal uint32, identified bool) (name, email, country string) {
-	name, email, country = "Player", "", "US"
+func (s *Service) identity(ctx context.Context, principal uint32, identified bool) identity {
+	who := identity{Name: "Player", Country: "US"}
 	if !identified || s.cfg.Store == nil {
-		return name, email, country
+		return who
 	}
 
 	if a, found, err := s.cfg.Store.UbiAccountForPrincipal(ctx, principal); err != nil {
 		s.log.ErrorContext(ctx, "reading the registered Ubisoft account failed",
 			"principal", principal, "err", err)
 	} else if found {
+		who.Name, who.Email = a.Username, a.Email
 		if a.CountryCode != "" {
 			// The console registers a lower-case country and the overlay looks
 			// the code up in a table keyed the other way.
-			country = strings.ToUpper(a.CountryCode)
+			who.Country = strings.ToUpper(a.CountryCode)
 		}
-		return a.Username, a.Email, country
+		// The two boxes on the registration screen. They are the player's answer
+		// to a question they were asked, so the notifications page has to show
+		// back what they said -- it was reporting both unchecked however they
+		// were ticked, because these were hardcoded false at both call sites.
+		who.OptInUbisoft, who.OptInThirdParty = a.OptIn, a.ThirdPartyOptIn
+		return who
 	}
 
 	// Not registered: the console it is.
 	if acct, found, err := s.cfg.Store.AccountByPrincipal(ctx, principal); err == nil && found && acct.OnlineID != "" {
-		name = acct.OnlineID
+		who.Name = acct.OnlineID
 	}
-	return name, email, country
+	return who
 }
 
 // identifies reports whether a leading path segment is a player rather than a

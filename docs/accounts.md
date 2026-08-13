@@ -76,6 +76,24 @@ on a field the player cannot see is wrong: username 3–15 characters; e-mail at
 `@` at index ≥1 and the last `.` at ≥4; password with at least one digit and one non-digit, capped at
 16 by the field itself.
 
+### The notification checkboxes
+
+The two boxes on the registration screen — "exclusive content and offers about Ubisoft titles" and
+"exclusive content from Ubisoft partners" — are stored on the account as `opt_in` and
+`third_party_opt_in`, and shown back to the player under **Uplay > Account > Notifications**.
+
+Both were reported unchecked however they had been ticked. `OptInUbisoft` and `OptInThirdParty` were
+hardcoded `false` on the user document and never assigned at all on the bootstrap document, so the
+answer was written down at registration and then never read.
+
+They round-trip through the same columns in both directions. An edit posted from the overlay arrives
+as an ordinary `KeyValuePair`, and `UpdateUbiProfile` recognises the two names and writes the columns
+rather than filing them as profile rows — otherwise registration and the edit page would write to
+different places and the page would keep showing whatever was ticked at registration. Which spelling
+the overlay posts for a checked box is not established, so the usual forms are all accepted; anything
+that does not read as a boolean is stored as a profile field instead of being dropped, so an
+unexpected spelling can be found by looking.
+
 ### The welcome page, and why it needs a memory
 
 After a registration *and* after a sign-in, the link app shows the same page. Its heading is

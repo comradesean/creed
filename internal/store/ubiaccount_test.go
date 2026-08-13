@@ -225,3 +225,61 @@ func TestDeletingAPlayerRemovesTheLink(t *testing.T) {
 		t.Errorf("%d links survived the player they belonged to", links)
 	}
 }
+
+// The notification checkboxes have to round-trip: registration writes them to
+// ubi_accounts, so an edit from the overlay must land in the same columns.
+// Stored as ordinary profile rows they would be written to one place and read
+// from another, and the page would go on showing whatever was ticked at
+// registration however the player changed it.
+func TestUpdateUbiProfileWritesTheOptInColumns(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	created, err := s.CreateUbiAccount(ctx, registration(), 100)
+	if err != nil {
+		t.Fatalf("creating: %v", err)
+	}
+	id := created.ID
+	if !created.OptIn || !created.ThirdPartyOptIn {
+		t.Fatalf("the fixture does not opt in; this test has nothing to turn off")
+	}
+
+	if err := s.UpdateUbiProfile(ctx, id, map[string]string{
+		"optinubisoft":    "false",
+		"optinthirdparty": "0",
+	}, 200); err != nil {
+		t.Fatalf("updating: %v", err)
+	}
+	if a, _, _ := s.UbiAccountByLogin(ctx, "comradesean"); a.OptIn || a.ThirdPartyOptIn {
+		t.Errorf("opt-ins = %v/%v, want both false", a.OptIn, a.ThirdPartyOptIn)
+	}
+
+	// And back on again, through different spellings.
+	if err := s.UpdateUbiProfile(ctx, id, map[string]string{
+		"optinubisoft":    "True",
+		"optinthirdparty": "yes",
+	}, 300); err != nil {
+		t.Fatalf("updating: %v", err)
+	}
+	if a, _, _ := s.UbiAccountByLogin(ctx, "comradesean"); !a.OptIn || !a.ThirdPartyOptIn {
+		t.Errorf("opt-ins = %v/%v, want both true", a.OptIn, a.ThirdPartyOptIn)
+	}
+
+	// A value that is not a boolean is kept as a profile field rather than
+	// dropped, so an unexpected spelling can be found by looking.
+	if err := s.UpdateUbiProfile(ctx, id, map[string]string{
+		"optinubisoft": "perhaps",
+	}, 400); err != nil {
+		t.Fatalf("updating: %v", err)
+	}
+	fields, err := s.UbiProfile(ctx, id)
+	if err != nil {
+		t.Fatalf("reading the profile: %v", err)
+	}
+	if fields["optinubisoft"] != "perhaps" {
+		t.Errorf("an unparseable opt-in was dropped; profile = %v", fields)
+	}
+	if a, _, _ := s.UbiAccountByLogin(ctx, "comradesean"); !a.OptIn {
+		t.Error("an unparseable opt-in changed the column")
+	}
+}

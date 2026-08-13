@@ -233,6 +233,32 @@ func (s *Store) SignedInPrincipal(ctx context.Context) (uint32, bool, error) {
 // field and is stored as one, including fields we do not recognise: the client
 // sends only what the player changed, and an unknown name is far more likely a
 // page nobody has implemented yet than anything to be defended against.
+// optInColumn maps the field names the overlay posts onto the account columns
+// registration fills. The keys are lower-cased, as UpdateUbiProfile's map is.
+//
+// The column names are literals rather than anything derived from the request:
+// they are interpolated into the statement, so they must never come from a
+// caller.
+var optInColumn = map[string]string{
+	"optinubisoft":    "opt_in",
+	"optinthirdparty": "third_party_opt_in",
+}
+
+// parseBool reads the spellings a checkbox might arrive as.
+//
+// Which one the overlay actually sends is not established -- these are the two
+// boxes on the registration screen and nobody has yet watched the edit page post
+// them -- so the common forms are all accepted rather than guessing at one.
+func parseBool(v string) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "t", "true", "yes", "y", "on":
+		return true, true
+	case "0", "f", "false", "no", "n", "off":
+		return false, true
+	}
+	return false, false
+}
+
 func (s *Store) UpdateUbiProfile(ctx context.Context, id int64, fields map[string]string, now int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -248,6 +274,25 @@ func (s *Store) UpdateUbiProfile(ctx context.Context, id int64, fields map[strin
 				return fmt.Errorf("store: updating the Ubisoft e-mail: %w", err)
 			}
 			continue
+		}
+
+		// The two notification checkboxes have columns of their own, because
+		// registration writes them there. Left as profile rows they would be
+		// written to one place and read from another, and the page would keep
+		// showing whatever was ticked at registration however it was changed.
+		//
+		// A value that does not read as a boolean falls through and is stored as
+		// an ordinary profile field, so nothing is silently dropped and the
+		// unexpected spelling is there to be looked at.
+		if column, ok := optInColumn[field]; ok {
+			if on, ok := parseBool(value); ok {
+				if _, err := tx.ExecContext(ctx,
+					`UPDATE ubi_accounts SET `+column+` = ?, updated = ? WHERE id = ?`,
+					on, now, id); err != nil {
+					return fmt.Errorf("store: updating %s: %w", column, err)
+				}
+				continue
+			}
 		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO ubi_profile (account, field, value, updated) VALUES (?, ?, ?, ?)
