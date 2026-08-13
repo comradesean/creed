@@ -7,7 +7,7 @@ Everything established about the Uplay rewards path, including what turned out t
 | Piece | Status |
 |---|---|
 | `UplayWin.GetRewards` (RMC `0x78` m5) | implemented, served from the player database |
-| `UplayWin` method 7 | solved: a list of actions. Implemented from the catalog, completions marked |
+| `UplayWin` method 7 | solved, and it is the **link app's** call, not the overlay's: only its length is read, and that picks the welcome page's new-account text |
 | The overlay package | bootstrap restored, hover fixed, splash recovered — see [uplay-package.md](uplay-package.md) |
 | `UplayWin` method 11 | solved: it returns one string, and any well-formed string is accepted |
 | Every other arm of `0x78` | reply shapes read; see the table under [The RMC side](#the-rmc-side) |
@@ -36,7 +36,7 @@ over RMC and do not need the overlay at all.
 | Surface | Transport | Who calls it | What it is for |
 |---------|-----------|--------------|----------------|
 | `UplayWin.GetRewards` | RMC `0x78`, secure port | the game, at every boot | learning what the player owns |
-| `UplayWin` method 7 | RMC `0x78` | the overlay | learning what the player has earned units for |
+| `UplayWin` method 7 | RMC `0x78` | the link app, once | telling a new registration from a returning sign-in |
 | Profile services REST | HTTP, port 80 | `UPlayBrowser.ppu.self` | browsing, earning and buying |
 
 Neither needs a host or port of its own. The REST calls arrive on the same listener as the online
@@ -943,8 +943,22 @@ given, so an absolute one comes back as a request for the content base with a wh
 end. The carousel in the package's `config.xml` had been proving this all along — its `imageSrc`
 paths are relative and they load.
 
-**`UplayWin` method 7** over RMC answers the same catalog with the same completions, so the overlay
-sees one story whether it asks over RMC or HTTP.
+**`UplayWin` method 7** is not part of that story, though it was recorded here as though it were. It
+is asked once, by the **link app**, and only the number of elements in the reply is read: the
+completion callback at `0x13EF94` in `UPlayBrowser.ppu.elf` stores `count != 0` into the link app
+controller at `+0x6C` and frees the list without reading an element. That byte picks the welcome
+page's text — non-empty gives "Congratulations, you now have your very own Ubisoft account!" with
+"you've just earned 10 Uplay Units", empty gives the returning player's "Thanks for playing with us!".
+
+The client issues the identical call from its registration tail and its sign-in tail, so it cannot
+say which happened; the server has to remember. `services.NewRegistrations` records a successful
+`CreateUbiAccount` and method 7 consumes the mark, answering with the catalog for a console that just
+registered and with an empty list for everyone else.
+
+Measured, because the attribution above was wrong: across eleven captured sessions method 7 appears
+only in the two where the link app ran and never in the nine without, while method 9 — which answers
+with the same list — appears in every one. The overlay's actions come from method 9 and the REST
+surface, so emptying method 7 costs it nothing.
 
 ## Dead ends and corrections
 

@@ -444,7 +444,11 @@ func run(ctx context.Context) error {
 
 	// The lobby cluster. Each is small, and answering them is what lets the
 	// multiplayer menu come up.
-	ubiAccounts := &services.UbiAccountManagement{Privacy: privacyText}
+	// Shared by the two services that between them answer "did this console just
+	// register": UbiAccountManagement records it, UplayWin method 7 is asked.
+	registrations := &services.NewRegistrations{}
+
+	ubiAccounts := &services.UbiAccountManagement{Privacy: privacyText, Registrations: registrations}
 	switch strings.ToLower(*accountLinked) {
 	case "auto", "":
 		ubiAccounts.AccountLinked = services.LinkedAuto
@@ -553,6 +557,7 @@ func run(ctx context.Context) error {
 	// Uplay browser writes to over HTTP. Without a database it stays empty,
 	// which is what a player who has bought nothing would see anyway.
 	uplayWin := services.NewUplayWin()
+	uplayWin.Registrations = registrations
 	uplayWin.Unknown11Value = *uplayM11
 	// The action list is the catalog itself, so it can be answered without a
 	// database; only who has completed what needs one.

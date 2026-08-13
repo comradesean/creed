@@ -120,6 +120,13 @@ func (s *Service) Entries() []Entry {
 
 		// Not referenced by the PS3 build, but read by the PC one. Unknown
 		// names are ignored, so serving them keeps one response valid for both.
+		//
+		// Confirmed rather than assumed: the browser carries exactly four bare
+		// key names, composed with the "uplay_" prefix at 0x487EE4 by the config
+		// accessor -- WebServiceBaseUrl, PackageBaseUrl, DynContentBaseUrl and
+		// DynContentSecureBaseUrl. Neither of the two below occurs anywhere in
+		// UPlayBrowser.ppu.elf in any encoding, so nothing on this console can
+		// ask for them.
 		{Name: "uplay_DownloadServiceUrl", Values: []string{base + "/UplayServices/UplayFacade/DownloadServicesRESTXML.svc/REST/XML/?url="}},
 		{Name: "uplay_LinkappBaseUrl", Values: []string{base + "/u/Uplay/Packages/linkapp/1.1/"}},
 	}

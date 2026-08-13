@@ -195,6 +195,13 @@ type UplayWin struct {
 	// It is nil until a player database is configured.
 	ActionLookup func(ctx context.Context, principal uint32) ([]UplayAction, error)
 
+	// Registrations is where UbiAccountManagement records a console that has
+	// just created an account. Method 7 is the only reader: its reply's length
+	// is what tells the link app's welcome page whether to congratulate the
+	// player on a new account or welcome them back. Nil answers method 7 with
+	// the catalog as it always did, which reads as "new account" every time.
+	Registrations *NewRegistrations
+
 	// Unknown11 selected the encoding method 11 answered with, back when the
 	// type was unknown. It is kept so an old command line still runs.
 	Unknown11 Unknown11Reply
@@ -285,7 +292,25 @@ func (u *UplayWin) Service() *rmc.Service {
 	}
 }
 
-// unknown7 answers method 7 with the action catalog.
+// unknown7 answers method 7, which only the link app asks, and answers it with
+// the action catalog when this console has just registered and with nothing when
+// it has not.
+//
+// **The count is the whole answer.** The link app issues this once, from its
+// registration tail and its sign-in tail, and the completion callback at
+// 0x13EF94 stores `count != 0` into the controller at +0x6C and frees the list
+// without reading an element. That byte picks the welcome page's text: non-empty
+// gives "Congratulations, you now have your very own Ubisoft account!" over
+// "you've just earned 10 Uplay Units", empty gives the returning player's
+// "Thanks for playing with us!". Since the client asks the identical question
+// from both paths, the server is the only thing that can tell them apart, which
+// is what NewRegistrations is for.
+//
+// It was recorded here as the call the overlay learns its completed actions
+// from. It is not: across eleven captured sessions method 7 appears only in the
+// two where the link app ran, and never in the nine without, while method 9 --
+// which answers with the same list -- appears in every one. So emptying this
+// costs the overlay nothing.
 //
 // The culture name is decoded and logged rather than acted on. There is one
 // catalog and it is written in one language, so translating on it would mean
@@ -294,11 +319,25 @@ func (u *UplayWin) Service() *rmc.Service {
 func (u *UplayWin) unknown7(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	culture, _ := qtypes.NewReader(req.Body).String()
 
-	actions := u.actions(ctx)
+	// Without somewhere to have recorded it, the two cases cannot be told apart,
+	// so the catalog goes out as it always did. That reads as "new account"
+	// every time, which is the behaviour this replaced -- wrong, but no more
+	// wrong than before, and better than telling a genuinely new player their
+	// account is old.
+	registered := u.Registrations == nil
+	if u.Registrations != nil && ctx.Account != nil {
+		registered = u.Registrations.Take(ctx.Account.PID)
+	}
+
+	var actions []UplayAction
+	if registered {
+		actions = u.actions(ctx)
+	}
 
 	ctx.Logger().Info("uplay actions requested",
 		"peer", ctx.Peer, "culture", culture, "count", len(actions),
-		"note", "the layout is read from the decoder; what the fields mean is inferred from GetRewards")
+		"justRegistered", registered,
+		"note", "only the link app asks this, and only the count is read: it picks the new-account welcome text over the returning one")
 
 	return writeUplayActions(actions), nil
 }

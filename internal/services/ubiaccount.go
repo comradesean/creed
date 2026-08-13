@@ -110,6 +110,12 @@ type UbiAccountManagement struct {
 	// client empty.
 	Privacy string
 
+	// Registrations is where a successful registration is recorded, so that the
+	// welcome page shown moments later says the player just signed up rather
+	// than welcoming them back. Shared with UplayWin, which answers the call
+	// that asks. Nil simply means nobody is told.
+	Registrations *NewRegistrations
+
 	// RejectBadPassword decides what a failed sign-in puts on the wire.
 	//
 	// Method 4's whole reply is its emptiness, so there is no field in which to
@@ -535,6 +541,14 @@ func (u *UbiAccountManagement) createAccount(ctx *rmc.Context, req *rmc.Message)
 		writeAccountResult(w, nil, problems)
 		return w.Bytes(), nil
 	}
+
+	// The account exists now. Remember it, because the welcome page the link app
+	// is about to show asks whether this console just registered, and it asks in
+	// a way that cannot distinguish the two paths itself -- see NewRegistrations.
+	if u.Registrations != nil && ctx.Account != nil {
+		u.Registrations.Mark(ctx.Account.PID)
+	}
+
 	writeAccountResult(w, u.account(ctx), nil)
 	return w.Bytes(), nil
 }

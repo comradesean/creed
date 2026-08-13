@@ -65,6 +65,28 @@ on a field the player cannot see is wrong: username 3–15 characters; e-mail at
 `@` at index ≥1 and the last `.` at ≥4; password with at least one digit and one non-digit, capped at
 16 by the field itself.
 
+### The welcome page, and why it needs a memory
+
+After a registration *and* after a sign-in, the link app shows the same page. Its heading is
+unconditional — "Congratulations, you now have your very own Ubisoft account!" is shown to a returning
+player too, on retail as here, and it is in the disc's own locale table so it is not ours to change.
+The paragraph below it is what differs: `IGA_Confirmation_textbody` says "you've just earned 10 Uplay
+Units", `IGA_Reconfirmation_textbody` says "Thanks for playing with us!".
+
+Which one is chosen comes down to **the number of elements in `UplayWin` method 7's reply**. The
+completion callback at `0x13EF94` stores `count != 0` into the controller at `+0x6C` and frees the
+list unread. The controller's constructor initialises that byte to 1 (`0x1456C4`), matching the Flash
+default `UbiUserFirstWelcom = "1"`, so the new-account text is what you get unless we say otherwise.
+
+The client asks the identical question from both paths, so only the server can tell them apart.
+`services.NewRegistrations` records a successful `CreateUbiAccount`; method 7 consumes the mark and
+answers with the catalog for a console that just registered, and with an empty list for everyone else.
+The mark is in memory and is consumed by the first reading — the two calls are seconds apart in one
+session, and a mark that outlived a restart would tell a returning player they had just signed up.
+
+This is worth stating plainly because the server used to answer method 7 with the catalog every time,
+so every sign-in claimed the account was new and had just earned units it had not.
+
 ### The privacy statement
 
 Method 5 is called last, after the three checks, with the player's country and language — and the page

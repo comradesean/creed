@@ -196,12 +196,14 @@ func catalogAction(completed bool) UplayAction {
 	}
 }
 
-// Method 7 is where the overlay learns what the player has already done, and
-// so what the unit balance it shows was earned from. The reply has to decode
-// exactly, with nothing left over, or the overlay reads the next field off
-// whatever bytes follow.
-func TestUnknown7ServesTheActionCatalog(t *testing.T) {
+// Method 7 is the link app's, not the overlay's, and only the length of its
+// reply is read: it picks the welcome page's new-account text over the returning
+// one. A console that has just registered gets the catalog, so the count is
+// non-zero. The reply still has to decode exactly, with nothing left over.
+func TestUnknown7ServesTheActionCatalogAfterRegistering(t *testing.T) {
 	u := NewUplayWin()
+	u.Registrations = &NewRegistrations{}
+	u.Registrations.Mark(0x10000)
 	u.Actions = []UplayAction{catalogAction(false)}
 	u.ActionLookup = func(_ context.Context, principal uint32) ([]UplayAction, error) {
 		if principal != 0x10000 {
@@ -235,11 +237,58 @@ func TestUnknown7ServesTheActionCatalog(t *testing.T) {
 	}
 }
 
-// An action nobody has completed still exists, so the catalog goes out whole
-// even when there is no player to attribute progress to. This is where method 7
-// parts company with GetRewards, which reports only what is owned.
-func TestUnknown7ServesTheCatalogWithoutAnAccount(t *testing.T) {
+// A console that signed in rather than registered gets an empty list, which is
+// what tells the welcome page to say "Thanks for playing with us" instead of
+// congratulating them on an account they have had for weeks.
+//
+// The count is the entire meaning of this reply, so an empty list is not a
+// failure to answer -- it is the answer.
+func TestUnknown7IsEmptyForAReturningPlayer(t *testing.T) {
 	u := NewUplayWin()
+	u.Registrations = &NewRegistrations{} // nothing marked: this console signed in
+	u.Actions = []UplayAction{catalogAction(false)}
+	u.ActionLookup = func(context.Context, uint32) ([]UplayAction, error) {
+		t.Error("looked up completions for a returning player; only the count matters here")
+		return nil, nil
+	}
+
+	r := qtypes.NewReader(dispatchUnknown7(t, u, &rmc.Account{PID: 0x10000}, "en-US"))
+	n, err := r.ListLen()
+	if err != nil {
+		t.Fatalf("reading the action count: %v", err)
+	}
+	if n != 0 {
+		t.Errorf("returned %d actions, want 0; a non-empty reply claims the account is new", n)
+	}
+	if r.Remaining() != 0 {
+		t.Errorf("%d bytes left after the count, want 0", r.Remaining())
+	}
+}
+
+// A registration is answered once. The welcome page is shown once, and by the
+// next call the player is returning like anybody else.
+func TestUnknown7ForgetsARegistrationAfterAnswering(t *testing.T) {
+	u := NewUplayWin()
+	u.Registrations = &NewRegistrations{}
+	u.Registrations.Mark(0x10000)
+	u.Actions = []UplayAction{catalogAction(false)}
+
+	first := qtypes.NewReader(dispatchUnknown7(t, u, &rmc.Account{PID: 0x10000}, "en-US"))
+	if n, _ := first.ListLen(); n != 1 {
+		t.Fatalf("the registering console got %d actions, want 1", n)
+	}
+
+	second := qtypes.NewReader(dispatchUnknown7(t, u, &rmc.Account{PID: 0x10000}, "en-US"))
+	if n, _ := second.ListLen(); n != 0 {
+		t.Errorf("the second call got %d actions, want 0", n)
+	}
+}
+
+// Before login there is no principal, so there is nothing that could have just
+// registered. The call still has to be answered, and empty is the answer.
+func TestUnknown7IsEmptyWithoutAnAccount(t *testing.T) {
+	u := NewUplayWin()
+	u.Registrations = &NewRegistrations{}
 	u.Actions = []UplayAction{catalogAction(false)}
 	u.ActionLookup = func(context.Context, uint32) ([]UplayAction, error) {
 		t.Error("looked up completions for a caller with no identity")
@@ -247,22 +296,18 @@ func TestUnknown7ServesTheCatalogWithoutAnAccount(t *testing.T) {
 	}
 
 	r := qtypes.NewReader(dispatchUnknown7(t, u, nil, "en-US"))
-	n, err := r.ListLen()
-	if err != nil {
-		t.Fatalf("reading the action count: %v", err)
-	}
-	if n != 1 {
-		t.Fatalf("returned %d actions, want 1", n)
-	}
-	if got := readAction(t, r); got.Platforms[0].Completed {
-		t.Error("an unidentified caller was told the action is completed")
+	if n, err := r.ListLen(); err != nil || n != 0 {
+		t.Errorf("count = %d (%v), want 0", n, err)
 	}
 }
 
-// A database that cannot be read costs the player their progress marks, not the
-// list itself.
+// A database that cannot be read costs the registering player their progress
+// marks, not the list itself -- which here means not the welcome text either,
+// since an empty list would tell them their new account is an old one.
 func TestUnknown7SurvivesAFailedActionLookup(t *testing.T) {
 	u := NewUplayWin()
+	u.Registrations = &NewRegistrations{}
+	u.Registrations.Mark(0x10000)
 	u.Actions = []UplayAction{catalogAction(false)}
 	u.ActionLookup = func(context.Context, uint32) ([]UplayAction, error) {
 		return nil, errors.New("database is on fire")
@@ -278,6 +323,19 @@ func TestUnknown7SurvivesAFailedActionLookup(t *testing.T) {
 	}
 	if got := readAction(t, r); got.Platforms[0].Completed {
 		t.Error("a failed lookup reported the action completed")
+	}
+}
+
+// Without a NewRegistrations nobody can be told apart, so the catalog goes out
+// as it always did. That reads as "new account" every time, which is the old
+// behaviour and is why the wiring exists.
+func TestUnknown7WithoutRegistrationsServesTheCatalog(t *testing.T) {
+	u := NewUplayWin()
+	u.Actions = []UplayAction{catalogAction(false)}
+
+	r := qtypes.NewReader(dispatchUnknown7(t, u, &rmc.Account{PID: 0x10000}, "en-US"))
+	if n, err := r.ListLen(); err != nil || n != 1 {
+		t.Errorf("count = %d (%v), want 1", n, err)
 	}
 }
 
