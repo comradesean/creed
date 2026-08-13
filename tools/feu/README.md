@@ -90,16 +90,23 @@ size for the archive. The server rewrites `<BigFile Size=…>` as it serves, but
 
 **The splash.** The sunset build replaced the package's splash bitmap with `old_gen_redirect.png`, the
 Ubisoft Club screen with the QR code. The entry keeps that name -- the SWF names it in a tag and the
-name is not worth moving -- but the picture in it is the original Uplay logo, recovered from the disc:
+name is not worth moving -- but the picture in it is the real Uplay splash, taken from the disc:
 
 ```sh
-ffmpeg -sseof -1 -i media/Movies/bink_uplaysplash.bik -vframes 1 -pix_fmt rgba \
-       assets/uplay/splash/uplay-splash.png
+python3 -c "from PIL import Image; Image.open('media/StartLoadingPage/Bitmaps/splashImg.png') \
+  .convert('RGBA').crop((384,152,1664,872)).save('assets/uplay/splash/uplay-splash.png')"
 ```
 
-That file is a Bink video in `UPlayBrowserMedia.ubf` on the disc, and the last frame is the logo it
-settles on. It comes out 1280x720 8-bit RGBA, which is what the replaced bitmap was and what the
-SWF's tag declares, so nothing else has to change.
+`splashImg.png` is a 2048x1024 power-of-two texture with the artwork sitting inside it at native
+size: the non-black region is **exactly 1280x720 at (384,152)**, so the crop needs no scaling and the
+result is 8-bit RGBA, which is what the replaced bitmap was and what `tag254 charID=351` declares.
+
+The first attempt used the last frame of `media/Movies/bink_uplaysplash.bik`, decoded with ffmpeg.
+It was the wrong picture for the job even though it was genuine: the disc's own splash page plays
+that video before this one is shown, so ending the animation and then re-displaying its final frame
+read as a stutter. `splashImg.png` is the finished lockup with the wordmark, which is what the
+animation resolves into rather than a still of it. The video is still the right source if an animated
+splash is ever attempted -- see `TODO/splash-video/`.
 
 **`highlight_font.py` is gone, and deliberately.** It repointed the hovered row's font from
 `ArialUplayMedium`, which nothing registers, to `Arial`, which everything does. It made no difference
