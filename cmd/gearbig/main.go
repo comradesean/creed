@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -203,9 +204,27 @@ func pack(dir, archive string) error {
 		}
 	}
 
+	// A file in the directory that the index does not name is an addition.
+	//
+	// It cannot simply be appended: the archive's own name list is one of its
+	// entries, so adding anything means rewriting that entry, which changes its
+	// length and moves everything after it. Add does all of that. Skipping it
+	// produces an archive that reads back with every name unresolvable, which
+	// is not an error the format reports -- the entries are all still there,
+	// just anonymous.
+	added, err := addUnindexed(dir, idx.Order, a)
+	if err != nil {
+		return err
+	}
+	if len(added) > 0 {
+		fmt.Fprintf(os.Stderr, "gearbig: adding %d file(s) the index did not list: %s\n",
+			len(added), strings.Join(added, ", "))
+	}
+
 	// Only move things when something actually changed length. Leaving the
 	// recorded offsets alone is what makes an untouched round trip exact.
-	if changed {
+	// Adding relaid the archive out already.
+	if changed && len(added) == 0 {
 		fmt.Fprintln(os.Stderr, "gearbig: a file changed length; recomputing the layout")
 		a.Relayout()
 	}
@@ -220,6 +239,43 @@ func pack(dir, archive string) error {
 
 	fmt.Printf("packed %d entries into %s (%d bytes)\n", len(a.Files), archive, len(out))
 	return nil
+}
+
+// addUnindexed adds every file under dir that the index does not already name,
+// and reports what it added.
+//
+// The walk is lexical, so the same directory always produces the same archive.
+// The index file itself is bookkeeping and never becomes an entry.
+func addUnindexed(dir string, indexed []string, a *gearbig.Archive) ([]string, error) {
+	known := make(map[string]bool, len(indexed))
+	for _, name := range indexed {
+		known[name] = true
+	}
+
+	var added []string
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		name := filepath.ToSlash(rel)
+		if name == indexName || known[name] {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if err := a.Add(name, data); err != nil {
+			return err
+		}
+		added = append(added, name)
+		return nil
+	})
+	return added, err
 }
 
 // replace swaps one entry's contents and writes a new archive.
