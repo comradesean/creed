@@ -861,6 +861,88 @@ Culture reaches the client in three places, all of them URL construction, and br
 also that the string table is selected by `gameLanguage` while the catalogue is selected by
 `culture`, so the two halves of the interface are chosen by different variables.
 
+## The bootstrap call, and the rest of what the server must answer
+
+Restoring the package's bootstrap only moves the stall. The chain then reaches
+`CallGlobalServiceCommand` and stops there unless the server answers it, so the package edits in
+[uplay-package.md](uplay-package.md) and the handlers below are two halves of one thing: **neither
+produces a working overlay alone.**
+
+### `XML/UplayUserId/{platform}/{gameCode}/{cultureName}/`
+
+The call the whole interface waits on. `CallGlobalServiceCommand` subscribes **only** `COMPLETE` and
+`ON_TIMEOUT`, never `FAILED` — so a non-200 reaches no listener at all and the chain stops with
+nothing logged on either side. A 200 with an empty body does the same. Both are silent, which is why
+`handleBootstrap` answers with a complete document even for a player it cannot identify rather than
+with a status code.
+
+`UplayUserId` is a **literal**, not an unsubstituted token: the ActionScript builds every URL as
+`webServiceBaseUrl + "XML/UplayUserId/" + …` and nothing rewrites it, so the retail service resolved
+identity from the session. This server has no session on that connection and resolves it from the
+most recent login instead (`store.CurrentPrincipal`) — the one place it guesses at identity, sound
+only because the overlay and the game share a console. A warning here once claimed substitution had
+failed; it never had, and `discfeu-map.md` had recorded the literal correctly all along.
+
+The reply, with every name read out of the overlay's own parser:
+
+```
+AccountBalance                                     int, at the root, not inside User
+UplayGames/Game     Code Name ImagesLocalized/ImageLocalized{Code Url}
+Games/Game          Code                            the games this player owns
+Actions/Achievement Code Name Description GameCode Value
+                    ImagesLocalized/ImageLocalized{Code Url}
+                    Platforms/AchievementPlatform{PlatformCode Completed SpecificKey}
+Rewards/Reward      Code Name Description GameCode Value RewardTypeName
+                    ImagesLocalized/ImageLocalized{Code Url}
+                    Platforms/RewardPlatformDataContract{PlatformCode Purchased}
+History/UserHistory Code Date Description GameCode GameName Name Type Value
+User                Id FirstName LastName Email BirthDate Gender CountryCode
+                    IsUplayUser OptInUbisoft OptInThirdParty UserName
+                    Profile/UserProfileData{Field Value}
+                    ExternalAccounts/ExternalAccount{ExternalAccountType}
+```
+
+The root element's name is never read. Every leaf is element text — the five `_build*` methods never
+touch `.attributes`.
+
+**Four ways to send a document that parses and still shows nothing.** None produces an error, a log
+line or an alert, which is why they are tests in `internal/uplay/bootstrap_test.go` rather than
+comments:
+
+- **The game code must be the one the request asked for.** The catalog's own `gameCode`
+  (`AC_BH_PS3_LT_MULTI_A`) is a different identifier for the same title. `UplayGames/Game/Code`,
+  `Games/Game/Code` and every action's and reward's `GameCode` have to match what the overlay asked
+  about, or `currentGame.id` is undefined and every list comes back empty.
+- **An empty element reads as `undefined`, not `""`.** The collections take identity from `Code`, and
+  `addItem` de-duplicates on it, so one item without a code collapses an entire list to a single
+  entry.
+- **Only the first platform child is read**, and its `PlatformCode` is never compared against
+  anything. Send the one you mean; sending several is a way to be misread.
+- **`AccountBalance` goes through `Number()`.** Absent, it is `NaN`, which renders as "NaN" and
+  compares false against every price, so nothing can be bought.
+
+Flags are compared against the literal `"true"` and nothing else counts — not `"True"`, not `"1"`.
+Go writes bools exactly that way. `IsUplayUser` must be true or the overlay offers an enrolment flow
+with nowhere to go, and on PS3 the displayed player name comes from the console and only when an
+`ExternalAccount` of type `psn` is present.
+
+### Three more that each cost a run
+
+**`getHelpSections` leads with a verb, not a player.** `XML/getHelpSections/{gameCode}/{platform}/{culture}/`
+has the same three-segment shape as the bootstrap call, so matching by shape alone answered the help
+request with a bootstrap document describing a game called PS3. It is a literal first segment now,
+and the shape match requires a real identifier in front of it. It answers with an empty
+`<ArrayOfSectionClient/>` — a 200 with a body, because `RetrieveHelpRootCommand` dispatches only from
+its success path and would otherwise stop the chain one link short of the carousel.
+
+**Artwork paths are relative.** The overlay prepends `dynContentBaseUrl` to whatever image URL it is
+given, so an absolute one comes back as a request for the content base with a whole URL glued on the
+end. The carousel in the package's `config.xml` had been proving this all along — its `imageSrc`
+paths are relative and they load.
+
+**`UplayWin` method 7** over RMC answers the same catalog with the same completions, so the overlay
+sees one story whether it asks over RMC or HTTP.
+
 ## Dead ends and corrections
 
 Recorded because each cost time and because two of them were asserted confidently before being

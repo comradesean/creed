@@ -3,6 +3,11 @@
 Everything done to the Uplay overlay package we serve, in enough detail to reproduce it byte for byte
 from the untouched original.
 
+**Scope.** This is the package only -- the `.feu` bytecode and the files inside the archive. The
+server also has to answer the calls the restored bootstrap then makes, and neither half produces a
+working overlay alone; that side is in [uplay.md](uplay.md) under "The bootstrap call, and the rest
+of what the server must answer".
+
 The package the console downloads is not the one Ubisoft shipped in 2010. It is the **2024 sunset
 build**, which still contains the whole 266-class application but has had its bootstrap severed and
 its splash replaced with a redirect to a website. Three edits put it back. None of them is a rewrite:
@@ -233,6 +238,25 @@ counts, because the count was right in the broken case.
 **Verify by names, not by size.** `gearbig verify` reports `named N of N`; anything less means the
 file list and the entries disagree, and the archive will fail on the console while looking fine on
 disk. The current build reports `named 121 of 121`.
+
+## Everything that differs, and nothing else
+
+Two entries out of 121, which is the whole of it:
+
+```sh
+gearbig extract assets/uplay/package-original/Main.pkz.cpf a
+gearbig extract assets/uplay/content/Packages/1.0.1/Main.pkz.cpf b
+diff -rq --exclude=gearbig-index.json a b
+```
+
+```
+Files a/Main/Bitmaps/old_gen_redirect.png and b/…    differ     <- edit 3
+Files a/Main/Main.feu                and b/…         differ     <- edits 1 and 2
+```
+
+Nothing is added, nothing is removed, and every other entry is byte-identical. That diff is the
+cheapest way to check a rebuild has not picked up anything it should not -- it catches a stray file
+in the build directory, which `pack` will happily include now that it no longer ignores them.
 
 ## Checking a rebuild
 
