@@ -8,14 +8,21 @@ Everything established about the Uplay rewards path, including what turned out t
 |---|---|
 | `UplayWin.GetRewards` (RMC `0x78` m5) | implemented, served from the player database |
 | `UplayWin` method 11 | solved: it returns one string, and any well-formed string is accepted |
-| Overlay login (`UplayUbiSignin`) | blocked on one byte the client sets itself; the gate is found, what runs it is not |
+| Overlay login | already succeeds. Read live: login status 2, gate byte 1 -- the console is signed in |
 | Overlay identity over RMC | fixed; `GetAccount` returns a real principal and GUID |
 | Package delivery (`Main.pkg`, `Main.pkz.cpf`) | served from a local mirror; the overlay loads and runs |
 | Profile services REST | implemented **against the disc-era API**, which the shipped package does not use |
-| Overlay rendering a usable page | **not reached.** It boots, then stops on a content-unavailable screen |
+| The login page's buttons | dead by construction: its commands are registered by a boot step we bypass |
+| Entitlements | **working.** Privileges unlock DLC in game, Drachen Armor observed |
+| Reward grants | built, never run. `GetRewards` has answered `count=0` in every session logged |
 
-The last two rows are the open problem, and they are the same problem: there are **two generations**
-of Uplay client, and this server implements the older one.
+Two things follow from the first and fifth rows together. The login page was a dead end rather than a
+hard problem: the console is already signed in, so the host never launches the link app whose commands
+that page calls, and no reply we could send would have changed it.
+
+The remaining gap in the overlay is the one in row four -- there are **two generations** of Uplay
+client, and this server implements the older one. That is separate from rewards, which reach the game
+over RMC and do not need the overlay at all.
 
 ## Two surfaces
 
