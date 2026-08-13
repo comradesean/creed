@@ -80,17 +80,33 @@ the plaintext after registering; it must not appear.
 intro field is named `email_mc` and labelled `IGA_Username`, so what arrives is whichever the player
 believed it was.
 
-**What a failed sign-in should put on the wire is not established.** The method's entire reply is its
-emptiness — success is signalled *by* the empty body — so refusing means returning an RMC error, and
-whether the console tolerates one here is arguable from the disassembly but unproven. The tolerated
-pair `{0x80030064, 0x80030065}` is registered on the Connect path; whether that filter is
-instance-scoped and so covers method 4 has not been shown.
+The method's entire reply is its emptiness — success is signalled *by* the empty body — so **refusing
+means returning an RMC error**, and for a while it was unproven whether the console tolerates one here.
+It does, and this is now read rather than assumed:
 
-So `-ubi-signin-reject` defaults to **false**, and false means: log loudly, answer success, and **sign
-nobody in**. That is the part that matters — a wrong password never links a principal to an account, so
-it can never make one player's progress serve another. Setting the flag true returns `0x80030065` as a
-deliberate experiment. Run it with an account already registered; the retreat from a wedged console is
-`-ubi-account-linked=yes` and a restart, which never reaches the sign-in screen.
+- The generic completion poll's failure branch at `0x13B728` (in `UPlayBrowser.ppu.elf`) reads the
+  error from `CallContext+0x2C`, splits it into facility and code, and calls the filter at `0x13ABA8`.
+  A non-zero answer branches to `0x13B7F4`, which returns **without touching `+0x84`**. Only the
+  fall-through sets `+0x84 = 3` and raises the fatal error object.
+- That filter rebuilds `0x80000000 | facility<<16 | code` and walks the intrusive list whose sentinel
+  is `RVOS+0xA4` — the list the Connect operation fills with exactly `0x80030064` and `0x80030065`.
+
+The list hangs off the RVOS *instance* and the branch consulting it is the generic one, so it covers
+every call on that instance and not only Login. That was the open question, and it is closed.
+
+So `-ubi-signin-reject` defaults to **true**, returning `ErrRendezVousInvalidUsername` (`0x80030064`)
+for an unknown login and `ErrRendezVousInvalidPassword` (`0x80030065`) for a bad password — which are
+precisely the two tolerated codes. **Any other code would kill the client's sequencer**, so the values
+are asserted in a test rather than left to the handler.
+
+Tolerated means the operation is left where it was, not that a message is shown: the sign-in step never
+completes and the screen does not advance. That is the right outcome for a wrong password.
+
+The old default answered success and signed nobody in. The second half was sound — a wrong password
+never linked anything, so it could never make one player's progress serve another — but the first half
+was worse than it looked. **The console believed the sign-in and congratulated the player on an account
+they had not signed in to**, for a wrong password and for a username that did not exist alike. Setting
+the flag false restores that behaviour; it never let anyone in, it only lied about it.
 
 ## `GetAccount` and the linked policy
 

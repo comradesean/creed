@@ -108,23 +108,39 @@ type UbiAccountManagement struct {
 	// existed.
 	Signin func(ctx context.Context, principal uint32, login, password string) (SigninResult, error)
 
-	// RejectBadPassword decides what a failed sign-in puts on the wire, and it
-	// is an experiment rather than a setting.
+	// RejectBadPassword decides what a failed sign-in puts on the wire.
 	//
 	// Method 4's whole reply is its emptiness, so there is no field in which to
-	// say no; the only way to refuse is an RMC error. Whether the client
-	// tolerates one here is **not established**. The two codes it is known to
-	// tolerate are registered on the Connect path, and whether that filter is
-	// scoped to the instance -- and so covers this call too -- is arguable from
-	// the disassembly and unproven. If it does not cover it, a refusal is fatal
-	// and the console has to be restarted.
+	// say no; the only way to refuse is an RMC error. This was left off by
+	// default while it was unknown whether the client tolerates one here, and
+	// the cost of that caution turned out to be worse than the risk: answering
+	// success tells the console the sign-in worked, and it congratulates the
+	// player on an account they did not sign in to. A wrong password and a
+	// username that does not exist both produced that.
 	//
-	// So the default is false: a wrong password is logged loudly and answered
-	// as though it succeeded, and **nothing is signed in**. The player is not
-	// let into anybody's account; they simply keep the console identity they
-	// arrived with. Turning this on is how the question gets answered, with a
-	// known-good account already in the database so that the retreat is
-	// -ubi-account-linked=yes and a restart.
+	// **It is now established that a refusal is tolerated**, in the overlay's
+	// own binary:
+	//
+	//   - The generic completion poll's failure branch at 0x13B728 reads the
+	//     error from CallContext+0x2C, splits it into facility and code, and
+	//     calls the filter at 0x13ABA8. On a non-zero answer it branches to
+	//     0x13B7F4, which returns **without** setting +0x84, so the sequencer
+	//     lives. Only the fall-through sets +0x84 = 3 and raises the fatal
+	//     error object.
+	//   - That filter rebuilds 0x80000000 | facility<<16 | code and walks the
+	//     intrusive list whose sentinel is RVOS+0xA4, which the Connect
+	//     operation fills with exactly 0x80030064 and 0x80030065.
+	//
+	// The list hangs off the RVOS instance and the branch that consults it is
+	// the generic one, so it covers every call on that instance rather than
+	// only Login -- which was the open question. The two codes this handler
+	// returns are those two codes.
+	//
+	// Tolerated means the step never completes, not that a message is shown:
+	// the operation is left where it was, so the sign-in screen does not
+	// advance. That is the correct outcome for a wrong password. Setting this
+	// false restores the old behaviour, which never signed anybody in either --
+	// it only lied about it.
 	RejectBadPassword bool
 }
 

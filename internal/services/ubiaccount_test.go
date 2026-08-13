@@ -347,17 +347,18 @@ func TestRegistrationRulesMatchTheScreen(t *testing.T) {
 	}
 }
 
-// A wrong password must not sign anybody in, whatever it answers on the wire.
+// A wrong password must not sign anybody in, and must say so.
 //
-// The answer itself is the open question: method 4's whole reply is its
-// emptiness, so refusing means an RMC error, and whether the client tolerates
-// one here is unproven. The default therefore answers success -- but nothing is
-// linked, which is the part that actually matters.
+// Both halves are asserted because the second was got wrong: answering success
+// left nothing signed in, which is the part that matters, but the console took
+// it at its word and congratulated the player on an account they had not signed
+// in to. Refusing is now the default and is known to be tolerated.
 func TestAWrongPasswordSignsNobodyIn(t *testing.T) {
 	var signedIn bool
+	result := SigninBadPassword
 	u := &UbiAccountManagement{
 		Signin: func(context.Context, uint32, string, string) (SigninResult, error) {
-			return SigninBadPassword, nil
+			return result, nil
 		},
 		Registered: func(context.Context, uint32) (*RegisteredAccount, error) {
 			if signedIn {
@@ -379,12 +380,38 @@ func TestAWrongPasswordSignsNobodyIn(t *testing.T) {
 		t.Error("a wrong password signed the console in")
 	}
 
-	// And with the experiment turned on it refuses, with the code the client is
-	// known to tolerate on at least one other path.
+	// And when it refuses, it must refuse with one of exactly two codes.
+	//
+	// This is not a preference. The overlay's Connect operation registers
+	// 0x80030064 and 0x80030065 into the tolerated-error list at RVOS+0xA4, and
+	// the failure branch at 0x13B728 kills the sequencer for anything else. Any
+	// other code here is a console that has to be restarted, so the values are
+	// asserted rather than the mere fact of an error.
 	u.RejectBadPassword = true
-	if _, err := callUbi(t, u, MethodUbiSignin,
-		qtypes.NewWriter().String("sstreight").String("wrong").Bytes()); err == nil {
-		t.Error("rejecting was asked for and the call still succeeded")
+	for _, c := range []struct {
+		name   string
+		result SigninResult
+		want   uint32
+	}{
+		{"a wrong password", SigninBadPassword, rmc.ErrRendezVousInvalidPassword},
+		{"a username that does not exist", SigninUnknownUser, rmc.ErrRendezVousInvalidUsername},
+	} {
+		result = c.result
+		_, err := callUbi(t, u, MethodUbiSignin,
+			qtypes.NewWriter().String("sstreight").String("wrong").Bytes())
+		if err == nil {
+			t.Errorf("%s was accepted", c.name)
+			continue
+		}
+		var code rmc.Error
+		if !errors.As(err, &code) {
+			t.Errorf("%s gave %T, want an rmc.Error", c.name, err)
+			continue
+		}
+		if uint32(code) != c.want {
+			t.Errorf("%s answered %#08x, want %#08x -- only 0x80030064 and 0x80030065 are tolerated",
+				c.name, uint32(code), c.want)
+		}
 	}
 }
 
