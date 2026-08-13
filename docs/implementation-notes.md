@@ -245,3 +245,39 @@ uninterpretable, and a whole line of reasoning was built on them.
 
 Before drawing conclusions from an experiment, confirm the layer underneath is sound. Zero
 unacknowledged packets is a cheap thing to check first.
+
+## A wire format copied from another server, and a screen that stays blank
+
+`News.GetNewsHeaders` was implemented from the PC reference server's field order and never displayed
+anything. The symptom is the least helpful one available: the client asks for the count, asks for the
+headers, accepts the reply, logs nothing, and draws nothing. There is no error to search for, because
+from the client's side nothing failed -- it decoded a structure and got values it had no reason to
+doubt.
+
+This build's `NewsHeader` has the same field *count* and the same three strings as the reference, and a
+different order: five `u32`s and one DateTime where the reference has four and three, and all three
+strings at the end where the reference puts one in the middle. Everything from the fifth field on was
+misaligned. Then, separately, the visible string is the *first* of the three and this server had put
+the publisher name there.
+
+**Two independent mistakes with one symptom.** Fixing either alone would have produced exactly the same
+blank screen and made the other look disproven.
+
+The lesson is not "don't use the reference server" -- it is a good starting point and its request
+structures match this build byte for byte. It is that a structure copied from another implementation
+is a hypothesis, and when a screen stays blank the hypothesis is what to test first. Reading the
+client's decoder settled in minutes what a year of plausible field names would not have.
+
+The regression test now walks the reply exactly as the client does and asserts nothing is left over.
+A test that checks field *names* would have passed throughout.
+
+## `strings` again: the same trap, a different encoding
+
+`UPlayBrowser.ppu.elf` stores its identifiers as UTF-16**LE**, which cost a theory and a test run once
+already. `EBOOT.elf`'s Scaleform keys are UTF-16**BE**, and this is worse, because a little-endian
+search still *finds* them -- shifted one byte. The string looks correct in the output and its address
+is wrong by one, so every cross-reference silently fails and the conclusion becomes "nothing reads
+this".
+
+Search both encodings, and when an address does not cross-reference, suspect the encoding before
+suspecting the code.

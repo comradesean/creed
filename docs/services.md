@@ -91,9 +91,15 @@ u32     count of external accounts, then that many: u32, string, string
 bool    exists          -- a second return value, after the account
 ```
 
-On PS3 the player has no Ubisoft account unless they linked one, so synthesise it from the
+Answer from the registered account when this principal has one, and otherwise synthesise it from the
 PlayStation Network identity. Report it as **existing and complete**: anything else sends the client
-into an account creation or profile completion flow with nowhere to go.
+into an account creation or profile completion flow with nowhere to go — unless you mean to, which is
+how the link app is reached. See [accounts.md](accounts.md) for registration and for
+`-ubi-account-linked`, which chooses between the two.
+
+Whether the account reports itself *linked* is the single boolean that decides between the overlay and
+the sign-in screen, so it must agree with reality within one call: an account that says it is unlinked
+immediately after being created produces "Uplay could not be initialized".
 
 None of the account's own fields is tested by the multiplayer executable — it decodes the whole
 structure into a temporary and destroys it. See [field-semantics.md](field-semantics.md) for the

@@ -9,11 +9,25 @@ In `PS3_GAME/USRDIR/`, decrypted from their `.self` counterparts. Big-endian PPC
 
 | File | Contents |
 |---|---|
-| `mp_scimitar_fin.elf` | Multiplayer. The one that matters for this server. |
-| `EBOOT.elf` | Single player, and the Uplay and Facebook protocols. |
-| `UPlayBrowser.ppu.elf` | The Uplay overlay, spawned as a separate process. |
+| `mp_scimitar_fin.elf` | Multiplayer. Every match, lobby and session call. |
+| `EBOOT.elf` | Single player: the title menu, the news it shows, Uplay (`0x78`), tracking (`0x6F`), Ubisoft accounts (`0x1D`) and the Facebook proxy (`0x79`). |
+| `UPlayBrowser.ppu.elf` | The Uplay overlay, spawned as a separate process. Speaks REST, not RMC. |
 
-Runtime addresses as RPCS3 reports them are **file offset plus `0x10000`**.
+**Both game executables talk to this server, and telling them apart matters.** `EBOOT.elf` is the
+source of most of what a player sees outside a match, and it was long assumed that only the
+multiplayer binary was worth reading. 132 of 140 `online config requested` lines carry the
+single-player identifier. When a call cannot be found in `mp_scimitar_fin.elf`, look in `EBOOT.elf`
+before concluding it is unreachable.
+
+Runtime addresses as RPCS3 reports them are **file offset plus `0x10000`**, in all three files.
+
+### Which build this is
+
+Everything recorded here was read from the **disc executable**, `APP_VER 01.00` (`CATEGORY DG`,
+`VERSION 01.01`, `TITLE_ID BLUS30537`). No title update is installed: `dev_hdd0/game/BLUS30537` holds
+game data (`CATEGORY GD`) with no `EBOOT.BIN`. Since RPCS3 boots an `EBOOT.BIN` from
+`dev_hdd0/game/<id>` in preference to the disc, **installing a title update would replace the binary
+every address in this document refers to.** Check `APP_VER` before trusting an offset.
 
 ## Constants
 

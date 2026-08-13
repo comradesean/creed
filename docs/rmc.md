@@ -146,15 +146,15 @@ Observed on the wire or taken from the PC community server, where no definition 
 | Friends (0x14) | 4, 5, 6, 7, 9, 12 `GetDetailedList`, 13 `GetRelationships` |
 | Messaging (0x17) | 3 `GetMessagesHeaders`, 5 `RetrieveMessages` |
 | PersistentStore (0x18) | 4 `GetItem` |
-| UbiAccountManagement (0x1D) | 3 `GetAccount` |
-| News (0x1F) | 2 `GetChannelsByTypes`, 8 `GetNewsHeaders`, 10 `GetNumberOfNews` |
+| UbiAccountManagement (0x1D) | all nine: 1 `CreateUbiAccount`, 2, 3 `GetAccount`, 4 `UbiSignin`, 5, 6, 7, 8, 9. Only 1, 3 and 4 have recovered names; 6/7/8 are the registration validation cascade (username, password with username, e-mail) and 5 and 9 are answered by shape. **No handler here may return an error** -- an unhandled `0x1D` error is fatal to the client's sequencer. |
+| News (0x1F) | 2 `GetChannelsByTypes`, 8 `GetNewsHeaders`, 10 `GetNumberOfNews`. Called by **both** binaries; `EBOOT.elf` registers it at `0x75EEE8` and it drives the title-menu news. |
 | UbiNews (0x21) | 1 `GetNewsChannel` |
 | Privileges (0x23) | 1 `GetPrivileges` |
 | Localization (0x27) | 2 `SetLocaleCode` |
 | GameSession (0x2A) | 1 `CreateSession`, 2 `UpdateSession`, 4 `MigrateSession`, 5 `LeaveSession`, 6 `GetSession`, 7 `SearchSessions`, 8 `AddParticipants`, 9 `RemoveParticipants`, 12 `SendInvitation`, 14 `GetInvitationsReceived`, 17 `AcceptInvitation`, 18 `DeclineInvitation`, 19 `CancelInvitation`, 21 `RegisterURLs`, 23 `AbandonSession` |
 | HermesPlayerStats (0x6C) | 2 `SendPlayerStats`, 3 `ReadPlayerStats`, 4-6 leaderboard reads |
 | GameInfo (0x71) | 5 `GetFileListOnGameStorage` |
-| UplayWin (0x78) | 5 `GetRewards`, 7, 9, 11 (names unrecovered) |
+| UplayWin (0x78) | 5 `GetRewards`, 7, 9 (the actions list), 11. Names for 7, 9 and 11 are unrecovered; 9's layout is read from the decoder and its fields inferred from `GetRewards`. |
 
 ## Result codes
 

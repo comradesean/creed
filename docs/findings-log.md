@@ -478,3 +478,55 @@ concluding an identifier is absent. Absence of evidence was twice read as eviden
 the second time it cost a theory, an implementation and a test run.
 
 Why `UPlayServiceCallGET` is never issued is once again open.
+
+## The news header, and reading a decoder instead of copying a server
+
+The title menu's news message is `News` (`0x1F`) `GetNewsHeaders`. The protocol had been implemented
+for some time and had never once put a word on screen.
+
+Two things were wrong, and the first hid the second.
+
+**The layout was copied from the PC reference server, and this build's is different.** The reference
+writes four `u32`s, a publisher-name string, then three DateTimes, then title and link. `EBOOT.elf`
+decodes a header through an inheritance chain -- `0x7483C4` reads the fixed fields, `0x75DF44` appends
+the last string -- and every call to the primitive reader at `0x6E7F48` carries its own width in `r5`,
+so the widths are read rather than inferred:
+
+```
++4 +8 +12 +16 +20   five reads of size 4     five u32s, not four
++24                 one read of size 8       one DateTime, not three
++32 +36             two reads of size 4
++40 +44 +48         three qStrings           all three together, none in the middle
+```
+
+Same field count, same three strings, 36 fixed bytes against the reference's 40 -- and every field
+from the fifth onwards landing in the wrong place. The old code carried a comment saying the layout
+was inferred and not read. It was right to flag itself, and the inference was wrong.
+
+**The text was in the wrong string.** The news manager's fill loop at `0x2E3628` reads the header's
+`+40` and `+48` through the accessors at `0x178D2C8` and `0x15D07EC`, and the delegate at `0x125CC50`
+hands them to Flash as `DisplayNewsItem(first, "", third)`. So the *first* string is drawn. This server
+had put the publisher name there and the news text second, following the reference's field order.
+Corrected and confirmed on console: the configured text now appears on the main menu.
+
+### Three readers, and picking the wrong one would have been silent
+
+The chain has a third link. `0x75DF78` calls `0x75DF44` and appends a **fourth** string at `+52`, and
+choosing it would have produced a reply the client reads past the end of. Three things settle it on
+three strings: `GetNewsHeaders` installs the middle class's vtable, that class's destructor at
+`0x75F604` frees exactly three strings (`+48`, `+44`, `+40`), and the four-string sibling is almost
+certainly `NewsBody` -- a header plus body text, which is what `GetNewsBodies` would want.
+
+The regression test now walks the reply exactly as the client does and asserts no bytes are left over.
+That check, not the field names, is what would have caught the original.
+
+### On checking the citations and not just the conclusion
+
+This came from a delegated disassembly whose conclusion was right and whose supporting evidence partly
+was not. The instance size it quoted came from an address holding `lis r4,0x1CA`, not `li r3,56`; the
+`NewsHeaderDDL.cpp` tag it credited has no code reference anywhere and sits in a name pool; and it
+named one reader without mentioning that two others in the same chain look almost identical. Verifying
+the three claims took a few minutes and turned up the fourth-string trap that the summary had hidden.
+
+**Re-derive a wire format before writing it, however confident the report.** The cost of checking is
+minutes; the cost of a wrong layout is a screen that stays blank and gives no reason.

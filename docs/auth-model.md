@@ -3,6 +3,13 @@
 Every claim below is marked **read** (observed in the disassembly, strings or repo source) or
 **inferred**. Things I could not determine are stated plainly at the end.
 
+> **This is the investigation, not the current state.** It was written before the link app was
+> reachable, and its recommendations have since been carried out: all nine `0x1D` methods are
+> answered, registration and sign-in are real, and `-ubi-account-linked` defaults to `auto`. For what
+> the server does *now*, read [accounts.md](accounts.md). The analysis below is kept because the state
+> model it establishes is what everything since has relied on, and because the option it rejected is
+> still the recovery position.
+
 The class is confirmed **read** as `RendezVousOnlineServices`, from the allocator's own file
 argument at `0x487E7C`:
 `d:\perforce\uplay-browser\release\1.0.1-release-candidate\code\UplayLib\RendezVousOnlineServices.cpp`.
@@ -359,17 +366,24 @@ but it is the obvious reading and it tells you what shape of failure the UI can 
 
 `UniqueKey…` suggests one of methods 5–9 is a CD-key/activation call.
 
-### What our server does today
+### What our server did when this was written — now superseded
 
-`UplayUbiSignin` (m4) returns `nil` — correct, that is the whole reply and it reports success.
-Per the model, a successful m4 sets **`+0x88 = 1`** via the `+0x90` mechanism armed at
-`0x1397B8`, which is exactly what should happen when the player finishes signing in. So once
-Option B is applied, m4 already closes the loop: sign in → `+0x88 = 1` → the flow proceeds.
+*This section described the state before the account work; it is left for the reasoning and corrected
+here. See [accounts.md](accounts.md).*
 
-Methods 2, 5, 6, 7, 8, 9 are **not implemented** by our server. Any of them that the link app
-calls will fail. Given that an unhandled `0x1D` failure is fatal on the m3 path, these should be
-answered before the link app is turned on. The table above gives enough to write well-formed
-empty/success replies for each.
+`UplayUbiSignin` (m4) returned `nil`, which is correct: that is the whole reply and it reports
+success. Per the model, a successful m4 sets **`+0x88 = 1`** via the `+0x90` mechanism armed at
+`0x1397B8`. It now also verifies the password first, and on failure signs nobody in.
+
+Methods 2, 5, 6, 7, 8 and 9 were unimplemented, and the prediction that this would be fatal was
+correct — an unhandled `0x1D` error killed the sequencer on the first live registration attempt, at
+method 6. **All nine are now answered.** Two things the table above could not have told us, learned
+from the console:
+
+- Method 1 sends the full 14-field `ACCOUNT`, not the 6-field `BASE` this document assumed. Confirmed
+  against a live 83-byte body.
+- Method 5 must answer with **non-empty** strings. Three empty ones crashed the console outright,
+  faulting on `stdu r1,-0x80(r1)`. An empty *list* is safe; an empty *string* is not.
 
 ---
 
@@ -422,13 +436,21 @@ That is wrong. A reply we send is exactly what changes it, and it is one boolean
   Option A, and the reason to prefer Option B.
 - **Protocol `0x1D` method names**, and **method 2's request shape** (no client stub exists).
 
-## Suggested order of work
+## Suggested order of work — done, and how it went
 
-1. Flip `ubiaccount.go:111` to `w.Bool(false)` and boot. Expect the link app instead of the
-   browser, with no error dialog. This is reversible in one character.
-2. Log every `0x1D` call that arrives, with protocol/method/body, to learn which of methods
-   2 and 5–9 the link app actually uses.
-3. Implement those from the table in §4 before relying on the screen, since an unhandled
-   failure on this path is fatal rather than diverting.
-4. Leave `Authentication.Login` alone. Option A is a real second lever if it is ever needed, but
-   it is noisier and riskier and there is no reason to reach for it.
+All four steps were carried out. Recorded here because the predictions are worth scoring.
+
+1. **Report the account as unlinked and boot.** Correct, and it worked first time: the console reached
+   the link app, with no error dialog. Now `-ubi-account-linked`, defaulting to `auto`.
+2. **Log every `0x1D` call to learn which methods the link app uses.** This was the step that paid.
+   The registration screen made exactly one call before dying — method 6 with a single string, the
+   username — which identified 6 as the availability check and, with 7 and 8, the validation cascade.
+   It also disproved the guess that 6 was the country-list call: the console's create page never sends
+   a country or a date of birth at all. That is the PC branch.
+3. **Implement them before relying on the screen.** The warning was right and was learned the hard
+   way first — the unhandled error at method 6 was fatal exactly as predicted.
+4. **Leave `Authentication.Login` alone.** Still untouched. Option A has not been needed.
+
+The one thing the plan did not anticipate is that `0x1D` alone was not enough: registration also
+needed the account linked to the calling principal *within the same call*, because `GetAccount` is
+asked again moments later and an unlinked answer produces "Uplay could not be initialized".

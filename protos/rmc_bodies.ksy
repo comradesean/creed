@@ -316,6 +316,120 @@ types:
           Decoded and dropped. No display path reads it, so it exists to
           satisfy the decoder rather than to say anything to the player.
 
+  # ---------------------------------------------------------------- 0x1F
+  # News. Read in three steps: UbiNews.GetNewsChannel names a channel by its
+  # Gathering identifier, then GetNumberOfNews and GetNewsHeaders ask about a
+  # *recipient* carrying that same identifier with type 2. The count gates the
+  # rest -- the client's news manager short-circuits to idle when it is zero and
+  # never asks for headers at all.
+  #
+  # This is the title menu's news as well as the multiplayer lobby's. EBOOT.elf
+  # registers the protocol at 0x75EEE8, tagged src/Client/NewsClient.cpp.
+
+  news_recipient:
+    doc: |
+      Type 2 is a Gathering, and every captured request carries it: a news
+      channel is a gathering, so the identifier is the channel's.
+    seq:
+      - id: id
+        type: u4
+      - id: recipient_type
+        type: u4
+
+  result_range:
+    seq:
+      - id: offset
+        type: u4
+      - id: size
+        type: u4
+
+  number_of_news_request:
+    seq:
+      - id: recipient
+        type: news_recipient
+
+  number_of_news_response:
+    seq:
+      - id: count
+        type: u4
+
+  news_headers_request:
+    seq:
+      - id: recipient
+        type: news_recipient
+      - id: range
+        type: result_range
+
+  news_headers_response:
+    seq:
+      - id: num_headers
+        type: u4
+      - id: headers
+        type: news_header
+        repeat: expr
+        repeat-expr: num_headers
+
+  news_header:
+    doc: |
+      Read from the client's decoder, not from the PC reference server, and the
+      two disagree. EBOOT.elf decodes a header through an inheritance chain --
+      0x7483C4 takes the fixed fields and 0x75DF44 appends the last string --
+      and every call to the primitive reader at 0x6E7F48 names its own width,
+      so these widths are read rather than guessed.
+
+      The reference writes four u32s, a string, then three DateTimes. This build
+      wants five u32s, one DateTime, two u32s, then all three strings together.
+      A reply in the reference's shape is misread from its fifth field onwards,
+      which is what this server sent until it was corrected.
+
+      A sibling class at 0x75DF78 extends this one with a fourth string and is
+      almost certainly the news *body*. A header carries three.
+    seq:
+      - id: id
+        type: u4
+      - id: recipient_id
+        type: u4
+        doc: Quoted back from the request; the client matches on it.
+      - id: recipient_type
+        type: u4
+      - id: publisher
+        type: u4
+        doc: |
+          A principal identifier. Ours sends the caller's own, because that is
+          one the client can certainly resolve if it ever tries.
+      - id: unknown_5
+        type: u4
+        doc: |
+          Not understood. Sent as zero, which works. If it turns out to be a
+          time, zero dates it to 1970.
+      - id: published
+        type: quazal_types::datetime
+        doc: Backdated a day, so clock skew cannot put it in the future.
+      - id: unknown_7
+        type: u4
+        doc: Not understood; see unknown_5.
+      - id: unknown_8
+        type: u4
+        doc: Not understood; see unknown_5.
+      - id: text
+        type: quazal_types::qstring
+        doc: |
+          **The string the player sees.** The news manager's fill loop at
+          0x2E3628 pulls this one and `link` through the accessors at 0x178D2C8
+          and 0x15D07EC, and the delegate at 0x125CC50 hands them to Flash as
+          DisplayNewsItem(text, "", link). Confirmed on console: the configured
+          text appears on the title menu.
+      - id: publisher_name
+        type: quazal_types::qstring
+        doc: |
+          Decoded and never read on this screen. The slot cannot be dropped --
+          the decoder reads three strings whether or not anything consumes them
+          -- and it must not be empty; an empty string in a text slot is what
+          crashed this console on UbiAccountManagement method 5.
+      - id: link
+        type: quazal_types::qstring
+        doc: Opened by the title menu's LinkNewsItem event.
+
   # ---------------------------------------------------------------- 0x21
   # UbiNews. GetNewsChannel takes no arguments and returns one channel, not a
   # list, so there is no empty answer available.

@@ -878,9 +878,12 @@ with a status code.
 
 `UplayUserId` is a **literal**, not an unsubstituted token: the ActionScript builds every URL as
 `webServiceBaseUrl + "XML/UplayUserId/" + …` and nothing rewrites it, so the retail service resolved
-identity from the session. This server has no session on that connection and resolves it from the
-most recent login instead (`store.CurrentPrincipal`) — the one place it guesses at identity, sound
-only because the overlay and the game share a console. A warning here once claimed substitution had
+identity from the session. This server has no session on that connection and resolves it from
+`store.SignedInPrincipal` — **whoever last proved a password** — falling back to the most recent login
+(`store.CurrentPrincipal`) when nobody has signed in. The fallback is the guess; the primary is not.
+The distinction is what fixed registering as one account and being shown another: the login is only
+ever a proxy for who is playing, while a sign-in is the player saying so. It still assumes one
+console, but it assumes it about an account rather than about a login. A warning here once claimed substitution had
 failed; it never had, and `discfeu-map.md` had recorded the literal correctly all along.
 
 The reply, with every name read out of the overlay's own parser:

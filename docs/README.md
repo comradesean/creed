@@ -16,6 +16,7 @@ called out.
 | [`authentication.md`](authentication.md) | Kerberos tickets, the two-port handover, PlayStation Network tickets |
 | [`services.md`](services.md) | Each service the client calls, with request and response layouts |
 | [`uplay.md`](uplay.md) | The rewards economy: the browser overlay's REST API and the game's RMC view of it |
+| [`accounts.md`](accounts.md) | Registration, password storage, and the unit ledger progress hangs off |
 | [`game-data.md`](game-data.md) | The settings archive: container, compression, XML, and the class schema |
 | [`facebook.md`](facebook.md) | The Project Legacy link: where it lives, why it never appears, and what would have to change |
 | [`binaries.md`](binaries.md) | Constants, file offsets and tables recovered from the game executables |

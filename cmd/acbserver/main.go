@@ -63,7 +63,7 @@ func run(ctx context.Context) error {
 		settings        = flag.String("settings", "assets/gamesettings", "directory of settings block documents to build the archive from; empty serves the store directory instead")
 		uplayFile       = flag.String("uplay-catalog", "assets/uplay/catalog.json", "Uplay reward catalog served to the browser overlay")
 		uplayM11        = flag.String("uplay-method11", "", "the string UplayWin method 11 answers with; the overlay keeps it, but what it means there is not established")
-		newsText        = flag.String("news", envOr("ACB_NEWS_TEXT", services.DefaultNewsText), "the item the lobby's news channel publishes; empty publishes none")
+		newsText        = flag.String("news", envOr("ACB_NEWS_TEXT", services.DefaultNewsText), "the item published to the news channel, shown on the game's title menu; empty publishes none")
 		uplayCDN        = flag.String("uplay-content", "assets/uplay/content", "local mirror of the Uplay browser's packages and artwork")
 		uplayUp         = flag.String("uplay-upstream", uplay.DefaultUpstream, "where to fetch unmirrored Uplay content from; empty serves only what is mirrored")
 		uplayProbe      = flag.String("uplay-probe", "uplay-probe", "marker segment in the advertised Uplay web service URL, to tell whether the overlay ever uses it; empty disables")

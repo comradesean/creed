@@ -45,6 +45,65 @@ Sites that take the identifier in a register are the generic base constructor `0
 registry helper `0x1407da8`; the Hermes `RDVCustomised` protocols (`0x6C` and friends) are
 constructed through `0x14b1b18` and their identifiers were not resolved this way.
 
+**This table is `mp_scimitar_fin.elf`'s and is not a list of everything the game speaks.** `0x6F`
+TrackingExt and `0x78` UplayWin arrive from `EBOOT.elf`, which registers its own set; and in both
+binaries the register-taking sites are not resolved here.
+
+## The same, for `EBOOT.elf`
+
+The single-player executable is a *different* binary with different addresses, and it is far easier to
+read than the multiplayer one. Four facts make it navigable:
+
+- **VA = file offset + `0x10000`**, from both `LOAD` headers: file 0 → `0x10000`, file `0x1e70000` →
+  `0x1e80000`. Text runs file `0x200`–`0x1b78588`.
+- **`r2` (the TOC) is `0x201F740`**, read from any `.opd` descriptor; entries are `{u32 func, u32 toc}`.
+- **String references are plain `lis`/`addi` immediate pairs, not TOC loads.** This is the opposite of
+  `mp_scimitar_fin.elf` and it is why cross-referencing works here: a symbolic scan over `.text`
+  resolves them without chasing indirections.
+- **Scaleform key strings are UTF-16 big-endian**, 2-byte aligned. A little-endian search still finds
+  them, shifted one byte, producing odd addresses that never cross-reference. This has cost time three
+  separate times.
+
+`0x745E50` is **`SetProtocolID(u8)`** in this binary — same one-instruction body, `stb r4,24(r3); blr`,
+found by the same signature. It has 36 call sites; the 16 preceded by a literal `li r4,N` are:
+
+| Call site | Protocol | | Call site | Protocol |
+|---|---|---|---|---|
+| `0x74E9CC` | `0x00` | | `0x76876C` | `0x1D` UbiAccountManagement |
+| `0x72832C` | `0x01` RemoteLogDevice | | `0x75EEE8` | `0x1F` News |
+| `0x743DF8` | `0x0A` Authentication | | `0x761D1C` | `0x21` UbiNews |
+| `0x743CCC` | `0x0B` Secure | | `0x762690` | `0x23` Privileges |
+| `0x741B88` | `0x0E` GlobalNotificationEvent | | `0x756108` | `0x24` Tracking |
+| `0x7655E4` | `0x14` Friends | | `0x759E3C` | `0x27` Localization |
+| `0x75C724` | `0x15` | | `0x75C730` | `0x32` |
+| `0x7425FC` | `0x19` AccountManagement | | `0x7434E4` | `0x53` SonyNP |
+
+The remaining 20 take the identifier in a register. **`0x6F`, `0x78` and `0x79` are among them** — they
+are known to be EBOOT-registered from traffic, not from this table, so their absence here means the
+enumeration is incomplete rather than that the binary does not speak them.
+
+`0x15` and `0x32` appear here and *not* in the multiplayer set. The News client is tagged
+`src/Client/NewsClient.cpp` 24 instructions after its registration, and UbiNews
+`src/Client/UbiNewsClient.cpp`, which is how the two were confirmed rather than guessed from adjacency.
+
+## `NewsHeader` — `0x1F` GetNewsHeaders
+
+The layout is in [services.md](services.md) and [`protos/rmc_bodies.ksy`](../protos/rmc_bodies.ksy).
+What the fields *do*:
+
+| Field | Purpose | Confidence |
+|---|---|---|
+| `text` (string 1) | **Notification.** The item drawn on the title menu. The fill loop at `0x2E3628` reads it through the accessor at `0x178D2C8`; the delegate at `0x125CC50` passes it to Flash as `DisplayNewsItem(text, "", link)`. Confirmed on console: the configured text appears on the main menu. | **high** |
+| `link` (string 3) | **Notification.** Opened by the menu's `LinkNewsItem` event (`0x12A6290`), which copies it into the controller at +468 and switches to page 4. | **high** |
+| `publisher_name` (string 2) | **None on this screen.** Decoded and never read. It cannot be omitted — the decoder reads three strings regardless — and must not be empty. | **high** |
+| `recipient_id`, `recipient_type` | **Game logic.** The client matches the header against the recipient it asked about; type 2 is a Gathering. | **high** |
+| `id` | **Game logic.** Identifies the item within the channel. | medium |
+| `publisher` | **Authentication-adjacent.** A principal identifier. Nothing has been seen to resolve it. | low |
+| `unknown_5`, `unknown_7`, `unknown_8` | **Not understood.** Three `u32`s the decoder reads and this document cannot place. Sent as zero, and the menu draws the item, so zero is at least not fatal. If they are display and expiration times, zero dates them to 1970. | **unknown** |
+
+The count from `GetNumberOfNews` gates all of it: the news manager's state machine (`0x2E2A64`) goes
+straight to idle when it is zero and never asks for headers.
+
 ---
 
 ## The stream primitives (`Core/ByteStream.cpp`)

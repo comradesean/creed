@@ -398,6 +398,44 @@ re-encoding from XML unavoidably does.
 [`field-semantics.md`](field-semantics.md) is runtime. Converting in the wrong direction produces
 addresses that land in plausible-looking code, so state which kind you mean every time.
 
+### 2.10 Reading a structure out of the client's decoder
+
+When a reply is accepted and nothing appears on screen, stop guessing field names and read the code
+that decodes it. This is how the news header was recovered after a layout copied from the PC reference
+server produced a blank menu for months.
+
+`EBOOT.elf` is much more tractable than `mp_scimitar_fin.elf` for this: its string and data references
+are plain `lis`/`addi` immediate pairs rather than TOC loads, so a symbolic scan resolves them without
+chasing indirections.
+
+```bash
+# The environment's objdump has no PowerPC support; this one does.
+va=0x75df44; len=320
+python3 -c "
+import sys; d=open('EBOOT.elf','rb').read()
+va=int(sys.argv[1],16); n=int(sys.argv[2])
+sys.stdout.buffer.write(d[va-0x10000:va-0x10000+n])" $va $len > /tmp/x.bin
+powerpc64-linux-gnu-objdump -D -b binary -m powerpc:common64 -EB --adjust-vma=$va /tmp/x.bin
+```
+
+**The primitive readers name their own widths.** `0x6E7F48` is `Read(stream, dst, elemSize, count)`,
+so each field appears as a `li r5,<width>` beside an `addi r4,rObj,<offset>`. `0x750670` is the
+qString reader. Reading a decoder is therefore mechanical: the widths and offsets are literals in the
+instruction stream, not inferences.
+
+**Watch for inheritance chains.** DDL structures are decoded by one function per class, each calling
+its parent first and then reading its own fields. Three readers in the news chain differ only by a
+trailing string, and picking the wrong one yields a reply the client reads past the end of. Ways to
+tell them apart, in order of directness:
+
+- find which class the calling method instantiates, by the vtable address its constructor stores;
+- read the class's destructor -- it frees exactly the strings the class owns;
+- check the siblings for a plausible identity (here, one extra string is the news *body*).
+
+**And confirm which string is displayed, separately from the layout.** Getting the structure right
+does not tell you which member the UI draws. Follow the consumer: the accessors it calls are one-line
+`addi r3,r3,<offset>; blr` functions, and the offset names the field.
+
 ---
 
 ## 3. Telling a real finding from a plausible one

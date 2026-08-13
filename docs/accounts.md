@@ -1,0 +1,181 @@
+# Accounts, credentials and the unit ledger
+
+How a player registers a Ubisoft account on the console, how the password is stored and checked, and
+how Uplay progress is bound to the account rather than to the console.
+
+[auth-model.md](auth-model.md) is the investigation that preceded this: it establishes the five state
+bytes, which assertions send the console to the link app, and what is fatal. This document records what
+was built on top of it. Where the two disagree, this one is current.
+
+## The shape of the thing
+
+Three identities exist and they are not the same:
+
+| Identity | What it is | Where it lives |
+|---|---|---|
+| **principal** | A console login. Minted by `Authentication.Login` for any name it has not seen. | `accounts` |
+| **Ubisoft account** | What the player registers: username, e-mail, password. | `ubi_accounts` |
+| **PSN identity** | The `np_account` from the sealed ticket. | `accounts.np_account`, still NULL |
+
+A **link** row binds a principal to a Ubisoft account. Everything the player earns hangs off the
+Ubisoft account, so it survives a change of console login; nothing hangs off the principal.
+
+**One console, one player.** A principal is linked to exactly one account at a time, and signing in to
+a second replaces the link rather than adding one. `ubi_links.principal` is the primary key, and the
+upsert is a replace.
+
+## Registration
+
+The link app's create page. The console drives a validation cascade before it creates anything, and
+each step is a separate `0x1D` call:
+
+| Method | Sends | Means |
+|---|---|---|
+| 6 | username | Is this username free? |
+| 7 | password, username | Is this password acceptable for this username? |
+| 8 | e-mail | Is this e-mail free? |
+| 1 | the whole account | Create it. |
+
+Each answers with a list of *problems*; an empty list means "fine". Method 6 additionally answers a
+list of suggested alternatives, which we leave empty.
+
+**The server's validation has to be a superset of the client's**, or a rejection appears out of nowhere
+on a field the player cannot see is wrong: username 3–15 characters; e-mail at least 5 with the last
+`@` at index ≥1 and the last `.` at ≥4; password with at least one digit and one non-digit, capped at
+16 by the field itself.
+
+On success the account is created, **linked to the calling principal immediately**, and credited with
+the registration bonus. The linking is not optional: `GetAccount` is called again within a second or
+two, and an account that reports itself unlinked one call after being created produces "Uplay could not
+be initialized".
+
+`-ubi-signup-bonus` (default **10**) is the credit. Without it the store is a list of things the player
+cannot buy, because nothing yet completes an action.
+
+## Passwords
+
+`internal/auth/password.go`. **argon2id**, via `golang.org/x/crypto/argon2` — the project's first direct
+dependency — encoded in PHC form so the parameters travel with the hash:
+
+```
+$argon2id$v=19$m=65536,t=3,p=2$<salt>$<key>
+```
+
+Verification dispatches on the leading `$id$`, so changing the KDF later does not invalidate what is
+already stored. Comparison is `crypto/subtle.ConstantTimeCompare`.
+
+Three cases are deliberately distinct:
+
+- **empty password** → an empty record that never verifies, rather than a hash of nothing;
+- **malformed record** → `ErrPasswordFormat`, which is *not* "wrong password" and must not be reported
+  as one;
+- **wrong password** → a plain mismatch.
+
+**A password is never logged.** Handlers log `passwordLen` and nothing else. Grep the database file for
+the plaintext after registering; it must not appear.
+
+## Signing in
+
+`0x1D` method 4. The login field is matched against **username or e-mail**, because the link app's
+intro field is named `email_mc` and labelled `IGA_Username`, so what arrives is whichever the player
+believed it was.
+
+**What a failed sign-in should put on the wire is not established.** The method's entire reply is its
+emptiness — success is signalled *by* the empty body — so refusing means returning an RMC error, and
+whether the console tolerates one here is arguable from the disassembly but unproven. The tolerated
+pair `{0x80030064, 0x80030065}` is registered on the Connect path; whether that filter is
+instance-scoped and so covers method 4 has not been shown.
+
+So `-ubi-signin-reject` defaults to **false**, and false means: log loudly, answer success, and **sign
+nobody in**. That is the part that matters — a wrong password never links a principal to an account, so
+it can never make one player's progress serve another. Setting the flag true returns `0x80030065` as a
+deliberate experiment. Run it with an account already registered; the retreat from a wedged console is
+`-ubi-account-linked=yes` and a restart, which never reaches the sign-in screen.
+
+## `GetAccount` and the linked policy
+
+`-ubi-account-linked` takes `auto` (default), `yes` or `no`:
+
+- **auto** — linked when this principal has a link. A new console goes to the sign-in screen; a
+  returning one goes straight to the overlay. This is the honest answer.
+- **yes** — claim a link either way. The pre-registration behaviour, and the recovery position.
+- **no** — force the sign-in overlay.
+
+## Progress belongs to the account
+
+`ubi_owned_rewards`, `ubi_done_actions` and `ubi_ledger` are all keyed on the Ubisoft account.
+
+**The balance is not stored.** It is `SUM(delta)` over the ledger, so the wallet and its history cannot
+disagree — there is no second copy to drift. Every credit and every purchase writes a row carrying what
+happened, what caused it, and when:
+
+| Column | Purpose |
+|---|---|
+| `account` | whose units |
+| `delta` | signed; negative is a purchase |
+| `reason` | what caused it — `registration bonus`, an action name, a reward name |
+| `at` | when |
+
+That is what makes "when did I get these points, and what did I spend them on" answerable, which a
+stored integer never could.
+
+`MigrateProgressToAccount` moves pre-existing principal-keyed progress onto the linked account. It is
+idempotent: running it twice moves nothing the second time.
+
+## Profile editing over REST
+
+The overlay's account pages became reachable once the bootstrap was restored, and they were live and
+broken — they POST to routes that only answered GET, so every submission 404'd with an empty body.
+
+```
+POST {userId}/UserInfos   <ArrayOfKeyValuePair><KeyValuePair><Key>…</Key><Value>…</Value></…>
+POST {userId}/Profile     <ArrayOfUserProfileData><UserProfileData><Field>Quote|Avatar</Field>…</…>
+```
+
+**The reply contract is inverted, and this is the part that wastes an afternoon.** A bare scalar root
+reading `"0"` means *failure*; the page silently navigates back. Anything else is success. A refusal
+needs a non-200 status **and** a non-empty body:
+
+```
+<FaultNum>26</FaultNum><FaultDesc>ns: EmailNotAvailable</FaultDesc>
+```
+
+An empty body falls off the end of the client's fault table with no log and no alert, which is how a
+rejection becomes a page that simply does nothing. `FaultNum` 26 is validation and 12 is the age
+restriction; **every other value raises a fatal dialog that exits the browser.**
+
+Fields land in `ubi_profile` as name/value rows rather than columns. That is the shape the client
+sends, and it means a page nobody has implemented yet can post a field nobody has thought of and have
+it kept. `Password` is a real password change and re-hashes through `auth.HashPassword`; `Email` is the
+account's own and carries the uniqueness, so it is written to `ubi_accounts` with its folded twin.
+
+Inbound, `dateOfBirth` is `dd-mm-yyyy` and names are `escape()`d.
+
+## Constraints that shaped this
+
+1. **A `0x1D` handler must never return a non-nil error.** The gateway turns it into `EncodeError`, and
+   an unhandled `0x1D` error kills the client's sequencer. Every method answers with a well-formed
+   body, including on failure — and a failure reply still writes a complete, zeroed `ACCOUNT` before
+   the problems list, because the client decodes the structure before it reaches them.
+2. **An empty list is safe; an empty string is not.** A count of zero is just a count. Three
+   zero-length strings on method 5 crashed the console outright, faulting on `stdu r1,-0x80(r1)`.
+3. **`internal/services` never imports `internal/store`.** Services take function hooks wired in
+   `main.go`. `internal/uplay` is the exception and takes the store directly.
+4. **Credentials cannot ride the Quazal transport.** The client derives its ticket key from a
+   compile-time placeholder plus the principal ID, so the transport authenticates nothing about the
+   player. Only `0x1D` can carry a real credential.
+5. **The migration mechanism cannot express `ALTER TABLE`.** The schema is a `[]string` of
+   `CREATE ... IF NOT EXISTS` re-run on every open, so new state goes in new tables. `ubi_profile`
+   being key/value is a consequence of this, not a preference.
+
+## Still open
+
+- **PS3 identity.** `store.LinkNPAccount` exists, is correct and has **no production caller**, so
+  `np_account` is NULL for every row — while `secure.go:registerEx` has both the principal and the
+  ticket's account ID in scope and merely logs them.
+- **The CONNECT-claimed `PrincipalID` is never compared against the PID sealed in the ticket.** Log the
+  mismatch before enforcing it; enforcing first could strand a working console.
+- **The `u32` in each problem `PAIR`** is unknown. It is sent as zero and the token carries the
+  meaning, since every message the link app renders goes through `Locale`. One photograph of the popup
+  settles it.
+- **Whether the console tolerates an RMC error on method 4** — see the sign-in section.
