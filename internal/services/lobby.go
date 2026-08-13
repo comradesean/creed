@@ -206,6 +206,10 @@ func (p *Privileges) getPrivileges(ctx *rmc.Context, _ *rmc.Message) ([]byte, er
 // DefaultNewsText is the item published when nothing else is configured.
 const DefaultNewsText = "Welcome to Ubisoft news channel"
 
+// EnvNewsText names the setting that carries the news item, in .env or the
+// environment. A command line -news still beats both.
+const EnvNewsText = "ACB_NEWS_TEXT"
+
 // MaxNewsText is the longest text that still leaves the reply inside a single
 // packet.
 //

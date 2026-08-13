@@ -1,0 +1,44 @@
+PRIVACY STATEMENT
+
+This is a private, non-commercial server for Assassin's Creed Brotherhood. It is
+not operated by, endorsed by, or connected to Ubisoft in any way, whatever the
+heading on this screen says. The official service this replaces was shut down in
+2024.
+
+WHAT THIS SERVER STORES
+
+When you register an account here, the server keeps:
+
+  - the username and e-mail address you type on the registration screen,
+  - your password, stored only as an argon2id hash, never in readable form,
+  - your PlayStation Network online ID and the principal identifier your console
+    presents when it connects,
+  - your Uplay unit balance, the rewards you have bought, and the actions you
+    have completed,
+  - your game progress and statistics as the game reports them.
+
+The server also writes a log of the calls your console makes, which includes
+your online ID and the addresses your console connects from. Passwords are never
+written to the log; only their length is.
+
+WHAT IT DOES NOT DO
+
+Nothing here is sent anywhere else. There is no analytics, no advertising, and
+no third party of any kind. Artwork for the Uplay overlay is fetched from
+Ubisoft's remaining content host as it is needed and cached locally; those are
+ordinary requests for image files and carry nothing about you.
+
+The "Sync to AC: Project Legacy" feature does not contact Facebook. Project
+Legacy no longer exists, and what that screen shows is supplied by this server.
+
+YOUR DATA
+
+Whoever runs this server has full access to its database and can read, change,
+or delete anything in it, including your account. Ask them if you want your
+account removed.
+
+NO WARRANTY
+
+This server is provided as is, with no warranty of any kind. It may lose your
+progress, corrupt a save, or stop working entirely. Keep your own backups of any
+save file you care about.

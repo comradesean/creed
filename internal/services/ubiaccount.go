@@ -108,6 +108,13 @@ type UbiAccountManagement struct {
 	// existed.
 	Signin func(ctx context.Context, principal uint32, login, password string) (SigninResult, error)
 
+	// Privacy is the document the registration screen shows on the page headed
+	// "Ubisoft Online Privacy Statement", which the player accepts before the
+	// account is created. Read from a file at startup; blank falls back to
+	// DefaultPrivacy. See the privacy method for why it must never reach the
+	// client empty.
+	Privacy string
+
 	// RejectBadPassword decides what a failed sign-in puts on the wire.
 	//
 	// Method 4's whole reply is its emptiness, so there is no field in which to
@@ -756,37 +763,64 @@ func (u *UbiAccountManagement) unknown2(ctx *rmc.Context, req *rmc.Message) ([]b
 // answered with three strings.
 //
 // Observed live: the registration screen calls it last, after the username,
-// password and e-mail checks, with ("US", "en", 0) -- and the page it is about
-// to show is the terms of use. So these are near certainly legal text chosen by
-// country and language.
+// password and e-mail checks, with ("US", "en", 0) -- and the page it then shows
+// is headed **"Ubisoft Online Privacy Statement"**. So these are the privacy
+// document, chosen by country and language. It was described as terms of use
+// here until somebody read the heading on screen.
 //
 // **They must not be empty.** Answering with three empty strings crashed the
 // console: it faulted writing 0xd0000fe0 on a `stdu r1,-0x80(r1)` -- a function
 // prologue reserving a stack frame at the bottom of the stack -- immediately
 // after this reply. That is a function recursing until the stack is gone, not a
-// buffer overrun, and the obvious candidate is the chunker that cuts the terms
-// into the 2000-character pieces the link app is handed: given nothing to
-// consume it never finishes. An empty *list* on this protocol is safe, because
-// it is only a count. An empty *string* is not.
+// buffer overrun, and the obvious candidate is the chunker that cuts the
+// document into the 2000-character pieces the link app is handed: given nothing
+// to consume it never finishes. An empty *list* on this protocol is safe,
+// because it is only a count. An empty *string* is not.
 //
-// The three are worded distinctly so that whichever appears on screen says what
-// the slot is for. Nothing here is recovered; only their number is.
+// The three were originally worded distinctly -- "[first]", "[second]",
+// "[third]" -- so that whichever appeared on screen would say which slot it
+// was. **It is the second**, observed on console. What the other two are for is
+// still unknown; they are sent because three are expected, and they carry the
+// same document because sending it three times over is harmless and an empty
+// string is not.
 func (u *UbiAccountManagement) unknown5(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	r := qtypes.NewReader(req.Body)
 	country, _ := r.String()
 	language, _ := r.String()
 	flag, _ := r.U8()
 
-	ctx.Logger().Warn("uplay account method 5 called",
+	statement := u.privacy()
+
+	ctx.Logger().Info("uplay privacy statement requested",
 		"peer", ctx.Peer, "country", country, "language", language, "flag", flag,
-		"body", fmt.Sprintf("%x", req.Body),
-		"note", "answered with three placeholder strings; empty ones crash the console")
+		"chars", len(statement), "authored", u.Privacy != "",
+		"note", "the second of the three strings is the one the screen renders")
 
 	w := qtypes.NewWriter()
-	w.String("This server publishes no terms of use. [first]")
-	w.String("This server publishes no terms of use. [second]")
-	w.String("This server publishes no terms of use. [third]")
+	w.String(statement)
+	w.String(statement)
+	w.String(statement)
 	return w.Bytes(), nil
+}
+
+// DefaultPrivacy is what the registration screen shows when no document is
+// configured. It says plainly that there is nothing to read, which is the
+// truthful answer for a server that publishes none.
+const DefaultPrivacy = "This server publishes no privacy statement."
+
+// privacy is the document to show, never empty.
+//
+// Empty is the one answer that must not happen: three empty strings crashed the
+// console outright, faulting on a stack frame at the bottom of the stack --
+// a function recursing until the stack is gone, and the obvious candidate is
+// the chunker that cuts the document into the pieces the link app is handed,
+// which given nothing to consume never finishes. So a blank or missing file
+// falls back to DefaultPrivacy rather than being passed through.
+func (u *UbiAccountManagement) privacy() string {
+	if s := strings.TrimSpace(u.Privacy); s != "" {
+		return s
+	}
+	return DefaultPrivacy
 }
 
 // unknown6 answers the registration screen's availability check.

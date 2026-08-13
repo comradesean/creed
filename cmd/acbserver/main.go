@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -64,7 +65,8 @@ func run(ctx context.Context) error {
 		settings        = flag.String("settings", "assets/gamesettings", "directory of settings block documents to build the archive from; empty serves the store directory instead")
 		uplayFile       = flag.String("uplay-catalog", "assets/uplay/catalog.json", "Uplay reward catalog served to the browser overlay")
 		uplayM11        = flag.String("uplay-method11", "", "the string UplayWin method 11 answers with; the overlay keeps it, but what it means there is not established")
-		newsText        = flag.String("news", envOr("ACB_NEWS_TEXT", services.DefaultNewsText), "the item published to the news channel, shown on the game's title menu; empty publishes none")
+		newsText        = flag.String("news", services.DefaultNewsText, "the item published to the news channel, shown on the game's title menu; empty publishes none. Usually set as "+services.EnvNewsText+" in .env instead")
+		privacyPath     = flag.String("privacy", "privacy.txt", "the document the registration screen shows under \"Ubisoft Online Privacy Statement\"; missing or blank falls back to one line saying this server publishes none")
 		uplayCDN        = flag.String("uplay-content", "assets/uplay/content", "local mirror of the Uplay browser's packages and artwork")
 		uplayUp         = flag.String("uplay-upstream", uplay.DefaultUpstream, "where to fetch unmirrored Uplay content from; empty serves only what is mirrored")
 		uplayProbe      = flag.String("uplay-probe", "uplay-probe", "marker segment in the advertised Uplay web service URL, to tell whether the overlay ever uses it; empty disables")
@@ -129,6 +131,45 @@ func run(ctx context.Context) error {
 		// second one collides with it -- silently in text, and as a duplicate
 		// key in JSON, where a parser keeps whichever it saw last.
 		log.Info("writing a copy of this log", "file", logger.Path, "format", format, "minLevel", level)
+	}
+
+	// Settings come from .env, so this has to happen before anything reads one.
+	// Precedence is command line, then a real environment variable, then the
+	// file, then the built-in default: the narrowest scope wins.
+	envValues, envFound, err := dotenv.Load(*envPath)
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", *envPath, err)
+	}
+	if envFound {
+		log.Info("settings file read", "path", *envPath, "settings", len(envValues),
+			"note", "a real environment variable of the same name overrides the file")
+	}
+	envLookup := dotenv.Lookup(envValues)
+
+	// The news item is a setting rather than a flag now, but -news still wins
+	// when it is given. Presence is what is tested rather than emptiness,
+	// because an empty news item means "publish none" and is a choice.
+	newsSource := "the built-in default"
+	switch {
+	case flagWasSet("news"):
+		newsSource = "-news"
+	default:
+		if v, ok := os.LookupEnv(services.EnvNewsText); ok {
+			*newsText, newsSource = v, "the environment"
+		} else if v, ok := envValues[services.EnvNewsText]; ok {
+			*newsText, newsSource = v, *envPath
+		}
+	}
+
+	// The privacy statement the registration screen shows. A missing file is the
+	// ordinary case and is silent; one that exists and cannot be read is not,
+	// because it was put there to be shown.
+	privacyText, err := readPrivacy(*privacyPath)
+	if err != nil {
+		return err
+	}
+	if privacyText != "" {
+		log.Info("privacy statement loaded", "path", *privacyPath, "chars", len(privacyText))
 	}
 
 	addr := *advertise
@@ -403,7 +444,7 @@ func run(ctx context.Context) error {
 
 	// The lobby cluster. Each is small, and answering them is what lets the
 	// multiplayer menu come up.
-	ubiAccounts := &services.UbiAccountManagement{}
+	ubiAccounts := &services.UbiAccountManagement{Privacy: privacyText}
 	switch strings.ToLower(*accountLinked) {
 	case "auto", "":
 		ubiAccounts.AccountLinked = services.LinkedAuto
@@ -501,6 +542,9 @@ func run(ctx context.Context) error {
 	if news.Text == "" {
 		log.Info("no news is published, because the text is empty",
 			"note", "an empty item is not the same as no item: a zero-length string is what crashed the console on 0x1D")
+	} else {
+		log.Info("news item published", "text", news.Text, "from", newsSource,
+			"note", "shown on the game's title menu")
 	}
 	router.Register(news.Service())
 	router.Register((&services.Messaging{}).Service())
@@ -573,15 +617,7 @@ func run(ctx context.Context) error {
 	// on the Animus Facebook page, which title update 01.01 is what makes
 	// appear -- on 01.00 the menu entry is gated off and none of this is ever
 	// called, so registering it costs a stock console nothing.
-	envValues, envFound, err := dotenv.Load(*envPath)
-	if err != nil {
-		return fmt.Errorf("reading %s: %w", *envPath, err)
-	}
-	if envFound {
-		log.Info("settings file read", "path", *envPath, "settings", len(envValues),
-			"note", "a real environment variable of the same name overrides the file")
-	}
-	facebook, err := services.FacebookProfileFromEnv(dotenv.Lookup(envValues))
+	facebook, err := services.FacebookProfileFromEnv(envLookup)
 	if err != nil {
 		return fmt.Errorf("project legacy profile: %w", err)
 	}
@@ -880,15 +916,32 @@ func primaryIP() (string, error) {
 	return host, nil
 }
 
-// envOr returns an environment variable's value, or fallback when it is unset.
+// flagWasSet reports whether a flag was given on the command line, as opposed
+// to sitting at its default. It is what lets a setting file supply a value
+// without overriding one typed explicitly.
+func flagWasSet(name string) bool {
+	var set bool
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			set = true
+		}
+	})
+	return set
+}
+
+// readPrivacy reads the privacy statement the registration screen shows.
 //
-// This is the only setting read from the environment, and the flag it feeds is
-// still there -- the variable supplies a default, so a command line always
-// wins. Setting the variable to the empty string is a choice rather than an
-// omission, and is honoured as one.
-func envOr(name, fallback string) string {
-	if v, ok := os.LookupEnv(name); ok {
-		return v
+// A missing file is not an error: most servers will publish nothing, and the
+// service falls back to one line saying so. A file that exists and cannot be
+// read is an error, because somebody put it there to be shown and quietly
+// showing the fallback instead would hide that.
+func readPrivacy(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
 	}
-	return fallback
+	if err != nil {
+		return "", fmt.Errorf("reading the privacy statement from %s: %w", path, err)
+	}
+	return strings.TrimSpace(string(b)), nil
 }

@@ -65,6 +65,21 @@ on a field the player cannot see is wrong: username 3–15 characters; e-mail at
 `@` at index ≥1 and the last `.` at ≥4; password with at least one digit and one non-digit, capped at
 16 by the field itself.
 
+### The privacy statement
+
+Method 5 is called last, after the three checks, with the player's country and language — and the page
+it then shows is headed **"Ubisoft Online Privacy Statement"**. So its three strings are that document,
+chosen by country and language. It was recorded here as terms of use until somebody read the heading.
+
+The document is [`privacy.txt`](../privacy.txt) beside the binary, or wherever `-privacy` points. It is
+sent in all three slots: **the second is the one the screen renders**, established by wording them
+distinctly and seeing which appeared, and what the other two are for is still unknown.
+
+Every word of the file reaches the player, so it holds no operator notes. The heading above it is the
+game's own and cannot be changed, which is why the shipped file opens by saying this server is not
+Ubisoft's. A missing or blank file falls back to a single line saying the server publishes none —
+**never to an empty string**, which is the crash in constraint 2.
+
 On success the account is created, **linked to the calling principal immediately**, and credited with
 the registration bonus. The linking is not optional: `GetAccount` is called again within a second or
 two, and an account that reports itself unlinked one call after being created produces "Uplay could not
@@ -203,7 +218,9 @@ Inbound, `dateOfBirth` is `dd-mm-yyyy` and names are `escape()`d.
    body, including on failure — and a failure reply still writes a complete, zeroed `ACCOUNT` before
    the problems list, because the client decodes the structure before it reaches them.
 2. **An empty list is safe; an empty string is not.** A count of zero is just a count. Three
-   zero-length strings on method 5 crashed the console outright, faulting on `stdu r1,-0x80(r1)`.
+   zero-length strings on method 5 crashed the console outright, faulting on `stdu r1,-0x80(r1)` —
+   a function recursing until the stack is gone, which is what the chunker that cuts the document
+   into screen-sized pieces does when given nothing to consume. See below.
 3. **`internal/services` never imports `internal/store`.** Services take function hooks wired in
    `main.go`. `internal/uplay` is the exception and takes the store directly.
 4. **Credentials cannot ride the Quazal transport.** The client derives its ticket key from a

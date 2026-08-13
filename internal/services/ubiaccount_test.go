@@ -170,11 +170,53 @@ func TestSigninRepliesWithNothing(t *testing.T) {
 //
 // Answering method 5 with three of them crashed a console: it faulted writing
 // 0xd0000fe0 on a stack-frame prologue, which is a function recursing until the
-// stack is exhausted -- the terms-of-use chunker, given nothing to consume,
+// stack is exhausted -- the privacy-statement chunker, given nothing to consume,
 // never reaching its end. A count of zero is fine because nothing walks it; a
 // string of zero length is read by something that expects to make progress.
 //
 // So no handler on this protocol may answer with an empty string.
+// The privacy statement reaches all three slots, and a blank one is replaced
+// rather than passed through.
+//
+// The second slot is the one the registration screen renders -- read off the
+// page headed "Ubisoft Online Privacy Statement" on console -- so that is the
+// one asserted by position. The other two carry the same document because what
+// they are for is still unknown and an empty string is the one thing that must
+// not happen.
+func TestThePrivacyStatementIsServed(t *testing.T) {
+	const doc = "This server keeps your username and a hash of your password."
+
+	for _, c := range []struct {
+		name string
+		set  string
+		want string
+	}{
+		{"an authored document", doc, doc},
+		{"none configured", "", DefaultPrivacy},
+		{"whitespace only", "   \n\t\n  ", DefaultPrivacy},
+		{"padded", "\n\n" + doc + "\n\n", doc},
+	} {
+		body, err := callUbi(t, &UbiAccountManagement{Privacy: c.set}, MethodUbiUnknown5,
+			qtypes.NewWriter().String("US").String("en").U8(0).Bytes())
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		r := qtypes.NewReader(body)
+		for i := range 3 {
+			got, err := r.String()
+			if err != nil {
+				t.Fatalf("%s: string %d: %v", c.name, i+1, err)
+			}
+			if got != c.want {
+				t.Errorf("%s: string %d = %q, want %q", c.name, i+1, got, c.want)
+			}
+		}
+		if r.Remaining() != 0 {
+			t.Errorf("%s: %d bytes left over", c.name, r.Remaining())
+		}
+	}
+}
+
 func TestNoUbiAccountMethodRepliesWithAnEmptyString(t *testing.T) {
 	u := &UbiAccountManagement{}
 
