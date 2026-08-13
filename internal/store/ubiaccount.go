@@ -220,3 +220,61 @@ func (s *Store) SignedInPrincipal(ctx context.Context) (uint32, bool, error) {
 	}
 	return principal, true, nil
 }
+
+// UpdateUbiProfile writes the profile fields the overlay's edit pages send.
+//
+// The map is keyed on the lower-cased field name because the two pages spell
+// the same thing differently -- one posts KeyValuePair with Key "FirstName",
+// the other UserProfileData with Field "Quote" -- and a caller should not have
+// to know which page a value came from.
+//
+// The e-mail is the account's own and carries the uniqueness, so it is written
+// to ubi_accounts along with its folded twin. Everything else is a profile
+// field and is stored as one, including fields we do not recognise: the client
+// sends only what the player changed, and an unknown name is far more likely a
+// page nobody has implemented yet than anything to be defended against.
+func (s *Store) UpdateUbiProfile(ctx context.Context, id int64, fields map[string]string, now int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	for field, value := range fields {
+		if field == "email" {
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE ubi_accounts SET email = ?, email_fold = ?, updated = ? WHERE id = ?`,
+				value, fold(value), now, id); err != nil {
+				return fmt.Errorf("store: updating the Ubisoft e-mail: %w", err)
+			}
+			continue
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO ubi_profile (account, field, value, updated) VALUES (?, ?, ?, ?)
+			 ON CONFLICT (account, field) DO UPDATE SET value = excluded.value, updated = excluded.updated`,
+			id, field, value, now); err != nil {
+			return fmt.Errorf("store: updating the profile field %s: %w", field, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// UbiProfile returns an account's profile fields, keyed as they were written.
+func (s *Store) UbiProfile(ctx context.Context, id int64) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT field, value FROM ubi_profile WHERE account = ?`, id)
+	if err != nil {
+		return nil, fmt.Errorf("store: reading a Ubisoft profile: %w", err)
+	}
+	defer rows.Close()
+
+	out := map[string]string{}
+	for rows.Next() {
+		var field, value string
+		if err := rows.Scan(&field, &value); err != nil {
+			return nil, err
+		}
+		out[field] = value
+	}
+	return out, rows.Err()
+}

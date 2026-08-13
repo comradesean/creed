@@ -101,7 +101,45 @@ type UbiAccountManagement struct {
 	// NameTaken reports whether a username or an e-mail is already spoken for,
 	// which is what the registration screen asks before it creates anything.
 	NameTaken func(ctx context.Context, username, email string) (user, mail bool, err error)
+
+	// Signin checks a credential and, when it holds, signs this console in to
+	// the account. Nil means no database, and then every sign-in is accepted
+	// and nothing is recorded -- which is what this server did before accounts
+	// existed.
+	Signin func(ctx context.Context, principal uint32, login, password string) (SigninResult, error)
+
+	// RejectBadPassword decides what a failed sign-in puts on the wire, and it
+	// is an experiment rather than a setting.
+	//
+	// Method 4's whole reply is its emptiness, so there is no field in which to
+	// say no; the only way to refuse is an RMC error. Whether the client
+	// tolerates one here is **not established**. The two codes it is known to
+	// tolerate are registered on the Connect path, and whether that filter is
+	// scoped to the instance -- and so covers this call too -- is arguable from
+	// the disassembly and unproven. If it does not cover it, a refusal is fatal
+	// and the console has to be restarted.
+	//
+	// So the default is false: a wrong password is logged loudly and answered
+	// as though it succeeded, and **nothing is signed in**. The player is not
+	// let into anybody's account; they simply keep the console identity they
+	// arrived with. Turning this on is how the question gets answered, with a
+	// known-good account already in the database so that the retreat is
+	// -ubi-account-linked=yes and a restart.
+	RejectBadPassword bool
 }
+
+// SigninResult is what a credential check concluded.
+type SigninResult int
+
+const (
+	SigninOK SigninResult = iota
+	SigninUnknownUser
+	SigninBadPassword
+
+	// SigninFailed is our fault rather than the player's -- an unreadable
+	// record or a database error -- and is never reported as a bad password.
+	SigninFailed
+)
 
 // LinkedPolicy decides what GetAccount says about this player having an
 // account.
@@ -382,15 +420,39 @@ func (s *UbiAccountStatus) write(w *qtypes.Writer) {
 // client refuses to try.
 func (u *UbiAccountManagement) signin(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	r := qtypes.NewReader(req.Body)
-	user, _ := r.String()
+	login, _ := r.String()
 	pass, _ := r.String()
 
-	ctx.Logger().Info("uplay account signin attempted",
-		"peer", ctx.Peer, "username", user, "passwordLen", len(pass),
-		"body", fmt.Sprintf("%x", req.Body),
-		"note", "answered with an empty body, which is this method's whole reply and is what reports success")
+	result := SigninOK
+	if u.Signin != nil && ctx.Account != nil {
+		var err error
+		if result, err = u.Signin(ctx.Context(), ctx.Account.PID, login, pass); err != nil {
+			ctx.Logger().Error("checking a ubisoft password failed", "peer", ctx.Peer, "err", err)
+			result = SigninFailed
+		}
+	}
 
-	return nil, nil
+	if result == SigninOK {
+		ctx.Logger().Info("uplay account signed in",
+			"peer", ctx.Peer, "login", login, "passwordLen", len(pass),
+			"note", "the empty body is this method's whole reply and is what reports success")
+		return nil, nil
+	}
+
+	// The password did not hold. Nothing has been signed in, whichever way this
+	// is answered -- the console keeps the identity it arrived with.
+	ctx.Logger().Warn("uplay account sign-in refused",
+		"peer", ctx.Peer, "login", login, "passwordLen", len(pass),
+		"result", result, "rejecting", u.RejectBadPassword,
+		"note", "nothing was signed in; see RejectBadPassword for why this may still answer success")
+
+	if !u.RejectBadPassword {
+		return nil, nil
+	}
+	if result == SigninUnknownUser {
+		return nil, rmc.Error(rmc.ErrRendezVousInvalidUsername)
+	}
+	return nil, rmc.Error(rmc.ErrRendezVousInvalidPassword)
 }
 
 // createAccount handles method 1, the registration screen's Accept button.

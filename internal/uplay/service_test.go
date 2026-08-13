@@ -431,3 +431,90 @@ func TestServiceCallOnTheContentPathIsRecognised(t *testing.T) {
 		}
 	}
 }
+
+// The quote page submits here, and answering only GET is what made every
+// submission 404 with an empty body -- which the overlay renders as LspError,
+// "The Uplay server is not available at this time".
+func TestQuoteSubmissionIsAccepted(t *testing.T) {
+	db := testDB(t)
+	principal, account := testSignedIn(t, db)
+	ctx := context.Background()
+
+	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
+	rec := do(t, mount(svc), http.MethodPost, Prefix+guid(principal)+"/Profile",
+		`<ArrayOfUserProfileData><UserProfileData><Field>Quote</Field><Value>Nothing is true</Value></UserProfileData></ArrayOfUserProfileData>`)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	// A bare scalar reading "0" is how this client spells failure, so a success
+	// must not answer with one.
+	if strings.Contains(rec.Body.String(), ">0<") {
+		t.Errorf("replied %q, which the page reads as a refusal", rec.Body.String())
+	}
+
+	profile, err := db.UbiProfile(ctx, account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile["quote"] != "Nothing is true" {
+		t.Errorf("stored quote = %q, want the one that was submitted", profile["quote"])
+	}
+}
+
+// A refusal needs a non-200 status and a non-empty body carrying the validation
+// fault number. An empty body falls off the end of the client's fault table
+// without a log or an alert, which is how a rejection becomes a page that
+// simply does nothing.
+func TestARefusedEditSaysWhy(t *testing.T) {
+	db := testDB(t)
+	principal, _ := testSignedIn(t, db)
+
+	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
+	rec := do(t, mount(svc), http.MethodPost, Prefix+guid(principal)+"/Profile",
+		`<ArrayOfUserProfileData><UserProfileData><Field>Quote</Field><Value>`+
+			strings.Repeat("x", 26)+`</Value></UserProfileData></ArrayOfUserProfileData>`)
+
+	if rec.Code == http.StatusOK {
+		t.Errorf("status = 200, want a failure status")
+	}
+	body := rec.Body.String()
+	if body == "" {
+		t.Fatal("empty body, which the client reads as nothing at all")
+	}
+	if !strings.Contains(body, "<FaultNum>26</FaultNum>") {
+		t.Errorf("body = %q, want the validation fault number", body)
+	}
+	// The client splits the description on the colon and drops one character,
+	// so exactly one space has to follow it.
+	if !strings.Contains(body, ": ") {
+		t.Errorf("body = %q, want a colon and one space before the token", body)
+	}
+}
+
+// A password change over the profile page is a real credential change, so it
+// has to be hashed rather than stored as it arrived.
+func TestAPasswordChangeIsHashed(t *testing.T) {
+	db := testDB(t)
+	principal, account := testSignedIn(t, db)
+	ctx := context.Background()
+
+	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
+	rec := do(t, mount(svc), http.MethodPost, Prefix+guid(principal)+"/UserInfos",
+		`<ArrayOfKeyValuePair><KeyValuePair><Key>Password</Key><Value>hunter2a</Value></KeyValuePair></ArrayOfKeyValuePair>`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+
+	stored, found, err := db.UbiAccountForPrincipal(ctx, principal)
+	if err != nil || !found {
+		t.Fatalf("reading the account back: found=%v err=%v", found, err)
+	}
+	if stored.Password == "hunter2a" {
+		t.Fatal("the password was stored as it arrived")
+	}
+	if !strings.HasPrefix(stored.Password, "$argon2id$") {
+		t.Errorf("stored password = %q, want an argon2id record", stored.Password)
+	}
+	_ = account
+}

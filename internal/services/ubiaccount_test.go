@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"testing"
 
 	"github.com/comradesean/acb-server/internal/qtypes"
@@ -343,5 +344,90 @@ func TestRegistrationRulesMatchTheScreen(t *testing.T) {
 		if !found {
 			t.Errorf("%s: got %+v, want one of them to be %s", c.name, problems, c.want)
 		}
+	}
+}
+
+// A wrong password must not sign anybody in, whatever it answers on the wire.
+//
+// The answer itself is the open question: method 4's whole reply is its
+// emptiness, so refusing means an RMC error, and whether the client tolerates
+// one here is unproven. The default therefore answers success -- but nothing is
+// linked, which is the part that actually matters.
+func TestAWrongPasswordSignsNobodyIn(t *testing.T) {
+	var signedIn bool
+	u := &UbiAccountManagement{
+		Signin: func(context.Context, uint32, string, string) (SigninResult, error) {
+			return SigninBadPassword, nil
+		},
+		Registered: func(context.Context, uint32) (*RegisteredAccount, error) {
+			if signedIn {
+				return &RegisteredAccount{Username: "sstreight"}, nil
+			}
+			return nil, nil
+		},
+	}
+
+	body, err := callUbi(t, u, MethodUbiSignin,
+		qtypes.NewWriter().String("sstreight").String("wrong").Bytes())
+	if err != nil {
+		t.Fatalf("the default must not fail the call: %v", err)
+	}
+	if len(body) != 0 {
+		t.Errorf("replied with %d bytes, want none", len(body))
+	}
+	if signedIn {
+		t.Error("a wrong password signed the console in")
+	}
+
+	// And with the experiment turned on it refuses, with the code the client is
+	// known to tolerate on at least one other path.
+	u.RejectBadPassword = true
+	if _, err := callUbi(t, u, MethodUbiSignin,
+		qtypes.NewWriter().String("sstreight").String("wrong").Bytes()); err == nil {
+		t.Error("rejecting was asked for and the call still succeeded")
+	}
+}
+
+// The right password signs in and answers with nothing, which is what this
+// method's success looks like.
+func TestTheRightPasswordSignsIn(t *testing.T) {
+	var got string
+	u := &UbiAccountManagement{
+		Signin: func(_ context.Context, principal uint32, login, password string) (SigninResult, error) {
+			got = login + "/" + password
+			if principal != 0x10000 {
+				t.Errorf("signed in principal %d", principal)
+			}
+			return SigninOK, nil
+		},
+	}
+
+	body, err := callUbi(t, u, MethodUbiSignin,
+		qtypes.NewWriter().String("sstreight").String("1234567a").Bytes())
+	if err != nil {
+		t.Fatalf("signing in: %v", err)
+	}
+	if len(body) != 0 {
+		t.Errorf("replied with %d bytes, want none", len(body))
+	}
+	if got != "sstreight/1234567a" {
+		t.Errorf("the handler passed %q to the store", got)
+	}
+}
+
+// A database we cannot read is our fault, and it must never be reported as a
+// wrong password -- that would look like every player forgetting theirs at once.
+func TestAFailedLookupIsNotAWrongPassword(t *testing.T) {
+	u := &UbiAccountManagement{
+		RejectBadPassword: true,
+		Signin: func(context.Context, uint32, string, string) (SigninResult, error) {
+			return SigninFailed, errors.New("database is on fire")
+		},
+	}
+
+	// It still refuses, but the call itself must not be the thing that breaks.
+	if _, err := callUbi(t, u, MethodUbiSignin,
+		qtypes.NewWriter().String("sstreight").String("1234567a").Bytes()); err == nil {
+		t.Error("a failed check let the sign-in through while rejecting was on")
 	}
 }

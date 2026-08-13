@@ -259,6 +259,23 @@ var schema = []string{
 	)`,
 
 	`CREATE INDEX IF NOT EXISTS ubi_ledger_account ON ubi_ledger(account, at DESC)`,
+
+	// The profile fields the overlay's edit pages write: a quote, an avatar, a
+	// timezone, names, a birth date.
+	//
+	// Held as name and value rather than as columns because that is the shape
+	// the client sends and reads -- its profile element is literally a list of
+	// {Field, Value} -- and because a page we have not implemented yet can post
+	// a field we have not thought of without needing a schema change to keep it.
+	// The e-mail and the password are not here: those are the account's own,
+	// they carry uniqueness and hashing, and they live on ubi_accounts.
+	`CREATE TABLE IF NOT EXISTS ubi_profile (
+		account INTEGER NOT NULL REFERENCES ubi_accounts(id) ON DELETE CASCADE,
+		field   TEXT    NOT NULL,
+		value   TEXT    NOT NULL,
+		updated INTEGER NOT NULL,
+		PRIMARY KEY (account, field)
+	) WITHOUT ROWID`,
 }
 
 // Named server keys. The number is what the row is keyed on, so a value here

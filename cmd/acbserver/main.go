@@ -70,6 +70,8 @@ func run(ctx context.Context) error {
 		uplayPatch      = flag.Bool("uplay-patch-vars", false, "write the overlay's settings into the package's config.xml as it is served, bypassing the host's variable bridge")
 		uplayPage       = flag.String("uplay-page", "", "a .feu served in place of the overlay's start page; the disc's own pages are the candidates")
 		uplayGrant      = flag.String("uplay-grant", "", "reward codes to grant every known player at startup, comma separated, or \"all\" for the whole catalog")
+		signupBonus     = flag.Int("ubi-signup-bonus", 10, "Uplay units credited to a newly registered account")
+		signinReject    = flag.Bool("ubi-signin-reject", false, "answer a wrong password with an error instead of accepting it; UNTESTED on hardware, see the handler")
 		accountLinked   = flag.String("ubi-account-linked", "auto", "whether to report a Ubisoft account as linked: auto follows whether the player has registered, yes claims one either way, no forces the sign-in overlay")
 		grantPrivileges = flag.String("grant-privileges", "", "privilege identifiers to grant every known player at startup, comma separated, or \"all\" for the whole catalogue; these are the multiplayer counterpart of -uplay-grant")
 		uplayUnits      = flag.Int("uplay-units", -1, "Uplay unit balance to set for every known player at startup; negative leaves it alone")
@@ -410,6 +412,7 @@ func run(ctx context.Context) error {
 	default:
 		return fmt.Errorf("-ubi-account-linked: %q is not auto, yes or no", *accountLinked)
 	}
+	ubiAccounts.RejectBadPassword = *signinReject
 	if db != nil {
 		ubiAccounts.Registered = func(ctx context.Context, principal uint32) (*services.RegisteredAccount, error) {
 			a, found, err := db.UbiAccountForPrincipal(ctx, principal)
@@ -423,6 +426,25 @@ func run(ctx context.Context) error {
 			}, nil
 		}
 		ubiAccounts.NameTaken = db.UbiNamesTaken
+		ubiAccounts.Signin = func(ctx context.Context, principal uint32, login, password string) (services.SigninResult, error) {
+			acct, found, err := db.UbiAccountByLogin(ctx, login)
+			if err != nil {
+				return services.SigninFailed, err
+			}
+			if !found {
+				return services.SigninUnknownUser, nil
+			}
+			ok, err := auth.VerifyPassword(acct.Password, password)
+			if err != nil {
+				// A record this build cannot read is our problem, not the
+				// player's, and it must not read as a wrong password.
+				return services.SigninFailed, err
+			}
+			if !ok {
+				return services.SigninBadPassword, nil
+			}
+			return services.SigninOK, db.LinkUbiAccount(ctx, principal, acct.ID, time.Now().Unix())
+		}
 		ubiAccounts.Register = func(ctx context.Context, principal uint32, a services.RegisteredAccount, password string) ([]services.UbiAccountProblem, error) {
 			hash, err := auth.HashPassword(password)
 			if err != nil {
@@ -444,7 +466,21 @@ func run(ctx context.Context) error {
 			// Registering signs this console in: the client asks GetAccount
 			// again immediately afterwards, and answering "still no account"
 			// there is what it reports as a failed initialisation.
-			return nil, db.LinkUbiAccount(ctx, principal, created.ID, time.Now().Unix())
+			now := time.Now().Unix()
+			if err := db.LinkUbiAccount(ctx, principal, created.ID, now); err != nil {
+				return nil, err
+			}
+			// A new account starts with something to spend. Otherwise the store
+			// is a list of things the player cannot buy until they complete an
+			// action, and there is nothing yet that completes one.
+			if *signupBonus > 0 {
+				if err := db.UbiCredit(ctx, created.ID, int32(*signupBonus), "registration bonus", now); err != nil {
+					return nil, err
+				}
+				log.Info("credited a registration bonus",
+					"account", created.ID, "username", a.Username, "units", *signupBonus)
+			}
+			return nil, nil
 		}
 	}
 	router.Register(ubiAccounts.Service())
