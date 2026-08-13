@@ -1,13 +1,44 @@
 # The Facebook link
 
 Assassin's Creed Brotherhood could link a save file to a Facebook canvas app called *Project Legacy*.
-This document records where that feature lives, why it never appears, and what would have to change for
-it to. It is written so the finding can be re-derived from the binary rather than taken on trust: every
-address below is a file offset you can go and look at.
+This document records where that feature lives and what the server has to say to it. It is written so
+the finding can be re-derived from the binary rather than taken on trust: every address below is a file
+offset you can go and look at.
 
-The short version: **the feature is complete in the shipped executable and switched off by an
-instruction that has no inputs.** No server reply can turn it on, because the decision is made before
-the game consults anything we send.
+> **Read this first: title update 01.01 opens the feature, and sections 1 to 6 below are an autopsy of
+> 01.00.**
+>
+> Installing 01.01 makes the menu entry **"Sync to AC: Project Legacy"** appear, and clicking it puts
+> protocol `0x79` on the wire for the first time. The server now answers it —
+> [`internal/services/facebook.go`](../internal/services/facebook.go), configured by the environment
+> variables in §7.
+>
+> What this supersedes, precisely:
+>
+> - The old summary — "the feature is switched off by an instruction that has no inputs" and "no server
+>   reply can turn it on" — is **true of 01.00 only**. In 01.01 the second predicate is a real accessor
+>   at `0x20F5A0` (01.01 VA) reading a byte at `0x22900CB`, so the gate is data-dependent rather than
+>   constant.
+> - §5's title, "Why protocol `0x79` never appears on the wire", is **obsolete**. It does now.
+> - §6's "the `/facebook on|off` switch is write-only, it cannot turn the feature on" is **false in
+>   01.01**: that byte gained two readers and is what the gate consults.
+> - §7's predicted call order was **wrong**, and its "anything we return is invention" understates the
+>   mechanism — the replies drive save writes. Both are corrected in §7 below.
+> - §8(a) "does a title update change the gate?" is **answered: yes**. §8(c) "does the game write the
+>   rewards into the save itself?" is **answered: yes** — see §7.
+> - §9, patching the gate, is **moot**. The title update opens it; nobody needs to patch a binary.
+> - §2's "no title update is installed here" is stale. 01.01 is installed, and its decrypted
+>   single-player executable is `dev_hdd0/game/BLUS30537/USRDIR/scimitar_final.elf`. Note that 01.01 is
+>   genuinely relinked — there is no fixed offset from 01.00 — so the anchor is the string
+>   `FacebookIsEnabled` (UTF-16BE), never an address carried over from below.
+>
+> Still correct throughout: the feature is game-side rather than overlay-side; `0x79` registers at
+> connect whatever the gate says; there is no Facebook switch in the online config; the console never
+> contacts Facebook; and a non-zero `sgid` is what moves the page off `FacebookNotLinked`.
+>
+> **One thing is not understood.** The static logic says the `facebook` option byte defaults to 0, yet
+> the menu entry appears on a stock 01.01 boot. Either something sets that option, or the menu is gated
+> on a different key. Not chased.
 
 ## 1. What the feature is, and where it is not
 
@@ -195,28 +226,98 @@ Facebook UI state, and nothing on the wire is consulted before `FacebookIsEnable
 
 ## 7. The `0x79` protocol, for when it is needed
 
-`ProtoACBProxyGameProfile = 0x79` is already named in `internal/rmc/protocol.go`. Signatures from
-`docs/ddl/EBOOT.ddl.md`. Expect method 1 first, then 2/5 keyed by the returned `sgid`, then 3/4/6, with
-7/8/9 as fire-and-forget writes. `qlist<T>` is a `u32` count followed by that many elements.
+`ProtoACBProxyGameProfile = 0x79`, implemented in
+[`internal/services/facebook.go`](../internal/services/facebook.go). Method names from
+`docs/ddl/EBOOT.ddl.md`; the wire layouts are in
+[`../protos/rmc_bodies.ksy`](../protos/rmc_bodies.ksy).
 
-| # | Call | Request | Reply |
-|---|---|---|---|
-| 1 | `RegisterSaveGame` | `i8 displayIndex`, `String label`, `u32 lastsavetime` | `u64 sgid` — any non-zero value; the client stores it at `this+16` and keys everything else off it |
-| 2 | `GetACPLAssassins` | `u64 sgid` | `qlist<ACPLAssassinType>`, each `{u32 id, u32 xp}` |
-| 3 | `GetACPLCash` | — | `u32 cash` |
-| 4 | `GetACPLCollections` | — | `u32 collections` |
-| 5 | `GetACPLContracts` | `u64 sgid` | `u32 contracts` |
-| 6 | `GetACPLLandmarks` | — | `u32 landmarks` |
-| 7 | `UpdateAssassins` | `u64 sgid`, `qlist<AssassinType>` (`armor, id, gear, gender, icon, level, name, weapon, xp`, all `u32`) | empty |
-| 8 | `UpdateContracts` | `u64 sgid`, `ContractType {u32 contract_unlock, u32 contract_success}` | empty |
-| 9 | `UpdateSaveGame` | `u64 sgid`, `u32 lastsavetime` | empty |
+Everything is flat: primitives go straight into the stream (`0x6E7F48`), a `qlist<T>` is a `u32` count
+then that many elements with **no per-element header** (`0x15E6060`), and a DDL structure is just its
+fields (`ContractType` at `0x6033C4` writes two `u32`s and nothing else).
 
-Returning `sgid = 0` from method 1 keeps the manual page on `FacebookNotLinked` (the `ld r0,16(this)`
-test at `0xA04814`); a non-zero value moves it to the fetch path.
+### The call order, which is fixed
 
-`ACPL` is *Assassin's Creed Project Legacy*, the Facebook canvas app. **The console never speaks to
-Facebook.** It asks Ubisoft's proxy for numbers the canvas app owned. Those numbers no longer exist
-anywhere, so anything we return is invention — see §8 for why that may still be worth doing.
+A 17-entry jump table at `0x1D8970` drives it, one call in flight at a time, each waiting for its
+predecessor:
+
+```
+1  RegisterSaveGame     only when the save carries no sgid
+3  GetACPLCash
+4  GetACPLCollections
+6  GetACPLLandmarks
+5  GetACPLContracts
+2  GetACPLAssassins
+then 8 UpdateContracts and 7 UpdateAssassins, from the idle state
+```
+
+Every getter is sent on every page open. This corrects the order this section used to predict — "1,
+then 2/5, then 3/4/6" — of which only the "7/8/9 are fire-and-forget" half was right.
+
+### Every value is a lifetime total, never a delta
+
+This is the thing to get right. The game keeps its own copy of each figure in the save and acts only on
+the **increase** over it, so a value that does not go up does nothing at all.
+
+| # | Call | Request | Reply | What the value does |
+|---|---|---|---|---|
+| 1 | `RegisterSaveGame` | `i8 displayIndex`, `String label`, `u32 lastsavetime` | `u64 sgid` | The handle for one save file. Tested for nothing but being non-zero (`0x9F2F44`, `0xA04814`) — not range-checked, not an index. Zero leaves the page on `FacebookNotLinked` and nothing else is ever called. The three request fields are the save's slot, name and timestamp, read off the slot descriptor at `0x9F2FA8`; nothing client-side decides anything on them. |
+| 3 | `GetACPLCash` | — | `u32` | Florins, as a running total. Commit (`0x9DD230`) pays the increase into the purse, or banks it in the save's persisted `CashFacebook` field when no character is active. 500 twice pays 500 once; to pay 100 more, send 600. |
+| 4 | `GetACPLCollections` | — | `u32` | **The capes.** See below. |
+| 6 | `GetACPLLandmarks` | — | `u32` | A bitmask over the game's own landmark table (`0xA04CC4` tests `1 << index`). Each set bit pays that entry's own `Reward` from the shipped game data — a second, itemised florin source, independent of method 3. |
+| 5 | `GetACPLContracts` | `u64 sgid` | `u32` | The same over the contract table. A contract is a Brotherhood recruit assignment: commit (`0x9DD2C0`) splits the entry's XP among the recruits assigned to it and adds its `Reward`. |
+| 2 | `GetACPLAssassins` | `u64 sgid` | `u32` count, then `{u32 id, u32 xp}` each | `id` is matched against `ACFacebookAssassinEntry.Index` (`0xA04BC4`) and an unknown id is ignored. `xp` is **cumulative**: commit (`0x9DD548`) applies it minus what it already applied, through the game's ordinary experience call, so it raises the recruit's real level in the Brotherhood roster. |
+| 7 | `UpdateAssassins` | `u64 sgid`, `qlist<AssassinType>` (`armor, id, gear, gender, icon, level, name, weapon, xp`, all `u32`) | empty | Client to server. The reply is read by nothing. |
+| 8 | `UpdateContracts` | `u64 sgid`, `ContractType {u32 contract_unlock, u32 contract_success}` | empty | Two bitmasks over the contract table: a bit in `unlock` means the assignment exists, in `success` that it completed. Reply ignored. |
+| 9 | `UpdateSaveGame` | `u64 sgid`, `u32 lastsavetime` | empty | The save was written again. Reply ignored. |
+
+### The capes come through the game's own code
+
+`GetACPLCollections` is the switch, and it behaves as a boolean whatever number is sent:
+
+```
+0xA04868   render: is the reply > the stored Collections?
+0xA05068     yes -> CollectionsLastSync = 1        (the literal 1)
+0x9DD220   commit: is CollectionsLastSync > Collections?
+0x9DD638     yes -> SetVenetianCape(true)
+0x9DD644          -> SetMediciCape(true)
+```
+
+**Those two setters have exactly one caller each in the whole executable, and it is that function.**
+This sync is the only thing in the game that can set them.
+
+`0x4470F39F` and `0xDD79A225` are not item identifiers — they are CRC32 hashes of two boolean property
+*names*, at `+0x66` and `+0x67` of `PlayerProgressionSaveData` (CRC `0x8314EB22`). They are 2 of only 4
+booleans in that class the save carries, which is both why a sibling project can grant them by editing
+the save and confirmation that the server route lands in the same bytes.
+
+**The grant is one-shot per save and cannot be undone from here.** Once `Collections` is non-zero in
+the save no later value re-triggers anything. That is why the server defaults it to zero.
+
+### Answering wrongly is safe
+
+Every wait state treats an RMC error, an unreadable reply and a sixty-second silence identically: it
+zeroes that one result, raises `FacebookServerUnavailable`, stops the chain and returns to idle.
+Nothing here touches a sequencer or tears down the session. So the implementation can be forgiving —
+the only thing worth care is not raising `Collections` by accident.
+
+### Configuration
+
+One profile serves every player: we are recreating the *linking*, not Project Legacy, and the canvas
+app that owned these numbers is gone. Each field is an environment variable, read at startup by
+`services.FacebookProfileFromEnv`. Numbers accept `0x` and `0b` prefixes.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ACB_FACEBOOK_SGID` | 1 | The save handle. Must not be zero. |
+| `ACB_FACEBOOK_CASH` | 0 | Florin lifetime total. |
+| `ACB_FACEBOOK_COLLECTIONS` | 0 | Non-zero grants both capes, once, irreversibly. |
+| `ACB_FACEBOOK_LANDMARKS` | 0 | Bitmask, e.g. `0xFF`. |
+| `ACB_FACEBOOK_CONTRACTS` | 0 | Bitmask. |
+| `ACB_FACEBOOK_ASSASSINS` | empty | `id:xp,id:xp` — e.g. `3:1200,7:40`. |
+
+The defaults link successfully and grant nothing, so the whole sequence can be watched end to end —
+the page should reach `FacebookRefresh` rather than `FacebookNotLinked` — before anything irreversible
+is turned on.
 
 ## 8. Open questions, in the order worth answering
 

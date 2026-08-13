@@ -990,6 +990,189 @@ types:
   # the game reporting the Uplay server unavailable, so it has to be served.
   # internal/services/uplaynews.go keeps the reply selectable for that reason.
 
+  # ---------------------------------------------------------------- 0x79
+  # ACBProxyGameProfile -- the Assassin's Creed: Project Legacy link.
+  #
+  # Method names are recovered from the client's own DDL in EBOOT.elf. This is
+  # a *proxy*: the console never speaks to Facebook, it asks Ubisoft's server
+  # for the numbers the Project Legacy canvas app owned.
+  #
+  # Reachable only from "Sync to AC: Project Legacy" on the Animus Facebook
+  # page, which title update 01.01 is what makes appear; on 01.00 the menu
+  # entry is gated off and none of these is ever sent, though the protocol is
+  # registered at connect either way.
+  #
+  # Everything here is flat: primitives are written straight into the stream
+  # (0x6E7F48), a list is a u4 count followed by that many elements with no
+  # per-element header (0x15E6060), and a DDL structure is just its fields
+  # (ContractType at 0x6033C4 writes two u4s and nothing else).
+  #
+  # The order the client sends them is fixed by a 17-entry jump table at
+  # 0x1D8970, one call in flight at a time, each waiting for its predecessor:
+  #
+  #     1 (only when the save carries no sgid), 3, 4, 6, 5, 2, then 8 and 7
+  #
+  # Every returned figure is a LIFETIME TOTAL, never an increment. The game
+  # keeps its own copy in the save and acts only on the difference, so a value
+  # that does not increase does nothing. See ../docs/facebook.md.
+
+  register_save_game_request:
+    doc: |
+      Which save file is being linked: its slot, its display name and when it
+      was last written, read off the save-slot descriptor at 0x9F2FA8. The
+      fields exist so the proxy can tell one save from another; nothing
+      client-side decides anything on them.
+    seq:
+      - id: display_index
+        type: s1
+      - id: label
+        type: quazal_types::qstring
+      - id: last_save_time
+        type: u4
+
+  register_save_game_response:
+    doc: |
+      The handle the server assigns to that save. Tested for nothing but being
+      non-zero (0x9F2F44, 0xA04814): not range-checked, not an index, never
+      interpreted. Zero leaves the page on FacebookNotLinked and no further
+      call is ever made.
+    seq:
+      - id: sgid
+        type: u8
+
+  # Methods 2, 5 and 9 echo the handle back. Methods 3, 4 and 6 take no
+  # arguments at all.
+  acpl_sgid_request:
+    seq:
+      - id: sgid
+        type: u8
+
+  get_acpl_cash_response:
+    doc: |
+      Florins earned in Project Legacy, as a lifetime total. Commit (0x9DD230)
+      carries the increase over the stored figure and either pays it into the
+      purse or banks it in the save's persisted CashFacebook field when no
+      character is active.
+    seq:
+      - id: cash
+        type: u4
+
+  get_acpl_collections_response:
+    doc: |
+      Mnemonic sets completed -- and the switch that grants both capes.
+      Effectively boolean whatever number is sent: the render at 0xA04868 only
+      asks whether it exceeds the stored value and writes the literal 1 when it
+      does, after which commit (0x9DD220) calls SetVenetianCape(true) and
+      SetMediciCape(true) at 0x9DD638 and 0x9DD644.
+
+      Those two setters have exactly one caller each in the whole executable,
+      which is that function: this sync is the only thing in the game that can
+      set them. The grant is one-shot per save and cannot be undone from the
+      server.
+    seq:
+      - id: collections
+        type: u4
+
+  get_acpl_landmarks_response:
+    doc: |
+      A bitmask over the game's own landmark table, one bit per entry
+      (0xA04CC4 tests 1 << index). A set bit means that landmark was bought in
+      Project Legacy; commit (0x9DD284) pays out that entry's own Reward, which
+      comes from the shipped game data rather than from the server. This is a
+      second and itemised source of florins, independent of get_acpl_cash.
+    seq:
+      - id: landmarks
+        type: u4
+
+  get_acpl_contracts_response:
+    doc: |
+      The same idea over the contract table. A contract is a Brotherhood
+      recruit assignment: commit (0x9DD2C0) splits the entry's XP evenly among
+      the recruits assigned to it and adds its Reward to the florins.
+    seq:
+      - id: contracts
+        type: u4
+
+  get_acpl_assassins_response:
+    seq:
+      - id: num_assassins
+        type: u4
+      - id: assassins
+        type: acpl_assassin
+        repeat: expr
+        repeat-expr: num_assassins
+
+  acpl_assassin:
+    doc: |
+      One recruit's standing. The id is matched against
+      ACFacebookAssassinEntry.Index in the game's own table (0xA04BC4) and an
+      id no entry carries is ignored. The xp is a cumulative total, not an
+      increment: commit (0x9DD548) gives the recruit xp minus whatever it has
+      already applied, through the game's ordinary experience call, so it
+      raises the recruit's level in the Brotherhood roster.
+    seq:
+      - id: id
+        type: u4
+      - id: xp
+        type: u4
+
+  update_assassins_request:
+    doc: |
+      The game reporting its own recruits back, built at 0x9DCE60. The reply is
+      read by nothing -- the wait state needs only the call to settle.
+    seq:
+      - id: sgid
+        type: u8
+      - id: num_assassins
+        type: u4
+      - id: assassins
+        type: assassin_type
+        repeat: expr
+        repeat-expr: num_assassins
+
+  assassin_type:
+    doc: Nine u4s, in this order. Reply ignored.
+    seq:
+      - id: armor
+        type: u4
+      - id: id
+        type: u4
+      - id: gear
+        type: u4
+      - id: gender
+        type: u4
+      - id: icon
+        type: u4
+      - id: level
+        type: u4
+      - id: name
+        type: u4
+      - id: weapon
+        type: u4
+      - id: xp
+        type: u4
+
+  update_contracts_request:
+    doc: |
+      Two bitmasks over the same contract-table indices, built at
+      0x9DCDE4-0x9DCE1C: a bit in contract_unlock means the assignment exists,
+      a bit in contract_success means its state is 3, completed. Reply ignored.
+    seq:
+      - id: sgid
+        type: u8
+      - id: contract_unlock
+        type: u4
+      - id: contract_success
+        type: u4
+
+  update_save_game_request:
+    doc: The game saying its save was written again. Reply ignored.
+    seq:
+      - id: sgid
+        type: u8
+      - id: last_save_time
+        type: u4
+
 enums:
   variant_type:
     0: empty

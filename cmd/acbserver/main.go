@@ -566,6 +566,28 @@ func run(ctx context.Context) error {
 	router.Register(uplayWin.Service())
 	router.Register((&services.UbiNews{}).Service())
 	router.Register((&services.TrackingExt{}).Service())
+
+	// The Project Legacy link. Reachable only from "Sync to AC: Project Legacy"
+	// on the Animus Facebook page, which title update 01.01 is what makes
+	// appear -- on 01.00 the menu entry is gated off and none of this is ever
+	// called, so registering it costs a stock console nothing.
+	facebook, err := services.FacebookProfileFromOSEnv()
+	if err != nil {
+		return fmt.Errorf("project legacy profile: %w", err)
+	}
+	log.Info("project legacy link ready",
+		"sgid", facebook.SGID, "cash", facebook.Cash,
+		"collections", facebook.Collections,
+		"landmarks", fmt.Sprintf("%#08x", facebook.Landmarks),
+		"contracts", fmt.Sprintf("%#08x", facebook.Contracts),
+		"assassins", len(facebook.Assassins),
+		"note", "every value is a lifetime total; the game pays only the increase over its own save")
+	if facebook.Collections > 0 {
+		log.Warn("project legacy will grant the Venetian and Medici capes",
+			"why", services.EnvFacebookCollections+" is non-zero",
+			"note", "the grant is one-shot per save and cannot be undone from this server")
+	}
+	router.Register((&services.ACBProxyGameProfile{Profile: facebook}).Service())
 	stats := &services.HermesPlayerStats{Principals: accounts.PrincipalFor, Probe: *probeStats}
 	if *probeStats {
 		log.Warn("probing statistics: every part reports its own identifier instead of its value",
