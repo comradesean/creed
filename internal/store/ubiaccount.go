@@ -1,0 +1,222 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// Registration refuses for reasons the player can act on, so they are named
+// rather than folded into one failure. The console has its own strings for
+// both, and telling it which one happened is the difference between "that name
+// is taken" and "something went wrong".
+var (
+	ErrUbiUsernameTaken = errors.New("store: that Ubisoft username is taken")
+	ErrUbiEmailTaken    = errors.New("store: that Ubisoft e-mail is taken")
+)
+
+// UbiAccount is a Ubisoft account as the console registered it.
+//
+// Password is the encoded hash, never the password. Nothing in this package
+// hashes or verifies anything -- callers pass a hash in and get a hash out, so
+// the credential handling stays in one place, in internal/auth.
+type UbiAccount struct {
+	ID       int64
+	Username string
+	Email    string
+	Password string
+
+	Status uint32
+
+	// DateOfBirth is the packed Quazal timestamp the client sent, kept in the
+	// form it arrived in so that what we hand back is what we were given.
+	DateOfBirth uint64
+
+	CountryCode string
+	Language    string
+
+	OptIn           bool
+	ThirdPartyOptIn bool
+
+	Created int64
+	Updated int64
+}
+
+func fold(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+
+// CreateUbiAccount registers an account, or says which half of it was taken.
+//
+// The uniqueness is enforced by the constraint rather than by the lookup above
+// it: the lookup decides which error to report, and the constraint decides
+// whether the row exists. Doing it the other way round leaves a gap between
+// checking and inserting.
+func (s *Store) CreateUbiAccount(ctx context.Context, a UbiAccount, now int64) (UbiAccount, error) {
+	if a.Username == "" || a.Email == "" {
+		return UbiAccount{}, errors.New("store: a Ubisoft account needs a username and an e-mail")
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return UbiAccount{}, err
+	}
+	defer tx.Rollback()
+
+	var takenUser, takenMail int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM ubi_accounts WHERE username_fold = ?`, fold(a.Username)).Scan(&takenUser); err != nil {
+		return UbiAccount{}, fmt.Errorf("store: checking the Ubisoft username: %w", err)
+	}
+	if takenUser > 0 {
+		return UbiAccount{}, ErrUbiUsernameTaken
+	}
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM ubi_accounts WHERE email_fold = ?`, fold(a.Email)).Scan(&takenMail); err != nil {
+		return UbiAccount{}, fmt.Errorf("store: checking the Ubisoft e-mail: %w", err)
+	}
+	if takenMail > 0 {
+		return UbiAccount{}, ErrUbiEmailTaken
+	}
+
+	a.Created, a.Updated = now, now
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO ubi_accounts
+		   (username, username_fold, email, email_fold, password, status,
+		    date_of_birth, country_code, language, opt_in, third_party_opt_in, created, updated)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.Username, fold(a.Username), a.Email, fold(a.Email), a.Password, a.Status,
+		a.DateOfBirth, a.CountryCode, a.Language, a.OptIn, a.ThirdPartyOptIn, a.Created, a.Updated)
+	if err != nil {
+		// The constraint is the authority, so a race that beat the checks above
+		// still reports the reason rather than a bare failure.
+		if strings.Contains(err.Error(), "username_fold") {
+			return UbiAccount{}, ErrUbiUsernameTaken
+		}
+		if strings.Contains(err.Error(), "email_fold") {
+			return UbiAccount{}, ErrUbiEmailTaken
+		}
+		return UbiAccount{}, fmt.Errorf("store: creating the Ubisoft account: %w", err)
+	}
+	if a.ID, err = res.LastInsertId(); err != nil {
+		return UbiAccount{}, err
+	}
+	return a, tx.Commit()
+}
+
+const ubiColumns = `id, username, email, password, status, date_of_birth,
+	country_code, language, opt_in, third_party_opt_in, created, updated`
+
+func scanUbi(row interface{ Scan(...any) error }) (UbiAccount, error) {
+	var a UbiAccount
+	err := row.Scan(&a.ID, &a.Username, &a.Email, &a.Password, &a.Status, &a.DateOfBirth,
+		&a.CountryCode, &a.Language, &a.OptIn, &a.ThirdPartyOptIn, &a.Created, &a.Updated)
+	return a, err
+}
+
+// UbiAccountByLogin finds an account by username or by e-mail.
+//
+// Both, because the sign-in screen's field is labelled as a username and named
+// as an e-mail in the page that draws it, so what arrives is whichever the
+// player believed. Matching on either is what makes both beliefs correct.
+func (s *Store) UbiAccountByLogin(ctx context.Context, login string) (UbiAccount, bool, error) {
+	a, err := scanUbi(s.db.QueryRowContext(ctx,
+		`SELECT `+ubiColumns+` FROM ubi_accounts WHERE username_fold = ? OR email_fold = ?`,
+		fold(login), fold(login)))
+	if errors.Is(err, sql.ErrNoRows) {
+		return UbiAccount{}, false, nil
+	}
+	if err != nil {
+		return UbiAccount{}, false, fmt.Errorf("store: reading a Ubisoft account: %w", err)
+	}
+	return a, true, nil
+}
+
+// UbiAccountForPrincipal returns the account this console identity is signed in
+// to, if it is signed in to one.
+func (s *Store) UbiAccountForPrincipal(ctx context.Context, principal uint32) (UbiAccount, bool, error) {
+	a, err := scanUbi(s.db.QueryRowContext(ctx,
+		`SELECT `+ubiColumns+` FROM ubi_accounts
+		   JOIN ubi_links ON ubi_links.account = ubi_accounts.id
+		  WHERE ubi_links.principal = ?`, principal))
+	if errors.Is(err, sql.ErrNoRows) {
+		return UbiAccount{}, false, nil
+	}
+	if err != nil {
+		return UbiAccount{}, false, fmt.Errorf("store: reading the linked Ubisoft account: %w", err)
+	}
+	return a, true, nil
+}
+
+// UbiNamesTaken reports whether a username and an e-mail are already spoken
+// for. It is what the registration screen's checks are answered from, and it
+// asks both in one round trip because the screen asks about both in one breath.
+func (s *Store) UbiNamesTaken(ctx context.Context, username, email string) (user, mail bool, err error) {
+	if username != "" {
+		var n int
+		if err = s.db.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM ubi_accounts WHERE username_fold = ?`, fold(username)).Scan(&n); err != nil {
+			return false, false, fmt.Errorf("store: checking a Ubisoft username: %w", err)
+		}
+		user = n > 0
+	}
+	if email != "" {
+		var n int
+		if err = s.db.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM ubi_accounts WHERE email_fold = ?`, fold(email)).Scan(&n); err != nil {
+			return false, false, fmt.Errorf("store: checking a Ubisoft e-mail: %w", err)
+		}
+		mail = n > 0
+	}
+	return user, mail, nil
+}
+
+// SetUbiPassword replaces the stored hash, which is how a password change over
+// the profile pages lands.
+func (s *Store) SetUbiPassword(ctx context.Context, id int64, hash string, now int64) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE ubi_accounts SET password = ?, updated = ? WHERE id = ?`, hash, now, id)
+	if err != nil {
+		return fmt.Errorf("store: setting a Ubisoft password: %w", err)
+	}
+	return nil
+}
+
+// LinkUbiAccount records that this console identity is signed in to this
+// account, replacing whatever it was signed in to before.
+//
+// Replacing rather than accumulating is the one-console-one-player rule: a
+// principal is signed in to exactly one account at a time, and signing in to a
+// second is a change of mind rather than a second session.
+func (s *Store) LinkUbiAccount(ctx context.Context, principal uint32, account int64, now int64) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO ubi_links (principal, account, linked_at, last_signin) VALUES (?, ?, ?, ?)
+		 ON CONFLICT (principal) DO UPDATE SET
+		   account = excluded.account, linked_at = excluded.linked_at, last_signin = excluded.last_signin`,
+		principal, account, now, now)
+	if err != nil {
+		return fmt.Errorf("store: linking a Ubisoft account: %w", err)
+	}
+	return nil
+}
+
+// SignedInPrincipal returns whoever signed in most recently.
+//
+// This is the better answer to the question CurrentPrincipal guesses at. That
+// one reports whoever the game last logged in, which is only ever a proxy for
+// who is playing; this one reports who last proved a password, which is the
+// thing the browser overlay is actually asking about when it says "the current
+// user". It still assumes one console, but it assumes it about an account
+// rather than about a login.
+func (s *Store) SignedInPrincipal(ctx context.Context) (uint32, bool, error) {
+	var principal uint32
+	err := s.db.QueryRowContext(ctx,
+		`SELECT principal FROM ubi_links ORDER BY last_signin DESC, linked_at DESC LIMIT 1`).Scan(&principal)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("store: finding the signed-in player: %w", err)
+	}
+	return principal, true, nil
+}

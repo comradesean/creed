@@ -165,6 +165,50 @@ var schema = []string{
 		granted_at INTEGER NOT NULL,
 		PRIMARY KEY (principal, id)
 	) WITHOUT ROWID`,
+
+	// The Ubisoft account the player registers on the console, and the only
+	// real credential this server holds.
+	//
+	// It is keyed on an identifier of its own rather than on a principal
+	// because the two are not the same thing and do not arrive together: the
+	// account is created by the registration screen, and the console identity
+	// that will use it is a separate fact recorded next to it.
+	//
+	// The folded columns carry the uniqueness. A player retypes their username
+	// and does not intend case to distinguish it, so "taken" has to be decided
+	// case-insensitively -- and deciding it with a constraint rather than a
+	// lookup is what stops two registrations racing into the same name. The
+	// display columns keep whatever casing they typed.
+	`CREATE TABLE IF NOT EXISTS ubi_accounts (
+		id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+		username           TEXT    NOT NULL,
+		username_fold      TEXT    NOT NULL UNIQUE,
+		email              TEXT    NOT NULL,
+		email_fold         TEXT    NOT NULL UNIQUE,
+		password           TEXT    NOT NULL,
+		status             INTEGER NOT NULL DEFAULT 2,
+		date_of_birth      INTEGER NOT NULL DEFAULT 0,
+		country_code       TEXT    NOT NULL DEFAULT '',
+		language           TEXT    NOT NULL DEFAULT '',
+		opt_in             INTEGER NOT NULL DEFAULT 0,
+		third_party_opt_in INTEGER NOT NULL DEFAULT 0,
+		created            INTEGER NOT NULL,
+		updated            INTEGER NOT NULL
+	)`,
+
+	// Which console identity is signed in to which account.
+	//
+	// One row per principal, which is the "one console, one player" rule
+	// written down. The account side is deliberately not unique: the same
+	// person signing in from a second console is a real thing to want.
+	`CREATE TABLE IF NOT EXISTS ubi_links (
+		principal   INTEGER PRIMARY KEY REFERENCES accounts(principal) ON DELETE CASCADE,
+		account     INTEGER NOT NULL REFERENCES ubi_accounts(id) ON DELETE CASCADE,
+		linked_at   INTEGER NOT NULL,
+		last_signin INTEGER NOT NULL DEFAULT 0
+	)`,
+
+	`CREATE INDEX IF NOT EXISTS ubi_links_account ON ubi_links(account)`,
 }
 
 // Named server keys. The number is what the row is keyed on, so a value here
