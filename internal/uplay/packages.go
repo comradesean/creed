@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -145,7 +146,8 @@ func (c *Content) handle(w http.ResponseWriter, r *http.Request) {
 	c.write(w, r, rel, body)
 }
 
-// transform rewrites the two files a modified package affects.
+// transform rewrites the files served copies of which differ from the mirror:
+// the package, its manifest, and the locale table.
 //
 // The mirror on disk is never touched. Rewriting on the way out keeps the
 // originals pristine, lets the values follow the advertised address, and makes
@@ -157,6 +159,12 @@ func (c *Content) handle(w http.ResponseWriter, r *http.Request) {
 // twice is how they came to disagree once already -- the transform is not
 // cheap, and it was not even deterministic.
 func (c *Content) transform(ctx context.Context, rel string, body []byte) []byte {
+	// The locale table is rewritten whether or not the package is, because it
+	// is not part of the package and does not depend on any of its settings.
+	if isLocaleTable(rel) {
+		return c.retextComingSoon(ctx, rel, body)
+	}
+
 	if c.Vars == nil && c.Page == nil {
 		return body
 	}
@@ -199,6 +207,51 @@ func (c *Content) transform(ctx context.Context, rel string, body []byte) []byte
 		return m
 	}
 	return body
+}
+
+// ComingSoonText replaces what Ubisoft wrote for a deactivated carousel panel.
+//
+// The Shop and Share panels ship deactivated, and the overlay captions a
+// deactivated panel with the locale value `Carousel_comingsoon`. In the retail
+// table that value is "Visit us at Uplay.com", which is an instruction the
+// player cannot follow: there is no Uplay.com to visit, and the panels are not
+// coming from anywhere. "Coming Soon" is what the panel means.
+//
+// Ubisoft evidently thought so too. The very next entry in the same file is
+// `Carousel_comingsoon2`, reading exactly "Coming Soon" -- and nothing in
+// Main.feu ever asks for it. The string was written and never wired up.
+const ComingSoonText = "Coming Soon"
+
+// comingSoonEntry matches the one entry to rewrite, anchored on the closing
+// quote of the name so that `Carousel_comingsoon2` beside it is left alone.
+var comingSoonEntry = regexp.MustCompile(`(name="Carousel_comingsoon"[^>]*\stext=")[^"]*(")`)
+
+// isLocaleTable reports whether a path is one of the overlay's translation
+// files. They live under UPlay10/Localized/ and are named for the locale.
+func isLocaleTable(rel string) bool {
+	return strings.Contains(rel, "UPlay10/Localized/") && strings.HasSuffix(rel, ".xml")
+}
+
+// retextComingSoon rewrites the deactivated-panel caption on the way out.
+//
+// The mirror on disk is left alone, for the reason the package rewrite is: the
+// files under Dir are a cache of somebody else's data, they are re-fetched when
+// absent, and an edit made in place is both invisible and impermanent.
+//
+// A table without the entry is served unchanged. That is not an error -- most
+// locales are fetched and never read -- but it is logged, because the entry
+// vanishing is also what a changed upstream would look like.
+func (c *Content) retextComingSoon(ctx context.Context, rel string, body []byte) []byte {
+	out := comingSoonEntry.ReplaceAll(body, []byte("${1}"+ComingSoonText+"${2}"))
+	if len(out) == len(body) && string(out) == string(body) {
+		c.log.InfoContext(ctx, "uplay locale table served unchanged",
+			"path", rel, "note", "no Carousel_comingsoon entry to rewrite")
+		return body
+	}
+	c.log.InfoContext(ctx, "uplay locale table recaptioned",
+		"path", rel, "text", ComingSoonText,
+		"note", "the retail string tells the player to visit a site that is gone")
+	return out
 }
 
 // payload returns the rewritten package, building it once.

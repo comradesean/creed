@@ -1126,3 +1126,42 @@ spinner; this is the channel that turns silence into a readable failure.
 This is the same shape the Uplay rewards take: the server asserts, the game unlocks. Those arrive by a
 different call, `UplayWin.GetRewards`, as codes `ACBREWARD02`-`ACBREWARD06`. It has answered `count=0`
 in every session ever logged, because `-uplay-grant` has never been run.
+
+## The "Coming Soon" caption
+
+The Shop and Share carousel panels displayed **"Visit us at Uplay.com"** where they should have said
+**"Coming Soon"**. Nothing was broken: that is genuinely what Ubisoft's own locale table says.
+
+The chain, read from the decompiled `Main.feu`:
+
+1. `ConfigureCarouselCommand._init` sets `commingSoonText` (sic) on **every** carousel item, before it
+   tests activation, from `locale.getValue("Carousel_comingsoon")`.
+2. `CarouselItem._refresh`, for an item with `<activated>0</activated>`, attaches a
+   `CarouselMenuCaption` row carrying that string and shows the grey overlay.
+3. `CarouselMenuItem.__set__label` writes it to the text field verbatim — there is no second lookup.
+4. `Locale.getValue` returns the key itself on a miss and logs it. The panel showed real prose, so the
+   lookup **hit**. This was never a fallback.
+
+`Carousel_comingsoon` resolves from `/UPlay10/Localized/<locale>.xml`, which is ours — the disc's own
+table (`uPlayBrowserLng_en-US.xml`, handed over by the native host as `UPlayVar_StrXML`) carries no
+`Carousel_*` key at all, and the remote file is loaded second and overwrites regardless. In the retail
+file the entry reads:
+
+```xml
+<t id="42"   name="Carousel_comingsoon"  text="Visit us at Uplay.com" />
+<t id="6238" name="Carousel_comingsoon2" text="Coming Soon" />
+```
+
+**The string we want is already there, one line below, and nothing ever asks for it.** `comingsoon2`
+appears nowhere in `Main.feu` in any encoding. Ubisoft wrote it and never wired it up.
+
+So the fix is a caption rewrite in `Content.transform`, alongside the package and manifest rewrites and
+for the same reason: `assets/uplay/content/` is a cache of somebody else's data, re-fetched when
+absent, so an edit made in place is both invisible and impermanent. The pattern is anchored on the
+closing quote of the name so that `Carousel_comingsoon2` beside it is left alone — which is what the
+test asserts, since a pattern that matched both would look correct against the retail file, where the
+two values happen to agree.
+
+Shop and Share differ in `config.xml` — Shop has two sub-items, Share has none — but not in anything
+that reaches the screen: `CarouselItem.addMenuItem` returns immediately when the item is deactivated,
+so both take the identical caption branch.

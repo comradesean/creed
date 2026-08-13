@@ -2,7 +2,9 @@ package uplay
 
 import (
 	"bytes"
+	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -287,5 +289,64 @@ func TestAddedAssetsAreListedInTheManifest(t *testing.T) {
 	// The page's own declared size must track the substitution too.
 	if !strings.Contains(got, fmt.Sprintf(`<File Size="%d">Main\Main.feu</File>`, len(c.Page))) {
 		t.Errorf("Main.feu size was not updated\ngot: %s", got)
+	}
+}
+
+// The deactivated-panel caption is recaptioned on the way out, and its
+// near-namesake beside it is left alone.
+//
+// The retail table carries both `Carousel_comingsoon` ("Visit us at Uplay.com")
+// and `Carousel_comingsoon2` ("Coming Soon"), one line apart. A pattern anchored
+// on the name without its closing quote matches both, and the second one is not
+// ours to touch -- so the distinct value below is the point of the test, not
+// decoration.
+func TestTheComingSoonCaptionIsRewritten(t *testing.T) {
+	const table = `<?xml version="1.0" encoding="utf-8"?>
+<translations>
+        <t id="17" name="Button_Cancel" text="Cancel" />
+        <t id="42" name="Carousel_comingsoon" text="Visit us at Uplay.com" />
+        <t id="6238" name="Carousel_comingsoon2" text="LEAVE ME ALONE" />
+</translations>`
+
+	c := NewContent(t.TempDir(), "", slog.New(slog.DiscardHandler))
+	got := string(c.transform(context.Background(), "UPlay10/Localized/en-us.xml", []byte(table)))
+
+	if !strings.Contains(got, `name="Carousel_comingsoon" text="`+ComingSoonText+`"`) {
+		t.Errorf("the caption was not rewritten\ngot: %s", got)
+	}
+	if strings.Contains(got, "Visit us at Uplay.com") {
+		t.Error("the retail string survived, so the player is still sent to a site that is gone")
+	}
+	if !strings.Contains(got, `name="Carousel_comingsoon2" text="LEAVE ME ALONE"`) {
+		t.Errorf("Carousel_comingsoon2 was rewritten too\ngot: %s", got)
+	}
+	if !strings.Contains(got, `name="Button_Cancel" text="Cancel"`) {
+		t.Errorf("an unrelated entry was disturbed\ngot: %s", got)
+	}
+}
+
+// A table without the entry is served exactly as it arrived, and a path that is
+// not a locale table is not inspected at all.
+func TestOnlyLocaleTablesAreRecaptioned(t *testing.T) {
+	c := NewContent(t.TempDir(), "", slog.New(slog.DiscardHandler))
+
+	const other = `<translations><t id="1" name="Hello" text="Hello" /></translations>`
+	if got := string(c.transform(context.Background(), "UPlay10/Localized/fr-fr.xml", []byte(other))); got != other {
+		t.Errorf("a table without the entry was changed\ngot: %s", got)
+	}
+
+	for _, rel := range []string{
+		"UPlay10/Localized/readme.txt",
+		"Games/AC/config.xml",
+		"Packages/1.0.1/Main.pkg",
+	} {
+		if isLocaleTable(rel) {
+			t.Errorf("%s was taken for a locale table", rel)
+		}
+	}
+	for _, rel := range []string{"UPlay10/Localized/en-us.xml", "UPlay10/Localized/en-gb.xml"} {
+		if !isLocaleTable(rel) {
+			t.Errorf("%s was not recognised as a locale table", rel)
+		}
 	}
 }
