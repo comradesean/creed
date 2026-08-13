@@ -6,12 +6,23 @@
 Why this exists. The overlay resolves the player's avatar perfectly well on PS3
 -- the identifier comes from the bootstrap, `IconCollection` looks it up in
 `Games/Common/iconList.xml`, and the art is still on Ubisoft's content host --
-and then three `if (platform != "PS3")` guards throw the result away:
+and then five `if (platform != "PS3")` guards throw the result away:
 
     AvatarPanelMediator._onCarouselReady   skips __set__icon and __set__progress
     AvatarPanelMediator._onAvatarUpdate    skips __set__icon after a change
     AvatarPanel.appear                     skips the imageContainer fade-in,
                                            and skips showQuote()
+    ProfileDetailPage._setupAvatar         skips the large avatar on the
+                                           profile page
+    ChangeQuotePage._setupAvatar           skips it beside the quote editor
+
+**This whole edit is optional.** Everything else done to this package repairs
+what the 2024 sunset repackaging deleted. This one overrides a decision Ubisoft
+made deliberately: the console shipped without a Uplay avatar, suppressed in two
+independent ways -- these guards, and `platforms="pc,xbox360"` on the Change Icon
+menu entry, the only use of that attribute in the file. Video of the retail
+overlay agrees. Skipping it leaves the authentic PS3 strip: name, current game,
+quote and unit balance, no picture.
 
 The first is why no picture ever appears; `appear` has already set
 `imageContainer._y = 100; _alpha = 0` unconditionally, so even a loaded image
@@ -52,6 +63,16 @@ GATES = [
     (
         "AvatarPanel.appear -- the image fade-in, and showQuote()",
         bytes.fromhex("96020008834912129d02007400"),
+        1,
+    ),
+    (
+        "ProfileDetailPage._setupAvatar -- the avatar on the profile page",
+        bytes.fromhex("960200083e4912129d02009900"),
+        1,
+    ),
+    (
+        "ChangeQuotePage._setupAvatar -- the avatar beside the quote editor",
+        bytes.fromhex("96020008534912129d02009900"),
         1,
     ),
 ]

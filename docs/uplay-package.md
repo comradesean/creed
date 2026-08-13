@@ -28,9 +28,9 @@ Outputs:
 
 | file | bytes | sha1 |
 |---|---:|---|
-| `Main/Main.feu` after patching | 712,339 | `b3a535314bcaa0a9bbfaf81bf8b9c183d94a10b8` |
+| `Main/Main.feu` after patching | 712,308 | `ac5cf5c5ffc515212dc351c4035145bbff82787f` |
 | `Main/config.xml` after patching | 3,311 | `49414e8979f2c2587d6439bcb93e2166b8c533ee` |
-| `Packages/1.0.1/Main.pkz.cpf` | 2,062,441 | `ac3b1b79ba70600e4b0149bfff9e686eab5290a0` |
+| `Packages/1.0.1/Main.pkz.cpf` | 2,061,484 | `3d75b27cb75febaa025c155e135ab3be57076bcc` |
 | `Packages/1.0.1/Main.pkg` | 6,779 | `162600bfd7fb32d93859bdb017477c55c7d5817a` |
 
 The three-edit build these numbers replaced was `Main.feu` 712,189
@@ -59,29 +59,38 @@ B=$(mktemp -d)
 
 go run ./cmd/gearbig extract assets/uplay/package-original/Main.pkz.cpf "$B"
 
-python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/tmp.feu"
-python3 tools/feu/highlight_format.py     "$B/tmp.feu"       "$B/tmp2.feu"
-python3 tools/feu/add_stage_placements.py "$B/tmp2.feu"      "$B/tmp3.feu" --avatar-only
-python3 tools/feu/show_ps3_avatar.py      "$B/tmp3.feu"      "$B/tmp4.feu"
-python3 tools/feu/add_uplay_logo.py       "$B/tmp4.feu"      "$B/Main/Main.feu" \
+python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/t1.feu"
+python3 tools/feu/highlight_format.py     "$B/t1.feu"        "$B/t2.feu"
+python3 tools/feu/add_stage_placements.py "$B/t2.feu"        "$B/t3.feu" --avatar-only
+python3 tools/feu/show_ps3_avatar.py      "$B/t3.feu"        "$B/t4.feu"          # optional
+python3 tools/feu/add_uplay_logo.py       "$B/t4.feu"        "$B/Main/Main.feu" \
         --png assets/uplay/logo/uplay_logo.png
-rm "$B/tmp.feu" "$B/tmp2.feu" "$B/tmp3.feu" "$B/tmp4.feu"
+rm "$B/t1.feu" "$B/t2.feu" "$B/t3.feu" "$B/t4.feu"
 
 cp assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
-cp assets/uplay/logo/uplay_logo.png     "$B/Main/Bitmaps/uplay_logo.png"
 
-sed -i 's/platforms="pc,xbox360"/platforms="pc,xbox360,ps3"/' "$B/Main/config.xml"
+# The logo travels under an existing filename. Adding a new file to the archive
+# does not work -- see edit 7.
+cp assets/uplay/logo/uplay_logo.png "$B/Main/Bitmaps/videoplayer_smallBgBar.png"
+
+sed -i 's/platforms="pc,xbox360"/platforms="pc,xbox360,ps3"/' "$B/Main/config.xml"   # optional
 
 go run ./cmd/gearbig pack "$B" assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
 ```
 
-Then the manifest — three numbers, and the server rewrites only one of them for itself:
+Then the manifest — four numbers, and the server rewrites only one of them for itself:
 
 | element | original | becomes |
 |---|---:|---:|
-| `<File Size=…>Main\Main.feu</File>` | 710244 | **712269** |
+| `<File Size=…>Main\Main.feu</File>` | 710244 | **712308** |
 | `<File Size=…>Main\Bitmaps/old_gen_redirect.png</File>` | 165328 | **120827** |
-| `<BigFile Size=…>` | 2092945 | **2062441** |
+| `<File Size=…>Main\\Bitmaps/videoplayer_smallBgBar.png</File>` | 1416 | **10096** |
+| `<BigFile Size=…>` | 2092945 | **2061484** |
+
+The two lines marked *optional* above are the avatar, which PS3 shipped without on purpose. Leaving
+both out is a supported configuration and gives the authentic console experience; see edits 5 and 6.
+The built packages for each stage are committed on the **`uplay-package`** branch, one commit per
+edit, so a working build is recoverable without running any of this.
 
 `patchManifest` rewrites `<BigFile Size=…>` as the package is served, because patching `config.xml`
 in flight changes the compressed length. It does **not** touch the per-file sizes, so those two must
@@ -231,52 +240,107 @@ change lengths for no benefit.
 
 ## Edit 4 — the account strip is not on the stage, `add_stage_placements.py`
 
-**Symptom.** The strip in the top right — avatar, player name, "Playing …", quote, unit balance —
-does not draw. Nothing is logged, no request is made, and no server response changes it.
+**This edit is the status bar, and it stands on its own.** It is not part of the avatar work and does
+not depend on it. See edits 5 and 6, which are optional and which PS3 deliberately did without.
 
-**Cause.** `Main.feu` exports a sprite named `avatarPanelView` (character 593, a real 329-byte sprite
-with seven authored children) and **never places it**. The root timeline has seven `PlaceObject2`
-tags, at depths 1, 3, 5, 7, 9, 11 and 19; depths 13, 15 and 17 are vacant. `mapInjections` still maps
+**Symptom.** The strip in the top right — player name, "Playing …", quote, unit balance and avatar —
+does not draw at all. Nothing is logged, no request is made, and no server response changes it.
+
+**Cause.** `Main.feu` exports a sprite named `avatarPanelView` (character 593) and **never places it**.
+The name is Ubisoft's and it is misleading: the sprite is the whole strip, holding the background
+plate, the username and current-game text, the quote, the progress element, the unit counter and the
+avatar's `imageContainer` — the picture is one child among several. The root timeline carries seven
+`PlaceObject2` tags, at depths 1, 3, 5, 7, 9, 11 and 19. `mapInjections` still maps
 `_contextView.avatarPanelView` into the injection point `avatarPanelContainer`, and `Injector.mapValue`
 stores a mapping whatever its value is, so `AvatarPanel.container` is `undefined` and every write it
-makes is silently discarded. `bottomNavigationView` and `uPlayLogo` are missing the same way.
+makes — `init`, `appear`, `__set__userName`, `__set__quote`, `__set__tokens` — is silently discarded.
 
-**Edit.** `PlaceObject2` tags appended after the last root placement, at `0xC563`. Tag order does not
-have to follow depth order — the display list sorts by depth — so they go at the end regardless. The
-SWF `FileLength` at `0x04` is the only field that spans the insertion.
+So the component, its art, its export entry and the code driving it were all left intact. The one
+thing removed was the instruction to put it on screen.
+
+**Edit.** One `PlaceObject2` tag appended after the last root placement, putting character 593 on the
+root at depth 8. The instance name must be exactly `avatarPanelView`, because that is what
+`mapInjections` reads. Tag order need not follow depth order — the display list sorts by depth —
+and the SWF `FileLength` at `0x04` is the only field spanning the insertion.
 
 ```
-depth  8  char 593  avatarPanelView          <- between bgView (7) and carouselContainer (9)
-depth 15  char 278  bottomNavigationView     <- --avatar-only omits these two
-depth 17  char 278  uPlayLogo
+depth 8   char 593   avatarPanelView      <- between bgView (7) and carouselContainer (9)
 ```
 
-**Depth 8 is read off the console, not guessed.** The vacant root depths are 13, 15 and 17, sitting
-between `pagePanel` (11) and `Splash` (19), which looks like the obvious home for three deleted
-placements. It is wrong for this one: at 13 the account strip draws *over* the carousel, and it
-belongs behind it. That also undermines the depths chosen for the other two, which are guesses kept
-only because there is nothing better to guess.
+**Two numbers here are ours, not recovered, and both were settled by eye.**
 
-**Only the first restores authored art.** `bottomNavigationView` and `uPlayLogo` are not exported
-under any character, so there is nothing of theirs to place; they are given character 278, the empty
-8-byte one-frame sprite the file already reuses as a generic container for `carouselContainer` and
-`Splash`. That is enough for a manager that attaches its own children and not enough for one that
-expects authored art. `--avatar-only` leaves them out if they misbehave.
+*Depth 8* came from the console. The vacant root depths are 13, 15 and 17, sitting between `pagePanel`
+(11) and `Splash` (19), which looks like the obvious home for a deleted placement — and is wrong for
+this one. At 13 the strip draws *over* the carousel; it belongs behind it.
 
-**The y coordinate is a guess and is meant to be tuned.** `_x` is always overwritten at runtime by
-`alignCenter`/`alignRight` (anchorCenter 640, anchorRight 1193 on a 1280×720 stage), but `_y` is
-authored and never assigned by code, and no intact build exists to read it from — the disc's own media
-archive has no `Main` directory. The default 70 is reasoned from the panel's own children: the avatar
-at −86 (tweened to −56), username and unit count at −3, the background plate at +30, "Playing …" at
-+34, the quote at +66. Pass `--y` to move it.
+*`y = 70`* cannot be recovered. `_x` is always overwritten at runtime by `alignCenter`/`alignRight`
+(anchorCenter 640, anchorRight 1193 on a 1280×720 stage), but `_y` was authored into the deleted tag,
+and no intact build of this package exists anywhere — the disc's own media archive has no `Main`
+directory, and the content host serves only this one version. Pass `--y` to move it.
 
-## Edit 5 — Change Icon is hidden from PS3, in `config.xml`
+**What this edit gives you, and what it does not.** The strip appears with the name, the current game,
+the quote and the unit balance. **No avatar picture** — PS3 suppresses that in the bytecode, which is
+edit 6. That is not a half-finished result: it is what the console did in retail.
+
+**The two placeholder placements.** `--avatar-only` places only character 593. Without it the tool also
+places `bottomNavigationView` and `uPlayLogo` at depths 15 and 17 using character 278, the empty 8-byte
+sprite the file reuses as a generic container. Neither draws anything: their art is not merely
+unplaced but absent, exported under no character at all. `BottomNavigationManager` wants a container
+with four named children (`exit`, `back`, `select`, `search`) and `UplayIcon` attaches no art of its
+own, so an empty container gives them nothing. **Use `--avatar-only`.** The logo is solved differently,
+in edit 7.
+
+### Just this edit, from the pristine package
+
+```sh
+export PATH=$PATH:~/.local/go/bin
+B=$(mktemp -d)
+go run ./cmd/gearbig extract assets/uplay/package-original/Main.pkz.cpf "$B"
+
+python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/t1.feu"
+python3 tools/feu/highlight_format.py     "$B/t1.feu"        "$B/t2.feu"
+python3 tools/feu/add_stage_placements.py "$B/t2.feu"        "$B/Main/Main.feu" --avatar-only
+rm "$B/t1.feu" "$B/t2.feu"
+
+cp assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
+
+go run ./cmd/gearbig pack "$B" assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
+rm -rf "$B"
+```
+
+Then two numbers in `Main.pkg`: `<File Size=…>Main\Main.feu</File>` becomes **712216**, and
+`<BigFile Size=…>` becomes **2053091**. (`old_gen_redirect.png` is already **120827** from edit 3.)
+
+| file | bytes | sha1 |
+|---|---:|---|
+| `Main/Main.feu` | 712,216 | `c13e3d821767b98574f7a23d0bc23a29e0ef5d62` |
+| `Packages/1.0.1/Main.pkz.cpf` | 2,053,091 | `bbdbffd2e3a268eb5f6a4c2d16a4e45ad86fe158` |
+| `Packages/1.0.1/Main.pkg` | 6,730 | `4ee9fa9e4321949db58eeb18e1f1ac16f663f5c5` |
+
+## Edits 5 and 6 — the avatar, which PS3 deliberately did without
+
+**These two are optional and should be treated as such.** Everything before them repairs damage: the
+2024 sunset repackaging deleted things the code still expects. These two do something different — they
+**override a platform decision Ubisoft made on purpose**. The console shipped without a Uplay avatar,
+and it did so in two independent places, which is not what an accident looks like:
+
+- three `if (platform != "PS3")` guards in the bytecode throw away an avatar the overlay has already
+  resolved correctly, and
+- the Change Icon menu entry carries `platforms="pc,xbox360"`, the only use of that attribute in the
+  entire file.
+
+Video of the retail console overlay agrees: PS3 players had no avatar. Skipping both edits leaves the
+account strip showing the name, the current game, the quote and the unit balance — the authentic PS3
+strip, not a broken one. Take them if you want the feature; leave them for fidelity.
+
+### Edit 5 — Change Icon is hidden from PS3, in `config.xml`
 
 **Symptom.** No way to choose an avatar. Unlike Shop and Share, the pages here are **complete**: the
 routes `/profile/changeIcon` and `/profile/changeIcon/:icon` are mapped, and the views `ImagesList`
-and `IconDetailPage` are exported and fully built.
+and `IconDetailPage` are exported and fully built. `IconDetailPage` posts
+`<Field>Avatar</Field><Value>{id}</Value>`, which our profile route already stores.
 
-**Cause.** One attribute on one item, and it is the only place `platforms` appears in the entire file:
+**Cause.** One attribute on one item, and the only place `platforms` appears in the file:
 
 ```xml
 <item platforms="pc,xbox360">
@@ -286,56 +350,81 @@ and `IconDetailPage` are exported and fully built.
 
 `OpenProfileCommand` builds the `/profile` list from this block and tests each item: no attribute →
 include; attribute containing the platform → include; attribute present and not matching → skip.
-`UPlayVar_Platform` is `PS3`, so the row is never added. The attribute exists to hide this one row.
+`UPlayVar_Platform` is `PS3`, so the row is never added.
 
 **Edit.** `platforms="pc,xbox360"` → `platforms="pc,xbox360,ps3"`.
 
 Adding the platform is preferable to breaking the attribute name — a nine-character rename such as
 `platform5` would also work, by making the lookup `undefined` so the no-attribute branch includes it
-unconditionally, and would preserve length for the in-flight `patchPackage`. But it hides the intent,
-and since the package is repacked anyway the length does not need preserving.
+unconditionally, but it hides the intent. **Edit it with `sed`, or read and write the file in binary.**
+`config.xml` has CRLF line endings and Python's text mode silently rewrites all 135 of them.
 
-**This does not by itself make a chosen avatar visible.** Three PS3 gates in the bytecode still
-suppress the display — `AvatarPanelMediator._onCarouselReady` skips `__set__icon` entirely, and both
-`ProfileDetailPage._setupAvatar` and `ChangeQuotePage._setupAvatar` return early. Selection will
-store correctly and show on the icon pages; the strip will not show a picture until those are patched
-too. They are deliberately not patched here.
+### Edit 6 — the avatar is computed and then thrown away, `show_ps3_avatar.py`
 
+**Symptom.** With the strip on the stage, the name, game, quote and units draw but **no picture ever
+appears** — and choosing a new icon changes nothing.
 
-## Edit 6 — the avatar is drawn on every platform but this one, `show_ps3_avatar.py`
-
-**Symptom.** With the account strip on the stage (edit 4), the name, game, quote and unit count draw
-but **no avatar picture ever appears** — and choosing a new icon does not change anything.
-
-**Cause.** Three `if (platform != "PS3")` guards throw away a result the overlay has already computed
-correctly. The identifier comes from the bootstrap, `IconCollection` resolves it against
-`Games/Common/iconList.xml`, and the art is still on Ubisoft's content host:
+**Cause.** The overlay resolves the avatar perfectly well on PS3: the identifier comes from the
+bootstrap, `IconCollection` resolves it against `Games/Common/iconList.xml`, and the art is still on
+Ubisoft's content host. Five guards then discard the result:
 
 | site | what the guard skips |
 |---|---|
 | `AvatarPanelMediator._onCarouselReady` | `__set__icon` **and** `__set__progress` |
 | `AvatarPanelMediator._onAvatarUpdate` | `__set__icon`, so a changed icon never refreshes |
 | `AvatarPanel.appear` | the `imageContainer` fade-in, **and** `showQuote()` |
+| `ProfileDetailPage._setupAvatar` | the large avatar on the profile page |
+| `ChangeQuotePage._setupAvatar` | the same, beside the quote editor |
 
-The first is why there is no picture. The third matters even if the first is fixed: `appear` sets
-`imageContainer._y = 100; _alpha = 0` unconditionally beforehand, so a loaded image would sit
-invisible and 156 px out of position. It also explains a smaller oddity — on PS3 the quote does not
-fade in with the rest of the strip but waits for the first page navigation, because `showQuote()` sits
-on the far side of that same branch.
+The first is why there is no picture. The third matters even once the first is fixed: `appear` sets
+`imageContainer._y = 100; _alpha = 0` unconditionally beforehand, so a loaded image would sit invisible
+and 156 px out of position. It also explains a smaller oddity — on PS3 the quote does not fade in with
+the rest of the strip but waits for the first page navigation, because `showQuote()` sits beyond that
+same branch.
 
 **Edit.** Each guard compiles to `Equals2; Not; Not; If <rel16>`, branching when the platform *is* PS3
-to jump over the work. The branch offset is set to zero, so `If` pops its value and falls through to
-the next instruction and the guarded calls always run. **Two bytes per site, no change in length**, so
-no tag, `FileLength` or manifest fix-up — the `.feu` stays 712,269 bytes.
+to jump over the work. The branch offset is set to zero, so `If` pops its value and falls through.
+**Two bytes per site, no change in length** — the `.feu` stays 712,216 bytes, so no `FileLength` or
+manifest fix-up. Sites are found by byte signature, not offset, because edit 4 inserts earlier in the
+file; the tool asserts the match count and refuses otherwise.
 
-The sites are located by exact byte signature rather than by offset, because `add_stage_placements.py`
-inserts earlier in the file and would move them. The tool asserts the match count (two for the
-mediator, one for `appear`) and refuses to run otherwise.
+**The last two were found by signature, not by address.** Both are `Equals2; Not; Not; If +153` and
+they are the only two guards of that shape and offset in the file, in different classes with different
+constant-pool indices (62 and 83). They are what puts the large avatar on the profile and change-quote
+pages; the strip works without them, which is why they were added only once the rest was confirmed.
 
-**Why it was suppressed is not established.** The Xbox build showed a console persona where PS3 and PC
-show a Uplay icon, so this may be a decision that outlived its cause. What is certain is that the data
-is present and only the drawing was disabled.
+### Just these two edits, on top of edit 4
 
+```sh
+export PATH=$PATH:~/.local/go/bin
+B=$(mktemp -d)
+go run ./cmd/gearbig extract assets/uplay/package-original/Main.pkz.cpf "$B"
+
+python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/t1.feu"
+python3 tools/feu/highlight_format.py     "$B/t1.feu"        "$B/t2.feu"
+python3 tools/feu/add_stage_placements.py "$B/t2.feu"        "$B/t3.feu" --avatar-only
+python3 tools/feu/show_ps3_avatar.py      "$B/t3.feu"        "$B/Main/Main.feu"
+rm "$B/t1.feu" "$B/t2.feu" "$B/t3.feu"
+
+cp assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
+sed -i 's/platforms="pc,xbox360"/platforms="pc,xbox360,ps3"/' "$B/Main/config.xml"
+
+go run ./cmd/gearbig pack "$B" assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
+rm -rf "$B"
+```
+
+`Main.feu` is unchanged at **712216**; only `<BigFile Size=…>` moves, to **2053101**.
+
+| file | bytes | sha1 |
+|---|---:|---|
+| `Main/Main.feu` | 712,216 | `0bdcfec5fa22c8cc9f432550c75abb699b10bd1c` |
+| `Main/config.xml` | 3,311 | `49414e8979f2c2587d6439bcb93e2166b8c533ee` |
+| `Packages/1.0.1/Main.pkz.cpf` | 2,053,101 | `2ed6fdb9d0e71ff940fc3f6f3d7eab61b7cc4be0` |
+| `Packages/1.0.1/Main.pkg` | 6,730 | `0ad3d49aebf09bec1d0c7ce59e82b5584090a014` |
+
+**The server side is separate and stays either way.** `internal/uplay` reads the player's avatar and
+quote from `ubi_profile` and defaults the icon to **9**, the Brotherhood Ezio. Without these edits the
+avatar value is simply never drawn, and the quote — which the strip does show — still benefits.
 
 ## Edit 7 — the Uplay logo, `add_uplay_logo.py`
 
