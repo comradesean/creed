@@ -290,6 +290,10 @@ def main():
     ap.add_argument("--x", type=float, default=DEFAULT_X)
     ap.add_argument("--y", type=float, default=DEFAULT_Y)
     ap.add_argument("--depth", type=int, default=DEFAULT_DEPTH)
+    ap.add_argument("--diagnose", action="store_true",
+                    help="place three extra probes that isolate why a logo will not draw: "
+                         "my shape+sprite pipeline driven by Ubisoft's own known-loading image, "
+                         "my shape placed bare without the sprite, and my sprite higher up.")
     ap.add_argument("--control", action="store_true",
                     help="also place Ubisoft's own image shape (char 352, the splash) at "
                          "one fifth size just below the logo. A diagnostic: if the control "
@@ -331,6 +335,19 @@ def main():
             + define_shape(SHAPE_CHAR, IMAGE_CHAR, w, h)
             + sprite(SPRITE_CHAR, SHAPE_CHAR)
             + place(SPRITE_CHAR, args.depth, args.x, args.y, INSTANCE_NAME))
+
+    if args.diagnose:
+        # A: my shape and my sprite, but Ubisoft's image (char 351, which is
+        #    old_gen_redirect.png and provably loads). Draws => the pipeline is
+        #    sound and the fault is our image or its filename.
+        blob += define_shape(907, 351, 1280, 720)
+        blob += sprite(908, 907)
+        blob += place(908, args.depth + 2, args.x, args.y + 150, "probeImage", scale=0.2)
+        # B: our own shape placed bare, with no sprite around it. Draws => the
+        #    sprite wrapper is the fault.
+        blob += place(SHAPE_CHAR, args.depth + 4, args.x, args.y + 300, "probeBare")
+        # C: our sprite again, well above everything. Draws => depth was it.
+        blob += place(SPRITE_CHAR, 18, args.x + 300, args.y, "probeHigh")
 
     if args.control:
         blob += place(352, args.depth + 2, args.x, args.y + 160, "logoControl", scale=0.2)
