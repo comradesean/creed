@@ -16,6 +16,7 @@ called out.
 | [`authentication.md`](authentication.md) | Kerberos tickets, the two-port handover, PlayStation Network tickets |
 | [`services.md`](services.md) | Each service the client calls, with request and response layouts |
 | [`uplay.md`](uplay.md) | The rewards economy: the browser overlay's REST API and the game's RMC view of it |
+| [`uplay-package.md`](uplay-package.md) | Every edit made to the overlay package, and how to rebuild it byte for byte |
 | [`accounts.md`](accounts.md) | Registration, password storage, and the unit ledger progress hangs off |
 | [`game-data.md`](game-data.md) | The settings archive: container, compression, XML, and the class schema |
 | [`facebook.md`](facebook.md) | The Project Legacy link: where it lives, why it never appears, and what would have to change |
@@ -25,6 +26,11 @@ called out.
 | [`capture.md`](capture.md) | Running a session against a real client and reading what comes back |
 | [`findings-log.md`](findings-log.md) | How each of the above was established, in the order it was found |
 | [`methodology.md`](methodology.md) | The sources and techniques themselves, as recipes to repeat on a new question, build or title |
+
+> **The built overlay package is on its own branch, not on `master`.** `assets/uplay/content/` is
+> gitignored here because those files are Ubisoft's. `git checkout uplay-package` has them, one
+> commit per edit, with checksums in each commit message. See
+> [uplay-package.md](uplay-package.md#where-the-built-package-lives).
 
 Machine-readable companions:
 

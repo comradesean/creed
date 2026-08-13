@@ -9,9 +9,69 @@ working overlay alone; that side is in [uplay.md](uplay.md) under "The bootstrap
 of what the server must answer".
 
 The package the console downloads is not the one Ubisoft shipped in 2010. It is the **2024 sunset
-build**, which still contains the whole 266-class application but has had its bootstrap severed and
-its splash replaced with a redirect to a website. Three edits put it back. None of them is a rewrite:
-two are byte-length-preserving bytecode patches and one is a picture.
+build**, which still contains the whole 266-class application but has had its bootstrap severed, its
+splash replaced with a redirect to a website, and several display objects deleted outright. Seven
+edits put it back, and none is a rewrite: five are byte-length-preserving bytecode patches, one is a
+picture, one is an XML attribute.
+
+| # | edit | what it fixes | required? |
+|---|---|---|---|
+| 1 | `restore_bootstrap.py` | the overlay never leaves the redirect screen | **yes** |
+| 2 | `highlight_format.py` | hovered carousel rows draw no text | **yes** |
+| 3 | the splash bitmap | the redirect artwork | **yes** |
+| 4 | `add_stage_placements.py` | the account strip is not on the stage | **yes** |
+| 5 | `config.xml` attribute | Change Icon is hidden from PS3 | optional |
+| 6 | `show_ps3_avatar.py` | the avatar is computed and discarded | optional |
+| 7 | `add_uplay_logo.py` | the Uplay logo has no character to place | optional |
+
+Edits 5 and 6 override a decision Ubisoft made deliberately — the console shipped without a Uplay
+avatar. Leaving them out is a supported configuration, not a broken one.
+
+## Where the built package lives
+
+**The built packages are not on `master`.** `assets/uplay/content/` is gitignored there, because the
+package is Ubisoft's and is re-downloadable from their content host. What `master` carries is this
+document and the tools in `tools/feu/` — everything needed to *rebuild* the package, and nothing of
+Ubisoft's.
+
+The built artefacts are force-added on a branch of their own:
+
+```
+git checkout uplay-package
+```
+
+One commit per stage, each touching only `Main.pkz.cpf` and `Main.pkg`, each recording its own
+checksums in the commit message:
+
+| commit | contains | `Main.pkz.cpf` sha1 |
+|---|---|---|
+| `725ed67` | edits 1–3: bootstrap, highlight, splash | `89b48395322aa2589f39fa861cd3575fdb34828b` |
+| `53c8d7c` | + edit 4: the account strip | `bbdbffd2e3a268eb5f6a4c2d16a4e45ad86fe158` |
+| `495f612` | + edits 5–6: the avatar, optional | `2ed6fdb9d0e71ff940fc3f6f3d7eab61b7cc4be0` |
+
+To install any stage without building anything:
+
+```sh
+git checkout uplay-package -- assets/uplay/content/Packages/1.0.1/
+git restore --staged assets/uplay/content/          # <- do not skip this
+```
+
+Any commit on the branch works in place of the branch name, so `git checkout 53c8d7c -- …` installs
+the account strip without the avatar.
+
+**Two traps, both found by trying it rather than reasoning about it.**
+
+`git checkout <ref> -- <path>` **stages** what it writes. On `master` the files then sit in the index
+as new additions, ignore rule or not, and the next `git add .` or `git commit -a` commits Ubisoft's
+package to `master`. The `git restore --staged` above undoes that and leaves the files on disk, which
+is the state you want: present, and invisible to git.
+
+**Switching branches deletes them.** They are tracked on `uplay-package` and ignored on `master`, so
+`git checkout master` removes them from the working tree entirely. That is not a git accident to work
+around — but it is a live hazard, because the server treats a missing file as a cache miss and
+**re-downloads the unmodified 2024 package from Ubisoft's content host**, silently replacing every
+edit with the sunset build. If the overlay suddenly looks like it did before any of this work, that is
+what happened. Re-run the checkout above.
 
 ## Identities
 
@@ -31,7 +91,7 @@ Outputs:
 | `Main/Main.feu` after patching | 712,308 | `ac5cf5c5ffc515212dc351c4035145bbff82787f` |
 | `Main/config.xml` after patching | 3,311 | `49414e8979f2c2587d6439bcb93e2166b8c533ee` |
 | `Packages/1.0.1/Main.pkz.cpf` | 2,061,484 | `3d75b27cb75febaa025c155e135ab3be57076bcc` |
-| `Packages/1.0.1/Main.pkg` | 6,779 | `162600bfd7fb32d93859bdb017477c55c7d5817a` |
+| `Packages/1.0.1/Main.pkg` | 6,731 | `da588c7bb503bc20fc2d3f600b7974379cc2bd57` |
 
 The three-edit build these numbers replaced was `Main.feu` 712,189
 (`75b5725f62ea8fd1787ef826f0588839368bdaa5`) in a 2,053,078-byte archive
@@ -44,9 +104,12 @@ version may well produce a different wrapper around identical content, which is 
 actually identifies the result is the **archive inside** it:
 
 ```
-original  wrapper 2,092,945   archive 2,783,601   sha1 2b85d30030ea5240401945d026ba70590502634f
-built     wrapper 2,053,078   archive 2,741,045   sha1 c5514a4547120eee0e730444cf06f8b6985421be
+original          wrapper 2,092,945   archive 2,783,601   sha1 2b85d30030ea5240401945d026ba70590502634f
+three-edit build  wrapper 2,053,078   archive 2,741,045   sha1 c5514a4547120eee0e730444cf06f8b6985421be
 ```
+
+(That pair is from the edits 1–3 build, kept because the numbers were measured; run
+`gearbig verify` on any later build for its own.)
 
 If the archive hash matches and the wrapper does not, the build is correct and the compressor differs.
 `gearbig verify` compares the archive inside the wrapper for exactly this reason.

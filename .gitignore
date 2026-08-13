@@ -45,6 +45,12 @@ Thumbs.db
 # The Uplay browser's own user interface, mirrored from Ubisoft's content host
 # at runtime. Ubisoft's assets are not ours to redistribute, and the server
 # fetches them on first use, so the mirror is cache rather than source.
+#
+# The *built* package -- the one with our edits -- is force-added on the
+# `uplay-package` branch, one commit per edit. To install it:
+#   git checkout uplay-package -- assets/uplay/content/Packages/1.0.1/
+# It stays ignored here, so it will not show up in `git status` afterwards.
+# See docs/uplay-package.md.
 /assets/uplay/content/
 
 # The pristine sunset package, kept beside the mirror because the copy we serve
