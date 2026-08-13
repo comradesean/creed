@@ -316,7 +316,17 @@ func (s *Service) principal(r *http.Request) (uint32, bool) {
 		if s.cfg.Store == nil {
 			return 0, false
 		}
-		principal, found, err := s.cfg.Store.CurrentPrincipal(r.Context())
+		// Whoever last proved a password, before whoever the game last logged
+		// in. Both are guesses about who is sitting there, but a sign-in is a
+		// deliberate act and a login is not.
+		principal, found, err := s.cfg.Store.SignedInPrincipal(r.Context())
+		if err != nil {
+			s.log.ErrorContext(r.Context(), "finding the signed-in Uplay player failed", "err", err)
+			return 0, false
+		}
+		if !found {
+			principal, found, err = s.cfg.Store.CurrentPrincipal(r.Context())
+		}
 		if err != nil {
 			s.log.ErrorContext(r.Context(), "finding the current Uplay player failed", "err", err)
 			return 0, false
@@ -489,12 +499,7 @@ func (s *Service) handleGetUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	name := "Player"
-	if s.cfg.Store != nil {
-		if acct, found, err := s.cfg.Store.AccountByPrincipal(r.Context(), principal); err == nil && found && acct.OnlineID != "" {
-			name = acct.OnlineID
-		}
-	}
+	name, email, _ := s.identity(r.Context(), principal, true)
 
 	s.log.InfoContext(r.Context(), "uplay user requested", "principal", principal, "username", name)
 
@@ -507,7 +512,7 @@ func (s *Service) handleGetUser(w http.ResponseWriter, r *http.Request) {
 		// rather than inventing one.
 		FirstName: name,
 		LastName:  "",
-		Email:     strings.ToLower(name) + "@example.invalid",
+		Email:     email,
 		// The overlay refuses players it believes are under age, so a date has
 		// to be present and comfortably in the past. It matches the one
 		// UbiAccountManagement reports for the same player.
@@ -1008,12 +1013,7 @@ func (s *Service) history(ctx context.Context, principal uint32, game string) bo
 // and only when an account of type "psn" is present. UserName is read on PC
 // alone and is sent only for completeness.
 func (s *Service) bootstrapUser(ctx context.Context, principal uint32, identified bool) bootstrapUser {
-	name := "Player"
-	if identified && s.cfg.Store != nil {
-		if acct, found, err := s.cfg.Store.AccountByPrincipal(ctx, principal); err == nil && found && acct.OnlineID != "" {
-			name = acct.OnlineID
-		}
-	}
+	name, email, country := s.identity(ctx, principal, identified)
 
 	return bootstrapUser{
 		ID:       strconv.FormatUint(uint64(principal), 10),
@@ -1023,10 +1023,10 @@ func (s *Service) bootstrapUser(ctx context.Context, principal uint32, identifie
 		// nowhere else.
 		FirstName:   name,
 		LastName:    "",
-		Email:       "",
+		Email:       email,
 		BirthDate:   "1980-01-01T00:00:00",
 		Gender:      "M",
-		CountryCode: "US",
+		CountryCode: country,
 		// This is the flag that separates a Uplay member from someone who has
 		// only played offline. False sends the overlay to an enrolment flow
 		// with nowhere to go.
@@ -1038,6 +1038,44 @@ func (s *Service) bootstrapUser(ctx context.Context, principal uint32, identifie
 		},
 		External: []bootstrapExternalAcc{{Type: "psn"}},
 	}
+}
+
+// identity is who the overlay should say this player is.
+//
+// A player who has registered a Ubisoft account is that account -- its username
+// and its e-mail -- because that is the identity they chose and the one the
+// sign-in screen just took a password for. A player who has not is described by
+// the console they are sitting at, which is the only name we have for them.
+//
+// The two are genuinely different things and it is worth being careful about
+// which is which. The console identity is a PlayStation Network online ID,
+// created here the first time it logs in and never authenticated; the Ubisoft
+// account is registered deliberately and has a password behind it. Reporting
+// the first while the player is signed in to the second is what made a
+// freshly-registered "sstreight" appear in the overlay as "comradesean".
+func (s *Service) identity(ctx context.Context, principal uint32, identified bool) (name, email, country string) {
+	name, email, country = "Player", "", "US"
+	if !identified || s.cfg.Store == nil {
+		return name, email, country
+	}
+
+	if a, found, err := s.cfg.Store.UbiAccountForPrincipal(ctx, principal); err != nil {
+		s.log.ErrorContext(ctx, "reading the registered Ubisoft account failed",
+			"principal", principal, "err", err)
+	} else if found {
+		if a.CountryCode != "" {
+			// The console registers a lower-case country and the overlay looks
+			// the code up in a table keyed the other way.
+			country = strings.ToUpper(a.CountryCode)
+		}
+		return a.Username, a.Email, country
+	}
+
+	// Not registered: the console it is.
+	if acct, found, err := s.cfg.Store.AccountByPrincipal(ctx, principal); err == nil && found && acct.OnlineID != "" {
+		name = acct.OnlineID
+	}
+	return name, email, country
 }
 
 // identifies reports whether a leading path segment is a player rather than a
