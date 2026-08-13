@@ -24,6 +24,8 @@ picture, one is an XML attribute.
 | 6 | `show_ps3_avatar.py` | the avatar is computed and discarded | optional |
 | 7 | `add_uplay_logo.py` | the Uplay logo has no character to place | optional |
 
+Edit 7 is optional but, unlike 5 and 6, restores something the retail overlay had.
+
 Edits 5 and 6 override a decision Ubisoft made deliberately — the console shipped without a Uplay
 avatar. Leaving them out is a supported configuration, not a broken one.
 
@@ -88,10 +90,10 @@ Outputs:
 
 | file | bytes | sha1 |
 |---|---:|---|
-| `Main/Main.feu` after patching | 712,308 | `ac5cf5c5ffc515212dc351c4035145bbff82787f` |
+| `Main/Main.feu` after patching | 712,343 | `5ab3ca8d0dec23499673d8ff53c5ed9e3c8e05f7` |
 | `Main/config.xml` after patching | 3,311 | `49414e8979f2c2587d6439bcb93e2166b8c533ee` |
-| `Packages/1.0.1/Main.pkz.cpf` | 2,061,484 | `3d75b27cb75febaa025c155e135ab3be57076bcc` |
-| `Packages/1.0.1/Main.pkg` | 6,731 | `da588c7bb503bc20fc2d3f600b7974379cc2bd57` |
+| `Packages/1.0.1/Main.pkz.cpf` | 2,062,446 | `bb495a65b649ce65af0b692e7e5cbd083717f146` |
+| `Packages/1.0.1/Main.pkg` | 6,783 | `dd6c1f8680b52f30d76a98c38f80dd5980599aaf` |
 
 The three-edit build these numbers replaced was `Main.feu` 712,189
 (`75b5725f62ea8fd1787ef826f0588839368bdaa5`) in a 2,053,078-byte archive
@@ -132,9 +134,7 @@ rm "$B/t1.feu" "$B/t2.feu" "$B/t3.feu" "$B/t4.feu"
 
 cp assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
 
-# The logo travels under an existing filename. Adding a new file to the archive
-# does not work -- see edit 7.
-cp assets/uplay/logo/uplay_logo.png "$B/Main/Bitmaps/videoplayer_smallBgBar.png"
+cp assets/uplay/logo/uplay_logo.png "$B/Main/Bitmaps/uplay_logo.png"
 
 sed -i 's/platforms="pc,xbox360"/platforms="pc,xbox360,ps3"/' "$B/Main/config.xml"   # optional
 
@@ -148,7 +148,7 @@ Then the manifest — four numbers, and the server rewrites only one of them for
 | `<File Size=…>Main\Main.feu</File>` | 710244 | **712308** |
 | `<File Size=…>Main\Bitmaps/old_gen_redirect.png</File>` | 165328 | **120827** |
 | `<File Size=…>Main\\Bitmaps/videoplayer_smallBgBar.png</File>` | 1416 | **10096** |
-| `<BigFile Size=…>` | 2092945 | **2061484** |
+| `<BigFile Size=…>` | 2092945 | **2062446** |
 
 The two lines marked *optional* above are the avatar, which PS3 shipped without on purpose. Leaving
 both out is a supported configuration and gives the authentic console experience; see edits 5 and 6.
@@ -491,93 +491,111 @@ avatar value is simply never drawn, and the quote — which the strip does show 
 
 ## Edit 7 — the Uplay logo, `add_uplay_logo.py`
 
-**Symptom.** No Uplay logo in the corner of the carousel.
+**Optional**, and unlike edits 5 and 6 this one restores something Ubisoft shipped rather than
+overriding a decision: the retail overlay had a Uplay logo in the top left, and the sunset build does
+not.
 
-**Cause.** Same removal as the account strip, one step worse. `mapInjections` maps
-`_contextView.uPlayLogo` into `uplayIconContainer` and `UplayIcon` consumes it, but the sprite is not
-on the stage *and* is not exported under any character. The art went with the placement, so edit 4
-cannot help: there is nothing to place. `UplayIcon` attaches no art of its own — it takes the container
-and wires `onRelease` to navigate home — so whatever is placed **is** the logo.
+**Symptom.** No logo on the carousel screen.
 
-**What makes this cheap.** This build does not embed its bitmaps. It names them, through Scaleform's
-external-image tag **254**:
+**Cause.** The same removal as the account strip, one step worse. `mapInjections` maps
+`_contextView.uPlayLogo` into the injection point `uplayIconContainer` and `UplayIcon` consumes it,
+but the sprite is neither on the stage **nor exported under any character** — the art went with the
+placement, so edit 4 cannot help: there is nothing to place. `UplayIcon` attaches no art of its own;
+it takes the container and wires `onRelease` to navigate home, so whatever is placed **is** the logo.
 
-```
-u16 characterId, u16 width, u16 height, NUL-terminated filename
-```
-
-with 107 loose PNGs beside the `.feu` in the archive under `Main/Bitmaps/`. So no shape authoring and
-no image embedding is needed — one tag naming a file, a one-frame sprite to hold it, and a placement.
-
-**Edit.** Four tags appended after the last root placement, plus one file:
+**Edit.** Four tags appended after the last root placement, plus one file added to the archive:
 
 ```
 tag 254  char 904   256x128  Bitmaps/uplay_logo.png
 tag   2  char 905   DefineShape: a 256x128 rectangle with a bitmap fill on 904
 tag  39  char 906   one frame, holding a PlaceObject2 of char 905 at depth 1
-tag  26  char 906   depth 10, (40, 24), named uPlayLogo
+tag  26  char 906   depth 10, (72, 17), named uPlayLogo
 ```
 
-**A file added to the archive did not load — and the reason was our own packer.** For a while this
-document said new files were unloadable and recommended carrying art under an existing filename. That
-was wrong, and the real cause is worth understanding because it corrupts far more than one image.
+The art is Ubisoft's own, off the disc: `UPlayBrowserMedia.ubf` entry
+`media/UplayLinkApp/Uplay_uplay_logo_MapDesc.png`, 256×128, copied byte for byte.
 
-The index is followed by a region `gearbig` used to call padding and copy through verbatim. It is the
-archive's **name table**: `count` little-endian u32s, each the CRC-32 of an entry's name, followed by
-`count` bytes. **The index is sorted by that hash**, so a name lookup is a binary search — which is
-also why index order never matched layout order.
+### Three things that fail silently, and cost three build-and-test cycles
 
-Copying it through is correct only while the entry count and the names do not change. Add one file and
-the table still describes the old set: the reader takes `count` hashes out of a shorter array, and
-every name past the insertion point resolves to **the wrong entry**. Nothing reports it. The wrong
-entry is a real file that decodes fine.
+**An external image is not a display object.** The first attempt placed char 904 directly and drew
+nothing at all. Every one of the file's own image characters is consumed by a `DefineShape` carrying
+a **type `0x43`** fill — clipped, non-smoothed — that names the image and scales it by 20, twips per
+pixel. `old_gen_redirect.png` is char 351 and its shape is char 352; that pair is what this copies.
 
-The visible symptom was glyphs vanishing across the whole interface. `UplayFonts/Arial_2.png`, a font
-atlas page, resolved to `Main/Bitmaps/grayOverlay.png` — a flat grey rectangle — so every glyph whose
-coordinates point into that page sampled grey and drew as a solid block. Page 2 carries `A`, `t`, `E`,
-`M`, `O`, `U` and most accented capitals, which is exactly what went missing.
+**The rectangle has to be wound the exporter's way.** `fill1` is the fill on one side of the path, so
+tracing the outline the other way puts the bitmap **outside** its own boundary — a correct,
+well-formed, completely invisible shape. Char 352 begins at the far corner and goes left, up, right,
+down; an anticlockwise-from-the-origin rectangle of the same size renders nothing.
 
-**This also retracts the conclusion about fonts.** Shipping the disc's bold `Arial_Medium.ffd` added
-*two* entries against a 121-entry table, shifting more of the index and costing several atlas pages —
-recorded at the time as "every atlas page after the first" and blamed on naming a font. It was this
-bug both times. (The separate finding that assigning `TextFormat.font` in ActionScript is fatal stands:
-different mechanism, settled by its own experiment.)
+**Adding the file used to corrupt the archive**, which is what made the first two points so hard to
+isolate: for a while the evidence said new files never load, and this document said so. That was our
+packer leaving the name table stale — see the note under "Adding a file" below. With `gearbig` fixed,
+the logo is an ordinary new entry and nothing has to be sacrificed to carry it.
 
-`gearbig` now parses the table, recomputes each hash from its name, and re-sorts the entries whenever
-one is added, so **new files are fine**. `gearbig verify` checks that every hash matches its own name
-and that the order ascends — the check that was missing, since a corrupted archive still round-trips,
-still names every entry, and still reports `named 122 of 122`.
+The tool keeps `--carrier NAME` for shipping the art under an existing image's filename instead. It is
+only needed with a `gearbig` that cannot rebuild the name table, and it costs whatever image it
+displaces.
 
-**Two more things had to be learned the hard way here, and both fail silently.**
+### The position is measured, not chosen
 
-*An external image is not a display object.* The first attempt placed char 904 directly and drew
-nothing.
+From an unscaled 1280×720 capture of the retail overlay: its logo ink occupies **x 105..324,
+y 40..117** — 220×78 — and its top sits **12 px above the account strip's top**, which is the
+cross-check that does not depend on the logo asset at all.
 
-*The rectangle has to be wound the exporter's way.* `fill1` is the fill on one side of the path, so a
-rectangle traced in the opposite direction puts the bitmap on the **outside** of its own outline — a
-correct, well-formed, completely invisible shape. Char 352 begins at the far corner and goes left, up,
-right, down; an anticlockwise-from-the-origin version of the same rectangle renders nothing. This cost
-three build-and-test cycles and was only settled by placing char 352 itself beside the new shape as a
-control: the control drew, the new shape did not, which proved the placement, the depth and the image
-path were all fine and put the fault where it actually was. Every one of the file's own image
-characters is consumed by a `DefineShape` carrying a **type 0x43** fill — clipped, non-smoothed — that
-names the image and scales it by 20, twips per pixel, so the bitmap covers the rectangle one to one.
-`old_gen_redirect.png` is char 351 and its shape is char 352; that pair is what this one copies.
+Our asset is the same mark **without the "beta" wordmark**: 190×81 of ink, inset (33, 23) inside its
+own 256×128 rectangle. Subtracting the inset from the retail corner gives the placement, `105-33` and
+`40-23`. Depth 10 puts it above `carouselContainer` (9) and below `pagePanel` (11).
 
-Definitions must precede the placement that uses them, and tags within a frame are processed in order,
-so all three go in together. Character ids 904 and 905 are free — 903 is the highest the file defines,
-and the tool refuses to run if that is no longer true. Depth 10 puts the logo above
-`carouselContainer` (9) and below `pagePanel` (11), so it sits over the carousel it belongs to and a
-page drawn on top covers it.
+The heights differ by 3 px, about 4%, because this is the disc's **link-app** logo rather than the
+overlay's own asset. Scaling by 78/81 would close it, at the cost of resampling a 256×128 bitmap;
+left unscaled deliberately.
 
-`Main/Bitmaps/uplay_logo.png` is added to the archive and needs its own `<File Size=…>` line in
-`Main.pkg`, which is why the manifest grows from 6,730 to 6,779 bytes.
+### Just this edit, on top of edits 1–6
 
-**The art is Ubisoft's own, off the disc, not invented.** `UPlayBrowserMedia.ubf` entry
-`media/UplayLinkApp/Uplay_uplay_logo_MapDesc.png`, 256×128, copied byte for byte. The blue "Uplay
-beta" wordmark from the loading screen is a different asset: `StartLoadingPage/Bitmaps/` holds it as
-separate 20×20 and 64×64 layers that are composed and animated in code, which would have to be
-reinvented rather than copied.
+```sh
+export PATH=$PATH:~/.local/go/bin
+B=$(mktemp -d)
+go run ./cmd/gearbig extract assets/uplay/package-original/Main.pkz.cpf "$B"
+
+python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/t1.feu"
+python3 tools/feu/highlight_format.py     "$B/t1.feu"        "$B/t2.feu"
+python3 tools/feu/add_stage_placements.py "$B/t2.feu"        "$B/t3.feu" --avatar-only
+python3 tools/feu/show_ps3_avatar.py      "$B/t3.feu"        "$B/t4.feu"
+python3 tools/feu/add_uplay_logo.py       "$B/t4.feu"        "$B/Main/Main.feu" \
+        --png assets/uplay/logo/uplay_logo.png
+rm "$B"/t?.feu
+
+cp assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
+cp assets/uplay/logo/uplay_logo.png     "$B/Main/Bitmaps/uplay_logo.png"
+sed -i 's/platforms="pc,xbox360"/platforms="pc,xbox360,ps3"/' "$B/Main/config.xml"
+
+go run ./cmd/gearbig pack "$B" assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
+rm -rf "$B"
+```
+
+`Main.pkg` gains a `<File Size="10096">Main\Bitmaps/uplay_logo.png</File>` line beside the other
+bitmaps, and `Main.feu` becomes **712343**, `<BigFile Size=…>` **2062446**.
+
+| file | bytes | sha1 |
+|---|---:|---|
+| `Main/Main.feu` | 712,343 | `5ab3ca8d0dec23499673d8ff53c5ed9e3c8e05f7` |
+| `Packages/1.0.1/Main.pkz.cpf` | 2,062,446 | `bb495a65b649ce65af0b692e7e5cbd083717f146` |
+| `Packages/1.0.1/Main.pkg` | 6,783 | `dd6c1f8680b52f30d76a98c38f80dd5980599aaf` |
+
+### Adding a file to the archive
+
+Safe now, and worth knowing why it was not. The region after the BigFile index is the archive's **name
+table** — `count` CRC-32s of the entry names, ascending, then `count` bytes — and the index is sorted
+by that hash so a lookup is a binary search. `gearbig` used to copy it through as opaque padding,
+which is correct for every edit that does not change the entry count and silently destructive for one
+that does: the reader takes `count` hashes out of a shorter array and every name past the insertion
+resolves to the **wrong entry**, with no error, because the wrong entry is a real file.
+
+The visible symptom was glyphs disappearing across the whole interface: `UplayFonts/Arial_2.png`
+resolved to a grey rectangle, so every glyph on that atlas page drew as a solid block. `gearbig` now
+rebuilds the table, and `gearbig verify` fails if a hash does not match its name or the order breaks.
+**Run `gearbig verify` after any build that adds or removes an entry** — the round-trip and
+`named N of N` checks both pass on a corrupted archive.
 
 ## What was tried and is deliberately not here
 

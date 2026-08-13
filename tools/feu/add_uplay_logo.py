@@ -55,9 +55,11 @@ The art is Ubisoft's own, off the disc: `UPlayBrowserMedia.ubf` entry
 import argparse
 import struct
 
+IMAGE_CHAR = 904
 SHAPE_CHAR = 905
 SPRITE_CHAR = 906
 INSTANCE_NAME = "uPlayLogo"
+DEFAULT_IMAGE = "Bitmaps/uplay_logo.png"
 
 # The image whose name and slot our art travels in.
 #
@@ -78,8 +80,20 @@ TAG_EXTERNALIMAGE = 254
 # (11): over the carousel it belongs to, under any page drawn on top of it. The
 # account strip is at 8, behind the carousel, because that one is background.
 DEFAULT_DEPTH = 10
-DEFAULT_X = 40.0
-DEFAULT_Y = 70.0
+
+# Placed so the logo's visible ink lands where the retail overlay put it.
+#
+# Measured off an unscaled 1280x720 capture of the real thing: its logo ink
+# occupies x 105..324, y 40..117 -- 220x78 -- and its top sits 12 px above the
+# account strip's, which is the independent cross-check.
+#
+# Our asset is the same mark without the "beta" wordmark: 190x81 of ink, inset
+# (33, 23) inside its own 256x128 rectangle. Subtracting the inset from the
+# retail corner gives 105-33 and 40-23. The heights differ by 3 px because this
+# is the disc's link-app logo rather than the overlay's own; scaling by 78/81
+# would close that, at the cost of resampling a 256x128 bitmap.
+DEFAULT_X = 72.0
+DEFAULT_Y = 17.0
 
 
 class Bits:
@@ -242,16 +256,15 @@ def main():
     ap.add_argument("src")
     ap.add_argument("dst")
     ap.add_argument("--png", required=True, help="the logo, read for its dimensions")
-    ap.add_argument("--carrier", default=DEFAULT_CARRIER,
-                    help="the existing image filename our art ships under")
+    ap.add_argument("--image-name", default=DEFAULT_IMAGE,
+                    help="the filename the logo ships under, added to the archive")
+    ap.add_argument("--carrier", default=None,
+                    help="instead of adding a file, ship the art under this EXISTING image's "
+                         "name and rewrite its declared size. Only needed with a gearbig that "
+                         "cannot rebuild the archive's name table.")
     ap.add_argument("--x", type=float, default=DEFAULT_X)
     ap.add_argument("--y", type=float, default=DEFAULT_Y)
     ap.add_argument("--depth", type=int, default=DEFAULT_DEPTH)
-    ap.add_argument("--probe-new-file", metavar="NAME", default=None,
-                    help="also define a NEW image under NAME, with its tag placed immediately "
-                         "after the carrier's tag rather than at the end of the file, and draw it "
-                         "below the logo as probeNewFile. Tests whether a new file loads when it "
-                         "is declared and packed beside one that works.")
     args = ap.parse_args()
 
     w, h = png_size(args.png)
@@ -262,15 +275,15 @@ def main():
 
     carrier_at = carrier_char = None
     used_depths, last_place, highest = set(), None, 0
-    want = args.carrier.encode("ascii") + b"\0"
+    want = (args.carrier.encode("ascii") + b"\0") if args.carrier else None
     for code, hdr, body, ln in walk(d):
-        if code == TAG_EXTERNALIMAGE and d[body + 6:body + ln] == want:
+        if want and code == TAG_EXTERNALIMAGE and d[body + 6:body + ln] == want:
             carrier_at = body
             carrier_char, = struct.unpack_from("<H", d, body)
         if code in (2, 6, 8, 20, 21, 22, 32, 35, 36, 39, 46, 84, 254):
             cid, = struct.unpack_from("<H", d, body)
             highest = max(highest, cid)
-            if cid in (SHAPE_CHAR, SPRITE_CHAR):
+            if cid in (IMAGE_CHAR, SHAPE_CHAR, SPRITE_CHAR):
                 raise SystemExit(f"character {cid} is already defined")
         elif code == TAG_PLACEOBJECT2:
             used_depths.add(struct.unpack_from("<H", d, body + 1)[0])
@@ -278,7 +291,7 @@ def main():
         elif code == TAG_SHOWFRAME:
             break
 
-    if carrier_at is None:
+    if args.carrier and carrier_at is None:
         raise SystemExit(f"no external-image tag names {args.carrier}")
     if args.depth in used_depths:
         raise SystemExit(f"depth {args.depth} is already occupied")
@@ -287,37 +300,34 @@ def main():
     if highest >= SHAPE_CHAR:
         raise SystemExit(f"character ids up to {highest} are in use")
 
-    ow, oh = struct.unpack_from("<HH", d, carrier_at + 2)
-    struct.pack_into("<HH", d, carrier_at + 2, w, h)
+    if args.carrier:
+        ow, oh = struct.unpack_from("<HH", d, carrier_at + 2)
+        struct.pack_into("<HH", d, carrier_at + 2, w, h)
+        image_char = carrier_char
+        head = b""
+        note = f"carrier char {carrier_char}: {ow}x{oh} -> {w}x{h}  {args.carrier}"
+    else:
+        image_char = IMAGE_CHAR
+        head = external_image(IMAGE_CHAR, w, h, args.image_name)
+        note = f"image  char {IMAGE_CHAR}  {w}x{h}  {args.image_name}"
 
-    blob = (define_shape(SHAPE_CHAR, carrier_char, w, h)
+    blob = (head
+            + define_shape(SHAPE_CHAR, image_char, w, h)
             + sprite(SPRITE_CHAR, SHAPE_CHAR)
             + place(SPRITE_CHAR, args.depth, args.x, args.y, INSTANCE_NAME))
 
-    img_tag = b""
-    if args.probe_new_file:
-        img_tag = external_image(907, w, h, args.probe_new_file)
-        blob += (define_shape(908, 907, w, h)
-                 + sprite(909, 908)
-                 + place(909, args.depth + 2, args.x, args.y + 150, "probeNewFile"))
-
-    # The carrier's tag ends where its name's NUL ends; the probe's definition
-    # goes immediately after it, so the two sit together in the tag stream.
-    carrier_end = carrier_at + 6 + len(want)
-    out = (bytearray(d[:carrier_end]) + img_tag
-           + bytearray(d[carrier_end:last_place]) + blob + bytearray(d[last_place:]))
+    out = bytearray(d[:last_place]) + blob + bytearray(d[last_place:])
     struct.pack_into("<I", out, 4, len(out))
     open(args.dst, "wb").write(out)
 
     print(f"{args.src}: {len(d)} -> {args.dst}: {len(out)} bytes (+{len(blob)})")
-    print(f"  carrier char {carrier_char}: {ow}x{oh} -> {w}x{h}  {args.carrier}")
+    print(f"  {note}")
     print(f"  shape  char {SHAPE_CHAR}, sprite char {SPRITE_CHAR}")
     print(f"  placed at depth {args.depth}, ({args.x:g}, {args.y:g}), named {INSTANCE_NAME}")
-    if args.probe_new_file:
-        print(f"  probe: image char 907 '{args.probe_new_file}' declared at 0x{carrier_end:X}, "
-              f"immediately after the carrier's own tag")
-        print(f"         shape 908, sprite 909, placed at depth {args.depth + 2} as probeNewFile")
-    print(f"\nremember: the build must copy the logo over Main/{args.carrier}")
+    if args.carrier:
+        print(f"\nremember: the build must copy the logo over Main/{args.carrier}")
+    else:
+        print(f"\nremember: the build must place the logo at Main/{args.image_name}")
 
 
 if __name__ == "__main__":
