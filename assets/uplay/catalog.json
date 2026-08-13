@@ -55,8 +55,8 @@
     },
     {
       "code": "ACBREWARD06",
-      "name": "Desmond's Outfit",
-      "description": "Play as Desmond Miles.",
+      "name": "Hellequin",
+      "description": "Play as Hellequin, the female multiplayer character.",
       "tokenCost": 40,
       "rewardTypeName": "Single Player",
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
@@ -64,8 +64,8 @@
     },
     {
       "code": "ACBREWARD07",
-      "name": "Trajan Market",
-      "description": "Unlock the Trajan Market bonus location.",
+      "name": "Da Vinci's Disappearance",
+      "description": "The Da Vinci's Disappearance single-player content.",
       "tokenCost": 0,
       "rewardTypeName": "Bonus Location",
       "gameCode": "AC_BH_PS3_LT_MULTI_A",

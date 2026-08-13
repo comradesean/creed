@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -52,32 +53,33 @@ func main() {
 
 func run(ctx context.Context) error {
 	var (
-		advertise  = flag.String("advertise", "", "address to advertise to clients (defaults to the primary local IP)")
-		httpAddr   = flag.String("http", ":80", "listen address for the online config service")
-		authPort   = flag.Uint("auth-port", 21030, "UDP port for the authentication server")
-		rdvPort    = flag.Uint("rdv-port", 21031, "UDP port for the secure Rendez-Vous server")
-		captureTo  = flag.String("capture", "", "directory to record raw datagrams into")
-		storeDir   = flag.String("store", "store", "directory holding persistent store items such as the settings archive")
-		settings   = flag.String("settings", "assets/gamesettings", "directory of settings block documents to build the archive from; empty serves the store directory instead")
-		uplayFile  = flag.String("uplay-catalog", "assets/uplay/catalog.json", "Uplay reward catalog served to the browser overlay")
-		uplayM11   = flag.String("uplay-method11", "", "the string UplayWin method 11 answers with; the overlay keeps it, but what it means there is not established")
-		uplayCDN   = flag.String("uplay-content", "assets/uplay/content", "local mirror of the Uplay browser's packages and artwork")
-		uplayUp    = flag.String("uplay-upstream", uplay.DefaultUpstream, "where to fetch unmirrored Uplay content from; empty serves only what is mirrored")
-		uplayProbe = flag.String("uplay-probe", "uplay-probe", "marker segment in the advertised Uplay web service URL, to tell whether the overlay ever uses it; empty disables")
-		uplayPatch = flag.Bool("uplay-patch-vars", false, "write the overlay's settings into the package's config.xml as it is served, bypassing the host's variable bridge")
-		uplayPage  = flag.String("uplay-page", "", "a .feu served in place of the overlay's start page; the disc's own pages are the candidates")
-		uplayGrant = flag.String("uplay-grant", "", "reward codes to grant every known player at startup, comma separated, or \"all\" for the whole catalog")
-		uplayUnits = flag.Int("uplay-units", -1, "Uplay unit balance to set for every known player at startup; negative leaves it alone")
-		uplayArt   = flag.String("uplay-page-assets", "", "directory of files added to the package under Main/, so a substituted page finds the art it refers to")
-		dbPath     = flag.String("db", "acbserver.sqlite", "player database; empty keeps everything in memory and nothing survives a restart")
-		rc4Key     = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
-		logDir     = flag.String("log-dir", "logs", "directory for per-run log files; empty disables writing one")
-		logFormat  = flag.String("log-format", "text", "log format: text or json")
-		logSource  = flag.Bool("log-source", false, "record the file and line that emitted each log record")
-		fragDelay  = flag.Duration("fragment-delay", 0, "pacing between fragments of a large response; zero uses the default")
-		verbose    = flag.Bool("v", false, "debug logging: the server's decisions in detail")
-		probeStats = flag.Bool("probe-stats", false, "report each statistic part as its own identifier, to find out which figure on screen is which part")
-		trace      = flag.Bool("trace", false, "trace logging: every packet, including keepalives (implies -v)")
+		advertise       = flag.String("advertise", "", "address to advertise to clients (defaults to the primary local IP)")
+		httpAddr        = flag.String("http", ":80", "listen address for the online config service")
+		authPort        = flag.Uint("auth-port", 21030, "UDP port for the authentication server")
+		rdvPort         = flag.Uint("rdv-port", 21031, "UDP port for the secure Rendez-Vous server")
+		captureTo       = flag.String("capture", "", "directory to record raw datagrams into")
+		storeDir        = flag.String("store", "store", "directory holding persistent store items such as the settings archive")
+		settings        = flag.String("settings", "assets/gamesettings", "directory of settings block documents to build the archive from; empty serves the store directory instead")
+		uplayFile       = flag.String("uplay-catalog", "assets/uplay/catalog.json", "Uplay reward catalog served to the browser overlay")
+		uplayM11        = flag.String("uplay-method11", "", "the string UplayWin method 11 answers with; the overlay keeps it, but what it means there is not established")
+		uplayCDN        = flag.String("uplay-content", "assets/uplay/content", "local mirror of the Uplay browser's packages and artwork")
+		uplayUp         = flag.String("uplay-upstream", uplay.DefaultUpstream, "where to fetch unmirrored Uplay content from; empty serves only what is mirrored")
+		uplayProbe      = flag.String("uplay-probe", "uplay-probe", "marker segment in the advertised Uplay web service URL, to tell whether the overlay ever uses it; empty disables")
+		uplayPatch      = flag.Bool("uplay-patch-vars", false, "write the overlay's settings into the package's config.xml as it is served, bypassing the host's variable bridge")
+		uplayPage       = flag.String("uplay-page", "", "a .feu served in place of the overlay's start page; the disc's own pages are the candidates")
+		uplayGrant      = flag.String("uplay-grant", "", "reward codes to grant every known player at startup, comma separated, or \"all\" for the whole catalog")
+		grantPrivileges = flag.String("grant-privileges", "", "privilege identifiers to grant every known player at startup, comma separated, or \"all\" for the whole catalogue; these are the multiplayer counterpart of -uplay-grant")
+		uplayUnits      = flag.Int("uplay-units", -1, "Uplay unit balance to set for every known player at startup; negative leaves it alone")
+		uplayArt        = flag.String("uplay-page-assets", "", "directory of files added to the package under Main/, so a substituted page finds the art it refers to")
+		dbPath          = flag.String("db", "acbserver.sqlite", "player database; empty keeps everything in memory and nothing survives a restart")
+		rc4Key          = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
+		logDir          = flag.String("log-dir", "logs", "directory for per-run log files; empty disables writing one")
+		logFormat       = flag.String("log-format", "text", "log format: text or json")
+		logSource       = flag.Bool("log-source", false, "record the file and line that emitted each log record")
+		fragDelay       = flag.Duration("fragment-delay", 0, "pacing between fragments of a large response; zero uses the default")
+		verbose         = flag.Bool("v", false, "debug logging: the server's decisions in detail")
+		probeStats      = flag.Bool("probe-stats", false, "report each statistic part as its own identifier, to find out which figure on screen is which part")
+		trace           = flag.Bool("trace", false, "trace logging: every packet, including keepalives (implies -v)")
 	)
 	flag.Parse()
 
@@ -289,6 +291,51 @@ func run(ctx context.Context) error {
 		}
 	}
 
+	// Privileges are granted exactly as rewards are, because they are the same
+	// thing carried on a different call. Without this a player holds none, and
+	// the game is told they own no downloadable content -- including the online
+	// pass, which is what permits multiplayer at all.
+	if db != nil && *grantPrivileges != "" {
+		principals, err := db.Principals(ctx)
+		if err != nil {
+			return err
+		}
+		if len(principals) == 0 {
+			log.Warn("nothing to grant to: no player has logged in yet",
+				"fix", "start the game once so an account exists, then restart with -grant-privileges")
+		}
+
+		var ids []uint32
+		if *grantPrivileges == "all" {
+			for _, priv := range services.KnownPrivileges {
+				ids = append(ids, priv.ID)
+			}
+		} else {
+			for _, field := range strings.Split(*grantPrivileges, ",") {
+				field = strings.TrimSpace(field)
+				if field == "" {
+					continue
+				}
+				id, err := strconv.ParseUint(field, 10, 32)
+				if err != nil {
+					return fmt.Errorf("-grant-privileges: %q is not a privilege identifier", field)
+				}
+				ids = append(ids, uint32(id))
+			}
+		}
+
+		now := time.Now().Unix()
+		for _, p := range principals {
+			for _, id := range ids {
+				if err := db.GrantPrivilege(ctx, p, id, now); err != nil {
+					return err
+				}
+			}
+			log.Info("privileges granted", "principal", p, "ids", ids,
+				"note", "the game re-reads these over Privileges.GetPrivileges at every boot")
+		}
+	}
+
 	stations := services.NewStations()
 
 	router := rmc.NewRouter()
@@ -302,7 +349,11 @@ func run(ctx context.Context) error {
 	// multiplayer menu come up.
 	router.Register((&services.UbiAccountManagement{}).Service())
 	router.Register((&services.Localization{}).Service())
-	router.Register(services.NewPrivileges().Service())
+	privileges := services.NewPrivileges()
+	if db != nil {
+		privileges.Lookup = db.Privileges
+	}
+	router.Register(privileges.Service())
 	router.Register((&services.News{}).Service())
 	router.Register((&services.Messaging{}).Service())
 	router.Register((&services.Friends{}).Service())

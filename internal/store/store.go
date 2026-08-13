@@ -148,6 +148,23 @@ var schema = []string{
 		completed_at INTEGER NOT NULL,
 		PRIMARY KEY (principal, code)
 	) WITHOUT ROWID`,
+
+	// Privileges are the multiplayer half of the same idea as uplay_rewards:
+	// content the server says a player is entitled to, which the game then acts
+	// on. They are stored the same way and granted the same way, because the
+	// only real difference is which call carries them -- Privileges.GetPrivileges
+	// rather than UplayWin.GetRewards -- and what they unlock.
+	//
+	// Holding them per principal is the point. The reference server keeps a flat
+	// catalogue with no account column and hands the whole list to anyone who
+	// asks, so every player owns everything by construction and there is nowhere
+	// to record that one of them bought the online pass and another did not.
+	`CREATE TABLE IF NOT EXISTS privileges (
+		principal  INTEGER NOT NULL REFERENCES accounts(principal) ON DELETE CASCADE,
+		id         INTEGER NOT NULL,
+		granted_at INTEGER NOT NULL,
+		PRIMARY KEY (principal, id)
+	) WITHOUT ROWID`,
 }
 
 // Named server keys. The number is what the row is keyed on, so a value here
