@@ -158,3 +158,170 @@ type scalarDecimal struct {
 
 func newScalarInt(v uint32) scalarInt         { return scalarInt{NS: primitiveNS, Value: v} }
 func newScalarDecimal(v uint32) scalarDecimal { return scalarDecimal{NS: primitiveNS, Value: v} }
+
+// The bootstrap document.
+//
+// This is the reply to the one call the overlay blocks its whole interface on.
+// Its shape was read out of the overlay's own parser rather than recovered from
+// the retail service, so a few properties of that parser govern everything
+// below. See docs/uplay.md.
+//
+// Every leaf is element text. Nothing here is ever read as an attribute: the
+// five _build* methods that consume this document never touch .attributes at
+// all. Lookup is by exact, case-sensitive element name.
+//
+// Two failure modes are silent and worth naming, because neither produces an
+// error anywhere:
+//
+//   - An empty element reads as undefined rather than "". The collections
+//     de-duplicate on Code, so an item with no Code has no identity, and only
+//     the first such item in a list survives. A missing Code silently collapses
+//     a whole list to one entry.
+//   - Only the *first* platform child is read, and its PlatformCode is never
+//     compared against anything. So the platform we mean has to be the one we
+//     put first, and sending several is a way to be misread rather than a way
+//     to be thorough.
+type bootstrap struct {
+	// The root element's name is never read. This one is ours.
+	XMLName xml.Name `xml:"UplayBootstrap"`
+
+	// Balance hangs off the root rather than off User, and is passed through
+	// Number(). Leaving it out yields NaN, which then renders as "NaN" and
+	// compares false against every price, so it must always be present.
+	Balance uint32 `xml:"AccountBalance"`
+
+	Catalog  bootstrapGames   `xml:"UplayGames"`
+	Owned    bootstrapOwned   `xml:"Games"`
+	Actions  bootstrapActions `xml:"Actions"`
+	Rewards  bootstrapRewards `xml:"Rewards"`
+	History  bootstrapHistory `xml:"History"`
+	UserInfo bootstrapUser    `xml:"User"`
+}
+
+type bootstrapGames struct {
+	Entries []bootstrapGame `xml:"Game"`
+}
+
+// bootstrapGame is the game catalog. Its Code is upper-cased and matched
+// against the game code the overlay was configured with, and that match is what
+// gives every action and reward a game to belong to: without it the actions and
+// rewards pages ask for a game that does not exist and list nothing.
+type bootstrapGame struct {
+	Code   string           `xml:"Code"`
+	Name   string           `xml:"Name"`
+	Images []bootstrapImage `xml:"ImagesLocalized>ImageLocalized"`
+}
+
+// bootstrapImage carries artwork. Code is a kind rather than an identifier, and
+// only two kinds are recognised: "background" and, on a game, "packshot". The
+// comparison is case-sensitive everywhere except on a reward, so these are
+// written lower case throughout.
+type bootstrapImage struct {
+	Code string `xml:"Code"`
+	URL  string `xml:"Url"`
+}
+
+// bootstrapOwned lists the games this player owns. Only Code is read, and it is
+// what marks a game as the player's: the counters on the profile page all
+// require it, so a game absent from here reports nothing regardless of what the
+// player has actually done.
+type bootstrapOwned struct {
+	Entries []bootstrapOwnedGame `xml:"Game"`
+}
+
+type bootstrapOwnedGame struct {
+	Code string `xml:"Code"`
+}
+
+type bootstrapActions struct {
+	Entries []bootstrapAction `xml:"Achievement"`
+}
+
+type bootstrapAction struct {
+	Code        string                    `xml:"Code"`
+	Name        string                    `xml:"Name"`
+	Description string                    `xml:"Description"`
+	GameCode    string                    `xml:"GameCode"`
+	Value       uint32                    `xml:"Value"`
+	Images      []bootstrapImage          `xml:"ImagesLocalized>ImageLocalized"`
+	Platforms   []bootstrapActionPlatform `xml:"Platforms>AchievementPlatform"`
+}
+
+// bootstrapActionPlatform records whether the action is done. Completed is
+// compared against the literal "true" and nothing else counts -- not "True",
+// not "1" -- which is exactly what Go writes for a bool.
+type bootstrapActionPlatform struct {
+	PlatformCode string `xml:"PlatformCode"`
+	Completed    bool   `xml:"Completed"`
+
+	// SpecificKey is read into a field nothing ever reads back. It is sent
+	// because the retail document had it, and costs nothing.
+	SpecificKey string `xml:"SpecificKey"`
+}
+
+type bootstrapRewards struct {
+	Entries []bootstrapReward `xml:"Reward"`
+}
+
+type bootstrapReward struct {
+	Code           string                    `xml:"Code"`
+	Name           string                    `xml:"Name"`
+	Description    string                    `xml:"Description"`
+	GameCode       string                    `xml:"GameCode"`
+	Value          uint32                    `xml:"Value"`
+	RewardTypeName string                    `xml:"RewardTypeName"`
+	Images         []bootstrapImage          `xml:"ImagesLocalized>ImageLocalized"`
+	Platforms      []bootstrapRewardPlatform `xml:"Platforms>RewardPlatformDataContract"`
+}
+
+type bootstrapRewardPlatform struct {
+	PlatformCode string `xml:"PlatformCode"`
+	Purchased    bool   `xml:"Purchased"`
+}
+
+type bootstrapHistory struct {
+	Entries []bootstrapHistoryEntry `xml:"UserHistory"`
+}
+
+// bootstrapHistoryEntry is one line of the units page.
+//
+// Type is matched against "Reward" and "Achievement" exactly, and the page's
+// two filters return nothing for any other spelling. Value is signed by
+// meaning rather than by field: a purchase spends units and is written
+// negative, which is how the page tells a debit from a credit.
+type bootstrapHistoryEntry struct {
+	Code        string `xml:"Code"`
+	Date        string `xml:"Date"`
+	Description string `xml:"Description"`
+	GameCode    string `xml:"GameCode"`
+	GameName    string `xml:"GameName"`
+	Name        string `xml:"Name"`
+	Type        string `xml:"Type"`
+	Value       int32  `xml:"Value"`
+}
+
+// bootstrapUser is the player as the overlay's header and profile page show
+// them.
+//
+// On PS3 the display name does not come from UserName -- that field is read
+// only on PC. It comes from the console, and only when an ExternalAccount of
+// type "psn" is present, so the empty-looking element below is load-bearing.
+type bootstrapUser struct {
+	ID              string                 `xml:"Id"`
+	FirstName       string                 `xml:"FirstName"`
+	LastName        string                 `xml:"LastName"`
+	Email           string                 `xml:"Email"`
+	BirthDate       string                 `xml:"BirthDate"`
+	Gender          string                 `xml:"Gender"`
+	CountryCode     string                 `xml:"CountryCode"`
+	IsUplayUser     bool                   `xml:"IsUplayUser"`
+	OptInUbisoft    bool                   `xml:"OptInUbisoft"`
+	OptInThirdParty bool                   `xml:"OptInThirdParty"`
+	UserName        string                 `xml:"UserName"`
+	Profile         []userProfileField     `xml:"Profile>UserProfileData"`
+	External        []bootstrapExternalAcc `xml:"ExternalAccounts>ExternalAccount"`
+}
+
+type bootstrapExternalAcc struct {
+	Type string `xml:"ExternalAccountType"`
+}

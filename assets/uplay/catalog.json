@@ -15,7 +15,12 @@
     "ours to set; they are kept as found for want of a better source.",
     "",
     "Actions are our own: no list of ACB Uplay actions was recovered from the",
-    "binaries. They exist so units can be earned rather than only granted."
+    "binaries. They exist so units can be earned rather than only granted.",
+    "",
+    "Reward images are catalog order against the mirrored reward1..reward7.jpg.",
+    "Nothing names those files, so which picture belongs to which reward is a",
+    "guess and is meant to be corrected by looking at the overlay. Clearing an",
+    "image field simply drops the picture; it breaks nothing."
   ],
   "rewards": [
     {
@@ -25,7 +30,8 @@
       "tokenCost": 20,
       "rewardTypeName": "Single Player",
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
-      "asset": "CU_EzioFlorentin_Uplay_OverrideBuilder"
+      "asset": "CU_EzioFlorentin_Uplay_OverrideBuilder",
+      "image": "Games/ACB/rewards/reward1.jpg"
     },
     {
       "code": "ACBREWARD03",
@@ -34,7 +40,8 @@
       "tokenCost": 20,
       "rewardTypeName": "Single Player",
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
-      "asset": "CU_Altair_Uplay_OverrideBuilder"
+      "asset": "CU_Altair_Uplay_OverrideBuilder",
+      "image": "Games/ACB/rewards/reward2.jpg"
     },
     {
       "code": "ACBREWARD04",
@@ -43,7 +50,8 @@
       "tokenCost": 20,
       "rewardTypeName": "Single Player",
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
-      "asset": "_Ezio_Ultimate_NoHood_UPLAY_OverrideBuilder"
+      "asset": "_Ezio_Ultimate_NoHood_UPLAY_OverrideBuilder",
+      "image": "Games/ACB/rewards/reward3.jpg"
     },
     {
       "code": "ACBREWARD05",
@@ -51,7 +59,8 @@
       "description": "Increase the capacity of your gun to ten rounds.",
       "tokenCost": 30,
       "rewardTypeName": "Single Player",
-      "gameCode": "AC_BH_PS3_LT_MULTI_A"
+      "gameCode": "AC_BH_PS3_LT_MULTI_A",
+      "image": "Games/ACB/rewards/reward4.jpg"
     },
     {
       "code": "ACBREWARD06",
@@ -60,7 +69,8 @@
       "tokenCost": 40,
       "rewardTypeName": "Single Player",
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
-      "asset": "CR_U_Desmond_Uplay_OverrideBuilder"
+      "asset": "CR_U_Desmond_Uplay_OverrideBuilder",
+      "image": "Games/ACB/rewards/reward5.jpg"
     },
     {
       "code": "ACBREWARD07",
@@ -69,7 +79,8 @@
       "tokenCost": 0,
       "rewardTypeName": "Bonus Location",
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
-      "asset": "LGS304_TrajanMarket"
+      "asset": "LGS304_TrajanMarket",
+      "image": "Games/ACB/rewards/reward6.jpg"
     }
   ],
   "actions": [

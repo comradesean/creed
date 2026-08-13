@@ -201,6 +201,46 @@ func (s *Store) Principals(ctx context.Context) ([]uint32, error) {
 	return out, rows.Err()
 }
 
+// UplayHistoryEntry is one thing a player earned or spent units on.
+type UplayHistoryEntry struct {
+	Code string
+
+	// Purchase distinguishes a reward bought from an action completed. The
+	// overlay's units page splits on it, and shows a purchase as a debit.
+	Purchase bool
+
+	// At is the unix time it happened, which the page groups entries by.
+	At int64
+}
+
+// UplayHistory returns everything a principal has earned or bought, newest
+// first.
+//
+// The two tables are unioned rather than joined: an action and a reward can
+// share neither a key nor a meaning, and the overlay wants them interleaved in
+// one list ordered by time.
+func (s *Store) UplayHistory(ctx context.Context, principal uint32) ([]UplayHistoryEntry, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT code, 0 AS purchase, completed_at AS at FROM uplay_actions WHERE principal = ?
+		 UNION ALL
+		 SELECT code, 1 AS purchase, purchased_at AS at FROM uplay_rewards WHERE principal = ?
+		 ORDER BY at DESC, code`, principal, principal)
+	if err != nil {
+		return nil, fmt.Errorf("store: reading the Uplay history: %w", err)
+	}
+	defer rows.Close()
+
+	var out []UplayHistoryEntry
+	for rows.Next() {
+		var e UplayHistoryEntry
+		if err := rows.Scan(&e.Code, &e.Purchase, &e.At); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
 // CurrentPrincipal returns whoever logged in most recently, and whether there
 // was anybody at all.
 //

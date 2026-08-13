@@ -56,6 +56,14 @@ type Reward struct {
 	// carries it -- the game maps its own code to its own content -- so it is
 	// recorded here only to say what each code was found to stand for.
 	Asset string `json:"asset,omitempty"`
+
+	// Image is the thumbnail the overlay shows, as a path under the content
+	// mirror. It is a catalog field rather than a rule in code because which
+	// artwork belongs to which reward is **not established**: the mirror holds
+	// reward1.jpg to reward7.jpg with nothing naming them, so the mapping here
+	// is catalog order and no more. Left empty, the reward simply has no
+	// picture, which is the honest state and breaks nothing.
+	Image string `json:"image,omitempty"`
 }
 
 // Action is something a player can do to earn units.
@@ -68,6 +76,10 @@ type Action struct {
 	Award uint32 `json:"award"`
 
 	GameCode string `json:"gameCode"`
+
+	// Image is the thumbnail the overlay shows, as a path under the content
+	// mirror. No action artwork was mirrored, so this is normally empty.
+	Image string `json:"image,omitempty"`
 }
 
 // LoadCatalog reads a catalog from a JSON file.

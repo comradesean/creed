@@ -57,6 +57,12 @@ type Config struct {
 	// service path, or empty for none. The service answers on the marked path
 	// as well as the plain one; see onlineconfig.Config.Probe for why.
 	Probe string
+
+	// ContentBaseURL is where mirrored artwork lives, and is the same value the
+	// package's dynContentBaseUrl is patched to. The overlay resolves nothing
+	// relative here -- it loads an image URL exactly as given -- so the paths
+	// this service sends have to be absolute.
+	ContentBaseURL string
 }
 
 // Service serves the Uplay REST surface.
@@ -834,24 +840,185 @@ func (s *Service) postParam(r *http.Request, name string) string {
 //
 // CallGlobalServiceCommand blocks the whole interface on this. It subscribes
 // only COMPLETE and ON_TIMEOUT -- never FAILED -- so a non-200 reaches no
-// listener at all and the bootstrap chain stops with nothing logged on the
-// client side. A COMPLETE carrying an empty body does the same. Both are
-// silent, which is why this is worth getting right rather than approximating.
+// listener at all and the bootstrap chain stops with nothing logged on either
+// side. A 200 carrying an empty body does the same. Both are silent, which is
+// why this answers with a complete document even for a player we cannot
+// identify rather than with a status code.
 //
-// The response document is not written yet: the element names have to be read
-// out of the overlay's own parser rather than guessed, because it matches them
-// exactly and case-sensitively. Until then this logs what was asked, which at
-// least establishes that identity resolution works and records the arguments.
+// The game code comes from the request rather than from the catalog. The
+// overlay asks about the code it was configured with, and the same code has to
+// appear on the game, on the ownership entry and on every action and reward, or
+// the lists it builds have nothing to belong to and come out empty. The
+// catalog's own gameCode is a different identifier for the same title, used by
+// the older per-list endpoints, and using it here would empty the interface.
 func (s *Service) handleBootstrap(w http.ResponseWriter, r *http.Request) {
-	principal, ok := s.principal(r)
+	ctx := r.Context()
+	principal, identified := s.principal(r)
+	game := r.PathValue("gameCode")
+	platform := r.PathValue("platformCode")
 
-	s.log.InfoContext(r.Context(), "uplay bootstrap requested",
-		"platform", r.PathValue("platformCode"),
-		"gameCode", r.PathValue("gameCode"),
-		"culture", r.PathValue("cultureName"),
-		"principal", principal, "identified", ok,
-		"note", "the call the overlay blocks on; the reply document is not written yet")
+	completed := s.completed(ctx, principal)
+	owned := s.owned(ctx, principal)
 
-	w.Header().Set("Content-Length", "0")
-	w.WriteHeader(http.StatusNotFound)
+	doc := bootstrap{
+		Balance: s.balance(ctx, principal),
+		Catalog: bootstrapGames{Entries: []bootstrapGame{{
+			Code:   game,
+			Name:   gameName,
+			Images: s.gameImages(),
+		}}},
+		// Saying the player owns the game is what switches on the counters and
+		// the lists. They are playing it: it launched us.
+		Owned: bootstrapOwned{Entries: []bootstrapOwnedGame{{Code: game}}},
+	}
+
+	for _, a := range s.cfg.Catalog.Actions {
+		doc.Actions.Entries = append(doc.Actions.Entries, bootstrapAction{
+			Code:        a.Code,
+			Name:        a.Name,
+			Description: a.Description,
+			GameCode:    game,
+			Value:       a.Award,
+			Images:      s.image(a.Image),
+			Platforms: []bootstrapActionPlatform{{
+				PlatformCode: platform,
+				Completed:    completed[a.Code],
+				SpecificKey:  a.Code,
+			}},
+		})
+	}
+
+	for _, c := range s.cfg.Catalog.Rewards {
+		doc.Rewards.Entries = append(doc.Rewards.Entries, bootstrapReward{
+			Code:           c.Code,
+			Name:           c.Name,
+			Description:    c.Description,
+			GameCode:       game,
+			Value:          c.TokenCost,
+			RewardTypeName: c.RewardTypeName,
+			Images:         s.image(c.Image),
+			Platforms: []bootstrapRewardPlatform{{
+				PlatformCode: platform,
+				Purchased:    owned[c.Code][platform],
+			}},
+		})
+	}
+
+	doc.History = s.history(ctx, principal, game)
+	doc.UserInfo = s.bootstrapUser(ctx, principal, identified)
+
+	s.log.InfoContext(ctx, "uplay bootstrap served",
+		"platform", platform, "gameCode", game, "culture", r.PathValue("cultureName"),
+		"principal", principal, "identified", identified,
+		"balance", doc.Balance, "actions", len(doc.Actions.Entries),
+		"rewards", len(doc.Rewards.Entries), "history", len(doc.History.Entries),
+		"note", "the call the whole interface waits on")
+
+	s.write(w, r, doc)
+}
+
+// gameName is what the overlay labels the title. Nothing matches on it.
+const gameName = "Assassin's Creed Brotherhood"
+
+// image wraps one mirrored path as the artwork list the overlay expects, or
+// returns nothing when there is no artwork for the item.
+//
+// The kind is written lower case because the comparison is case-sensitive
+// everywhere except on a reward, and "background" is the only kind an action or
+// a reward has.
+func (s *Service) image(path string) []bootstrapImage {
+	if path == "" || s.cfg.ContentBaseURL == "" {
+		return nil
+	}
+	return []bootstrapImage{{Code: "background", URL: s.cfg.ContentBaseURL + path}}
+}
+
+// gameImages returns the two pictures a game carries. A game is the only thing
+// with a second kind: "packshot" is the box art beside the title.
+func (s *Service) gameImages() []bootstrapImage {
+	if s.cfg.ContentBaseURL == "" {
+		return nil
+	}
+	return []bootstrapImage{
+		{Code: "background", URL: s.cfg.ContentBaseURL + "Games/ACB/caroussel/UplayPanel.jpg"},
+		{Code: "packshot", URL: s.cfg.ContentBaseURL + "Games/ACB/gameImg/boxArt_mobile.jpg"},
+	}
+}
+
+// history builds the units page from what the player has actually done.
+//
+// A purchase is written as a negative value because the page reads the sign to
+// tell a debit from a credit, and an entry whose Type is spelled anything but
+// "Reward" or "Achievement" is dropped by both of the page's filters.
+func (s *Service) history(ctx context.Context, principal uint32, game string) bootstrapHistory {
+	var out bootstrapHistory
+	if s.cfg.Store == nil || principal == 0 {
+		return out
+	}
+	entries, err := s.cfg.Store.UplayHistory(ctx, principal)
+	if err != nil {
+		s.log.ErrorContext(ctx, "reading the Uplay history failed", "principal", principal, "err", err)
+		return out
+	}
+
+	for _, e := range entries {
+		entry := bootstrapHistoryEntry{
+			Code:     e.Code,
+			Date:     time.Unix(e.At, 0).UTC().Format("2006-01-02T15:04:05"),
+			GameCode: game,
+			GameName: gameName,
+			Type:     "Achievement",
+		}
+		if e.Purchase {
+			entry.Type = "Reward"
+			if c, found := s.cfg.Catalog.Reward(e.Code); found {
+				entry.Name, entry.Description = c.Name, c.Description
+				entry.Value = -int32(c.TokenCost)
+			}
+		} else if c, found := s.cfg.Catalog.Action(e.Code); found {
+			entry.Name, entry.Description = c.Name, c.Description
+			entry.Value = int32(c.Award)
+		}
+		out.Entries = append(out.Entries, entry)
+	}
+	return out
+}
+
+// bootstrapUser describes the player to the overlay's header and profile page.
+//
+// The PlayStation identity is what the console shows, so the external account
+// entry is not decoration: on PS3 the displayed name is taken from the console
+// and only when an account of type "psn" is present. UserName is read on PC
+// alone and is sent only for completeness.
+func (s *Service) bootstrapUser(ctx context.Context, principal uint32, identified bool) bootstrapUser {
+	name := "Player"
+	if identified && s.cfg.Store != nil {
+		if acct, found, err := s.cfg.Store.AccountByPrincipal(ctx, principal); err == nil && found && acct.OnlineID != "" {
+			name = acct.OnlineID
+		}
+	}
+
+	return bootstrapUser{
+		ID:       strconv.FormatUint(uint64(principal), 10),
+		UserName: name,
+		// A console player has no Ubisoft profile to draw these from, and
+		// nothing gates on them; they are shown on the profile page and
+		// nowhere else.
+		FirstName:   name,
+		LastName:    "",
+		Email:       "",
+		BirthDate:   "1980-01-01T00:00:00",
+		Gender:      "M",
+		CountryCode: "US",
+		// This is the flag that separates a Uplay member from someone who has
+		// only played offline. False sends the overlay to an enrolment flow
+		// with nowhere to go.
+		IsUplayUser: true,
+		Profile: []userProfileField{
+			{Field: "avatar", Value: "1"},
+			{Field: "quote", Value: ""},
+			{Field: "timezone", Value: "0"},
+		},
+		External: []bootstrapExternalAcc{{Type: "psn"}},
+	}
 }
