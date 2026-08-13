@@ -235,9 +235,22 @@ entry present and **every entry anonymous**, because the list of names is itself
 rewrote it. `Archive.Add` does rewrite it; `pack` now uses it. The test asserts names rather than
 counts, because the count was right in the broken case.
 
-**Verify by names, not by size.** `gearbig verify` reports `named N of N`; anything less means the
-file list and the entries disagree, and the archive will fail on the console while looking fine on
-disk. The current build reports `named 121 of 121`.
+**`named N of N` is not a substitute for a hash, and not a stand-in for one either.** Both are here
+because they fail differently.
+
+The order is recorded: `extract` writes `gearbig-index.json` with each entry's name, offset and size,
+and `pack` reads it back, which is what makes an untouched round trip byte-exact. Note the format
+carries **two** orders and they differ in this file -- the index lists entries in one order while the
+data sits in another, `FileList.txt` and `Main/Main.feu` leading the layout while the index starts
+somewhere in the middle of the bitmaps. `gearbig`'s own test fixture is built with the two
+deliberately disagreeing so neither can be mistaken for the other.
+
+So a hash is the check for a finished build, and the ones above are the ones to use. `named N of N`
+is the check for a build in progress, because it is self-verifying and needs nothing to compare
+against. It catches one failure a size or a count never will: the names live in a `FileList.txt`
+entry that is itself part of the archive, so it can disagree with the entries around it. When that
+happened here the archive read back with every entry present, every size right and the count right --
+and every entry anonymous. It would have failed on the console while looking perfect on disk.
 
 ## Everything that differs, and nothing else
 
