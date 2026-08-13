@@ -2,10 +2,26 @@
 
 `as2.py` turns a Ubisoft "Fire" `.feu` container into readable ActionScript.
 
-`.feu` is not a SWF wrapper -- there is no `FWS`/`CWS`/`ZWS` signature anywhere in one.
-It is Fire's own tag container, but the AVM1 (AS2) action streams are stored verbatim, each
-beginning with a `ConstantPool` (0x88) action. This scans for those streams and disassembles
-them, simulating the stack so the output reads as expressions rather than opcodes.
+**`.feu` is an uncompressed SWF.** An earlier version of this file said it was not one, on the
+grounds that no `FWS`/`CWS`/`ZWS` signature appears in it. The signature is `UEF` -- Ubisoft
+replaced those three bytes and changed nothing else. Everything from byte 3 on is stock SWF:
+
+```
+0x00  'U','E','F'   signature        0x08  RECT   stage size, bit-packed
+0x03  u8            SWF version 8    0x11  u16    frame rate, 8.8 fixed
+0x04  u32 LE        FileLength, and it is the exact file size
+0x13  u16           frame count      0x15  linear tag stream, u16 (code<<6)|len,
+                                           len 0x3F escaping to a u32
+```
+
+Two tag codes are Ubisoft's own, and neither holds an offset: **254** is an external bitmap
+(`u16 id, u16 width, u16 height, cstring filename`) and **253** an external font
+(`u16 id, cstring filename`). There is **no offset table and no checksum anywhere in the
+format**, so a tag can be grown by fixing only the lengths that span it.
+
+The AVM1 (AS2) action streams are stored verbatim, each beginning with a `ConstantPool` (0x88)
+action. `as2.py` scans for those streams and disassembles them, simulating the stack so the
+output reads as expressions rather than opcodes.
 
     python3 tools/feu/as2.py path/to/Main.feu > Main.feu.as
 
@@ -35,3 +51,22 @@ jump as an empty comment. `UplayLinkApp.feu` expresses its entire page structure
 decompilation that could not answer the question. 0x8C, 0x8B, 0x81, 0x9F, 0x07 and 0x06 are
 handled now. When a file's structure seems absent rather than merely unclear, suspect the
 disassembler before the file.
+
+## `restore_bootstrap.py`
+
+Puts back the 13 `mapEvent` calls the 2024 sunset build deleted from
+`UplayContext.startup()`, which is what leaves the overlay stranded on the Ubisoft Club
+redirect screen instead of drawing its carousel.
+
+    python3 tools/feu/restore_bootstrap.py Main.feu Main.restored.feu
+
+It refuses to run unless every landmark in the 710244-byte sunset build is where it was read,
+so it cannot quietly corrupt a different build. Growing an action stream means widening four
+fields that span the splice -- the `DefineFunction2` codesize, an `If` guard 4811 bytes
+upstream, the enclosing `DoInitAction` length, and the SWF `FileLength` -- and the script
+prints all four as it goes. The `ConstantPool` is deliberately untouched: names it already
+carries are referenced by index and the rest are pushed as inline literals.
+
+Rebuild the package the console downloads with `cmd/gearbig`, which recomputes the BigFile's
+absolute-offset index, and correct the `<File Size=…>Main\Main.feu` figure in `Main.pkg` --
+the server rewrites `<BigFile Size=…>` for itself but not that one.

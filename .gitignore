@@ -47,6 +47,13 @@ Thumbs.db
 # fetches them on first use, so the mirror is cache rather than source.
 /assets/uplay/content/
 
+# The pristine sunset package, kept beside the mirror because the copy we serve
+# is patched in place and this is what `tools/feu/restore_bootstrap.py` runs
+# against. Ignored for the same reason as the mirror, and re-downloadable:
+#   Main.pkz.cpf  2092945 bytes  sha1 8414b692172d214638f382cae2429a60e60eef51
+#   Main.pkg         6730 bytes  sha1 067b0a3098706a266f78c054b379c9368b24c2bf
+/assets/uplay/package-original/
+
 # Pages extracted from the disc's own media archive with `gearbig extract`.
 # They are Ubisoft's, and they come off hardware the user already owns, so they
 # are reproduced locally rather than committed.
