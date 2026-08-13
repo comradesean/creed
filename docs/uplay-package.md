@@ -28,9 +28,14 @@ Outputs:
 
 | file | bytes | sha1 |
 |---|---:|---|
-| `Main/Main.feu` after patching | 712,189 | `75b5725f62ea8fd1787ef826f0588839368bdaa5` |
-| `Packages/1.0.1/Main.pkz.cpf` | 2,053,078 | `89b48395322aa2589f39fa861cd3575fdb34828b` |
-| `Packages/1.0.1/Main.pkg` | 6,730 | `3fe567448cd7b50d3bb6bfbde2ff77844502b2c7` |
+| `Main/Main.feu` after patching | 712,269 | `fd61d81398baaa87688510295e30100cc99c8929` |
+| `Main/config.xml` after patching | 3,311 | `49414e8979f2c2587d6439bcb93e2166b8c533ee` |
+| `Packages/1.0.1/Main.pkz.cpf` | 2,053,109 | `0a8588e97cdaa1491490c71dc39a0e84fdb5ecb7` |
+| `Packages/1.0.1/Main.pkg` | 6,730 | `4a4d6ee9c21d7e67f279996ac37e509fe06e0464` |
+
+The three-edit build these numbers replaced was `Main.feu` 712,189
+(`75b5725f62ea8fd1787ef826f0588839368bdaa5`) in a 2,053,078-byte archive
+(`89b48395322aa2589f39fa861cd3575fdb34828b`).
 
 **On "byte for byte".** Two independent runs of the recipe below produced identical output, and it
 matches what is served. But the `.cpf` is a zlib wrapper around the archive, and reproducing a
@@ -54,11 +59,14 @@ B=$(mktemp -d)
 
 go run ./cmd/gearbig extract assets/uplay/package-original/Main.pkz.cpf "$B"
 
-python3 tools/feu/restore_bootstrap.py "$B/Main/Main.feu" "$B/tmp.feu"
-python3 tools/feu/highlight_format.py  "$B/tmp.feu"      "$B/Main/Main.feu"
-rm "$B/tmp.feu"
+python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/tmp.feu"
+python3 tools/feu/highlight_format.py     "$B/tmp.feu"       "$B/tmp2.feu"
+python3 tools/feu/add_stage_placements.py "$B/tmp2.feu"      "$B/Main/Main.feu"
+rm "$B/tmp.feu" "$B/tmp2.feu"
 
 cp assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
+
+sed -i 's/platforms="pc,xbox360"/platforms="pc,xbox360,ps3"/' "$B/Main/config.xml"
 
 go run ./cmd/gearbig pack "$B" assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
 ```
@@ -67,17 +75,28 @@ Then the manifest — three numbers, and the server rewrites only one of them fo
 
 | element | original | becomes |
 |---|---:|---:|
-| `<File Size=…>Main\Main.feu</File>` | 710244 | **712189** |
+| `<File Size=…>Main\Main.feu</File>` | 710244 | **712269** |
 | `<File Size=…>Main\Bitmaps/old_gen_redirect.png</File>` | 165328 | **120827** |
-| `<BigFile Size=…>` | 2092945 | **2053078** |
+| `<BigFile Size=…>` | 2092945 | **2053109** |
 
 `patchManifest` rewrites `<BigFile Size=…>` as the package is served, because patching `config.xml`
 in flight changes the compressed length. It does **not** touch the per-file sizes, so those two must
 be correct at rest.
 
 Order matters in one place only: `restore_bootstrap.py` asserts the input is the untouched
-710,244-byte file, so it runs first. `highlight_format.py` changes no lengths and could run either
-side of it, but running it second keeps the assertion meaningful.
+710,244-byte file, so it runs first. `highlight_format.py` changes no lengths and could run anywhere.
+`add_stage_placements.py` does not assert a size — it asserts the *shape* of the root timeline, all
+seven placements by depth, character and name — so it runs safely at any point after the extract, and
+last is simply tidiest.
+
+`config.xml` is edited with `sed` rather than a tool because it is one attribute in plain XML inside
+the extracted tree, and `gearbig pack` recomputes the index, so nothing depends on its length.
+
+**Use `sed`, or read and write the file in binary.** `config.xml` has CRLF line endings. Editing it
+through Python's text mode silently rewrote all 135 of them to LF — a 131-byte change nobody asked
+for, in a file that is Ubisoft's, invisible in a diff of the rendered XML and fatal to reproducing the
+build. It was caught only because the recipe was re-run from scratch and the two archives disagreed.
+That is what the reproduction check in this document is *for*; run it after any package edit.
 
 ## Edit 1 — the bootstrap, `restore_bootstrap.py`
 
@@ -204,6 +223,74 @@ non-black region is **exactly 1280×720 at (384,152)**. So the crop needs no sca
 8-bit RGBA — which is what the bitmap it replaces was, and what `tag254 charID=351` declares. **The
 entry keeps the name `old_gen_redirect.png`**, because the SWF names it in a tag and renaming it would
 change lengths for no benefit.
+
+
+## Edit 4 — the account strip is not on the stage, `add_stage_placements.py`
+
+**Symptom.** The strip in the top right — avatar, player name, "Playing …", quote, unit balance —
+does not draw. Nothing is logged, no request is made, and no server response changes it.
+
+**Cause.** `Main.feu` exports a sprite named `avatarPanelView` (character 593, a real 329-byte sprite
+with seven authored children) and **never places it**. The root timeline has seven `PlaceObject2`
+tags, at depths 1, 3, 5, 7, 9, 11 and 19; depths 13, 15 and 17 are vacant. `mapInjections` still maps
+`_contextView.avatarPanelView` into the injection point `avatarPanelContainer`, and `Injector.mapValue`
+stores a mapping whatever its value is, so `AvatarPanel.container` is `undefined` and every write it
+makes is silently discarded. `bottomNavigationView` and `uPlayLogo` are missing the same way.
+
+**Edit.** Three `PlaceObject2` tags appended after the last root placement, at `0xC563`:
+
+```
+depth 13  char 593  avatarPanelView
+depth 15  char 278  bottomNavigationView
+depth 17  char 278  uPlayLogo
+```
+
+Tag order does not have to follow depth order — the display list sorts by depth, so `Splash` at 19
+stays on top. 80 bytes, and the SWF `FileLength` at `0x04` is the only field that spans the insertion.
+
+**Only the first restores authored art.** `bottomNavigationView` and `uPlayLogo` are not exported
+under any character, so there is nothing of theirs to place; they are given character 278, the empty
+8-byte one-frame sprite the file already reuses as a generic container for `carouselContainer` and
+`Splash`. That is enough for a manager that attaches its own children and not enough for one that
+expects authored art. `--avatar-only` leaves them out if they misbehave.
+
+**The y coordinate is a guess and is meant to be tuned.** `_x` is always overwritten at runtime by
+`alignCenter`/`alignRight` (anchorCenter 640, anchorRight 1193 on a 1280×720 stage), but `_y` is
+authored and never assigned by code, and no intact build exists to read it from — the disc's own media
+archive has no `Main` directory. The default 70 is reasoned from the panel's own children: the avatar
+at −86 (tweened to −56), username and unit count at −3, the background plate at +30, "Playing …" at
++34, the quote at +66. Pass `--y` to move it.
+
+## Edit 5 — Change Icon is hidden from PS3, in `config.xml`
+
+**Symptom.** No way to choose an avatar. Unlike Shop and Share, the pages here are **complete**: the
+routes `/profile/changeIcon` and `/profile/changeIcon/:icon` are mapped, and the views `ImagesList`
+and `IconDetailPage` are exported and fully built.
+
+**Cause.** One attribute on one item, and it is the only place `platforms` appears in the entire file:
+
+```xml
+<item platforms="pc,xbox360">
+   <id>SubMenu_ChangeIcon</id>
+   <url>/profile/changeIcon</url>
+```
+
+`OpenProfileCommand` builds the `/profile` list from this block and tests each item: no attribute →
+include; attribute containing the platform → include; attribute present and not matching → skip.
+`UPlayVar_Platform` is `PS3`, so the row is never added. The attribute exists to hide this one row.
+
+**Edit.** `platforms="pc,xbox360"` → `platforms="pc,xbox360,ps3"`.
+
+Adding the platform is preferable to breaking the attribute name — a nine-character rename such as
+`platform5` would also work, by making the lookup `undefined` so the no-attribute branch includes it
+unconditionally, and would preserve length for the in-flight `patchPackage`. But it hides the intent,
+and since the package is repacked anyway the length does not need preserving.
+
+**This does not by itself make a chosen avatar visible.** Three PS3 gates in the bytecode still
+suppress the display — `AvatarPanelMediator._onCarouselReady` skips `__set__icon` entirely, and both
+`ProfileDetailPage._setupAvatar` and `ChangeQuotePage._setupAvatar` return early. Selection will
+store correctly and show on the icon pages; the strip will not show a picture until those are patched
+too. They are deliberately not patched here.
 
 ## What was tried and is deliberately not here
 
