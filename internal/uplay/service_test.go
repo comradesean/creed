@@ -518,3 +518,81 @@ func TestAPasswordChangeIsHashed(t *testing.T) {
 	}
 	_ = account
 }
+
+// Every history row must carry a non-empty Code, and the reason is not the
+// obvious one.
+//
+// The list builds each row's drill-in address as "/units/" + Code, and the
+// detail page looks the row back up by that string. An empty <Code> element
+// does not read as "": XMLSA.getValue returns nothing when the element has no
+// text node, so the value is undefined, the address becomes "/units/undefined",
+// the lookup misses and the detail page renders four fields off a failed
+// lookup. That is the "undefined, undefined, undefined" a granted row used to
+// show -- one missing code, not three missing fields.
+//
+// Grants are the case that had none: an action or a reward brings a catalogue
+// code with it, and a grant has nothing to borrow.
+func TestEveryHistoryRowCarriesACode(t *testing.T) {
+	db := testDB(t)
+	principal, account := testSignedIn(t, db)
+	ctx := context.Background()
+
+	// Two grants, because two sharing a code would both open the first one.
+	if err := db.UbiCredit(ctx, account, 10, "registration bonus", 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UbiCredit(ctx, account, 5, "a second grant", 200); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
+	entries := svc.history(ctx, principal, "AC_BH").Entries
+	if len(entries) != 2 {
+		t.Fatalf("got %d history rows, want 2", len(entries))
+	}
+
+	seen := map[string]bool{}
+	for i, e := range entries {
+		if e.Code == "" {
+			t.Errorf("row %d has no Code; its detail page would be unreachable", i)
+		}
+		if seen[e.Code] {
+			t.Errorf("row %d repeats the code %q; both rows would open the first", i, e.Code)
+		}
+		seen[e.Code] = true
+
+		// Not "Achievement" or "Reward": those send the detail page looking in a
+		// catalogue this code is not in, and a miss there yields the *last*
+		// entry of that collection rather than nothing, so the row would be
+		// illustrated with an unrelated item's picture.
+		if e.Type == "Achievement" || e.Type == "Reward" {
+			t.Errorf("row %d is typed %q, which claims a catalogue entry it does not have", i, e.Type)
+		}
+		if e.Name == "" || e.GameName == "" {
+			t.Errorf("row %d = %+v, want a name and a game name to display", i, e)
+		}
+	}
+}
+
+// The history endpoint answers with the ledger, not with nothing.
+//
+// BuyRewardCommand.parseHistoryData clears the client's history collection and
+// repopulates it from this response, so an empty answer blanked the unit history
+// for the rest of the session after any purchase.
+func TestTheHistoryEndpointAnswersWithTheLedger(t *testing.T) {
+	db := testDB(t)
+	principal, account := testSignedIn(t, db)
+	if err := db.UbiCredit(context.Background(), account, 10, "registration bonus", 100); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
+	rec := do(t, mount(svc), http.MethodGet, Prefix+guid(principal)+"/History", "")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "<UserHistory>") {
+		t.Errorf("the history came back empty; a purchase would blank the page:\n%s", rec.Body.String())
+	}
+}

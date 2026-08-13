@@ -960,6 +960,42 @@ only in the two where the link app ran and never in the nine without, while meth
 with the same list — appears in every one. The overlay's actions come from method 9 and the REST
 surface, so emptying method 7 costs it nothing.
 
+### The unit history, and why a row must carry a code
+
+Each row of the units page drills into a detail view, and the address it drills into is built as
+`"/units/" + Code`. The detail page then finds the row again by scanning for that string.
+
+**So an entry with no `Code` is unreachable, and it fails in a way that looks like something else.**
+An empty `<Code></Code>` does not parse as `""`: `XMLSA.getValue` returns nothing at all when the
+element has no text node, so the value is `undefined`, the address becomes `/units/undefined`, the
+lookup misses, and the detail page reads its four fields off a failed lookup. That was the
+"undefined, undefined, undefined" a granted row showed — **one missing code, not three missing
+fields**. The name, description and game name were being sent correctly all along.
+
+Actions and rewards bring a catalogue code with them. A grant has nothing to borrow, so it takes one
+derived from its ledger row's identifier: non-empty, stable, and unique, because two grants sharing a
+code would both open the first.
+
+`Type` does less than it looks. It selects which catalogue the detail page looks artwork up in —
+`Achievement` the actions, `Reward` the rewards — and gates no row, no text and no navigation. The two
+filters that do split on it have no caller anywhere in the overlay.
+
+It has a trap worth knowing: a code missing from a collection does not come back empty, it comes back
+as the **last entry** in that collection. So `Type="Achievement"` with a code that is not an action
+draws some unrelated action's picture. A grant is therefore typed neither — any third value takes the
+default branch Ubisoft wrote, which loads no artwork and renders the text correctly.
+
+`GameCode` on a history row is parsed and never read, but a grant sends **`UPLAY`** anyway: that is
+the client's own sentinel for something belonging to Uplay rather than to a game, skipped by name in
+five places when building the game list, the supported-game list, the profile's game slider, the
+bubble page and the carousel's action counters. `PlatformCode` and `PlatformName` are parsed and read
+by nothing, so they are not sent.
+
+**The `History` endpoint must answer with the ledger.** It used to answer empty on the grounds that
+nothing recorded a history, which stopped being true when the ledger arrived: `BuyRewardCommand`
+clears the client's history collection and repopulates it from that response, so after any purchase
+the page went blank for the rest of the session.
+
 ## Dead ends and corrections
 
 Recorded because each cost time and because two of them were asserted confidently before being

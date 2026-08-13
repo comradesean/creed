@@ -21,6 +21,13 @@ import (
 // used to rebuild each line from the current catalogue, so editing a price
 // rewrote what a player had already been paid.
 type LedgerEntry struct {
+	// ID is the row's own identifier, stable for as long as the row exists.
+	//
+	// The overlay's unit history needs every entry to carry a code it can put
+	// in a URL and look back up, and a grant has no catalogue code to use. This
+	// is what one is derived from; see uplay.Service.history.
+	ID int64
+
 	At    int64
 	Delta int32
 
@@ -74,7 +81,7 @@ func (s *Store) UbiBalance(ctx context.Context, account int64) (uint32, error) {
 // UbiLedgerEntries returns the account's unit history, newest first.
 func (s *Store) UbiLedgerEntries(ctx context.Context, account int64) ([]LedgerEntry, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT at, delta, kind, code, note FROM ubi_ledger
+		`SELECT id, at, delta, kind, code, note FROM ubi_ledger
 		  WHERE account = ? ORDER BY at DESC, id DESC`, account)
 	if err != nil {
 		return nil, fmt.Errorf("store: reading the Uplay ledger: %w", err)
@@ -84,7 +91,7 @@ func (s *Store) UbiLedgerEntries(ctx context.Context, account int64) ([]LedgerEn
 	var out []LedgerEntry
 	for rows.Next() {
 		var e LedgerEntry
-		if err := rows.Scan(&e.At, &e.Delta, &e.Kind, &e.Code, &e.Note); err != nil {
+		if err := rows.Scan(&e.ID, &e.At, &e.Delta, &e.Kind, &e.Code, &e.Note); err != nil {
 			return nil, err
 		}
 		out = append(out, e)

@@ -721,13 +721,32 @@ func (s *Service) handleActionsCompletedCount(w http.ResponseWriter, r *http.Req
 	s.write(w, r, newScalarInt(uint32(len(s.actions(r.Context(), principal, true)))))
 }
 
-// handleHistory lists what the player has done recently. Nothing records a
-// history yet, so the list is empty rather than absent: the page has to render.
+// handleHistory lists what the player has spent and earned. It is the same
+// ledger the bootstrap carries, in a bare ArrayOfUserHistory with no wrapper.
+//
+// **It used to answer empty, and that emptied the page.** The comment here said
+// nothing recorded a history yet, which stopped being true when the ledger
+// arrived. `BuyRewardCommand.parseHistoryData` clears the client's history
+// collection and repopulates it from this response, so after any purchase the
+// unit history went blank for the rest of the session and did not come back
+// until the next bootstrap rebuilt it.
 func (s *Service) handleHistory(w http.ResponseWriter, r *http.Request) {
+	principal, _ := s.principal(r)
+
+	gameCode := ""
+	if len(s.cfg.Catalog.Rewards) > 0 {
+		gameCode = s.cfg.Catalog.Rewards[0].GameCode
+	}
+	entries := s.history(r.Context(), principal, gameCode).Entries
+
+	s.log.InfoContext(r.Context(), "uplay unit history requested",
+		"principal", principal, "entries", len(entries))
+
 	s.write(w, r, struct {
-		XMLName xml.Name `xml:"ArrayOfUserHistory"`
-		NS      string   `xml:"xmlns,attr"`
-	}{NS: contractNS})
+		XMLName xml.Name                `xml:"ArrayOfUserHistory"`
+		NS      string                  `xml:"xmlns,attr"`
+		Entries []bootstrapHistoryEntry `xml:"UserHistory"`
+	}{NS: contractNS, Entries: entries})
 }
 
 // handleWelcomeUser is the banner shown on entry. An empty list means no
@@ -1039,11 +1058,40 @@ func (s *Service) gameImages() []bootstrapImage {
 	}
 }
 
+// How a grant appears in the unit history.
+//
+// UPLAY is not ours: it is the client's own sentinel for an entry belonging to
+// Uplay rather than to a game, skipped by name in five separate places when
+// building the game list, the supported-game list, the profile's game slider,
+// the bubble page and the carousel's action counters. Using anything else would
+// have a grant claim to come from a game that does not exist.
+const (
+	uplayGameCode   = "UPLAY"
+	uplayGameName   = "Uplay"
+	grantCodePrefix = "UPLAYGRANT"
+	grantName       = "Uplay units"
+)
+
 // history builds the units page from what the player has actually done.
 //
 // A purchase is written as a negative value because the page reads the sign to
-// tell a debit from a credit, and an entry whose Type is spelled anything but
-// "Reward" or "Achievement" is dropped by both of the page's filters.
+// tell a debit from a credit: `OpenUnitsCommand.execute` prefixes "+" only when
+// the value is not negative.
+//
+// **Every entry must carry a Code, and the reason is not obvious.** The list
+// builds each row's drill-in address as "/units/" + Code, and the detail page
+// looks the entry back up by that string. An empty <Code> element parses to
+// undefined rather than "", because XMLSA.getValue returns nothing at all when
+// the element has no text node -- so the address becomes "/units/undefined",
+// the lookup misses, and the detail page reads its four fields off a null. That
+// is the "undefined, undefined, undefined" a grant used to show: one missing
+// code, not three missing fields. The name, description and game name were
+// always being sent correctly; the page simply never found the row.
+//
+// Type is a smaller thing than it looks. It selects which catalogue the detail
+// page looks artwork up in and nothing else -- it gates no row, no text and no
+// navigation. The two filters that do split on it are dead code with no caller,
+// which a comment here used to claim otherwise.
 func (s *Service) history(ctx context.Context, principal uint32, game string) bootstrapHistory {
 	var out bootstrapHistory
 	account, ok := s.account(ctx, principal)
@@ -1081,11 +1129,31 @@ func (s *Service) history(ctx context.Context, principal uint32, game string) bo
 				entry.Name, entry.Description = c.Name, c.Description
 			}
 		default:
-			// A grant has no catalogue entry to name it, so it says what it is.
-			// The page splits on Type and shows nothing it does not recognise,
-			// so it has to claim to be one of the two either way.
-			entry.Name = "Uplay units"
+			// A grant: units we gave, from no game and no purchase.
+			//
+			// It has no catalogue code, so one is derived from the ledger row's
+			// own identifier. It only has to be non-empty, stable and unique --
+			// stable because it is the address the detail page is reached by,
+			// unique because two grants sharing a code would both open the
+			// first one.
+			entry.Code = fmt.Sprintf("%s%d", grantCodePrefix, e.ID)
+			entry.Name = grantName
 			entry.Description = e.Note
+
+			// UPLAY is the client's own sentinel for "this is Uplay itself and
+			// not a game": five separate places skip a game with that code when
+			// building lists, sliders and counters. GameName is free text and is
+			// what the player actually sees in the Game column.
+			entry.GameCode, entry.GameName = uplayGameCode, uplayGameName
+
+			// Deliberately neither "Achievement" nor "Reward". Those two make
+			// the detail page look the code up in the action or reward
+			// catalogue, and a miss there does not return nothing -- it returns
+			// the *last* entry in the collection, so a grant would be
+			// illustrated with some unrelated reward's picture. Any third value
+			// takes the default branch Ubisoft wrote, which loads no artwork and
+			// draws the text correctly.
+			entry.Type = "Grant"
 		}
 
 		// The list is drawn without a name, not skipped, so a code we no longer

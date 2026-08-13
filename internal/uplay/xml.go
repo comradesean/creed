@@ -305,10 +305,27 @@ type bootstrapHistory struct {
 
 // bootstrapHistoryEntry is one line of the units page.
 //
-// Type is matched against "Reward" and "Achievement" exactly, and the page's
-// two filters return nothing for any other spelling. Value is signed by
-// meaning rather than by field: a purchase spends units and is written
-// negative, which is how the page tells a debit from a credit.
+// **Code must never be empty.** The list builds each row's drill-in address as
+// "/units/" + Code and the detail page looks the row back up by that string. An
+// empty element does not read as "": XMLSA.getValue returns nothing at all when
+// there is no text node, so the value is undefined, the address becomes
+// "/units/undefined", and the detail page renders four fields off a failed
+// lookup. See Service.history.
+//
+// Type selects which catalogue the detail page looks artwork up in --
+// "Achievement" the actions, "Reward" the rewards, anything else no artwork --
+// and gates nothing else. A comment here used to say the page's two filters
+// drop an unrecognised spelling; those filters have no caller.
+//
+// Beware the two it does recognise: a code missing from the collection does not
+// come back empty, it comes back as the *last* entry in that collection, so a
+// wrong Type paired with an unknown Code draws some unrelated item's picture.
+//
+// Value is signed by meaning rather than by field: a purchase spends units and
+// is written negative, which is how the page tells a debit from a credit.
+//
+// PlatformCode and PlatformName are parsed by the client and read by nothing,
+// so they are not sent.
 type bootstrapHistoryEntry struct {
 	Code        string `xml:"Code"`
 	Date        string `xml:"Date"`
