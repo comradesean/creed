@@ -377,24 +377,40 @@ func (u *UbiAccountManagement) unknown2(ctx *rmc.Context, req *rmc.Message) ([]b
 	return w.Bytes(), nil
 }
 
-// unknown5 answers method 5, which takes two strings and a byte and replies
-// with three strings. What they are is not known; three empty strings is the
-// right shape and says nothing.
+// unknown5 answers method 5, which asks with a country and a language and is
+// answered with three strings.
+//
+// Observed live: the registration screen calls it last, after the username,
+// password and e-mail checks, with ("US", "en", 0) -- and the page it is about
+// to show is the terms of use. So these are near certainly legal text chosen by
+// country and language.
+//
+// **They must not be empty.** Answering with three empty strings crashed the
+// console: it faulted writing 0xd0000fe0 on a `stdu r1,-0x80(r1)` -- a function
+// prologue reserving a stack frame at the bottom of the stack -- immediately
+// after this reply. That is a function recursing until the stack is gone, not a
+// buffer overrun, and the obvious candidate is the chunker that cuts the terms
+// into the 2000-character pieces the link app is handed: given nothing to
+// consume it never finishes. An empty *list* on this protocol is safe, because
+// it is only a count. An empty *string* is not.
+//
+// The three are worded distinctly so that whichever appears on screen says what
+// the slot is for. Nothing here is recovered; only their number is.
 func (u *UbiAccountManagement) unknown5(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	r := qtypes.NewReader(req.Body)
-	first, _ := r.String()
-	second, _ := r.String()
+	country, _ := r.String()
+	language, _ := r.String()
 	flag, _ := r.U8()
 
 	ctx.Logger().Warn("uplay account method 5 called",
-		"peer", ctx.Peer, "first", first, "second", second, "flag", flag,
+		"peer", ctx.Peer, "country", country, "language", language, "flag", flag,
 		"body", fmt.Sprintf("%x", req.Body),
-		"note", "answered with three empty strings, which is the shape; what it is for is unknown")
+		"note", "answered with three placeholder strings; empty ones crash the console")
 
 	w := qtypes.NewWriter()
-	w.String("")
-	w.String("")
-	w.String("")
+	w.String("This server publishes no terms of use. [first]")
+	w.String("This server publishes no terms of use. [second]")
+	w.String("This server publishes no terms of use. [third]")
 	return w.Bytes(), nil
 }
 

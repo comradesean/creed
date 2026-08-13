@@ -160,3 +160,38 @@ func TestSigninRepliesWithNothing(t *testing.T) {
 		t.Errorf("replied with %d bytes, want none", len(body))
 	}
 }
+
+// An empty string on this protocol is not the harmless thing an empty list is.
+//
+// Answering method 5 with three of them crashed a console: it faulted writing
+// 0xd0000fe0 on a stack-frame prologue, which is a function recursing until the
+// stack is exhausted -- the terms-of-use chunker, given nothing to consume,
+// never reaching its end. A count of zero is fine because nothing walks it; a
+// string of zero length is read by something that expects to make progress.
+//
+// So no handler on this protocol may answer with an empty string.
+func TestNoUbiAccountMethodRepliesWithAnEmptyString(t *testing.T) {
+	u := &UbiAccountManagement{}
+
+	// Method 5 is the one that crashed, and the only one whose reply is bare
+	// strings rather than counted lists.
+	body, err := callUbi(t, u, MethodUbiUnknown5,
+		qtypes.NewWriter().String("US").String("en").U8(0).Bytes())
+	if err != nil {
+		t.Fatalf("method 5: %v", err)
+	}
+
+	r := qtypes.NewReader(body)
+	for i := range 3 {
+		s, err := r.String()
+		if err != nil {
+			t.Fatalf("reading string %d: %v", i+1, err)
+		}
+		if s == "" {
+			t.Errorf("string %d is empty; that crashed the console", i+1)
+		}
+	}
+	if r.Remaining() != 0 {
+		t.Errorf("%d bytes left over", r.Remaining())
+	}
+}
