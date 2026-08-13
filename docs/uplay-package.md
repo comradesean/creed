@@ -366,7 +366,21 @@ tag  39  char 906   one frame, holding a PlaceObject2 of char 905 at depth 1
 tag  26  char 906   depth 10, (40, 24), named uPlayLogo
 ```
 
-**Two things had to be learned the hard way here, and both fail silently.**
+**A file added to the archive did not load; an existing filename did.** Our art was shipped twice in
+one build -- once as a new `Bitmaps/uplay_logo.png`, once overwriting the existing
+`Bitmaps/videoplayer_smallBgBar.png`. Only the second drew, so the logo now travels under the carrier's
+name and **no entry is added to the archive at all**: the package still holds 121 entries, and the only
+changes are replaced bytes and an in-place rewrite of the carrier's declared dimensions.
+
+**The reason is not yet isolated, and the honest statement is narrower than it looks.** That test
+changed two things at once: the filename was new *and* the file landed at a different place in the
+archive -- `gearbig` packs unindexed files at the front of the data region, at offset 2101, where every
+original image sits between 15 KB and 2.3 MB in. So what is proven is "a new file packed at the front
+did not load", not "new files never load". Distinguishing them means adding a new file with its name
+inserted into `order` in `gearbig-index.json` beside an image that works, so it is laid out next to its
+neighbours. Until that is run, prefer a carrier.
+
+**Two more things had to be learned the hard way here, and both fail silently.**
 
 *An external image is not a display object.* The first attempt placed char 904 directly and drew
 nothing.
