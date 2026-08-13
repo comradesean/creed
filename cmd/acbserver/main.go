@@ -363,7 +363,21 @@ func run(ctx context.Context) error {
 	// which is what a player who has bought nothing would see anyway.
 	uplayWin := services.NewUplayWin()
 	uplayWin.Unknown11Value = *uplayM11
+	// The action list is the catalog itself, so it can be answered without a
+	// database; only who has completed what needs one.
+	uplayWin.Actions = uplayActions(rewardCatalog, nil)
 	if db != nil {
+		uplayWin.ActionLookup = func(ctx context.Context, principal uint32) ([]services.UplayAction, error) {
+			done, err := db.UplayActions(ctx, principal)
+			if err != nil {
+				return nil, err
+			}
+			completed := make(map[string]bool, len(done))
+			for _, code := range done {
+				completed[code] = true
+			}
+			return uplayActions(rewardCatalog, completed), nil
+		}
 		uplayWin.Lookup = func(ctx context.Context, principal uint32) ([]services.UplayReward, error) {
 			owned, err := db.UplayRewards(ctx, principal)
 			if err != nil {
@@ -634,6 +648,32 @@ func run(ctx context.Context) error {
 	}
 	log.Info("stopped cleanly")
 	return nil
+}
+
+// uplayActions renders the action catalog for UplayWin method 7, marking the
+// codes in completed as done.
+//
+// The whole catalog goes out every time, completed or not, because the overlay
+// asks this to draw the list of what there is to earn. That is the opposite of
+// GetRewards, which reports only what the player owns -- there the game is
+// checking entitlements, not showing a menu. Both are built from the same
+// catalog and the same tables as the REST facade in internal/uplay, so the
+// overlay sees one answer whichever way it asks.
+func uplayActions(catalog *uplay.Catalog, completed map[string]bool) []services.UplayAction {
+	out := make([]services.UplayAction, 0, len(catalog.Actions))
+	for _, a := range catalog.Actions {
+		out = append(out, services.UplayAction{
+			Code:        a.Code,
+			Name:        a.Name,
+			Description: a.Description,
+			Value:       a.Award,
+			GameCode:    a.GameCode,
+			Platforms: []services.UplayActionPlatform{
+				{PlatformCode: uplay.PlatformPS3, Completed: completed[a.Code]},
+			},
+		})
+	}
+	return out
 }
 
 // primaryIP reports the local address that would be used to reach the outside

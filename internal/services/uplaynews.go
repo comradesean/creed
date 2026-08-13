@@ -31,6 +31,33 @@ const (
 	// demonstrably accepts.
 	MethodUnknown11 = 11
 
+	// MethodUnknown7 is asked by the overlay. Its request stub at 0x13fb84
+	// writes the method id and then one string and nothing else, and the
+	// facade's matching REST template is Actions/{cultureName}/, so the string
+	// is a culture name and the question is "every action, in this language".
+	//
+	// Its reply type was read from the decoder arm at 0x13f610, through
+	// 0x3fa2e4 and 0x3f898c to the element reader at 0x170710. It is a list of
+	// the same structure GetRewards returns, minus RewardTypeName and with a
+	// third string on each platform entry:
+	//
+	//	u32 count
+	//	    per action: string code, string name, string description,
+	//	                u32 value, string gameCode,
+	//	                u32 platformCount,
+	//	                per platform: string code, bool completed, string ?
+	//
+	// The layout is read. The field meanings are inferred, from the structure
+	// matching GetRewards field for field and the browser facade's own
+	// achievement type carrying the same names in the same order. The third
+	// string on the platform entry matches nothing we serve over REST; see
+	// UplayActionPlatform.Unknown.
+	//
+	// This is how the overlay learns which actions the player has completed,
+	// which is what its Uplay unit balance is earned from, which is what buys
+	// the rewards GetRewards then reports to the game.
+	MethodUnknown7 = 7
+
 	// MethodUnknown9 is asked by the game rather than the overlay, on the
 	// secure port during the boot sequence, between Privileges.GetPrivileges
 	// and GetRewards. It is routine: every session since it was first noticed
@@ -49,9 +76,10 @@ const (
 	// {cultureName} together -- and the call sits directly before GetRewards,
 	// which is how the facade pairs actions with the rewards they unlock.
 	//
-	// Its reply shape is still unknown. An empty list is a guess, made only
-	// because an error is the one answer that is certainly wrong: leaving it
-	// unimplemented sends one on every boot.
+	// Its reply shape is no longer a guess. The arm at 0x13f638 reaches
+	// 0x3f898c, the same list reader method 7 uses, so it returns a list of the
+	// structure described above and the empty list we send is well formed. What
+	// belongs in that list for a per-game query is what is still open.
 	MethodUnknown9 = 9
 )
 
@@ -149,6 +177,19 @@ type UplayWin struct {
 	// is configured.
 	Lookup func(ctx context.Context, principal uint32) ([]UplayReward, error)
 
+	// Actions is the whole action catalog with nothing marked completed. It is
+	// served when there is no ActionLookup, and to callers we cannot identify.
+	//
+	// Unlike Rewards, an empty list here is not the honest answer for a player
+	// we know nothing about: which actions exist is content, not progress, and
+	// a player who has completed none of them should still be shown the list of
+	// what there is to do.
+	Actions []UplayAction
+
+	// ActionLookup returns the catalog with a principal's completions marked.
+	// It is nil until a player database is configured.
+	ActionLookup func(ctx context.Context, principal uint32) ([]UplayAction, error)
+
 	// Unknown11 selected the encoding method 11 answered with, back when the
 	// type was unknown. It is kept so an old command line still runs.
 	Unknown11 Unknown11Reply
@@ -175,6 +216,40 @@ type UplayRewardPlatform struct {
 	Purchased    bool
 }
 
+// UplayAction is one thing a player can do to earn Uplay units.
+//
+// This is the reward structure with the reward's type name removed. The names
+// below are the browser facade's own, taken from the REST achievement type the
+// overlay reads over HTTP; the wire layout they are attached to was read from
+// the decoder. See MethodUnknown7.
+type UplayAction struct {
+	Code        string
+	Name        string
+	Description string
+
+	// Value is what completing the action pays, in Uplay units. The overlay
+	// shows it beside the action so the player can see what a purchase is
+	// worth working towards.
+	Value uint32
+
+	GameCode  string
+	Platforms []UplayActionPlatform
+}
+
+// UplayActionPlatform records whether an action was completed on a platform.
+type UplayActionPlatform struct {
+	PlatformCode string
+	Completed    bool
+
+	// Unknown is a third string the decoder reads after Completed, which the
+	// reward's platform entry does not have and nothing we serve over REST
+	// corresponds to. What the overlay does with it is not established, so it
+	// is sent empty: an empty string decodes exactly as well as any other, and
+	// filling it with a value chosen to look plausible would put a guess where
+	// the overlay might be reading a date or a key.
+	Unknown string
+}
+
 // NewUplayWin builds the service with no rewards.
 //
 // An empty list means the player has redeemed nothing, which is accurate for a
@@ -189,11 +264,13 @@ func (u *UplayWin) Service() *rmc.Service {
 		Protocol: rmc.ProtoUplayWin,
 		Methods: map[uint32]rmc.MethodHandler{
 			MethodGetRewards: u.getRewards,
+			MethodUnknown7:   u.unknown7,
 			MethodUnknown9:   u.unknown9,
 			MethodUnknown11:  u.unknown11,
 		},
 		Names: map[uint32]string{
 			MethodGetRewards: "GetRewards",
+			MethodUnknown7:   "Unknown7",
 			MethodUnknown9:   "Unknown9",
 			// Named for what it is rather than what it might do. Calling it
 			// something plausible would make the logs read as though the
@@ -201,6 +278,51 @@ func (u *UplayWin) Service() *rmc.Service {
 			MethodUnknown11: "Unknown11",
 		},
 	}
+}
+
+// unknown7 answers method 7 with the action catalog.
+//
+// The culture name is decoded and logged rather than acted on. There is one
+// catalog and it is written in one language, so translating on it would mean
+// inventing text; recording what was asked for at least says whether the
+// overlay ever asks for anything but en-US.
+func (u *UplayWin) unknown7(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	culture, _ := qtypes.NewReader(req.Body).String()
+
+	actions := u.Actions
+	if u.ActionLookup != nil && ctx.Account != nil {
+		completed, err := u.ActionLookup(ctx.Context(), ctx.Account.PID)
+		if err != nil {
+			// Fall back to the catalog with nothing marked, for the reason
+			// getRewards answers with nothing: understating a player's progress
+			// is recoverable at the next call, and an error reply to a startup
+			// call may not be.
+			ctx.Logger().Error("reading completed uplay actions failed", "peer", ctx.Peer, "err", err)
+		} else {
+			actions = completed
+		}
+	}
+
+	ctx.Logger().Info("uplay actions requested",
+		"peer", ctx.Peer, "culture", culture, "count", len(actions),
+		"note", "the layout is read from the decoder; what the fields mean is inferred from GetRewards")
+
+	w := qtypes.NewWriter()
+	w.ListLen(len(actions))
+	for _, a := range actions {
+		w.String(a.Code)
+		w.String(a.Name)
+		w.String(a.Description)
+		w.U32(a.Value)
+		w.String(a.GameCode)
+		w.ListLen(len(a.Platforms))
+		for _, p := range a.Platforms {
+			w.String(p.PlatformCode)
+			w.Bool(p.Completed)
+			w.String(p.Unknown)
+		}
+	}
+	return w.Bytes(), nil
 }
 
 // unknown9 answers method 9.

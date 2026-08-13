@@ -211,6 +211,11 @@ answered to the single-player executable, not to the lobby. Only three fields ar
 (platform code, purchased, and the reward's own code) and an empty list is harmless; see
 [field-semantics.md](field-semantics.md).
 
+**Method 7** takes a culture name and returns the actions the player can complete to earn units —
+the same structure as `GetRewards` minus the reward type, with a third string on each platform entry
+whose purpose is unknown. Methods 9 and 11 are also implemented. None of the three has a recovered
+name; their reply shapes were read from the overlay's decoder. See [uplay.md](uplay.md).
+
 ## TrackingExt, 0x6F
 
 **GetTagConfiguration(string pid)** returns a single `bool`, `isVIP`.

@@ -7,7 +7,9 @@ Everything established about the Uplay rewards path, including what turned out t
 | Piece | Status |
 |---|---|
 | `UplayWin.GetRewards` (RMC `0x78` m5) | implemented, served from the player database |
+| `UplayWin` method 7 | solved: a list of actions. Implemented from the catalog, completions marked |
 | `UplayWin` method 11 | solved: it returns one string, and any well-formed string is accepted |
+| Every other arm of `0x78` | reply shapes read; see the table under [The RMC side](#the-rmc-side) |
 | Overlay login | already succeeds. Read live: login status 2, gate byte 1 -- the console is signed in |
 | Overlay identity over RMC | fixed; `GetAccount` returns a real principal and GUID |
 | Package delivery (`Main.pkg`, `Main.pkz.cpf`) | served from a local mirror; the overlay loads and runs |
@@ -33,6 +35,7 @@ over RMC and do not need the overlay at all.
 | Surface | Transport | Who calls it | What it is for |
 |---------|-----------|--------------|----------------|
 | `UplayWin.GetRewards` | RMC `0x78`, secure port | the game, at every boot | learning what the player owns |
+| `UplayWin` method 7 | RMC `0x78` | the overlay | learning what the player has earned units for |
 | Profile services REST | HTTP, port 80 | `UPlayBrowser.ppu.self` | browsing, earning and buying |
 
 Neither needs a host or port of its own. The REST calls arrive on the same listener as the online
@@ -40,7 +43,9 @@ config bootstrap, because the URLs we advertise for them carry no port.
 
 A purchase is never handed back to the game in band. The overlay buys over HTTP and the game re-reads
 ownership over RMC the next time it starts, so both must read the same tables. That is why
-`UplayWin.Lookup` and the REST handlers both go through `internal/store`.
+`UplayWin.Lookup`, `UplayWin.ActionLookup` and the REST handlers all go through `internal/store`.
+Method 7 and the REST `Actions/` templates answer from the same catalog and the same completion
+table, so the overlay sees one story whichever way it asks.
 
 ## How the overlay is launched
 
@@ -524,6 +529,42 @@ corresponds to is **not** identified. See `field-semantics.md` for addresses.
 
 `mp_scimitar_fin.elf` never registers `0x78` — this is answered to `EBOOT.elf`, not the lobby.
 
+**Method 7** is the overlay's action list: what the player can do to earn units, and which of those
+they have already done. It takes one string. The request stub at `0x13fb84` writes the method id and
+then a single `0x30498c` string write and nothing else, and the facade's matching REST template is
+`Actions/{cultureName}/`, so the string is a culture name and the question is "every action, in this
+language" rather than a per-game one.
+
+The reply is a list of the `GetRewards` structure minus `rewardTypeName`, with a third string on each
+platform entry:
+
+```
+u32 count
+    per action: string code, string name, string description, u32 value,
+                string gameCode,
+                u32 platformCount, per platform: string code, bool completed, string ?
+```
+
+**The layout is read; the field names are inferred.** The arm at `0x13f610` reaches `0x3fa2e4`, which
+allocates one 12-byte output slot — a list object — and fills it through `0x3f898c`. `0x3f898c` reads
+a `u32` count at `0x3f8b3c` and loops that many times over the element reader `0x170710`, whose reads
+are the layout above; the inner entry is `0x170940`. Element size is 36 bytes, corroborated by the
+destructor at `0x3f8a38` freeing strings at `+4/+8/+12/+20` and never `+16`, and by method 8's slot
+stride of 72 for two of them.
+
+The names come from the structure matching `GetRewards`' element reader `0x1709ac` field for field,
+and from the browser facade's own `Achievement` type carrying the same names in the same order over
+REST. **Nothing in the binary names this class** — the vtables at `0x4A8844`/`0x4A8854`/`0x4A8864`
+carry two entries each with no RTTI — so the names are the best available inference and not a read.
+The third string on the platform entry corresponds to nothing we serve over REST; it is sent empty,
+because an empty string decodes as well as any other and the overlay may be reading a date or a key
+there.
+
+The server answers it from the action catalog with the player's completions marked, out of the same
+table the REST `SetAchievementCompleted` writes to. Unlike `GetRewards` the whole catalog goes out
+whether completed or not: the overlay is drawing a list of what there is to earn, not checking an
+entitlement.
+
 **Method 11** is called at startup before anything else on this protocol, with an empty request body,
 so it takes no arguments. Its name is still unrecovered — `UplayWin` has no DDL tree in any binary and
 the PC reference server never implements it — but its **return type is settled: exactly one string**.
@@ -543,6 +584,39 @@ word that supposedly refused every later operation. Two of those shapes are ones
 demonstrably accepts. The silence was never evidence: the login page makes no network call of its own
 (see below), so nothing was due to arrive. **"The client went quiet" says nothing about whether a
 reply was liked**, and reasoning of that shape should not be trusted anywhere in this document.
+
+**Every arm of the decoder**, read from `0x13f390`'s jump table. This is the whole protocol, so a
+future method needs no fresh disassembly. "Action" below means the structure under method 7 and
+"Reward" the one under method 5.
+
+| M | arm | reply |
+|---|---|---|
+| 1 | `0x13f4b8` → `0x3f8e8c` → `0x3f898c` | list of Action |
+| 2 | `0x13f4cc` → `0x3f9148` → `0x3f898c` | list of Action |
+| 3 | `0x13f4e0` | one u32 |
+| 4 | `0x13f564` | one u32 |
+| 5 | `0x13f5e8` → `0x3f9d44` → `0x1709ac` | list of Reward — **implemented** |
+| 6 | `0x13f5fc` → `0x3fa014` → `0x1709ac` | list of Reward, identical to 5 |
+| 7 | `0x13f610` → `0x3fa2e4` → `0x3f898c` | list of Action — **implemented** |
+| 8 | `0x13f624` → `0x3fa5a0` → `0x170710` | one Action, **not** a list |
+| 9 | `0x13f638` → `0x3fa7f8` → `0x3f898c` | list of Action — **implemented**, as an empty list |
+| 10 | `0x13f64c` → `0x3faab4` → `0x3f898c` | list of Action |
+| 11 | `0x13f660` → `0x3046c0` | one string — **implemented** |
+| 12 | `0x13f6f4` → `0x304420` | one string, copied into a **fixed 28-byte** destination |
+| 13 | `0x13f790` | one u32 |
+| 14 | `0x13f814` → `0x3fb8fc` → `0x170c2c` | a list of a larger nested structure |
+
+Anything else falls to `0x13f828`, which builds `0x80010002` — the same error an unimplemented method
+already produces, so the client's own default and ours agree.
+
+Two things follow. **Method 9's empty list was a guess that happens to be shape-correct**: it decodes
+through `0x3f898c`, the same reader as method 7, so what we send is well formed and only its contents
+are open. And **method 12's 28-byte destination is a hard limit** — whether it is a `char[28]` or a
+class with inline storage was not determined, so a longer string should not be sent to find out.
+
+Methods 1–6, 8, 10 and 12–14 have **no request stub in `UPlayBrowser.ppu.elf`**, so the overlay never
+sends them. That is not the same as unused: method 5 is called live by `EBOOT.elf`, which has its own
+stubs.
 
 ### The login path, decoded end to end
 

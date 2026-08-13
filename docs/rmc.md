@@ -154,7 +154,7 @@ Observed on the wire or taken from the PC community server, where no definition 
 | GameSession (0x2A) | 1 `CreateSession`, 2 `UpdateSession`, 4 `MigrateSession`, 5 `LeaveSession`, 6 `GetSession`, 7 `SearchSessions`, 8 `AddParticipants`, 9 `RemoveParticipants`, 12 `SendInvitation`, 14 `GetInvitationsReceived`, 17 `AcceptInvitation`, 18 `DeclineInvitation`, 19 `CancelInvitation`, 21 `RegisterURLs`, 23 `AbandonSession` |
 | HermesPlayerStats (0x6C) | 2 `SendPlayerStats`, 3 `ReadPlayerStats`, 4-6 leaderboard reads |
 | GameInfo (0x71) | 5 `GetFileListOnGameStorage` |
-| UplayWin (0x78) | 5 `GetRewards` |
+| UplayWin (0x78) | 5 `GetRewards`, 7, 9, 11 (names unrecovered) |
 
 ## Result codes
 
