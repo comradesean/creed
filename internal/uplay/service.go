@@ -98,6 +98,21 @@ func (s *Service) prefixes() []string {
 	return []string{"/" + strings.Trim(s.cfg.Probe, "/") + Prefix, Prefix}
 }
 
+// CurrentUserID is the segment the overlay puts where a player identifier would
+// go, on every call it makes.
+//
+// It is a literal, not a template token. The ActionScript builds each URL as
+// webServiceBaseUrl + "XML/UplayUserId/" + ... and nothing anywhere in the file
+// rewrites it, so the retail service must have read it as "whoever is asking"
+// and resolved the identity from the session. This server has no session on
+// that connection and resolves it from the most recent login instead; see
+// store.CurrentPrincipal.
+//
+// It was recorded here as a substitution failure once, and a warning said so on
+// every request. It never was one: the overlay filled in every variable it had,
+// and this segment was never a variable.
+const CurrentUserID = "UplayUserId"
+
 // Literal first segments. Anything else in that position is a user identifier.
 //
 // The overlay has a call for a list scoped to the player and a second for the
@@ -138,14 +153,6 @@ func (s *Service) dispatch(w http.ResponseWriter, r *http.Request) {
 	var seg []string
 	if rest != "" {
 		seg = strings.Split(rest, "/")
-	}
-
-	// An unsubstituted token means the client built its URL but never filled
-	// it in, which is a different fault from never building one.
-	if strings.Contains(r.URL.Path, "UplayUserId") {
-		s.log.WarnContext(r.Context(), "uplay request carries an unsubstituted variable",
-			"uri", r.RequestURI,
-			"note", "the URL template reached us with its token intact; variable substitution failed")
 	}
 
 	// Split the identifier off the front, where there is one, so that the rest
@@ -254,6 +261,20 @@ func (s *Service) route(method string, seg []string, r *http.Request) http.Handl
 		}
 		return s.handleRewards
 	}
+
+	// {userId}/{platformCode}/{gameCode}/{cultureName} -- the bootstrap call.
+	//
+	// It is matched last and by shape alone, because its segments are values
+	// rather than literals and would otherwise shadow every template above it.
+	// This is the one the overlay blocks on: its reply carries the actions,
+	// rewards, games, history and user in a single document, and until it
+	// parses, nothing in the interface is drawn.
+	if len(seg) == 3 && get {
+		r.SetPathValue("platformCode", seg[0])
+		r.SetPathValue("gameCode", seg[1])
+		r.SetPathValue("cultureName", seg[2])
+		return s.handleBootstrap
+	}
 	return nil
 }
 
@@ -280,6 +301,27 @@ func (s *Service) principal(r *http.Request) (uint32, bool) {
 	if id == "" {
 		return 0, false
 	}
+
+	// The overlay names the current player rather than identifying them.
+	if id == CurrentUserID {
+		if s.cfg.Store == nil {
+			return 0, false
+		}
+		principal, found, err := s.cfg.Store.CurrentPrincipal(r.Context())
+		if err != nil {
+			s.log.ErrorContext(r.Context(), "finding the current Uplay player failed", "err", err)
+			return 0, false
+		}
+		if !found {
+			// Nobody has ever logged in, so there is no one for the overlay to
+			// be asking about. That is a real answer, not a failure.
+			s.log.InfoContext(r.Context(), "uplay request for the current player, but nobody has logged in",
+				"uri", r.RequestURI)
+			return 0, false
+		}
+		return principal, true
+	}
+
 	if hyphen := strings.IndexByte(id, '-'); hyphen > 0 {
 		if v, err := strconv.ParseUint(id[:hyphen], 16, 32); err == nil {
 			return uint32(v), true
@@ -786,4 +828,30 @@ func (s *Service) postParam(r *http.Request, name string) string {
 	s.log.WarnContext(r.Context(), "a Uplay POST parameter was missing",
 		"param", name, "uri", r.RequestURI, "body", string(body))
 	return ""
+}
+
+// handleBootstrap answers the overlay's startup call.
+//
+// CallGlobalServiceCommand blocks the whole interface on this. It subscribes
+// only COMPLETE and ON_TIMEOUT -- never FAILED -- so a non-200 reaches no
+// listener at all and the bootstrap chain stops with nothing logged on the
+// client side. A COMPLETE carrying an empty body does the same. Both are
+// silent, which is why this is worth getting right rather than approximating.
+//
+// The response document is not written yet: the element names have to be read
+// out of the overlay's own parser rather than guessed, because it matches them
+// exactly and case-sensitively. Until then this logs what was asked, which at
+// least establishes that identity resolution works and records the arguments.
+func (s *Service) handleBootstrap(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.principal(r)
+
+	s.log.InfoContext(r.Context(), "uplay bootstrap requested",
+		"platform", r.PathValue("platformCode"),
+		"gameCode", r.PathValue("gameCode"),
+		"culture", r.PathValue("cultureName"),
+		"principal", principal, "identified", ok,
+		"note", "the call the overlay blocks on; the reply document is not written yet")
+
+	w.Header().Set("Content-Length", "0")
+	w.WriteHeader(http.StatusNotFound)
 }

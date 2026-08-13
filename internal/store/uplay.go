@@ -201,6 +201,32 @@ func (s *Store) Principals(ctx context.Context) ([]uint32, error) {
 	return out, rows.Err()
 }
 
+// CurrentPrincipal returns whoever logged in most recently, and whether there
+// was anybody at all.
+//
+// The overlay's own URLs carry the literal segment "UplayUserId" where the
+// player's identifier would go, and never substitute it -- the retail service
+// resolved it from the session. There is no session here: the REST surface
+// carries no ticket or token, and it arrives on a different connection from the
+// login. What it does have is a console with one player on it, who logged in
+// over Rendez-Vous moments before the game spawned the overlay. So the most
+// recent login is who the overlay is asking about.
+//
+// This is the one place the server guesses at identity, and it is only sound
+// because the two processes share a machine.
+func (s *Store) CurrentPrincipal(ctx context.Context) (uint32, bool, error) {
+	var principal uint32
+	err := s.db.QueryRowContext(ctx,
+		`SELECT principal FROM accounts ORDER BY last_seen DESC, first_seen DESC LIMIT 1`).Scan(&principal)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("store: finding the current player: %w", err)
+	}
+	return principal, true, nil
+}
+
 // GrantUplayReward records ownership without charging for it.
 //
 // Buying goes through PurchaseUplayReward; this is the way to put a reward in
