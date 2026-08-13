@@ -183,13 +183,25 @@ The package ships `<activated>0</activated>` for Share and Shop against `1` for 
 empty menu, because Share has no `<list>` at all and a carousel item's top-level `<url>` is never
 dereferenced anywhere in the file. Ubisoft switched off two panels whose pages were never built.
 
-**Facebook is game-side and effectively dead.** It is RMC `0x79 ACBProxyGameProfile`, declared in
-`EBOOT.elf` and **absent from the 24 protocols `mp_scimitar_fin.elf` registers**. It has never been
-called against this server: `unimplemented=0` on every disconnect line across every capture and log,
-while `0x78` -- also EBOOT-registered -- arrives 73+ times. So the single-player executable does speak
-RMC to us and simply never initiates `0x79`. Its far end was the "Project Legacy" canvas app, which no
-longer exists, and the capes it granted landed in the save file rather than on the wire. Editing the
-save is the honest route to them.
+The paragraph above is about `UPlayBrowser.ppu.elf` only, and should be read as scoped to it. **The
+Facebook feature does exist, in full, in `EBOOT.elf`** -- a `FacebookManager` class, the `0x79` proxy,
+an Animus-manual page, save-menu keys and a UI asset on disc. It is switched off client-side.
+
+**Facebook is game-side, and gated by an instruction with no inputs.** The Flash UI asks for
+`FacebookIsEnabled`; the provider at `0x1221070` computes `A() && !B()`. `A()` reads the flag word
+`0x0000010E` that `localization.lang` supplies and passes -- the same word that makes Uplay work.
+`B()` is `0x498C0`, which is `li r3,1; blr`: a bare `return true`, linker-folded across ~170 vtable
+slots, so `!B()` is always false and the answer is always `0`. **No server reply can change this.**
+That is also why `0x79` never appears on the wire: the manager is constructed unconditionally at
+connect and polled every frame, but its state machine idles in state 0 until the manual page -- which
+is behind the gate -- calls into it. Consistent with `unimplemented=0` on every disconnect line while
+`0x78`, also EBOOT-registered, arrives 73+ times.
+
+This was read from `APP_VER 01.00`, the disc executable; no title update is installed, and one would
+ship a replacement `EBOOT.BIN`. Whether a later patch opens the gate is untested. Its far end was the
+"Project Legacy" canvas app, which no longer exists, and the capes landed in save Block 4 rather than
+on the wire, so editing the save remains the working route. **See `docs/facebook.md`** for the full
+disassembly, what was ruled out, and the reproduction recipe.
 
 
 Neither talks to a third party. Facebook goes through Ubisoft's proxy as RMC protocol **0x79**

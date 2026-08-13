@@ -1,0 +1,304 @@
+# The Facebook link
+
+Assassin's Creed Brotherhood could link a save file to a Facebook canvas app called *Project Legacy*.
+This document records where that feature lives, why it never appears, and what would have to change for
+it to. It is written so the finding can be re-derived from the binary rather than taken on trust: every
+address below is a file offset you can go and look at.
+
+The short version: **the feature is complete in the shipped executable and switched off by an
+instruction that has no inputs.** No server reply can turn it on, because the decision is made before
+the game consults anything we send.
+
+## 1. What the feature is, and where it is not
+
+Four surfaces, all in the single-player game:
+
+- a popup shortly after the game starts, offering to link,
+- a prompt in Story mode (Triangle) that links Facebook to the current save,
+- a Facebook page in the Animus manual, which is the one that does the network work,
+- entries in the save/DNA menu.
+
+It is **not** in the Uplay overlay and never was. An earlier conclusion in `findings-log.md` said the
+overlay had no Facebook feature, which is true and was recorded under a heading that made it sound like
+the whole answer. It was scoped to `UPlayBrowser.ppu.elf`. The feature is in `EBOOT.elf`, the
+single-player executable, and it is there in full: a `FacebookManager` class compiled from
+`.../scimitar/engine/onlineservices/facebook/facebookmanager.cpp`, an RMC proxy on protocol `0x79`, the
+manual page, the menu keys, a `/facebook on|off` command-line switch, and a UI asset
+`linktoFacebookapp_MapDesc` in `dataps3_extra.forge`.
+
+It is also not in `mp_scimitar_fin.elf`. The multiplayer executable does not register `0x79`.
+
+## 2. Which binary this is
+
+```
+games/AC Brotherhood [BLUS30537]/PS3_GAME/PARAM.SFO
+    CATEGORY   DG        (disc game)
+    APP_VER    01.00     <- the launch executable
+    VERSION    01.01
+    TITLE_ID   BLUS30537
+```
+
+**This matters more than anything else in the document.** Everything below describes `APP_VER 01.00`,
+the executable pressed onto the disc. Brotherhood received title updates, and a title update ships a
+replacement `EBOOT.BIN`. None is installed here:
+
+```
+dev_hdd0/game/BLUS30537/PARAM.SFO
+    CATEGORY   GD        (game data, not a title update)
+    VERSION    01.00
+    ... and no EBOOT.BIN anywhere under it
+```
+
+That directory is game data we put there ourselves. RPCS3 boots an `EBOOT.BIN` from `dev_hdd0/game/<id>`
+in preference to the disc when one exists, so **installing a real title update would replace the
+executable this document analyses, and every address here would need re-checking.** Whether a later
+patch enables the link is an open question and a cheap one to answer — see §8.
+
+## 3. How to read this binary
+
+Four facts that make cross-referencing work, each of which cost time to learn:
+
+1. **VA = file offset + `0x10000`.** Both `LOAD` headers agree: file 0 → vaddr `0x10000`, file
+   `0x1e70000` → `0x1e80000`.
+2. **TOC base `r2` = `0x201F740`**, readable from any `.opd` descriptor. This build's `.opd` entries are
+   `{u32 func, u32 toc}`.
+3. **Scaleform key strings are UTF-16 big-endian**, 2-byte aligned. Searching UTF-16LE still *finds*
+   them — shifted one byte — which yields odd addresses that never cross-reference. This trap has been
+   hit three separate times on this project. Search BE.
+4. **String references are plain `lis`/`addi` immediate pairs, not TOC loads.** So a symbolic scan of
+   `.text` (file `0x200` … `0x1B78588`) resolves every string reference. `EBOOT.elf` is far more
+   tractable than `mp_scimitar_fin.elf` for this reason.
+
+## 4. The gate
+
+The Flash UI asks the engine for a value called `FacebookIsEnabled`. The provider is at
+**`0x1221070`–`0x1221130`**: it compares the requested key against its own literals and answers through
+a `"%d"` formatter at `0x162D28C`, where `r5` carries the value.
+
+```
+1221070:  lis  r4,462             ; r4 = 0x1CE0B48 = UTF-16BE "FacebookIsEnabled"
+1221074:  lwz  r3,0(r28)
+1221078:  addi r4,r4,2888
+122107c:  bl   0x15A5C48          ; wcscmp
+1221084:  bne  cr7,0x12210B4      ; not this key -> try "FacebookIsOnline"
+1221088:  bl   0x20EC60           ; predicate A
+1221094:  bne  cr7,0x122111C      ;   A != 0 -> evaluate predicate B
+1221098:  li   r5,0               ;   A == 0 -> answer 0
+122109c:  lis  r4,462
+12210a0:  clrldi r5,r5,63
+12210a4:  addi r4,r4,2312         ; r4 = 0x1CE0908 = UTF-16BE "%d"
+12210ac:  bl   0x162D28C          ; SetValue(view, "%d", r5)
+   ...
+122111c:  bl   0x498C0            ; predicate B
+1221120:  li   r5,1
+1221128:  cmpwi cr7,r3,0
+122112c:  beq  cr7,0x122109C      ;   B == 0 -> answer 1
+1221130:  b    0x1221098          ;   B != 0 -> answer 0
+```
+
+So `FacebookIsEnabled = A() && !B()`.
+
+### Predicate A — `0x20EC60` — passes
+
+It reads a flag word from `0x2290500` and returns true when bits `0x10`, `0x200`, `0x800` and `0x1000`
+are all clear.
+
+`0x2290500` is filled at boot by `0x220D64`, which opens the file named at `0x1C5B368` —
+**`localization.lang`** — checks the magic `'LANG'` at `0x220F18`, and stores the following `u32` at
+`0x220F70`. If the file is missing or the magic is wrong it falls through to `0x220DA4`, which sets
+**every bit from 1 to 17** (`0x0003FFFE`) and thereby disables everything.
+
+The shipped file is 14 bytes:
+
+```
+USRDIR/localization.lang
+4c 41 4e 47 01 00 00 01 0e 00 00 01 0e 01
+'L' 'A' 'N' 'G'  01  <-- 0x0000010E -->  <-- 0x0000010E -->  01
+```
+
+Flags = `0x0000010E`. All four tested bits are clear, so **A() returns true**. The same word is what
+makes `IsUplayEnabled` (`0x20EC00`, consulted at `0x1282C30`) and `IsExclusiveContentEnabled`
+(`0x21A904`, at `0x1282CDC`) return true, which is consistent with Uplay working. `localization.lang`
+is not the problem, and editing it cannot become the solution.
+
+### Predicate B — `0x498C0` — fails, always
+
+```
+000498c0  38 60 00 01     li  r3,1
+000498c4  4e 80 00 20     blr
+```
+
+That is the whole function. It is a bare `return true` with no arguments, no loads, and no branches. It
+is preceded by a `blr` at `0x498BC`, so it is a genuine function entry; it has 16 direct `bl` callers
+and appears in roughly 170 vtable slots, which is the signature of **identical-code folding**: the
+linker merged every trivial `return true` in the program onto one address.
+
+Its *name* is therefore unrecoverable — the identity was destroyed at link time. Calling it `IsDemo` or
+`IsFacebookDisabledForSku` would be a guess and this document does not make one. Its *behaviour* is not
+in doubt. In the very same dispatcher, `IsDownloadableContentEnabled` (`0x1282D34`) calls the same
+address and reports the result directly, i.e. "DLC enabled = 1".
+
+### The consequence
+
+`!B()` is always false, so:
+
+> **`FacebookIsEnabled` is reported to the UI as `0` on every query, on every run, regardless of
+> anything the server does.**
+
+This is the only code reference to that key in the binary. `FacebookIsOnline` (handled at `0x12210B4`)
+is a separate, later question — it calls `vtable[0x40]` on the singleton at `0x2294FDC` — but the UI
+never reaches it, because the first answer is already 0.
+
+## 5. Why protocol `0x79` never appears on the wire
+
+This explains an observation that predates the disassembly: `unimplemented=0` on every disconnect line
+in every capture, while `0x78 UplayWin` arrives 73+ times from the same binary over the same connection.
+The proxy is not missing. It is idle.
+
+1. `FacebookManager` is constructed **unconditionally** when online services connect:
+   `0x2EC2D4 → 0x1DFC40 → 0x1D777C`. That function `new`s a 76-byte object (`facebookmanager.cpp` line
+   92 — this build's `operator new` takes `(size, __FILE__, __LINE__)`, which is a useful line-number
+   oracle), binds it to the connection at `0x7373B8`, `new`s a 60-byte object at line 103, and registers
+   it at `0x7410A8`, line 121. Protocol `0x79` is wired up and ready before any UI runs.
+2. It is polled every frame from the online-managers update, `0x134E54 → 0x1D8934`. Its state machine
+   (`0x1D7A84`) has states 0–4 and a 60-second timeout, and **does nothing at all in state 0**.
+3. Exactly two functions move it out of state 0: `0x1D78E0` (→ state 4, the `GetACPL*` fetch) and
+   `0x1D79B0` (→ state 2, taking a save-game label — this is `RegisterSaveGame`).
+4. Those two have **two callers in the entire binary**, `0x9F2F64` and `0x9F2FE0`, both inside the
+   Animus-manual Facebook page at `0x9F2F38`, which branches on `ld r0,16(this)` — the `u64 sgid`. Zero
+   sgid → register; non-zero → fetch.
+5. That page's render function `0xA04784` emits the three keys we can see in the string table:
+   `FacebookServerUnavailable` (`0xA047C0`), `FacebookNotLinked` when `sgid == 0` (`0xA04838`), and
+   `FacebookRefresh` on success (`0xA04AFC`).
+
+The page is never opened, so the state machine stays in state 0, so no `0x79` request is ever built.
+
+## 6. What was ruled out, and how
+
+**Online configuration.** `EBOOT.elf` looks up exactly **two** configuration key names in the whole
+binary: `SandboxUrlPS3` (file `29922056`, sitting beside `onlineconfigservice.ubi.com`, `"Name":"`,
+`","Values":[` and `Client/OnlineConfig/JsonParser.cpp`) and `TrackingSandboxURLPS3` (file `29927952`).
+There is no third key in ASCII, UTF-16LE or UTF-16BE, and no `uplay_*` or `Sandbox*` wide strings at all
+— those live in `UPlayBrowser.ppu.elf`. `internal/onlineconfig/service.go` already sends both. **There
+is no Facebook switch in the online config and nothing we could add would be read.**
+
+**The `/facebook on|off` command-line switch.** Registered at `0x1513C` with its name string at
+`0x1C49FF0`; the handler at `0x129BC` parses the literals `"on"`/`"off"` (`0x1C493C0`/`0x1C493C8`) and
+stores a byte at `0x228FE4B`. A displacement scan of every `lbz`/`stb` in `.text` finds **the two stores
+in that handler and no load anywhere**. The flag is write-only. It cannot turn the feature on.
+
+**RPCS3.** Nothing in the path touches `cellSysutil`, save data or friends APIs before the gate. The
+gate is two loads and a compare.
+
+**A prerequisite call on another protocol.** The `0x79` proxy registers at connect, independent of any
+Facebook UI state, and nothing on the wire is consulted before `FacebookIsEnabled` is answered.
+
+## 7. The `0x79` protocol, for when it is needed
+
+`ProtoACBProxyGameProfile = 0x79` is already named in `internal/rmc/protocol.go`. Signatures from
+`docs/ddl/EBOOT.ddl.md`. Expect method 1 first, then 2/5 keyed by the returned `sgid`, then 3/4/6, with
+7/8/9 as fire-and-forget writes. `qlist<T>` is a `u32` count followed by that many elements.
+
+| # | Call | Request | Reply |
+|---|---|---|---|
+| 1 | `RegisterSaveGame` | `i8 displayIndex`, `String label`, `u32 lastsavetime` | `u64 sgid` — any non-zero value; the client stores it at `this+16` and keys everything else off it |
+| 2 | `GetACPLAssassins` | `u64 sgid` | `qlist<ACPLAssassinType>`, each `{u32 id, u32 xp}` |
+| 3 | `GetACPLCash` | — | `u32 cash` |
+| 4 | `GetACPLCollections` | — | `u32 collections` |
+| 5 | `GetACPLContracts` | `u64 sgid` | `u32 contracts` |
+| 6 | `GetACPLLandmarks` | — | `u32 landmarks` |
+| 7 | `UpdateAssassins` | `u64 sgid`, `qlist<AssassinType>` (`armor, id, gear, gender, icon, level, name, weapon, xp`, all `u32`) | empty |
+| 8 | `UpdateContracts` | `u64 sgid`, `ContractType {u32 contract_unlock, u32 contract_success}` | empty |
+| 9 | `UpdateSaveGame` | `u64 sgid`, `u32 lastsavetime` | empty |
+
+Returning `sgid = 0` from method 1 keeps the manual page on `FacebookNotLinked` (the `ld r0,16(this)`
+test at `0xA04814`); a non-zero value moves it to the fetch path.
+
+`ACPL` is *Assassin's Creed Project Legacy*, the Facebook canvas app. **The console never speaks to
+Facebook.** It asks Ubisoft's proxy for numbers the canvas app owned. Those numbers no longer exist
+anywhere, so anything we return is invention — see §8 for why that may still be worth doing.
+
+## 8. Open questions, in the order worth answering
+
+**(a) Does a title update change the gate?** The strongest open lead, and the reason this document
+exists rather than a one-line "impossible". We analysed `APP_VER 01.00`. Install a title update, then
+re-run §10 against the new `EBOOT.BIN`. Note that a patched binary will have moved everything, so the
+anchor is not the address — it is the string `FacebookIsEnabled` (UTF-16BE), the `lis`/`addi` pair that
+references it, and whatever the second predicate turns out to be. If the second call is gone, or reads
+memory instead of returning a constant, the feature is live and the rest of this document becomes a
+specification rather than an autopsy.
+
+**(b) Do the popup and the Story-mode prompt read this same key?** Proven for the save/DNA menu
+provider. *Not* proven for the other two surfaces: the manual page is entered through a
+member-function-pointer table that resisted resolution, and no separate key such as
+`EManualFacebookEnabled` exists in the binary. `FacebookIsEnabled` is the only Facebook capability key
+the game exposes and it has exactly one code site, which is why it is believed to be the common gate.
+That last link is inference. Confirming it needs the game's own `.feu` files from the forge archives —
+only `UPlayBrowser`'s `Main.feu` has been decompiled on this project so far.
+
+**(c) If the gate is opened, does the game write the rewards into the save itself?** This is the
+question that decides whether the whole exercise is worthwhile. The Project Legacy rewards land in save
+Block 4, which is why the sibling project's `acb_facebookcape_unlocker.py` edits the save directly. If
+the game writes Block 4 on receiving `GetACPL*` data, then a patched gate plus a real `0x79`
+implementation would grant the Venetian (`0x4470F39F`) and Medici (`0xDD79A225`) capes *through the
+game's own code path* rather than by editing the file afterwards. Untested, and genuinely interesting.
+
+**(d) What is `0x498C0`?** Probably unanswerable from this binary alone. Identical-code folding
+destroyed the name. A PC build, a debug build, or a symbol-bearing release of any Scimitar-engine title
+might carry it.
+
+## 9. If the gate is opened by patching
+
+Not recommended before (a) is answered, and recorded here so the option is documented rather than
+rediscovered.
+
+**Do not patch `0x498C0`.** It is folded across ~170 vtable slots and 16 call sites; changing it would
+alter unrelated behaviour throughout the game, including `IsDownloadableContentEnabled`.
+
+Patch the **call site** instead. At `0x122111C`, replace `bl 0x498C0` with `li r3,0`:
+
+```
+0x122111C   4a e2 87 a5   ->   38 60 00 00
+```
+
+`r3` is then 0, the `beq` at `0x122112C` is taken, and the provider answers `r5 = 1`. Equivalently, flip
+`beq` (`41 9e`) to `bne` (`40 9e`) at `0x122112C` — one byte, same effect, slightly less obvious to read
+later.
+
+Apply it through **RPCS3's `patches/patch.yml`**, which patches memory at load time. That keeps the disc
+image untouched, which is a standing rule on this project: `dev_bdvd` is read-only and client-side files
+belong in `dev_hdd0/game/BLUS30537`. Patches are keyed by the executable's hash, so a patch written for
+the disc EBOOT will silently not apply to a title-updated one — which is a feature, given (a).
+
+Neither variant has been tested on hardware or in emulation.
+
+## 10. Reproducing the finding
+
+```python
+E = "games/AC Brotherhood [BLUS30537]/PS3_GAME/USRDIR/EBOOT.elf"
+d = open(E, "rb").read()
+at = lambda va: d[va - 0x10000 : va - 0x10000 + 8]        # VA = file offset + 0x10000
+
+assert at(0x498C0)[:8].hex() == "386000014e800020"        # li r3,1 ; blr
+assert at(0x122111C)[:4].hex() == "4ae287a5"              # bl 0x498C0
+assert at(0x1221128)[:8].hex() == "2f830000419eff70"       # cmpwi cr7,r3,0 ; beq -0x90
+
+# the key string is UTF-16BE, not LE
+assert "FacebookIsEnabled".encode("utf-16-be") in d
+```
+
+`localization.lang` is 14 bytes and should read
+`4c 41 4e 47 01 00 00 01 0e 00 00 01 0e 01`.
+
+To find the string references yourself, scan `.text` (file `0x200`…`0x1B78588`) for `lis rN,hi` followed
+within a few instructions by `addi rN,rN,lo`, and resolve `(hi << 16) + signed(lo)`. There are no TOC
+indirections to chase in this binary.
+
+## Related
+
+- `docs/binaries.md` — which executable registers which protocol
+- `docs/findings-log.md` — the overlay-scoped conclusion this document re-scopes
+- `docs/ddl/EBOOT.ddl.md` — the `0x79` signatures
+- `docs/rmc.md` — protocol numbering
+- `internal/rmc/protocol.go` — `ProtoACBProxyGameProfile`
+- `internal/onlineconfig/service.go` — already sends both keys `EBOOT.elf` reads
