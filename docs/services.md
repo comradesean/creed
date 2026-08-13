@@ -152,7 +152,29 @@ identifier could be found in the code, so what privilege 1 gates and when is *no
 ## News, 0x1F
 
 **GetChannelsByTypes** and **GetNewsHeaders** return a count and that many items; empty is accepted.
-**GetNumberOfNews** returns a single count.
+**GetNumberOfNews** returns a single count, and it gates everything: the news manager's state machine
+short-circuits to idle when the count is zero, so a zero count means the client never asks for headers.
+
+This is the **title menu's** news, not only the multiplayer lobby's. `EBOOT.elf` registers `0x1F` at
+`0x75EEE8` (tagged `src/Client/NewsClient.cpp`) and `0x21` at `0x761D1C`; the main menu raises
+`RequestNewsItem`, and the engine answers with `DisplayNewsItem`. Both binaries consume the same reply,
+so one correct header serves the title menu and the lobby's news page together.
+
+A **NewsHeader** is laid out as the client's decoder reads it -- the chain `0x7483C4` → `0x75DF44`,
+where each call to the primitive reader at `0x6E7F48` names its own width:
+
+```
+u32 u32 u32 u32 u32     five, not four
+DateTime                one 8-byte value, not three
+u32 u32
+String                  drawn by the title menu
+String                  decoded, not read on this screen
+String                  opened by LinkNewsItem
+```
+
+**This is not the shape the PC reference server writes** -- that one has four `u32`s, a string in the
+middle and three DateTimes -- and a reply in the reference's shape is misread from its fifth field
+onwards. The fifth `u32` and the two after the DateTime are not yet understood and go out as zero.
 
 ## UbiNews, 0x21
 

@@ -79,38 +79,52 @@ func TestNoNewsPublishesNoHeaderRatherThanAnEmptyOne(t *testing.T) {
 	}
 }
 
-// Every string a header carries is non-empty, whatever is configured.
-func TestNoHeaderStringIsEverEmpty(t *testing.T) {
+// A header is the shape the client's decoder reads, and none of its strings is
+// empty.
+//
+// This walks the reply exactly as `EBOOT.elf` does -- five u32s, one DateTime,
+// two u32s, three strings, per the readers at 0x7483C4 and 0x75DF44 -- so the
+// leftover-bytes check at the end is the real assertion. It is what would have
+// caught the previous layout, which carried a string in the middle and three
+// DateTimes, and so was misread from its fifth field onwards.
+func TestAHeaderIsTheShapeTheClientDecodes(t *testing.T) {
 	n := NewNews()
 	out := newsReply(t, n, MethodGetNewsHeaders, headersRequest(NewsChannelID, NewsRecipientGathering, 0, 20))
 
 	r := qtypes.NewReader(out)
 	r.ListLen()
-	for range 4 {
+	for range 5 {
 		r.U32()
+	}
+	r.U64()
+	for range 2 {
+		r.U32()
+	}
+
+	// The first string is the one the title menu draws and the third is the
+	// link it opens; the middle one is decoded and never read.
+	text, err := r.String()
+	if err != nil {
+		t.Fatalf("reading the text: %v", err)
 	}
 	publisher, err := r.String()
 	if err != nil {
 		t.Fatalf("reading the publisher name: %v", err)
 	}
-	for range 3 {
-		r.U64()
-	}
-	title, err := r.String()
-	if err != nil {
-		t.Fatalf("reading the title: %v", err)
-	}
 	link, err := r.String()
 	if err != nil {
 		t.Fatalf("reading the link: %v", err)
 	}
-	for name, s := range map[string]string{"publisher name": publisher, "title": title, "link": link} {
+	if text != DefaultNewsText {
+		t.Errorf("the first string is %q, want the news text -- that slot is the visible one", text)
+	}
+	for name, s := range map[string]string{"text": text, "publisher name": publisher, "link": link} {
 		if s == "" {
 			t.Errorf("the %s is empty, which is the shape that crashed the console on 0x1D", name)
 		}
 	}
 	if r.Remaining() != 0 {
-		t.Errorf("%d bytes left over, so the header is not the shape this test reads", r.Remaining())
+		t.Errorf("%d bytes left over, so the header is not the shape the client decodes", r.Remaining())
 	}
 }
 

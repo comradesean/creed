@@ -209,7 +209,7 @@ const DefaultNewsText = "Welcome to Ubisoft news channel"
 // MaxNewsText is the longest text that still leaves the reply inside a single
 // packet.
 //
-// A header costs 40 bytes before its three strings, the list count four and the
+// A header costs 36 bytes before its three strings, the list count four and the
 // RMC response header thirteen, against prudp.MaxRMCPayload of 963. A longer
 // reply is not refused -- it fragments -- but a fragmented reply that never
 // completes is one of the two ways this client has been seen to hang on a
@@ -229,12 +229,13 @@ const NewsRecipientGathering = 2
 // ever reaches the screen the screen explains itself.
 const newsLink = "This server publishes no news link."
 
-// newsPublisherName is the name shown beside the item. It is a label, not a
-// key: nothing looks it up.
+// newsPublisherName goes in the header's middle string.
+//
+// The title menu decodes that string and never draws it, so this is a label
+// with no reader on this screen -- but the slot cannot be dropped, because the
+// decoder reads three strings whether or not anything consumes them. It is
+// named for what the reference server put in the same position.
 const newsPublisherName = "Ubisoft"
-
-// newsExpires is far enough out that the item never lapses.
-var newsExpires = time.Date(2099, 12, 31, 23, 59, 59, 0, time.UTC)
 
 // News implements protocol 0x1F.
 //
@@ -335,14 +336,37 @@ func (n *News) getNumberOfNews(ctx *rmc.Context, req *rmc.Message) ([]byte, erro
 
 // getNewsHeaders answers with the items themselves.
 //
-// The reply is a list of headers, each laid out as the PC reference server
-// writes one: identifier, recipient identifier, recipient type, publisher
-// principal, publisher name, publication, display and expiration times, title
-// and link. **The layout is inferred, not read** -- the console binary was not
-// available to disassemble its decoder -- but the two structures the client
-// sends in the request, NewsRecipient and ResultRange, match the reference byte
-// for byte on this build, which is the best corroboration available short of
-// the decoder itself.
+// The layout below is **read from the client's own decoder**, not inferred, and
+// it is not the one the PC reference server writes. `EBOOT.elf` decodes a header
+// through an inheritance chain: a shared reader at `0x7483C4` takes the fixed
+// fields, and `0x75DF44` appends the last string. Each call to the primitive
+// reader at `0x6E7F48` names its own width, so the widths are not guesswork:
+//
+//	+4 +8 +12 +16 +20   five reads of size 4   -- five u32s
+//	+24                 one read of size 8     -- one DateTime
+//	+32 +36             two reads of size 4
+//	+40 +44 +48         three qStrings (0x750670)
+//
+// The reference writes four u32s and *three* DateTimes with a string in the
+// middle. This build writes five u32s and *one* DateTime with all three strings
+// at the end, so a reply in the reference's shape is misread from its fifth
+// field onwards. That is what this server sent until it was corrected.
+//
+// Which string is drawn is also read: the news manager's fill loop at 0x2E3628
+// pulls +40 and +48 through the accessors at 0x178D2C8 and 0x15D07EC, and the
+// delegate at 0x125CC50 hands them to Flash as `DisplayNewsItem(first, "",
+// third)`. So **the first string is the visible one and the third is the link**.
+// The middle string is decoded and never read by the title menu.
+//
+// Three fields are genuinely unknown: the fifth u32 and the two after the
+// DateTime. They are written as zero. If they turn out to be display and
+// expiration times, zero dates them to 1970 and the item would be filtered as
+// lapsed -- which looks identical to the bug this replaces, so it is the first
+// thing to vary if the menu still shows nothing.
+//
+// The item is one class in a family: a sibling reader at 0x75DF78 extends this
+// one with a fourth string, which is almost certainly the news *body*. This
+// method must write three.
 func (n *News) getNewsHeaders(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	r := qtypes.NewReader(req.Body)
 	recipient, _ := r.U32()
@@ -377,11 +401,12 @@ func (n *News) getNewsHeaders(ctx *rmc.Context, req *rmc.Message) ([]byte, error
 		w.U32(recipient)
 		w.U32(recipientType)
 		w.U32(publisher)
-		w.String(newsPublisherName)
+		w.U32(0)
 		w.U64(published)
-		w.U64(published)
-		w.U64(packDateTime(newsExpires))
+		w.U32(0)
+		w.U32(0)
 		w.String(text)
+		w.String(newsPublisherName)
 		w.String(newsLink)
 	}
 	return w.Bytes(), nil
