@@ -848,6 +848,12 @@ func (s *Service) postParam(r *http.Request, name string) string {
 // why this answers with a complete document even for a player we cannot
 // identify rather than with a status code.
 //
+// The culture is logged and not otherwise used, and that is the whole of what
+// can be done with it: the client has no key-based path for reward text. It
+// assigns Name and Description straight to a text field, so a localised store
+// meant a server returning translated text in these same elements. Ours are
+// English. See docs/uplay.md, "Reward text has no localised form".
+//
 // The game code comes from the request rather than from the catalog. The
 // overlay asks about the code it was configured with, and the same code has to
 // appear on the game, on the ownership entry and on every action and reward, or

@@ -815,9 +815,50 @@ did not see acknowledged. Everything hangs off an account row, so a purchase for
 never logged in is refused with a logged warning rather than failing on a foreign key.
 
 The catalog (`assets/uplay/catalog.json`) is content, not player data. The five codes are compiled
-into the game and cannot be renamed; the names, descriptions and prices come from the PC reference
-server's seed data and are **inferred**. The actions are invented — no list of ACB Uplay actions was
-recovered from any binary.
+into the game and cannot be renamed. The names, descriptions and prices are **transcribed from video
+of the retail store**, so they are recovered rather than inferred — and every price matched the
+number already there from the PC reference server's seed data, arrived at independently, which is
+what confirms the order the codes go in and so the reward-to-artwork mapping resting on it. The
+actions are still invented: no list of ACB Uplay actions was recovered from any binary.
+
+### Reward text has no localised form, and cannot have one
+
+Names and descriptions are sent as literal, already-translated text. That is not a shortcut taken for
+want of a better idea — **the client offers no other mechanism**, and a retail server wanting French
+rewards would have had to return French in the same elements.
+
+`_buildRewardCollection` assigns `name = Name.getValue()` and `description = Description.getValue()`
+straight through; `XMLSA.getValue` returns the node's text and nothing else. Read at the opcode level
+the assignment carries no call at all — `RewardDetailPage._setupField` is pure `GetMember`/`SetMember`
+where a lookup would need a `GetMember`+`CallMethod` pair, which the same function visibly does have
+where it reads a nested element.
+
+The client does localise plenty by key, through one flat dictionary filled from the disc's
+`uPlayBrowserLng_<lang>.xml` (`enum`/`value`) and our `UPlay10/Localized/<gameLanguage>.xml`
+(`<t name text/>`). A missing key logs and returns the key itself; there is no path where a miss
+falls back to text the service supplied.
+
+**The rule the client follows: it looks up by key any text whose catalogue is the same file for every
+language, and takes verbatim any text that arrived from a URL carrying the culture.** Compiled-in
+labels, `Games/Common/iconList.xml` and the package's own `config.xml` are all culture-invariant, so
+they are keys — even the avatars, where `name="Ezio"` is a key fragment resolved as
+`Icon_name_Ezio`. The bootstrap catalogue, the history and the help text all come from
+culture-parameterised URLs, so they are verbatim.
+
+The decisive evidence is what Ubisoft did with the mechanism they had. Our mirrored `en-us.xml` holds
+564 entries **including** `Icon_name_Ezio` and eight more avatars, and **zero** reward or action
+names. Searching all 17 disc language files — which are UTF-16, and carry an identical 75-key set in
+every language — for the codes and for "Florentine", "Hellequin", "Altair", "Da Vinci" returns
+nothing in any encoding.
+
+Two false friends to leave alone. `ImagesLocalized` never switches on culture: the client reads only
+its `Code` (`background`, `packshot`), so the name records that *the server* chose by culture, not
+that the client will. And `DownloadSpecifications/…/Localisation` is British-spelled *location* — it
+becomes a purchase URL.
+
+Culture reaches the client in three places, all of them URL construction, and branches nothing. Note
+also that the string table is selected by `gameLanguage` while the catalogue is selected by
+`culture`, so the two halves of the interface are chosen by different variables.
 
 ## Dead ends and corrections
 
