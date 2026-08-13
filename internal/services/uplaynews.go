@@ -77,9 +77,14 @@ const (
 	// which is how the facade pairs actions with the rewards they unlock.
 	//
 	// Its reply shape is no longer a guess. The arm at 0x13f638 reaches
-	// 0x3f898c, the same list reader method 7 uses, so it returns a list of the
-	// structure described above and the empty list we send is well formed. What
-	// belongs in that list for a per-game query is what is still open.
+	// 0x3f898c, the same list reader method 7 uses, so it returns the same list
+	// of actions -- which is why it is now answered with the same list rather
+	// than the empty one it used to get. It is a read, not a report: nothing
+	// about it tells the server anything.
+	//
+	// The codes it asks with remain unexplained. The one observed was "1",
+	// which matches neither the content game code nor the catalog's, so they
+	// are logged and not filtered on.
 	MethodUnknown9 = 9
 )
 
@@ -289,24 +294,35 @@ func (u *UplayWin) Service() *rmc.Service {
 func (u *UplayWin) unknown7(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	culture, _ := qtypes.NewReader(req.Body).String()
 
-	actions := u.Actions
-	if u.ActionLookup != nil && ctx.Account != nil {
-		completed, err := u.ActionLookup(ctx.Context(), ctx.Account.PID)
-		if err != nil {
-			// Fall back to the catalog with nothing marked, for the reason
-			// getRewards answers with nothing: understating a player's progress
-			// is recoverable at the next call, and an error reply to a startup
-			// call may not be.
-			ctx.Logger().Error("reading completed uplay actions failed", "peer", ctx.Peer, "err", err)
-		} else {
-			actions = completed
-		}
-	}
+	actions := u.actions(ctx)
 
 	ctx.Logger().Info("uplay actions requested",
 		"peer", ctx.Peer, "culture", culture, "count", len(actions),
 		"note", "the layout is read from the decoder; what the fields mean is inferred from GetRewards")
 
+	return writeUplayActions(actions), nil
+}
+
+// actions is the catalog with this player's completions marked, or the plain
+// catalog when there is nobody to mark it for.
+func (u *UplayWin) actions(ctx *rmc.Context) []UplayAction {
+	if u.ActionLookup == nil || ctx.Account == nil {
+		return u.Actions
+	}
+	completed, err := u.ActionLookup(ctx.Context(), ctx.Account.PID)
+	if err != nil {
+		// Fall back to the catalog with nothing marked, for the reason
+		// getRewards answers with nothing: understating a player's progress is
+		// recoverable at the next call, and an error reply to a startup call
+		// may not be.
+		ctx.Logger().Error("reading completed uplay actions failed", "peer", ctx.Peer, "err", err)
+		return u.Actions
+	}
+	return completed
+}
+
+// writeUplayActions writes the action list methods 7 and 9 share.
+func writeUplayActions(actions []UplayAction) []byte {
 	w := qtypes.NewWriter()
 	w.ListLen(len(actions))
 	for _, a := range actions {
@@ -322,7 +338,7 @@ func (u *UplayWin) unknown7(ctx *rmc.Context, req *rmc.Message) ([]byte, error) 
 			w.String(p.Unknown)
 		}
 	}
-	return w.Bytes(), nil
+	return w.Bytes()
 }
 
 // unknown9 answers method 9.
@@ -333,18 +349,29 @@ func (u *UplayWin) unknown7(ctx *rmc.Context, req *rmc.Message) ([]byte, error) 
 // error is very unlikely to be right.
 func (u *UplayWin) unknown9(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	r := qtypes.NewReader(req.Body)
-	n, _ := r.U32()
-	first, _ := r.String()
+	n, _ := r.ListLen()
+	codes := make([]string, 0, n)
+	for range n {
+		code, err := r.String()
+		if err != nil {
+			break
+		}
+		codes = append(codes, code)
+	}
 	culture, _ := r.String()
 
-	ctx.Logger().Info("uplay method 9 asked",
-		"peer", ctx.Peer, "codes", n, "code", first, "culture", culture,
-		"body", fmt.Sprintf("%x", req.Body),
-		"note", "a routine boot call; the arguments decode exactly but the reply shape is still a guess")
+	// The same list method 7 answers with. Which of the codes were asked for is
+	// logged rather than filtered on: they do not match the game code anything
+	// else here uses -- the one observed was "1" -- so filtering by them would
+	// be filtering by a value whose meaning is not established, and an empty
+	// list is a worse answer than a complete one.
+	actions := u.actions(ctx)
 
-	w := qtypes.NewWriter()
-	w.ListLen(0)
-	return w.Bytes(), nil
+	ctx.Logger().Info("uplay method 9 asked",
+		"peer", ctx.Peer, "codes", codes, "culture", culture, "answered", len(actions),
+		"note", "answered with the action list, which is the shape its reply reader expects")
+
+	return writeUplayActions(actions), nil
 }
 
 // unknown11 answers method 11.
