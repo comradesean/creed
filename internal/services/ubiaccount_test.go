@@ -1,6 +1,8 @@
 package services
 
 import (
+	"context"
+	"encoding/hex"
 	"testing"
 
 	"github.com/comradesean/acb-server/internal/qtypes"
@@ -193,5 +195,153 @@ func TestNoUbiAccountMethodRepliesWithAnEmptyString(t *testing.T) {
 	}
 	if r.Remaining() != 0 {
 		t.Errorf("%d bytes left over", r.Remaining())
+	}
+}
+
+// The body a console actually sent when a player registered, captured live.
+// It is the whole account structure, not the six-field prefix the notes
+// described: eighty-three bytes, fourteen fields, nothing left over.
+const liveRegistration = "0100000c00636f6d726164657365616e000900313233343536376100000000000000000e00" +
+	"31313140676d61696c2e636f6d000000000000000000000000000300757300010101000001000001000000000000"
+
+func TestRegistrationDecodesTheBodyAConsoleSent(t *testing.T) {
+	body, err := hex.DecodeString(liveRegistration)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	form, err := readUbiAccount(qtypes.NewReader(body))
+	if err != nil {
+		t.Fatalf("reading the registration: %v", err)
+	}
+	if form.Username != "comradesean" {
+		t.Errorf("username = %q, want comradesean", form.Username)
+	}
+	if form.Password != "1234567a" {
+		t.Errorf("password = %q, want the one that was typed", form.Password)
+	}
+	if form.Email != "111@gmail.com" {
+		t.Errorf("email = %q", form.Email)
+	}
+	if form.CountryCode != "us" {
+		t.Errorf("country = %q, want the lower-case us the console sends", form.CountryCode)
+	}
+	if !form.OptIn || !form.ThirdPartyOptIn {
+		t.Errorf("opt-ins = %v/%v, want both set as the form had them", form.OptIn, form.ThirdPartyOptIn)
+	}
+	if len(form.ExternalAccounts) != 0 {
+		t.Errorf("%d external accounts, want none from a console", len(form.ExternalAccounts))
+	}
+}
+
+// Registering has to leave the player linked, because the client asks
+// GetAccount again immediately afterwards. Answering "still no account" there
+// is what it reports as "Uplay could not be initialized".
+func TestRegisteringLeavesThePlayerLinked(t *testing.T) {
+	var stored RegisteredAccount
+	var linked bool
+
+	u := &UbiAccountManagement{
+		AccountLinked: LinkedAuto,
+		NameTaken:     func(context.Context, string, string) (bool, bool, error) { return false, false, nil },
+		Register: func(_ context.Context, principal uint32, a RegisteredAccount, password string) ([]UbiAccountProblem, error) {
+			if principal != 0x10000 {
+				t.Errorf("registered for principal %d", principal)
+			}
+			if password != "1234567a" {
+				t.Errorf("password reached the store as %q", password)
+			}
+			stored, linked = a, true
+			return nil, nil
+		},
+		Registered: func(context.Context, uint32) (*RegisteredAccount, error) {
+			if !linked {
+				return nil, nil
+			}
+			return &stored, nil
+		},
+	}
+
+	body, err := hex.DecodeString(liveRegistration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := callUbi(t, u, MethodCreateUbiAccount, body); err != nil {
+		t.Fatalf("registering: %v", err)
+	}
+	if !linked {
+		t.Fatal("registration did not reach the store")
+	}
+	if stored.Username != "comradesean" || stored.Email != "111@gmail.com" {
+		t.Errorf("stored %+v, want what was registered", stored)
+	}
+
+	// Now the call the client makes next.
+	reply, err := callUbi(t, u, MethodGetAccount, nil)
+	if err != nil {
+		t.Fatalf("asking for the account: %v", err)
+	}
+	if !linkedFlagOf(t, reply) {
+		t.Error("the account reports unlinked right after being created")
+	}
+}
+
+// linkedFlagOf reads the trailing bool, which is the last byte of the reply.
+func linkedFlagOf(t *testing.T, reply []byte) bool {
+	t.Helper()
+	if len(reply) == 0 {
+		t.Fatal("empty reply")
+	}
+	return reply[len(reply)-1] != 0
+}
+
+// A console that has never registered must be told so, or it is sent to the
+// browser and never offered the sign-in screen at all.
+func TestAnUnregisteredPlayerIsReportedUnlinked(t *testing.T) {
+	u := &UbiAccountManagement{
+		AccountLinked: LinkedAuto,
+		Registered:    func(context.Context, uint32) (*RegisteredAccount, error) { return nil, nil },
+	}
+
+	reply, err := callUbi(t, u, MethodGetAccount, nil)
+	if err != nil {
+		t.Fatalf("asking for the account: %v", err)
+	}
+	if linkedFlagOf(t, reply) {
+		t.Error("a player who never registered was reported as linked")
+	}
+}
+
+// The server's rules have to be a superset of the screen's own, or a player is
+// refused for something the form accepted and has nothing to correct.
+func TestRegistrationRulesMatchTheScreen(t *testing.T) {
+	u := &UbiAccountManagement{}
+	ok := RegisteredAccount{Username: "comradesean", Email: "111@gmail.com"}
+
+	if problems := u.validate(ok, "1234567a"); len(problems) != 0 {
+		t.Errorf("a registration the screen accepted was refused: %+v", problems)
+	}
+
+	for _, c := range []struct {
+		name     string
+		account  RegisteredAccount
+		password string
+		want     string
+	}{
+		{"a username of two", RegisteredAccount{Username: "ab", Email: "111@gmail.com"}, "1234567a", TokenUsernameNotAvailable},
+		{"a username of sixteen", RegisteredAccount{Username: "abcdefghijklmnop", Email: "111@gmail.com"}, "1234567a", TokenUsernameNotAvailable},
+		{"an e-mail with no at", RegisteredAccount{Username: "comradesean", Email: "gmail.com"}, "1234567a", TokenEmailWrongFormat},
+		{"a password of only digits", ok, "12345678", TokenPasswordWrongFormat},
+		{"a password of only letters", ok, "abcdefgh", TokenPasswordWrongFormat},
+		{"a password holding the username", ok, "comradesean1", TokenPasswordWithinUsername},
+	} {
+		problems := u.validate(c.account, c.password)
+		var found bool
+		for _, p := range problems {
+			found = found || p.Token == c.want
+		}
+		if !found {
+			t.Errorf("%s: got %+v, want one of them to be %s", c.name, problems, c.want)
+		}
 	}
 }

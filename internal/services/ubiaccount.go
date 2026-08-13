@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -79,10 +80,62 @@ func accountGUID(pid uint32) string {
 // so the account we return is synthesised from the PlayStation Network identity
 // the client already gave us. Nothing downstream depends on it being real.
 type UbiAccountManagement struct {
-	// AccountLinked is what GetAccount reports about whether this player has a
-	// Ubisoft account attached, and it decides which overlay the console shows.
-	// See the field's use for what each value does.
-	AccountLinked bool
+	// AccountLinked forces what GetAccount reports about whether this player
+	// has a Ubisoft account attached, and it decides which overlay the console
+	// shows. See the field's use for what each value does.
+	//
+	// LinkedAuto is the honest answer and the one that lets registration
+	// finish; the other two are overrides kept because the game executable
+	// asks this question too and what a false does to it was never determined.
+	AccountLinked LinkedPolicy
+
+	// Registered reports the account this principal is signed in to. It is nil
+	// until a player database is configured, exactly as UplayWin.Lookup is.
+	Registered func(ctx context.Context, principal uint32) (*RegisteredAccount, error)
+
+	// Register creates an account and signs this principal in to it. The
+	// problems it returns are what the registration screen renders; an empty
+	// list is a success.
+	Register func(ctx context.Context, principal uint32, a RegisteredAccount, password string) ([]UbiAccountProblem, error)
+
+	// NameTaken reports whether a username or an e-mail is already spoken for,
+	// which is what the registration screen asks before it creates anything.
+	NameTaken func(ctx context.Context, username, email string) (user, mail bool, err error)
+}
+
+// LinkedPolicy decides what GetAccount says about this player having an
+// account.
+type LinkedPolicy int
+
+const (
+	// LinkedAuto answers with the truth: linked when this principal has signed
+	// in to an account, and not otherwise. A console that has never registered
+	// is sent to the sign-in screen, and one that has goes straight to the
+	// browser.
+	LinkedAuto LinkedPolicy = iota
+
+	// LinkedAlways claims a link the player may never have made. It is what
+	// this server did before accounts existed, and it is the retreat if
+	// anything about the sign-in road misbehaves: it puts the console back on
+	// the browser road exactly as before.
+	LinkedAlways
+
+	// LinkedNever forces the sign-in screen even for a player who has already
+	// registered, which is how that screen is reached deliberately.
+	LinkedNever
+)
+
+// RegisteredAccount is a stored Ubisoft account, as this protocol needs it.
+// It is the store's row without the password, which never leaves the store.
+type RegisteredAccount struct {
+	Username        string
+	Email           string
+	Status          uint32
+	DateOfBirth     uint64
+	CountryCode     string
+	Language        string
+	OptIn           bool
+	ThirdPartyOptIn bool
 }
 
 // Service returns the RMC registration.
@@ -125,6 +178,22 @@ func (u *UbiAccountManagement) account(ctx *rmc.Context) *UbiAccount {
 		}
 	}
 
+	// A registered player is described by what they registered, not by what we
+	// would have made up for them.
+	if a, ok := u.registered(ctx); ok {
+		return &UbiAccount{
+			ID:                accountGUID(pid),
+			Username:          a.Username,
+			Status:            UbiAccountStatus{BasicStatus: a.Status},
+			Email:             a.Email,
+			DateOfBirth:       a.DateOfBirth,
+			CountryCode:       a.CountryCode,
+			OptIn:             a.OptIn,
+			ThirdPartyOptIn:   a.ThirdPartyOptIn,
+			PreferredLanguage: a.Language,
+		}
+	}
+
 	return &UbiAccount{
 		ID:       accountGUID(pid),
 		Username: name,
@@ -148,9 +217,10 @@ func (u *UbiAccountManagement) account(ctx *rmc.Context) *UbiAccount {
 func (u *UbiAccountManagement) getAccount(ctx *rmc.Context, _ *rmc.Message) ([]byte, error) {
 	account := *u.account(ctx)
 
+	linked := u.linked(ctx)
 	ctx.Logger().Info("ubisoft account requested",
 		"peer", ctx.Peer, "username", account.Username, "id", account.ID,
-		"linked", u.AccountLinked)
+		"linked", linked, "policy", u.AccountLinked)
 
 	w := qtypes.NewWriter()
 	account.write(w)
@@ -172,8 +242,52 @@ func (u *UbiAccountManagement) getAccount(ctx *rmc.Context, _ *rmc.Message) ([]b
 	// the Rendez-Vous session stays up so the link app can make its own calls.
 	// Refusing this call instead would hang the client, because unlike Login it
 	// has no tolerated-error list to fall through.
-	w.Bool(u.AccountLinked)
+	w.Bool(linked)
 	return w.Bytes(), nil
+}
+
+// registered returns the account this caller has signed in to, if any.
+func (u *UbiAccountManagement) registered(ctx *rmc.Context) (*RegisteredAccount, bool) {
+	if u.Registered == nil || ctx.Account == nil {
+		return nil, false
+	}
+	a, err := u.Registered(ctx.Context(), ctx.Account.PID)
+	if err != nil {
+		// Answer as though nobody is registered rather than failing the call.
+		// A failure here is fatal to the client, and being sent to the sign-in
+		// screen is recoverable in a way a dead boot sequencer is not.
+		ctx.Logger().Error("reading the registered ubisoft account failed", "peer", ctx.Peer, "err", err)
+		return nil, false
+	}
+	return a, a != nil
+}
+
+// taken asks the store whether a name is already spoken for. A failure answers
+// "free", because refusing a registration on the strength of a database error
+// would be a lie the player cannot act on.
+func (u *UbiAccountManagement) taken(ctx *rmc.Context, username, email string) (user, mail bool) {
+	if u.NameTaken == nil {
+		return false, false
+	}
+	user, mail, err := u.NameTaken(ctx.Context(), username, email)
+	if err != nil {
+		ctx.Logger().Error("checking a ubisoft name failed", "peer", ctx.Peer, "err", err)
+		return false, false
+	}
+	return user, mail
+}
+
+// linked decides the byte the whole overlay hangs off.
+func (u *UbiAccountManagement) linked(ctx *rmc.Context) bool {
+	switch u.AccountLinked {
+	case LinkedAlways:
+		return true
+	case LinkedNever:
+		return false
+	default:
+		_, ok := u.registered(ctx)
+		return ok
+	}
 }
 
 // UbiAccount is a Ubisoft account as the client expects it.
@@ -298,14 +412,109 @@ func (u *UbiAccountManagement) signin(ctx *rmc.Context, req *rmc.Message) ([]byt
 // the empty body it used to get -- an empty one fails the decode, and a failed
 // decode on this protocol is fatal.
 func (u *UbiAccountManagement) createAccount(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
-	ctx.Logger().Warn("uplay account creation attempted",
-		"peer", ctx.Peer, "bytes", len(req.Body),
-		"body", fmt.Sprintf("%x", req.Body),
-		"note", "answered with the caller's account and no problems; nothing is stored yet")
+	form, err := readUbiAccount(qtypes.NewReader(req.Body))
+	if err != nil {
+		// A request we cannot read is still answered, because the alternative
+		// stops the console rather than telling the player anything.
+		ctx.Logger().Error("uplay account creation could not be read",
+			"peer", ctx.Peer, "err", err, "body", fmt.Sprintf("%x", req.Body))
+
+		w := qtypes.NewWriter()
+		writeAccountResult(w, nil, []UbiAccountProblem{{Token: TokenInvalidParameter}})
+		return w.Bytes(), nil
+	}
+
+	wanted := RegisteredAccount{
+		Username:        form.Username,
+		Email:           form.Email,
+		Status:          ubiAccountStatusActive,
+		DateOfBirth:     form.DateOfBirth,
+		CountryCode:     form.CountryCode,
+		Language:        form.PreferredLanguage,
+		OptIn:           form.OptIn,
+		ThirdPartyOptIn: form.ThirdPartyOptIn,
+	}
+
+	problems := u.validate(wanted, form.Password)
+	if len(problems) == 0 {
+		problems = u.register(ctx, wanted, form.Password)
+	}
+
+	ctx.Logger().Info("uplay account creation attempted",
+		"peer", ctx.Peer, "username", form.Username, "email", form.Email,
+		"country", form.CountryCode, "passwordLen", len(form.Password),
+		"problems", len(problems),
+		"note", "the password is hashed before it is stored and is never logged")
 
 	w := qtypes.NewWriter()
+	if len(problems) > 0 {
+		// A refusal still carries a whole account, because the client decodes
+		// the structure before it reaches the problems.
+		writeAccountResult(w, nil, problems)
+		return w.Bytes(), nil
+	}
 	writeAccountResult(w, u.account(ctx), nil)
 	return w.Bytes(), nil
+}
+
+// register creates the account and signs this console in to it.
+func (u *UbiAccountManagement) register(ctx *rmc.Context, a RegisteredAccount, password string) []UbiAccountProblem {
+	if u.Register == nil || ctx.Account == nil {
+		// Without a database there is nowhere to put it. Saying so beats
+		// pretending the account exists and failing at the next sign-in.
+		ctx.Logger().Warn("uplay account creation refused, no player database",
+			"peer", ctx.Peer, "username", a.Username)
+		return []UbiAccountProblem{{Token: TokenLspError}}
+	}
+
+	problems, err := u.Register(ctx.Context(), ctx.Account.PID, a, password)
+	if err != nil {
+		ctx.Logger().Error("creating the ubisoft account failed", "peer", ctx.Peer, "err", err)
+		return []UbiAccountProblem{{Token: TokenLspError}}
+	}
+	return problems
+}
+
+// validate is the server's own check on a registration.
+//
+// The screen already refuses most of this before it calls, so these rules have
+// to be a superset of its own or a refusal would appear from nowhere -- the
+// player would be told no about something the form accepted. The screen's rules
+// are: username 3 to 15 characters, a password holding at least one digit and
+// at least one other character, and an e-mail with an @ and a dot in plausible
+// places.
+func (u *UbiAccountManagement) validate(a RegisteredAccount, password string) []UbiAccountProblem {
+	var problems []UbiAccountProblem
+
+	switch n := len(a.Username); {
+	case n == 0:
+		problems = append(problems, UbiAccountProblem{Token: TokenMissingParameter})
+	case n < 3 || n > 15:
+		problems = append(problems, UbiAccountProblem{Token: TokenUsernameNotAvailable})
+	}
+
+	at := strings.LastIndex(a.Email, "@")
+	dot := strings.LastIndex(a.Email, ".")
+	if len(a.Email) < 5 || at < 1 || dot < 4 || dot < at {
+		problems = append(problems, UbiAccountProblem{Token: TokenEmailWrongFormat})
+	}
+
+	var digit, other bool
+	for _, r := range password {
+		if r >= '0' && r <= '9' {
+			digit = true
+		} else {
+			other = true
+		}
+	}
+	if !digit || !other {
+		problems = append(problems, UbiAccountProblem{Token: TokenPasswordWrongFormat})
+	}
+	if a.Username != "" && strings.Contains(strings.ToLower(password), strings.ToLower(a.Username)) {
+		problems = append(problems, UbiAccountProblem{Token: TokenPasswordWithinUsername})
+	}
+
+	return problems
 }
 
 // UbiAccountProblem is one entry of the {u32, string} list that every
@@ -339,7 +548,73 @@ const (
 	TokenUbiAccountNotFound     = "UbiAccountNotFound"
 	TokenInvalidParameter       = "InvalidParameter"
 	TokenMissingParameter       = "MissingParameter"
+	TokenLspError               = "LspError"
 )
+
+// readUbiAccount reads the structure the registration screen sends.
+//
+// It is the whole account, not the six-field prefix the notes described: a live
+// registration carried 83 bytes and all fourteen fields decoded with none left
+// over, ending in an empty external-accounts list. What the console filled in
+// was the username, the password, the e-mail, a lower-case country and the two
+// opt-in flags; the identifier, names, gender, language and date of birth all
+// arrived empty or zero.
+func readUbiAccount(r *qtypes.Reader) (UbiAccount, error) {
+	var a UbiAccount
+	var err error
+	str := func(dst *string) {
+		if err == nil {
+			*dst, err = r.String()
+		}
+	}
+	flag := func(dst *bool) {
+		if err == nil {
+			*dst, err = r.Bool()
+		}
+	}
+
+	str(&a.ID)
+	str(&a.Username)
+	str(&a.Password)
+	if err == nil {
+		a.Status.BasicStatus, err = r.U32()
+	}
+	flag(&a.Status.MissingRequiredInformation)
+	flag(&a.Status.RecoveringPassword)
+	flag(&a.Status.PendingDeactivation)
+	str(&a.Email)
+	if err == nil {
+		a.DateOfBirth, err = r.U64()
+	}
+	if err == nil {
+		a.Gender, err = r.U32()
+	}
+	str(&a.CountryCode)
+	flag(&a.OptIn)
+	flag(&a.ThirdPartyOptIn)
+	str(&a.FirstName)
+	str(&a.LastName)
+	str(&a.PreferredLanguage)
+
+	// The external-accounts list is read so the whole request is consumed, but
+	// a console has none to report.
+	if err == nil {
+		var n int
+		if n, err = r.ListLen(); err == nil {
+			for range n {
+				var s UbiAccountStatus
+				if s.BasicStatus, err = r.U32(); err != nil {
+					break
+				}
+				flag(&s.MissingRequiredInformation)
+				flag(&s.RecoveringPassword)
+				flag(&s.PendingDeactivation)
+				a.ExternalAccounts = append(a.ExternalAccounts, s)
+			}
+		}
+	}
+	return a, err
+}
 
 func writeProblems(w *qtypes.Writer, problems []UbiAccountProblem) {
 	w.ListLen(len(problems))
@@ -422,42 +697,63 @@ func (u *UbiAccountManagement) unknown5(ctx *rmc.Context, req *rmc.Message) ([]b
 func (u *UbiAccountManagement) unknown6(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	name, _ := qtypes.NewReader(req.Body).String()
 
+	var problems []UbiAccountProblem
+	if taken, _ := u.taken(ctx, name, ""); taken {
+		problems = append(problems, UbiAccountProblem{Token: TokenUsernameNotAvailable})
+	}
+
 	ctx.Logger().Info("uplay account name checked",
-		"peer", ctx.Peer, "name", name,
-		"note", "answered available; the registration screen asks this before it creates anything")
+		"peer", ctx.Peer, "name", name, "available", len(problems) == 0,
+		"note", "the registration screen asks this before it creates anything")
 
 	w := qtypes.NewWriter()
-	// Suggested alternatives, of which there are none.
+	// Suggested alternatives, of which there are none: inventing names a player
+	// did not ask for is worse than telling them the one they chose is gone.
 	w.ListLen(0)
-	writeProblems(w, nil)
+	writeProblems(w, problems)
 	return w.Bytes(), nil
 }
 
-// unknown7 answers method 7, two strings in and a problem list out. It is most
-// likely the two-field version of the check method 6 makes.
+// unknown7 answers method 7. Observed live with the password first and the
+// username second, which is what the rule against a password containing the
+// username needs, so that is what it is answered as.
 func (u *UbiAccountManagement) unknown7(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	r := qtypes.NewReader(req.Body)
 	first, _ := r.String()
 	second, _ := r.String()
 
+	// Observed live carrying the password and then the username, which is the
+	// pair the "password must not contain the username" rule needs.
+	var problems []UbiAccountProblem
+	if second != "" && strings.Contains(strings.ToLower(first), strings.ToLower(second)) {
+		problems = append(problems, UbiAccountProblem{Token: TokenPasswordWithinUsername})
+	}
+
 	ctx.Logger().Info("uplay account method 7 called",
-		"peer", ctx.Peer, "first", first, "second", second,
-		"note", "answered with no problems")
+		"peer", ctx.Peer, "username", second, "passwordLen", len(first),
+		"problems", len(problems))
 
 	w := qtypes.NewWriter()
-	writeProblems(w, nil)
+	writeProblems(w, problems)
 	return w.Bytes(), nil
 }
 
-// unknown8 answers method 8, one string in and a problem list out.
+// unknown8 answers method 8, observed live carrying the e-mail address.
 func (u *UbiAccountManagement) unknown8(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	value, _ := qtypes.NewReader(req.Body).String()
 
+	// Observed live carrying the e-mail the player typed, so it is answered as
+	// the e-mail half of the same availability question method 6 asks.
+	var problems []UbiAccountProblem
+	if _, taken := u.taken(ctx, "", value); taken {
+		problems = append(problems, UbiAccountProblem{Token: TokenEmailNotAvailable})
+	}
+
 	ctx.Logger().Info("uplay account method 8 called",
-		"peer", ctx.Peer, "value", value, "note", "answered with no problems")
+		"peer", ctx.Peer, "value", value, "available", len(problems) == 0)
 
 	w := qtypes.NewWriter()
-	writeProblems(w, nil)
+	writeProblems(w, problems)
 	return w.Bytes(), nil
 }
 

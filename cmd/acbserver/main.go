@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -68,7 +69,7 @@ func run(ctx context.Context) error {
 		uplayPatch      = flag.Bool("uplay-patch-vars", false, "write the overlay's settings into the package's config.xml as it is served, bypassing the host's variable bridge")
 		uplayPage       = flag.String("uplay-page", "", "a .feu served in place of the overlay's start page; the disc's own pages are the candidates")
 		uplayGrant      = flag.String("uplay-grant", "", "reward codes to grant every known player at startup, comma separated, or \"all\" for the whole catalog")
-		accountLinked   = flag.Bool("ubi-account-linked", true, "report a Ubisoft account as already linked; false sends the console to the sign-in overlay instead of straight to the browser")
+		accountLinked   = flag.String("ubi-account-linked", "auto", "whether to report a Ubisoft account as linked: auto follows whether the player has registered, yes claims one either way, no forces the sign-in overlay")
 		grantPrivileges = flag.String("grant-privileges", "", "privilege identifiers to grant every known player at startup, comma separated, or \"all\" for the whole catalogue; these are the multiplayer counterpart of -uplay-grant")
 		uplayUnits      = flag.Int("uplay-units", -1, "Uplay unit balance to set for every known player at startup; negative leaves it alone")
 		uplayArt        = flag.String("uplay-page-assets", "", "directory of files added to the package under Main/, so a substituted page finds the art it refers to")
@@ -348,7 +349,55 @@ func run(ctx context.Context) error {
 
 	// The lobby cluster. Each is small, and answering them is what lets the
 	// multiplayer menu come up.
-	router.Register((&services.UbiAccountManagement{AccountLinked: *accountLinked}).Service())
+	ubiAccounts := &services.UbiAccountManagement{}
+	switch strings.ToLower(*accountLinked) {
+	case "auto", "":
+		ubiAccounts.AccountLinked = services.LinkedAuto
+	case "yes", "true":
+		ubiAccounts.AccountLinked = services.LinkedAlways
+	case "no", "false":
+		ubiAccounts.AccountLinked = services.LinkedNever
+	default:
+		return fmt.Errorf("-ubi-account-linked: %q is not auto, yes or no", *accountLinked)
+	}
+	if db != nil {
+		ubiAccounts.Registered = func(ctx context.Context, principal uint32) (*services.RegisteredAccount, error) {
+			a, found, err := db.UbiAccountForPrincipal(ctx, principal)
+			if err != nil || !found {
+				return nil, err
+			}
+			return &services.RegisteredAccount{
+				Username: a.Username, Email: a.Email, Status: a.Status,
+				DateOfBirth: a.DateOfBirth, CountryCode: a.CountryCode, Language: a.Language,
+				OptIn: a.OptIn, ThirdPartyOptIn: a.ThirdPartyOptIn,
+			}, nil
+		}
+		ubiAccounts.NameTaken = db.UbiNamesTaken
+		ubiAccounts.Register = func(ctx context.Context, principal uint32, a services.RegisteredAccount, password string) ([]services.UbiAccountProblem, error) {
+			hash, err := auth.HashPassword(password)
+			if err != nil {
+				return nil, err
+			}
+			created, err := db.CreateUbiAccount(ctx, playerstore.UbiAccount{
+				Username: a.Username, Email: a.Email, Password: hash, Status: a.Status,
+				DateOfBirth: a.DateOfBirth, CountryCode: a.CountryCode, Language: a.Language,
+				OptIn: a.OptIn, ThirdPartyOptIn: a.ThirdPartyOptIn,
+			}, time.Now().Unix())
+			switch {
+			case errors.Is(err, playerstore.ErrUbiUsernameTaken):
+				return []services.UbiAccountProblem{{Token: services.TokenUsernameNotAvailable}}, nil
+			case errors.Is(err, playerstore.ErrUbiEmailTaken):
+				return []services.UbiAccountProblem{{Token: services.TokenEmailNotAvailable}}, nil
+			case err != nil:
+				return nil, err
+			}
+			// Registering signs this console in: the client asks GetAccount
+			// again immediately afterwards, and answering "still no account"
+			// there is what it reports as a failed initialisation.
+			return nil, db.LinkUbiAccount(ctx, principal, created.ID, time.Now().Unix())
+		}
+	}
+	router.Register(ubiAccounts.Service())
 	router.Register((&services.Localization{}).Service())
 	privileges := services.NewPrivileges()
 	if db != nil {
