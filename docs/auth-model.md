@@ -10,6 +10,14 @@ Every claim below is marked **read** (observed in the disassembly, strings or re
 > model it establishes is what everything since has relied on, and because the option it rejected is
 > still the recovery position.
 
+> **Which binary, and which kind of address.** Every address in this document is a **runtime**
+> address in **`UPlayBrowser.ppu.elf`** — the overlay process — and not in `EBOOT.elf`. Subtract
+> `0x10000` for the file offset (`readelf -l` shows the single `LOAD` at `0x0 → 0x10000`). This was
+> never stated and is easy to get wrong, because **both** executables carry a
+> `UbiAccountManagementClient.cpp` and so both look like plausible homes for a `0x1D` client. The one
+> the link app drives is the overlay's. Reading these as `EBOOT.elf` offsets lands in unrelated code
+> that disassembles perfectly and means nothing.
+
 The class is confirmed **read** as `RendezVousOnlineServices`, from the allocator's own file
 argument at `0x487E7C`:
 `d:\perforce\uplay-browser\release\1.0.1-release-candidate\code\UplayLib\RendezVousOnlineServices.cpp`.

@@ -39,6 +39,27 @@ each step is a separate `0x1D` call:
 Each answers with a list of *problems*; an empty list means "fine". Method 6 additionally answers a
 list of suggested alternatives, which we leave empty.
 
+**A problem is its number, not its string.** Each entry is a `{u32, String}` pair, and the client
+reads only the `u32`: the accessor at `0x2FAF7C` returns the field at `+4`, that value indexes a
+switch at `0x13AD48`–`0x13ADAC` which picks one of nine keys compiled into the overlay, and the
+string at `+8` is touched by nothing but the destructor. So the token cannot reach the player, and an
+unrecognised number renders as `InvalidParameter`.
+
+| code | what the player is told |
+|---:|---|
+| 0 or 9 | the username rules — 3 to 15 characters, letters and numbers, and so on |
+| 2 | the password is the wrong format |
+| 3 | the e-mail is the wrong format |
+| 5 | a generic validation failure |
+| 7 | the password contains the username |
+| 8 | the username is not available — **and only this code appends method 6's suggested alternatives**, newline separated |
+| 10 | the e-mail is not available |
+| anything else | `InvalidParameter` |
+
+This was got backwards for a long time: every problem went out as code `0`, so whatever the token
+said, the screen showed the username-length rules. `MissingParameter` and `LspError` have strings in
+the link app but no code of their own — only the error formatter reaches those, from an RMC error.
+
 **The server's validation has to be a superset of the client's**, or a rejection appears out of nowhere
 on a field the player cannot see is wrong: username 3–15 characters; e-mail at least 5 with the last
 `@` at index ≥1 and the last `.` at ≥4; password with at least one digit and one non-digit, capped at
@@ -81,26 +102,34 @@ intro field is named `email_mc` and labelled `IGA_Username`, so what arrives is 
 believed it was.
 
 The method's entire reply is its emptiness — success is signalled *by* the empty body — so **refusing
-means returning an RMC error**, and for a while it was unproven whether the console tolerates one here.
-It does, and this is now read rather than assumed:
+means returning an RMC error**. Which error is the whole question, and the intuitive answer is wrong.
 
-- The generic completion poll's failure branch at `0x13B728` (in `UPlayBrowser.ppu.elf`) reads the
-  error from `CallContext+0x2C`, splits it into facility and code, and calls the filter at `0x13ABA8`.
-  A non-zero answer branches to `0x13B7F4`, which returns **without touching `+0x84`**. Only the
-  fall-through sets `+0x84 = 3` and raises the fatal error object.
-- That filter rebuilds `0x80000000 | facility<<16 | code` and walks the intrusive list whose sentinel
-  is `RVOS+0xA4` — the list the Connect operation fills with exactly `0x80030064` and `0x80030065`.
+The tolerated pair `{0x80030064, 0x80030065}` is registered on the online-services instance during
+Connect (`0x13614C`) and consulted by the generic completion poll (`0x13ABC8`), so it does cover this
+method — that was the open question and the answer is yes. But **a tolerated error is reported to the
+caller as success.** The filter's match arm at `0x13ACD4` writes `+0x84 = 2`, the success value, after
+clearing the linked flag and raising a message event. The sign-in step then reads success and advances,
+so the message appears and the screen moves on behind it — to the `welcome` frame, whose title is
+"Congratulations, you now have your very own Ubisoft account!". Answering success outright produced the
+same congratulation; so did refusing with a tolerated code. Two different bugs, one symptom.
 
-The list hangs off the RVOS *instance* and the branch consulting it is the generic one, so it covers
-every call on that instance and not only Login. That was the open question, and it is closed.
+So the refusal is **`0x80090004`** (`rmc.ErrUbiAccountNotFound`). Facility 9's identity is not
+established, but the overlay's error formatter at `0x13BC8C` maps three of its codes onto link app
+messages, and code 4 is `UbiAccountNotFound` — *"The Ubisoft account you entered does not exist. Please
+double check the username and password, then try again."* — the same sentence the RendezVous pair
+renders. It is not on the tolerated list, so `+0x84 = 3`, and the sign-in step's failure arm returns
+the link app controller to idle without advancing.
 
-So `-ubi-signin-reject` defaults to **true**, returning `ErrRendezVousInvalidUsername` (`0x80030064`)
-for an unknown login and `ErrRendezVousInvalidPassword` (`0x80030065`) for a bad password — which are
-precisely the two tolerated codes. **Any other code would kill the client's sequencer**, so the values
-are asserted in a test rather than left to the handler.
+**An error here is survivable, and the blanket rule that a `0x1D` error is fatal is too strong.** It
+holds for method 3, which the boot sequencer owns and which has no failure handling. Methods 1, 4, 5
+and 6 belong to `LinkAppController::Update` (`0x14844C`), which branches on the failure state
+explicitly in every step it owns. The historical "method 6 killed the console" was a *hang*, not a
+fatal: step 13's failure arm returns without changing the step, so the controller re-polls it forever
+behind a spinner that has no timeout.
 
-Tolerated means the operation is left where it was, not that a message is shown: the sign-in step never
-completes and the screen does not advance. That is the right outcome for a wrong password.
+`-ubi-signin-reject` defaults to **true**. Both failure kinds answer with the same code, because the
+client says the same thing for either and distinguishing them on the wire would only tell an attacker
+which half they got right.
 
 The old default answered success and signed nobody in. The second half was sound — a wrong password
 never linked anything, so it could never make one player's progress serve another — but the first half
@@ -191,7 +220,15 @@ Inbound, `dateOfBirth` is `dd-mm-yyyy` and names are `escape()`d.
   ticket's account ID in scope and merely logs them.
 - **The CONNECT-claimed `PrincipalID` is never compared against the PID sealed in the ticket.** Log the
   mismatch before enforcing it; enforcing first could strand a working console.
-- **The `u32` in each problem `PAIR`** is unknown. It is sent as zero and the token carries the
-  meaning, since every message the link app renders goes through `Locale`. One photograph of the popup
-  settles it.
-- **Whether the console tolerates an RMC error on method 4** — see the sign-in section.
+- **Whether the failure message actually reaches the screen.** Both fixes above are traced as far as
+  the event the overlay posts — the problem-code path to `0x115384`, the sign-in refusal to the
+  formatter at `0x13C9E8`. That the posted event is what the sole `UPlayMessageBox` raiser at
+  `0xE8B9C` renders is **inferred**, not walked end to end. A photograph of the screen settles it.
+- **A taken username cannot stop registration from inside the reply.** The problem list controls the
+  *message* and not the *outcome*: the completion poll writes `+0x84 = 2` before it examines the list,
+  and the problem branch never revises it, so the screen shows the right sentence and advances anyway.
+  Whether anything else can refuse a registration is not established.
+- **The link app never listens for its own error event.** The overlay raises `UplayLinkAppError` from
+  two sites; `UplayLinkApp.feu` registers no handler for it and the string does not occur in the file.
+  That is a defect in the shipped disc build, with no server involved, and it is why a failure that
+  does reach the controller presents as a frozen spinner rather than a message.

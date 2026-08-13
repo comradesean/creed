@@ -118,29 +118,29 @@ type UbiAccountManagement struct {
 	// player on an account they did not sign in to. A wrong password and a
 	// username that does not exist both produced that.
 	//
-	// **It is now established that a refusal is tolerated**, in the overlay's
-	// own binary:
+	// A refusal is survivable -- an error here does not kill the sequencer the
+	// way one on method 3 does, because methods 1, 4, 5 and 6 belong to the
+	// link app controller rather than the boot sequencer, and its Update
+	// (0x14844C in UPlayBrowser.ppu.elf, runtime) branches on the failure
+	// state explicitly in every step it owns.
 	//
-	//   - The generic completion poll's failure branch at 0x13B728 reads the
-	//     error from CallContext+0x2C, splits it into facility and code, and
-	//     calls the filter at 0x13ABA8. On a non-zero answer it branches to
-	//     0x13B7F4, which returns **without** setting +0x84, so the sequencer
-	//     lives. Only the fall-through sets +0x84 = 3 and raises the fatal
-	//     error object.
-	//   - That filter rebuilds 0x80000000 | facility<<16 | code and walks the
-	//     intrusive list whose sentinel is RVOS+0xA4, which the Connect
-	//     operation fills with exactly 0x80030064 and 0x80030065.
+	// **What was got wrong for a long time is which error to send.** The
+	// tolerated pair {0x80030064, 0x80030065} is registered on the online
+	// services instance during Connect (0x13614C) and consulted by the generic
+	// completion poll (0x13ABC8), so it does cover this method -- that much was
+	// the open question and the answer is yes. But "tolerated" does not mean
+	// "the step never completes", which is what this comment claimed and what
+	// the behaviour was built on. The filter's success arm at 0x13ACD4 writes
+	// +0x84 = 2, the *success* value. The message is shown and the screen
+	// advances behind it, which is why a wrong password still reached the
+	// welcome frame and its "Congratulations, you now have your very own
+	// Ubisoft account!" title.
 	//
-	// The list hangs off the RVOS instance and the branch that consults it is
-	// the generic one, so it covers every call on that instance rather than
-	// only Login -- which was the open question. The two codes this handler
-	// returns are those two codes.
+	// So the refusal is sent as rmc.ErrUbiAccountNotFound, which renders the
+	// same sentence and is not on the tolerated list. See its documentation.
 	//
-	// Tolerated means the step never completes, not that a message is shown:
-	// the operation is left where it was, so the sign-in screen does not
-	// advance. That is the correct outcome for a wrong password. Setting this
-	// false restores the old behaviour, which never signed anybody in either --
-	// it only lied about it.
+	// Setting this false answers success instead, which never signed anybody in
+	// either -- it only lied about it.
 	RejectBadPassword bool
 }
 
@@ -465,10 +465,13 @@ func (u *UbiAccountManagement) signin(ctx *rmc.Context, req *rmc.Message) ([]byt
 	if !u.RejectBadPassword {
 		return nil, nil
 	}
-	if result == SigninUnknownUser {
-		return nil, rmc.Error(rmc.ErrRendezVousInvalidUsername)
-	}
-	return nil, rmc.Error(rmc.ErrRendezVousInvalidPassword)
+
+	// One code for both, and deliberately. The client renders "The Ubisoft
+	// account you entered does not exist. Please double check the username and
+	// password, then try again." for either, so distinguishing them on the wire
+	// would tell an attacker which half they got right and would change nothing
+	// the player sees.
+	return nil, rmc.Error(rmc.ErrUbiAccountNotFound)
 }
 
 // createAccount handles method 1, the registration screen's Accept button.
@@ -498,7 +501,7 @@ func (u *UbiAccountManagement) createAccount(ctx *rmc.Context, req *rmc.Message)
 			"peer", ctx.Peer, "err", err, "body", fmt.Sprintf("%x", req.Body))
 
 		w := qtypes.NewWriter()
-		writeAccountResult(w, nil, []UbiAccountProblem{{Token: TokenInvalidParameter}})
+		writeAccountResult(w, nil, []UbiAccountProblem{ProblemInvalidParameter})
 		return w.Bytes(), nil
 	}
 
@@ -542,13 +545,13 @@ func (u *UbiAccountManagement) register(ctx *rmc.Context, a RegisteredAccount, p
 		// pretending the account exists and failing at the next sign-in.
 		ctx.Logger().Warn("uplay account creation refused, no player database",
 			"peer", ctx.Peer, "username", a.Username)
-		return []UbiAccountProblem{{Token: TokenLspError}}
+		return []UbiAccountProblem{ProblemLspError}
 	}
 
 	problems, err := u.Register(ctx.Context(), ctx.Account.PID, a, password)
 	if err != nil {
 		ctx.Logger().Error("creating the ubisoft account failed", "peer", ctx.Peer, "err", err)
-		return []UbiAccountProblem{{Token: TokenLspError}}
+		return []UbiAccountProblem{ProblemLspError}
 	}
 	return problems
 }
@@ -564,17 +567,18 @@ func (u *UbiAccountManagement) register(ctx *rmc.Context, a RegisteredAccount, p
 func (u *UbiAccountManagement) validate(a RegisteredAccount, password string) []UbiAccountProblem {
 	var problems []UbiAccountProblem
 
-	switch n := len(a.Username); {
-	case n == 0:
-		problems = append(problems, UbiAccountProblem{Token: TokenMissingParameter})
-	case n < 3 || n > 15:
-		problems = append(problems, UbiAccountProblem{Token: TokenUsernameNotAvailable})
+	// An empty username and one of the wrong length are the same rule broken,
+	// and the message for it names the rule, so both are answered with it. The
+	// alternative, MissingParameter, has no code of its own and would reach the
+	// player as InvalidParameter, which tells them nothing.
+	if n := len(a.Username); n < 3 || n > 15 {
+		problems = append(problems, ProblemUsernameFormat)
 	}
 
 	at := strings.LastIndex(a.Email, "@")
 	dot := strings.LastIndex(a.Email, ".")
 	if len(a.Email) < 5 || at < 1 || dot < 4 || dot < at {
-		problems = append(problems, UbiAccountProblem{Token: TokenEmailWrongFormat})
+		problems = append(problems, ProblemEmailWrongFormat)
 	}
 
 	var digit, other bool
@@ -586,10 +590,10 @@ func (u *UbiAccountManagement) validate(a RegisteredAccount, password string) []
 		}
 	}
 	if !digit || !other {
-		problems = append(problems, UbiAccountProblem{Token: TokenPasswordWrongFormat})
+		problems = append(problems, ProblemPasswordWrongFormat)
 	}
 	if a.Username != "" && strings.Contains(strings.ToLower(password), strings.ToLower(a.Username)) {
-		problems = append(problems, UbiAccountProblem{Token: TokenPasswordWithinUsername})
+		problems = append(problems, ProblemPasswordWithinUsername)
 	}
 
 	return problems
@@ -598,35 +602,53 @@ func (u *UbiAccountManagement) validate(a RegisteredAccount, password string) []
 // UbiAccountProblem is one entry of the {u32, string} list that every
 // validating method on this protocol answers with.
 //
-// The string is a token from the link app's own error table, which sits at
-// 0x487F40 in the browser executable and holds exactly the vocabulary this
-// screen can render: UsernameNotAvailable, EmailNotAvailable,
-// PasswordWrongFormat, PasswordWithinUsername and the rest. That these pairs
-// are how a validation failure is reported is **inferred** from that table
-// existing next to this protocol's code, not read.
+// **The number is the message and the string is never read.** This was believed
+// to be the other way round for a long time, and getting it backwards is why
+// every problem this server has ever reported rendered as the username-format
+// rules regardless of which token it carried.
 //
-// What the number means is **not established**. It is sent as zero, on the
-// reasoning that the link app renders every message it shows by looking the
-// string up in its locale table, so the token is the payload and the number is
-// decoration. One look at the popup settles it: a translated sentence means the
-// token is being used, a raw token or an empty box means it is not.
+// The client's accessor for a list entry, 0x2FAF7C in UPlayBrowser.ppu.elf
+// (runtime), returns the u32 at +4 and nothing else. That value indexes a
+// switch at 0x13AD48-0x13ADAC which picks one of nine keys compiled into the
+// overlay and looks it up in its own "LinkApp" locale section. The string at
+// +8 is touched by exactly one piece of code: the destructor that frees the
+// list. So the token cannot reach the player, and an unrecognised number falls
+// through to InvalidParameter rather than showing anything of ours.
+//
+// The Token field is kept because it is what our logs read back, and because it
+// records which message was meant.
 type UbiAccountProblem struct {
 	Code  uint32
 	Token string
 }
 
-// The tokens the link app has strings for. Anything outside this set will
-// render as itself or as nothing.
-const (
-	TokenUsernameNotAvailable   = "UsernameNotAvailable"
-	TokenEmailNotAvailable      = "EmailNotAvailable"
-	TokenEmailWrongFormat       = "EmailWrongFormat"
-	TokenPasswordWrongFormat    = "PasswordWrongFormat"
-	TokenPasswordWithinUsername = "PasswordWithinUsername"
-	TokenUbiAccountNotFound     = "UbiAccountNotFound"
-	TokenInvalidParameter       = "InvalidParameter"
-	TokenMissingParameter       = "MissingParameter"
-	TokenLspError               = "LspError"
+// The problems this screen can be made to show, as the number that selects each
+// one. Codes 1, 4, 6 and anything from 11 up are not mapped and render as
+// InvalidParameter.
+//
+// Two of these are worth knowing about:
+//
+// ProblemUsernameNotAvailable is the only code that consults the qList<String>
+// of alternative names -- 0x13ADB0 falls through into a loop at 0x13ADE0 that
+// appends each suggestion to the sentence, newline separated. Send any other
+// code and the suggestions are never looked at.
+//
+// ProblemMissingParameter and ProblemLspError have no number of their own: the
+// link app has both strings, but only its error formatter can reach them, from
+// an RMC error rather than from this list. They are here so a caller can say
+// what it meant; on the wire they render as InvalidParameter.
+var (
+	ProblemUsernameFormat         = UbiAccountProblem{Code: 0, Token: "IGA_Creation_UsernameFormat"}
+	ProblemPasswordWrongFormat    = UbiAccountProblem{Code: 2, Token: "PasswordWrongFormat"}
+	ProblemEmailWrongFormat       = UbiAccountProblem{Code: 3, Token: "EmailWrongFormat"}
+	ProblemFailedValidation       = UbiAccountProblem{Code: 5, Token: "IGA_Error_failedvalidation5_5"}
+	ProblemPasswordWithinUsername = UbiAccountProblem{Code: 7, Token: "PasswordWithinUsername"}
+	ProblemUsernameNotAvailable   = UbiAccountProblem{Code: 8, Token: "UsernameNotAvailable"}
+	ProblemEmailNotAvailable      = UbiAccountProblem{Code: 10, Token: "EmailNotAvailable"}
+
+	ProblemInvalidParameter = UbiAccountProblem{Code: 1, Token: "InvalidParameter"}
+	ProblemMissingParameter = UbiAccountProblem{Code: 1, Token: "MissingParameter"}
+	ProblemLspError         = UbiAccountProblem{Code: 1, Token: "LspError"}
 )
 
 // readUbiAccount reads the structure the registration screen sends.
@@ -777,7 +799,7 @@ func (u *UbiAccountManagement) unknown6(ctx *rmc.Context, req *rmc.Message) ([]b
 
 	var problems []UbiAccountProblem
 	if taken, _ := u.taken(ctx, name, ""); taken {
-		problems = append(problems, UbiAccountProblem{Token: TokenUsernameNotAvailable})
+		problems = append(problems, ProblemUsernameNotAvailable)
 	}
 
 	ctx.Logger().Info("uplay account name checked",
@@ -804,7 +826,7 @@ func (u *UbiAccountManagement) unknown7(ctx *rmc.Context, req *rmc.Message) ([]b
 	// pair the "password must not contain the username" rule needs.
 	var problems []UbiAccountProblem
 	if second != "" && strings.Contains(strings.ToLower(first), strings.ToLower(second)) {
-		problems = append(problems, UbiAccountProblem{Token: TokenPasswordWithinUsername})
+		problems = append(problems, ProblemPasswordWithinUsername)
 	}
 
 	ctx.Logger().Info("uplay account method 7 called",
@@ -824,7 +846,7 @@ func (u *UbiAccountManagement) unknown8(ctx *rmc.Context, req *rmc.Message) ([]b
 	// the e-mail half of the same availability question method 6 asks.
 	var problems []UbiAccountProblem
 	if _, taken := u.taken(ctx, "", value); taken {
-		problems = append(problems, UbiAccountProblem{Token: TokenEmailNotAvailable})
+		problems = append(problems, ProblemEmailNotAvailable)
 	}
 
 	ctx.Logger().Info("uplay account method 8 called",

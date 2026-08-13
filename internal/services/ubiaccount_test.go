@@ -95,7 +95,7 @@ func TestNameCheckAnswersAvailable(t *testing.T) {
 // decode rather than reporting the failure.
 func TestAccountResultIsCompleteBeforeTheProblems(t *testing.T) {
 	w := qtypes.NewWriter()
-	writeAccountResult(w, nil, []UbiAccountProblem{{Token: TokenUsernameNotAvailable}})
+	writeAccountResult(w, nil, []UbiAccountProblem{ProblemUsernameNotAvailable})
 
 	r := qtypes.NewReader(w.Bytes())
 	// Fourteen fields, in the order UbiAccount.write puts them.
@@ -138,10 +138,12 @@ func TestAccountResultIsCompleteBeforeTheProblems(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the problem token: %v", err)
 	}
-	// The number's meaning is not established; the token is what the link app
-	// has a string for.
-	if code != 0 || token != TokenUsernameNotAvailable {
-		t.Errorf("problem = {%d, %q}, want {0, %q}", code, token, TokenUsernameNotAvailable)
+	// The number is the message. 8 is the code that makes the screen say "The
+	// username you entered is not available"; the token beside it is never read
+	// by the client and is carried for our logs.
+	want := ProblemUsernameNotAvailable
+	if code != want.Code || token != want.Token {
+		t.Errorf("problem = {%d, %q}, want {%d, %q}", code, token, want.Code, want.Token)
 	}
 	if r.Remaining() != 0 {
 		t.Errorf("%d bytes left over", r.Remaining())
@@ -323,36 +325,77 @@ func TestRegistrationRulesMatchTheScreen(t *testing.T) {
 		t.Errorf("a registration the screen accepted was refused: %+v", problems)
 	}
 
+	// The want is compared on Code, not Token, because Code is the field the
+	// client reads and so the only one that decides what the player is told.
 	for _, c := range []struct {
 		name     string
 		account  RegisteredAccount
 		password string
-		want     string
+		want     UbiAccountProblem
 	}{
-		{"a username of two", RegisteredAccount{Username: "ab", Email: "111@gmail.com"}, "1234567a", TokenUsernameNotAvailable},
-		{"a username of sixteen", RegisteredAccount{Username: "abcdefghijklmnop", Email: "111@gmail.com"}, "1234567a", TokenUsernameNotAvailable},
-		{"an e-mail with no at", RegisteredAccount{Username: "comradesean", Email: "gmail.com"}, "1234567a", TokenEmailWrongFormat},
-		{"a password of only digits", ok, "12345678", TokenPasswordWrongFormat},
-		{"a password of only letters", ok, "abcdefgh", TokenPasswordWrongFormat},
-		{"a password holding the username", ok, "comradesean1", TokenPasswordWithinUsername},
+		{"an empty username", RegisteredAccount{Email: "111@gmail.com"}, "1234567a", ProblemUsernameFormat},
+		{"a username of two", RegisteredAccount{Username: "ab", Email: "111@gmail.com"}, "1234567a", ProblemUsernameFormat},
+		{"a username of sixteen", RegisteredAccount{Username: "abcdefghijklmnop", Email: "111@gmail.com"}, "1234567a", ProblemUsernameFormat},
+		{"an e-mail with no at", RegisteredAccount{Username: "comradesean", Email: "gmail.com"}, "1234567a", ProblemEmailWrongFormat},
+		{"a password of only digits", ok, "12345678", ProblemPasswordWrongFormat},
+		{"a password of only letters", ok, "abcdefgh", ProblemPasswordWrongFormat},
+		{"a password holding the username", ok, "comradesean1", ProblemPasswordWithinUsername},
 	} {
 		problems := u.validate(c.account, c.password)
 		var found bool
 		for _, p := range problems {
-			found = found || p.Token == c.want
+			found = found || p.Code == c.want.Code
 		}
 		if !found {
-			t.Errorf("%s: got %+v, want one of them to be %s", c.name, problems, c.want)
+			t.Errorf("%s: got %+v, want one of them to carry code %d (%s)",
+				c.name, problems, c.want.Code, c.want.Token)
+		}
+	}
+}
+
+// Every problem the server can report must carry a code the client's switch
+// recognises, because the token beside it is never read: an unmapped code
+// renders as InvalidParameter and tells the player nothing about what they got
+// wrong. This is the assertion that would have caught the original defect,
+// where every problem went out as code 0 and rendered as the username rules.
+func TestEveryProblemCarriesAMappedCode(t *testing.T) {
+	// The nine keys the switch at 0x13AD48-0x13ADAC can pick, by the code that
+	// picks each.
+	mapped := map[uint32]bool{0: true, 2: true, 3: true, 5: true, 7: true, 8: true, 9: true, 10: true}
+
+	for _, p := range []UbiAccountProblem{
+		ProblemUsernameFormat,
+		ProblemPasswordWrongFormat,
+		ProblemEmailWrongFormat,
+		ProblemFailedValidation,
+		ProblemPasswordWithinUsername,
+		ProblemUsernameNotAvailable,
+		ProblemEmailNotAvailable,
+	} {
+		if !mapped[p.Code] {
+			t.Errorf("%s carries code %d, which the client does not map; it would render as InvalidParameter",
+				p.Token, p.Code)
+		}
+	}
+
+	// These three are deliberately unmapped: the link app has the strings but
+	// only its error formatter can reach them, from an RMC error rather than
+	// from this list. Asserted so that stops being a surprise.
+	for _, p := range []UbiAccountProblem{ProblemInvalidParameter, ProblemMissingParameter, ProblemLspError} {
+		if mapped[p.Code] {
+			t.Errorf("%s carries code %d, which is mapped; it was meant to fall through to InvalidParameter",
+				p.Token, p.Code)
 		}
 	}
 }
 
 // A wrong password must not sign anybody in, and must say so.
 //
-// Both halves are asserted because the second was got wrong: answering success
-// left nothing signed in, which is the part that matters, but the console took
-// it at its word and congratulated the player on an account they had not signed
-// in to. Refusing is now the default and is known to be tolerated.
+// Both halves are asserted because the second was got wrong twice: first by
+// answering success, which left nothing signed in but let the console
+// congratulate the player on an account they had not signed in to, and then by
+// refusing with a *tolerated* error, which the client reports to its caller as
+// success and which therefore congratulated them just the same.
 func TestAWrongPasswordSignsNobodyIn(t *testing.T) {
 	var signedIn bool
 	result := SigninBadPassword
@@ -380,21 +423,28 @@ func TestAWrongPasswordSignsNobodyIn(t *testing.T) {
 		t.Error("a wrong password signed the console in")
 	}
 
-	// And when it refuses, it must refuse with one of exactly two codes.
+	// And when it refuses, it must refuse with a code the client does *not*
+	// tolerate.
 	//
-	// This is not a preference. The overlay's Connect operation registers
-	// 0x80030064 and 0x80030065 into the tolerated-error list at RVOS+0xA4, and
-	// the failure branch at 0x13B728 kills the sequencer for anything else. Any
-	// other code here is a console that has to be restarted, so the values are
-	// asserted rather than the mere fact of an error.
+	// This is not a preference, and it is the inverse of what this test asserted
+	// first. 0x80030064 and 0x80030065 are the pair the overlay's Connect
+	// operation registers into its tolerated list at RVOS+0xA4, and the filter's
+	// success arm at 0x13ACD4 answers a tolerated error by writing +0x84 = 2 --
+	// the success value. The message is shown and the screen advances behind it,
+	// which is exactly the congratulation this test exists to prevent.
+	//
+	// 0x80090004 renders the same sentence through the error formatter at
+	// 0x13BC8C and is not on that list, so the step fails and the sign-in screen
+	// stays put. Both failure kinds use it: the client says the same thing for
+	// either, so telling them apart on the wire would only help an attacker.
 	u.RejectBadPassword = true
 	for _, c := range []struct {
 		name   string
 		result SigninResult
 		want   uint32
 	}{
-		{"a wrong password", SigninBadPassword, rmc.ErrRendezVousInvalidPassword},
-		{"a username that does not exist", SigninUnknownUser, rmc.ErrRendezVousInvalidUsername},
+		{"a wrong password", SigninBadPassword, rmc.ErrUbiAccountNotFound},
+		{"a username that does not exist", SigninUnknownUser, rmc.ErrUbiAccountNotFound},
 	} {
 		result = c.result
 		_, err := callUbi(t, u, MethodUbiSignin,
@@ -409,7 +459,8 @@ func TestAWrongPasswordSignsNobodyIn(t *testing.T) {
 			continue
 		}
 		if uint32(code) != c.want {
-			t.Errorf("%s answered %#08x, want %#08x -- only 0x80030064 and 0x80030065 are tolerated",
+			t.Errorf("%s answered %#08x, want %#08x -- 0x80030064 and 0x80030065 are tolerated, "+
+				"and a tolerated error reports success and lets the screen advance",
 				c.name, uint32(code), c.want)
 		}
 	}

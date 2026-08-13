@@ -122,6 +122,27 @@ const (
 	ErrRendezVousInvalidUsername    uint32 = 0x80030064
 	ErrRendezVousInvalidPassword    uint32 = 0x80030065
 	ErrRendezVousNotAuthenticated   uint32 = 0x80030063
+
+	// ErrUbiAccountNotFound refuses a sign-in in the one way the link app
+	// both explains to the player and acts on.
+	//
+	// Facility 9's identity is not established -- it is not one of the
+	// facilities named anywhere in this project -- but three of its codes are
+	// mapped by the overlay's own error formatter (0x13BC8C in
+	// UPlayBrowser.ppu.elf, runtime) onto link app messages: 3 is
+	// MissingParameter, 8 is InvalidParameter, and **4 is UbiAccountNotFound**,
+	// "The Ubisoft account you entered does not exist. Please double check the
+	// username and password, then try again."
+	//
+	// The two RendezVous codes above render that same sentence, through facility
+	// 3 codes 100 and 101, and are the obvious choice -- but they are the pair
+	// the client registers as *tolerated* during Connect, and a tolerated error
+	// is reported to the caller as success (+0x84 = 2 at 0x13ACD4). The screen
+	// then advances behind the message and congratulates the player. This code
+	// is not on that list, so the failure stands: +0x84 = 3, and the sign-in
+	// step returns the link app controller to idle without advancing.
+	ErrUbiAccountNotFound uint32 = 0x80090004
+
 	ErrGameSessionInvalidSessionKey uint32 = 0x80120003
 	ErrGameSessionNoPublicSlotLeft  uint32 = 0x80120006
 	ErrGameSessionNoPrivateSlotLeft uint32 = 0x80120007
