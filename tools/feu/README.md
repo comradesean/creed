@@ -73,6 +73,9 @@ the server rewrites `<BigFile Size=…>` for itself but not that one.
 
 ## Building the package we serve
 
+The full account of every edit, with the hashes to check a rebuild against, is
+[docs/uplay-package.md](../../docs/uplay-package.md). The short version:
+
 `assets/uplay/content/Packages/1.0.1/` is the sunset package with our edits applied. It is gitignored
 (Ubisoft's asset, and re-downloadable), so the pristine copy is kept beside it in
 `assets/uplay/package-original/` and the build is reproducible from that:

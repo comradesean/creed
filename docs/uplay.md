@@ -8,6 +8,7 @@ Everything established about the Uplay rewards path, including what turned out t
 |---|---|
 | `UplayWin.GetRewards` (RMC `0x78` m5) | implemented, served from the player database |
 | `UplayWin` method 7 | solved: a list of actions. Implemented from the catalog, completions marked |
+| The overlay package | bootstrap restored, hover fixed, splash recovered — see [uplay-package.md](uplay-package.md) |
 | `UplayWin` method 11 | solved: it returns one string, and any well-formed string is accepted |
 | Every other arm of `0x78` | reply shapes read; see the table under [The RMC side](#the-rmc-side) |
 | Overlay login | already succeeds. Read live: login status 2, gate byte 1 -- the console is signed in |
