@@ -45,11 +45,15 @@ In rough order of cost:
 
 1. **Video of the retail store in another language.** This is how the English text was recovered, and
    it is the only method so far that produced anything provably right.
-2. **The CDN.** `static8.cdn.ubi.com` still answers — it returned a real 404 for a malformed path
-   during the artwork work, which means it is reachable rather than dead. Whether
-   `UPlay10/Localized/fr-fr.xml` and its siblings are still served is a single request each and has
-   not been tried. Those would only fix the **chrome**, not the reward text, but they are cheap and
-   would tell us how much of the localisation surface survives.
+2. ~~**The CDN.**~~ **Tried, and answered.** All sixteen siblings of `en-us.xml` are still served from
+   `http://static8.cdn.ubi.com/u/Uplay/UPlay10/Localized/` — `da-dk`, `de-de`, `en-au`, `en-ca`,
+   `en-gb`, `es-es`, `fr-ca`, `fr-fr`, `it-it`, `nl-nl`, `no-no`, `pl-pl`, `pt-br`, `pt-pt`, `ru-ru`,
+   `se-se`. **None of them contains a reward name.**
+
+   So the whole localisation surface survived, and it confirms the finding rather than softening it:
+   Ubisoft's per-language tables are complete, still online, and still have nothing to say about
+   rewards. Mirroring them would localise the chrome for sixteen more languages and leave every
+   reward name English. That is worth doing on its own -- it is a download -- but it is not this.
 3. A surviving Uplay database dump or a PC reference server with a populated reward table. Not known
    to exist.
 
