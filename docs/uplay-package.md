@@ -43,17 +43,25 @@ The built artefacts are force-added on a branch of their own:
 git checkout uplay-package
 ```
 
-**The branch is orphaned.** It shares no history with `master` — it is five commits, each holding
+**The branch is orphaned.** It shares no history with `master` — it is six commits, each holding
 nothing but `Main.pkz.cpf` and `Main.pkg`, so checking it out gets you the package and none of the
 source tree. One commit per stage, with its checksums in the commit message:
 
-| commit | contains | `Main.pkz.cpf` sha1 |
-|---|---|---|
-| `f1ef6f9` | edits 1–3: bootstrap, highlight, splash | `89b48395322aa2589f39fa861cd3575fdb34828b` |
-| `afdbd03` | + edit 4: the account strip | `bbdbffd2e3a268eb5f6a4c2d16a4e45ad86fe158` |
-| `6f87f9b` | + edits 5–6: the avatar, optional | `2ed6fdb9d0e71ff940fc3f6f3d7eab61b7cc4be0` |
-| `0913014` | + edit 7: the Uplay logo | `bb495a65b649ce65af0b692e7e5cbd083717f146` |
-| `9591630` | + edit 8: the button-prompt bar | `a18798d83a590c0cfe1d8a63564eda3d42bac8db` |
+| commit | contains | strip `y` | `Main.pkz.cpf` sha1 |
+|---|---|---:|---|
+| `f1ef6f9` | edits 1–3: bootstrap, highlight, splash | — | `89b48395322aa2589f39fa861cd3575fdb34828b` |
+| `afdbd03` | + edit 4: the account strip | 70 | `bbdbffd2e3a268eb5f6a4c2d16a4e45ad86fe158` |
+| `6f87f9b` | + edits 5–6: the avatar, optional | 70 | `2ed6fdb9d0e71ff940fc3f6f3d7eab61b7cc4be0` |
+| `0913014` | + edit 7: the Uplay logo | 70 | `bb495a65b649ce65af0b692e7e5cbd083717f146` |
+| `9591630` | + edit 8: the button-prompt bar | 70 | `a18798d83a590c0cfe1d8a63564eda3d42bac8db` |
+| `143c70b` | the same, restruck at `y = 56` | **56** | `64af7d6ced19e70001e86c4f960987f5c6d1eb75` |
+
+**Only the tip is current.** The five commits below it were built before the strip's y was measured
+(edit 4), so they carry `y = 70` and their checksums do not match the per-edit tables further down
+this document, which were recomputed at 56. They are kept as history, not as installable stages: to
+install an intermediate stage as it would be built today, follow that edit's own "just this edit"
+recipe rather than checking out its commit. `143c70b` is the only commit that agrees with the rest of
+this document.
 
 **Build on `master`, never on the branch.** The branch has no tools on it at all now, which is the
 point: there is nothing there to build with, and nothing to go stale. An earlier version of this
