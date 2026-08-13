@@ -28,10 +28,10 @@ Outputs:
 
 | file | bytes | sha1 |
 |---|---:|---|
-| `Main/Main.feu` after patching | 712,269 | `2d61abd4b4b6b087bc01635e4b604d3924efd66c` |
+| `Main/Main.feu` after patching | 712,216 | `0bdcfec5fa22c8cc9f432550c75abb699b10bd1c` |
 | `Main/config.xml` after patching | 3,311 | `49414e8979f2c2587d6439bcb93e2166b8c533ee` |
-| `Packages/1.0.1/Main.pkz.cpf` | 2,053,106 | `fc76808026555fbff589832c042bdb7fd4292761` |
-| `Packages/1.0.1/Main.pkg` | 6,730 | `4a4d6ee9c21d7e67f279996ac37e509fe06e0464` |
+| `Packages/1.0.1/Main.pkz.cpf` | 2,053,101 | `be66dc33f94ec4e94ca508e16d67bd699ba8df49` |
+| `Packages/1.0.1/Main.pkg` | 6,730 | `0ad3d49aebf09bec1d0c7ce59e82b5584090a014` |
 
 The three-edit build these numbers replaced was `Main.feu` 712,189
 (`75b5725f62ea8fd1787ef826f0588839368bdaa5`) in a 2,053,078-byte archive
@@ -61,7 +61,7 @@ go run ./cmd/gearbig extract assets/uplay/package-original/Main.pkz.cpf "$B"
 
 python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/tmp.feu"
 python3 tools/feu/highlight_format.py     "$B/tmp.feu"       "$B/tmp2.feu"
-python3 tools/feu/add_stage_placements.py "$B/tmp2.feu"      "$B/tmp3.feu"
+python3 tools/feu/add_stage_placements.py "$B/tmp2.feu"      "$B/tmp3.feu" --avatar-only
 python3 tools/feu/show_ps3_avatar.py      "$B/tmp3.feu"      "$B/Main/Main.feu"
 rm "$B/tmp.feu" "$B/tmp2.feu" "$B/tmp3.feu"
 
@@ -78,7 +78,7 @@ Then the manifest — three numbers, and the server rewrites only one of them fo
 |---|---:|---:|
 | `<File Size=…>Main\Main.feu</File>` | 710244 | **712269** |
 | `<File Size=…>Main\Bitmaps/old_gen_redirect.png</File>` | 165328 | **120827** |
-| `<BigFile Size=…>` | 2092945 | **2053106** |
+| `<BigFile Size=…>` | 2092945 | **2053101** |
 
 `patchManifest` rewrites `<BigFile Size=…>` as the package is served, because patching `config.xml`
 in flight changes the compressed length. It does **not** touch the per-file sizes, so those two must
@@ -238,16 +238,21 @@ tags, at depths 1, 3, 5, 7, 9, 11 and 19; depths 13, 15 and 17 are vacant. `mapI
 stores a mapping whatever its value is, so `AvatarPanel.container` is `undefined` and every write it
 makes is silently discarded. `bottomNavigationView` and `uPlayLogo` are missing the same way.
 
-**Edit.** Three `PlaceObject2` tags appended after the last root placement, at `0xC563`:
+**Edit.** `PlaceObject2` tags appended after the last root placement, at `0xC563`. Tag order does not
+have to follow depth order — the display list sorts by depth — so they go at the end regardless. The
+SWF `FileLength` at `0x04` is the only field that spans the insertion.
 
 ```
-depth 13  char 593  avatarPanelView
-depth 15  char 278  bottomNavigationView
+depth  8  char 593  avatarPanelView          <- between bgView (7) and carouselContainer (9)
+depth 15  char 278  bottomNavigationView     <- --avatar-only omits these two
 depth 17  char 278  uPlayLogo
 ```
 
-Tag order does not have to follow depth order — the display list sorts by depth, so `Splash` at 19
-stays on top. 80 bytes, and the SWF `FileLength` at `0x04` is the only field that spans the insertion.
+**Depth 8 is read off the console, not guessed.** The vacant root depths are 13, 15 and 17, sitting
+between `pagePanel` (11) and `Splash` (19), which looks like the obvious home for three deleted
+placements. It is wrong for this one: at 13 the account strip draws *over* the carousel, and it
+belongs behind it. That also undermines the depths chosen for the other two, which are guesses kept
+only because there is nothing better to guess.
 
 **Only the first restores authored art.** `bottomNavigationView` and `uPlayLogo` are not exported
 under any character, so there is nothing of theirs to place; they are given character 278, the empty

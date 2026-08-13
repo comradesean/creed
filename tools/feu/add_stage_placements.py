@@ -41,11 +41,20 @@ import argparse
 import struct
 import sys
 
-# The placements to add, as (name, character, depth). Depths 13, 15 and 17 are
-# vacant on the root timeline, sitting between `pagePanel` (11) and `Splash`
-# (19), which is where three deleted placements would have been.
+# The placements to add, as (name, character, depth).
+#
+# Depth is z-order: the display list is sorted by it regardless of the order the
+# tags appear in. The account strip goes at **8**, between `bgView` (7) and
+# `carouselContainer` (9), because it belongs *behind* the carousel -- confirmed
+# on console, where placing it at 13 drew it over the top.
+#
+# That also says something about the vacant depths. 13, 15 and 17 sit between
+# `pagePanel` (11) and `Splash` (19) and look like the obvious home for three
+# deleted placements, but at least one of the three did not live there. The
+# other two are guesses for the same reason and are kept only because there is
+# nothing better to guess.
 PLACEMENTS = [
-    ("avatarPanelView", 593, 13),
+    ("avatarPanelView", 593, 8),
     ("bottomNavigationView", 278, 15),
     ("uPlayLogo", 278, 17),
 ]
