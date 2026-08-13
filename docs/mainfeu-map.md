@@ -60,7 +60,19 @@ on screen. **[INFER]** Useful smoke test that the SWF really is running and real
 - Registers singletons: `Config`, `Controller`, `SoundController`, `CarouselObject`,
   `ActionCollection`, `GameCollection`, `IconCollection`, `Locale`, `RewardCollection`,
   `UserHistoryCollection`, `UserObject`, `UplayVarObject`, `help.Help` (1362–1375).
-- Hides `avatarPanelView` and `pagePanel` (1376, 1386). **Nothing hides the carousel container.**
+- Hides `pagePanel` (1386). **Nothing hides the carousel container.**
+- Line 1376 sets `_visible = false` on `avatarPanelView` and hides **nothing**, because no instance of
+  that name exists on the stage — see the account-strip note below. It writes a property onto
+  `undefined` and is silently discarded, as is the `mapValue` on 1377 that follows it.
+
+> **The account strip cannot draw in this build.** `avatarPanelView` is exported (character 593) and
+> **never placed**: the root timeline has seven `PlaceObject2` tags — `bgView`, `carouselContainer`,
+> `pagePanel`, `Splash` and three unnamed video containers — at depths 1, 3, 5, 7, 9, 11 and 19, with
+> depths 13, 15 and 17 vacant. No placement of character 593 exists anywhere in the file, and nothing
+> `attachMovie`s it. `AvatarPanel`'s injected container is therefore `undefined`, and `init`, `appear`,
+> `__set__icon`, `__set__userName`, `__set__quote` and `__set__tokens` all write through it without
+> error. `bottomNavigationView` and `uPlayLogo` are missing the same way — mapped by name in
+> `mapInjections`, never placed, never exported at all.
 - Builds `URLMap`, `PageManager`, `Alert`, `PageTitleLabel`; registers 20 URL patterns (1394–1412).
 
 ### 1.2 `UplayContext.startup()` (lines 1415–1433) **[READ]**
@@ -774,7 +786,12 @@ which works because `Locale.getValue` returns the key itself on a miss and logs
   `commingSoonText` (`locale.getValue("Carousel_comingsoon")`) and a grey overlay.
 - `CarouselMenu._selectCurrentIndex/_unselectCurrentIndex` → `LOG.warn("The requested index does not exist")`.
 - `CarouselObject.getCaption` → `LOG.info("[CarouselObject] - Undefined caption")`.
-- `IconCollection.getIcon` → logs a miss and returns undefined.
+- `IconCollection.getIcon` → **neither**, despite appearances. It initialises `r3 = new IconObject()`
+  before the search, so the `r3 == null` test can never hold: the `LOG.info("getIcon : no matches
+  found for id …")` beside it is dead code, and a miss returns an *empty* `IconObject` whose `name`,
+  `imageUrl` and `smallUrl` are all `undefined`. So a bad avatar id is silent and yields a blank
+  picture rather than a logged miss. (`GameCollection.getGameById` does return `undefined` and does
+  log — the two are not symmetrical.)
 - `URLRouter.call` → `"Could not find a match for url (<url>)"`.
 
 ---

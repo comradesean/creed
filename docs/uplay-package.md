@@ -281,3 +281,36 @@ python3 tools/feu/as2.py <extracted>/Main/Main.feu | grep -c '\.font = '        
 
 26 rather than 13 says the bootstrap is restored; 0 font assignments says the hover fix is complete.
 Both are cheap and both fail loudly.
+
+## Backups
+
+The package is **not in git**, deliberately: it is Ubisoft's and `.gitignore` says so. What git carries
+is the checksums, which is enough to detect drift but not to recover from it. Before editing the
+package, copy it somewhere outside the tree and verify:
+
+```
+B=/mnt/f/ClaudeHole/uplay-package-backup/<date>-<what-changed>
+mkdir -p "$B/package-original" "$B/served-Packages-1.0.1"
+cp -p assets/uplay/package-original/Main.pkz.cpf  "$B/package-original/"
+cp -p assets/uplay/package-original/Main.pkg      "$B/package-original/"
+cp -p assets/uplay/content/Packages/1.0.1/Main.pkz.cpf "$B/served-Packages-1.0.1/"
+cp -p assets/uplay/content/Packages/1.0.1/Main.pkg     "$B/served-Packages-1.0.1/"
+(cd "$B" && sha1sum package-original/* served-Packages-1.0.1/* > SHA1SUMS)
+```
+
+Back up **both**. The pristine copy is the input every rebuild runs against, and the served copy is the
+last known-good output — the one actually running. They are not interchangeable: only the second tells
+you what the console was booting when it last worked.
+
+Known-good values, which are also recorded in `.gitignore` beside the rules that ignore these paths:
+
+| file | bytes | sha1 |
+|---|---|---|
+| `package-original/Main.pkz.cpf` | 2,092,945 | `8414b692172d214638f382cae2429a60e60eef51` |
+| `package-original/Main.pkg` | 6,730 | `067b0a3098706a266f78c054b379c9368b24c2bf` |
+| `served/Main.pkz.cpf` | 2,053,078 | `89b48395322aa2589f39fa861cd3575fdb34828b` |
+| `served/Main.pkg` | 6,730 | `3fe567448cd7b50d3bb6bfbde2ff77844502b2c7` |
+
+The pristine package is also re-downloadable from Ubisoft's content host while that lasts, which is the
+stated reason it is ignored rather than committed. It is not a reason to skip the backup: the whole
+point of the mirror is that the CDN will eventually stop.

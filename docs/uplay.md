@@ -1128,6 +1128,92 @@ different call, `UplayWin.GetRewards`, as codes `ACBREWARD02`-`ACBREWARD06`. It 
 in every session ever logged, because `-uplay-grant` has never been run.
 
 
+
+## The account strip, and the avatar
+
+The strip in the top right — avatar, player name, "Playing …", quote and unit balance — never draws,
+and no server change can make it. **The MovieClip it lives in is not on the stage.**
+
+`Main.feu` exports a sprite named `avatarPanelView` (character 593) and never places it. The root
+timeline carries exactly seven `PlaceObject2` tags:
+
+```
+depth  1,  3,  5   three unnamed video containers   (chars 633, 630, 627)
+depth  7           bgView                           (char 637)
+depth  9           carouselContainer                (char 278)
+depth 11           pagePanel                        (char 624)
+depth 19           Splash                           (char 278)
+```
+
+Depths 13, 15 and 17 are vacant, and a scan of every placement in the file finds none of character
+593. `UplayContext.mapInjections` still maps `_contextView.avatarPanelView` to the injection point
+`avatarPanelContainer`, and `Injector.mapValue` stores a mapping whatever its value is, so
+`AvatarPanel.container` is `undefined`. `init`, `appear`, `__set__icon`, `__set__userName`,
+`__set__quote` and `__set__tokens` then all write through `undefined` — no error, no log, no render.
+That silence is why this looked like a data problem for so long.
+
+`bottomNavigationView` and `uPlayLogo` are missing the same way: mapped by name, never placed, and not
+even exported. So the bottom button-prompt bar and the Uplay logo should be absent too — a prediction
+worth checking on the console, because it is the cheapest test of whether the three were removed
+together.
+
+### What the strip would read, once it exists
+
+| piece | where the client gets it | ours |
+|---|---|---|
+| units | `AccountBalance` at the **root** of the bootstrap, not inside `User` | already correct |
+| quote | `Profile/UserProfileData[Field="quote"]/Value`, unescaped | now read from `ubi_profile` |
+| avatar | `Profile[avatar]/Value` → an **id** looked up in `Games/Common/iconList.xml` | now read from `ubi_profile`, default `9` |
+| name | on PS3, `uplayVars.systemUserName`, and only when an `<ExternalAccount>` of type `psn` is present | already sent |
+| game | `<UplayGames><Game><Code>` | already sent |
+
+**The avatar value is an identifier, not a URL.** The overlay builds an icon collection from
+`iconList.xml` and takes the image address from there. The bootstrap previously sent a constant `1`,
+which is Major Joe Sheridan from R.U.S.E. — a real icon, correctly resolved, from the wrong game. `9`
+is the Brotherhood Ezio and `0` the one from AC2. The art is not in our mirror but is still live on
+Ubisoft's content host, so it mirrors itself on first request as long as `-uplay-upstream` is set.
+
+The quote was worse than wrong: the edit page stored it correctly and the bootstrap then overwrote it
+with `""` on every boot, so setting a quote appeared to do nothing.
+
+### Three PS3 gates, in the bytecode
+
+Even on a stage that has the panel, this build suppresses most of the avatar on PS3. Each is a test of
+`platform == "PS3"` that skips the work:
+
+- `AvatarPanelMediator._onCarouselReady` — skips `__set__icon` entirely, so **the picture is never
+  requested on PS3**.
+- `AvatarPanel.appear` — skips the image fade-in, leaving the plate transparent and 156 px out of
+  place; `showQuote()` is *not* skipped.
+- `ProfileDetailPage._setupAvatar` and `ChangeQuotePage._setupAvatar` — return before loading.
+
+So the retail PS3 strip is background, name, "Playing …" and units, with the quote arriving after the
+first navigation and no avatar picture at all. Expecting one there is expecting something this build
+does not do on this platform.
+
+### Choosing an avatar: the page exists and is hidden from PS3 on purpose
+
+This is not the Shop and Share case, where the pages were never built. Both routes are mapped —
+`/profile/changeIcon` and `/profile/changeIcon/:icon` — and both view symbols, `ImagesList` and
+`IconDetailPage`, are exported and complete. `IconDetailPage` posts
+`<Field>Avatar</Field><Value>{id}</Value>`, which is exactly what our profile route already stores.
+
+The only link to it is one entry in the package's `config.xml`:
+
+```xml
+<item platforms="pc,xbox360">
+   <id>SubMenu_ChangeIcon</id>
+   <url>/profile/changeIcon</url>
+</item>
+```
+
+`OpenProfileCommand` filters each item on that attribute, and the test is: no attribute → include;
+attribute containing the platform → include; attribute present and not matching → skip.
+`UPlayVar_Platform` is `PS3`, `"PC,XBOX360".indexOf("PS3")` is `-1`, and the row is never added.
+`platforms` is read in exactly one place in the whole file, and `SubMenu_ChangeIcon` is the only item
+that carries it — the attribute exists to hide this one row on PS3. The locale table nonetheless ships
+`SubMenu_ChangeIcon` = "Change Icon" and an unused `SubMenu_ChooseIcon` = "Choose Icon".
+
 ## The theme is the one reward that installs
 
 `ACBREWARD01`, the Assassin's Creed Brotherhood theme, is not an in-game unlock. It is a `.p3t` the

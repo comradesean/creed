@@ -522,8 +522,10 @@ func (s *Service) handleGetUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	name, email, _ := s.identity(r.Context(), principal, true)
+	avatar, quote := s.profile(r.Context(), principal)
 
-	s.log.InfoContext(r.Context(), "uplay user requested", "principal", principal, "username", name)
+	s.log.InfoContext(r.Context(), "uplay user requested",
+		"principal", principal, "username", name, "avatar", avatar)
 
 	s.write(w, r, user{
 		NS:       contractNS,
@@ -543,11 +545,16 @@ func (s *Service) handleGetUser(w http.ResponseWriter, r *http.Request) {
 		IsUplayUser:     true,
 		OptInUbisoft:    false,
 		OptInThirdParty: false,
-		// Only the timezone is worth sending. An avatar would name an image the
-		// browser then has to fetch, and no avatar art is mirrored; a quote is
-		// the player's own and is empty until they set one.
+		// The avatar is an identifier into iconList.xml, not an image address,
+		// so sending it costs nothing here; the browser resolves it against the
+		// collection it already built. An earlier note said it was omitted
+		// because no avatar art is mirrored, which was true of the mirror and
+		// never true of the reason -- the art is still on Ubisoft's content
+		// host and mirrors itself on first request.
 		Profile: userProfile{Entries: []userProfileField{
 			{Field: "Timezone", Value: "UTC"},
+			{Field: "Avatar", Value: avatar},
+			{Field: "Quote", Value: quote},
 		}},
 	})
 }
