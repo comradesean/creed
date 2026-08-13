@@ -117,6 +117,16 @@ def tag(code, body):
     return struct.pack("<H", (code << 6) | len(body)) + body
 
 
+def external_image(char_id, width, height, name):
+    """Scaleform's tag 254: u16 char, u16 width, u16 height, NUL-terminated name.
+
+    Written long-form even when it would fit short, which is what all 111 of the
+    file's own image tags do.
+    """
+    body = struct.pack("<HHH", char_id, width, height) + name.encode("ascii") + b"\0"
+    return struct.pack("<HI", (TAG_EXTERNALIMAGE << 6) | 0x3F, len(body)) + body
+
+
 def matrix(tx_twips, ty_twips):
     m = Bits()
     m.u(0, 1)                       # HasScale
@@ -237,6 +247,11 @@ def main():
     ap.add_argument("--x", type=float, default=DEFAULT_X)
     ap.add_argument("--y", type=float, default=DEFAULT_Y)
     ap.add_argument("--depth", type=int, default=DEFAULT_DEPTH)
+    ap.add_argument("--probe-new-file", metavar="NAME", default=None,
+                    help="also define a NEW image under NAME, with its tag placed immediately "
+                         "after the carrier's tag rather than at the end of the file, and draw it "
+                         "below the logo as probeNewFile. Tests whether a new file loads when it "
+                         "is declared and packed beside one that works.")
     args = ap.parse_args()
 
     w, h = png_size(args.png)
@@ -279,7 +294,18 @@ def main():
             + sprite(SPRITE_CHAR, SHAPE_CHAR)
             + place(SPRITE_CHAR, args.depth, args.x, args.y, INSTANCE_NAME))
 
-    out = bytearray(d[:last_place]) + blob + bytearray(d[last_place:])
+    img_tag = b""
+    if args.probe_new_file:
+        img_tag = external_image(907, w, h, args.probe_new_file)
+        blob += (define_shape(908, 907, w, h)
+                 + sprite(909, 908)
+                 + place(909, args.depth + 2, args.x, args.y + 150, "probeNewFile"))
+
+    # The carrier's tag ends where its name's NUL ends; the probe's definition
+    # goes immediately after it, so the two sit together in the tag stream.
+    carrier_end = carrier_at + 6 + len(want)
+    out = (bytearray(d[:carrier_end]) + img_tag
+           + bytearray(d[carrier_end:last_place]) + blob + bytearray(d[last_place:]))
     struct.pack_into("<I", out, 4, len(out))
     open(args.dst, "wb").write(out)
 
@@ -287,6 +313,10 @@ def main():
     print(f"  carrier char {carrier_char}: {ow}x{oh} -> {w}x{h}  {args.carrier}")
     print(f"  shape  char {SHAPE_CHAR}, sprite char {SPRITE_CHAR}")
     print(f"  placed at depth {args.depth}, ({args.x:g}, {args.y:g}), named {INSTANCE_NAME}")
+    if args.probe_new_file:
+        print(f"  probe: image char 907 '{args.probe_new_file}' declared at 0x{carrier_end:X}, "
+              f"immediately after the carrier's own tag")
+        print(f"         shape 908, sprite 909, placed at depth {args.depth + 2} as probeNewFile")
     print(f"\nremember: the build must copy the logo over Main/{args.carrier}")
 
 

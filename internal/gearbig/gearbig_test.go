@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/binary"
+	"hash/crc32"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -227,5 +229,143 @@ func TestEditedArchiveIsReEncodedAndValid(t *testing.T) {
 	}
 	if f := b.Find("second.bin"); f == nil || string(f.Data) != "EDITED" {
 		t.Error("the edit did not survive re-encoding")
+	}
+}
+
+// buildHashed makes an archive whose region after the index is the real thing:
+// a CRC-32 of each name, ascending, then a byte each. Index order is that hash
+// order, and layout order is deliberately different again.
+func buildHashed(t *testing.T) []byte {
+	t.Helper()
+
+	// Layout order, which the file list follows.
+	names := []string{FileListName, "second.bin", "first.bin"}
+	data := map[string][]byte{
+		FileListName: []byte(FileListName + "\r\nsecond.bin\r\nfirst.bin\r\n"),
+		"second.bin": []byte("SECOND"),
+		"first.bin":  []byte("FIRST-DATA"),
+	}
+
+	// Index order is ascending hash, which is what the reader searches.
+	order := append([]string(nil), names...)
+	sort.SliceStable(order, func(i, j int) bool {
+		return crc32.ChecksumIEEE([]byte(order[i])) < crc32.ChecksumIEEE([]byte(order[j]))
+	})
+
+	count := len(names)
+	indexEnd := headerSize + count*8 + count*4
+	region := make([]byte, count*5)
+	for i, n := range order {
+		binary.LittleEndian.PutUint32(region[4*i:], crc32.ChecksumIEEE([]byte(n)))
+	}
+
+	at := uint64(indexEnd + len(region))
+	offset := map[string]uint64{}
+	for _, n := range names {
+		offset[n] = at
+		at += uint64(len(data[n]))
+	}
+
+	out := make([]byte, at)
+	copy(out, Magic)
+	binary.LittleEndian.PutUint32(out[0x10:], 111)
+	binary.LittleEndian.PutUint32(out[0x14:], magicWord)
+	binary.LittleEndian.PutUint32(out[0x18:], uint32(count))
+	binary.LittleEndian.PutUint32(out[0x1C:], 4242)
+	for i, n := range order {
+		binary.LittleEndian.PutUint64(out[headerSize+8*i:], offset[n])
+		binary.LittleEndian.PutUint32(out[headerSize+count*8+4*i:], uint32(len(data[n])))
+	}
+	copy(out[indexEnd:], region)
+	for _, n := range names {
+		copy(out[offset[n]:], data[n])
+	}
+	return out
+}
+
+// checkNameTable is the assertion that was missing, and the reason a corrupt
+// archive passed every other check: the reader binary-searches the hashes, so
+// they must each be the CRC of their own name and they must ascend.
+func checkNameTable(t *testing.T, a *Archive) {
+	t.Helper()
+	if !a.Hashed {
+		t.Fatal("archive lost its name table")
+	}
+	for i, f := range a.Files {
+		if want := crc32.ChecksumIEEE([]byte(f.Name)); f.Hash != want {
+			t.Errorf("entry %d %q: hash %#08x, want %#08x", i, f.Name, f.Hash, want)
+		}
+		if i > 0 && f.Hash <= a.Files[i-1].Hash {
+			t.Errorf("entry %d %q breaks hash order: %#08x after %#08x",
+				i, f.Name, f.Hash, a.Files[i-1].Hash)
+		}
+	}
+}
+
+// The region after the index is read as the name table, not as padding.
+func TestNameTableIsParsed(t *testing.T) {
+	a, err := Read(buildHashed(t))
+	if err != nil {
+		t.Fatalf("reading: %v", err)
+	}
+	if len(a.Padding) != 0 {
+		t.Errorf("%d bytes went to Padding; the table should have been parsed", len(a.Padding))
+	}
+	checkNameTable(t, a)
+}
+
+// Adding an entry rebuilds the table. Without this the count and the table
+// disagree, every name past the insertion resolves to the wrong file, and
+// nothing reports it -- which is exactly how a font atlas page came back as a
+// grey rectangle and every glyph on it drew as a solid block.
+func TestAddingAFileRebuildsTheNameTable(t *testing.T) {
+	a, err := Read(buildHashed(t))
+	if err != nil {
+		t.Fatalf("reading: %v", err)
+	}
+	if err := a.Add("third.bin", []byte("THIRD")); err != nil {
+		t.Fatalf("adding: %v", err)
+	}
+	if len(a.Files) != 4 {
+		t.Fatalf("%d entries after adding one to three", len(a.Files))
+	}
+	checkNameTable(t, a)
+
+	// And it survives a write and read back, with every name still on its own
+	// bytes.
+	out, err := a.Write()
+	if err != nil {
+		t.Fatalf("writing: %v", err)
+	}
+	b, err := Read(out)
+	if err != nil {
+		t.Fatalf("re-reading: %v", err)
+	}
+	checkNameTable(t, b)
+	if f := b.Find("third.bin"); f == nil || string(f.Data) != "THIRD" {
+		t.Error("the added entry does not read back as itself")
+	}
+	if f := b.Find("first.bin"); f == nil || string(f.Data) != "FIRST-DATA" {
+		t.Error("an original entry no longer reads back as itself")
+	}
+}
+
+// Reindexing an untouched archive changes nothing, which is what lets a read
+// and write round trip stay byte-exact.
+func TestReindexIsIdempotent(t *testing.T) {
+	raw := buildHashed(t)
+	a, err := Read(raw)
+	if err != nil {
+		t.Fatalf("reading: %v", err)
+	}
+	if err := a.ReindexByName(); err != nil {
+		t.Fatalf("reindexing: %v", err)
+	}
+	out, err := a.Write()
+	if err != nil {
+		t.Fatalf("writing: %v", err)
+	}
+	if !bytes.Equal(raw, out) {
+		t.Error("reindexing an untouched archive changed it")
 	}
 }

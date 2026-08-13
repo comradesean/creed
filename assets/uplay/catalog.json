@@ -100,28 +100,32 @@
       "name": "Welcome to the Brotherhood",
       "description": "Complete the first sequence.",
       "award": 20,
-      "gameCode": "AC_BH_PS3_LT_MULTI_A"
+      "gameCode": "AC_BH_PS3_LT_MULTI_A",
+      "image": "Games/ACB/actions/action1.jpg"
     },
     {
       "code": "ACBACTION02",
       "name": "Recruit an Assassin",
       "description": "Rescue a citizen and recruit them into the Brotherhood.",
       "award": 20,
-      "gameCode": "AC_BH_PS3_LT_MULTI_A"
+      "gameCode": "AC_BH_PS3_LT_MULTI_A",
+      "image": "Games/ACB/actions/action2.jpg"
     },
     {
       "code": "ACBACTION03",
       "name": "Rome Rebuilt",
       "description": "Renovate every shop in one district.",
       "award": 30,
-      "gameCode": "AC_BH_PS3_LT_MULTI_A"
+      "gameCode": "AC_BH_PS3_LT_MULTI_A",
+      "image": "Games/ACB/actions/action3.jpg"
     },
     {
       "code": "ACBACTION04",
       "name": "First Blood",
       "description": "Win a multiplayer session.",
       "award": 40,
-      "gameCode": "AC_BH_PS3_LT_MULTI_A"
+      "gameCode": "AC_BH_PS3_LT_MULTI_A",
+      "image": "Games/ACB/actions/action4.jpg"
     }
   ]
 }

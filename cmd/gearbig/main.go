@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -42,6 +43,14 @@ type savedIndex struct {
 	Order      []string `json:"order"`
 	Offsets    []uint64 `json:"offsets"`
 	Sizes      []uint32 `json:"sizes"`
+
+	// Hashed says the region after the index is the archive's name table, and
+	// Flags is its second half, one byte per entry in index order. The hashes
+	// themselves are not stored: they are CRC-32 of the names, so pack
+	// recomputes them and re-sorts, which is what keeps the table correct when
+	// the entry count changes.
+	Hashed bool   `json:"hashed"`
+	Flags  []byte `json:"flags,omitempty"`
 }
 
 func main() {
@@ -130,6 +139,13 @@ func extract(archive, dir string) error {
 		ID:         a.ID,
 		Compressed: a.Compressed,
 		PaddingHex: hex.EncodeToString(a.Padding),
+		Hashed:     a.Hashed,
+	}
+	if a.Hashed {
+		idx.Flags = make([]byte, len(a.Files))
+		for i, f := range a.Files {
+			idx.Flags[i] = f.Flag
+		}
 	}
 
 	for i, f := range a.Files {
@@ -184,6 +200,7 @@ func pack(dir, archive string) error {
 		ID:         idx.ID,
 		Compressed: idx.Compressed,
 		Padding:    padding,
+		Hashed:     idx.Hashed,
 		Files:      make([]gearbig.File, len(idx.Order)),
 	}
 
@@ -196,10 +213,15 @@ func pack(dir, archive string) error {
 		if uint32(len(data)) != idx.Sizes[i] {
 			changed = true
 		}
+		var flag byte
+		if i < len(idx.Flags) {
+			flag = idx.Flags[i]
+		}
 		a.Files[i] = gearbig.File{
 			Name:   name,
 			Offset: idx.Offsets[i],
 			Size:   uint32(len(data)),
+			Flag:   flag,
 			Data:   data,
 		}
 	}
@@ -227,6 +249,13 @@ func pack(dir, archive string) error {
 	if changed && len(added) == 0 {
 		fmt.Fprintln(os.Stderr, "gearbig: a file changed length; recomputing the layout")
 		a.Relayout()
+	}
+
+	// The name table is what the reader binary-searches, so it has to hold a
+	// hash for every entry, in ascending order. This is a no-op on an archive
+	// nothing was added to, which is what keeps an untouched round trip exact.
+	if err := a.ReindexByName(); err != nil {
+		return err
 	}
 
 	out, err := a.Write()
@@ -389,7 +418,48 @@ func verify(path string) error {
 		}
 	}
 	fmt.Printf("  named        %d of %d\n", named, len(a.Files))
-	return nil
+
+	// The name table, which nothing above touches.
+	//
+	// This is the check that matters after an edit, and the one that was
+	// missing: an archive whose entry count changed still round-trips, still
+	// names every entry, and still hands the reader the wrong file. The table
+	// is only correct when every hash is CRC-32 of its own name and the
+	// entries are in ascending hash order, because that is what the reader
+	// binary-searches.
+	if !a.Hashed {
+		// A table of the right shape for a different entry count is the
+		// signature of an archive that gained or lost a file without being
+		// reindexed. Name it precisely rather than shrugging.
+		if len(a.Padding)%5 == 0 && len(a.Padding) != 0 {
+			return fmt.Errorf("name table holds %d entries but the archive has %d: "+
+				"it was not rebuilt when the entry count changed, so names past the "+
+				"insertion point resolve to the wrong files",
+				len(a.Padding)/5, len(a.Files))
+		}
+		fmt.Printf("  name table   %d bytes, not %d x 5; a shape this does not parse\n",
+			len(a.Padding), len(a.Files))
+		return nil
+	}
+	bad, unsorted := 0, 0
+	for i, f := range a.Files {
+		if f.Name != "" && f.Hash != crc32.ChecksumIEEE([]byte(f.Name)) {
+			bad++
+			if bad <= 3 {
+				fmt.Printf("  name table   entry %d %q hashes %#08x, table says %#08x\n",
+					i, f.Name, crc32.ChecksumIEEE([]byte(f.Name)), f.Hash)
+			}
+		}
+		if i > 0 && f.Hash <= a.Files[i-1].Hash {
+			unsorted++
+		}
+	}
+	if bad == 0 && unsorted == 0 {
+		fmt.Printf("  name table   %d hashes, sorted, every one matches its name\n", len(a.Files))
+		return nil
+	}
+	return fmt.Errorf("name table is wrong: %d hash mismatches, %d entries out of order -- "+
+		"the reader will resolve names to the wrong files", bad, unsorted)
 }
 
 func equal(a, b []byte) bool {

@@ -518,19 +518,35 @@ tag  39  char 906   one frame, holding a PlaceObject2 of char 905 at depth 1
 tag  26  char 906   depth 10, (40, 24), named uPlayLogo
 ```
 
-**A file added to the archive did not load; an existing filename did.** Our art was shipped twice in
-one build -- once as a new `Bitmaps/uplay_logo.png`, once overwriting the existing
-`Bitmaps/videoplayer_smallBgBar.png`. Only the second drew, so the logo now travels under the carrier's
-name and **no entry is added to the archive at all**: the package still holds 121 entries, and the only
-changes are replaced bytes and an in-place rewrite of the carrier's declared dimensions.
+**A file added to the archive did not load — and the reason was our own packer.** For a while this
+document said new files were unloadable and recommended carrying art under an existing filename. That
+was wrong, and the real cause is worth understanding because it corrupts far more than one image.
 
-**The reason is not yet isolated, and the honest statement is narrower than it looks.** That test
-changed two things at once: the filename was new *and* the file landed at a different place in the
-archive -- `gearbig` packs unindexed files at the front of the data region, at offset 2101, where every
-original image sits between 15 KB and 2.3 MB in. So what is proven is "a new file packed at the front
-did not load", not "new files never load". Distinguishing them means adding a new file with its name
-inserted into `order` in `gearbig-index.json` beside an image that works, so it is laid out next to its
-neighbours. Until that is run, prefer a carrier.
+The index is followed by a region `gearbig` used to call padding and copy through verbatim. It is the
+archive's **name table**: `count` little-endian u32s, each the CRC-32 of an entry's name, followed by
+`count` bytes. **The index is sorted by that hash**, so a name lookup is a binary search — which is
+also why index order never matched layout order.
+
+Copying it through is correct only while the entry count and the names do not change. Add one file and
+the table still describes the old set: the reader takes `count` hashes out of a shorter array, and
+every name past the insertion point resolves to **the wrong entry**. Nothing reports it. The wrong
+entry is a real file that decodes fine.
+
+The visible symptom was glyphs vanishing across the whole interface. `UplayFonts/Arial_2.png`, a font
+atlas page, resolved to `Main/Bitmaps/grayOverlay.png` — a flat grey rectangle — so every glyph whose
+coordinates point into that page sampled grey and drew as a solid block. Page 2 carries `A`, `t`, `E`,
+`M`, `O`, `U` and most accented capitals, which is exactly what went missing.
+
+**This also retracts the conclusion about fonts.** Shipping the disc's bold `Arial_Medium.ffd` added
+*two* entries against a 121-entry table, shifting more of the index and costing several atlas pages —
+recorded at the time as "every atlas page after the first" and blamed on naming a font. It was this
+bug both times. (The separate finding that assigning `TextFormat.font` in ActionScript is fatal stands:
+different mechanism, settled by its own experiment.)
+
+`gearbig` now parses the table, recomputes each hash from its name, and re-sorts the entries whenever
+one is added, so **new files are fine**. `gearbig verify` checks that every hash matches its own name
+and that the order ascends — the check that was missing, since a corrupted archive still round-trips,
+still names every entry, and still reports `named 122 of 122`.
 
 **Two more things had to be learned the hard way here, and both fail silently.**
 

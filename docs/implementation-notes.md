@@ -281,3 +281,33 @@ this".
 
 Search both encodings, and when an address does not cross-reference, suspect the encoding before
 suspecting the code.
+
+## A field called "padding" that was an index
+
+`gearbig` read the region between a BigFile's index and its first file, named it `Padding`, and wrote
+it back untouched — with a comment saying nothing established what the original writer put there.
+
+It is the name table: `count` CRC-32s of the entry names, ascending, then `count` bytes. The index is
+sorted by that hash so the runtime can binary-search it.
+
+Preserving it verbatim is right for every operation that does not change the entry count, which is why
+this survived a long time: replacing a file's contents, patching bytecode, swapping a bitmap, all fine.
+The moment a file was **added**, the table described the old set and every name past the insertion
+point resolved to the wrong entry — silently, because the wrong entry is still a valid file.
+
+Three things made it expensive to find:
+
+- **The symptom was in a different subsystem.** Glyphs disappeared across the whole UI, so the search
+  went to the font machinery: `DefineFontAlignZones`, the external `.ffd`, whether inserting a tag had
+  shifted something. None of it was involved. The casualty was one entry out of twenty-one that
+  misresolved, and it happened to be a font atlas page.
+- **Every existing check passed.** The archive round-tripped byte-exact, re-encoded identically, and
+  reported `named 122 of 122`. Name resolution uses the file list, which was correct; the *hash table*
+  was not, and nothing looked at it.
+- **A wrong conclusion got written down as a rule.** "A file added to the archive is never loaded" was
+  recorded in the documentation, and a workaround built on it. The rule was a property of our packer,
+  not the format. An earlier font failure was mis-attributed the same way.
+
+The lesson is not "read the format more carefully" — it is that **a field you named after what you do
+with it, rather than what it is, will eventually be wrong**. `Padding` described the handling. Nothing
+about it described the content, and the comment admitted as much and moved on.

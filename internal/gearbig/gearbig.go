@@ -37,6 +37,7 @@ import (
 	"compress/zlib"
 	"encoding/binary"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"sort"
 	"strings"
@@ -67,6 +68,11 @@ type File struct {
 	Offset uint64
 	Size   uint32
 
+	// Hash is CRC-32 of Name, as the archive records it, and Flag is the
+	// entry's byte from the array that follows the hashes. See Archive.Hashed.
+	Hash uint32
+	Flag byte
+
 	Data []byte
 }
 
@@ -79,9 +85,27 @@ type Archive struct {
 	Files []File
 
 	// Padding is whatever lies between the end of the index and the first
-	// file. It is preserved rather than regenerated, because nothing here
-	// establishes what the original writer put there.
+	// file, when that region is not the name table described below. It is
+	// preserved rather than regenerated.
 	Padding []byte
+
+	// Hashed records that the region after the index is the archive's name
+	// table, and that File.Hash and File.Flag hold it.
+	//
+	// That region is not padding. It is `count` little-endian u32s -- CRC-32
+	// of each entry's name, exactly as the name appears in FileList.txt --
+	// followed by `count` bytes, zero in every archive here. **The index is
+	// sorted by that hash**, which is what makes a name lookup a binary
+	// search, and it is why index order looks unrelated to layout order.
+	//
+	// Treating it as opaque is safe only while the entry count and the names
+	// never change. Adding an entry without rebuilding it leaves a table of
+	// the old length: the reader takes `count` hashes out of a shorter array,
+	// every lookup past the insertion point resolves to the wrong entry, and
+	// the failure is silent because the wrong entry is still a valid file. One
+	// symptom was UplayFonts/Arial_2.png -- a font atlas page -- resolving to
+	// a grey rectangle, so every glyph on that page drew as a solid block.
+	Hashed bool
 
 	// Compressed records that the archive arrived wrapped in zlib, so that
 	// writing it back can wrap it again.
@@ -179,7 +203,20 @@ func Read(raw []byte) (*Archive, error) {
 	if first < uint64(indexEnd) {
 		return nil, fmt.Errorf("gearbig: file data overlaps the index")
 	}
-	a.Padding = raw[indexEnd:first]
+
+	// The region after the index is the name table when it is exactly five
+	// bytes per entry: a u32 hash each, then a byte each. Anything else is a
+	// shape this does not know, and is carried through untouched.
+	region := raw[indexEnd:first]
+	if len(region) == int(count)*5 {
+		a.Hashed = true
+		for i := range a.Files {
+			a.Files[i].Hash = binary.LittleEndian.Uint32(region[4*i:])
+			a.Files[i].Flag = region[int(count)*4+i]
+		}
+	} else {
+		a.Padding = region
+	}
 
 	a.nameFiles()
 	return a, nil
@@ -283,7 +320,16 @@ func (a *Archive) Write() ([]byte, error) {
 	count := len(a.Files)
 	indexEnd := headerSize + count*8 + count*4
 
-	total := indexEnd + len(a.Padding)
+	region := a.Padding
+	if a.Hashed {
+		region = make([]byte, count*5)
+		for i, f := range a.Files {
+			binary.LittleEndian.PutUint32(region[4*i:], f.Hash)
+			region[count*4+i] = f.Flag
+		}
+	}
+
+	total := indexEnd + len(region)
 	for _, f := range a.Files {
 		if int(f.Size) != len(f.Data) {
 			return nil, fmt.Errorf("gearbig: %s declares %d bytes but holds %d; call Relayout", f.Name, f.Size, len(f.Data))
@@ -304,7 +350,7 @@ func (a *Archive) Write() ([]byte, error) {
 		binary.LittleEndian.PutUint64(out[headerSize+8*i:], f.Offset)
 		binary.LittleEndian.PutUint32(out[headerSize+count*8+4*i:], f.Size)
 	}
-	copy(out[indexEnd:], a.Padding)
+	copy(out[indexEnd:], region)
 	for _, f := range a.Files {
 		copy(out[f.Offset:], f.Data)
 	}
@@ -328,7 +374,11 @@ func (a *Archive) Write() ([]byte, error) {
 // length comes back byte-identical. One whose contents changed comes back
 // valid, which is what makes editing possible at all.
 func (a *Archive) Relayout() {
-	next := uint64(headerSize + len(a.Files)*8 + len(a.Files)*4 + len(a.Padding))
+	aux := len(a.Padding)
+	if a.Hashed {
+		aux = len(a.Files) * 5
+	}
+	next := uint64(headerSize + len(a.Files)*8 + len(a.Files)*4 + aux)
 	for _, i := range a.layoutOrder() {
 		a.Files[i].Offset = next
 		a.Files[i].Size = uint32(len(a.Files[i].Data))
@@ -360,6 +410,39 @@ func (a *Archive) Replace(name string, data []byte) error {
 	return nil
 }
 
+// ReindexByName recomputes every entry's name hash and restores index order.
+//
+// The archive finds a file by binary-searching the hash table, so the entries
+// have to stay sorted by CRC-32 of their names. Adding, removing or renaming
+// one invalidates both the hashes and the order, and nothing in the format
+// reports it: the count still matches, every entry still holds a real file, and
+// the reader simply hands out the wrong one.
+//
+// Running this on an untouched archive is a no-op, which is what keeps a
+// read-then-write round trip byte-exact.
+func (a *Archive) ReindexByName() error {
+	if !a.Hashed {
+		return nil
+	}
+	for i := range a.Files {
+		if a.Files[i].Name == "" {
+			return fmt.Errorf("gearbig: entry %d has no name, so its hash cannot be computed", i)
+		}
+		a.Files[i].Hash = crc32.ChecksumIEEE([]byte(a.Files[i].Name))
+	}
+
+	seen := make(map[uint32]string, len(a.Files))
+	for _, f := range a.Files {
+		if other, dup := seen[f.Hash]; dup {
+			return fmt.Errorf("gearbig: %s and %s hash to the same name (%#08x)", other, f.Name, f.Hash)
+		}
+		seen[f.Hash] = f.Name
+	}
+
+	sort.SliceStable(a.Files, func(i, j int) bool { return a.Files[i].Hash < a.Files[j].Hash })
+	return nil
+}
+
 // Add appends an entry and rebuilds the file list.
 //
 // The list is one of the entries and has to hold exactly one name per entry
@@ -370,7 +453,17 @@ func (a *Archive) Add(name string, data []byte) error {
 		return fmt.Errorf("gearbig: %s is already in the archive", name)
 	}
 	a.Files = append(a.Files, File{Name: name, Data: data, Size: uint32(len(data))})
-	return a.RebuildFileList()
+	if err := a.RebuildFileList(); err != nil {
+		return err
+	}
+	// The list is written in layout order; the index is ordered by name hash.
+	// Both have to be right, and only this one can reorder Files, so it runs
+	// last -- after which the offsets it disturbed are reassigned.
+	if err := a.ReindexByName(); err != nil {
+		return err
+	}
+	a.Relayout()
+	return nil
 }
 
 // RebuildFileList regenerates the entry holding the names, so that it matches
