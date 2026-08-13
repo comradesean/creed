@@ -290,6 +290,11 @@ def main():
     ap.add_argument("--x", type=float, default=DEFAULT_X)
     ap.add_argument("--y", type=float, default=DEFAULT_Y)
     ap.add_argument("--depth", type=int, default=DEFAULT_DEPTH)
+    ap.add_argument("--carrier", default=None,
+                    help="an EXISTING image filename in the package to carry our art instead of "
+                         "adding a new one. Its tag-254 dimensions are rewritten in place (same "
+                         "length, so no offsets move) and a second copy of the logo is placed as "
+                         "probeCarrier. Tests whether only pre-existing files are reachable.")
     ap.add_argument("--image-name", default=None,
                     help="override the filename the image tag points at. Naming a file that "
                          "already loads (e.g. Bitmaps/unitsIcon2.png) tests whether a NEW image "
@@ -364,6 +369,23 @@ def main():
 
     if args.control:
         blob += place(352, args.depth + 2, args.x, args.y + 160, "logoControl", scale=0.2)
+
+    if args.carrier:
+        # Repoint the carrier's declared size to our art, in place.
+        want = args.carrier.encode("ascii") + b"\0"
+        found = None
+        for code, hdr, body, ln in walk(d):
+            if code == TAG_EXTERNALIMAGE and d[body + 6:body + ln] == want:
+                found = body
+                break
+        if found is None:
+            raise SystemExit(f"no image tag names {args.carrier}")
+        carrier_char, ow, oh = struct.unpack_from("<HHH", d, found)
+        struct.pack_into("<HH", d, found + 2, w, h)
+        print(f"  carrier char {carrier_char}: {ow}x{oh} -> {w}x{h}  {args.carrier}")
+        blob += define_shape(909, carrier_char, w, h)
+        blob += sprite(910, 909)
+        blob += place(910, args.depth + 2, args.x, args.y + 150, "probeCarrier")
 
     out = bytearray(d[:last_place]) + blob + bytearray(d[last_place:])
     struct.pack_into("<I", out, 4, len(out))
