@@ -97,12 +97,32 @@ def matrix(tx_twips, ty_twips):
     return bytes(out)
 
 
-def place(char_id, depth, x_px=0.0, y_px=0.0, name=None):
+def scaled_matrix(tx_twips, ty_twips, scale):
+    """Translation plus a uniform scale, for the diagnostic control."""
+    m = Bits()
+    fixed = int(round(scale * 65536))
+    m.u(1, 1)
+    n = _sbits(fixed)
+    m.u(n, 5)
+    m.s(fixed, n)
+    m.s(fixed, n)
+    m.u(0, 1)
+    n2 = _sbits(tx_twips, ty_twips)
+    m.u(n2, 5)
+    m.s(tx_twips, n2)
+    m.s(ty_twips, n2)
+    return m.bytes()
+
+
+def place(char_id, depth, x_px=0.0, y_px=0.0, name=None, scale=None):
     flags = 0x02 | 0x04 | (0x20 if name else 0)
     body = bytearray([flags])
     body += struct.pack("<H", depth)
     body += struct.pack("<H", char_id)
-    body += matrix(int(round(x_px * 20)), int(round(y_px * 20)))
+    if scale is None:
+        body += matrix(int(round(x_px * 20)), int(round(y_px * 20)))
+    else:
+        body += scaled_matrix(int(round(x_px * 20)), int(round(y_px * 20)), scale)
     if name:
         body += name.encode("ascii") + b"\0"
     return tag(TAG_PLACEOBJECT2, bytes(body))
@@ -262,6 +282,11 @@ def main():
     ap.add_argument("--x", type=float, default=DEFAULT_X)
     ap.add_argument("--y", type=float, default=DEFAULT_Y)
     ap.add_argument("--depth", type=int, default=DEFAULT_DEPTH)
+    ap.add_argument("--control", action="store_true",
+                    help="also place Ubisoft's own image shape (char 352, the splash) at "
+                         "one fifth size just below the logo. A diagnostic: if the control "
+                         "draws and the logo does not, the fault is in the generated shape "
+                         "and not in the placement.")
     args = ap.parse_args()
 
     w, h = png_size(args.png)
@@ -298,6 +323,9 @@ def main():
             + define_shape(SHAPE_CHAR, IMAGE_CHAR, w, h)
             + sprite(SPRITE_CHAR, SHAPE_CHAR)
             + place(SPRITE_CHAR, args.depth, args.x, args.y, INSTANCE_NAME))
+
+    if args.control:
+        blob += place(352, args.depth + 2, args.x, args.y + 160, "logoControl", scale=0.2)
 
     out = bytearray(d[:last_place]) + blob + bytearray(d[last_place:])
     struct.pack_into("<I", out, 4, len(out))
