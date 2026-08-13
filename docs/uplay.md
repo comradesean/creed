@@ -14,7 +14,7 @@ Everything established about the Uplay rewards path, including what turned out t
 | Profile services REST | implemented **against the disc-era API**, which the shipped package does not use |
 | The login page's buttons | dead by construction: its commands are registered by a boot step we bypass |
 | Entitlements | **working.** Privileges unlock DLC in game, Drachen Armor observed |
-| Reward grants | built, never run. `GetRewards` has answered `count=0` in every session logged |
+| Reward grants | **working in game.** `-uplay-grant all` served `count=6` and the unlocks appeared |
 
 Two things follow from the first and fifth rows together. The login page was a dead end rather than a
 hard problem: the console is already signed in, so the host never launches the link app whose commands
