@@ -151,9 +151,19 @@ cp assets/uplay/ps3buttons/*.png "$B/PS3/"
 sed -i 's/platforms="pc,xbox360"/platforms="pc,xbox360,ps3"/' "$B/Main/config.xml"   # optional
 
 go run ./cmd/gearbig pack "$B" assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
+
+# the manifest, from the archive rather than by hand
+cp assets/uplay/package-original/Main.pkg assets/uplay/content/Packages/1.0.1/Main.pkg
+go run ./cmd/gearbig manifest assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
 ```
 
-Then the manifest — four numbers, and the server rewrites only one of them for itself:
+`gearbig manifest` rewrites the `.pkg` beside an archive so it describes it: every `<File Size=…>` in
+layout order, and `<BigFile Size=…>`. Names already present keep the spelling the original generator
+used — the file writes an entry inside `Main/` as `Main\Bitmaps/foo.png` and one beside it as
+`Main\..\UplayFonts\Arial.ffd`, and matching by resolved path rather than by text avoids churning
+the document. Only an entry the manifest has never seen gets a name derived.
+
+For reference, the numbers it produces, and the one the server rewrites for itself:
 
 | element | original | becomes |
 |---|---:|---:|
@@ -168,8 +178,14 @@ The built packages for each stage are committed on the **`uplay-package`** branc
 edit, so a working build is recoverable without running any of this.
 
 `patchManifest` rewrites `<BigFile Size=…>` as the package is served, because patching `config.xml`
-in flight changes the compressed length. It does **not** touch the per-file sizes, so those two must
-be correct at rest.
+in flight changes the compressed length. It does **not** touch the per-file sizes, so those must be
+correct at rest — which is what `gearbig manifest` is for, and what `gearbig verify` now checks.
+
+**Nothing in the archive can vouch for the manifest**, and nothing in the manifest points back, so the
+two drift silently. That has cost two builds: `Main/config.xml` left declared at 3307 after the avatar
+edit made it 3311, and a set of added files that packed at the front of the data region and shifted
+every original entry out from under the manifest's ordering. Both are invisible in the archive, and
+both are now caught.
 
 Order matters in one place only: `restore_bootstrap.py` asserts the input is the untouched
 710,244-byte file, so it runs first. `highlight_format.py` changes no lengths and could run anywhere.

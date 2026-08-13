@@ -17,6 +17,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
@@ -24,7 +25,11 @@ import (
 	"hash/crc32"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/comradesean/acb-server/internal/gearbig"
@@ -74,6 +79,8 @@ func main() {
 		err = pack(os.Args[2], os.Args[3])
 	case "verify":
 		err = verify(os.Args[2])
+	case "manifest":
+		err = writeManifestFor(os.Args[2])
 	case "replace":
 		if len(os.Args) < 6 {
 			usage()
@@ -91,6 +98,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: gearbig list|verify <archive> | extract <archive> <dir> | pack <dir> <archive>\n"+
+		"       gearbig manifest <archive>   rewrite the .pkg beside it\n"+
 		"       gearbig replace <archive> <entry> <file> <out>")
 	os.Exit(2)
 }
@@ -454,14 +462,32 @@ func verify(path string) error {
 			unsorted++
 		}
 	}
-	if bad == 0 && unsorted == 0 {
-		fmt.Printf("  name table   %d hashes, sorted, every one matches its name\n", len(a.Files))
+	if bad != 0 || unsorted != 0 {
+		return fmt.Errorf("name table is wrong: %d hash mismatches, %d entries out of order -- "+
+			"the reader will resolve names to the wrong files", bad, unsorted)
+	}
+	fmt.Printf("  name table   %d hashes, sorted, every one matches its name\n", len(a.Files))
+
+	// And the manifest beside it, which nothing in the archive can vouch for.
+	body, err := os.ReadFile(manifestPath(path))
+	if err != nil {
+		fmt.Println("  manifest     none beside the archive; not checked")
 		return nil
 	}
-	return fmt.Errorf("name table is wrong: %d hash mismatches, %d entries out of order -- "+
-		"the reader will resolve names to the wrong files", bad, unsorted)
+	if problems := manifestCheck(a, body, len(raw)); len(problems) > 0 {
+		for i, p := range problems {
+			if i == 4 {
+				fmt.Printf("  manifest     ... and %d more\n", len(problems)-4)
+				break
+			}
+			fmt.Printf("  manifest     %s\n", p)
+		}
+		return fmt.Errorf("the manifest does not describe this archive; `gearbig manifest %s` rewrites it", path)
+	}
+	names, _ := archiveLayout(a)
+	fmt.Printf("  manifest     %d files, order and sizes agree\n", len(names))
+	return nil
 }
-
 func equal(a, b []byte) bool {
 	if len(a) != len(b) {
 		return false
@@ -477,4 +503,195 @@ func equal(a, b []byte) bool {
 func sha(b []byte) string {
 	sum := sha1.Sum(b)
 	return hex.EncodeToString(sum[:])
+}
+
+// The manifest is the .pkg beside the archive: the file the client reads first,
+// which declares the archive's length and every entry's, in layout order.
+//
+// Nothing in the archive points at it and nothing in it points back, so the two
+// drift silently. That has cost two builds: an entry whose declared size was
+// four bytes stale after config.xml gained ",ps3", and a set of added files that
+// packed at the front of the data region and shifted every original entry out
+// from under the manifest's ordering. Neither is visible in the archive, which
+// is why manifestCheck runs as part of verify.
+type manifestEntry struct {
+	Size int
+	Name string // as written, e.g. `Main\Bitmaps/foo.png`
+	At   int    // byte offset of the size digits, for rewriting in place
+	Len  int
+}
+
+var fileLine = regexp.MustCompile(`<File Size="(\d+)">([^<]+)</File>`)
+var bigFileLine = regexp.MustCompile(`<BigFile Size="(\d+)">`)
+
+// manifestName is the archive entry a manifest line refers to.
+//
+// Paths are written relative to Main: an entry inside it is `Main\rest`, and one
+// beside it is `Main\..\Other\rest`. Separators are inconsistent -- the original
+// generator emitted whatever its source paths used -- so both are normalised.
+func manifestName(written string) string {
+	return path.Clean(strings.ReplaceAll(written, `\`, "/"))
+}
+
+// manifestWrite is the reverse, for an entry the manifest does not yet list.
+func manifestWrite(name string) string {
+	if rest, ok := strings.CutPrefix(name, "Main/"); ok {
+		return `Main\` + rest
+	}
+	return `Main\..\` + strings.ReplaceAll(name, "/", `\`)
+}
+
+func parseManifest(body []byte) (entries []manifestEntry, big manifestEntry, err error) {
+	m := bigFileLine.FindSubmatchIndex(body)
+	if m == nil {
+		return nil, big, fmt.Errorf("no <BigFile Size=...> in the manifest")
+	}
+	n, _ := strconv.Atoi(string(body[m[2]:m[3]]))
+	big = manifestEntry{Size: n, At: m[2], Len: m[3] - m[2]}
+
+	for _, f := range fileLine.FindAllSubmatchIndex(body, -1) {
+		n, _ := strconv.Atoi(string(body[f[2]:f[3]]))
+		entries = append(entries, manifestEntry{
+			Size: n,
+			Name: string(body[f[4]:f[5]]),
+			At:   f[2],
+			Len:  f[3] - f[2],
+		})
+	}
+	return entries, big, nil
+}
+
+// archiveLayout is the order and sizes a manifest has to agree with: the data
+// region in offset order, with the name list itself left out because the
+// manifest does not list it.
+func archiveLayout(a *gearbig.Archive) (names []string, sizes []int) {
+	type row struct {
+		off  uint64
+		size int
+		name string
+	}
+	var rows []row
+	for _, f := range a.Files {
+		if f.Name == gearbig.FileListName {
+			continue
+		}
+		rows = append(rows, row{f.Offset, len(f.Data), f.Name})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].off < rows[j].off })
+	for _, r := range rows {
+		names = append(names, r.name)
+		sizes = append(sizes, r.size)
+	}
+	return names, sizes
+}
+
+// manifestCheck reports every way the manifest disagrees with the archive.
+func manifestCheck(a *gearbig.Archive, body []byte, archiveBytes int) []string {
+	entries, big, err := parseManifest(body)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	var bad []string
+	if big.Size != archiveBytes {
+		bad = append(bad, fmt.Sprintf("declares the archive as %d bytes; it is %d", big.Size, archiveBytes))
+	}
+	names, sizes := archiveLayout(a)
+	if len(entries) != len(names) {
+		bad = append(bad, fmt.Sprintf("lists %d files; the archive holds %d besides %s",
+			len(entries), len(names), gearbig.FileListName))
+	}
+	for i, e := range entries {
+		if i >= len(names) {
+			bad = append(bad, fmt.Sprintf("[%d] %s is past the end of the archive", i, e.Name))
+			continue
+		}
+		if got := manifestName(e.Name); got != names[i] {
+			bad = append(bad, fmt.Sprintf("[%d] lists %s where the archive has %s", i, got, names[i]))
+			continue
+		}
+		if e.Size != sizes[i] {
+			bad = append(bad, fmt.Sprintf("[%d] %s declared %d, actually %d", i, names[i], e.Size, sizes[i]))
+		}
+	}
+	return bad
+}
+
+// writeManifest rewrites a manifest so it describes the archive.
+//
+// Sizes and order come from the archive; names already present keep exactly the
+// spelling the original generator used, because they are matched by their
+// resolved path rather than their text. Only an entry the manifest has never
+// seen gets a name derived here.
+func writeManifest(a *gearbig.Archive, body []byte, archiveBytes int) ([]byte, error) {
+	entries, big, err := parseManifest(body)
+	if err != nil {
+		return nil, err
+	}
+	spelling := make(map[string]string, len(entries))
+	for _, e := range entries {
+		spelling[manifestName(e.Name)] = e.Name
+	}
+
+	names, sizes := archiveLayout(a)
+	var list strings.Builder
+	for i, n := range names {
+		written, ok := spelling[n]
+		if !ok {
+			written = manifestWrite(n)
+		}
+		fmt.Fprintf(&list, `<File Size="%d">%s</File>`, sizes[i], written)
+	}
+
+	// Splice the rebuilt list in, and the archive's length, leaving every other
+	// byte of the document alone.
+	out := make([]byte, 0, len(body)+len(list.String()))
+	first, last := entries[0], entries[len(entries)-1]
+	lineStart := bytes.LastIndex(body[:first.At], []byte("<File "))
+	lineEnd := last.At + last.Len
+	if k := bytes.Index(body[lineEnd:], []byte("</File>")); k >= 0 {
+		lineEnd += k + len("</File>")
+	}
+	out = append(out, body[:lineStart]...)
+	out = append(out, list.String()...)
+	out = append(out, body[lineEnd:]...)
+
+	// The BigFile size sits before the list, so its offset is still valid.
+	out = append(out[:big.At], append([]byte(strconv.Itoa(archiveBytes)), out[big.At+big.Len:]...)...)
+	return out, nil
+}
+
+// manifestPath is the .pkg beside an archive, by the naming the client uses.
+func manifestPath(archive string) string {
+	return strings.TrimSuffix(archive, ".pkz.cpf") + ".pkg"
+}
+
+// writeManifestFor rewrites the manifest next to an archive.
+func writeManifestFor(archive string) error {
+	raw, err := os.ReadFile(archive)
+	if err != nil {
+		return err
+	}
+	a, err := gearbig.Read(raw)
+	if err != nil {
+		return err
+	}
+	p := manifestPath(archive)
+	body, err := os.ReadFile(p)
+	if err != nil {
+		return fmt.Errorf("reading the manifest: %w", err)
+	}
+	out, err := writeManifest(a, body, len(raw))
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(p, out, 0o644); err != nil {
+		return err
+	}
+	names, _ := archiveLayout(a)
+	fmt.Printf("%s: %d files, archive %d bytes\n", filepath.Base(p), len(names), len(raw))
+	if bad := manifestCheck(a, out, len(raw)); len(bad) > 0 {
+		return fmt.Errorf("the rewritten manifest still disagrees: %s", bad[0])
+	}
+	fmt.Println("  agrees with the archive")
+	return nil
 }
