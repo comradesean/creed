@@ -835,3 +835,49 @@ believing the downloaded package was a stripped redirect stub, which it is not.
 
 Not this. Facebook is RMC `0x79` (`ACBProxyGameProfile`), documented in `findings-log.md`. The console
 never contacts Facebook, and no handler exists yet.
+
+### Why the login page's buttons do nothing
+
+Confirmed live: a breakpoint on the `UplayUbiSignin` handler `0x14932c` never fires, nor do `0x2fdea8`,
+`0x2fdb04` or the registration loop. The host never sees the command.
+
+The cause is that **the link app has its own slot and we bypassed it.** Its six bridge commands --
+`UplayGoToCreationPage`, `UplayValAccCreationInfo`, `UplayCreateUbiAccount`, `UplayUbiSignin`,
+`UPlayLoadBrowser`, `ExitLinkApp` -- are registered by `0x145800`, reachable only through
+`0x111918` from **boot sequencer step 8** (`0x169a88`), which is the step that launches the link app and
+loads `UplayLinkApp/UplayLinkApp.feu` from its own configured path. Substituting that file into the
+`Main.feu` slot renders the page without ever running step 8, so `Send("UplayUbiSignin", …)` looks up a
+name that was never registered and is dropped in silence.
+
+The main command set (`UPlayLoadMovie`, `UPlayPreloadPackage`, `UPlayServiceCallGET`/`POST`,
+`UPlayDownloadFile`, `UPlayMessageBox`, `UPlayVar_*`) is registered unconditionally at startup from
+`0xE3284`, and shares **no names** with the link-app set. That disjointness is the whole explanation.
+
+How a console reaches step 8 at all:
+
+```
+step 4:  RVOS+0x8A nonzero -> 5,  zero -> 8      8 = link app
+step 5:  RVOS+0x8B nonzero -> 6,  zero -> 8      6,7 -> 10 = browser
+```
+
+So the link app is what a console gets when it is **not** logged in. Ours is: `RVOS+0x8A` reads 1 and
+`RVOS+0x84` reads 2. The console is on the browser road, and the login page we put on screen is one the
+host had no intention of servicing. `RVOS+0x8B`, which decides step 5, has never been read.
+
+`usrtoken` also forces this route -- `0x1693b8` puts steps 4 and 5 in the skip-list and sets
+`[seq+0x4C] = 1` -- but it comes from argv, so it is not ours to set.
+
+**`UPlayMessageBox` is usable now.** Its name is in the always-registered main set, raised by `0xE8B9C`
+from `0x16E618`, which is slot 5 of vtable `0x4A93E0`, taking (title, message, captionButton,
+quitBrowser). Nothing above has to be fixed first. Every experiment so far has produced a silent
+spinner; this is the channel that turns silence into a readable failure.
+
+### The entitlement channel already works
+
+`Privileges.GetPrivileges` grants all ten of `DefaultPrivileges`, and the game honours them -- privilege
+1004 unlocks Ezio's Helmschmied Drachen Armor, observed in game. The ids are the client's own
+`PlayerProgressionManager::KeyIDs` at `0x2234b08`. Note 1008 is `Uplay`.
+
+This is the same shape the Uplay rewards take: the server asserts, the game unlocks. Those arrive by a
+different call, `UplayWin.GetRewards`, as codes `ACBREWARD02`-`ACBREWARD06`. It has answered `count=0`
+in every session ever logged, because `-uplay-grant` has never been run.
