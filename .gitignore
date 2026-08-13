@@ -58,3 +58,11 @@ Thumbs.db
 # They are Ubisoft's, and they come off hardware the user already owns, so they
 # are reproduced locally rather than committed.
 /assets/uplay/pages/
+
+# The Uplay logo, likewise off the disc, put back into a package that had it
+# removed. Reproduce with:
+#   gearbig extract .../USRDIR/UPlayBrowserMedia.ubf <dir>
+#   cp <dir>/media/UplayLinkApp/Uplay_uplay_logo_MapDesc.png \
+#      assets/uplay/logo/uplay_logo.png
+#   256x128, 10096 bytes, sha1 c092e8665582d2aa41023370db67878ed62a67d9
+/assets/uplay/logo/

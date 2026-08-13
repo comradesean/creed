@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Put the Uplay logo back in the corner of the carousel.
+
+    python3 tools/feu/add_uplay_logo.py Main.feu Main.logo.feu [--x 40] [--y 24] [--depth 10]
+
+Why this exists. `UplayContext.mapInjections` maps `_contextView.uPlayLogo` into
+the injection point `uplayIconContainer`, and `uplay.ui.components.UplayIcon`
+consumes it -- but the sprite is not on the stage and, unlike `avatarPanelView`,
+is not exported under any character either. The 2024 sunset repackaging removed
+the art, not just the placement, so `add_stage_placements.py` cannot bring it
+back: there is nothing to place.
+
+`UplayIcon` attaches no art of its own. All it does is take the container and
+wire `onRelease` to navigate home, so whatever is placed *is* the logo.
+
+What makes this cheap. This build does not embed its bitmaps. It references them
+by filename through Scaleform's external-image tag, **254**, whose body is:
+
+    u16 characterId, u16 width, u16 height, NUL-terminated filename
+
+with 107 loose PNGs sitting beside the .feu in the archive under `Main/Bitmaps/`.
+So restoring the logo needs no shape authoring and no image embedding -- one tag
+naming a file, a one-frame sprite to hold it, and a placement.
+
+The art is Ubisoft's own, taken from the disc rather than invented:
+`UPlayBrowserMedia.ubf` entry `media/UplayLinkApp/Uplay_uplay_logo_MapDesc.png`,
+256x128. The blue "Uplay beta" wordmark from the loading screen is a different
+thing -- `StartLoadingPage/Bitmaps/` holds it as separate 20x20 and 64x64 layers
+that are composed and animated in code, which would have to be reinvented.
+
+Character ids 904 and 905 are used; 903 is the highest the file defines.
+"""
+import argparse
+import os
+import struct
+import sys
+
+IMAGE_CHAR = 904
+SPRITE_CHAR = 905
+IMAGE_NAME = "Bitmaps/uplay_logo.png"
+INSTANCE_NAME = "uPlayLogo"
+
+TAG_END = 0
+TAG_SHOWFRAME = 1
+TAG_PLACEOBJECT2 = 26
+TAG_DEFINESPRITE = 39
+TAG_EXTERNALIMAGE = 254
+
+# Depth 10 puts the logo above `carouselContainer` (9) and below `pagePanel`
+# (11), so it sits over the carousel it belongs to and a page drawn on top of it
+# covers it. The account strip is at 8, behind the carousel; this is chrome and
+# goes in front.
+DEFAULT_DEPTH = 10
+DEFAULT_X = 40.0
+DEFAULT_Y = 24.0
+
+
+def tag(code, body):
+    if len(body) >= 0x3F:
+        return struct.pack("<HI", (code << 6) | 0x3F, len(body)) + body
+    return struct.pack("<H", (code << 6) | len(body)) + body
+
+
+def external_image(char_id, width, height, name):
+    body = struct.pack("<HHH", char_id, width, height) + name.encode("ascii") + b"\0"
+    # The tag is written long-form even when it would fit short, which is what
+    # every one of the file's own 100-odd image tags does.
+    return struct.pack("<HI", (TAG_EXTERNALIMAGE << 6) | 0x3F, len(body)) + body
+
+
+def matrix(tx_twips, ty_twips):
+    """No scale, no rotation, just a translation, byte-aligned."""
+    bits = [0, 0]  # HasScale, HasRotate
+
+    def signed_bits(*vs):
+        n = 1
+        while any(not (-(1 << (n - 1)) <= v <= (1 << (n - 1)) - 1) for v in vs):
+            n += 1
+        return n
+
+    n = signed_bits(tx_twips, ty_twips)
+    for v in (n, tx_twips & ((1 << n) - 1), ty_twips & ((1 << n) - 1)):
+        pass
+    bits += [(n >> i) & 1 for i in range(4, -1, -1)]
+    for v in (tx_twips, ty_twips):
+        v &= (1 << n) - 1
+        bits += [(v >> i) & 1 for i in range(n - 1, -1, -1)]
+    out = bytearray()
+    for i in range(0, len(bits), 8):
+        chunk = bits[i:i + 8] + [0] * (8 - len(bits[i:i + 8]))
+        b = 0
+        for bit in chunk:
+            b = (b << 1) | bit
+        out.append(b)
+    return bytes(out)
+
+
+def place(char_id, depth, x_px=0.0, y_px=0.0, name=None):
+    flags = 0x02 | 0x04 | (0x20 if name else 0)
+    body = bytearray([flags])
+    body += struct.pack("<H", depth)
+    body += struct.pack("<H", char_id)
+    body += matrix(int(round(x_px * 20)), int(round(y_px * 20)))
+    if name:
+        body += name.encode("ascii") + b"\0"
+    return tag(TAG_PLACEOBJECT2, bytes(body))
+
+
+def sprite(char_id, inner_char):
+    inner = place(inner_char, 1) + tag(TAG_SHOWFRAME, b"") + tag(TAG_END, b"")
+    return tag(TAG_DEFINESPRITE, struct.pack("<HH", char_id, 1) + inner)
+
+
+def header_end(d):
+    nbits = d[8] >> 3
+    return 8 + ((5 + nbits * 4) + 7) // 8 + 4
+
+
+def walk(d):
+    o = header_end(d)
+    while o < len(d) - 1:
+        raw, = struct.unpack_from("<H", d, o)
+        hdr, o = o, o + 2
+        code, ln = raw >> 6, raw & 0x3F
+        if ln == 0x3F:
+            ln, = struct.unpack_from("<I", d, o)
+            o += 4
+        yield code, hdr, o, ln
+        o += ln
+        if code == TAG_END:
+            break
+
+
+def png_size(path):
+    b = open(path, "rb").read(24)
+    if b[:8] != b"\x89PNG\r\n\x1a\n":
+        raise SystemExit(f"{path} is not a PNG")
+    w, h = struct.unpack(">II", b[16:24])
+    return w, h
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("src")
+    ap.add_argument("dst")
+    ap.add_argument("--png", required=True, help="the logo PNG, so its size can be read")
+    ap.add_argument("--x", type=float, default=DEFAULT_X)
+    ap.add_argument("--y", type=float, default=DEFAULT_Y)
+    ap.add_argument("--depth", type=int, default=DEFAULT_DEPTH)
+    args = ap.parse_args()
+
+    w, h = png_size(args.png)
+    d = bytearray(open(args.src, "rb").read())
+    declared, = struct.unpack_from("<I", d, 4)
+    if declared != len(d):
+        raise SystemExit(f"FileLength says {declared} but the file is {len(d)} bytes")
+
+    # Refuse if either character id is already taken, or the depth is occupied.
+    used_depths, last_place, highest = set(), None, 0
+    for code, hdr, body, ln in walk(d):
+        if code in (2, 6, 8, 20, 21, 22, 32, 35, 36, 39, 46, 84, 254):
+            cid, = struct.unpack_from("<H", d, body)
+            highest = max(highest, cid)
+            if cid in (IMAGE_CHAR, SPRITE_CHAR):
+                raise SystemExit(f"character {cid} is already defined")
+        elif code == TAG_PLACEOBJECT2:
+            used_depths.add(struct.unpack_from("<H", d, body + 1)[0])
+            last_place = body + ln
+        elif code == TAG_SHOWFRAME:
+            break
+
+    if args.depth in used_depths:
+        raise SystemExit(f"depth {args.depth} is already occupied by a root placement")
+    if last_place is None:
+        raise SystemExit("no root placements found; run add_stage_placements.py first")
+    if highest >= IMAGE_CHAR:
+        raise SystemExit(f"character ids up to {highest} are in use; pick higher ids")
+
+    # Definitions must precede the placement that uses them, and tags inside a
+    # frame are processed in order, so all three go in together at the end of
+    # the root placement run.
+    blob = (external_image(IMAGE_CHAR, w, h, IMAGE_NAME)
+            + sprite(SPRITE_CHAR, IMAGE_CHAR)
+            + place(SPRITE_CHAR, args.depth, args.x, args.y, INSTANCE_NAME))
+
+    out = bytearray(d[:last_place]) + blob + bytearray(d[last_place:])
+    struct.pack_into("<I", out, 4, len(out))
+    open(args.dst, "wb").write(out)
+
+    print(f"{args.src}: {len(d)} -> {args.dst}: {len(out)} bytes (+{len(blob)})")
+    print(f"  image  char {IMAGE_CHAR}  {w}x{h}  {IMAGE_NAME}")
+    print(f"  sprite char {SPRITE_CHAR}")
+    print(f"  placed at depth {args.depth}, ({args.x:g}, {args.y:g}), named {INSTANCE_NAME}")
+    print(f"\nremember: copy the PNG into the package as Main/{IMAGE_NAME}")
+    print("and add a <File Size=...> line for it to Main.pkg.")
+
+
+if __name__ == "__main__":
+    main()

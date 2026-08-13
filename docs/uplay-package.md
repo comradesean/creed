@@ -28,10 +28,10 @@ Outputs:
 
 | file | bytes | sha1 |
 |---|---:|---|
-| `Main/Main.feu` after patching | 712,216 | `0bdcfec5fa22c8cc9f432550c75abb699b10bd1c` |
+| `Main/Main.feu` after patching | 712,291 | `9c4c3c9a3b763259ae95e4d763f6af8c28dc69f4` |
 | `Main/config.xml` after patching | 3,311 | `49414e8979f2c2587d6439bcb93e2166b8c533ee` |
-| `Packages/1.0.1/Main.pkz.cpf` | 2,053,101 | `be66dc33f94ec4e94ca508e16d67bd699ba8df49` |
-| `Packages/1.0.1/Main.pkg` | 6,730 | `0ad3d49aebf09bec1d0c7ce59e82b5584090a014` |
+| `Packages/1.0.1/Main.pkz.cpf` | 2,062,416 | `38045c8c86f7716315bce3d0c67291b03a0ed348` |
+| `Packages/1.0.1/Main.pkg` | 6,779 | `49cc5c6d4bdc22f74dc7aff633b8eb76a50e5d26` |
 
 The three-edit build these numbers replaced was `Main.feu` 712,189
 (`75b5725f62ea8fd1787ef826f0588839368bdaa5`) in a 2,053,078-byte archive
@@ -62,10 +62,13 @@ go run ./cmd/gearbig extract assets/uplay/package-original/Main.pkz.cpf "$B"
 python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/tmp.feu"
 python3 tools/feu/highlight_format.py     "$B/tmp.feu"       "$B/tmp2.feu"
 python3 tools/feu/add_stage_placements.py "$B/tmp2.feu"      "$B/tmp3.feu" --avatar-only
-python3 tools/feu/show_ps3_avatar.py      "$B/tmp3.feu"      "$B/Main/Main.feu"
-rm "$B/tmp.feu" "$B/tmp2.feu" "$B/tmp3.feu"
+python3 tools/feu/show_ps3_avatar.py      "$B/tmp3.feu"      "$B/tmp4.feu"
+python3 tools/feu/add_uplay_logo.py       "$B/tmp4.feu"      "$B/Main/Main.feu" \
+        --png assets/uplay/logo/uplay_logo.png
+rm "$B/tmp.feu" "$B/tmp2.feu" "$B/tmp3.feu" "$B/tmp4.feu"
 
 cp assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
+cp assets/uplay/logo/uplay_logo.png     "$B/Main/Bitmaps/uplay_logo.png"
 
 sed -i 's/platforms="pc,xbox360"/platforms="pc,xbox360,ps3"/' "$B/Main/config.xml"
 
@@ -78,7 +81,7 @@ Then the manifest — three numbers, and the server rewrites only one of them fo
 |---|---:|---:|
 | `<File Size=…>Main\Main.feu</File>` | 710244 | **712269** |
 | `<File Size=…>Main\Bitmaps/old_gen_redirect.png</File>` | 165328 | **120827** |
-| `<BigFile Size=…>` | 2092945 | **2053101** |
+| `<BigFile Size=…>` | 2092945 | **2062416** |
 
 `patchManifest` rewrites `<BigFile Size=…>` as the package is served, because patching `config.xml`
 in flight changes the compressed length. It does **not** touch the per-file sizes, so those two must
@@ -332,6 +335,50 @@ mediator, one for `appear`) and refuses to run otherwise.
 **Why it was suppressed is not established.** The Xbox build showed a console persona where PS3 and PC
 show a Uplay icon, so this may be a decision that outlived its cause. What is certain is that the data
 is present and only the drawing was disabled.
+
+
+## Edit 7 — the Uplay logo, `add_uplay_logo.py`
+
+**Symptom.** No Uplay logo in the corner of the carousel.
+
+**Cause.** Same removal as the account strip, one step worse. `mapInjections` maps
+`_contextView.uPlayLogo` into `uplayIconContainer` and `UplayIcon` consumes it, but the sprite is not
+on the stage *and* is not exported under any character. The art went with the placement, so edit 4
+cannot help: there is nothing to place. `UplayIcon` attaches no art of its own — it takes the container
+and wires `onRelease` to navigate home — so whatever is placed **is** the logo.
+
+**What makes this cheap.** This build does not embed its bitmaps. It names them, through Scaleform's
+external-image tag **254**:
+
+```
+u16 characterId, u16 width, u16 height, NUL-terminated filename
+```
+
+with 107 loose PNGs beside the `.feu` in the archive under `Main/Bitmaps/`. So no shape authoring and
+no image embedding is needed — one tag naming a file, a one-frame sprite to hold it, and a placement.
+
+**Edit.** Three tags appended after the last root placement, plus one file:
+
+```
+tag 254  char 904   256x128  Bitmaps/uplay_logo.png
+tag  39  char 905   one frame, holding a PlaceObject2 of char 904 at depth 1
+tag  26  char 905   depth 10, (40, 24), named uPlayLogo
+```
+
+Definitions must precede the placement that uses them, and tags within a frame are processed in order,
+so all three go in together. Character ids 904 and 905 are free — 903 is the highest the file defines,
+and the tool refuses to run if that is no longer true. Depth 10 puts the logo above
+`carouselContainer` (9) and below `pagePanel` (11), so it sits over the carousel it belongs to and a
+page drawn on top covers it.
+
+`Main/Bitmaps/uplay_logo.png` is added to the archive and needs its own `<File Size=…>` line in
+`Main.pkg`, which is why the manifest grows from 6,730 to 6,779 bytes.
+
+**The art is Ubisoft's own, off the disc, not invented.** `UPlayBrowserMedia.ubf` entry
+`media/UplayLinkApp/Uplay_uplay_logo_MapDesc.png`, 256×128, copied byte for byte. The blue "Uplay
+beta" wordmark from the loading screen is a different asset: `StartLoadingPage/Bitmaps/` holds it as
+separate 20×20 and 64×64 layers that are composed and animated in code, which would have to be
+reinvented rather than copied.
 
 ## What was tried and is deliberately not here
 
