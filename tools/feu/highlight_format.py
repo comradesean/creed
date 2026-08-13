@@ -25,11 +25,16 @@ applied to it at all. The *number* disappears with the name because
 the correctly-built `_unitHighlightTextFormat` it makes two lines earlier and
 then never uses.
 
-Two readings of the underlying fault were left open: that the missing size is
-fatal, or that naming any font is fatal because the font is an external asset
-with no glyph table in the SWF. Repointing the name alone was tried, on the
-console, and changed nothing. This patch is deliberately immune to which is
-right: it takes the format from the field, and drops the font assignment.
+Two readings of the underlying fault were open: that the missing size is fatal,
+or that naming any font is fatal because the font is an external asset with no
+glyph table in the SWF. **The console settled it.** With the row's name taken
+from the field and its font assignment gone, the name drew -- while the unit
+count beside it, whose format is also taken from its field but still names a
+font, stayed blank. So naming a font is fatal on its own.
+
+Which is why this strips every `.font` assignment on a text format, not just the
+one that was noticed first. There is exactly one font in the file -- an external
+`.ffd` referenced by tag 253 -- and no field ever needs to be told its name.
 
 The result is the row's own font in white, which is what the retail video shows,
 rather than the designers' heavier weight -- that weight does not exist in any
@@ -39,6 +44,7 @@ file the overlay ships.
 jump, no function codesize, no tag and no file length moves. Both sites are
 found by pattern rather than by offset, and each pattern is unique in the file.
 """
+import struct
 import sys
 
 # --- ListItem: build the highlight format from the field, and drop the font ---
@@ -96,12 +102,71 @@ def one(d, old, new, what):
     return d.replace(old, new, 1)
 
 
+def pools(d):
+    """Every ConstantPool, as (start, names), so a constant index can be read."""
+    out = []
+    for i in range(len(d) - 6):
+        if d[i] != 0x88:
+            continue
+        length = struct.unpack_from("<H", d, i + 1)[0]
+        if length < 4 or i + 3 + length > len(d):
+            continue
+        count = struct.unpack_from("<H", d, i + 3)[0]
+        if count == 0 or count > 5000:
+            continue
+        parts = d[i + 5:i + 3 + length].split(b"\0")
+        if len(parts) == count + 1 and parts[-1] == b"":
+            out.append((i, [p.decode("latin1") for p in parts[:-1]]))
+    return out
+
+
+def strip_fonts(d):
+    """Jump over every `<format>.font = <name>` assignment.
+
+    The shape is fixed and 16 bytes long: GetMember, a Push of the two constants
+    'font' and the name, then SetMember. Replacing it with a Jump over its own
+    remaining bytes keeps the length identical and leaves the stack untouched,
+    because the statement pushes and consumes the same three values.
+    """
+    names_at = pools(d)
+
+    def names_for(off):
+        best = None
+        for start, names in names_at:
+            if start <= off and (best is None or start > best[0]):
+                best = (start, names)
+        return best[1] if best else None
+
+    out = bytearray(d)
+    hits = []
+    for i in range(len(d) - 16):
+        if d[i] != 0x4E or d[i + 1:i + 4] != b"\x96\x04\x00":
+            continue
+        if d[i + 4] != 0x08 or d[i + 6] != 0x08 or d[i + 8] != 0x4F:
+            continue
+        names = names_for(i)
+        if not names or d[i + 5] >= len(names) or names[d[i + 5]] != "font":
+            continue
+        stmt = i - 7
+        # Jump past the 11 bytes that follow the jump itself, so they never run.
+        out[stmt:stmt + 16] = b"\x99\x02\x00\x0b\x00" + b"\x17" * 11
+        value = names[d[i + 7]] if d[i + 7] < len(names) else "?"
+        hits.append((stmt, value))
+
+    for at, value in hits:
+        print(f"  font assignment dropped at 0x{at:06X}: was {value!r}")
+    if not hits:
+        print("  no font assignments left to drop")
+    return bytes(out)
+
+
 def fix(d):
     if d[:4] != b"UEF\x08":
         raise SystemExit("not a .feu container")
     before = len(d)
     d = one(d, LIST_ITEM_OLD, LIST_ITEM_NEW, "ListItem highlight format")
     d = one(d, UNITS_OLD, UNITS_NEW, "UplayListItem units format")
+    d = strip_fonts(d)
     if len(d) != before:
         raise SystemExit(f"length changed by {len(d) - before}; it must not")
     print(f"  size unchanged at {len(d)} bytes, so no length field moves")
