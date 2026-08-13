@@ -452,7 +452,27 @@ func (a *Archive) Add(name string, data []byte) error {
 	if a.Find(name) != nil {
 		return fmt.Errorf("gearbig: %s is already in the archive", name)
 	}
-	a.Files = append(a.Files, File{Name: name, Data: data, Size: uint32(len(data))})
+	// Put it after everything already there.
+	//
+	// Relayout orders the data region by offset, so an entry left at zero sorts
+	// to the *front* and pushes every original along. The archive survives that
+	// -- its index moves too -- but `Main.pkg` does not: its <File> lines are in
+	// layout order and their sizes tile the data region contiguously, so a
+	// shifted layout leaves the manifest describing an archive that no longer
+	// exists. Appending keeps every existing entry where the manifest says.
+	var end uint64
+	for _, f := range a.Files {
+		if e := f.Offset + uint64(f.Size); e > end {
+			end = e
+		}
+	}
+	a.Files = append(a.Files, File{
+		Name:   name,
+		Offset: end,
+		Data:   data,
+		Size:   uint32(len(data)),
+	})
+
 	if err := a.RebuildFileList(); err != nil {
 		return err
 	}

@@ -10,9 +10,9 @@ of what the server must answer".
 
 The package the console downloads is not the one Ubisoft shipped in 2010. It is the **2024 sunset
 build**, which still contains the whole 266-class application but has had its bootstrap severed, its
-splash replaced with a redirect to a website, and several display objects deleted outright. Seven
-edits put it back, and none is a rewrite: five are byte-length-preserving bytecode patches, one is a
-picture, one is an XML attribute.
+splash replaced with a redirect to a website, and several display objects deleted outright. Eight
+edits put it back, and none is a rewrite: most are byte-length-preserving bytecode patches, two add
+artwork the build was stripped of, and one is an XML attribute.
 
 | # | edit | what it fixes | required? |
 |---|---|---|---|
@@ -23,8 +23,9 @@ picture, one is an XML attribute.
 | 5 | `config.xml` attribute | Change Icon is hidden from PS3 | optional |
 | 6 | `show_ps3_avatar.py` | the avatar is computed and discarded | optional |
 | 7 | `add_uplay_logo.py` | the Uplay logo has no character to place | optional |
+| 8 | `add_bottom_bar.py` | the button-prompt bar is not on the stage | optional |
 
-Edit 7 is optional but, unlike 5 and 6, restores something the retail overlay had.
+Edits 7 and 8 are optional but, unlike 5 and 6, restore things the retail overlay had.
 
 Edits 5 and 6 override a decision Ubisoft made deliberately — the console shipped without a Uplay
 avatar. Leaving them out is a supported configuration, not a broken one.
@@ -90,10 +91,10 @@ Outputs:
 
 | file | bytes | sha1 |
 |---|---:|---|
-| `Main/Main.feu` after patching | 712,343 | `5ab3ca8d0dec23499673d8ff53c5ed9e3c8e05f7` |
+| `Main/Main.feu` after patching | 712,462 | `15b23938b369f03b59879c1afbaf5dc13d715073` |
 | `Main/config.xml` after patching | 3,311 | `49414e8979f2c2587d6439bcb93e2166b8c533ee` |
-| `Packages/1.0.1/Main.pkz.cpf` | 2,062,446 | `bb495a65b649ce65af0b692e7e5cbd083717f146` |
-| `Packages/1.0.1/Main.pkg` | 6,783 | `dd6c1f8680b52f30d76a98c38f80dd5980599aaf` |
+| `Packages/1.0.1/Main.pkz.cpf` | 2,064,142 | `a18798d83a590c0cfe1d8a63564eda3d42bac8db` |
+| `Packages/1.0.1/Main.pkg` | 6,894 | `781a623715411df8563cad8e367c86b96bdda126` |
 
 The three-edit build these numbers replaced was `Main.feu` 712,189
 (`75b5725f62ea8fd1787ef826f0588839368bdaa5`) in a 2,053,078-byte archive
@@ -136,6 +137,9 @@ cp assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
 
 cp assets/uplay/logo/uplay_logo.png "$B/Main/Bitmaps/uplay_logo.png"
 
+mkdir -p "$B/PS3"
+cp assets/uplay/ps3buttons/*.png "$B/PS3/"
+
 sed -i 's/platforms="pc,xbox360"/platforms="pc,xbox360,ps3"/' "$B/Main/config.xml"   # optional
 
 go run ./cmd/gearbig pack "$B" assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
@@ -148,7 +152,7 @@ Then the manifest — four numbers, and the server rewrites only one of them for
 | `<File Size=…>Main\Main.feu</File>` | 710244 | **712308** |
 | `<File Size=…>Main\Bitmaps/old_gen_redirect.png</File>` | 165328 | **120827** |
 | `<File Size=…>Main\\Bitmaps/videoplayer_smallBgBar.png</File>` | 1416 | **10096** |
-| `<BigFile Size=…>` | 2092945 | **2062446** |
+| `<BigFile Size=…>` | 2092945 | **2064142** |
 
 The two lines marked *optional* above are the avatar, which PS3 shipped without on purpose. Leaving
 both out is a supported configuration and gives the authentic console experience; see edits 5 and 6.
@@ -596,6 +600,80 @@ resolved to a grey rectangle, so every glyph on that atlas page drew as a solid 
 rebuilds the table, and `gearbig verify` fails if a hash does not match its name or the order breaks.
 **Run `gearbig verify` after any build that adds or removes an entry** — the round-trip and
 `named N of N` checks both pass on a corrupted archive.
+
+## Edit 8 — the button-prompt bar, `add_bottom_bar.py`
+
+**Optional**, and like edit 7 it restores something Ubisoft shipped.
+
+**Symptom.** No Exit / Back / Search / Select prompts along the bottom of any screen.
+
+**Cause.** The same removal again: `mapInjections` maps `_contextView.bottomNavigationView` into
+`bottomNavigationContainer` and `BottomNavigationManager` consumes it, but the sprite is neither on
+the stage nor exported under any character.
+
+**Unlike the logo, no art has to be authored** — everything the bar is made of survived:
+
+- `BottomNavigationBtn` is character **18**, still exported, and already contains what the button
+  class writes into: `bck_holder` at (0, 0) for the icon and `label` at (33, 2) for the text.
+- The Search glyph is `iconLeftButtonPS3Xbox`, character **596**, attached at runtime from inside the
+  SWF.
+- Exit, Back and Select load `../PS3/triangle.png`, `circle.png` and `X.png` through
+  `FlashImageLoader`. Those resolve relative to the SWF, so they belong at `PS3/` beside `Main/`.
+  They are **not** in the downloaded package — consistent with the whole bar having been stripped
+  together — and come off the disc, `UPlayBrowserMedia.ubf` entries `media/PS3/*.png`.
+
+**Edit.** One `DefineSprite` (character 907) holding four instances of character 18 named `exit`,
+`back`, `search` and `select`, placed at depth 12 — above `pagePanel`, so the prompts stay visible
+over a page, which is what the captures show.
+
+### Only one of the four positions is ours
+
+`BottomNavigationManager.updatePosition` lays out three of them itself:
+
+```
+SELECT.x = SELECT_POSX - (SELECT.width - BTN_WIDTH)     # 450 and 89 in this build
+BACK.x   = EXIT.width + EXIT.x + 30
+SEARCH.x = BACK.x + BACK.width + 30
+```
+
+So **only `exit` needs a coordinate.** With Exit at 124 — measured from the retail capture — Back and
+Search chain onto the retail 227 and 343 by themselves. This was got wrong twice by searching only the
+manager's constructor, where no positioning appears; the layout lives in a separate method.
+
+Select is the exception, pinned to `SELECT_POSX`, which this build sets to **450** and the retail
+overlay set near **1095**: the bar was re-laid out somewhere between the two builds. The constant is a
+4-byte integer inside a `Push`, so `--select-posx` rewrites it in place with no change in length:
+
+```
+96 09 00 04 01 08 44 07 [c2 01 00 00] 4f      SELECT_POSX = 450
+```
+
+It defaults to **1085** rather than 1095 because the manager subtracts the button's width overshoot,
+and the rendered x trails the constant by about ten. That margin came off a scaled screenshot, so treat
+it as tunable.
+
+### A control worth knowing about
+
+The Search glyph lives inside the SWF while the other three are external files. If Search draws and
+the others do not, the `PS3/` path is wrong rather than the container — the failure separates itself.
+
+### Just this edit, on top of edits 1–7
+
+```sh
+python3 tools/feu/add_bottom_bar.py "$B/t5.feu" "$B/Main/Main.feu"
+
+mkdir -p "$B/PS3"
+cp assets/uplay/ps3buttons/*.png "$B/PS3/"
+```
+
+`Main.pkg` gains three `<File>` lines for the PS3 glyphs, at the **end** of the list: added entries are
+appended to the data region, and the manifest is in layout order.
+
+| file | bytes | sha1 |
+|---|---:|---|
+| `Main/Main.feu` | 712,462 | `15b23938b369f03b59879c1afbaf5dc13d715073` |
+| `Packages/1.0.1/Main.pkz.cpf` | 2,064,142 | `a18798d83a590c0cfe1d8a63564eda3d42bac8db` |
+| `Packages/1.0.1/Main.pkg` | 6,894 | `781a623715411df8563cad8e367c86b96bdda126` |
 
 ## What was tried and is deliberately not here
 

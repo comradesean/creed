@@ -369,3 +369,41 @@ func TestReindexIsIdempotent(t *testing.T) {
 		t.Error("reindexing an untouched archive changed it")
 	}
 }
+
+// An added entry goes at the end of the data region, not the front.
+//
+// Relayout orders by offset, so an entry left at zero sorts first and shifts
+// every original along. Nothing in the archive minds -- but Main.pkg lists
+// files in layout order and tiles their sizes across the data region, so a
+// shifted layout makes the manifest describe an archive that no longer exists.
+// On console that showed as text losing glyphs, because the manifest's idea of
+// where each file sat was four entries out.
+func TestAnAddedFileGoesLast(t *testing.T) {
+	a, err := Read(buildHashed(t))
+	if err != nil {
+		t.Fatalf("reading: %v", err)
+	}
+	before := make([]string, 0, len(a.Files))
+	for _, i := range a.layoutOrder() {
+		before = append(before, a.Files[i].Name)
+	}
+	if err := a.Add("third.bin", []byte("THIRD")); err != nil {
+		t.Fatalf("adding: %v", err)
+	}
+	after := make([]string, 0, len(a.Files))
+	for _, i := range a.layoutOrder() {
+		after = append(after, a.Files[i].Name)
+	}
+	if len(after) != len(before)+1 {
+		t.Fatalf("layout holds %d entries, want %d", len(after), len(before)+1)
+	}
+	if after[len(after)-1] != "third.bin" {
+		t.Errorf("layout order is %v; the added file should be last", after)
+	}
+	for i, name := range before {
+		if after[i] != name {
+			t.Errorf("layout position %d was %s and is now %s; existing files must not move",
+				i, name, after[i])
+		}
+	}
+}

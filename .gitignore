@@ -72,3 +72,10 @@ Thumbs.db
 #      assets/uplay/logo/uplay_logo.png
 #   256x128, 10096 bytes, sha1 c092e8665582d2aa41023370db67878ed62a67d9
 /assets/uplay/logo/
+
+# The PS3 face-button glyphs the bottom prompt bar loads, also off the disc.
+# Reproduce with:
+#   gearbig extract .../USRDIR/UPlayBrowserMedia.ubf <dir>
+#   cp <dir>/media/PS3/{X,circle,triangle}.png assets/uplay/ps3buttons/
+#   X.png 344  circle.png 543  triangle.png 352 bytes
+/assets/uplay/ps3buttons/
