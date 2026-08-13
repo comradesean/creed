@@ -89,10 +89,14 @@ answer was written down at registration and then never read.
 They round-trip through the same columns in both directions. An edit posted from the overlay arrives
 as an ordinary `KeyValuePair`, and `UpdateUbiProfile` recognises the two names and writes the columns
 rather than filing them as profile rows — otherwise registration and the edit page would write to
-different places and the page would keep showing whatever was ticked at registration. Which spelling
-the overlay posts for a checked box is not established, so the usual forms are all accepted; anything
+different places and the page would keep showing whatever was ticked at registration.
+
+The wire value is the literal **`"true"` or `"false"`**, lower case, in both directions. The
+notifications page builds `optIn = checkbox.selected ? "true" : "false"` and posts it as a
+`KeyValuePair`; the bootstrap parser compares `getValue() == "true"`, and Go's XML encoder writes a
+bool as exactly that. Other spellings are accepted as tolerance rather than guesswork, and anything
 that does not read as a boolean is stored as a profile field instead of being dropped, so an
-unexpected spelling can be found by looking.
+unexpected one can be found by looking.
 
 ### The welcome page, and why it needs a memory
 

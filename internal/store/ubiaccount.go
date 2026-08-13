@@ -244,11 +244,17 @@ var optInColumn = map[string]string{
 	"optinthirdparty": "third_party_opt_in",
 }
 
-// parseBool reads the spellings a checkbox might arrive as.
+// parseBool reads the spellings a checkbox arrives as.
 //
-// Which one the overlay actually sends is not established -- these are the two
-// boxes on the registration screen and nobody has yet watched the edit page post
-// them -- so the common forms are all accepted rather than guessing at one.
+// **The overlay sends the literal "true" or "false", lower case.** Read from the
+// notifications page's submit handler, which builds
+// `optIn = checkbox.selected ? "true" : "false"` and wraps it as
+// `<KeyValuePair><Key>OptInUbisoft</Key><Value>…</Value></KeyValuePair>`. It
+// reads the same way: the bootstrap parser compares `getValue() == "true"`, and
+// Go's XML encoder writes a bool as exactly that, so both directions agree.
+//
+// The other spellings are tolerance, not guesswork. They cost a line and mean a
+// page nobody has watched submit yet cannot fail silently on a capital letter.
 func parseBool(v string) (bool, bool) {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "1", "t", "true", "yes", "y", "on":
