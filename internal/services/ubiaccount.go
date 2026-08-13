@@ -446,6 +446,11 @@ func (u *UbiAccountManagement) signin(ctx *rmc.Context, req *rmc.Message) ([]byt
 	login, _ := r.String()
 	pass, _ := r.String()
 
+	// Trimmed for the same reason registration trims: the field arrives with
+	// whatever the on-screen keyboard left in it. The password is not, because
+	// a space in a password is a character.
+	login = strings.TrimSpace(login)
+
 	result := SigninOK
 	if u.Signin != nil && ctx.Account != nil {
 		var err error
@@ -512,13 +517,25 @@ func (u *UbiAccountManagement) createAccount(ctx *rmc.Context, req *rmc.Message)
 		return w.Bytes(), nil
 	}
 
+	// Trimmed, because the console sends what the on-screen keyboard left in the
+	// field and that has included a trailing space: a live registration arrived
+	// with the e-mail "qweer@gmail.com ". Stored as it came, that is an address
+	// the player can never type again -- sign-in matches on the whole string, so
+	// the space would have to be reproduced exactly.
+	//
+	// Our validation would not have caught it either: it checks where the last
+	// "@" and "." fall, and a trailing space passes both.
+	//
+	// **The password is deliberately not trimmed.** Spaces in a password are
+	// characters like any other, and trimming here but not at sign-in would lock
+	// out anyone who used one.
 	wanted := RegisteredAccount{
-		Username:        form.Username,
-		Email:           form.Email,
+		Username:        strings.TrimSpace(form.Username),
+		Email:           strings.TrimSpace(form.Email),
 		Status:          ubiAccountStatusActive,
 		DateOfBirth:     form.DateOfBirth,
-		CountryCode:     form.CountryCode,
-		Language:        form.PreferredLanguage,
+		CountryCode:     strings.TrimSpace(form.CountryCode),
+		Language:        strings.TrimSpace(form.PreferredLanguage),
 		OptIn:           form.OptIn,
 		ThirdPartyOptIn: form.ThirdPartyOptIn,
 	}
@@ -838,6 +855,9 @@ func (u *UbiAccountManagement) privacy() string {
 // and returns UsernameNotAvailable for one that is taken.
 func (u *UbiAccountManagement) unknown6(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	name, _ := qtypes.NewReader(req.Body).String()
+	// Trimmed so this agrees with what registration will actually store;
+	// otherwise a name is reported free and then collides.
+	name = strings.TrimSpace(name)
 
 	var problems []UbiAccountProblem
 	if taken, _ := u.taken(ctx, name, ""); taken {
@@ -883,6 +903,8 @@ func (u *UbiAccountManagement) unknown7(ctx *rmc.Context, req *rmc.Message) ([]b
 // unknown8 answers method 8, observed live carrying the e-mail address.
 func (u *UbiAccountManagement) unknown8(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	value, _ := qtypes.NewReader(req.Body).String()
+	// Trimmed to agree with registration, as in unknown6.
+	value = strings.TrimSpace(value)
 
 	// Observed live carrying the e-mail the player typed, so it is answered as
 	// the e-mail half of the same availability question method 6 asks.

@@ -60,6 +60,17 @@ This was got backwards for a long time: every problem went out as code `0`, so w
 said, the screen showed the username-length rules. `MissingParameter` and `LspError` have strings in
 the link app but no code of their own — only the error formatter reaches those, from an RMC error.
 
+**What the player typed is trimmed of surrounding whitespace** — username, e-mail, country and
+language, on registration, and the login field on sign-in. A live registration arrived carrying
+`"qweer@gmail.com "`: the on-screen keyboard left a trailing space in the field. Stored as it came,
+that is an address nobody can type again, because sign-in matches the whole string. The validation
+below would not have caught it either — it checks where the last `@` and `.` fall, and a trailing
+space passes both. The availability checks on methods 6 and 8 trim as well, or a name would be
+reported free and then collide.
+
+**The password is deliberately not trimmed.** A space in a password is a character like any other,
+and trimming at registration but not at sign-in would lock out anyone who used one.
+
 **The server's validation has to be a superset of the client's**, or a rejection appears out of nowhere
 on a field the player cannot see is wrong: username 3–15 characters; e-mail at least 5 with the last
 `@` at index ≥1 and the last `.` at ≥4; password with at least one digit and one non-digit, capped at

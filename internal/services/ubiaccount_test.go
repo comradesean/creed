@@ -331,6 +331,79 @@ func TestRegisteringLeavesThePlayerLinked(t *testing.T) {
 	}
 }
 
+// Whitespace around what the player typed is not part of it.
+//
+// Observed live: a registration arrived with the e-mail "qweer@gmail.com " --
+// the on-screen keyboard left a trailing space in the field. Stored as it came,
+// that is an address the player can never type again, because sign-in matches
+// the whole string. Our own validation would not have caught it either: it
+// checks where the last "@" and "." fall, and a trailing space passes both.
+//
+// The password is deliberately excluded. A space in a password is a character,
+// and trimming at registration but not at sign-in would lock out anyone who
+// used one.
+func TestRegistrationTrimsWhatThePlayerTyped(t *testing.T) {
+	var stored RegisteredAccount
+	var storedPassword string
+	u := &UbiAccountManagement{
+		Register: func(_ context.Context, _ uint32, a RegisteredAccount, password string) ([]UbiAccountProblem, error) {
+			stored, storedPassword = a, password
+			return nil, nil
+		},
+	}
+
+	form := UbiAccount{
+		Username:          "  comradesean  ",
+		Password:          " pass1234 ",
+		Email:             "qweer@gmail.com ",
+		CountryCode:       " us ",
+		PreferredLanguage: " en ",
+	}
+	w := qtypes.NewWriter()
+	form.write(w)
+
+	if _, err := callUbi(t, u, MethodCreateUbiAccount, w.Bytes()); err != nil {
+		t.Fatalf("creating the account: %v", err)
+	}
+
+	for _, c := range []struct{ field, got, want string }{
+		{"username", stored.Username, "comradesean"},
+		{"e-mail", stored.Email, "qweer@gmail.com"},
+		{"country", stored.CountryCode, "us"},
+		{"language", stored.Language, "en"},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s stored as %q, want %q", c.field, c.got, c.want)
+		}
+	}
+	if storedPassword != " pass1234 " {
+		t.Errorf("password stored as %q; it must be taken exactly as typed", storedPassword)
+	}
+}
+
+// The sign-in field is trimmed too, or a trailing space would fail to match the
+// record registration trimmed.
+func TestSigninTrimsTheLogin(t *testing.T) {
+	var seenLogin, seenPassword string
+	u := &UbiAccountManagement{
+		Signin: func(_ context.Context, _ uint32, login, password string) (SigninResult, error) {
+			seenLogin, seenPassword = login, password
+			return SigninOK, nil
+		},
+	}
+
+	if _, err := callUbi(t, u, MethodUbiSignin,
+		qtypes.NewWriter().String("  sstreight ").String(" pass1234 ").Bytes()); err != nil {
+		t.Fatalf("signing in: %v", err)
+	}
+	if seenLogin != "sstreight" {
+		t.Errorf("login looked up as %q, want %q", seenLogin, "sstreight")
+	}
+	if seenPassword != " pass1234 " {
+		t.Errorf("password checked as %q; it must be taken exactly as typed", seenPassword)
+	}
+}
+
 // An unregistered console gets an account with nothing in it.
 //
 // This used to be a plausible fabrication -- the PlayStation Network name as
