@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/comradesean/acb-server/internal/qtypes"
 	"github.com/comradesean/acb-server/internal/rmc"
+	"github.com/comradesean/acb-server/internal/ubiid"
 )
 
 // UbiAccountManagement method IDs.
@@ -53,22 +53,13 @@ const (
 // The reference server reports it for every account it serves.
 const ubiAccountStatusActive = 2
 
-// defaultDateOfBirth is the birth date reported for every account, taken from
-// the reference server. A date has to be present: a zero one decodes as year
-// zero, and the client is entitled to treat an account with no age as one it
-// may not let into an online game.
-var defaultDateOfBirth = time.Date(2001, time.September, 27, 0, 0, 0, 0, time.UTC)
-
 // accountGUID derives a stable Ubisoft account identifier from a principal ID.
 //
-// The identifier is a GUID in the retail service, so one is synthesised rather
-// than passing the principal ID through as decimal: the client may well parse
-// it, and a value of the wrong shape would fail in a way that is hard to see.
-// The digits carry no meaning beyond being the same every time for a given
-// player.
-func accountGUID(pid uint32) string {
-	return fmt.Sprintf("%08x-0000-4000-8000-%012x", pid, uint64(pid))
-}
+// The format lives in internal/ubiid because internal/uplay has to read back
+// what this writes -- the console is handed this identifier here and gives it
+// straight back as the {userId} of every Uplay web request -- and the two
+// packages cannot import each other.
+func accountGUID(pid uint32) string { return ubiid.Format(pid) }
 
 // UbiAccountManagement implements protocol 0x1D.
 //
@@ -76,9 +67,13 @@ func accountGUID(pid uint32) string {
 // lobby, ahead of even looking up the settings archive. Refusing the call stops
 // it there.
 //
-// On a PlayStation 3 the player has no Ubisoft account unless they linked one,
-// so the account we return is synthesised from the PlayStation Network identity
-// the client already gave us. Nothing downstream depends on it being real.
+// On a PlayStation 3 the player has no Ubisoft account unless they register
+// one, and this reports that plainly: a registered player is described by what
+// they registered, and everybody else gets an account with nothing in it. It
+// used to invent a plausible one instead -- a name, an e-mail at
+// example.invalid, a date of birth and a country, none of it true -- and report
+// it alongside a flag saying no account was linked. Registering is the way to
+// have an account here.
 type UbiAccountManagement struct {
 	// AccountLinked forces what GetAccount reports about whether this player
 	// has a Ubisoft account attached, and it decides which overlay the console
@@ -230,17 +225,12 @@ func (u *UbiAccountManagement) Service() *rmc.Service {
 // Ubisoft account unless they linked one, and nothing downstream reads these
 // fields for meaning. They are shaped rather than true.
 func (u *UbiAccountManagement) account(ctx *rmc.Context) *UbiAccount {
-	name := "Player"
 	var pid uint32
 	if ctx.Account != nil {
 		pid = ctx.Account.PID
-		if ctx.Account.Name != "" {
-			name = ctx.Account.Name
-		}
 	}
 
-	// A registered player is described by what they registered, not by what we
-	// would have made up for them.
+	// A registered player is described by what they registered.
 	if a, ok := u.registered(ctx); ok {
 		return &UbiAccount{
 			ID:                accountGUID(pid),
@@ -255,21 +245,25 @@ func (u *UbiAccountManagement) account(ctx *rmc.Context) *UbiAccount {
 		}
 	}
 
-	return &UbiAccount{
-		ID:       accountGUID(pid),
-		Username: name,
-		// A Ubisoft account is identified by a GUID, not by a principal ID, and
-		// the status has to say the account is in good standing: the reference
-		// server reports 2 here, and zero is a distinct state the client is
-		// entitled to act on.
-		Status:      UbiAccountStatus{BasicStatus: ubiAccountStatusActive},
-		Email:       strings.ToLower(name) + "@example.invalid",
-		DateOfBirth: packDateTime(defaultDateOfBirth),
-		CountryCode: "US",
-		// The reference sends a bare language, not a locale. The locale the
-		// client set is carried separately by Localization.SetLocaleCode.
-		PreferredLanguage: "en",
-	}
+	// Nobody is registered on this console, and that is the answer.
+	//
+	// This used to invent one: the PlayStation Network name as the username,
+	// "<name>@example.invalid" as the e-mail, everyone born on 2001-09-27, a
+	// country of US and a status saying the account was in good standing. All of
+	// it was fiction, and it was reported alongside a linked flag of false --
+	// an account that does not exist, described in detail.
+	//
+	// The identifier is kept because it is derived rather than invented: it is
+	// how this console is addressed, it is what the overlay hands back as
+	// {userId}, and it is the same value whether or not anyone has registered.
+	// Everything else is left as the zero value, which is what "no account"
+	// looks like on the wire.
+	//
+	// The structure is still written in full. A short body is fatal here --
+	// GetAccount belongs to the boot sequencer, which has no failure handling --
+	// so this is a complete ACCOUNT whose fields happen to be empty, never a
+	// truncated one.
+	return &UbiAccount{ID: accountGUID(pid)}
 }
 
 // getAccount handles GetAccount(), which takes no arguments.

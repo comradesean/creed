@@ -331,6 +331,84 @@ func TestRegisteringLeavesThePlayerLinked(t *testing.T) {
 	}
 }
 
+// An unregistered console gets an account with nothing in it.
+//
+// This used to be a plausible fabrication -- the PlayStation Network name as
+// the username, "<name>@example.invalid" as the e-mail, a date of birth of
+// 2001-09-27, a country of US and a status claiming the account was in good
+// standing -- reported alongside a flag saying no account was linked. An account
+// that does not exist, described in detail.
+//
+// The identifier is the exception and is kept: it is derived from the principal
+// rather than invented, it is how the console is addressed, and it is the same
+// value before and after anyone registers.
+func TestAnUnregisteredPlayerGetsAnEmptyAccount(t *testing.T) {
+	u := &UbiAccountManagement{
+		AccountLinked: LinkedAuto,
+		Registered:    func(context.Context, uint32) (*RegisteredAccount, error) { return nil, nil },
+	}
+
+	reply, err := callUbi(t, u, MethodGetAccount, nil)
+	if err != nil {
+		t.Fatalf("asking for the account: %v", err)
+	}
+
+	r := qtypes.NewReader(reply)
+	id, _ := r.String()
+	username, _ := r.String()
+	password, _ := r.String()
+	status, _ := r.U32()
+	for range 3 {
+		if _, err := r.Bool(); err != nil {
+			t.Fatalf("reading a status flag: %v", err)
+		}
+	}
+	email, _ := r.String()
+	dob, _ := r.U64()
+
+	if id == "" {
+		t.Error("no identifier; the console has nothing to address itself as")
+	}
+	for _, c := range []struct{ name, got string }{
+		{"username", username},
+		{"password", password},
+		{"e-mail", email},
+	} {
+		if c.got != "" {
+			t.Errorf("%s = %q, want empty: nobody registered, so there is nothing to report",
+				c.name, c.got)
+		}
+	}
+	if status != 0 {
+		t.Errorf("status = %d, want 0; %d would claim an account in good standing",
+			status, ubiAccountStatusActive)
+	}
+	if dob != 0 {
+		t.Errorf("date of birth = %d, want 0; anything else is invented", dob)
+	}
+
+	// The structure still has to be complete. GetAccount belongs to the boot
+	// sequencer, which has no failure handling, so a short body is fatal.
+	for _, read := range []func() error{
+		func() error { _, err := r.U32(); return err },    // Gender
+		func() error { _, err := r.String(); return err }, // CountryCode
+		func() error { _, err := r.Bool(); return err },   // OptIn
+		func() error { _, err := r.Bool(); return err },   // ThirdPartyOptIn
+		func() error { _, err := r.String(); return err }, // FirstName
+		func() error { _, err := r.String(); return err }, // LastName
+		func() error { _, err := r.String(); return err }, // PreferredLanguage
+		func() error { _, err := r.ListLen(); return err },
+		func() error { _, err := r.Bool(); return err }, // the linked flag
+	} {
+		if err := read(); err != nil {
+			t.Fatalf("the empty account did not decode in full: %v", err)
+		}
+	}
+	if r.Remaining() != 0 {
+		t.Errorf("%d bytes left over", r.Remaining())
+	}
+}
+
 // linkedFlagOf reads the trailing bool, which is the last byte of the reply.
 func linkedFlagOf(t *testing.T, reply []byte) bool {
 	t.Helper()

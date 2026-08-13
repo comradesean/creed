@@ -39,6 +39,7 @@ import (
 
 	"github.com/comradesean/acb-server/internal/auth"
 	"github.com/comradesean/acb-server/internal/store"
+	"github.com/comradesean/acb-server/internal/ubiid"
 )
 
 // Prefix is where every template resolves. It is the online config's
@@ -351,13 +352,8 @@ func (s *Service) principal(r *http.Request) (uint32, bool) {
 		return principal, true
 	}
 
-	if hyphen := strings.IndexByte(id, '-'); hyphen > 0 {
-		if v, err := strconv.ParseUint(id[:hyphen], 16, 32); err == nil {
-			return uint32(v), true
-		}
-	}
-	if v, err := strconv.ParseUint(id, 10, 32); err == nil {
-		return uint32(v), true
+	if principal, ok := ubiid.Parse(id); ok {
+		return principal, true
 	}
 
 	s.log.WarnContext(r.Context(), "unrecognised Uplay user identifier",
@@ -521,7 +517,7 @@ func (s *Service) handleGetUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	name, email, _ := s.identity(r.Context(), principal, true)
+	name, email, country := s.identity(r.Context(), principal, true)
 	avatar, quote := s.profile(r.Context(), principal)
 
 	s.log.InfoContext(r.Context(), "uplay user requested",
@@ -537,11 +533,25 @@ func (s *Service) handleGetUser(w http.ResponseWriter, r *http.Request) {
 		FirstName: name,
 		LastName:  "",
 		Email:     email,
-		// The overlay refuses players it believes are under age, so a date has
-		// to be present and comfortably in the past. It matches the one
-		// UbiAccountManagement reports for the same player.
-		BirthDate:       "2001-09-27T00:00:00",
-		CountryCode:     "US",
+		// A date has to be present and comfortably in the past: the overlay is
+		// believed to refuse players it thinks are under age, and this is the
+		// one place a date is asked for.
+		//
+		// It is arbitrary, and it is not the player's. **No real date of birth
+		// exists to serve.** The console's registration screen never sends one
+		// -- that is the PC branch of the form -- so every stored account has
+		// zero in the column, and zero would read as year zero. If the REST
+		// profile edit is ever used to set one, this is where it should come
+		// from.
+		//
+		// It used to be described as matching what UbiAccountManagement reports
+		// for the same player. That stopped being true when that side stopped
+		// inventing a date; this is now the only place the value appears.
+		BirthDate: "2001-09-27T00:00:00",
+		// The registered country, upper-cased by identity because the console
+		// registers a lower-case code and the overlay's table is keyed the other
+		// way. "US" only when nobody is registered.
+		CountryCode:     country,
 		IsUplayUser:     true,
 		OptInUbisoft:    false,
 		OptInThirdParty: false,
@@ -1239,12 +1249,8 @@ func identifies(id string) bool {
 	if id == CurrentUserID {
 		return true
 	}
-	if hyphen := strings.IndexByte(id, '-'); hyphen > 0 {
-		_, err := strconv.ParseUint(id[:hyphen], 16, 32)
-		return err == nil
-	}
-	_, err := strconv.ParseUint(id, 10, 32)
-	return err == nil
+	_, ok := ubiid.Parse(id)
+	return ok
 }
 
 // handleHelpSections answers the help service.
