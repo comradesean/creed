@@ -99,10 +99,13 @@ Outputs:
 
 | file | bytes | sha1 |
 |---|---:|---|
-| `Main/Main.feu` after patching | 712,462 | `15b23938b369f03b59879c1afbaf5dc13d715073` |
+| `Main/Main.feu` after patching | 712,462 | `0abd8df84f7714d98da5e14e160aef4b90159aae` |
 | `Main/config.xml` after patching | 3,311 | `49414e8979f2c2587d6439bcb93e2166b8c533ee` |
-| `Packages/1.0.1/Main.pkz.cpf` | 2,064,142 | `a18798d83a590c0cfe1d8a63564eda3d42bac8db` |
-| `Packages/1.0.1/Main.pkg` | 6,894 | `781a623715411df8563cad8e367c86b96bdda126` |
+| `Packages/1.0.1/Main.pkz.cpf` | 2,064,140 | `64af7d6ced19e70001e86c4f960987f5c6d1eb75` |
+| `Packages/1.0.1/Main.pkg` | 6,918 | `86ca1c3b02fbb81dba9efe7179f78e1e0a6984e3` |
+
+The archive inside that wrapper, which is the identity that survives a compiler change, is
+**2,752,799** bytes, sha1 `87692375e25583e2a0f2cdf9c94ebddc43ede9ba`.
 
 The three-edit build these numbers replaced was `Main.feu` 712,189
 (`75b5725f62ea8fd1787ef826f0588839368bdaa5`) in a 2,053,078-byte archive
@@ -137,9 +140,10 @@ python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/t1.feu"
 python3 tools/feu/highlight_format.py     "$B/t1.feu"        "$B/t2.feu"
 python3 tools/feu/add_stage_placements.py "$B/t2.feu"        "$B/t3.feu" --avatar-only
 python3 tools/feu/show_ps3_avatar.py      "$B/t3.feu"        "$B/t4.feu"          # optional
-python3 tools/feu/add_uplay_logo.py       "$B/t4.feu"        "$B/Main/Main.feu" \
+python3 tools/feu/add_uplay_logo.py       "$B/t4.feu"        "$B/t5.feu" \
         --png assets/uplay/logo/uplay_logo.png
-rm "$B/t1.feu" "$B/t2.feu" "$B/t3.feu" "$B/t4.feu"
+python3 tools/feu/add_bottom_bar.py       "$B/t5.feu"        "$B/Main/Main.feu"
+rm "$B"/t?.feu
 
 cp assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
 
@@ -167,10 +171,10 @@ For reference, the numbers it produces, and the one the server rewrites for itse
 
 | element | original | becomes |
 |---|---:|---:|
-| `<File Size=…>Main\Main.feu</File>` | 710244 | **712308** |
+| `<File Size=…>Main\Main.feu</File>` | 710244 | **712462** |
 | `<File Size=…>Main\Bitmaps/old_gen_redirect.png</File>` | 165328 | **120827** |
 | `<File Size=…>Main\\Bitmaps/videoplayer_smallBgBar.png</File>` | 1416 | **10096** |
-| `<BigFile Size=…>` | 2092945 | **2064142** |
+| `<BigFile Size=…>` | 2092945 | **2064140** |
 
 The two lines marked *optional* above are the avatar, which PS3 shipped without on purpose. Leaving
 both out is a supported configuration and gives the authentic console experience; see edits 5 and 6.
@@ -358,16 +362,29 @@ and the SWF `FileLength` at `0x04` is the only field spanning the insertion.
 depth 8   char 593   avatarPanelView      <- between bgView (7) and carouselContainer (9)
 ```
 
-**Two numbers here are ours, not recovered, and both were settled by eye.**
+**Two numbers here are ours rather than recovered, and neither came out of the file.**
 
 *Depth 8* came from the console. The vacant root depths are 13, 15 and 17, sitting between `pagePanel`
 (11) and `Splash` (19), which looks like the obvious home for a deleted placement — and is wrong for
 this one. At 13 the strip draws *over* the carousel; it belongs behind it.
 
-*`y = 70`* cannot be recovered. `_x` is always overwritten at runtime by `alignCenter`/`alignRight`
-(anchorCenter 640, anchorRight 1193 on a 1280×720 stage), but `_y` was authored into the deleted tag,
-and no intact build of this package exists anywhere — the disc's own media archive has no `Main`
-directory, and the content host serves only this one version. Pass `--y` to move it.
+*`y = 56`* cannot be read out of the file. `_x` is always overwritten at runtime by
+`alignCenter`/`alignRight` (anchorCenter 640, anchorRight 1193 on a 1280×720 stage), but `_y` was
+authored into the deleted tag, and no intact build of this package exists anywhere — the disc's own
+media archive has no `Main` directory, and the content host serves only this one version.
+
+It is, however, **measurable**, and that is where the value comes from. Normalising a console
+screenshot to the retail overlay's 1280×720 and comparing the account strip against the carousel:
+
+| | plate bottom | carousel card top | gap |
+|---|---:|---:|---:|
+| retail | 150.0 | 167.0 | **17.0** |
+| ours at `y = 70` | 174.6 | 177.7 | **3.1** |
+
+so 56 = 70 − 14. The first value, 70, was reasoned from the panel's own child offsets and put the
+strip hard against the carousel. What is matched is the **gap**, not the absolute position: our
+carousel sits about 11 px lower than the reference frame's, so matching the plate's absolute y instead
+would have moved it 25 px and overshot. Pass `--y` to move it.
 
 **What this edit gives you, and what it does not.** The strip appears with the name, the current game,
 the quote and the unit balance. **No avatar picture** — PS3 suppresses that in the bytecode, which is
@@ -400,13 +417,14 @@ rm -rf "$B"
 ```
 
 Then two numbers in `Main.pkg`: `<File Size=…>Main\Main.feu</File>` becomes **712216**, and
-`<BigFile Size=…>` becomes **2053091**. (`old_gen_redirect.png` is already **120827** from edit 3.)
+`<BigFile Size=…>` becomes **2053098**. (`old_gen_redirect.png` is already **120827** from edit 3.)
+`gearbig manifest` writes both from the archive rather than by hand.
 
 | file | bytes | sha1 |
 |---|---:|---|
-| `Main/Main.feu` | 712,216 | `c13e3d821767b98574f7a23d0bc23a29e0ef5d62` |
-| `Packages/1.0.1/Main.pkz.cpf` | 2,053,091 | `bbdbffd2e3a268eb5f6a4c2d16a4e45ad86fe158` |
-| `Packages/1.0.1/Main.pkg` | 6,730 | `4ee9fa9e4321949db58eeb18e1f1ac16f663f5c5` |
+| `Main/Main.feu` | 712,216 | `44ff80a9f30f5966b4136160924b46499bdb5cd1` |
+| `Packages/1.0.1/Main.pkz.cpf` | 2,053,098 | `5bd212b20ba991916f3644a34cf9dd25fe640cbc` |
+| `Packages/1.0.1/Main.pkg` | 6,730 | `679ccf5d95a5494be110b2f85c66b4ac63de6d7c` |
 
 ## Edits 5 and 6 — the avatar, which PS3 deliberately did without
 
@@ -504,14 +522,16 @@ go run ./cmd/gearbig pack "$B" assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
 rm -rf "$B"
 ```
 
-`Main.feu` is unchanged at **712216**; only `<BigFile Size=…>` moves, to **2053101**.
+`Main.feu` is unchanged at **712216** — `show_ps3_avatar.py` only zeroes branch offsets, so it moves no
+lengths — and the archive happens to compress to the same **2053098** as edit 4 alone. Both files
+differ in content; only the sha1 tells them apart, which is the reason to check it.
 
 | file | bytes | sha1 |
 |---|---:|---|
-| `Main/Main.feu` | 712,216 | `0bdcfec5fa22c8cc9f432550c75abb699b10bd1c` |
+| `Main/Main.feu` | 712,216 | `d19bf24d337e925fd8b1b7cd6cd630f630110659` |
 | `Main/config.xml` | 3,311 | `49414e8979f2c2587d6439bcb93e2166b8c533ee` |
-| `Packages/1.0.1/Main.pkz.cpf` | 2,053,101 | `2ed6fdb9d0e71ff940fc3f6f3d7eab61b7cc4be0` |
-| `Packages/1.0.1/Main.pkg` | 6,730 | `0ad3d49aebf09bec1d0c7ce59e82b5584090a014` |
+| `Packages/1.0.1/Main.pkz.cpf` | 2,053,098 | `6b82d16e15ca2e4799080774d48e4035a702944a` |
+| `Packages/1.0.1/Main.pkg` | 6,730 | `a51f734f5afb5f26ccec3b6d97b131758013ce64` |
 
 **The server side is separate and stays either way.** `internal/uplay` reads the player's avatar and
 quote from `ubi_profile` and defaults the icon to **9**, the Brotherhood Ezio. Without these edits the
@@ -602,13 +622,13 @@ rm -rf "$B"
 ```
 
 `Main.pkg` gains a `<File Size="10096">Main\Bitmaps/uplay_logo.png</File>` line beside the other
-bitmaps, and `Main.feu` becomes **712343**, `<BigFile Size=…>` **2062446**.
+bitmaps, and `Main.feu` becomes **712343**, `<BigFile Size=…>` **2063024**.
 
 | file | bytes | sha1 |
 |---|---:|---|
-| `Main/Main.feu` | 712,343 | `5ab3ca8d0dec23499673d8ff53c5ed9e3c8e05f7` |
-| `Packages/1.0.1/Main.pkz.cpf` | 2,062,446 | `bb495a65b649ce65af0b692e7e5cbd083717f146` |
-| `Packages/1.0.1/Main.pkg` | 6,783 | `dd6c1f8680b52f30d76a98c38f80dd5980599aaf` |
+| `Main/Main.feu` | 712,343 | `56fc07583835f15de042cd0263521b216c605354` |
+| `Packages/1.0.1/Main.pkz.cpf` | 2,063,024 | `c83ce220a1c7f6833f113bf989cc4a73641b61f2` |
+| `Packages/1.0.1/Main.pkg` | 6,783 | `3da5861024ea6e2c91fb70b35e79d72ecab9eb7e` |
 
 ### Adding a file to the archive
 
@@ -695,9 +715,11 @@ appended to the data region, and the manifest is in layout order.
 
 | file | bytes | sha1 |
 |---|---:|---|
-| `Main/Main.feu` | 712,462 | `15b23938b369f03b59879c1afbaf5dc13d715073` |
-| `Packages/1.0.1/Main.pkz.cpf` | 2,064,142 | `a18798d83a590c0cfe1d8a63564eda3d42bac8db` |
-| `Packages/1.0.1/Main.pkg` | 6,894 | `781a623715411df8563cad8e367c86b96bdda126` |
+| `Main/Main.feu` | 712,462 | `0abd8df84f7714d98da5e14e160aef4b90159aae` |
+| `Packages/1.0.1/Main.pkz.cpf` | 2,064,140 | `64af7d6ced19e70001e86c4f960987f5c6d1eb75` |
+| `Packages/1.0.1/Main.pkg` | 6,918 | `86ca1c3b02fbb81dba9efe7179f78e1e0a6984e3` |
+
+This is the full build, so these are the same numbers as [Identities](#identities).
 
 ## What was tried and is deliberately not here
 
@@ -748,7 +770,7 @@ and every entry anonymous. It would have failed on the console while looking per
 
 ## Everything that differs, and nothing else
 
-Two entries out of 121, which is the whole of it:
+Three entries changed and four added, out of 125, which is the whole of it:
 
 ```sh
 gearbig extract assets/uplay/package-original/Main.pkz.cpf a
@@ -757,18 +779,23 @@ diff -rq --exclude=gearbig-index.json a b
 ```
 
 ```
+Files a/FileList.txt                 and b/…         differ     <- the four added names
 Files a/Main/Bitmaps/old_gen_redirect.png and b/…    differ     <- edit 3
-Files a/Main/Main.feu                and b/…         differ     <- edits 1 and 2
+Files a/Main/Main.feu                and b/…         differ     <- edits 1, 2, 4, 6, 7 and 8
+Files a/Main/config.xml              and b/…         differ     <- edit 5
+Only in b/Main/Bitmaps: uplay_logo.png                          <- edit 7
+Only in b: PS3                                                  <- edit 8, three glyphs
 ```
 
-Nothing is added, nothing is removed, and every other entry is byte-identical. That diff is the
-cheapest way to check a rebuild has not picked up anything it should not -- it catches a stray file
-in the build directory, which `pack` will happily include now that it no longer ignores them.
+`FileList.txt` differs because it is itself an entry, holding one name per entry in layout order, so
+adding a file rewrites it. Nothing is removed, and every other entry is byte-identical. That diff is
+the cheapest way to check a rebuild has not picked up anything it should not -- it catches a stray
+file in the build directory, which `pack` will happily include now that it no longer ignores them.
 
 ## Checking a rebuild
 
 ```sh
-go run ./cmd/gearbig verify assets/uplay/content/Packages/1.0.1/Main.pkz.cpf   # named 121 of 121
+go run ./cmd/gearbig verify assets/uplay/content/Packages/1.0.1/Main.pkz.cpf   # named 125 of 125
 python3 tools/feu/as2.py <extracted>/Main/Main.feu | grep -c 'commandMap().mapEvent('   # 26
 python3 tools/feu/as2.py <extracted>/Main/Main.feu | grep -c '\.font = '                # 0
 ```

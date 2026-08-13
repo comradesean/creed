@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Put back the root-timeline placements the 2024 sunset build deleted from Main.feu.
 
-    python3 tools/feu/add_stage_placements.py Main.feu Main.placed.feu [--y 70]
+    python3 tools/feu/add_stage_placements.py Main.feu Main.placed.feu [--y 56]
 
 Why this exists. `Main.feu` exports a sprite named `avatarPanelView` and never
 places it on the stage. `UplayContext.mapInjections` still maps
@@ -26,12 +26,12 @@ generic container for `carouselContainer` and `Splash`. That is enough for a
 manager that attaches its own children and not enough for one that expects
 authored art. See --avatar-only if they cause trouble.
 
-The one thing that cannot be recovered is the y coordinate. `_x` is always
-overwritten at runtime by `alignCenter`/`alignRight` (anchorCenter 640,
+The one thing that cannot be read out of the file is the y coordinate. `_x` is
+always overwritten at runtime by `alignCenter`/`alignRight` (anchorCenter 640,
 anchorRight 1193 on a 1280x720 stage), but `_y` is authored and never assigned
 by code, and no intact build of this package exists to read it from -- the
-disc's own media archive has no `Main` directory. The default below is reasoned
-from the panel's internal layout and is meant to be tuned by eye.
+disc's own media archive has no `Main` directory. The default below is instead
+measured off video of the retail overlay; see DEFAULT_Y.
 
 The package the game downloads is rebuilt with `cmd/gearbig pack`, which
 recomputes the BigFile's absolute-offset index. `Main.pkg` declares the .feu's
@@ -77,9 +77,21 @@ TAG_END = 0
 
 # Default y, in pixels. The panel's children sit at -86 (the avatar, which
 # `appear` tweens to -56), -3 (username and unit count), +30 (the background
-# plate), +34 ("Playing ..."), and +66 (the quote). 70 puts the username row at
-# 67 and the plate at 100, clear of the carousel, which starts at y=54.
-DEFAULT_Y = 70
+# plate), +34 ("Playing ..."), and +66 (the quote).
+#
+# This value is **measured, not reasoned**. The first attempt was 70, argued
+# from the child offsets above, and on the console it put the strip hard against
+# the carousel. Normalising a screenshot to the retail overlay's 1280x720 gives:
+#
+#                       plate bottom   carousel card top   gap
+#     retail                    150.0               167.0  17.0
+#     ours at y=70              174.6               177.7   3.1
+#
+# so 56 = 70 - 14, which reproduces retail's spacing. Note that what is matched
+# is the *gap*, not the absolute position: our carousel sits about 11 px lower
+# than the reference frame's, and matching the plate's absolute y instead would
+# have moved it 25 px and overshot.
+DEFAULT_Y = 56
 
 
 class BitWriter:
@@ -230,7 +242,7 @@ def main():
     ap.add_argument("dst")
     ap.add_argument("--y", type=float, default=DEFAULT_Y,
                     help=f"y of the account strip, in pixels (default {DEFAULT_Y}); "
-                         "the one value that could not be recovered")
+                         "not recoverable from the file, measured off retail video")
     ap.add_argument("--avatar-only", action="store_true",
                     help="place only avatarPanelView, leaving the two empty containers out")
     args = ap.parse_args()
