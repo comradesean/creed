@@ -17,10 +17,35 @@ import (
 // "Create account" button reaches 0x2fe3e0, which sets protocol 0x1D method 1,
 // and its "Login" button reaches 0x2fdb04, which sets method 4 and writes two
 // strings.
+//
+// The rest keep numeric names on purpose. Naming them would put a guess in the
+// source dressed as a reading, and the client carries no method names for this
+// protocol at all.
 const (
 	MethodCreateUbiAccount = 1
+	MethodUbiUnknown2      = 2
 	MethodGetAccount       = 3
 	MethodUbiSignin        = 4
+	MethodUbiUnknown5      = 5
+
+	// MethodUbiUnknown6 is the first call the registration screen makes, and it
+	// asks about the username the player typed.
+	//
+	// Observed live: the create form sent a single string, "sstreight", the
+	// moment the form was submitted, and the screen went no further because
+	// this method was unimplemented -- an unanswered call on this protocol is
+	// fatal, so that is what a failed registration looks like. Its reply is a
+	// list of strings followed by a list of {u32, string} pairs, which reads as
+	// "alternatives, and problems": the link app carries UsernameNotAvailable
+	// and IGA_Creation_UsernameFormat in its own error table, and this is the
+	// call that would produce them.
+	//
+	// So: an availability check. Two empty lists mean the name is free.
+	MethodUbiUnknown6 = 6
+
+	MethodUbiUnknown7 = 7
+	MethodUbiUnknown8 = 8
+	MethodUbiUnknown9 = 9
 )
 
 // ubiAccountStatusActive is the basic status of an account in good standing.
@@ -66,9 +91,17 @@ func (u *UbiAccountManagement) Service() *rmc.Service {
 		Protocol: rmc.ProtoUbiAccountManagement,
 		Methods: map[uint32]rmc.MethodHandler{
 			MethodCreateUbiAccount: u.createAccount,
+			MethodUbiUnknown2:      u.unknown2,
 			MethodGetAccount:       u.getAccount,
 			MethodUbiSignin:        u.signin,
+			MethodUbiUnknown5:      u.unknown5,
+			MethodUbiUnknown6:      u.unknown6,
+			MethodUbiUnknown7:      u.unknown7,
+			MethodUbiUnknown8:      u.unknown8,
+			MethodUbiUnknown9:      u.unknown9,
 		},
+		// Only the three that were recovered are named. The rest fall through
+		// to the router's methodN, which is honest about what we know.
 		Names: map[uint32]string{
 			MethodCreateUbiAccount: "CreateUbiAccount",
 			MethodGetAccount:       "GetAccount",
@@ -77,10 +110,12 @@ func (u *UbiAccountManagement) Service() *rmc.Service {
 	}
 }
 
-// getAccount handles GetAccount(), which takes no arguments.
+// account describes the caller, as this protocol expects to be told about them.
 //
-// The reply is a UbiAccount followed by a flag saying whether it exists.
-func (u *UbiAccountManagement) getAccount(ctx *rmc.Context, _ *rmc.Message) ([]byte, error) {
+// Everything but the name is synthesised: on a PlayStation 3 the player has no
+// Ubisoft account unless they linked one, and nothing downstream reads these
+// fields for meaning. They are shaped rather than true.
+func (u *UbiAccountManagement) account(ctx *rmc.Context) *UbiAccount {
 	name := "Player"
 	var pid uint32
 	if ctx.Account != nil {
@@ -90,7 +125,7 @@ func (u *UbiAccountManagement) getAccount(ctx *rmc.Context, _ *rmc.Message) ([]b
 		}
 	}
 
-	account := UbiAccount{
+	return &UbiAccount{
 		ID:       accountGUID(pid),
 		Username: name,
 		// A Ubisoft account is identified by a GUID, not by a principal ID, and
@@ -105,6 +140,13 @@ func (u *UbiAccountManagement) getAccount(ctx *rmc.Context, _ *rmc.Message) ([]b
 		// client set is carried separately by Localization.SetLocaleCode.
 		PreferredLanguage: "en",
 	}
+}
+
+// getAccount handles GetAccount(), which takes no arguments.
+//
+// The reply is a UbiAccount followed by a flag saying whether it exists.
+func (u *UbiAccountManagement) getAccount(ctx *rmc.Context, _ *rmc.Message) ([]byte, error) {
+	account := *u.account(ctx)
 
 	ctx.Logger().Info("ubisoft account requested",
 		"peer", ctx.Peer, "username", account.Username, "id", account.ID,
@@ -237,18 +279,180 @@ func (u *UbiAccountManagement) signin(ctx *rmc.Context, req *rmc.Message) ([]byt
 	return nil, nil
 }
 
-// createAccount handles method 1, the account screen's Create button.
+// createAccount handles method 1, the registration screen's Accept button.
 //
-// Unlike signin this is not gated, so it is the half of that screen which can
-// actually reach us. Its three arguments are not written as strings -- the
-// client makes no WriteString call for them -- so the encoding is unknown, and
-// the body is logged whole for exactly that reason: the client is a better
-// source for it than further disassembly.
+// Unlike signin this is not gated host-side, so it is the half of that screen
+// which can always reach us.
+//
+// It carries one structure -- the first six fields of the account the client
+// already knows how to read, at identical offsets: an identifier, the username,
+// the password, the four-field status, the e-mail and a packed date of birth.
+// That was recovered from the client's writer at 0x2FB54C. An older comment
+// here said the encoding was unknown because the arguments "are not written as
+// strings"; that predates the finding and was wrong about a structure whose
+// first three members are strings.
+//
+// Nothing is created yet. The body is still logged whole, because until a
+// registration has actually been completed the bytes are better evidence than
+// the disassembly, and the reply is the shape the client decodes rather than
+// the empty body it used to get -- an empty one fails the decode, and a failed
+// decode on this protocol is fatal.
 func (u *UbiAccountManagement) createAccount(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	ctx.Logger().Warn("uplay account creation attempted",
 		"peer", ctx.Peer, "bytes", len(req.Body),
 		"body", fmt.Sprintf("%x", req.Body),
-		"note", "parameter encoding is unrecovered; this body is the evidence for it")
+		"note", "answered with the caller's account and no problems; nothing is stored yet")
 
-	return nil, nil
+	w := qtypes.NewWriter()
+	writeAccountResult(w, u.account(ctx), nil)
+	return w.Bytes(), nil
+}
+
+// UbiAccountProblem is one entry of the {u32, string} list that every
+// validating method on this protocol answers with.
+//
+// The string is a token from the link app's own error table, which sits at
+// 0x487F40 in the browser executable and holds exactly the vocabulary this
+// screen can render: UsernameNotAvailable, EmailNotAvailable,
+// PasswordWrongFormat, PasswordWithinUsername and the rest. That these pairs
+// are how a validation failure is reported is **inferred** from that table
+// existing next to this protocol's code, not read.
+//
+// What the number means is **not established**. It is sent as zero, on the
+// reasoning that the link app renders every message it shows by looking the
+// string up in its locale table, so the token is the payload and the number is
+// decoration. One look at the popup settles it: a translated sentence means the
+// token is being used, a raw token or an empty box means it is not.
+type UbiAccountProblem struct {
+	Code  uint32
+	Token string
+}
+
+// The tokens the link app has strings for. Anything outside this set will
+// render as itself or as nothing.
+const (
+	TokenUsernameNotAvailable   = "UsernameNotAvailable"
+	TokenEmailNotAvailable      = "EmailNotAvailable"
+	TokenEmailWrongFormat       = "EmailWrongFormat"
+	TokenPasswordWrongFormat    = "PasswordWrongFormat"
+	TokenPasswordWithinUsername = "PasswordWithinUsername"
+	TokenUbiAccountNotFound     = "UbiAccountNotFound"
+	TokenInvalidParameter       = "InvalidParameter"
+	TokenMissingParameter       = "MissingParameter"
+)
+
+func writeProblems(w *qtypes.Writer, problems []UbiAccountProblem) {
+	w.ListLen(len(problems))
+	for _, p := range problems {
+		w.U32(p.Code)
+		w.String(p.Token)
+	}
+}
+
+// writeAccountResult writes the reply methods 1 and 2 share: a whole account,
+// then the problem list.
+//
+// A failure still writes a complete account, zeroed. The client decodes the
+// structure before it ever reaches the problems, so a short body fails the
+// decode rather than reporting the failure -- and a failed decode on this
+// protocol is fatal, not diverting.
+func writeAccountResult(w *qtypes.Writer, account *UbiAccount, problems []UbiAccountProblem) {
+	if account == nil {
+		account = &UbiAccount{}
+	}
+	account.write(w)
+	writeProblems(w, problems)
+}
+
+// unknown2 answers method 2, whose request shape is unrecoverable: the client
+// has no stub for it, so nothing in the binary says what it sends. Its reply
+// shares method 1's handler in the client, so it shares method 1's shape here.
+func (u *UbiAccountManagement) unknown2(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	ctx.Logger().Warn("uplay account method 2 called",
+		"peer", ctx.Peer, "body", fmt.Sprintf("%x", req.Body),
+		"note", "no client stub exists for this method, so the body is the only evidence of what it asks")
+
+	w := qtypes.NewWriter()
+	writeAccountResult(w, u.account(ctx), nil)
+	return w.Bytes(), nil
+}
+
+// unknown5 answers method 5, which takes two strings and a byte and replies
+// with three strings. What they are is not known; three empty strings is the
+// right shape and says nothing.
+func (u *UbiAccountManagement) unknown5(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	r := qtypes.NewReader(req.Body)
+	first, _ := r.String()
+	second, _ := r.String()
+	flag, _ := r.U8()
+
+	ctx.Logger().Warn("uplay account method 5 called",
+		"peer", ctx.Peer, "first", first, "second", second, "flag", flag,
+		"body", fmt.Sprintf("%x", req.Body),
+		"note", "answered with three empty strings, which is the shape; what it is for is unknown")
+
+	w := qtypes.NewWriter()
+	w.String("")
+	w.String("")
+	w.String("")
+	return w.Bytes(), nil
+}
+
+// unknown6 answers the registration screen's availability check.
+//
+// Two empty lists mean "nothing to suggest, nothing wrong", which is what a
+// free username looks like. Once there is a credential store this consults it
+// and returns UsernameNotAvailable for one that is taken.
+func (u *UbiAccountManagement) unknown6(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	name, _ := qtypes.NewReader(req.Body).String()
+
+	ctx.Logger().Info("uplay account name checked",
+		"peer", ctx.Peer, "name", name,
+		"note", "answered available; the registration screen asks this before it creates anything")
+
+	w := qtypes.NewWriter()
+	// Suggested alternatives, of which there are none.
+	w.ListLen(0)
+	writeProblems(w, nil)
+	return w.Bytes(), nil
+}
+
+// unknown7 answers method 7, two strings in and a problem list out. It is most
+// likely the two-field version of the check method 6 makes.
+func (u *UbiAccountManagement) unknown7(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	r := qtypes.NewReader(req.Body)
+	first, _ := r.String()
+	second, _ := r.String()
+
+	ctx.Logger().Info("uplay account method 7 called",
+		"peer", ctx.Peer, "first", first, "second", second,
+		"note", "answered with no problems")
+
+	w := qtypes.NewWriter()
+	writeProblems(w, nil)
+	return w.Bytes(), nil
+}
+
+// unknown8 answers method 8, one string in and a problem list out.
+func (u *UbiAccountManagement) unknown8(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	value, _ := qtypes.NewReader(req.Body).String()
+
+	ctx.Logger().Info("uplay account method 8 called",
+		"peer", ctx.Peer, "value", value, "note", "answered with no problems")
+
+	w := qtypes.NewWriter()
+	writeProblems(w, nil)
+	return w.Bytes(), nil
+}
+
+// unknown9 answers method 9, one string in and a list of string pairs out.
+func (u *UbiAccountManagement) unknown9(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	value, _ := qtypes.NewReader(req.Body).String()
+
+	ctx.Logger().Info("uplay account method 9 called",
+		"peer", ctx.Peer, "value", value, "note", "answered with an empty list")
+
+	w := qtypes.NewWriter()
+	w.ListLen(0)
+	return w.Bytes(), nil
 }

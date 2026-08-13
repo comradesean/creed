@@ -1,0 +1,162 @@
+package services
+
+import (
+	"testing"
+
+	"github.com/comradesean/acb-server/internal/qtypes"
+	"github.com/comradesean/acb-server/internal/rmc"
+)
+
+func ubiRouter(u *UbiAccountManagement) *rmc.Router {
+	router := rmc.NewRouter()
+	router.Register(u.Service())
+	return router
+}
+
+func callUbi(t *testing.T, u *UbiAccountManagement, method uint32, body []byte) ([]byte, error) {
+	t.Helper()
+
+	return ubiRouter(u).Dispatch(&rmc.Context{Account: &rmc.Account{PID: 0x10000, Name: "comradesean"}},
+		&rmc.Message{
+			Protocol:  rmc.ProtoUbiAccountManagement,
+			MethodID:  method,
+			IsRequest: true,
+			CallID:    7,
+			Body:      body,
+		})
+}
+
+// This protocol has no tolerated-error list. A failure on it does not divert
+// the client, it stops the boot sequencer dead, and the console has to be
+// restarted. So the property that matters is not what any handler replies but
+// that none of them ever fails -- including when the request is malformed,
+// which is the case a handler is most likely to get wrong.
+//
+// A registration died on exactly this: method 6 was unregistered, the router
+// answered with an error, and the screen never came back.
+func TestNoUbiAccountMethodEverFails(t *testing.T) {
+	bodies := map[string][]byte{
+		"empty":      {},
+		"truncated":  {0x05, 0x00, 'a'},
+		"garbage":    {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+		"one string": qtypes.NewWriter().String("sstreight").Bytes(),
+	}
+
+	methods := []uint32{
+		MethodCreateUbiAccount, MethodUbiUnknown2, MethodGetAccount, MethodUbiSignin,
+		MethodUbiUnknown5, MethodUbiUnknown6, MethodUbiUnknown7, MethodUbiUnknown8,
+		MethodUbiUnknown9,
+	}
+
+	u := &UbiAccountManagement{}
+	for _, method := range methods {
+		for name, body := range bodies {
+			if _, err := callUbi(t, u, method, body); err != nil {
+				t.Errorf("method %d with a %s body returned %v; on this protocol that stops the client", method, name, err)
+			}
+		}
+	}
+}
+
+// The registration screen asks about the username before it creates anything.
+// Its reply is a list of alternatives and a list of problems; two empty lists
+// are what a free name looks like.
+func TestNameCheckAnswersAvailable(t *testing.T) {
+	u := &UbiAccountManagement{}
+
+	body, err := callUbi(t, u, MethodUbiUnknown6, qtypes.NewWriter().String("sstreight").Bytes())
+	if err != nil {
+		t.Fatalf("checking a name: %v", err)
+	}
+
+	r := qtypes.NewReader(body)
+	suggestions, err := r.ListLen()
+	if err != nil {
+		t.Fatalf("reading the suggestion count: %v", err)
+	}
+	problems, err := r.ListLen()
+	if err != nil {
+		t.Fatalf("reading the problem count: %v", err)
+	}
+	if suggestions != 0 || problems != 0 {
+		t.Errorf("answered %d suggestions and %d problems, want none of either", suggestions, problems)
+	}
+	if r.Remaining() != 0 {
+		t.Errorf("%d bytes left over, so the client would read the next field off them", r.Remaining())
+	}
+}
+
+// Methods 1 and 2 answer with a whole account and then the problems. The
+// account has to be complete even when the answer is a refusal: the client
+// decodes the structure before it reaches the list, so a short body fails the
+// decode rather than reporting the failure.
+func TestAccountResultIsCompleteBeforeTheProblems(t *testing.T) {
+	w := qtypes.NewWriter()
+	writeAccountResult(w, nil, []UbiAccountProblem{{Token: TokenUsernameNotAvailable}})
+
+	r := qtypes.NewReader(w.Bytes())
+	// Fourteen fields, in the order UbiAccount.write puts them.
+	for _, read := range []func() error{
+		func() error { _, err := r.String(); return err }, // ID
+		func() error { _, err := r.String(); return err }, // Username
+		func() error { _, err := r.String(); return err }, // Password
+		func() error { _, err := r.U32(); return err },    // Status.BasicStatus
+		func() error { _, err := r.Bool(); return err },
+		func() error { _, err := r.Bool(); return err },
+		func() error { _, err := r.Bool(); return err },
+		func() error { _, err := r.String(); return err }, // Email
+		func() error { _, err := r.U64(); return err },    // DateOfBirth
+		func() error { _, err := r.U32(); return err },    // Gender
+		func() error { _, err := r.String(); return err }, // CountryCode
+		func() error { _, err := r.Bool(); return err },
+		func() error { _, err := r.Bool(); return err },
+		func() error { _, err := r.String(); return err }, // FirstName
+		func() error { _, err := r.String(); return err }, // LastName
+		func() error { _, err := r.String(); return err }, // PreferredLanguage
+		func() error { _, err := r.ListLen(); return err },
+	} {
+		if err := read(); err != nil {
+			t.Fatalf("the zeroed account did not decode: %v", err)
+		}
+	}
+
+	n, err := r.ListLen()
+	if err != nil {
+		t.Fatalf("reading the problem count: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("got %d problems, want 1", n)
+	}
+	code, err := r.U32()
+	if err != nil {
+		t.Fatalf("reading the problem code: %v", err)
+	}
+	token, err := r.String()
+	if err != nil {
+		t.Fatalf("reading the problem token: %v", err)
+	}
+	// The number's meaning is not established; the token is what the link app
+	// has a string for.
+	if code != 0 || token != TokenUsernameNotAvailable {
+		t.Errorf("problem = {%d, %q}, want {0, %q}", code, token, TokenUsernameNotAvailable)
+	}
+	if r.Remaining() != 0 {
+		t.Errorf("%d bytes left over", r.Remaining())
+	}
+}
+
+// Sign-in's whole reply is its emptiness: the client's decoder for this method
+// lands on the function epilogue and reads nothing, so a body of any length
+// would be read as the next thing on the wire.
+func TestSigninRepliesWithNothing(t *testing.T) {
+	u := &UbiAccountManagement{}
+
+	body, err := callUbi(t, u, MethodUbiSignin,
+		qtypes.NewWriter().String("sstreight").String("hunter2").Bytes())
+	if err != nil {
+		t.Fatalf("signing in: %v", err)
+	}
+	if len(body) != 0 {
+		t.Errorf("replied with %d bytes, want none", len(body))
+	}
+}
