@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/comradesean/acb-server/internal/auth"
+	"github.com/comradesean/acb-server/internal/dotenv"
 	"github.com/comradesean/acb-server/internal/gateway"
 	"github.com/comradesean/acb-server/internal/obs"
 	"github.com/comradesean/acb-server/internal/onlineconfig"
@@ -77,6 +78,7 @@ func run(ctx context.Context) error {
 		uplayUnits      = flag.Int("uplay-units", -1, "Uplay unit balance to set for every known player at startup; negative leaves it alone")
 		uplayArt        = flag.String("uplay-page-assets", "", "directory of files added to the package under Main/, so a substituted page finds the art it refers to")
 		dbPath          = flag.String("db", "acbserver.sqlite", "player database; empty keeps everything in memory and nothing survives a restart")
+		envPath         = flag.String("env", ".env", "settings file; missing is fine, and a real environment variable of the same name overrides it. See .env.example")
 		rc4Key          = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
 		logDir          = flag.String("log-dir", "logs", "directory for per-run log files; empty disables writing one")
 		logFormat       = flag.String("log-format", "text", "log format: text or json")
@@ -571,7 +573,15 @@ func run(ctx context.Context) error {
 	// on the Animus Facebook page, which title update 01.01 is what makes
 	// appear -- on 01.00 the menu entry is gated off and none of this is ever
 	// called, so registering it costs a stock console nothing.
-	facebook, err := services.FacebookProfileFromOSEnv()
+	envValues, envFound, err := dotenv.Load(*envPath)
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", *envPath, err)
+	}
+	if envFound {
+		log.Info("settings file read", "path", *envPath, "settings", len(envValues),
+			"note", "a real environment variable of the same name overrides the file")
+	}
+	facebook, err := services.FacebookProfileFromEnv(dotenv.Lookup(envValues))
 	if err != nil {
 		return fmt.Errorf("project legacy profile: %w", err)
 	}

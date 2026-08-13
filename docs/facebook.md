@@ -303,8 +303,13 @@ the only thing worth care is not raising `Collections` by accident.
 ### Configuration
 
 One profile serves every player: we are recreating the *linking*, not Project Legacy, and the canvas
-app that owned these numbers is gone. Each field is an environment variable, read at startup by
-`services.FacebookProfileFromEnv`. Numbers accept `0x` and `0b` prefixes.
+app that owned these numbers is gone.
+
+Each field is a setting in **`.env`**, beside the binary — copy [`.env.example`](../.env.example),
+which documents all six with the same detail as this section. `.env` is gitignored; the template is
+not. A missing file is fine and leaves every default in place. A real environment variable of the same
+name overrides the file, so a one-off run does not need the file edited and put back, and `-env` points
+somewhere else. Numbers accept `0x` and `0b` prefixes.
 
 | Variable | Default | Meaning |
 |---|---|---|

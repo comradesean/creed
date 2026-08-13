@@ -2,7 +2,6 @@ package services
 
 import (
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 
@@ -103,11 +102,12 @@ type FacebookProfile struct {
 	Assassins []FacebookAssassin
 }
 
-// Environment variables, one per field.
+// Settings, one per field, read from the .env file beside the binary or from
+// the real environment. See .env.example.
 //
-// Env rather than flags because these are content rather than wiring: what a
-// player is given, which is the thing most likely to be changed between runs and
-// the thing a future per-player implementation would replace wholesale.
+// Settings rather than flags because these are content rather than wiring: what
+// a player is given, which is the thing most likely to be changed between runs
+// and the thing a future per-player implementation would replace wholesale.
 const (
 	EnvFacebookSGID        = "ACB_FACEBOOK_SGID"
 	EnvFacebookCash        = "ACB_FACEBOOK_CASH"
@@ -131,12 +131,13 @@ func DefaultFacebookProfile() FacebookProfile {
 	return FacebookProfile{SGID: DefaultFacebookSGID}
 }
 
-// FacebookProfileFromEnv reads the profile from the environment, falling back to
-// DefaultFacebookProfile for anything unset.
+// FacebookProfileFromEnv reads the profile from a settings lookup, falling back
+// to DefaultFacebookProfile for anything unset.
 //
-// getenv is a parameter so this is testable without touching the real
-// environment; pass os.Getenv. Numbers accept 0x and 0b prefixes, which is worth
-// having for the two bitmasks.
+// getenv is a parameter rather than os.Getenv so the caller decides where
+// settings come from -- in practice dotenv.Lookup, which reads the .env file and
+// lets a real environment variable override it. Numbers accept 0x and 0b
+// prefixes, which is worth having for the two bitmasks.
 func FacebookProfileFromEnv(getenv func(string) string) (FacebookProfile, error) {
 	p := DefaultFacebookProfile()
 
@@ -414,10 +415,4 @@ func (f *ACBProxyGameProfile) updateSaveGame(ctx *rmc.Context, req *rmc.Message)
 		"peer", ctx.Peer, "sgid", sgid, "lastSaveTime", lastSaveTime,
 		"note", "the client reads no reply to this")
 	return nil, nil
-}
-
-// FacebookProfileFromOSEnv is FacebookProfileFromEnv against the real
-// environment.
-func FacebookProfileFromOSEnv() (FacebookProfile, error) {
-	return FacebookProfileFromEnv(os.Getenv)
 }
