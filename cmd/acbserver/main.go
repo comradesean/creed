@@ -63,6 +63,7 @@ func run(ctx context.Context) error {
 		settings        = flag.String("settings", "assets/gamesettings", "directory of settings block documents to build the archive from; empty serves the store directory instead")
 		uplayFile       = flag.String("uplay-catalog", "assets/uplay/catalog.json", "Uplay reward catalog served to the browser overlay")
 		uplayM11        = flag.String("uplay-method11", "", "the string UplayWin method 11 answers with; the overlay keeps it, but what it means there is not established")
+		newsText        = flag.String("news", envOr("ACB_NEWS_TEXT", services.DefaultNewsText), "the item the lobby's news channel publishes; empty publishes none")
 		uplayCDN        = flag.String("uplay-content", "assets/uplay/content", "local mirror of the Uplay browser's packages and artwork")
 		uplayUp         = flag.String("uplay-upstream", uplay.DefaultUpstream, "where to fetch unmirrored Uplay content from; empty serves only what is mirrored")
 		uplayProbe      = flag.String("uplay-probe", "uplay-probe", "marker segment in the advertised Uplay web service URL, to tell whether the overlay ever uses it; empty disables")
@@ -453,7 +454,17 @@ func run(ctx context.Context) error {
 		privileges.Lookup = db.Privileges
 	}
 	router.Register(privileges.Service())
-	router.Register((&services.News{}).Service())
+	news := services.NewNews()
+	news.Text = *newsText
+	if len(news.Text) > services.MaxNewsText {
+		return fmt.Errorf("the news text is %d bytes and the limit is %d, so that the reply fits one packet",
+			len(news.Text), services.MaxNewsText)
+	}
+	if news.Text == "" {
+		log.Info("no news is published, because the text is empty",
+			"note", "an empty item is not the same as no item: a zero-length string is what crashed the console on 0x1D")
+	}
+	router.Register(news.Service())
 	router.Register((&services.Messaging{}).Service())
 	router.Register((&services.Friends{}).Service())
 	// The reward list the game reads at boot comes from the same tables the
@@ -799,4 +810,17 @@ func primaryIP() (string, error) {
 		return "", err
 	}
 	return host, nil
+}
+
+// envOr returns an environment variable's value, or fallback when it is unset.
+//
+// This is the only setting read from the environment, and the flag it feeds is
+// still there -- the variable supplies a default, so a command line always
+// wins. Setting the variable to the empty string is a choice rather than an
+// omission, and is honoured as one.
+func envOr(name, fallback string) string {
+	if v, ok := os.LookupEnv(name); ok {
+		return v
+	}
+	return fallback
 }

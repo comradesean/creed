@@ -464,6 +464,15 @@ func (n *UbiNews) Service() *rmc.Service {
 // with. The policies are numbered from one, and this is the last of them.
 const participationPolicyNewsChannel = 9
 
+// NewsChannelID is the Gathering identifier the news channel is published
+// under, and the value the reference server uses.
+//
+// It is not decoration: the client quotes it straight back as the recipient
+// identifier on News.GetNumberOfNews and News.GetNewsHeaders, which is what
+// joins the two protocols. Publishing 1 here made the client ask about
+// recipient 1; publishing 2 makes it ask about 2.
+const NewsChannelID = 2
+
 func (n *UbiNews) getNewsChannel(ctx *rmc.Context, _ *rmc.Message) ([]byte, error) {
 	var pid uint32
 	if ctx.Account != nil {
@@ -475,7 +484,7 @@ func (n *UbiNews) getNewsChannel(ctx *rmc.Context, _ *rmc.Message) ([]byte, erro
 	// described rather than invented because the client may well construct it
 	// by class name, and an approximation is no use if it does.
 	channel := Gathering{
-		ID:                  2,
+		ID:                  NewsChannelID,
 		OwnerPID:            pid,
 		MaxParticipants:     64,
 		ParticipationPolicy: participationPolicyNewsChannel,

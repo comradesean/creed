@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/comradesean/acb-server/internal/qtypes"
 	"github.com/comradesean/acb-server/internal/rmc"
@@ -202,17 +203,86 @@ func (p *Privileges) getPrivileges(ctx *rmc.Context, _ *rmc.Message) ([]byte, er
 	return w.Bytes(), nil
 }
 
+// DefaultNewsText is the item published when nothing else is configured.
+const DefaultNewsText = "Welcome to Ubisoft news channel"
+
+// MaxNewsText is the longest text that still leaves the reply inside a single
+// packet.
+//
+// A header costs 40 bytes before its three strings, the list count four and the
+// RMC response header thirteen, against prudp.MaxRMCPayload of 963. A longer
+// reply is not refused -- it fragments -- but a fragmented reply that never
+// completes is one of the two ways this client has been seen to hang on a
+// loading screen, so the news is kept short enough that the question does not
+// arise.
+const MaxNewsText = 800
+
+// NewsRecipientGathering is the recipient type the client asks about. A news
+// channel is a gathering, and every captured request carries this value.
+const NewsRecipientGathering = 2
+
+// newsLink is the URL slot on a header.
+//
+// Nothing we serve is worth linking to, and the slot cannot be left empty: a
+// zero-length string in a text slot is what crashed the console on
+// UbiAccountManagement method 5. It is worded to say what it is, so that if it
+// ever reaches the screen the screen explains itself.
+const newsLink = "This server publishes no news link."
+
+// newsPublisherName is the name shown beside the item. It is a label, not a
+// key: nothing looks it up.
+const newsPublisherName = "Ubisoft"
+
+// newsExpires is far enough out that the item never lapses.
+var newsExpires = time.Date(2099, 12, 31, 23, 59, 59, 0, time.UTC)
+
 // News implements protocol 0x1F.
-type News struct{}
+//
+// The client reads news in three steps, and the middle one is why this service
+// and UbiNews have to agree. UbiNews.GetNewsChannel names a channel by its
+// Gathering identifier; the client then asks GetNumberOfNews and GetNewsHeaders
+// about a *recipient* carrying that same identifier, with type 2.
+//
+// That is read rather than assumed. When this server published channel 1 the
+// client asked about recipient 1, and when it published channel 2 the client
+// asked about recipient 2 -- captures 20260811-191544 and 20260812-093921. The
+// identifier is the link between the two protocols.
+//
+// So the text a player sees is a news *header*, not the channel. The channel is
+// a container with an identifier and a description nothing has been seen to
+// draw; the only strings a header carries are its title and its link.
+type News struct {
+	// Text is the single item published to the channel.
+	//
+	// Empty publishes nothing, and that is deliberate rather than incidental.
+	// Three zero-length strings on UbiAccountManagement method 5 crashed the
+	// console outright: something downstream cuts text into pieces and never
+	// terminates when there is nothing to consume. A count of zero is safe
+	// because nothing walks it; a string of zero length is read by something
+	// that expects to make progress. So "no news" is an empty list, never an
+	// empty title.
+	Text string
+
+	// Channel is the Gathering identifier UbiNews publishes, and therefore the
+	// recipient the client asks about here. Anything else is answered as no
+	// news, because we have nothing to say about a channel we did not publish.
+	Channel uint32
+}
+
+// NewNews builds the service publishing the default text on the channel UbiNews
+// publishes.
+func NewNews() *News {
+	return &News{Text: DefaultNewsText, Channel: NewsChannelID}
+}
 
 // Service returns the RMC registration.
 func (n *News) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoNews,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodGetChannelsByTypes: emptyList("channels"),
-			MethodGetNewsHeaders:     emptyList("headers"),
-			MethodGetNumberOfNews:    countZero,
+			MethodGetChannelsByTypes: n.getChannelsByTypes,
+			MethodGetNewsHeaders:     n.getNewsHeaders,
+			MethodGetNumberOfNews:    n.getNumberOfNews,
 		},
 		Names: map[uint32]string{
 			MethodGetChannelsByTypes: "GetChannelsByTypes",
@@ -220,6 +290,113 @@ func (n *News) Service() *rmc.Service {
 			MethodGetNumberOfNews:    "GetNumberOfNews",
 		},
 	}
+}
+
+// published returns the items a recipient may see.
+func (n *News) published(recipient, recipientType uint32) []string {
+	if n.Text == "" || recipientType != NewsRecipientGathering || recipient != n.Channel {
+		return nil
+	}
+	return []string{n.Text}
+}
+
+// getChannelsByTypes answers with no channels.
+//
+// The client asks for one channel of type "Maintenance", and for nothing else:
+// the request body is identical in all 67 captured calls. That is a downtime
+// notice rather than a news feed, so publishing a channel here would announce
+// maintenance. Our channel goes out on UbiNews.GetNewsChannel instead.
+func (n *News) getChannelsByTypes(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	r := qtypes.NewReader(req.Body)
+	count, _ := r.ListLen()
+	var types []string
+	for i := 0; i < count; i++ {
+		t, err := r.String()
+		if err != nil {
+			break
+		}
+		types = append(types, t)
+	}
+	ctx.Logger().Info("news channels requested", "peer", ctx.Peer, "types", types)
+	return qtypes.NewWriter().ListLen(0).Bytes(), nil
+}
+
+// getNumberOfNews reports how many items the channel holds.
+func (n *News) getNumberOfNews(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	r := qtypes.NewReader(req.Body)
+	recipient, _ := r.U32()
+	recipientType, _ := r.U32()
+
+	count := len(n.published(recipient, recipientType))
+	ctx.Logger().Info("news count requested",
+		"peer", ctx.Peer, "recipient", recipient, "recipientType", recipientType, "count", count)
+	return qtypes.NewWriter().U32(uint32(count)).Bytes(), nil
+}
+
+// getNewsHeaders answers with the items themselves.
+//
+// The reply is a list of headers, each laid out as the PC reference server
+// writes one: identifier, recipient identifier, recipient type, publisher
+// principal, publisher name, publication, display and expiration times, title
+// and link. **The layout is inferred, not read** -- the console binary was not
+// available to disassemble its decoder -- but the two structures the client
+// sends in the request, NewsRecipient and ResultRange, match the reference byte
+// for byte on this build, which is the best corroboration available short of
+// the decoder itself.
+func (n *News) getNewsHeaders(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	r := qtypes.NewReader(req.Body)
+	recipient, _ := r.U32()
+	recipientType, _ := r.U32()
+	offset, _ := r.U32()
+	size, _ := r.U32()
+
+	items := page(n.published(recipient, recipientType), offset, size)
+
+	// The publisher is the caller's own principal, for the reason the channel's
+	// owner is: it is a principal the client can certainly resolve if it tries,
+	// where an invented one sends it looking up somebody who does not exist.
+	// The name beside it is ours and is a separate string.
+	var publisher uint32
+	if ctx.Account != nil {
+		publisher = ctx.Account.PID
+	}
+
+	// Backdated by a day. The console's clock and ours are not synchronised,
+	// and an item whose display time is in the future is exactly what a reader
+	// filters out; a day is far more than any plausible skew.
+	published := packDateTime(time.Now().UTC().Add(-24 * time.Hour))
+
+	ctx.Logger().Info("news headers requested",
+		"peer", ctx.Peer, "recipient", recipient, "recipientType", recipientType,
+		"offset", offset, "size", size, "sent", len(items))
+
+	w := qtypes.NewWriter()
+	w.ListLen(len(items))
+	for i, text := range items {
+		w.U32(uint32(i) + offset + 1)
+		w.U32(recipient)
+		w.U32(recipientType)
+		w.U32(publisher)
+		w.String(newsPublisherName)
+		w.U64(published)
+		w.U64(published)
+		w.U64(packDateTime(newsExpires))
+		w.String(text)
+		w.String(newsLink)
+	}
+	return w.Bytes(), nil
+}
+
+// page applies the result range the client asked for.
+func page(items []string, offset, size uint32) []string {
+	if offset >= uint32(len(items)) {
+		return nil
+	}
+	items = items[offset:]
+	if size < uint32(len(items)) {
+		items = items[:size]
+	}
+	return items
 }
 
 // Messaging implements protocol 0x17.
@@ -267,9 +444,4 @@ func emptyList(what string) rmc.MethodHandler {
 		ctx.Logger().Info("returning an empty collection", "peer", ctx.Peer, "of", what)
 		return qtypes.NewWriter().ListLen(0).Bytes(), nil
 	}
-}
-
-// countZero answers with a count of zero.
-func countZero(ctx *rmc.Context, _ *rmc.Message) ([]byte, error) {
-	return qtypes.NewWriter().U32(0).Bytes(), nil
 }

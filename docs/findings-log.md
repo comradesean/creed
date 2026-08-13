@@ -169,6 +169,29 @@ reply is `u32 4` and the challenge plus one.
 
 ## Uplay and Facebook
 
+**The overlay has no Facebook feature, and the greyed-out Share panel is not one.** Asked why the
+Facebook link was missing from the overlay's menu, the answer turned out to be that it was never
+there. `Main.feu`'s decompilation -- 23,466 lines -- has **zero** occurrences of `facebook`, `acpl`,
+`legacy`, `gameprofile`, `savegame` or `social`. There is no `SharePage`, no `ShopPage`, no route for
+`/share` or `/shop` in the whole route table, and the one occurrence of "shop" is a cosmetic
+slide-versus-fade picker in the page manager. `SharePanel.jpg` is generic multiplayer character art,
+not Facebook branding.
+
+The package ships `<activated>0</activated>` for Share and Shop against `1` for Help and Win. That is
+**correct** rather than a suppression: with `0` the panel still draws, dimmed, showing the localised
+"coming soon" caption and unselectable. Turning it on would produce an ungreyed panel opening onto an
+empty menu, because Share has no `<list>` at all and a carousel item's top-level `<url>` is never
+dereferenced anywhere in the file. Ubisoft switched off two panels whose pages were never built.
+
+**Facebook is game-side and effectively dead.** It is RMC `0x79 ACBProxyGameProfile`, declared in
+`EBOOT.elf` and **absent from the 24 protocols `mp_scimitar_fin.elf` registers**. It has never been
+called against this server: `unimplemented=0` on every disconnect line across every capture and log,
+while `0x78` -- also EBOOT-registered -- arrives 73+ times. So the single-player executable does speak
+RMC to us and simply never initiates `0x79`. Its far end was the "Project Legacy" canvas app, which no
+longer exists, and the capes it granted landed in the save file rather than on the wire. Editing the
+save is the honest route to them.
+
+
 Neither talks to a third party. Facebook goes through Ubisoft's proxy as RMC protocol **0x79**
 (`ACBProxyGameProfile`): the console never contacts Facebook, and there are no Facebook hostnames,
 OAuth strings or app IDs anywhere in the binaries. The Facebook-side reader is the "Project Legacy"
