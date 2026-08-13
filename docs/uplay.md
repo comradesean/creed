@@ -599,18 +599,38 @@ Boot order, from the transition table at `0x169108`–`0x169274`:
 
 **A failed step sets `currentStep = 10` and aborts the machine**, so anything after it never runs.
 
-Two config keys change this, and both matter to us. `usrtoken` / `LoginToken` (getter `0x10749c`)
-puts **steps 4 and 5 in the skip-list** — supply a login token and the entire signin is skipped, which
-would leave `RVOS+0x8A` clear and the Login button permanently dead. We do not advertise it.
-`nosplash` / `SkipSplashPage` skips step 6 only. A third, `bypass` / `ByPassLSPServer` (getter
-`0x10a3a0`), is **not yet traced**, and whether it gates step 9 — and whether it is read from a file we
-serve or from the browser's command line — is the open question, because the first case is a lever we
-already control and the second is not.
+Some steps can be skipped, but **not by us**. `usrtoken` puts steps 4 and 5 in the skip-list, so a
+login token means signin never runs; `nosplash` skips step 6; `bypass` was suspected of gating step 9.
+All of them come from **the command line and nowhere else**. The second name each getter carries —
+`LoginToken`, `SkipSplashPage`, `ByPassLSPServer` — looks like a file-backed fallback and is not one:
+that getter (`0x104264`) ignores its key argument entirely and is a string constructor returning the
+default. Argv reaches the config singleton at `0x508F44` from process entry and nothing else writes it.
+**Putting these keys in `Main/config.xml` would do nothing.** The full switch list is `gameid, titleid,
+gamecode, lng, usridx, app, usrtoken, drmKey, mediapath, nosplash, bypass, rvkey, rvserviceid,
+actionscompleted`.
 
-**Measured against the live server: the sequencer never gets past step 4 or 5.** `Splash.feu` and
-`StartLoadingPage.feu` have never been requested in any session, so steps 6 and 7 have never run.
-Everything the overlay does fetch — `Main.pkg`, `Main.pkz.cpf`, `iconList.xml`, `en-us.xml` — belongs
-to the browser package's own subsystem, not to this machine.
+Step 9 was suspected of being the blocker and **is not**. It makes no network call of any kind — every
+branch in its body is a config getter or a string helper, no socket and no `sceNp*` — so it cannot be a
+Sony lookup failing. It only *composes* the `UPLAY_START` query and stores it for a later consumer. Its
+status is written 1 on entry and 2 at the end, with **no store of 3 anywhere**, so it is synchronous,
+cannot fail, and always advances to step 4.
+
+**Measured live, and this refutes the diagnosis above.** Reading a running console — singleton pointer
+at `0x4F905C`, sequencer `[APP+8]`, RVOS `[APP+0x18]` — gives `RVOS+0x84` = **2** and `RVOS+0x8A` = **1**.
+The SonyNP login job **completed successfully and the gate byte is set**. Everything written here about
+a clear gate blocking signin is wrong; the mechanism and addresses are sound, the diagnosis was not.
+
+The symptom is unchanged — both buttons spin and send nothing — so the fault lies *after* the gate. The
+nearest untested candidate is the validation in the signin wrapper `0x2fdea8`, which runs both
+credential strings through `0x30c148(str, 0)` and returns without sending if either is rejected. That
+would produce this silence with no gate involved. Unconfirmed.
+
+The register button has never been traced: it calls `UplayGoToCreationPage` → `0x148dec` and waits for
+the host to raise `UplayLoadCreationPage` carrying two `|`-joined country lists, which never arrives, so
+the creation form is never reached.
+
+`Splash.feu` and `StartLoadingPage.feu` have still never been requested in any session, so steps 6 and 7
+have not run — which sits awkwardly beside a login that reports success, and is not yet explained.
 
 ### What the login job asks for
 
