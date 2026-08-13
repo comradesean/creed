@@ -846,14 +846,47 @@ reasoning was that `Main.feu` lacked `{userId}`, `FN_GetRewards`, `createUriFrom
 whole application. **Lesson: absence of an expected identifier is evidence of a different design at
 least as often as it is evidence of removal.**
 
-**The sunset theory generally.** `1.5-Share-rc` is byte-identical to its January 2024 capture, so it
-was never replaced either. The `Last-Modified: 2024-04-18` on the 1.0.1 files is unexplained but is
-not evidence of content replacement.
+**The sunset theory generally. — REINSTATED. This entry was itself the error.**
+
+It read: "`1.5-Share-rc` is byte-identical to its January 2024 capture, so it was never replaced
+either. The `Last-Modified: 2024-04-18` on the 1.0.1 files is unexplained but is not evidence of
+content replacement." Both sentences are now disproved, and the date is explained: **2024-04-18 is
+the day the package was replaced.**
+
+The package we mirror and serve is a **sunset build**. Three reads settle it:
+
+1. `Main/Bitmaps/old_gen_redirect.png`, extracted from our own `Main.pkz.cpf`, is a Ubisoft **Club**
+   screen — the post-2015 branding, a `club.ubisoft.com` wordmark and a QR code. None of that
+   existed when this game shipped in 2010. It is pixel-for-pixel what the overlay renders on
+   console.
+2. `UplayContext.startup()` creates **13** event-to-command mappings. Its own symmetric teardown,
+   `ReturnToGameCommand._unmapEvents`, destroys **24**. Whoever cut the bootstrap edited `startup()`
+   and never touched the teardown.
+3. The constant pools show the cut directly. Block 23 (`startup()`, pool at `0x131EB`, 158 entries)
+   contains `mapEvent` and `BootstrapEvent` but **none** of `ICON_LIST_RETRIEVED`,
+   `CallGlobalServiceCommand`, `GLOBAL_SERVICE_RETRIEVED`, `RetrieveHelpRootCommand`,
+   `HELP_SERVICE_RETRIEVED`, `ConfigureViewsCommand`, `VIEWS_CONFIGURED`,
+   `ConfigureCarouselCommand`, `UpdateEvent`, `TrackingEvent` or `TrackingCommand`. Block 241
+   (`_unmapEvents`, pool at `0x98A12`, 132 entries) contains **all eleven**. The identifiers were
+   deleted from one pool and left in the other.
+
+So the overlay is not broken and we are not missing a response. It was **switched off on purpose**,
+and it stops exactly where the redirect graphic is meant to be the last thing a player sees.
+
+**Lesson, and it cuts against the entry above it.** The tombstone reading was rejected because the
+package contains a complete 266-class application, and "a whole application is present" was taken to
+mean "nothing was removed". Both are true at once: they shipped the entire app and severed its
+bootstrap. **Presence of the machinery is not evidence that the machinery is wired up** — check the
+edges, not the nodes.
+
+The surviving teardown lists every mapping that was removed, so the original wiring is recoverable
+verbatim rather than by guesswork. See `mainfeu-map.md` §6.1.
 
 **Charset mismatch as the cause of the on-screen question marks.** `UPlay10/Localized/en-us.xml`
 declares `encoding="utf-16"` while its bytes are 8-bit, and the disc's own localisation files are
 genuinely UTF-16 — so the theory was plausible. It was wrong: the question marks are a literal
-background graphic, `old_gen_redirect.png`.
+background graphic, `old_gen_redirect.png`, since confirmed by extracting it from the package and
+comparing it against a photograph of the screen. It is the sunset redirect; see above.
 
 **Disassembling for method 11's signature.** Scanning for `li rD, 0x78` across `EBOOT.elf` returns 388
 sites, nearly all noise, because 0x78 is a common small constant. Locating the protocol registration

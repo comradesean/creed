@@ -811,16 +811,47 @@ which works because `Locale.getValue` returns the key itself on a miss and logs
   then the icon list, then nothing, with no log line and no alert — matches the live server logs
   exactly.
 
+**The removal was deliberate, and the teardown preserves what was removed.** `_unmapEvents` destroys
+24 mappings while `startup()` creates 13; the 13 the teardown knows about and the setup no longer
+makes are recoverable verbatim, with their event class and one-shot flag:
+
+```
+BootstrapEvent.ICON_LIST_RETRIEVED      -> bootstrap.CallGlobalServiceCommand    <- unblocks the chain
+BootstrapEvent.GLOBAL_SERVICE_RETRIEVED -> bootstrap.RetrieveHelpRootCommand
+BootstrapEvent.HELP_SERVICE_RETRIEVED   -> bootstrap.ConfigureViewsCommand
+BootstrapEvent.VIEWS_CONFIGURED         -> bootstrap.ConfigureCarouselCommand    <- the only splashPage.hide()
+UpdateEvent.CHANGE_QUOTE                -> navigation.EditUserProfileCommand
+UpdateEvent.CHANGE_AVATAR               -> navigation.EditUserProfileCommand
+UpdateEvent.CHANGE_EMAIL_PASS           -> navigation.EditUserInfoCommand
+UpdateEvent.CHANGE_USER_INFO            -> navigation.EditUserInfoCommand
+UpdateEvent.CHANGE_OPTIN                -> navigation.EditUserInfoCommand
+UpdateEvent.UPDATE_PS3_REWARD_STATUS    -> navigation.UpdatePS3RewardCommand
+UpdateEvent.BUY_REWARD                  -> navigation.BuyRewardCommand           <- purchases
+UpdateEvent.DOWNLOAD_REWARD             -> navigation.DownloadRewardCommand
+TrackingEvent.TRACKING_ACTION           -> application.TrackingCommand
+```
+
+This is why B below is tractable: the wiring does not have to be reinvented, only re-emitted.
+
 **What the server can do about it: nothing.** No response we serve can create a command mapping in the
 SWF's `CommandMap`. Naming the guard as required: `CommandMap.routeEventToCommand` only fires for
 `(eventType, eventClass)` pairs previously registered by `mapEvent`; the only registrations that exist
 are the 13 at lines 1419–1431. To satisfy it, one of the following must happen:
 
-- **A. Find a build whose `startup()` maps the full 25.** `uplay/1.5_Main.dat` / `Main15.dat`
-  (2,854,398 bytes) and the `.cpf` archives yielded **0** constant pools to the scanner — they are
-  still packed. **Unpack them and re-run the pool scan for a block containing both `mapEvent` and
-  `CallGlobalServiceCommand`.** If one exists, serving that `Main.feu` is a pure content change on our
-  side. This is the cheapest possible fix and should be tried first.
+- **A. Find a build whose `startup()` maps the full 25. — DEAD. Do not spend time here.**
+
+  This option originally read: "`uplay/1.5_Main.dat` / `Main15.dat` (2,854,398 bytes) and the `.cpf`
+  archives yielded 0 constant pools to the scanner — they are still packed. Unpack them and re-run
+  the pool scan." **Those two filenames do not exist**, here or anywhere else on this machine, and
+  no record of where they came from survives. Anything built on them is void. Whoever reads this
+  next: a filename with no path and no provenance is not a lead.
+
+  The option is dead on its own merits regardless. The only builds attested anywhere are the 1.0.1
+  package we serve and the `1.5-Share-rc` / `1.6-Share-rc` Wayback captures of 28 Jan 2024, which are
+  **manifests only — the payloads were never archived**. And the missing mappings are not a quirk of
+  one build: they were deliberately removed in the 2024 sunset repackaging (see `uplay.md`, "The
+  sunset theory generally"), so a later build is *more* likely to be gutted, not less. There is no
+  known intact build to find.
 - **B. Patch the `Main.feu` we serve.** We control the package. This means: append the ~10 missing
   identifiers to block 23's ConstantPool (action `0x88`, length-prefixed, so its `u16` length and
   every downstream offset in the `.feu` container must be fixed up), and splice in the corresponding
