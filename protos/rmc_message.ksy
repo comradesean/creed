@@ -143,12 +143,27 @@ enums:
     0x79: acb_proxy_game_profile
     0x7a: shop_renting
 
+  # Failures set the high bit; bits 16-30 identify the facility and the low 16
+  # are its own code. Success is a specific non-zero value rather than zero.
+  #
+  # Two of these are special on the Uplay link app's connection, and the
+  # difference is the opposite of what it looks like. The online services object
+  # registers 0x80030064 and 0x80030065 into a tolerated-error list during
+  # Connect, and a *tolerated* error is reported to the caller as **success** --
+  # the message is shown and the screen advances behind it. An error not on that
+  # list fails the operation properly and leaves the screen where it was.
+  #
+  # So 0x80090004 is what refuses a sign-in. It renders the same sentence as the
+  # tolerated pair -- "The Ubisoft account you entered does not exist" -- and
+  # stops. Facility 9's identity is not established; three of its codes are
+  # mapped by the overlay's own error formatter at 0x13BC8C.
   result_code:
     0x00010001: core_success
     0x80010009: core_access_denied
     0x80030063: rendezvous_not_authenticated
     0x80030064: rendezvous_invalid_username
     0x80030065: rendezvous_invalid_password
+    0x80090004: ubi_account_not_found
     0x80120003: game_session_invalid_session_key
     0x80120006: game_session_no_public_slot_left
     0x80120007: game_session_no_private_slot_left

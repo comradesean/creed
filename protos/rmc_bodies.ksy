@@ -264,12 +264,20 @@ types:
       - id: exists
         type: u1
         doc: |
-          Must be true. This is the one field of the reply with a consumer, and
-          it is in the other process: UPlayBrowser.ppu.elf at 0x13bb0c gates
-          RendezVousOnlineServices on it, and a false value means the follow-up
-          client is never allocated at all.
+          Whether a Ubisoft account is linked to this player, and the single
+          most consequential byte the server sends. It is the one field of this
+          reply with a consumer, and the consumer is in the other process:
+          UPlayBrowser.ppu.elf at 0x13bb0c gates RendezVousOnlineServices on it.
 
-          Long recorded here as unknown. It is not unknown any more.
+          True sends the boot sequencer down the browser road and the player is
+          never asked to sign in. False routes it to the step that launches the
+          link app, which is the registration and sign-in UI -- so false is how
+          that screen is reached at all, and it is a *success*, not an error:
+          the reply is a normal one carrying a different value.
+
+          This was recorded as "must be true", from before the link app was
+          reachable. Answering false is now the ordinary case for a console
+          that has not registered.
 
   account_status:
     seq:
@@ -281,6 +289,175 @@ types:
         type: u1
       - id: pending_deactivation
         type: u1
+
+  # The registration and sign-in cascade, all on 0x1D and all driven by the
+  # link app rather than the game. The console calls them in this order:
+  #
+  #     6 username free?   7 password acceptable?   8 e-mail free?
+  #     5 the privacy statement                     1 create it
+  #
+  # and 4 on the sign-in page instead. Every one of them answers with a list of
+  # *problems*; an empty list means "fine".
+  #
+  # An empty list is safe on this protocol. An empty *string* is not: three of
+  # them on method 5 crashed a console outright, recursing until the stack was
+  # gone in the chunker that cuts the document into screen-sized pieces.
+
+  ubi_account_problem:
+    doc: |
+      One thing wrong with what the player typed.
+
+      **The number is the message and the string is never read.** The client's
+      accessor at 0x2FAF7C returns the u32 at +4 and nothing else; that value
+      indexes a switch at 0x13AD48-0x13ADAC which picks one of nine keys
+      compiled into the overlay and looks it up in its own locale section. The
+      string at +8 is touched by exactly one piece of code, the destructor that
+      frees the list.
+
+      So a token of our own cannot reach the player, and an unrecognised number
+      renders as InvalidParameter rather than as anything we chose.
+
+          0 or 9  the username rules -- 3 to 15 characters, and so on
+          2       the password is the wrong format
+          3       the e-mail is the wrong format
+          5       a generic validation failure
+          7       the password contains the username
+          8       the username is not available
+          10      the e-mail is not available
+          other   InvalidParameter
+
+      Code 8 is the only one that consults the suggestion list: 0x13ADB0 falls
+      through into a loop appending each alternative to the sentence. Send any
+      other code and the suggestions are never looked at.
+
+      This was got backwards for a long time -- every problem went out as code
+      0, so whatever the token said, the screen showed the username rules.
+    seq:
+      - id: code
+        type: u4
+      - id: token
+        type: quazal_types::qstring
+        doc: Read by nothing. Carried because the structure has the field.
+
+  ubi_account_result:
+    doc: |
+      Methods 1 and 2. A refusal still carries a whole account, zeroed, because
+      the client decodes the structure before it reaches the problems -- a short
+      body fails the decode, and a failed decode here is fatal.
+
+      A non-empty problem list does **not** fail the operation. The completion
+      poll writes success before it examines the list and the problem branch
+      never revises it, so the message is shown and the screen advances anyway.
+      The list controls what the player is told, not what happens next.
+    seq:
+      - id: account
+        type: ubi_account_response
+        doc: Without the trailing exists byte on methods 1 and 2.
+      - id: num_problems
+        type: u4
+      - id: problems
+        type: ubi_account_problem
+        repeat: expr
+        repeat-expr: num_problems
+
+  ubi_signin_request:
+    doc: |
+      Method 4. The login is matched against username *or* e-mail: the link
+      app's field is named email_mc and labelled IGA_Username, so what arrives
+      is whichever the player believed it was.
+
+      **The reply is empty, and the emptiness is the success.** There is no
+      field in which to say no, so a refusal is an RMC error -- and which error
+      matters. 0x80030064 and 0x80030065 render the right sentence but are the
+      pair the client registers as tolerated during Connect, and a tolerated
+      error is reported to the caller as *success*: the message appears and the
+      screen advances behind it. 0x80090004 renders the same sentence, is not
+      tolerated, and leaves the sign-in screen where it was.
+    seq:
+      - id: login
+        type: quazal_types::qstring
+      - id: password
+        type: quazal_types::qstring
+
+  ubi_privacy_request:
+    doc: |
+      Method 5, called last in the cascade. The page it precedes is headed
+      "Ubisoft Online Privacy Statement", so its three reply strings are that
+      document, chosen by country and language. It was recorded as terms of use
+      until somebody read the heading on screen.
+    seq:
+      - id: country_code
+        type: quazal_types::qstring
+      - id: language
+        type: quazal_types::qstring
+      - id: flag
+        type: u1
+        doc: Observed as 0. What it selects is not established.
+
+  ubi_privacy_response:
+    doc: |
+      Three strings, **none of which may be empty**; see the note above the
+      problem type. The second is the one the screen renders, established by
+      wording them distinctly and seeing which appeared. What the other two are
+      for is unknown, so all three carry the same document.
+    seq:
+      - id: first
+        type: quazal_types::qstring
+      - id: second
+        type: quazal_types::qstring
+        doc: The one that is displayed.
+      - id: third
+        type: quazal_types::qstring
+
+  ubi_name_request:
+    doc: |
+      Method 6 sends a username, method 8 an e-mail. Both ask the same
+      question -- is this free -- and both answer with problems.
+    seq:
+      - id: value
+        type: quazal_types::qstring
+
+  ubi_availability_response:
+    doc: |
+      Method 6's reply: alternatives, then problems.
+
+      The alternatives are rendered only when a problem carries code 8; with
+      any other code the list is never read. A taken name cannot be made to
+      *stop* the registration from here either -- the screen shows the message
+      and advances regardless.
+    seq:
+      - id: num_suggestions
+        type: u4
+      - id: suggestions
+        type: quazal_types::qstring
+        repeat: expr
+        repeat-expr: num_suggestions
+      - id: num_problems
+        type: u4
+      - id: problems
+        type: ubi_account_problem
+        repeat: expr
+        repeat-expr: num_problems
+
+  ubi_password_request:
+    doc: |
+      Method 7. Observed live carrying the password first and the username
+      second, which is the opposite of the order the field names suggest.
+    seq:
+      - id: password
+        type: quazal_types::qstring
+      - id: username
+        type: quazal_types::qstring
+
+  ubi_problem_response:
+    doc: Methods 7 and 8, which answer with problems and nothing else.
+    seq:
+      - id: num_problems
+        type: u4
+      - id: problems
+        type: ubi_account_problem
+        repeat: expr
+        repeat-expr: num_problems
 
   # ---------------------------------------------------------------- 0x23
   # Privileges. GetPrivileges takes no arguments.

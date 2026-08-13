@@ -27,6 +27,16 @@ called out.
 | [`findings-log.md`](findings-log.md) | How each of the above was established, in the order it was found |
 | [`methodology.md`](methodology.md) | The sources and techniques themselves, as recipes to repeat on a new question, build or title |
 
+The overlay is a second program with its own state, and four documents map it. They are reference
+rather than reading order — reach for them when a question is about what the *client* does:
+
+| Document | Contents |
+|---|---|
+| [`auth-model.md`](auth-model.md) | The five state bytes the overlay's boot hangs off, which assertions send it to the link app, and what is fatal. Its addresses are runtime addresses in `UPlayBrowser.ppu.elf`, not `EBOOT.elf` |
+| [`mainfeu-map.md`](mainfeu-map.md) | Every command, page and service call in the downloaded package's `Main.feu` |
+| [`discfeu-map.md`](discfeu-map.md) | The four Flash pages that ship on the disc, including the link app that registration and sign-in run in |
+| [`uplay-live-read.md`](uplay-live-read.md) | Reading the overlay's boot state at runtime, when static analysis has run out |
+
 > **The built overlay package is on its own branch, not on `master`.** `assets/uplay/content/` is
 > gitignored here because those files are Ubisoft's. `git checkout uplay-package` has them, one
 > commit per edit, with checksums in each commit message. See
@@ -75,11 +85,26 @@ offset lands `0x10000` bytes away, in unrelated code that disassembles perfectly
 
 ## Status
 
-**A player can log in, host a session, play, leave and log out.** That path works end to end.
+**A player can register an account, sign in, log in, host a session, play, leave and log out.** That
+path works end to end.
 
 Working: bootstrap, transport with reliable delivery, authentication, the secure handover, station
 registration, the settings archive, network identity lookup, and the lobby services. Sessions can be
 created, joined by their host, updated and abandoned.
+
+**Accounts are real.** A player registers on the console, the password is stored as an argon2id hash,
+later sign-ins verify against it, and a wrong one is refused with the message the screen has for it.
+Everything earned hangs off the account rather than the console, so it survives a change of console
+login. See [accounts.md](accounts.md).
+
+**The Uplay overlay works**: the store, the unit ledger and its history, the profile and account
+pages, the notification settings, the account strip. The package it runs is rebuilt from the 2024
+sunset build with the pieces that repackaging deleted put back; see
+[uplay-package.md](uplay-package.md).
+
+**The Project Legacy link works**, with title update 01.01 installed — which is what makes the menu
+entry appear at all. The server answers protocol `0x79`, and the Venetian and Medici capes are granted
+through the game's own code path rather than by editing a save. See [facebook.md](facebook.md).
 
 The settings archive is authored here rather than borrowed: the server builds it from
 [`../assets/gamesettings/`](../assets/gamesettings) at startup, compresses it with the game's own
@@ -89,5 +114,14 @@ Not yet working: finding somebody else's session. `SearchSessions`, `GetSession`
 calls are unimplemented, as is the NAT traversal that introduces two peers. Until those exist a
 session is visible only to the player hosting it.
 
-Not started: host migration, persistence of any kind, and the peer-to-peer gameplay traffic, which
-never passes through the server.
+Not started: host migration, and the peer-to-peer gameplay traffic, which never passes through the
+server.
+
+Known rough edges, each with its reason recorded rather than left to be rediscovered:
+
+- Restarting the server under a running game leaves the console on a session it cannot use until it
+  reconnects by itself. It looks like a protocol failure and is not.
+- Three of the Project Legacy reward fields index tables in the game's own data that nobody has read,
+  so they cannot be aimed yet. The capes and the florins do not depend on them.
+- The account strip's name is the console's, not the Uplay account's. That is the client's own
+  behaviour on PS3 — `<UserName>` is read on the PC branch only — and no reply changes it.
