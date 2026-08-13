@@ -290,6 +290,10 @@ def main():
     ap.add_argument("--x", type=float, default=DEFAULT_X)
     ap.add_argument("--y", type=float, default=DEFAULT_Y)
     ap.add_argument("--depth", type=int, default=DEFAULT_DEPTH)
+    ap.add_argument("--image-name", default=None,
+                    help="override the filename the image tag points at. Naming a file that "
+                         "already loads (e.g. Bitmaps/unitsIcon2.png) tests whether a NEW image "
+                         "character works at all, separately from whether our PNG is readable.")
     ap.add_argument("--diagnose", action="store_true",
                     help="place three extra probes that isolate why a logo will not draw: "
                          "my shape+sprite pipeline driven by Ubisoft's own known-loading image, "
@@ -302,6 +306,15 @@ def main():
     args = ap.parse_args()
 
     w, h = png_size(args.png)
+    image_name = args.image_name or IMAGE_NAME
+    if args.image_name:
+        # The probe file has its own dimensions; the tag must declare them.
+        import re as _re
+        alt = _re.sub(r"^Bitmaps/", "", args.image_name)
+        for cand in (os.path.join(os.path.dirname(args.png), alt), alt):
+            if os.path.exists(cand):
+                w, h = png_size(cand)
+                break
     d = bytearray(open(args.src, "rb").read())
     declared, = struct.unpack_from("<I", d, 4)
     if declared != len(d):
@@ -331,7 +344,7 @@ def main():
     # Definitions must precede the placement that uses them, and tags inside a
     # frame are processed in order, so all three go in together at the end of
     # the root placement run.
-    blob = (external_image(IMAGE_CHAR, w, h, IMAGE_NAME)
+    blob = (external_image(IMAGE_CHAR, w, h, image_name)
             + define_shape(SHAPE_CHAR, IMAGE_CHAR, w, h)
             + sprite(SPRITE_CHAR, SHAPE_CHAR)
             + place(SPRITE_CHAR, args.depth, args.x, args.y, INSTANCE_NAME))
@@ -357,7 +370,7 @@ def main():
     open(args.dst, "wb").write(out)
 
     print(f"{args.src}: {len(d)} -> {args.dst}: {len(out)} bytes (+{len(blob)})")
-    print(f"  image  char {IMAGE_CHAR}  {w}x{h}  {IMAGE_NAME}")
+    print(f"  image  char {IMAGE_CHAR}  {w}x{h}  {image_name}")
     print(f"  shape  char {SHAPE_CHAR}  bitmap fill referencing {IMAGE_CHAR}")
     print(f"  sprite char {SPRITE_CHAR}")
     print(f"  placed at depth {args.depth}, ({args.x:g}, {args.y:g}), named {INSTANCE_NAME}")
