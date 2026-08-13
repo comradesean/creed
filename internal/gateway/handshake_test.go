@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/comradesean/acb-server/internal/prudp"
+	"github.com/comradesean/acb-server/internal/rmc"
 )
 
 // realSyn is the first datagram Assassin's Creed Brotherhood on PS3 actually
@@ -431,3 +432,108 @@ func TestDataAcknowledgementCarriesTheClientSignature(t *testing.T) {
 		t.Errorf("acknowledgement sequence = %d, want %d", ack.SequenceID, p.SequenceID)
 	}
 }
+
+// The connection signature the client expects is derived from our address, not
+// from anything we invent or echo.
+//
+// The client computes what it will accept in four instructions at 0x1422410 of
+// the disc mp_scimitar_fin.elf (runtime): (udp_port << 16) | ipv4. It ignores
+// its own `this` argument, so there is no per-session secret and the value is
+// reproducible with no state -- which is what lets a restarted server be
+// understood by a console that is still running.
+//
+// The two expected values are taken from captures, not from the formula, so
+// this fails if the formula is ever quietly changed to something that happens
+// to be self-consistent.
+func TestConnectionSignatureIsDerivedFromOurAddress(t *testing.T) {
+	for _, c := range []struct {
+		advertise string
+		port      uint16
+		want      uint32
+	}{
+		{"127.0.0.1", 21030, 0x7f260001}, // captured
+		{"127.0.0.1", 21031, 0x7f270001}, // captured
+		{"192.168.1.100", 21031, 0xd2af0164},
+	} {
+		h, _ := newTestHandshake()
+		h.Config.Advertise = c.advertise
+		h.LocalPort = c.port
+
+		if got := h.derivedSignature(); got != c.want {
+			t.Errorf("%s:%d gave %#08x, want %#08x", c.advertise, c.port, got, c.want)
+		}
+	}
+
+	// Nothing to derive from is reported as such, so the caller keeps whatever
+	// the handshake stored rather than stamping a zero on the wire.
+	h, _ := newTestHandshake()
+	h.Config.Advertise = "192.168.1.100"
+	if got := h.derivedSignature(); got != 0 {
+		t.Errorf("no port gave %#08x, want 0", got)
+	}
+	h.LocalPort = 21031
+	h.Config.Advertise = "not-an-address"
+	if got := h.derivedSignature(); got != 0 {
+		t.Errorf("an unparseable address gave %#08x, want 0", got)
+	}
+}
+
+// A call arriving on a session this process never established must not reach a
+// handler.
+//
+// The client repeats an unanswered request twenty times before giving up, and
+// it was reaching the handler on every one of them: twenty executions of
+// UpdateSaveGame and fourteen of GetACPLCash have been observed. Those are
+// reads, but a handler that spends units or writes a save would have applied it
+// twenty times to a session that will never see the reply.
+//
+// Dropping rather than acknowledging is also deliberate. The client heals
+// itself in roughly forty seconds, but only while it is still retransmitting;
+// an acknowledgement it cannot act on would stop that and hang it instead.
+func TestAStaleSessionReachesNoHandler(t *testing.T) {
+	h, _ := newTestHandshake()
+
+	called := 0
+	h.Router = rmc.NewRouter()
+	h.Router.Register(&rmc.Service{
+		Protocol: rmc.ProtoAuthentication,
+		Methods: map[uint32]rmc.MethodHandler{
+			1: func(*rmc.Context, *rmc.Message) ([]byte, error) {
+				called++
+				return nil, nil
+			},
+		},
+	})
+
+	// A DATA packet on the player port, from a peer that never handshook.
+	peer := &net.UDPAddr{IP: net.IPv4(192, 168, 1, 100), Port: 3659}
+	body := rmc.NewCodec(binary.LittleEndian).EncodeRequest(rmc.ProtoAuthentication, 46, 1, nil)
+	p := &prudp.Packet{
+		Source:  prudp.VPort{Port: 15, Type: prudp.StreamOldRVSec},
+		Dest:    prudp.VPort{Port: 15, Type: prudp.StreamOldRVSec},
+		Type:    prudp.TypeData,
+		Payload: body,
+	}
+
+	var sent int
+	r := responderFunc(func(net.Addr, []byte) error { sent++; return nil })
+
+	// Twenty times, as the client would.
+	for range 20 {
+		if err := h.HandlePacket(t.Context(), r, peer, p); err != nil {
+			t.Fatalf("handling a stale packet failed: %v", err)
+		}
+	}
+
+	if called != 0 {
+		t.Errorf("the handler ran %d times for a session that was never established", called)
+	}
+	if sent != 0 {
+		t.Errorf("replied %d times; an acknowledgement it cannot act on stops the client healing itself", sent)
+	}
+}
+
+// responderFunc adapts a function to the Responder interface.
+type responderFunc func(net.Addr, []byte) error
+
+func (f responderFunc) Send(peer net.Addr, data []byte) error { return f(peer, data) }

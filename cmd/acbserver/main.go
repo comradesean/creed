@@ -737,12 +737,16 @@ func run(ctx context.Context) error {
 		ServerPID:  serverPID,
 	}
 
-	newHandshake := func(c *prudp.Codec) *gateway.Handshake {
+	// The port is half of the connection signature the client expects on
+	// everything we send it -- it derives what it will accept from the address
+	// the datagram came from -- so each endpoint has to know its own.
+	newHandshake := func(c *prudp.Codec, localPort uint16) *gateway.Handshake {
 		h := gateway.NewHandshake(c, log)
 		h.FragmentDelay = *fragDelay
 		h.Sealer = sealer
 		h.Router = router
 		h.Config = svcCfg
+		h.LocalPort = localPort
 		return h
 	}
 
@@ -758,7 +762,7 @@ func run(ctx context.Context) error {
 		Name:    "auth",
 		Codec:   authCodec,
 		Capture: capAuth,
-		Handler: newHandshake(authCodec),
+		Handler: newHandshake(authCodec, uint16(*authPort)),
 		Log:     log,
 	}
 
@@ -767,7 +771,7 @@ func run(ctx context.Context) error {
 		Name:    "rdv",
 		Codec:   rdvCodec,
 		Capture: capRDV,
-		Handler: newHandshake(rdvCodec),
+		Handler: newHandshake(rdvCodec, uint16(*rdvPort)),
 		Log:     log,
 	}
 

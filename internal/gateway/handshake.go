@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"log/slog"
 	"net"
@@ -295,6 +296,117 @@ type Handshake struct {
 	// FragmentDelay paces the packets of a fragmented response. Zero selects a
 	// default.
 	FragmentDelay time.Duration
+
+	// LocalPort is the UDP port this endpoint listens on, which is half of the
+	// connection signature the client expects to see on everything we send.
+	// Zero disables the derivation and falls back to what the handshake stored.
+	LocalPort uint16
+
+	// stale remembers which (peer, virtual port) pairs have already been
+	// reported as belonging to a session this process never established, so a
+	// client retransmitting twenty times is logged once.
+	staleMu sync.Mutex
+	stale   map[staleKey]bool
+}
+
+// staleKey identifies a connection we have already complained about.
+type staleKey struct {
+	peer  string
+	vport uint8
+}
+
+// isStale reports whether a packet belongs to a session this process never
+// established, and says so once per virtual port.
+//
+// SYN and CONNECT are how a session is established, so they are never stale.
+// Everything else needs a stored signature, and the absence of one means the
+// handshake never happened here: Registry.Get opens a fresh Connection with
+// both signatures zero, so this is exactly the condition.
+func (h *Handshake) isStale(ctx context.Context, peer net.Addr, p *prudp.Packet) bool {
+	switch p.Type {
+	case prudp.TypeSyn, prudp.TypeConnect:
+		// How a session is established, so never stale by definition.
+		return false
+	case prudp.TypeDisconnect:
+		// The client saying goodbye. There is no handler to run and nothing to
+		// replay, and dropping it would lose the connection summary and leave
+		// the entry in the registry -- so it is handled whatever we know about
+		// the session.
+		return false
+	}
+
+	// A peer with no connection at all is the same case and more so: nothing
+	// here has ever spoken to it. Lookup rather than Get, so that noticing this
+	// does not itself create the entry.
+	if conn := h.Registry.Lookup(peer); conn != nil && conn.SignatureFor(p.Source.Port) != 0 {
+		return false
+	}
+
+	h.staleMu.Lock()
+	key := staleKey{peer: peer.String(), vport: p.Source.Port}
+	first := !h.stale[key]
+	if first {
+		if h.stale == nil {
+			h.stale = map[staleKey]bool{}
+		}
+		h.stale[key] = true
+	}
+	h.staleMu.Unlock()
+
+	// Once per virtual port, not once per packet: the client sends twenty of
+	// these and twenty identical lines would bury the one that matters.
+	if first {
+		h.logger().WarnContext(ctx, "packet for a session this process never established",
+			"peer", peer, "vport", p.Source, "type", p.Type,
+			"signature", fmt.Sprintf("%#08x", p.Signature),
+			"session", p.SessionID,
+			"why", "the server was almost certainly restarted while the game was running",
+			"note", "dropped rather than answered; the client gives up after 20 attempts and re-bootstraps, recovering in roughly 40 seconds")
+	}
+	return true
+}
+
+// logger falls back to the default when none was configured.
+func (h *Handshake) logger() *slog.Logger {
+	if h.Log != nil {
+		return h.Log
+	}
+	return slog.Default()
+}
+
+// derivedSignature is the connection signature the client will accept from this
+// endpoint.
+//
+// **There is no per-session secret in it.** The client computes what it expects
+// from the address the datagram arrived from, in four instructions at 0x1422410
+// of the disc mp_scimitar_fin.elf (runtime), byte-identical in every other
+// build:
+//
+//	slwi r5,r5,16 ; or r5,r5,r4 ; clrldi r3,r5,32 ; blr
+//
+// which is (udp_port << 16) | ipv4_address. It ignores its own `this` argument.
+// So the value is public, derived from our address, and computable with no
+// state at all -- which is what makes a server restart survivable rather than
+// something to sit out.
+//
+// Confirmed against captures: 127.0.0.1:21030 gives 0x7f260001 and :21031 gives
+// 0x7f270001, both reproduced exactly.
+//
+// Returns zero when there is nothing to derive from, and the caller then keeps
+// whatever the handshake stored.
+func (h *Handshake) derivedSignature() uint32 {
+	if h.LocalPort == 0 {
+		return 0
+	}
+	ip := net.ParseIP(h.Config.Advertise)
+	if ip == nil {
+		return 0
+	}
+	v4 := ip.To4()
+	if v4 == nil {
+		return 0
+	}
+	return uint32(h.LocalPort)<<16 | binary.BigEndian.Uint32(v4)
 }
 
 // NewHandshake builds a Handshake with the default session key.
@@ -314,6 +426,29 @@ func (h *Handshake) HandlePacket(ctx context.Context, r Responder, peer net.Addr
 	// acknowledge, which is what stops it being resent.
 	if p.Flags.Has(prudp.FlagAck) {
 		h.noteAck(peer, p)
+		return nil
+	}
+
+	// A packet on a connection this process never established. Almost always
+	// the server restarting under a running game: the console carries on
+	// talking to a session that existed a moment ago and has no idea anything
+	// changed.
+	//
+	// It is dropped rather than answered, and that is deliberate. The client
+	// gives up after exactly twenty attempts and re-bootstraps about ten
+	// seconds later, so it heals itself in roughly forty seconds -- but only
+	// while it is still retransmitting. Acknowledging without being able to
+	// answer would stop the retransmissions and there is no call deadline above
+	// this layer, so a self-healing forty seconds would become a permanent
+	// hang.
+	//
+	// **The reason to drop rather than merely not answer is the handler.**
+	// Dispatching ran the call on every retransmission: twenty executions of
+	// UpdateSaveGame and fourteen of GetACPLCash have been observed. Those are
+	// reads and nothing came of it, but a handler that spends units or writes a
+	// save would have applied it twenty times to a session that will never see
+	// the reply.
+	if h.isStale(ctx, peer, p) {
 		return nil
 	}
 
@@ -384,6 +519,19 @@ func (h *Handshake) onConnect(ctx context.Context, peer net.Addr, p *prudp.Packe
 		conn.TrackingSignature = p.ConnectionSignature
 	} else {
 		conn.PlayerSignature = p.ConnectionSignature
+	}
+
+	// The client just told us what it computed, so check our derivation against
+	// it. This is the one thing that can break the derivation: a source address
+	// that differs from what the bootstrap advertised -- a multi-homed host, or
+	// a wildcard bind answering on another interface. Better to say so here
+	// than to have replies silently dropped after the next restart.
+	if want := h.derivedSignature(); want != 0 && want != p.ConnectionSignature {
+		log.WarnContext(ctx, "the client's connection signature is not the one we derive",
+			"client", fmt.Sprintf("%#08x", p.ConnectionSignature),
+			"derived", fmt.Sprintf("%#08x", want),
+			"advertise", h.Config.Advertise, "localPort", h.LocalPort,
+			"note", "the derivation is (port<<16)|ipv4 of the address the client sees us on; replies would be dropped if this process restarted")
 	}
 
 	reply := h.ack(peer, p)
@@ -492,10 +640,21 @@ func (h *Handshake) sessionKeyFor(ctx context.Context, log *slog.Logger, body []
 // the client discards the packet, never retires the request it acknowledged,
 // and keeps resending it until its window fills and it can ask nothing further.
 func (h *Handshake) ack(peer net.Addr, p *prudp.Packet) *prudp.Packet {
-	signature := p.Signature
+	// Derived rather than echoed. Quoting the incoming signature sends the
+	// client a value it computed for *itself*, which it discards -- and after a
+	// server restart it is worse than that: the stored signature is zero, so
+	// this used to fall back to the previous process's value and every reply
+	// died at the client's first gate, before any timestamp or counter was
+	// touched. Indistinguishable from silence, and it looked like a protocol
+	// fault in whichever method happened to be in flight.
+	signature := h.derivedSignature()
+	if signature == 0 {
+		signature = p.Signature
+	}
 	if conn := h.Registry.Lookup(peer); conn != nil {
-		// Zero means the handshake has not got far enough to know it, which is
-		// the case for the SYN that starts it.
+		// What the handshake stored still wins when it has one: it is what the
+		// client actually sent, and the derivation is only as good as the
+		// address we were configured to advertise.
 		if s := conn.SignatureFor(p.Source.Port); s != 0 {
 			signature = s
 		}

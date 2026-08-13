@@ -2,6 +2,14 @@
 
 Quazal's reliable datagram layer. Everything above it rides on this.
 
+
+> **Which binary these addresses are in.** Every PRUDP address below is a **runtime** address in the
+> disc's `mp_scimitar_fin.elf` (file offset = runtime − `0x10000`). It is not `EBOOT.elf`, and the
+> document did not say so. The Quazal transport is the same library code in all of them, so the
+> findings carry across builds; the addresses do not. The single-player and browser equivalents of the
+> signature function, for instance, are `0x6dadb8`, `0x6dd090` and `0x3074c0` — byte-identical
+> instructions at three different places.
+
 ## Endianness
 
 **Little endian**, including on the PlayStation 3, which is a big-endian machine.
@@ -178,6 +186,53 @@ value, which it discards. It then never retires the request being acknowledged, 
 timer, fills its outstanding-packet window at eight, and can issue no further call. See
 [implementation-notes.md](implementation-notes.md); this is easily mistaken for the application
 layer looping.
+
+### The connection signature is our own address
+
+There is no secret in it, and nothing per-session. The client computes the value it will accept from
+the address the datagram arrived from, in four instructions:
+
+```
+slwi r5,r5,16 ; or r5,r5,r4 ; clrldi r3,r5,32 ; blr        (udp_port << 16) | ipv4
+```
+
+at `0x1422410`, which ignores its own `this` argument. Confirmed against captures: `127.0.0.1:21030`
+gives `0x7f260001` and `:21031` gives `0x7f270001`.
+
+So the server can compute what the client expects **with no stored state at all**, which is what makes
+a restart survivable. `Handshake.derivedSignature` does, and `onConnect` compares the client's own
+value against it and warns on a mismatch — the one thing that breaks the derivation is a source
+address differing from what the bootstrap advertised, on a multi-homed host or a wildcard bind.
+
+Three gates decide whether a packet is looked at, and failing any of them means **silent discard** —
+no timestamp, no counter, no reply, indistinguishable from the packet never arriving:
+
+| gate | where | what it checks |
+|---|---|---|
+| signature | `0x146ca9c`–`0x146cacc` | the address-derived value above. SYN and USER are exempt |
+| session id | `0x146c3ac` | matches the one stored at CONNECT. A CONNECT with a new one raises `0x80050009` and closes |
+| sequence | `0x146c664` unreliable, `0x146c408` reliable | behind the expected number is dropped; ahead of a reliable gap is buffered and never delivered |
+
+DISCONNECT, PING, SYN and CONNECT are dispatched off the type table at `0x146c398` with **no sequence
+check at all**.
+
+### After a server restart
+
+The console keeps talking to a session that existed a moment ago. It is not confused about the
+session — it has no per-session state to be confused about — it is discarding our replies at the
+first gate, because the signature we stamped was the previous process's.
+
+The server now notices: a non-SYN, non-CONNECT, non-DISCONNECT packet on a virtual port with no
+stored signature is one of these, and it is **dropped rather than answered**, logged once per virtual
+port. Two reasons it is dropped rather than acknowledged:
+
+- The client gives up after exactly **20 attempts** (`0x146bb90`) and re-bootstraps about ten seconds
+  later, recovering in roughly 40 seconds unaided — but only while it is still retransmitting. An
+  acknowledgement it cannot act on stops that, and there is no call deadline above this layer, so the
+  self-heal would become a permanent hang.
+- Dispatching ran the handler on **every** retransmission. Twenty executions of one call have been
+  observed. Those were reads; a handler that spends units or writes a save would have applied it
+  twenty times to a session that will never see the answer.
 
 ### The CONNECT challenge
 
