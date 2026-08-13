@@ -28,7 +28,7 @@ The art is Ubisoft's own, taken from the disc rather than invented:
 thing -- `StartLoadingPage/Bitmaps/` holds it as separate 20x20 and 64x64 layers
 that are composed and animated in code, which would have to be reinvented.
 
-Character ids 904 and 905 are used; 903 is the highest the file defines.
+Character ids 904, 905 and 906 are used; 903 is the highest the file defines.
 """
 import argparse
 import os
@@ -36,12 +36,14 @@ import struct
 import sys
 
 IMAGE_CHAR = 904
-SPRITE_CHAR = 905
+SHAPE_CHAR = 905
+SPRITE_CHAR = 906
 IMAGE_NAME = "Bitmaps/uplay_logo.png"
 INSTANCE_NAME = "uPlayLogo"
 
 TAG_END = 0
 TAG_SHOWFRAME = 1
+TAG_DEFINESHAPE = 2
 TAG_PLACEOBJECT2 = 26
 TAG_DEFINESPRITE = 39
 TAG_EXTERNALIMAGE = 254
@@ -106,6 +108,109 @@ def place(char_id, depth, x_px=0.0, y_px=0.0, name=None):
     return tag(TAG_PLACEOBJECT2, bytes(body))
 
 
+class Bits:
+    def __init__(self):
+        self.b = []
+
+    def u(self, v, n):
+        self.b += [(v >> i) & 1 for i in range(n - 1, -1, -1)]
+
+    def s(self, v, n):
+        self.u(v & ((1 << n) - 1), n)
+
+    def align(self):
+        while len(self.b) % 8:
+            self.b.append(0)
+
+    def bytes(self):
+        self.align()
+        out = bytearray()
+        for i in range(0, len(self.b), 8):
+            v = 0
+            for bit in self.b[i:i + 8]:
+                v = (v << 1) | bit
+            out.append(v)
+        return bytes(out)
+
+
+def _sbits(*vs):
+    n = 1
+    while any(not (-(1 << (n - 1)) <= v <= (1 << (n - 1)) - 1) for v in vs):
+        n += 1
+    return n
+
+
+def define_shape(shape_id, bitmap_id, width_px, height_px):
+    """A rectangle filled with a bitmap, exactly as this file does it elsewhere.
+
+    An external image is not a display object. Every one of the file's own image
+    characters is consumed by a DefineShape carrying a **type 0x43** fill --
+    clipped, non-smoothed -- that names the image and scales it by 20, twips per
+    pixel, so the bitmap covers the rectangle one-to-one. Placing the image
+    character directly draws nothing, which is exactly what happened the first
+    time this was tried.
+    """
+    w, h = width_px * 20, height_px * 20
+
+    body = bytearray(struct.pack("<H", shape_id))
+
+    bounds = Bits()
+    nb = _sbits(0, w, h)
+    bounds.u(nb, 5)
+    for v in (0, w, 0, h):
+        bounds.s(v, nb)
+    body += bounds.bytes()
+
+    # One fill style: the bitmap. Type 0x43 and scale 20 are copied from the
+    # file's own shapes rather than chosen.
+    body.append(1)
+    body.append(0x43)
+    body += struct.pack("<H", bitmap_id)
+    m = Bits()
+    m.u(1, 1)                       # HasScale
+    scale = 20 * 65536
+    n = _sbits(scale)
+    m.u(n, 5)
+    m.s(scale, n)
+    m.s(scale, n)
+    m.u(0, 1)                       # HasRotate
+    m.u(0, 5)                       # translate, zero bits
+    body += m.bytes()
+
+    body.append(0)                  # no line styles
+
+    sh = Bits()
+    sh.u(1, 4)                      # NumFillBits
+    sh.u(0, 4)                      # NumLineBits
+
+    # StyleChangeRecord: move to the origin and select fill style 1.
+    sh.u(0, 1)                      # not an edge
+    sh.u(0, 1)                      # StateNewStyles
+    sh.u(0, 1)                      # StateLineStyle
+    sh.u(1, 1)                      # StateFillStyle1
+    sh.u(0, 1)                      # StateFillStyle0
+    sh.u(1, 1)                      # StateMoveTo
+    mb = _sbits(0, w, h)
+    sh.u(mb, 5)
+    sh.s(0, mb)
+    sh.s(0, mb)
+    sh.u(1, 1)                      # fill style index 1, in NumFillBits bits
+
+    # Four straight edges, anticlockwise, closing the rectangle.
+    for dx, dy in ((w, 0), (0, h), (-w, 0), (0, -h)):
+        nbits = max(2, _sbits(dx, dy))
+        sh.u(1, 1)                  # edge
+        sh.u(1, 1)                  # straight
+        sh.u(nbits - 2, 4)
+        sh.u(1, 1)                  # general line, both deltas present
+        sh.s(dx, nbits)
+        sh.s(dy, nbits)
+
+    sh.u(0, 6)                      # EndShapeRecord
+    body += sh.bytes()
+    return tag(TAG_DEFINESHAPE, bytes(body))
+
+
 def sprite(char_id, inner_char):
     inner = place(inner_char, 1) + tag(TAG_SHOWFRAME, b"") + tag(TAG_END, b"")
     return tag(TAG_DEFINESPRITE, struct.pack("<HH", char_id, 1) + inner)
@@ -162,7 +267,7 @@ def main():
         if code in (2, 6, 8, 20, 21, 22, 32, 35, 36, 39, 46, 84, 254):
             cid, = struct.unpack_from("<H", d, body)
             highest = max(highest, cid)
-            if cid in (IMAGE_CHAR, SPRITE_CHAR):
+            if cid in (IMAGE_CHAR, SHAPE_CHAR, SPRITE_CHAR):
                 raise SystemExit(f"character {cid} is already defined")
         elif code == TAG_PLACEOBJECT2:
             used_depths.add(struct.unpack_from("<H", d, body + 1)[0])
@@ -181,7 +286,8 @@ def main():
     # frame are processed in order, so all three go in together at the end of
     # the root placement run.
     blob = (external_image(IMAGE_CHAR, w, h, IMAGE_NAME)
-            + sprite(SPRITE_CHAR, IMAGE_CHAR)
+            + define_shape(SHAPE_CHAR, IMAGE_CHAR, w, h)
+            + sprite(SPRITE_CHAR, SHAPE_CHAR)
             + place(SPRITE_CHAR, args.depth, args.x, args.y, INSTANCE_NAME))
 
     out = bytearray(d[:last_place]) + blob + bytearray(d[last_place:])
@@ -190,6 +296,7 @@ def main():
 
     print(f"{args.src}: {len(d)} -> {args.dst}: {len(out)} bytes (+{len(blob)})")
     print(f"  image  char {IMAGE_CHAR}  {w}x{h}  {IMAGE_NAME}")
+    print(f"  shape  char {SHAPE_CHAR}  bitmap fill referencing {IMAGE_CHAR}")
     print(f"  sprite char {SPRITE_CHAR}")
     print(f"  placed at depth {args.depth}, ({args.x:g}, {args.y:g}), named {INSTANCE_NAME}")
     print(f"\nremember: copy the PNG into the package as Main/{IMAGE_NAME}")

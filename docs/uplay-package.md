@@ -28,10 +28,10 @@ Outputs:
 
 | file | bytes | sha1 |
 |---|---:|---|
-| `Main/Main.feu` after patching | 712,291 | `9c4c3c9a3b763259ae95e4d763f6af8c28dc69f4` |
+| `Main/Main.feu` after patching | 712,339 | `b3a535314bcaa0a9bbfaf81bf8b9c183d94a10b8` |
 | `Main/config.xml` after patching | 3,311 | `49414e8979f2c2587d6439bcb93e2166b8c533ee` |
-| `Packages/1.0.1/Main.pkz.cpf` | 2,062,416 | `38045c8c86f7716315bce3d0c67291b03a0ed348` |
-| `Packages/1.0.1/Main.pkg` | 6,779 | `49cc5c6d4bdc22f74dc7aff633b8eb76a50e5d26` |
+| `Packages/1.0.1/Main.pkz.cpf` | 2,062,441 | `ac3b1b79ba70600e4b0149bfff9e686eab5290a0` |
+| `Packages/1.0.1/Main.pkg` | 6,779 | `162600bfd7fb32d93859bdb017477c55c7d5817a` |
 
 The three-edit build these numbers replaced was `Main.feu` 712,189
 (`75b5725f62ea8fd1787ef826f0588839368bdaa5`) in a 2,053,078-byte archive
@@ -81,7 +81,7 @@ Then the manifest — three numbers, and the server rewrites only one of them fo
 |---|---:|---:|
 | `<File Size=…>Main\Main.feu</File>` | 710244 | **712269** |
 | `<File Size=…>Main\Bitmaps/old_gen_redirect.png</File>` | 165328 | **120827** |
-| `<BigFile Size=…>` | 2092945 | **2062416** |
+| `<BigFile Size=…>` | 2092945 | **2062441** |
 
 `patchManifest` rewrites `<BigFile Size=…>` as the package is served, because patching `config.xml`
 in flight changes the compressed length. It does **not** touch the per-file sizes, so those two must
@@ -357,13 +357,20 @@ u16 characterId, u16 width, u16 height, NUL-terminated filename
 with 107 loose PNGs beside the `.feu` in the archive under `Main/Bitmaps/`. So no shape authoring and
 no image embedding is needed — one tag naming a file, a one-frame sprite to hold it, and a placement.
 
-**Edit.** Three tags appended after the last root placement, plus one file:
+**Edit.** Four tags appended after the last root placement, plus one file:
 
 ```
 tag 254  char 904   256x128  Bitmaps/uplay_logo.png
-tag  39  char 905   one frame, holding a PlaceObject2 of char 904 at depth 1
-tag  26  char 905   depth 10, (40, 24), named uPlayLogo
+tag   2  char 905   DefineShape: a 256x128 rectangle with a bitmap fill on 904
+tag  39  char 906   one frame, holding a PlaceObject2 of char 905 at depth 1
+tag  26  char 906   depth 10, (40, 24), named uPlayLogo
 ```
+
+**An external image is not a display object**, and this was learned the hard way: the first attempt
+placed char 904 directly and drew nothing at all, silently. Every one of the file's own image
+characters is consumed by a `DefineShape` carrying a **type 0x43** fill — clipped, non-smoothed — that
+names the image and scales it by 20, twips per pixel, so the bitmap covers the rectangle one to one.
+`old_gen_redirect.png` is char 351 and its shape is char 352; that pair is what this one copies.
 
 Definitions must precede the placement that uses them, and tags within a frame are processed in order,
 so all three go in together. Character ids 904 and 905 are free — 903 is the highest the file defines,
