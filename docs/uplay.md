@@ -12,13 +12,17 @@ Everything established about the Uplay rewards path, including what turned out t
 | Overlay identity over RMC | fixed; `GetAccount` returns a real principal and GUID |
 | Package delivery (`Main.pkg`, `Main.pkz.cpf`) | served from a local mirror; the overlay loads and runs |
 | Profile services REST | implemented **against the disc-era API**, which the shipped package does not use |
-| The login page's buttons | dead by construction: its commands are registered by a boot step we bypass |
+| The login page's buttons | dead only because **we** report the account as already linked; one bool changes it |
 | Entitlements | **working.** Privileges unlock DLC in game, Drachen Armor observed |
 | Reward grants | **working in game.** `-uplay-grant all` served `count=6` and the unlocks appeared |
 
-Two things follow from the first and fifth rows together. The login page was a dead end rather than a
-hard problem: the console is already signed in, so the host never launches the link app whose commands
-that page calls, and no reply we could send would have changed it.
+Two things follow from the first and fifth rows together, and the second corrects what was written
+here before. The console is signed in and never launches the link app -- but the reason is a byte
+**this server chooses**. `GetAccount`'s final bool lands at `RendezVousOnlineServices+0x88`, "a Ubisoft
+account is linked", and we have always sent true. It was recorded here that "no reply we could send
+would have changed it"; that is wrong. Sending false routes the boot sequencer to the step that
+launches the link app, which registers the sign-in commands and shows the real login UI -- and it does
+so on a *success* path, so the session stays up. `-ubi-account-linked=false` is that byte.
 
 The remaining gap in the overlay is the one in row four -- there are **two generations** of Uplay
 client, and this server implements the older one. That is separate from rewards, which reach the game

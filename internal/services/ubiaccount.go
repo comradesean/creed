@@ -53,7 +53,12 @@ func accountGUID(pid uint32) string {
 // On a PlayStation 3 the player has no Ubisoft account unless they linked one,
 // so the account we return is synthesised from the PlayStation Network identity
 // the client already gave us. Nothing downstream depends on it being real.
-type UbiAccountManagement struct{}
+type UbiAccountManagement struct {
+	// AccountLinked is what GetAccount reports about whether this player has a
+	// Ubisoft account attached, and it decides which overlay the console shows.
+	// See the field's use for what each value does.
+	AccountLinked bool
+}
 
 // Service returns the RMC registration.
 func (u *UbiAccountManagement) Service() *rmc.Service {
@@ -102,13 +107,30 @@ func (u *UbiAccountManagement) getAccount(ctx *rmc.Context, _ *rmc.Message) ([]b
 	}
 
 	ctx.Logger().Info("ubisoft account requested",
-		"peer", ctx.Peer, "username", account.Username, "id", account.ID)
+		"peer", ctx.Peer, "username", account.Username, "id", account.ID,
+		"linked", u.AccountLinked)
 
 	w := qtypes.NewWriter()
 	account.write(w)
-	// The account exists. Reporting otherwise sends the client into the
-	// account-creation flow, which has nowhere to go here.
-	w.Bool(true)
+
+	// Whether a Ubisoft account is linked to this player, and the single most
+	// consequential byte this server sends.
+	//
+	// The client stores it at RendezVousOnlineServices+0x88 -- it passes the
+	// address of that byte as the out-parameter of this very call -- and the
+	// whole overlay hangs off it. True means "already linked", so the boot
+	// sequencer takes the browser road and the player is never asked to sign
+	// in; the sign-in handler is then never even registered, which is why the
+	// login page's buttons do nothing when that page is forced on screen.
+	// False routes the sequencer to the step that launches the link app, which
+	// is the actual sign-in UI.
+	//
+	// Note that false is a *success*: the reply is a normal one carrying a
+	// different value, the operation state never reaches its error value, and
+	// the Rendez-Vous session stays up so the link app can make its own calls.
+	// Refusing this call instead would hang the client, because unlike Login it
+	// has no tolerated-error list to fall through.
+	w.Bool(u.AccountLinked)
 	return w.Bytes(), nil
 }
 

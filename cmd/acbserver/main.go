@@ -68,6 +68,7 @@ func run(ctx context.Context) error {
 		uplayPatch      = flag.Bool("uplay-patch-vars", false, "write the overlay's settings into the package's config.xml as it is served, bypassing the host's variable bridge")
 		uplayPage       = flag.String("uplay-page", "", "a .feu served in place of the overlay's start page; the disc's own pages are the candidates")
 		uplayGrant      = flag.String("uplay-grant", "", "reward codes to grant every known player at startup, comma separated, or \"all\" for the whole catalog")
+		accountLinked   = flag.Bool("ubi-account-linked", true, "report a Ubisoft account as already linked; false sends the console to the sign-in overlay instead of straight to the browser")
 		grantPrivileges = flag.String("grant-privileges", "", "privilege identifiers to grant every known player at startup, comma separated, or \"all\" for the whole catalogue; these are the multiplayer counterpart of -uplay-grant")
 		uplayUnits      = flag.Int("uplay-units", -1, "Uplay unit balance to set for every known player at startup; negative leaves it alone")
 		uplayArt        = flag.String("uplay-page-assets", "", "directory of files added to the package under Main/, so a substituted page finds the art it refers to")
@@ -347,7 +348,7 @@ func run(ctx context.Context) error {
 
 	// The lobby cluster. Each is small, and answering them is what lets the
 	// multiplayer menu come up.
-	router.Register((&services.UbiAccountManagement{}).Service())
+	router.Register((&services.UbiAccountManagement{AccountLinked: *accountLinked}).Service())
 	router.Register((&services.Localization{}).Service())
 	privileges := services.NewPrivileges()
 	if db != nil {
