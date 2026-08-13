@@ -1,0 +1,66 @@
+# Reward text in languages other than English
+
+The catalog in `assets/uplay/catalog.json` holds one name and one description per reward, in English,
+and `handleBootstrap` sends them to every console regardless of what language it asked for. A French
+player gets a French interface wrapped around an English store.
+
+This is a gap on **our** side, not a limit of the client, and that distinction is the reason this note
+exists rather than a shrug in a comment.
+
+## Why it is ours
+
+The overlay has no key-based path for reward text. It assigns `Name` and `Description` straight from
+the bootstrap document to a text field — read at the opcode level, the assignment carries no call at
+all. There is no `LocalizedName`, no per-culture container, nothing to look a translation up with.
+See `docs/uplay.md`, "Reward text has no localised form, and cannot have one".
+
+So the retail service must have held the translations itself and returned different text for a
+different culture. It had the culture: the bootstrap URL is
+`XML/UplayUserId/{platform}/{gameCode}/{cultureName}/`, and we already decode that segment and log
+it. **The mechanism is entirely on the server, which means it is entirely ours to build.**
+
+## What is actually blocking it
+
+Not the code. The code is a few hours: make the catalog's `name` and `description` either a string or
+a map keyed by culture, fall back to the English one on a miss, and pick with the culture already
+sitting in `handleBootstrap`.
+
+**The blocker is that we do not have the translations**, and the obvious places do not have them
+either:
+
+- The 17 `uPlayBrowserLng_*.xml` files on the disc carry an identical 75-key set in every language
+  and mention no reward in any of them.
+- Our mirrored `UPlay10/Localized/en-us.xml` has 564 entries, including a key for every one of the
+  nine avatar names, and not one reward name. Ubisoft had a per-language table in hand and did not
+  put rewards in it, which is exactly what you would expect if the store's text lived in the store's
+  own database.
+
+Inventing translations would be worse than serving English: it would look recovered and would not be.
+The English text we do serve is transcribed from video of the real store, and anything sitting beside
+it should be held to the same standard.
+
+## Where the translations might still be
+
+In rough order of cost:
+
+1. **Video of the retail store in another language.** This is how the English text was recovered, and
+   it is the only method so far that produced anything provably right.
+2. **The CDN.** `static8.cdn.ubi.com` still answers — it returned a real 404 for a malformed path
+   during the artwork work, which means it is reachable rather than dead. Whether
+   `UPlay10/Localized/fr-fr.xml` and its siblings are still served is a single request each and has
+   not been tried. Those would only fix the **chrome**, not the reward text, but they are cheap and
+   would tell us how much of the localisation surface survives.
+3. A surviving Uplay database dump or a PC reference server with a populated reward table. Not known
+   to exist.
+
+## Two things to get right when it is built
+
+**Culture and language are different variables here.** The string table is fetched as
+`UPlay10/Localized/{gameLanguage}.xml` while the catalogue is requested with `{cultureName}` — the
+client builds culture as the game language's prefix plus the console's country. So the two halves of
+the interface are selected by two different values, and a catalog keyed on the wrong one will look
+correct in `en-US` and diverge everywhere else.
+
+**We only mirror `en-us.xml`.** Until other language tables are in the mirror, a non-English console
+gets English chrome anyway, so localised reward text alone would not produce a localised store. Both
+halves have to land for either to be worth having.
