@@ -555,11 +555,6 @@ func run(ctx context.Context) error {
 		Catalog: rewardCatalog,
 		Store:   db,
 		Probe:   *uplayProbe,
-		// The same place the package's dynContentBaseUrl points, because the
-		// artwork the bootstrap names and the artwork the carousel loads are
-		// the same files. The overlay resolves nothing relative, so what we
-		// send has to be absolute.
-		ContentBaseURL: "http://" + addr + uplay.ContentPrefix,
 	}, log).Mount(httpSrv.Mux())
 
 	if *uplayProbe != "" {

@@ -57,12 +57,6 @@ type Config struct {
 	// service path, or empty for none. The service answers on the marked path
 	// as well as the plain one; see onlineconfig.Config.Probe for why.
 	Probe string
-
-	// ContentBaseURL is where mirrored artwork lives, and is the same value the
-	// package's dynContentBaseUrl is patched to. The overlay resolves nothing
-	// relative here -- it loads an image URL exactly as given -- so the paths
-	// this service sends have to be absolute.
-	ContentBaseURL string
 }
 
 // Service serves the Uplay REST surface.
@@ -131,6 +125,12 @@ var globalRoots = map[string]bool{
 	"Rewards":       true,
 	"ProfileFields": true,
 	"GetSecureURL":  true,
+
+	// The help call leads with its own verb. Without this it is taken for a
+	// player identifier, and what follows -- game, platform, culture -- has the
+	// same three-segment shape as the bootstrap call, so it was answered with a
+	// bootstrap document describing a game called PS3.
+	"getHelpSections": true,
 }
 
 // dispatch routes a request by the shape of its path.
@@ -212,6 +212,9 @@ func (s *Service) route(method string, seg []string, r *http.Request) http.Handl
 			return s.handleGetAccountID
 		}
 
+	case seg[0] == "getHelpSections" && get:
+		return s.handleHelpSections
+
 	case seg[0] == "Platforms" && get:
 		return s.handleGetPlatforms
 	case seg[0] == "Games" && get:
@@ -275,7 +278,7 @@ func (s *Service) route(method string, seg []string, r *http.Request) http.Handl
 	// This is the one the overlay blocks on: its reply carries the actions,
 	// rewards, games, history and user in a single document, and until it
 	// parses, nothing in the interface is drawn.
-	if len(seg) == 3 && get {
+	if len(seg) == 3 && get && identifies(r.PathValue("userId")) {
 		r.SetPathValue("platformCode", seg[0])
 		r.SetPathValue("gameCode", seg[1])
 		r.SetPathValue("cultureName", seg[2])
@@ -923,25 +926,33 @@ const gameName = "Assassin's Creed Brotherhood"
 // image wraps one mirrored path as the artwork list the overlay expects, or
 // returns nothing when there is no artwork for the item.
 //
+// The path is **relative to the content base**, never absolute. The overlay
+// prepends dynContentBaseUrl to whatever it is given, so an absolute URL comes
+// back as a request for
+//
+//	/u/Uplay/http://host/u/Uplay/Games/ACB/rewards/reward1.jpg
+//
+// which misses the mirror and is then asked of the upstream CDN, where it also
+// misses. This was got wrong once on the strength of a comment asserting the
+// overlay resolved nothing; the carousel in config.xml had been quietly proving
+// otherwise all along, because its imageSrc paths are relative and they load.
+//
 // The kind is written lower case because the comparison is case-sensitive
 // everywhere except on a reward, and "background" is the only kind an action or
 // a reward has.
 func (s *Service) image(path string) []bootstrapImage {
-	if path == "" || s.cfg.ContentBaseURL == "" {
+	if path == "" {
 		return nil
 	}
-	return []bootstrapImage{{Code: "background", URL: s.cfg.ContentBaseURL + path}}
+	return []bootstrapImage{{Code: "background", URL: path}}
 }
 
 // gameImages returns the two pictures a game carries. A game is the only thing
 // with a second kind: "packshot" is the box art beside the title.
 func (s *Service) gameImages() []bootstrapImage {
-	if s.cfg.ContentBaseURL == "" {
-		return nil
-	}
 	return []bootstrapImage{
-		{Code: "background", URL: s.cfg.ContentBaseURL + "Games/ACB/caroussel/UplayPanel.jpg"},
-		{Code: "packshot", URL: s.cfg.ContentBaseURL + "Games/ACB/gameImg/boxArt_mobile.jpg"},
+		{Code: "background", URL: "Games/ACB/caroussel/UplayPanel.jpg"},
+		{Code: "packshot", URL: "Games/ACB/gameImg/boxArt_mobile.jpg"},
 	}
 }
 
@@ -1020,5 +1031,48 @@ func (s *Service) bootstrapUser(ctx context.Context, principal uint32, identifie
 			{Field: "timezone", Value: "0"},
 		},
 		External: []bootstrapExternalAcc{{Type: "psn"}},
+	}
+}
+
+// identifies reports whether a leading path segment is a player rather than a
+// literal.
+//
+// The bootstrap call is matched by shape alone -- three segments of values --
+// so anything else with three trailing segments would be swallowed by it. The
+// help call was, and got a bootstrap document naming a game called PS3 in
+// reply. Checking that the segment we consumed really was an identifier keeps
+// the shape match from claiming templates it was never meant to.
+func identifies(id string) bool {
+	if id == CurrentUserID {
+		return true
+	}
+	if hyphen := strings.IndexByte(id, '-'); hyphen > 0 {
+		_, err := strconv.ParseUint(id[:hyphen], 16, 32)
+		return err == nil
+	}
+	_, err := strconv.ParseUint(id, 10, 32)
+	return err == nil
+}
+
+// handleHelpSections answers the help service.
+//
+// There is no help content to serve and none was recovered, but the answer
+// still has to be a 200 with a body. RetrieveHelpRootCommand dispatches only
+// from its success path: on an error or a timeout it logs two lines, dispatches
+// nothing, and the bootstrap chain stops there -- one link short of the command
+// that draws the carousel.
+//
+// So this returns an empty list of sections. The document deliberately carries
+// no section elements, which means none of their names have to be guessed: the
+// parser looks for children that are not there, finds none, and reports help as
+// available with nothing in it.
+func (s *Service) handleHelpSections(w http.ResponseWriter, r *http.Request) {
+	s.log.InfoContext(r.Context(), "uplay help sections requested",
+		"uri", r.RequestURI,
+		"note", "answered with no sections, which keeps the bootstrap chain moving")
+
+	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+	if _, err := w.Write([]byte(xml.Header + "<ArrayOfSectionClient/>\n")); err != nil {
+		s.log.ErrorContext(r.Context(), "writing the help sections failed", "err", err)
 	}
 }

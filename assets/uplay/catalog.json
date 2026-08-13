@@ -17,12 +17,24 @@
     "Actions are our own: no list of ACB Uplay actions was recovered from the",
     "binaries. They exist so units can be earned rather than only granted.",
     "",
-    "Reward images are catalog order against the mirrored reward1..reward7.jpg.",
-    "Nothing names those files, so which picture belongs to which reward is a",
-    "guess and is meant to be corrected by looking at the overlay. Clearing an",
-    "image field simply drops the picture; it breaks nothing."
+    "ACBREWARD01 is the theme the retail store listed first, at 10 units. It is",
+    "not one of the codes EBOOT.elf matches, so like ACBREWARD07 it is something",
+    "the browser sells and the game does not act on.",
+    "",
+    "There are seven rewards and the mirror holds reward1..reward7.jpg, so the",
+    "images are assigned in catalog order. That the counts agree is the only",
+    "evidence for the mapping; nothing names those files."
   ],
   "rewards": [
+    {
+      "code": "ACBREWARD01",
+      "name": "AC Brotherhood Theme",
+      "description": "A PlayStation 3 theme for Assassin's Creed Brotherhood.",
+      "tokenCost": 10,
+      "rewardTypeName": "Theme",
+      "gameCode": "AC_BH_PS3_LT_MULTI_A",
+      "image": "Games/ACB/rewards/reward1.jpg"
+    },
     {
       "code": "ACBREWARD02",
       "name": "Florentine Noble Attire",
@@ -31,7 +43,7 @@
       "rewardTypeName": "Single Player",
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
       "asset": "CU_EzioFlorentin_Uplay_OverrideBuilder",
-      "image": "Games/ACB/rewards/reward1.jpg"
+      "image": "Games/ACB/rewards/reward2.jpg"
     },
     {
       "code": "ACBREWARD03",
@@ -41,7 +53,7 @@
       "rewardTypeName": "Single Player",
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
       "asset": "CU_Altair_Uplay_OverrideBuilder",
-      "image": "Games/ACB/rewards/reward2.jpg"
+      "image": "Games/ACB/rewards/reward3.jpg"
     },
     {
       "code": "ACBREWARD04",
@@ -51,7 +63,7 @@
       "rewardTypeName": "Single Player",
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
       "asset": "_Ezio_Ultimate_NoHood_UPLAY_OverrideBuilder",
-      "image": "Games/ACB/rewards/reward3.jpg"
+      "image": "Games/ACB/rewards/reward4.jpg"
     },
     {
       "code": "ACBREWARD05",
@@ -60,7 +72,7 @@
       "tokenCost": 30,
       "rewardTypeName": "Single Player",
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
-      "image": "Games/ACB/rewards/reward4.jpg"
+      "image": "Games/ACB/rewards/reward5.jpg"
     },
     {
       "code": "ACBREWARD06",
@@ -70,7 +82,7 @@
       "rewardTypeName": "Single Player",
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
       "asset": "CR_U_Desmond_Uplay_OverrideBuilder",
-      "image": "Games/ACB/rewards/reward5.jpg"
+      "image": "Games/ACB/rewards/reward6.jpg"
     },
     {
       "code": "ACBREWARD07",
@@ -80,7 +92,7 @@
       "rewardTypeName": "Bonus Location",
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
       "asset": "LGS304_TrajanMarket",
-      "image": "Games/ACB/rewards/reward6.jpg"
+      "image": "Games/ACB/rewards/reward7.jpg"
     }
   ],
   "actions": [

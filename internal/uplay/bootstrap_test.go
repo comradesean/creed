@@ -281,18 +281,44 @@ func TestBootstrapReportsProgressAndHistory(t *testing.T) {
 // Artwork is optional, but the kind beside it is not: those two words are
 // compared literally, and case-sensitively everywhere but on a reward.
 func TestBootstrapNamesImageKindsExactly(t *testing.T) {
-	svc := New(Config{Catalog: testCatalog(), ContentBaseURL: "http://host/u/Uplay/"}, discardLogger())
+	svc := New(Config{Catalog: testCatalog()}, discardLogger())
 	doc := fetchBootstrap(t, svc)
 
 	if len(doc.Catalog[0].Images) == 0 {
-		t.Fatal("the game carries no artwork despite a content base URL")
+		t.Fatal("the game carries no artwork")
 	}
 	for _, img := range doc.Catalog[0].Images {
 		if img.Code != "background" && img.Code != "packshot" {
 			t.Errorf("image kind %q is not one the overlay recognises", img.Code)
 		}
-		if !strings.HasPrefix(img.URL, "http://") {
-			t.Errorf("image URL %q is not absolute; the overlay resolves nothing", img.URL)
+		// The overlay prepends dynContentBaseUrl to whatever it is given. An
+		// absolute URL therefore comes back as a request for the content base
+		// with a whole URL glued on the end, which misses the mirror and then
+		// misses the CDN as well.
+		if strings.Contains(img.URL, "://") {
+			t.Errorf("image URL %q is absolute; the overlay would prepend the content base to it", img.URL)
 		}
+	}
+}
+
+// The help call leads with a verb, not a player, and the bootstrap call is
+// matched by shape alone. Without a guard the two collide and the help request
+// is answered with a bootstrap document describing a game called PS3.
+func TestHelpSectionsIsNotMistakenForTheBootstrapCall(t *testing.T) {
+	svc := New(Config{Catalog: testCatalog()}, discardLogger())
+
+	rec := do(t, mount(svc), http.MethodGet,
+		Prefix+"getHelpSections/ACB/PS3/en-US/?sectionDepthLevel=2&sectionId=0", "")
+	if rec.Code != http.StatusOK {
+		// Its error and timeout paths both dispatch nothing, so a non-200
+		// stops the bootstrap one link short of the carousel.
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if strings.Contains(body, "AccountBalance") {
+		t.Error("the help call was answered with a bootstrap document")
+	}
+	if rec.Body.Len() == 0 {
+		t.Error("empty body, which the overlay treats as a failure")
 	}
 }
