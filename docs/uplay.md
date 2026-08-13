@@ -303,7 +303,7 @@ So the content is ours to mirror and the web service is ours to reimplement, whi
 server implements.
 
 Live artwork for this title, all mirrored: `Games/ACB/caroussel/{Help,Win,Uplay,Shop,Share}Panel.jpg`,
-`Games/ACB/gameImg/boxArt_mobile.jpg`, `Games/ACB/rewards/reward1.jpg`–`reward7.jpg`,
+`Games/ACB/gameImg/{boxArt_mobile,logo}.jpg`, `Games/ACB/rewards/reward1.jpg`–`reward7.jpg`,
 `Games/Common/iconList.xml`, `UPlay10/Localized/en-us.xml`.
 
 Every `Packages/linkapp/*` path returns 404 — the CDN copy of the account-linking package is gone.

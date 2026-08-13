@@ -1008,11 +1008,20 @@ func (s *Service) image(path string) []bootstrapImage {
 }
 
 // gameImages returns the two pictures a game carries. A game is the only thing
-// with a second kind: "packshot" is the box art beside the title.
+// with a second kind, and the two are read by different screens: "background"
+// becomes the game's imageUrl, and "packshot" becomes its thumbUrl, which only
+// the game slider on the profile page uses -- the row of tiles under the unit
+// balance showing what the player owns.
+//
+// The slider draws that tile at its natural size behind a 120x130 mask and
+// never scales it, so the image has to *be* 120x130 or the player sees its top
+// left corner. `logo.jpg` is exactly that size; `boxArt_mobile.jpg`, which this
+// pointed at first, is the 464x608 cover and showed a crop of the "A" in
+// ASSASSIN'S. Both are still live on Ubisoft's CDN.
 func (s *Service) gameImages() []bootstrapImage {
 	return []bootstrapImage{
 		{Code: "background", URL: "Games/ACB/caroussel/UplayPanel.jpg"},
-		{Code: "packshot", URL: "Games/ACB/gameImg/boxArt_mobile.jpg"},
+		{Code: "packshot", URL: "Games/ACB/gameImg/logo.jpg"},
 	}
 }
 
