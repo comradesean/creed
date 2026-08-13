@@ -161,26 +161,35 @@ def define_shape(shape_id, bitmap_id, width_px, height_px):
         bounds.s(v, nb)
     body += bounds.bytes()
 
-    # One fill style: the bitmap. Type 0x43 and scale 20 are copied from the
-    # file's own shapes rather than chosen.
-    body.append(1)
-    body.append(0x43)
-    body += struct.pack("<H", bitmap_id)
-    m = Bits()
-    m.u(1, 1)                       # HasScale
-    scale = 20 * 65536
-    n = _sbits(scale)
-    m.u(n, 5)
-    m.s(scale, n)
-    m.s(scale, n)
-    m.u(0, 1)                       # HasRotate
-    m.u(0, 5)                       # translate, zero bits
-    body += m.bytes()
+    # Two fill styles, because that is what this file's own image shapes carry:
+    # a placeholder naming bitmap 0xFFFF, then the real one. A single style is
+    # legal SWF and did not draw, so the exporter's shape is mirrored exactly
+    # rather than reasoned about.
+    def bitmap_fill(bid):
+        out = bytearray([0x43])
+        out += struct.pack("<H", bid)
+        m = Bits()
+        m.u(1, 1)                   # HasScale
+        # Twips per pixel, nudged by one part in 65536 exactly as the exporter
+        # does, so the bitmap covers the rectangle with no seam.
+        scale = 20 * 65536 + 20
+        n = _sbits(scale)
+        m.u(n, 5)
+        m.s(scale, n)
+        m.s(scale, n)
+        m.u(0, 1)                   # HasRotate
+        m.u(0, 5)                   # translate, zero bits
+        out += m.bytes()
+        return bytes(out)
+
+    body.append(2)
+    body += bitmap_fill(0xFFFF)
+    body += bitmap_fill(bitmap_id)
 
     body.append(0)                  # no line styles
 
     sh = Bits()
-    sh.u(1, 4)                      # NumFillBits
+    sh.u(2, 4)                      # NumFillBits
     sh.u(0, 4)                      # NumLineBits
 
     # StyleChangeRecord: move to the origin and select fill style 1.
@@ -194,7 +203,7 @@ def define_shape(shape_id, bitmap_id, width_px, height_px):
     sh.u(mb, 5)
     sh.s(0, mb)
     sh.s(0, mb)
-    sh.u(1, 1)                      # fill style index 1, in NumFillBits bits
+    sh.u(2, 2)                      # fill style index 2 -- the real bitmap
 
     # Four straight edges, anticlockwise, closing the rectangle.
     for dx, dy in ((w, 0), (0, h), (-w, 0), (0, -h)):
