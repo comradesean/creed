@@ -209,6 +209,56 @@ var schema = []string{
 	)`,
 
 	`CREATE INDEX IF NOT EXISTS ubi_links_account ON ubi_links(account)`,
+
+	// What the player owns and has done, held against the Ubisoft account
+	// rather than the console.
+	//
+	// That is what a Uplay account was for: units and rewards followed the
+	// account, not the machine. It is also the only key that can be right here,
+	// because every one of these rows is written by the browser overlay, which
+	// identifies itself by the account it is signed in to. The game reads them
+	// by principal and is resolved through ubi_links.
+	//
+	// Entitlements, statistics and progression deliberately stay on the
+	// console: a privilege came with the disc and a match record belongs to
+	// whoever was sitting at the machine.
+	`CREATE TABLE IF NOT EXISTS ubi_owned_rewards (
+		account       INTEGER NOT NULL REFERENCES ubi_accounts(id) ON DELETE CASCADE,
+		code          TEXT    NOT NULL,
+		platform_code TEXT    NOT NULL,
+		purchased_at  INTEGER NOT NULL,
+		PRIMARY KEY (account, code, platform_code)
+	) WITHOUT ROWID`,
+
+	`CREATE TABLE IF NOT EXISTS ubi_done_actions (
+		account      INTEGER NOT NULL REFERENCES ubi_accounts(id) ON DELETE CASCADE,
+		code         TEXT    NOT NULL,
+		completed_at INTEGER NOT NULL,
+		PRIMARY KEY (account, code)
+	) WITHOUT ROWID`,
+
+	// Every movement of Uplay units, one row each, and the only record of the
+	// balance.
+	//
+	// A stored balance and a list of what caused it are two statements that can
+	// disagree, and the one that was here disagreed in a particular way: the
+	// units page rebuilt each entry's value from the *current* catalogue, so
+	// editing a price rewrote what a player had already been paid. Recording
+	// the amount as it was at the time fixes that, and makes the balance a
+	// consequence of the history rather than a number kept beside it.
+	//
+	// delta is signed: earning is positive and spending negative.
+	`CREATE TABLE IF NOT EXISTS ubi_ledger (
+		id      INTEGER PRIMARY KEY AUTOINCREMENT,
+		account INTEGER NOT NULL REFERENCES ubi_accounts(id) ON DELETE CASCADE,
+		at      INTEGER NOT NULL,
+		delta   INTEGER NOT NULL,
+		kind    TEXT    NOT NULL,
+		code    TEXT    NOT NULL DEFAULT '',
+		note    TEXT    NOT NULL DEFAULT ''
+	)`,
+
+	`CREATE INDEX IF NOT EXISTS ubi_ledger_account ON ubi_ledger(account, at DESC)`,
 }
 
 // Named server keys. The number is what the row is keyed on, so a value here

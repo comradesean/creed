@@ -381,7 +381,11 @@ func (s *Service) owned(ctx context.Context, principal uint32) map[string]map[st
 	if s.cfg.Store == nil {
 		return out
 	}
-	rows, err := s.cfg.Store.UplayRewards(ctx, principal)
+	account, ok := s.account(ctx, principal)
+	if !ok {
+		return nil
+	}
+	rows, err := s.cfg.Store.UbiOwnedRewards(ctx, account)
 	if err != nil {
 		s.log.ErrorContext(ctx, "reading Uplay rewards failed", "principal", principal, "err", err)
 		return out
@@ -401,7 +405,11 @@ func (s *Service) completed(ctx context.Context, principal uint32) map[string]bo
 	if s.cfg.Store == nil {
 		return out
 	}
-	codes, err := s.cfg.Store.UplayActions(ctx, principal)
+	account, ok := s.account(ctx, principal)
+	if !ok {
+		return out
+	}
+	codes, err := s.cfg.Store.UbiDoneActions(ctx, account)
 	if err != nil {
 		s.log.ErrorContext(ctx, "reading Uplay actions failed", "principal", principal, "err", err)
 		return out
@@ -436,7 +444,11 @@ func (s *Service) balance(ctx context.Context, principal uint32) uint32 {
 	if s.cfg.Store == nil {
 		return 0
 	}
-	tokens, err := s.cfg.Store.UplayWallet(ctx, principal)
+	account, ok := s.account(ctx, principal)
+	if !ok {
+		return 0
+	}
+	tokens, err := s.cfg.Store.UbiBalance(ctx, account)
 	if err != nil {
 		s.log.ErrorContext(ctx, "reading the Uplay wallet failed", "principal", principal, "err", err)
 		return 0
@@ -744,7 +756,14 @@ func (s *Service) handleBuyReward(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := s.cfg.Store.PurchaseUplayReward(r.Context(), principal, code, platform, entry.TokenCost, time.Now().Unix())
+	account, ok := s.account(r.Context(), principal)
+	if !ok {
+		s.log.WarnContext(r.Context(), "a purchase arrived from a console with no account",
+			"principal", principal, "code", code)
+		http.Error(w, "", http.StatusForbidden)
+		return
+	}
+	err := s.cfg.Store.UbiPurchaseReward(r.Context(), account, code, platform, entry.TokenCost, time.Now().Unix())
 	switch {
 	case errors.Is(err, store.ErrInsufficientTokens):
 		// Not an error condition on the wire: the browser asked whether the
@@ -801,7 +820,14 @@ func (s *Service) handleSetAchievementCompleted(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	first, err := s.cfg.Store.CompleteUplayAction(r.Context(), principal, code, entry.Award, time.Now().Unix())
+	account, ok := s.account(r.Context(), principal)
+	if !ok {
+		s.log.WarnContext(r.Context(), "an action completion arrived from a console with no account",
+			"principal", principal, "code", code)
+		http.Error(w, "", http.StatusForbidden)
+		return
+	}
+	first, err := s.cfg.Store.UbiCompleteAction(r.Context(), account, code, entry.Award, time.Now().Unix())
 	if err != nil {
 		s.log.ErrorContext(r.Context(), "recording a Uplay action failed",
 			"principal", principal, "code", code, "err", err)
@@ -974,12 +1000,13 @@ func (s *Service) gameImages() []bootstrapImage {
 // "Reward" or "Achievement" is dropped by both of the page's filters.
 func (s *Service) history(ctx context.Context, principal uint32, game string) bootstrapHistory {
 	var out bootstrapHistory
-	if s.cfg.Store == nil || principal == 0 {
+	account, ok := s.account(ctx, principal)
+	if !ok {
 		return out
 	}
-	entries, err := s.cfg.Store.UplayHistory(ctx, principal)
+	entries, err := s.cfg.Store.UbiLedgerEntries(ctx, account)
 	if err != nil {
-		s.log.ErrorContext(ctx, "reading the Uplay history failed", "principal", principal, "err", err)
+		s.log.ErrorContext(ctx, "reading the Uplay ledger failed", "principal", principal, "err", err)
 		return out
 	}
 
@@ -989,17 +1016,36 @@ func (s *Service) history(ctx context.Context, principal uint32, game string) bo
 			Date:     time.Unix(e.At, 0).UTC().Format("2006-01-02T15:04:05"),
 			GameCode: game,
 			GameName: gameName,
-			Type:     "Achievement",
+			// The amount is the ledger's, recorded when it moved. Taking it
+			// from the catalogue instead -- which is what this did before --
+			// meant re-pricing a reward rewrote what the player had already
+			// paid for it.
+			Value: e.Delta,
+			Type:  "Achievement",
 		}
-		if e.Purchase {
+
+		switch e.Kind {
+		case store.LedgerReward:
 			entry.Type = "Reward"
 			if c, found := s.cfg.Catalog.Reward(e.Code); found {
 				entry.Name, entry.Description = c.Name, c.Description
-				entry.Value = -int32(c.TokenCost)
 			}
-		} else if c, found := s.cfg.Catalog.Action(e.Code); found {
-			entry.Name, entry.Description = c.Name, c.Description
-			entry.Value = int32(c.Award)
+		case store.LedgerAction:
+			if c, found := s.cfg.Catalog.Action(e.Code); found {
+				entry.Name, entry.Description = c.Name, c.Description
+			}
+		default:
+			// A grant has no catalogue entry to name it, so it says what it is.
+			// The page splits on Type and shows nothing it does not recognise,
+			// so it has to claim to be one of the two either way.
+			entry.Name = "Uplay units"
+			entry.Description = e.Note
+		}
+
+		// The list is drawn without a name, not skipped, so a code we no longer
+		// have a catalogue entry for still shows what it cost and when.
+		if entry.Name == "" {
+			entry.Name = e.Code
 		}
 		out.Entries = append(out.Entries, entry)
 	}
@@ -1038,6 +1084,25 @@ func (s *Service) bootstrapUser(ctx context.Context, principal uint32, identifie
 		},
 		External: []bootstrapExternalAcc{{Type: "psn"}},
 	}
+}
+
+// account resolves the caller to the Ubisoft account their progress belongs to.
+//
+// Everything the store now holds -- units, rewards, completed actions -- hangs
+// off the account rather than the console, because that is what a Uplay account
+// was: your units followed you, not the machine. A console that has not signed
+// in to one owns nothing, and that is the honest answer rather than a missing
+// case: it has never been able to reach the store to buy anything.
+func (s *Service) account(ctx context.Context, principal uint32) (int64, bool) {
+	if s.cfg.Store == nil || principal == 0 {
+		return 0, false
+	}
+	id, found, err := s.cfg.Store.AccountOf(ctx, principal)
+	if err != nil {
+		s.log.ErrorContext(ctx, "resolving the Uplay account failed", "principal", principal, "err", err)
+		return 0, false
+	}
+	return id, found
 }
 
 // identity is who the overlay should say this player is.

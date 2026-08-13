@@ -50,6 +50,30 @@ func testAccount(t *testing.T, db *store.Store) uint32 {
 	return a.Principal
 }
 
+// testSignedIn creates a player, registers a Ubisoft account, and signs the one
+// in to the other.
+//
+// Every test that touches units or rewards needs this now: progress belongs to
+// the account rather than to the console, so a console that has not signed in
+// owns nothing and can buy nothing. That is the real behaviour, not a fixture
+// detail -- an unregistered console cannot reach the store at all.
+func testSignedIn(t *testing.T, db *store.Store) (principal uint32, account int64) {
+	t.Helper()
+	ctx := context.Background()
+
+	principal = testAccount(t, db)
+	a, err := db.CreateUbiAccount(ctx, store.UbiAccount{
+		Username: "tester", Email: "tester@example.invalid", Status: 2,
+	}, 0)
+	if err != nil {
+		t.Fatalf("registering a Ubisoft account: %v", err)
+	}
+	if err := db.LinkUbiAccount(ctx, principal, a.ID, 0); err != nil {
+		t.Fatalf("signing in: %v", err)
+	}
+	return principal, a.ID
+}
+
 func mount(svc *Service) *http.ServeMux {
 	mux := http.NewServeMux()
 	svc.Mount(mux)
@@ -180,9 +204,9 @@ func TestRewardXMLCarriesTheFieldsTheClientReads(t *testing.T) {
 // and then failing to record ownership would take the units and give nothing.
 func TestBuyingBeyondTheBalanceChangesNothing(t *testing.T) {
 	db := testDB(t)
-	principal := testAccount(t, db)
+	principal, account := testSignedIn(t, db)
 	ctx := context.Background()
-	if err := db.SetUplayWallet(ctx, principal, 100, 0); err != nil {
+	if err := db.UbiSetBalance(ctx, account, 100, 0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -193,14 +217,14 @@ func TestBuyingBeyondTheBalanceChangesNothing(t *testing.T) {
 	if rec.Code != http.StatusPaymentRequired {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusPaymentRequired)
 	}
-	tokens, err := db.UplayWallet(ctx, principal)
+	tokens, err := db.UbiBalance(ctx, account)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if tokens != 100 {
 		t.Errorf("balance = %d, want 100 -- a refused purchase spent units", tokens)
 	}
-	owned, err := db.UplayRewards(ctx, principal)
+	owned, err := db.UbiOwnedRewards(ctx, account)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,9 +237,9 @@ func TestBuyingBeyondTheBalanceChangesNothing(t *testing.T) {
 // game reads back over RMC.
 func TestBuyingDebitsAndGrants(t *testing.T) {
 	db := testDB(t)
-	principal := testAccount(t, db)
+	principal, account := testSignedIn(t, db)
 	ctx := context.Background()
-	if err := db.SetUplayWallet(ctx, principal, 100, 0); err != nil {
+	if err := db.UbiSetBalance(ctx, account, 100, 0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -227,7 +251,7 @@ func TestBuyingDebitsAndGrants(t *testing.T) {
 		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
 
-	tokens, err := db.UplayWallet(ctx, principal)
+	tokens, err := db.UbiBalance(ctx, account)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +259,7 @@ func TestBuyingDebitsAndGrants(t *testing.T) {
 		t.Errorf("balance = %d, want 80", tokens)
 	}
 
-	owned, err := db.UplayRewards(ctx, principal)
+	owned, err := db.UbiOwnedRewards(ctx, account)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,9 +278,9 @@ func TestBuyingDebitsAndGrants(t *testing.T) {
 // purchase it did not see acknowledged.
 func TestBuyingTwiceChargesOnce(t *testing.T) {
 	db := testDB(t)
-	principal := testAccount(t, db)
+	principal, account := testSignedIn(t, db)
 	ctx := context.Background()
-	if err := db.SetUplayWallet(ctx, principal, 100, 0); err != nil {
+	if err := db.UbiSetBalance(ctx, account, 100, 0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -269,7 +293,7 @@ func TestBuyingTwiceChargesOnce(t *testing.T) {
 		}
 	}
 
-	tokens, err := db.UplayWallet(ctx, principal)
+	tokens, err := db.UbiBalance(ctx, account)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +306,7 @@ func TestBuyingTwiceChargesOnce(t *testing.T) {
 // server knows and re-sends completions freely.
 func TestCompletingAnActionCreditsOnce(t *testing.T) {
 	db := testDB(t)
-	principal := testAccount(t, db)
+	principal, account := testSignedIn(t, db)
 	ctx := context.Background()
 
 	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
@@ -295,7 +319,7 @@ func TestCompletingAnActionCreditsOnce(t *testing.T) {
 		}
 	}
 
-	tokens, err := db.UplayWallet(ctx, principal)
+	tokens, err := db.UbiBalance(ctx, account)
 	if err != nil {
 		t.Fatal(err)
 	}

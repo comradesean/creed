@@ -247,6 +247,37 @@ func run(ctx context.Context) error {
 			"path", catalogPath, "rewards", len(rewardCatalog.Rewards), "actions", len(rewardCatalog.Actions))
 	}
 
+	// Progress used to hang off the console, because before accounts existed
+	// there was nothing else to hang it on. Anyone who has since signed in gets
+	// it carried across, once: registering should not cost a player the units
+	// they already had. The old rows are left where they are as the evidence
+	// that this was needed.
+	if db != nil {
+		principals, err := db.Principals(ctx)
+		if err != nil {
+			return err
+		}
+		now := time.Now().Unix()
+		for _, p := range principals {
+			account, found, err := db.AccountOf(ctx, p)
+			if err != nil {
+				return err
+			}
+			if !found {
+				continue
+			}
+			moved, err := db.MigrateProgressToAccount(ctx, p, account, now)
+			if err != nil {
+				return err
+			}
+			if moved > 0 {
+				log.Info("carried a console's Uplay progress over to its account",
+					"principal", p, "account", account, "rows", moved,
+					"note", "units and rewards belong to the account now, not the machine")
+			}
+		}
+	}
+
 	// Granting is how the game gets asked what it does with a reward it owns.
 	// The overlay's store is the intended way to acquire one and does not
 	// currently work, so without this there is no way to exercise the half of
@@ -272,7 +303,16 @@ func run(ctx context.Context) error {
 		now := time.Now().Unix()
 		for _, p := range principals {
 			if *uplayUnits >= 0 {
-				if err := db.SetUplayWallet(ctx, p, uint32(*uplayUnits), now); err != nil {
+				account, found, err := db.AccountOf(ctx, p)
+				if err != nil {
+					return err
+				}
+				if !found {
+					log.Warn("no Uplay account to set units on",
+						"principal", p, "fix", "register on the console first; units belong to the account, not the machine")
+					continue
+				}
+				if err := db.UbiSetBalance(ctx, account, uint32(*uplayUnits), now); err != nil {
 					return err
 				}
 			}
@@ -284,7 +324,16 @@ func run(ctx context.Context) error {
 					log.Warn("granting a reward the catalog does not describe",
 						"code", code, "note", "the game matches on the code alone, so this may still work")
 				}
-				if err := db.GrantUplayReward(ctx, p, code, uplay.PlatformPS3, now); err != nil {
+				account, found, err := db.AccountOf(ctx, p)
+				if err != nil {
+					return err
+				}
+				if !found {
+					log.Warn("no Uplay account to grant a reward to",
+						"principal", p, "code", code, "fix", "register on the console first")
+					continue
+				}
+				if err := db.UbiGrantReward(ctx, account, code, uplay.PlatformPS3, now); err != nil {
 					return err
 				}
 			}
@@ -416,8 +465,15 @@ func run(ctx context.Context) error {
 	// database; only who has completed what needs one.
 	uplayWin.Actions = uplayActions(rewardCatalog, nil)
 	if db != nil {
+		// The game asks by principal and knows nothing about Ubisoft accounts,
+		// so its reads are resolved through whichever account this console has
+		// signed in to. One that has not signed in owns nothing.
 		uplayWin.ActionLookup = func(ctx context.Context, principal uint32) ([]services.UplayAction, error) {
-			done, err := db.UplayActions(ctx, principal)
+			account, found, err := db.AccountOf(ctx, principal)
+			if err != nil || !found {
+				return uplayActions(rewardCatalog, nil), err
+			}
+			done, err := db.UbiDoneActions(ctx, account)
 			if err != nil {
 				return nil, err
 			}
@@ -428,7 +484,11 @@ func run(ctx context.Context) error {
 			return uplayActions(rewardCatalog, completed), nil
 		}
 		uplayWin.Lookup = func(ctx context.Context, principal uint32) ([]services.UplayReward, error) {
-			owned, err := db.UplayRewards(ctx, principal)
+			account, found, err := db.AccountOf(ctx, principal)
+			if err != nil || !found {
+				return nil, err
+			}
+			owned, err := db.UbiOwnedRewards(ctx, account)
 			if err != nil {
 				return nil, err
 			}

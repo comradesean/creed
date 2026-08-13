@@ -222,21 +222,25 @@ func TestBootstrapAnswersEvenWithNoPlayer(t *testing.T) {
 // Progress reaches the document from the same tables the game reads over RMC.
 func TestBootstrapReportsProgressAndHistory(t *testing.T) {
 	db := testDB(t)
-	principal := testAccount(t, db)
 	ctx := context.Background()
+	_, account := testSignedIn(t, db)
 
-	if _, err := db.CompleteUplayAction(ctx, principal, "ACBACTION01", 20, 1700000000); err != nil {
+	if _, err := db.UbiCompleteAction(ctx, account, "ACBACTION01", 20, 1700000000); err != nil {
 		t.Fatalf("completing an action: %v", err)
 	}
-	if err := db.GrantUplayReward(ctx, principal, "ACBREWARD02", "PS3", 1700000100); err != nil {
-		t.Fatalf("granting a reward: %v", err)
+	if err := db.UbiPurchaseReward(ctx, account, "ACBREWARD02", "PS3", 20, 1700000100); err != nil {
+		t.Fatalf("buying a reward: %v", err)
 	}
 
 	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
 	doc := fetchBootstrap(t, svc)
 
-	if doc.Balance != "20" {
-		t.Errorf("balance = %q, want the 20 units the action paid", doc.Balance)
+	// Earned twenty for the action, spent twenty on the reward. A balance of
+	// zero is the ledger netting out, which is the whole point of holding one:
+	// the total is a consequence of the history rather than a number kept
+	// beside it that could disagree.
+	if doc.Balance != "0" {
+		t.Errorf("balance = %q, want 0 -- twenty earned and twenty spent", doc.Balance)
 	}
 	for _, a := range doc.Actions {
 		if a.Code == "ACBACTION01" && a.Platforms[0].Completed != "true" {
