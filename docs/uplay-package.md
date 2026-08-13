@@ -28,9 +28,9 @@ Outputs:
 
 | file | bytes | sha1 |
 |---|---:|---|
-| `Main/Main.feu` after patching | 712,269 | `fd61d81398baaa87688510295e30100cc99c8929` |
+| `Main/Main.feu` after patching | 712,269 | `2d61abd4b4b6b087bc01635e4b604d3924efd66c` |
 | `Main/config.xml` after patching | 3,311 | `49414e8979f2c2587d6439bcb93e2166b8c533ee` |
-| `Packages/1.0.1/Main.pkz.cpf` | 2,053,109 | `0a8588e97cdaa1491490c71dc39a0e84fdb5ecb7` |
+| `Packages/1.0.1/Main.pkz.cpf` | 2,053,106 | `fc76808026555fbff589832c042bdb7fd4292761` |
 | `Packages/1.0.1/Main.pkg` | 6,730 | `4a4d6ee9c21d7e67f279996ac37e509fe06e0464` |
 
 The three-edit build these numbers replaced was `Main.feu` 712,189
@@ -61,8 +61,9 @@ go run ./cmd/gearbig extract assets/uplay/package-original/Main.pkz.cpf "$B"
 
 python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/tmp.feu"
 python3 tools/feu/highlight_format.py     "$B/tmp.feu"       "$B/tmp2.feu"
-python3 tools/feu/add_stage_placements.py "$B/tmp2.feu"      "$B/Main/Main.feu"
-rm "$B/tmp.feu" "$B/tmp2.feu"
+python3 tools/feu/add_stage_placements.py "$B/tmp2.feu"      "$B/tmp3.feu"
+python3 tools/feu/show_ps3_avatar.py      "$B/tmp3.feu"      "$B/Main/Main.feu"
+rm "$B/tmp.feu" "$B/tmp2.feu" "$B/tmp3.feu"
 
 cp assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
 
@@ -77,7 +78,7 @@ Then the manifest — three numbers, and the server rewrites only one of them fo
 |---|---:|---:|
 | `<File Size=…>Main\Main.feu</File>` | 710244 | **712269** |
 | `<File Size=…>Main\Bitmaps/old_gen_redirect.png</File>` | 165328 | **120827** |
-| `<BigFile Size=…>` | 2092945 | **2053109** |
+| `<BigFile Size=…>` | 2092945 | **2053106** |
 
 `patchManifest` rewrites `<BigFile Size=…>` as the package is served, because patching `config.xml`
 in flight changes the compressed length. It does **not** touch the per-file sizes, so those two must
@@ -291,6 +292,41 @@ suppress the display — `AvatarPanelMediator._onCarouselReady` skips `__set__ic
 `ProfileDetailPage._setupAvatar` and `ChangeQuotePage._setupAvatar` return early. Selection will
 store correctly and show on the icon pages; the strip will not show a picture until those are patched
 too. They are deliberately not patched here.
+
+
+## Edit 6 — the avatar is drawn on every platform but this one, `show_ps3_avatar.py`
+
+**Symptom.** With the account strip on the stage (edit 4), the name, game, quote and unit count draw
+but **no avatar picture ever appears** — and choosing a new icon does not change anything.
+
+**Cause.** Three `if (platform != "PS3")` guards throw away a result the overlay has already computed
+correctly. The identifier comes from the bootstrap, `IconCollection` resolves it against
+`Games/Common/iconList.xml`, and the art is still on Ubisoft's content host:
+
+| site | what the guard skips |
+|---|---|
+| `AvatarPanelMediator._onCarouselReady` | `__set__icon` **and** `__set__progress` |
+| `AvatarPanelMediator._onAvatarUpdate` | `__set__icon`, so a changed icon never refreshes |
+| `AvatarPanel.appear` | the `imageContainer` fade-in, **and** `showQuote()` |
+
+The first is why there is no picture. The third matters even if the first is fixed: `appear` sets
+`imageContainer._y = 100; _alpha = 0` unconditionally beforehand, so a loaded image would sit
+invisible and 156 px out of position. It also explains a smaller oddity — on PS3 the quote does not
+fade in with the rest of the strip but waits for the first page navigation, because `showQuote()` sits
+on the far side of that same branch.
+
+**Edit.** Each guard compiles to `Equals2; Not; Not; If <rel16>`, branching when the platform *is* PS3
+to jump over the work. The branch offset is set to zero, so `If` pops its value and falls through to
+the next instruction and the guarded calls always run. **Two bytes per site, no change in length**, so
+no tag, `FileLength` or manifest fix-up — the `.feu` stays 712,269 bytes.
+
+The sites are located by exact byte signature rather than by offset, because `add_stage_placements.py`
+inserts earlier in the file and would move them. The tool asserts the match count (two for the
+mediator, one for `appear`) and refuses to run otherwise.
+
+**Why it was suppressed is not established.** The Xbox build showed a console persona where PS3 and PC
+show a Uplay icon, so this may be a decision that outlived its cause. What is certain is that the data
+is present and only the drawing was disabled.
 
 ## What was tried and is deliberately not here
 
