@@ -345,15 +345,29 @@ member descriptor's `+0x00` tag: **`0x02000001` means the field is in the shippe
 The grant is **pure cash**: commit reads `Reward`, sets `Unlocked` and adds to the purse. It never
 touches the `WorldUpgradeSettings` the entry points at, so nothing is renovated.
 
-Their names could not be recovered — each entry's display name is empty and resolves through an
-`OasisLineID` into `LocalizationPackage_English`, which is Huffman-compressed. What identifies them
-instead is that each is a `WorldUpgradeSettings` object with a known **renovation price**, and those
-are on the wikis: 49,750 / 29,000 / 46,200 / 27,000 / 38,100 / 30,300 / 28,400 / 28,350 / 28,700 /
-27,200 / 30,200 / 35,000 / 29,750 for bits 0–12. Match that column to name a bit.
+**Confirmed on console.** With `LANDMARKS=0x0080` on a save far enough in, the sync reported *"Owner
+of the Mausoleo di Augusto in both Assassin's Creed Project Legacy and Assassin's Creed Brotherhood"*
+and paid **10,000 florins** — the exact figure this table gives for bit 7. So the extraction is right,
+and **bit 7 is the Mausoleo di Augusto**.
+
+Their names are not in the data — each entry's display name is empty and resolves through an
+`OasisLineID` into `LocalizationPackage_English`, which is Huffman-compressed. Two ways to name a bit
+without decoding Oasis:
+
+- **Ask the game.** Set one bit, sync, and read the sentence. That is how bit 7 was named, and it is
+  exact. The cost is that the grant is irreversible for that save, so do it on one you do not mind.
+- **Match the renovation price.** Each landmark is a `WorldUpgradeSettings` object, and those prices
+  are on the wikis: 49,750 / 29,000 / 46,200 / 27,000 / 38,100 / 30,300 / 28,400 / 28,350 / 28,700 /
+  27,200 / 30,200 / 35,000 / 29,750 for bits 0–12. Free, and it costs no save.
 
 **Contracts** — `ACFacebookContractEntry`, CRC `0x3AE0F1D7`, 20 bytes, **25 entries**. Full mask
 `0x01FFFFFF`, **36,000 florins and 27,900 XP**. Rewards cluster at 500/1,000/1,500/2,000 with bit 5
 paying 5,000 and 2,500 XP.
+
+**Confirmed on console.** `CONTRACTS=0x00000001` reported *"Special Event: Destructive Criticism
+complete"* and paid **500 florins and 100 XP** — again exactly what the table gives for bit 0. So
+**bit 0 is "Destructive Criticism"**, and the game calls these *special events* on screen rather than
+contracts. The same naming recipe applies: set one bit, sync, read the sentence.
 
 **Assassins** — **there is no table.** `ACFacebookDataManager.Assassins` carries the `0x00000000` tag
 where every sibling carries `0x02000001`; `ACFacebookSaveGameData.Assassins` carries `0x02000001`, so
@@ -381,8 +395,13 @@ available" from indexes that were real:
 - **Landmarks** (`0xA048D8`–`0xA048F8`): the entry's `WorldUpgradeSettings` must be in the loaded
   world's upgrade list, which in Rome it is.
 
-**So landmarks are the field to test first.** Their gate is satisfied in ordinary play; contracts
-additionally need the assignment unlocked in that save.
+**Both gates are really about save progress**, and that is the practical shape of it. The same
+settings that paid nothing on an early save paid out in full on a later one, with no change to the
+server. So a bit doing nothing is far more likely to mean "this save has not got there yet" than
+"the mask is wrong" — which is the opposite of the conclusion drawn the first time, when
+`CONTRACTS=5` and a handful of guessed recruit ids produced silence and the indexes were blamed.
+
+Test on a save with real progress before doubting a value.
 
 The bitmask reading survives contact with the data. 13 and 25 both fit a `u32`, and both loops are
 bounded by the array count (`0xA04900`, `0xA04A4C`), so bits past the end are **never examined** —
