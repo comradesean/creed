@@ -151,6 +151,22 @@ types:
     seq:
       - id: unknown
         type: u4
+        doc: |
+          Structural -- always a constant zero on this build. The request is
+          built by a shared PersistentStoreClient dispatcher (mp_scimitar_fin.elf
+          0x13da884, which stores its incoming argument to a local and passes it
+          by address into the generic method-4 writer at 0x13da310-0x13da334);
+          following that argument back to its caller (0x13cbac4-0x13cbae8) shows
+          it is not a literal at the call site but a value read straight off the
+          calling object's own field at +520 (0x13cbac8, `lwz r5,520(r30)`). The
+          only writer of that field anywhere in the PersistentStore/GameInfo
+          service cluster is the object's own constructor
+          (0x13d71dc, `stw r27,520(r28)` with r27 loaded as `li r27,0` two
+          instructions earlier) -- a plain zero-init, never reassigned before
+          the call. So the field is a real argument slot, not dead padding, but
+          on this build nothing ever puts a nonzero value in it, and the method
+          is otherwise unused for the real archive fetch (see get_item_response
+          below), so what a nonzero value would select was never exercised.
       - id: name
         type: quazal_types::qstring
 
@@ -171,8 +187,26 @@ types:
     seq:
       - id: min_elements
         type: u4
+        doc: |
+          Game logic -- a pagination window's lower bound, always sent as a
+          literal 0. Traced from the client's own outermost caller
+          (mp_scimitar_fin.elf 0x46eb98, `li r6,0`, in the settings-archive
+          filename lookup right next to the `0x4479dc` filename builder from
+          binaries.md) through two wrapper layers to the TaskRDV_GetFileList
+          constructor (0x13cafec), where it lands at the task object's own
+          offset +524. The client never asks for anything but "starting at
+          zero" here.
       - id: max_elements
         type: u4
+        doc: |
+          Game logic -- the pagination window's upper bound, sent as a literal
+          50 at the same call site (0x46eb9c, `li r7,50`). The client enforces
+          this as a hard cap on itself, independent of what a server sends
+          back: the wrapper at 0x13ca1d0 does `cmplwi cr7,r7,50` on the incoming
+          value and raises an error if it is ever asked to exceed 50
+          (`bl 0x1393354`) before it will even build the request. So this is
+          not advisory -- a server implementation must never claim more than
+          50 files exist, or the client refuses to ask at all.
       - id: name
         type: quazal_types::qstring
 
@@ -392,7 +426,15 @@ types:
         type: quazal_types::qstring
       - id: flag
         type: u1
-        doc: Observed as 0. What it selects is not established.
+        doc: |
+          Observed as 0. What it selects is not established. Checked again
+          2026-08-22: no "Privacy" or "TermsOfUse" string exists anywhere in
+          EBOOT.elf to search from (the screen heading is Flash-side text, not
+          a game-binary literal), so there is no static handle to pull a
+          decoder thread from the way news_header's was found. This is a
+          client-sent value whose meaning would need a live capture with the
+          byte varied and the resulting screen observed, per methodology.md
+          §2.8 -- static reading is exhausted for now.
 
   ubi_privacy_response:
     doc: |
@@ -403,11 +445,22 @@ types:
     seq:
       - id: first
         type: quazal_types::qstring
+        doc: |
+          Checked again 2026-08-22: no "Privacy" string exists in EBOOT.elf to
+          anchor a decoder search from (see ubi_privacy_request.flag), and a
+          search for clusters of three consecutive qString-reader calls
+          (0x750670) turned up several candidates in the UbiAccountManagement
+          reply family, none of which cleanly matches "exactly three strings,
+          nothing else" with confidence -- the candidates are shared/templated
+          per-class readers reused across several reply shapes, and telling
+          them apart needs either RTTI/vtable recovery or a live capture, not
+          more static grepping. Still unknown; live-capture candidate.
       - id: second
         type: quazal_types::qstring
         doc: The one that is displayed.
       - id: third
         type: quazal_types::qstring
+        doc: Same status as `first`; see that field's note.
 
   ubi_name_request:
     doc: |
@@ -578,16 +631,26 @@ types:
         type: u4
         doc: |
           Not understood. Sent as zero, which works. If it turns out to be a
-          time, zero dates it to 1970.
+          time, zero dates it to 1970. Checked again 2026-08-22: read by the
+          same generic width-4 primitive as id/recipient_id/recipient_type/
+          publisher at 0x748434-0x748448 (offset +20 of the decoded object),
+          which confirms nothing beyond the layout already on record -- every
+          field looks identical at that level. The only consumer found for
+          this object at all is the title-menu fill loop at 0x2E3628, which
+          touches exactly `text` (0x178d2c8) and `link` (0x15d07ec) and
+          nothing else; offsets +20/+28/+32 are not among what it reads. A
+          full-binary sweep for any other reader of those offsets was not
+          attempted -- too broad to be conclusive without a symbol or a
+          narrower entry point.
       - id: published
         type: quazal_types::datetime
         doc: Backdated a day, so clock skew cannot put it in the future.
       - id: unknown_7
         type: u4
-        doc: Not understood; see unknown_5.
+        doc: Not understood; see unknown_5, including the 2026-08-22 recheck.
       - id: unknown_8
         type: u4
-        doc: Not understood; see unknown_5.
+        doc: Not understood; see unknown_5, including the 2026-08-22 recheck.
       - id: text
         type: quazal_types::qstring
         doc: |
@@ -656,7 +719,19 @@ types:
           consults the length, so a shorter buffer is read past.
 
   sce_np_id:
-    doc: The contents of that buffer.
+    doc: |
+      The contents of that buffer. The 36-byte layout matches Sony's own
+      SceNpId struct exactly -- confirmed against RPCS3's own reconstruction
+      of it (rpcs3/Emu/Cell/Modules/sceNp.h, `struct SceNpId` /
+      `struct SceNpOnlineId`, `CHECK_SIZE_ALIGN(SceNpId, 0x24, 1)`), which is
+      the same PS3 emulator this project runs the game under, not a
+      third-party guess. name+terminator+padding together are Sony's
+      SceNpOnlineId::{data,dummy}; unknown_opt and reserved are SceNpId's own
+      `opt`/`reserved` tail. This is external corroboration of the byte
+      layout and the fields' Sony-assigned roles, not a citation to this
+      game's own consuming code -- the client's SonyNP reader (0x13d4d50) only
+      ever copies the leading 9 words verbatim and never inspects any of the
+      three below individually (see field-semantics.md "SceNpId tail").
     seq:
       - id: name
         size: 16
@@ -666,10 +741,30 @@ types:
         size: 1
       - id: padding
         size: 3
+        doc: |
+          Believed to be understood. Sony's own SceNpOnlineId struct calls
+          this `dummy[3]` -- structural alignment padding after the online-ID
+          string and its terminator, not a separate semantic field.
       - id: unknown_opt
         size: 8
+        doc: |
+          Believed to be understood, partially. This is Sony's `opt[8]` field
+          on SceNpId. RPCS3's own reconstruction (sceNp.h ~line 1284) unions it
+          with `nse_t<u32,1> unk1[2]` and comments "This field (system
+          reserved) seems to be combined of two parts. The second is used by
+          sceNpUtilSetPlatformType and sceNpUtilGetPlatformType" -- so the
+          second four bytes are believed to be a platform-type tag (which kind
+          of NP-capable device this identity belongs to), and the first four
+          bytes are unresolved even in RPCS3's own reverse-engineering of the
+          Sony SDK. Nothing in this game's own binary reads either half.
       - id: reserved
         size: 8
+        doc: |
+          Still unknown. Sony's own `reserved[8]` on SceNpId; even RPCS3's
+          reconstruction carries no further meaning for it beyond the name.
+          Reserved-for-future-use by Sony's own convention, not junk -- but
+          that is the limit of what is established. Nothing in this game's
+          own binary reads it.
 
   # ---------------------------------------------------------------- 0x6C
   # HermesPlayerStats
@@ -1122,6 +1217,21 @@ types:
         doc: Observed as the literal "Code".
       - id: identifier
         type: quazal_types::qstring
+        doc: |
+          No purpose established. Checked again 2026-08-22: there is no DDL
+          tree for UplayWin in any binary (confirmed in binaries.md), so the
+          request shape and field names here are already descriptive rather
+          than recovered, and there is no distinct allocation-tag string for
+          a GetRewards request builder the way GameInfo's TaskRDV_GetFileList
+          had one. A search for the literal "Code" string's address (the
+          `kind` field's known constant) cross-referenced to exactly one
+          `lis`/`addi` site, but that site sits inside unrelated
+          floating-point constant-table code, not a string load -- almost
+          certainly a coincidental match rather than a real xref, given how
+          common those two opcodes are. This is a client-sent string whose
+          meaning depends on correlating an observed value with an observed
+          server-side effect; static reading is exhausted, live capture with
+          the value varied is the next step per methodology.md §2.8.
 
   get_rewards_response:
     seq:

@@ -1050,6 +1050,77 @@ Which named content each of the five flags corresponds to was **not** identified
 straight through to `0x454a40`, which still sets the rewards-loaded flag and still fires the change
 event at `0x454a58`; the five reward flags simply stay off. Confidence **high**.
 
+## `GameInfo.GetFileListOnGameStorage` (`0x71` method 5) and `PersistentStore.GetItem` (`0x18` method 4)
+
+Both live in `mp_scimitar_fin.elf`'s settings-archive fetch path, reached from the filename builder
+at `0x4479dc` (binaries.md). Traced 2026-08-22 to resolve `get_file_list_request.min_elements`/
+`max_elements` and `get_item_request.unknown`, all three previously completely unknown.
+
+**`GetFileListOnGameStorage(min, max, name)` is called with `min=0`, `max=50` as compile-time
+literals**, not values read off anything. The call site is `0x46eb98`-`0x46eb9c`
+(`li r6,0`; `li r7,50`), a few instructions after the `0x4479dc` filename call
+(`0x46eb7c`) whose result becomes the `name` argument (`r8` at `0x46eb94`). Confidence **high**:
+the literals are read directly out of the instruction stream at the one call site this method has.
+
+The two wrapper layers in between (`0x13ca1d0` → `0x13ca654` → the `TaskRDV_GetFileList`
+constructor at `0x13cafec`) permute the argument registers, which is why the traced path is
+longer than the two literals alone suggest, but the wrapper itself is independent evidence for
+`max`: it does `cmplwi cr7,r7,50` on the incoming value and raises an application error
+(`bl 0x1393354`) if the caller ever asks for more than 50, before building the request at all.
+So `max_elements` is a real, client-enforced pagination cap, not an unused argument slot — a
+server that claims more than 50 files in `get_file_list_response` would never even be asked
+about them, because the client refuses to place the call. `min_elements` has no such
+corroborating branch found (nothing yet checks it against anything), so it is asserted at
+confidence **high** for its constant value and **medium** for "it behaves like a window offset"
+rather than something else entirely.
+
+**`GetItem(unknown, name)`'s `unknown` argument is not a literal at its own call site** — unlike
+`min`/`max` above. The request is built by a shared PersistentStoreClient dispatcher
+(`0x13da884`, called from `0x13cbae8`), and the argument reaching it is read directly off the
+calling object's own field at `+520`: `0x13cbac8`, `lwz r5,520(r30)`. A scan of the entire
+PersistentStore/GameInfo code cluster (`0x13c0000`-`0x13e0000`) for any store to offset `+520` of
+an object found exactly one: the constructor at `0x13d71dc` (`stw r27,520(r28)`, with `r27` set
+by `li r27,0` two instructions earlier) — a plain zero-initialisation, never written again before
+the `GetItem` call reads it back. So `unknown` is a genuine argument slot (the field exists and is
+plumbed all the way to the wire), but on this build it is provably always zero — no code path
+sets it to anything else. Confidence **high** that it is a constant zero by construction; **none**
+on what a nonzero value would mean, because nothing here ever sends one. This also lines up with
+`get_item_response.contents`' existing note that the real archive transfer runs over
+`TaskRDV_GetFile`, not `GetItem` — `GetItem` itself appears to be a secondary/legacy path on this
+build, which would explain why its one argument was never wired to anything meaningful.
+
+## `SceNpId` tail (`unknown_opt`, `padding`, `reserved`)
+
+Previously three of the eighteen completely-unknown fields; the "Still unexplained" table below
+used to ask "does anything read them?" Re-examined 2026-08-22 from the *Sony SDK layout* angle
+rather than the *this-game's-consumer* angle, since the client's own reader (`0x13d4d50`) is
+already established to copy the whole 36-byte blob verbatim without inspecting the tail (§4 of
+`methodology.md`, step 6).
+
+RPCS3 — the PS3 emulator this project already runs the game under, not a third-party guess —
+carries its own reconstruction of Sony's `SceNpId` struct
+(`rpcs3/Emu/Cell/Modules/sceNp.h`, `CHECK_SIZE_ALIGN(SceNpId, 0x24, 1)`, i.e. exactly 36 bytes),
+and its byte layout matches this `.ksy`'s field-for-field: `SceNpOnlineId{ data[17], dummy[3] }`
+is `name`+`terminator`+`padding`; `SceNpId`'s own `opt[8]` is `unknown_opt`; `SceNpId`'s own
+`reserved[8]` is `reserved`. This settles the byte-for-byte shape (already known) and adds Sony's
+own field roles on top of it:
+
+- **`padding`** is `SceNpOnlineId::dummy[3]` — structural alignment after the online-ID string and
+  its terminator, not a separate field with its own meaning. Believed to be understood.
+- **`unknown_opt`** is `SceNpId::opt[8]`. RPCS3's own comment on it (not this project's guess):
+  *"This field (system reserved) seems to be combined of two parts. The second is used by
+  sceNpUtilSetPlatformType and sceNpUtilGetPlatformType."* So the second four bytes are believed to
+  carry a platform-type tag; the first four are unresolved even in RPCS3's own reverse-engineering
+  of the Sony SDK. Believed to be understood, partially.
+- **`reserved`** is `SceNpId::reserved[8]`, which RPCS3 carries with no further annotation beyond
+  the name. Still unknown, but confirmed to be Sony's own "reserved for future use" convention
+  rather than an artefact of this project's read of the struct.
+
+This is external corroboration (an outside, independent reconstruction of the Sony SDK layout),
+the same evidentiary class as the RPCN citations already used for `npticket.ksy`'s ticket body —
+capped at "believed to be understood" per this project's convention, not "fully understood",
+because no instruction in *this game's* binaries was found consuming either half.
+
 ## Transport parameters
 
 All five live in **one 88-byte settings structure**, default-constructed at `0x1422788` and copied
@@ -1128,7 +1199,7 @@ the search.
 |---|---|---|
 | `RVConnectionData` tail | `authentication.go`, login reply | We send an empty special-protocols list, an empty special-protocol URL and an empty server build string. Does any code path parse them? The claim that the build string is not required is untested. |
 | Station URL parameters | `authentication.go`, `secure.go` | What `CID`, `PID`, `sid`, `stream` and `type` mean. We send `type=2` in one place and `type=3` in another, and `sid=1` against `sid=15`, for no recorded reason. Are there parameters the client reads that we omit? This matters for NAT traversal. |
-| `SceNpId` tail | `sonynp.go` | 20 bytes past the name, sent as zeros: a terminator, padding, then options and reserved. Does anything read them? |
+| ~~`SceNpId` tail~~ | `sonynp.go` | Resolved 2026-08-22 against Sony's own struct layout via RPCS3's reconstruction — see "`SceNpId` tail" above. Still nothing in *this game's* binary was found reading `padding`/`unknown_opt`/`reserved` individually; that half of the question stands. |
 | Game storage file size | `gameinfo.go` | `defaultGameFileSize` is 58484 and we do not know whether the client treats it as a byte count or an identifier. **If it sizes a buffer from it, a wrong value is a latent overflow.** |
 | The received PSN ticket | `npticket`, `secure.go` | Much of the ticket is parsed but unused. Does it carry an identity more reliable than the name we currently hash? Principal IDs are a CRC-32 of the account name and can collide. |
 | `Login` vs `LoginEx` | `authentication.go` | Which this build calls, on which virtual port, and what the custom data actually holds. |

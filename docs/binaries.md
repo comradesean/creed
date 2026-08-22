@@ -110,6 +110,9 @@ identifies the 15 the PC 1.05 content uses that are absent here.
 | 0x1082d28 | reads the changelist that becomes the `C` in the filename |
 | 0x1078d2c | consumes settings blocks; faults on a null virtual call at 0x1078d78 when a block is empty |
 | 0x1074cf4 | reads the next member during deserialisation |
+| 0x46eb98 / 0x46eb9c | literal `min=0`/`max=50` for `GameInfo.GetFileListOnGameStorage`, right after the `0x4479dc` filename build; see `field-semantics.md` |
+| 0x13ca1d0 | client-side cap: refuses to call GetFileListOnGameStorage at all if asked for `max > 50` |
+| 0x13d71dc | `PersistentStore.GetItem`'s `unknown` argument's only writer: zero-init in the request-task constructor |
 
 ## Source paths
 

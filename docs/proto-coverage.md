@@ -36,11 +36,19 @@ this document, which is the cross-check that this recount is the trustworthy one
 | `prudp_packet.ksy` | 25 | 23 | 2 | 0 |
 | `rmc_message.ksy` | 16 | 16 | 0 | 0 |
 | `quazal_types.ksy` | 49 | 36 | 10 | 3 |
-| `rmc_bodies.ksy` | 144 | 118 | 12 | 14 |
+| `rmc_bodies.ksy` | 144 | 121 | 15 | 8 |
 | `npticket.ksy` | 22 | 16 | 5 | 1 |
 | `cxb_archive.ksy` | 17 | 16 | 1 | 0 |
 | `scimitar_container.ksy` | 10 | 9 | 1 | 0 |
-| **Total** | **283** | **234** | **31** | **18** |
+| **Total** | **283** | **237** | **34** | **12** |
+
+**Updated same day, after the recount above.** A binary-reading pass against the completely-unknown
+punch list (below) resolved three `rmc_bodies.ksy` fields to fully understood
+(`get_item_request.unknown`, `get_file_list_request.min_elements`/`max_elements` — see
+`field-semantics.md`) and moved three more to believed to be understood
+(`sce_np_id.padding`/`unknown_opt`/`reserved`, on external corroboration from RPCS3's own
+`SceNpId` reconstruction). `rmc_bodies.ksy`'s row counts above reflect that: 118→121 fully
+understood, 12→15 believed, 14→8 completely unknown. The other files are untouched by this pass.
 
 Counts are of table rows, not of underlying wire fields — a row that groups several fields sharing
 one piece of evidence (`result_range.offset / size`, an enum's whole named-value set) counts once,
@@ -202,12 +210,12 @@ Cross-referenced against `docs/services.md`, `docs/field-semantics.md`, `docs/ac
 | `register_response` | `result` | Fully understood | Structural result code. | `.ksy` |
 | `register_response` | `connection_id` | Fully understood | Authentication — becomes the client's RVCID; must be non-zero, arms NAT traversal. | `.ksy` inline |
 | `register_response` | `public_url` | Fully understood | Authentication/notification — server-observed address, not client-claimed; must carry the stream key. | `.ksy` inline |
-| `get_item_request` | `unknown` | **Completely unknown** | No purpose documented anywhere; no `.ksy` comment. | no evidence found |
+| `get_item_request` | `unknown` | Fully understood | Structural — a real argument slot, but provably a constant zero on this build: the only writer of the task object's own `+520` field anywhere in the PersistentStore/GameInfo cluster is its constructor's zero-init, and the request builder reads that field straight back out. What a nonzero value would select was never exercised. | `field-semantics.md` "GameInfo.GetFileListOnGameStorage and PersistentStore.GetItem"; `0x13d71dc`/`0x13cbac8`/`0x13da310` |
 | `get_item_request` | `name` | Fully understood | Game logic — name of the settings-archive item requested. | `services.md`:121 |
 | `get_item_response` | `contents` | Fully understood | The settings archive payload. | `.ksy` inline; `game-data.md` |
 | `get_item_response` | `success` | Fully understood | Inert — hard-coded NULL out-pointer on this build; decoded and discarded. | `.ksy` inline |
-| `get_file_list_request` | `min_elements` | **Completely unknown** | No purpose documented. | no evidence found |
-| `get_file_list_request` | `max_elements` | **Completely unknown** | No purpose documented. | no evidence found |
+| `get_file_list_request` | `min_elements` | Fully understood | Game logic — pagination window lower bound; sent as the literal `0` at the request's one call site. | `field-semantics.md` "GameInfo.GetFileListOnGameStorage..."; `0x46eb98` |
+| `get_file_list_request` | `max_elements` | Fully understood | Game logic — pagination window upper bound; sent as the literal `50`, and the client enforces this as a hard cap on itself before it will even build the request (errors out rather than ask for more). | `field-semantics.md` "GameInfo.GetFileListOnGameStorage..."; `0x46eb9c`/`0x13ca1d0` |
 | `get_file_list_request` | `name` | Fully understood | Game logic — echoed back in the response. | `services.md`:117 |
 | `get_file_list_response` | `num_files` / `files` | Fully understood | Structural count and list of available game files. | `.ksy` structural |
 | `game_file` | `name` | Fully understood | Game logic — file identifier for the follow-up fetch. | `services.md`:110-117 |
@@ -271,9 +279,9 @@ Cross-referenced against `docs/services.md`, `docs/field-semantics.md`, `docs/ac
 | `np_id_entry` | `identity` | Fully understood | Authentication — the 36-byte `SceNpId`; client copies 9 words, ignores the declared length. | `.ksy` inline; `field-semantics.md`:252-257 |
 | `sce_np_id` | `name` | Fully understood | Authentication — 16-character PSN online-ID handle. | `field-semantics.md`:256-266 |
 | `sce_np_id` | `terminator` | Believed to be understood | Self-evident NUL terminator by convention; not confirmed to be read. | `field-semantics.md`:1131 |
-| `sce_np_id` | `padding` | **Completely unknown** | Sent as zero; unconfirmed. | `field-semantics.md`:1131 |
-| `sce_np_id` | `unknown_opt` | **Completely unknown** | Sent as zero; unconfirmed. | `field-semantics.md`:1131 |
-| `sce_np_id` | `reserved` | **Completely unknown** | Sent as zero; unconfirmed. | `field-semantics.md`:1131 |
+| `sce_np_id` | `padding` | Believed to be understood | Structural — matches Sony's own `SceNpOnlineId::dummy[3]` byte-for-byte, per RPCS3's reconstruction of the struct; alignment padding, not a separate semantic field. | `field-semantics.md` "SceNpId tail"; RPCS3 `sceNp.h` |
+| `sce_np_id` | `unknown_opt` | Believed to be understood | Game logic, partially — matches Sony's `SceNpId::opt[8]`; RPCS3's own comment on that field says the second half is used by `sceNpUtilSetPlatformType`/`GetPlatformType` (a platform-type tag), the first half unresolved even there. Nothing in this game's binary reads either half. | `field-semantics.md` "SceNpId tail"; RPCS3 `sceNp.h` |
+| `sce_np_id` | `reserved` | Believed to be understood | Structural — matches Sony's `SceNpId::reserved[8]`; confirmed to be Sony's own reserved-for-future-use convention rather than this project's guess, though RPCS3 itself carries no further meaning for it either. | `field-semantics.md` "SceNpId tail"; RPCS3 `sceNp.h` |
 
 ### Player statistics, sessions, Uplay rewards, save game / ACPL
 
@@ -420,28 +428,30 @@ checksum confirmed against all 37 chunks. This is the same shape as the containe
 ## The completely-unknown punch list
 
 Every field across all seven files with no purpose documented anywhere — the existing docs either
-say nothing, or say outright that the field is unresolved. Eighteen fields.
+say nothing, or say outright that the field is unresolved. Twelve fields remain, of the original
+eighteen; the six struck through below were resolved or moved to believed-to-be-understood in the
+2026-08-22 binary-reading pass (see `field-semantics.md`).
 
 | # | File | Type.Field | What's missing |
 |---|---|---|---|
-| 1 | `quazal_types.ksy` | `gathering.unknown_policy_argument` | No consumer found; the `.ksy` itself says nothing in the binary tests it |
-| 2 | `quazal_types.ksy` | `gathering.unknown_flags` | Same |
-| 3 | `quazal_types.ksy` | `gathering.unknown_state` | Same |
-| 4 | `rmc_bodies.ksy` | `get_item_request.unknown` | No cross-reference anywhere |
-| 5 | `rmc_bodies.ksy` | `get_file_list_request.min_elements` | No cross-reference anywhere |
-| 6 | `rmc_bodies.ksy` | `get_file_list_request.max_elements` | No cross-reference anywhere |
-| 7 | `rmc_bodies.ksy` | `ubi_privacy_request.flag` | Observed value only (0); selector meaning unknown |
-| 8 | `rmc_bodies.ksy` | `ubi_privacy_response.first` | Must be non-empty; purpose undetermined |
-| 9 | `rmc_bodies.ksy` | `ubi_privacy_response.third` | Must be non-empty; purpose undetermined |
-| 10 | `rmc_bodies.ksy` | `news_header.unknown_5` | Decoded, sent as zero, not placed |
-| 11 | `rmc_bodies.ksy` | `news_header.unknown_7` | Same |
-| 12 | `rmc_bodies.ksy` | `news_header.unknown_8` | Same |
-| 13 | `rmc_bodies.ksy` | `sce_np_id.padding` | Sent as zero, unconfirmed |
-| 14 | `rmc_bodies.ksy` | `sce_np_id.unknown_opt` | Sent as zero, unconfirmed |
-| 15 | `rmc_bodies.ksy` | `sce_np_id.reserved` | Sent as zero, unconfirmed |
-| 16 | `rmc_bodies.ksy` | `get_rewards_request.identifier` | No purpose, no characterized value at all |
-| 17 | `rmc_bodies.ksy` | `contact_session.unknown_flag` | The `.ksy`'s own comment calls this unrecoverable from this build |
-| 18 | `npticket.ksy` | `field 7 (domain)` | Example value only (`"un"`), no explanation — checked against RPCN's own ticket issuer too, which hardcodes the identical value with no comment beyond the field name |
+| 1 | `quazal_types.ksy` | `gathering.unknown_policy_argument` | No consumer found; the `.ksy` itself says nothing in the binary tests it. Re-checked 2026-08-22 against the two known producers (`SetDefaults` 0x13d7774, `NewsChannel::Reset` 0x13e6e8c) — both write only 0 here. No new producer or consumer found; static reading is close to exhausted. |
+| 2 | `quazal_types.ksy` | `gathering.unknown_flags` | Same producers re-checked; `NewsChannel::Reset` sets bit 0 (already documented), nothing further found. |
+| 3 | `quazal_types.ksy` | `gathering.unknown_state` | Same producers re-checked; neither one touches this field at all — always 0 from `SetDefaults`, untouched thereafter. |
+| ~~4~~ | ~~`rmc_bodies.ksy`~~ | ~~`get_item_request.unknown`~~ | Resolved: always a constant zero by construction, traced to its one writer and one reader — see `field-semantics.md`. |
+| ~~5~~ | ~~`rmc_bodies.ksy`~~ | ~~`get_file_list_request.min_elements`~~ | Resolved: literal `0` at the request's one call site. |
+| ~~6~~ | ~~`rmc_bodies.ksy`~~ | ~~`get_file_list_request.max_elements`~~ | Resolved: literal `50`, and client-enforced as a hard cap on itself. |
+| 4 | `rmc_bodies.ksy` | `ubi_privacy_request.flag` | Observed value only (0); selector meaning unknown. **Live-capture candidate**: no string tag exists in `EBOOT.elf` to anchor a decoder search (checked 2026-08-22), so this needs the byte varied against a live client per methodology.md §2.8, not more static reading. |
+| 5 | `rmc_bodies.ksy` | `ubi_privacy_response.first` | Must be non-empty; purpose undetermined. **Live-capture candidate**: a 2026-08-22 search for the decoder found several structurally similar shared/templated reply readers in the UbiAccountManagement family but none conclusively matches "exactly three strings"; telling them apart needs RTTI/vtable recovery or a live capture. |
+| 6 | `rmc_bodies.ksy` | `ubi_privacy_response.third` | Same as `first`. |
+| 7 | `rmc_bodies.ksy` | `news_header.unknown_5` | Decoded, sent as zero, not placed. Re-checked 2026-08-22: read by the same generic primitive as the header's other (understood) fields, which confirms nothing new about its specific purpose; the only confirmed consumer of this object (the title-menu fill loop) touches `text` and `link` only. A full-binary sweep for any other reader was not attempted. |
+| 8 | `rmc_bodies.ksy` | `news_header.unknown_7` | Same as `unknown_5`. |
+| 9 | `rmc_bodies.ksy` | `news_header.unknown_8` | Same as `unknown_5`. |
+| ~~13~~ | ~~`rmc_bodies.ksy`~~ | ~~`sce_np_id.padding`~~ | Moved to believed to be understood: matches Sony's own `SceNpOnlineId::dummy[3]`, per RPCS3's reconstruction of the struct. |
+| ~~14~~ | ~~`rmc_bodies.ksy`~~ | ~~`sce_np_id.unknown_opt`~~ | Moved to believed to be understood, partially: matches Sony's `SceNpId::opt[8]`; RPCS3's own comment attributes the second half to a platform-type tag. |
+| ~~15~~ | ~~`rmc_bodies.ksy`~~ | ~~`sce_np_id.reserved`~~ | Moved to believed to be understood: matches Sony's `SceNpId::reserved[8]`, confirmed as Sony's reserved-for-future-use convention. |
+| 10 | `rmc_bodies.ksy` | `get_rewards_request.identifier` | No purpose, no characterized value at all. **Live-capture candidate**: no DDL tree for `UplayWin` exists anywhere (confirmed), no distinct allocation-tag string for the request builder was found, and a 2026-08-22 address hunt for it turned up only a coincidental false positive in unrelated floating-point code. Needs the string varied against a live client. |
+| 11 | `rmc_bodies.ksy` | `contact_session.unknown_flag` | The `.ksy`'s own comment calls this unrecoverable from this build. Re-checked 2026-08-22 (the cited `push_back` copy site, `0x1b0eb14`, is confirmed to be a plain generic element copy and nothing more specific) — the existing "unrecoverable" assessment holds. Not a live-capture candidate: the byte is never inspected by any code, so no observable client behaviour could ever depend on its value. |
+| 12 | `npticket.ksy` | `field 7 (domain)` | Example value only (`"un"`), no explanation — checked against RPCN's own ticket issuer too, which hardcodes the identical value with no comment beyond the field name. Both static avenues (this game's own DDL tree, RPCN) are exhausted; not re-attempted this pass per the brief. |
 
 Nothing in `prudp_packet.ksy`, `rmc_message.ksy`, `cxb_archive.ksy` or `scimitar_container.ksy` is
 completely unknown — the transport and framing layers were nailed down early and hard, per
@@ -461,6 +471,7 @@ list is in the per-file tables above.
 | `rmc_bodies.ksy` | `stat_container.player_name` | Plausible from name and type; no address citation |
 | `rmc_bodies.ksy` | `get_rewards_request.offset/count/kind` | Purpose inferred from the one observed value each (0, 100, `"Code"`); never varied to confirm |
 | `rmc_bodies.ksy` | `news_channel_response.channel/name/locale/subscribable` | Values explicitly "taken from the reference server," not from this game's binary or a capture |
+| `rmc_bodies.ksy` | `sce_np_id.padding/unknown_opt/reserved` | Byte layout and Sony-assigned field roles confirmed against RPCS3's own `SceNpId` reconstruction, not this game's binary — nothing in this game's own client was found reading any of the three individually |
 | `npticket.ksy` | body fields 0, 1, 2, 6, 8 (serial, issuer, issued-at, region, service ID) | Now backed by RPCN's own ticket issuer (`RipleyTom/rpcn`, `src/server/client/ticket.rs` @ `f45612b4`) — an outside, independent implementation of this same 2.1 ticket format that fills each field with real content, one of which (field 1) refutes this project's prior "`np` vs. RPCN" guess outright. Still capped at "believed," per this project's inferred-evidence convention, because it is external evidence rather than this game's own binary or a capture of it — confirmed via the client's own DDL tree for `SonyNPTicket` that this game's client never decodes its own ticket body at all, so no client consumer can exist to find here regardless |
 | `cxb_archive.ksy` / `scimitar_container.ksy` | `version` | Read, presumably gates parsing; unlike `compression` (cited dispatch table) or `flag` (cited branch), no citation ties a version mismatch to any client behavior |
 
