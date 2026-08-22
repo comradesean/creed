@@ -126,10 +126,10 @@ maps host `80` to its container's `8080`; RPCS3's IP swap list only cares about 
 address, not this mapping. `ACB_ADVERTISE` must be set in `.env` — auto-detection would otherwise see
 each container's internal bridge address, which RPCS3 on the LAN cannot reach.
 
-`assets/`, `store/`, `logs/`, `captures/`, `data/` (the shared player database) and `privacy.txt` are
-bind mounts, not baked into the image, so an extracted Uplay content mirror or an existing database
-carries over with no rebuild — moving the setup to another machine is copying the repo checkout plus
-these directories and `.env`.
+`assets/`, `logs/`, `ref/captures/`, `data/` (the shared player database) and `privacy.txt` are bind
+mounts, not baked into the image, so an extracted Uplay content mirror or an existing database carries
+over with no rebuild — moving the setup to another machine is copying the repo checkout plus these
+directories and `.env`.
 
 ## Reference material
 

@@ -65,7 +65,7 @@ are not, and reference 15 game bricks this build does not have.
 
 ### Live packet captures
 
-Recorded by the server itself (`-capture captures`), analysed with [`cmd/capscan`](../cmd/capscan).
+Recorded by the server itself (`-capture ref/captures`), analysed with [`cmd/capscan`](../cmd/capscan).
 Procedure: [`capture.md`](capture.md).
 
 **Answers:** the questions the binaries cannot — header byte order, the RC4 payload key, the
@@ -338,8 +338,8 @@ client learns every other address.
 
 ```
 bin/uplayserver.exe -advertise <ip>
-bin/acbserver.exe -advertise <ip> -capture captures
-go run ./cmd/capscan -v captures/<timestamp>-rdv.acbcap
+bin/acbserver.exe -advertise <ip> -capture ref/captures
+go run ./cmd/capscan -v ref/captures/<timestamp>-rdv.acbcap
 go run ./cmd/capscan -order be -base 0x94 -keys 'CD&ML,SomeOtherKey' <capture>
 ```
 

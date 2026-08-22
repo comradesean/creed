@@ -27,9 +27,8 @@ services:
       # Mounting assets/ whole means an extracted Uplay content mirror
       # (gitignored, not shipped in the image) is picked up with no rebuild.
       - ./assets:/app/assets
-      - ./store:/app/store
       - ./logs:/app/logs
-      - ./captures:/app/captures
+      - ./ref/captures:/app/captures
       - ./data:/app/data
       - ./privacy.txt:/app/privacy.txt:ro
 

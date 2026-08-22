@@ -1203,7 +1203,7 @@ the search.
 | Game storage file size | `gameinfo.go` | `defaultGameFileSize` is 58484 and we do not know whether the client treats it as a byte count or an identifier. **If it sizes a buffer from it, a wrong value is a latent overflow.** |
 | The received PSN ticket | `npticket`, `secure.go` | Much of the ticket is parsed but unused. Does it carry an identity more reliable than the name we currently hash? Principal IDs are a CRC-32 of the account name and can collide. |
 | `Login` vs `LoginEx` | `authentication.go` | Which this build calls, on which virtual port, and what the custom data actually holds. |
-| The settings archive | `store/*.cxb` | The largest blob we send. Separately scoped; see [`game-data.md`](game-data.md). |
+| The settings archive | `internal/settings`, `ACB_SETTINGS` | The largest blob we send. Separately scoped; see [`game-data.md`](game-data.md). |
 
 The technique that unlocks all of these is in [How this was established](#how-this-was-established):
 string references go through the TOC, so a conventional cross-reference scan finds nothing.

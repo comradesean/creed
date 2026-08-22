@@ -31,7 +31,7 @@ bin\uplayserver.exe -advertise 127.0.0.1
 
 ```
 cd F:\ClaudeHole\acb_server
-bin\acbserver.exe -advertise 127.0.0.1 -capture captures
+bin\acbserver.exe -advertise 127.0.0.1 -capture ref\captures
 ```
 
 `acbserver.exe` prints the checksum base it derived from the access key (`0x94`) and the exact RPCS3
@@ -84,7 +84,7 @@ the rest a valid zlib stream. A wrong key essentially never satisfies either.
 
 ## 5. What to keep
 
-Captures land in `captures\` as `<timestamp>-auth.acbcap` and `<timestamp>-rdv.acbcap`. Records are
+Captures land in `ref\captures\` as `<timestamp>-auth.acbcap` and `<timestamp>-rdv.acbcap`. Records are
 flushed as they are written, so a capture stays valid even if the emulator or the server is killed.
 
 Keep the files. They are the regression corpus: once the format is settled they get replayed against
