@@ -177,6 +177,60 @@ The body section's entries are **positional**, so their order is the specificati
 4  account identifier 9 status, zero when healthy
 ```
 
+### What RPCN's own ticket issuer shows
+
+RPCN (`github.com/RipleyTom/rpcn`) is RPCS3's own PSN emulation server. It has to mint a real
+`SceNpTicket` for any PS3/PS4/Vita title to log in under RPCS3, so its issuer,
+`src/server/client/ticket.rs`, is an outside, independent implementation of this exact ticket
+format — not this game's binary, and not a capture of it, but a real second source. Its version tag
+(`0x21010000`) and its type-tag mapping for each field kind both match this file's table above
+exactly, which confirms it is building the same 2.1 shape this title uses. Commit
+`f45612b43cc53081d79ded169f53c272b8ac976e` ("RPCN 1.3", 2024-07-31):
+<https://github.com/RipleyTom/rpcn/blob/f45612b43cc53081d79ded169f53c272b8ac976e/src/server/client/ticket.rs>
+
+Per this project's convention for evidence from outside this game (see `docs/README.md`
+"Conventions"), what follows raises these fields to **believed to be understood**, not to fully
+understood — that tier stays reserved for this game's own binary or a capture of it, neither of
+which decodes this body (see above).
+
+- **Field 0, serial**: an incrementing per-ticket counter, formatted as a decimal string and
+  padded to a fixed width (`ticket.rs:119-122`). RPCN's own comment says it used to hardcode a
+  fixed value here "but some games actually check this value (Tony Hawk: SHRED)"
+  (`ticket.rs:124-125`) — confirmation that a real client can check this field, though nothing
+  shows this title's client is one of them.
+- **Field 1, issuer identifier**: this refutes a guess this document previously carried. It is a
+  numeric network-environment selector, not a textual issuer name: RPCN writes `0x100` for "the
+  release network," with `8` and `1` believed to be the test and dev networks (`ticket.rs:124-126`).
+  The `np`-versus-`RPCN` distinction lives in the ticket's *footer*, a separate field, not here.
+- **Field 2, issued at**: confirmed as an issuance timestamp. RPCN computes it as the current time
+  minus 60000ms (`ticket.rs:127`), with no comment explaining the offset.
+- **Field 6, region**: RPCN hardcodes the literal bytes `"br"` (`ticket.rs:143`; its own comment
+  reads "region (yes you're going to brazil)") — confirmation of both the field's role and the
+  example value already documented here, though RPCN's own value is an arbitrary placeholder, not
+  a real per-account geographic lookup.
+- **Field 7, domain**: RPCN hardcodes `"un"` (`ticket.rs:144`) with no comment beyond the field
+  name "domain" — the same non-explanation this document already had. This corroborates the shape
+  and the example value but adds no semantic content, so it stays completely unknown.
+- **Field 8, service ID**: RPCN takes a per-title service ID string as a constructor argument and
+  pads it into this position (`ticket.rs:133-134,145`), confirming it is exactly the kind of value
+  the example here already showed — a title/service scoping string supplied by the caller, not
+  something fixed by the ticket format itself.
+
+Fields 3, 4, 5 and 9 (expires at, account identifier, online ID, status) were already fully
+understood from this title's own evidence; RPCN's issuer matches all four exactly (a
+fifteen-minute expiry window, the raw account id and online-ID string, and status always zero)
+without adding anything new.
+
+RPCN's issuer also appends an optional binary "cookie" field after status when its caller
+supplies one, then always two empty trailer fields, before the footer (`ticket.rs:149-154`).
+Nothing suggests this title's client ever supplies a cookie, but a captured ticket with more than
+ten body fields would be this, not a parsing error.
+
+The footer is corroborated in more detail than before: without a signing key configured, RPCN's
+issuer sends four zero bytes where the issuer name goes and a block of zero bytes for the
+signature (`ticket.rs:78-79`); only when a signing key is configured does it write the literal
+ASCII `"RPCN"` (`ticket.rs:114`) named just below.
+
 The footer section holds the issuer name and the signature. Validity is a fifteen minute window.
 
 **The signature cannot be verified and proves nothing.** Under RPCS3 the issuer is `RPCN` rather than

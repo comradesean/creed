@@ -128,3 +128,72 @@ doc-ref: |
   body would have to come from Sony's NP ticket documentation (outside this
   project's sources) or a live capture that correlates a field's value with an
   observed server-side effect -- not from more reading of this game's binary.
+
+  RPCN (RPCS3's own PSN emulation server, github.com/RipleyTom/rpcn) is exactly
+  that outside source for the format itself: it has to mint real SceNpTicket
+  bytes for any PS3/PS4/Vita title to log in at all, so its ticket issuer at
+  src/server/client/ticket.rs builds these same ten positional fields, in this
+  same order, tagged with this same field_type enum (its TicketData::id()
+  mapping at ticket.rs:21-29 matches 0/1/2/4/7/8 and the 0x3000/0x3002 section
+  markers above exactly), and stamps the same version tag, 0x21010000
+  (ticket.rs:159) -- independent confirmation this is the 2.1 shape this title
+  uses, not a different Sony ticket version. Commit
+  f45612b43cc53081d79ded169f53c272b8ac976e ("RPCN 1.3", 2024-07-31):
+  https://github.com/RipleyTom/rpcn/blob/f45612b43cc53081d79ded169f53c272b8ac976e/src/server/client/ticket.rs
+
+  This is Sony's ticket format reimplemented from outside this game, not this
+  game's own binary or a capture of it, so per this project's convention for
+  evidence inferred from another source (docs/README.md "Conventions") it caps
+  these fields at "believed to be understood," not "fully understood," even
+  where RPCN's source is completely explicit. Field by field, against the ten
+  above:
+
+    0  serial: RPCN fills this with an incrementing per-ticket counter,
+       formatted as a decimal string and padded to 0x14 bytes
+       (ticket.rs:119-122). Its own comment says it used to hardcode
+       0x33333333 here "but some games actually check this value (Tony Hawk:
+       SHRED)" (ticket.rs:124-125) -- confirmation that a real client can and
+       does check this field, though nothing shows this title's client is one
+       of them; the DDL finding above still holds for this game specifically.
+    1  issuer identifier: this refutes the "np vs RPCN issuer name" guess this
+       file previously carried for this field. RPCN's source shows it is a
+       numeric network-environment selector (u32): 0x100 "is supposed to be
+       the release network," with 8 and 1 believed to be the test and dev
+       networks (ticket.rs:124-126). The np/RPCN distinction lives in the
+       footer's issuer-name entry, a different field entirely -- see below.
+    2  issued at: confirmed as an issuance timestamp. RPCN computes it as the
+       current time minus 60000ms (ticket.rs:127), with no comment explaining
+       the offset.
+    6  region: RPCN hardcodes this to the literal bytes "br" (ticket.rs:143;
+       its own comment reads "region (yes you're going to brazil)") --
+       confirmation both of the field's role and of the example value this
+       file already carried, though RPCN's own value is an arbitrary
+       placeholder, not a real per-account geographic lookup.
+    7  domain: RPCN hardcodes this to "un" (ticket.rs:144) with no comment
+       beyond the field name "domain" -- the same non-explanation this file
+       already had. This corroborates the shape and the example value but
+       adds no semantic content, so it stays unresolved.
+    8  service ID: RPCN takes a per-title service ID string as a constructor
+       argument and right-pads it to 0x18 bytes (ticket.rs:133-134,145),
+       confirming the field carries exactly the kind of value this title's own
+       example already showed ("UP0001-BLUS30537_00") -- a title/service
+       scoping string supplied by the caller, not something fixed by the
+       ticket format itself.
+
+  Fields 3, 4, 5 and 9 (expires at, account identifier, online ID, status)
+  were already fully understood from this title's own evidence; RPCN's
+  issuer matches all four exactly (a fifteen-minute window at ticket.rs:128;
+  the raw account id and online-ID string at ticket.rs:141-142; status always
+  zero at ticket.rs:146) without changing their tier or adding anything new.
+
+  RPCN's issuer also appends an optional binary "cookie" field after status
+  when the caller supplies one, then always two empty (0x0000) trailer fields
+  (ticket.rs:149-154), before the footer. Nothing suggests this title's client
+  ever supplies a cookie, but a captured ticket with more than ten body fields
+  would be this, not a parsing error.
+
+  The footer is corroborated in more detail than before: without a signing
+  key configured, RPCN's issuer sends four zero bytes where the issuer name
+  goes and 56 zero bytes for the signature (ticket.rs:78-79); only when a
+  signing key is configured does it write the literal ASCII "RPCN"
+  (ticket.rs:114) this file's footer note already described.

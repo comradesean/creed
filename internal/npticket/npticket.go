@@ -78,7 +78,9 @@ type Ticket struct {
 	// Serial identifies this particular ticket issuance.
 	Serial []byte
 
-	// IssuerID identifies which authority signed the ticket.
+	// IssuerID is a network-environment selector (0x100 for release, per
+	// RPCN's own ticket issuer), not an authority identity -- the footer's
+	// issuer name is what distinguishes np from a third-party auth server.
 	IssuerID uint32
 
 	// IssuedAt and ExpiresAt bound the ticket's validity. They are typically
