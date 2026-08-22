@@ -48,6 +48,12 @@ ownership over RMC the next time it starts, so both must read the same tables. T
 Method 7 and the REST `Actions/` templates answer from the same catalog and the same completion
 table, so the overlay sees one story whichever way it asks.
 
+The RMC row and the REST row are also two separate processes: `UplayWin` runs in `cmd/acbserver`,
+Profile services REST runs in `cmd/uplayserver`. They coordinate through nothing but the shared
+database file — no in-memory state crosses between them — which is why `internal/store` opens sqlite
+in WAL mode rather than the default rollback journal; two processes reading and writing the same file
+at once is the ordinary case, not an edge case.
+
 ## How the overlay is launched
 
 The game spawns `UPlayBrowser.ppu.self` and returns control by re-spawning itself. Both command

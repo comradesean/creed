@@ -337,6 +337,7 @@ hostname is sufficient; **no binary patching is required**, because the JSON it 
 client learns every other address.
 
 ```
+bin/uplayserver.exe -advertise <ip>
 bin/acbserver.exe -advertise <ip> -capture captures
 go run ./cmd/capscan -v captures/<timestamp>-rdv.acbcap
 go run ./cmd/capscan -order be -base 0x94 -keys 'CD&ML,SomeOtherKey' <capture>

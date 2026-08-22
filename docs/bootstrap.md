@@ -101,7 +101,8 @@ Settings → Network:
 The IP swap list intercepts the hostname at the emulator's socket layer, which is why nothing inside
 the game needs changing.
 
-Serving HTTP on port 80 requires administrator privileges on Windows.
+Serving HTTP on port 80 requires administrator privileges on Windows. This is `cmd/uplayserver`'s
+listener, not `cmd/acbserver`'s — see [uplay.md](uplay.md) for why the two are separate processes.
 
 ## Title constants
 

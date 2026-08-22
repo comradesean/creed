@@ -9,28 +9,37 @@ address to reason about for no benefit.
 
 ## 1. Build
 
-From WSL:
+From WSL, both binaries — the bootstrap only reaches the client through `uplayserver`, and the PRUDP
+traffic this capture is actually for only reaches it through `acbserver`, so both have to be running:
 
 ```
 GOOS=windows GOARCH=amd64 go build -o bin/acbserver.exe ./cmd/acbserver
+GOOS=windows GOARCH=amd64 go build -o bin/uplayserver.exe ./cmd/uplayserver
 ```
 
-The result is at `F:\ClaudeHole\acb_server\bin\acbserver.exe`.
+The results are at `F:\ClaudeHole\acb_server\bin\acbserver.exe` and `...\bin\uplayserver.exe`.
 
 ## 2. Start the server
 
-From an **Administrator** command prompt — binding port 80 requires it:
+Two processes, two command prompts. `uplayserver.exe` needs an **Administrator** prompt — binding
+port 80 requires it; `acbserver.exe` does not, since 21030/21031 are unprivileged:
+
+```
+cd F:\ClaudeHole\acb_server
+bin\uplayserver.exe -advertise 127.0.0.1
+```
 
 ```
 cd F:\ClaudeHole\acb_server
 bin\acbserver.exe -advertise 127.0.0.1 -capture captures
 ```
 
-On startup it prints the checksum base it derived from the access key (`0x94`) and the exact RPCS3
+`acbserver.exe` prints the checksum base it derived from the access key (`0x94`) and the exact RPCS3
 setting to apply. If port 80 is already taken, find the owner with `netstat -ano | findstr :80`.
 
-Use `-advertise 127.0.0.1` when RPCS3 is on the same machine. For a real console or another host,
-pass that machine's LAN address instead.
+Use `-advertise 127.0.0.1` on both when RPCS3 is on the same machine. For a real console or another
+host, pass that machine's LAN address instead — and pass the *same* address to both, since
+`uplayserver`'s bootstrap reply is what tells the client where `acbserver` is.
 
 ## 3. Point RPCS3 at it
 
@@ -84,8 +93,8 @@ the server in tests, which is what stops a later change from silently breaking t
 ## Troubleshooting
 
 **Nothing is logged at all.** The client never reached us. Check the IP swap list spelling, confirm
-`Internet enabled` is `Connected`, and check Windows Firewall is not blocking inbound UDP on 21030
-and 21031 or TCP on 80.
+`Internet enabled` is `Connected`, check Windows Firewall is not blocking inbound UDP on 21030 and
+21031 or TCP on 80, and confirm both `acbserver.exe` and `uplayserver.exe` are actually running.
 
 **The config service is hit but no UDP follows.** The client did not accept the configuration.
 Compare the served JSON against `docs/protocol.md`; the client's reader scans for the exact literals

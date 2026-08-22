@@ -277,7 +277,9 @@ Inbound, `dateOfBirth` is `dd-mm-yyyy` and names are `escape()`d.
    a function recursing until the stack is gone, which is what the chunker that cuts the document
    into screen-sized pieces does when given nothing to consume. See below.
 3. **`internal/services` never imports `internal/store`.** Services take function hooks wired in
-   `main.go`. `internal/uplay` is the exception and takes the store directly.
+   `cmd/acbserver/main.go`. `internal/uplay` is the exception and takes the store directly — wired in
+   `cmd/uplayserver/main.go`, a separate process from the RMC services, sharing only the database file
+   (see the WAL note in `internal/store/store.go`).
 4. **Credentials cannot ride the Quazal transport.** The client derives its ticket key from a
    compile-time placeholder plus the principal ID, so the transport authenticates nothing about the
    player. Only `0x1D` can carry a real credential.
