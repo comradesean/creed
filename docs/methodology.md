@@ -41,7 +41,7 @@ addressing described in §2.3, not because the thing was missing.
 ### The `.forge` archives
 
 38 of them on the disc, 40,650 entries. Scimitar containers, ASCII magic `scimitar`, **entry names
-stored in the clear**. Read with [`cmd/forge`](../cmd/forge).
+stored in the clear**. Read with [`cmd/tools/forge`](../cmd/tools/forge).
 
 **Answers:** what content exists in this build, under what names. Game brick names, reward asset
 identifiers, map identifiers, and — see §5 — the localization packages.
@@ -65,7 +65,7 @@ are not, and reference 15 game bricks this build does not have.
 
 ### Live packet captures
 
-Recorded by the server itself (`-capture ref/captures`), analysed with [`cmd/capscan`](../cmd/capscan).
+Recorded by the server itself (`-capture ref/captures`), analysed with [`cmd/tools/capscan`](../cmd/tools/capscan).
 Procedure: [`capture.md`](capture.md).
 
 **Answers:** the questions the binaries cannot — header byte order, the RC4 payload key, the
@@ -208,7 +208,7 @@ binaries. They give **typed, ordered method signatures**, and since RMC method i
 one-based declaration order of a protocol's methods, they give exact method identifiers.
 
 ```
-go run ./cmd/ddlparse -out docs/ddl -format both \
+go run ./cmd/tools/ddlparse -out docs/ddl -format both \
     mp_scimitar_fin.elf EBOOT.elf UPlayBrowser.ppu.elf
 ```
 
@@ -290,7 +290,7 @@ list, above 15 = object-valued). Inherited members require walking the base-clas
 Entry names are stored in the clear, so **listing needs no decompression** and costs one pass.
 
 ```
-go build -o bin/forge ./cmd/forge
+go build -o bin/forge ./cmd/tools/forge
 bin/forge names <dir>/*.forge                # names only, one per line
 bin/forge list  <dir>/*.forge                # index, offset, key, size, name
 bin/forge block <archive> <index> <out>      # one entry's raw block
@@ -339,8 +339,8 @@ client learns every other address.
 ```
 bin/uplayserver.exe -advertise <ip>
 bin/acbserver.exe -advertise <ip> -capture ref/captures
-go run ./cmd/capscan -v ref/captures/<timestamp>-rdv.acbcap
-go run ./cmd/capscan -order be -base 0x94 -keys 'CD&ML,SomeOtherKey' <capture>
+go run ./cmd/tools/capscan -v ref/captures/<timestamp>-rdv.acbcap
+go run ./cmd/tools/capscan -order be -base 0x94 -keys 'CD&ML,SomeOtherKey' <capture>
 ```
 
 `capscan` answers the three questions the binaries cannot, and each answer is self-verifying rather
@@ -388,7 +388,7 @@ Every result was uninterpretable, and a whole line of reasoning was built on the
 noticed. Zero unacknowledged reliable packets is a cheap thing to confirm before you start.
 
 **Design the ladder so consecutive rungs differ in one thing.** The trim strategy in
-[`cmd/cxbgen`](../cmd/cxbgen) reuses the shipped blocks byte for byte and only removes game modes,
+[`cmd/tools/cxbgen`](../cmd/tools/cxbgen) reuses the shipped blocks byte for byte and only removes game modes,
 precisely so it tests the schema hypothesis without also changing the container encoding, which
 re-encoding from XML unavoidably does.
 
@@ -670,7 +670,7 @@ assuming; that is the first real piece of work.
 Two independent routes. Run the second one first — it is far cheaper and it gives ground truth to
 check the first against.
 
-**Route A — decode the package directly.** Extract the block with `cmd/forge`, re-derive the
+**Route A — decode the package directly.** Extract the block with `cmd/tools/forge`, re-derive the
 container header (above), decompress, and read the string table. Expect an identifier-keyed table:
 some form of `(u32 id, offset)` index followed by string data, most plausibly UTF-16 given the
 languages covered, and **big endian** throughout on PS3 data. This is the route that produces a

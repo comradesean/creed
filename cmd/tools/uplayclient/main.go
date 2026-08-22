@@ -1,7 +1,7 @@
 // Command uplayclient answers one question: would the real Uplay browser accept
 // what this server just said?
 //
-// It is not a server test. Where cmd/uplayprobe reads a reply and reports what
+// It is not a server test. Where cmd/tools/uplayprobe reads a reply and reports what
 // is in it, this tool feeds the reply to the same decoding steps the real
 // client performs, and fails where the client fails, citing what made the
 // decision.

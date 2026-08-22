@@ -142,7 +142,7 @@ If the archive hash matches and the wrapper does not, the build is correct and t
 export PATH=$PATH:~/.local/go/bin
 B=$(mktemp -d)
 
-go run ./cmd/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf "$B"
+go run ./cmd/tools/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf "$B"
 
 python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/t1.feu"
 python3 tools/feu/highlight_format.py     "$B/t1.feu"        "$B/t2.feu"
@@ -162,11 +162,11 @@ cp runtime/assets/uplay/ps3buttons/*.png "$B/PS3/"
 
 sed -i 's/platforms="pc,xbox360"/platforms="pc,xbox360,ps3"/' "$B/Main/config.xml"   # optional
 
-go run ./cmd/gearbig pack "$B" runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
+go run ./cmd/tools/gearbig pack "$B" runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
 
 # the manifest, from the archive rather than by hand
 cp runtime/assets/uplay/package-original/Main.pkg runtime/assets/uplay/content/Packages/1.0.1/Main.pkg
-go run ./cmd/gearbig manifest runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
+go run ./cmd/tools/gearbig manifest runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
 ```
 
 `gearbig manifest` rewrites the `.pkg` beside an archive so it describes it: every `<File Size=…>` in
@@ -411,7 +411,7 @@ in edit 7.
 ```sh
 export PATH=$PATH:~/.local/go/bin
 B=$(mktemp -d)
-go run ./cmd/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf "$B"
+go run ./cmd/tools/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf "$B"
 
 python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/t1.feu"
 python3 tools/feu/highlight_format.py     "$B/t1.feu"        "$B/t2.feu"
@@ -420,7 +420,7 @@ rm "$B/t1.feu" "$B/t2.feu"
 
 cp runtime/assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
 
-go run ./cmd/gearbig pack "$B" runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
+go run ./cmd/tools/gearbig pack "$B" runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
 rm -rf "$B"
 ```
 
@@ -515,7 +515,7 @@ pages; the strip works without them, which is why they were added only once the 
 ```sh
 export PATH=$PATH:~/.local/go/bin
 B=$(mktemp -d)
-go run ./cmd/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf "$B"
+go run ./cmd/tools/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf "$B"
 
 python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/t1.feu"
 python3 tools/feu/highlight_format.py     "$B/t1.feu"        "$B/t2.feu"
@@ -526,7 +526,7 @@ rm "$B/t1.feu" "$B/t2.feu" "$B/t3.feu"
 cp runtime/assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
 sed -i 's/platforms="pc,xbox360"/platforms="pc,xbox360,ps3"/' "$B/Main/config.xml"
 
-go run ./cmd/gearbig pack "$B" runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
+go run ./cmd/tools/gearbig pack "$B" runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
 rm -rf "$B"
 ```
 
@@ -611,7 +611,7 @@ left unscaled deliberately.
 ```sh
 export PATH=$PATH:~/.local/go/bin
 B=$(mktemp -d)
-go run ./cmd/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf "$B"
+go run ./cmd/tools/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf "$B"
 
 python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/t1.feu"
 python3 tools/feu/highlight_format.py     "$B/t1.feu"        "$B/t2.feu"
@@ -625,7 +625,7 @@ cp runtime/assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirec
 cp runtime/assets/uplay/logo/uplay_logo.png     "$B/Main/Bitmaps/uplay_logo.png"
 sed -i 's/platforms="pc,xbox360"/platforms="pc,xbox360,ps3"/' "$B/Main/config.xml"
 
-go run ./cmd/gearbig pack "$B" runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
+go run ./cmd/tools/gearbig pack "$B" runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
 rm -rf "$B"
 ```
 
@@ -803,7 +803,7 @@ file in the build directory, which `pack` will happily include now that it no lo
 ## Checking a rebuild
 
 ```sh
-go run ./cmd/gearbig verify runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf   # named 125 of 125
+go run ./cmd/tools/gearbig verify runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf   # named 125 of 125
 python3 tools/feu/as2.py <extracted>/Main/Main.feu | grep -c 'commandMap().mapEvent('   # 26
 python3 tools/feu/as2.py <extracted>/Main/Main.feu | grep -c '\.font = '                # 0
 ```

@@ -49,7 +49,7 @@ The object identifiers removed here were:
 
 Copy its two documents back into `runtime/assets/gamesettings/`, re-add both entries to
 `gamemodemanagermulti.xml` with the identifier above, and bump both `Array_Size` values. Add the name
-to `cleanModes` and `blockNames` in `cmd/cxbgen` as well, which keeps its own list.
+to `cleanModes` and `blockNames` in `cmd/tools/cxbgen` as well, which keeps its own list.
 
 The five modes that remain are `wanted_2`, `vip`, `teamwanted`, `advwanted` and `advteamwanted` —
 every one of them clean against this executable's brick set.

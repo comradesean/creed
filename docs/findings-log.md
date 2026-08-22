@@ -128,7 +128,7 @@ Quazal compiles its DDL into binary parse trees which are still present in the r
 identified by the big-endian magic `CD 65 23 12`. All integers within are big endian; strings are a
 u32 length followed by bytes, the length including a trailing NUL.
 
-`cmd/ddlparse` extracts them. There are 19 in total — 7 in `mp_scimitar_fin.elf`, 8 in `EBOOT.elf`,
+`cmd/tools/ddlparse` extracts them. There are 19 in total — 7 in `mp_scimitar_fin.elf`, 8 in `EBOOT.elf`,
 4 in `UPlayBrowser.ppu.elf` — and all parse cleanly. Output is in `docs/ddl/`.
 
 This gives typed, ordered method definitions for `ACBProxyGameProfile`, `AC2RomeLeaderboard`,

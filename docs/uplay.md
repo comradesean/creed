@@ -317,7 +317,7 @@ The disc has its own `UplayLinkApp`.
 
 ## GEAR BigFile format
 
-Solved, and implemented in `internal/gearbig` with `cmd/gearbig` as the tool. Both
+Solved, and implemented in `internal/gearbig` with `cmd/tools/gearbig` as the tool. Both
 `UPlayBrowserMedia.ubf` and the inflated `Main.pkz` use it.
 
 ```

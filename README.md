@@ -23,40 +23,43 @@ Early. See `docs/` for the protocol catalog and `protos/` for the Kaitai Struct 
 ## Layout
 
 ```
-cmd/acbserver      the multiplayer backend: PRUDP transport, RMC services
-cmd/uplayserver    the Uplay overlay's HTTP surface: bootstrap, REST facade, content
-cmd/capscan        analyses a captured PRUDP session: byte order, checksum base, RC4 key
-cmd/cxbgen         builds game settings archive candidates
-cmd/ddlparse       extracts Quazal DDL parse trees from the game binaries
-cmd/forge          lists and extracts entries from Scimitar .forge archives
-cmd/gearbig        reads, writes and verifies GEAR BigFile archives
-cmd/uplayclient    feeds a server reply through the real Uplay browser's own decoding steps
-cmd/uplayprobe     impersonates the Uplay browser overlay against this server
-internal/prudp     PRUDP transport codec
-internal/rmc       RMC remote-method-call layer and protocol dispatch
-internal/qtypes    Quazal primitive (de)serialisation
-internal/auth      Kerberos tickets, Sony NP and Ubisoft authentication
-internal/obs       logging: levels, output formats, per-run files
-internal/scimitar  the block container and its LZSS codec
-internal/cxb       reads the game settings archive the client fetches at login
-internal/gearbig   the GEAR BigFile archive format
-internal/zlibexact  zlib, transpiled to Go, for byte-identical archives
-internal/settings  builds the settings archive from XML at startup
-internal/schema    the client's reflection table, for validating settings
-internal/services  one file per cluster of RMC protocols
-internal/web       the shared HTTP listener
+cmd/acbserver          the multiplayer backend: PRUDP transport, RMC services
+cmd/uplayserver        the Uplay overlay's HTTP surface: bootstrap, REST facade, content
+
+cmd/tools/capscan      dev tool: analyses a captured PRUDP session: byte order, checksum base, RC4 key
+cmd/tools/cxbgen       dev tool: builds game settings archive candidates
+cmd/tools/ddlparse     dev tool: extracts Quazal DDL parse trees from the game binaries
+cmd/tools/forge        dev tool: lists and extracts entries from Scimitar .forge archives
+cmd/tools/gearbig      dev tool: reads, writes and verifies GEAR BigFile archives
+cmd/tools/uplayclient  dev tool: feeds a server reply through the real Uplay browser's own decoding steps
+cmd/tools/uplayprobe   dev tool: impersonates the Uplay browser overlay against this server
+
+internal/prudp         PRUDP transport codec
+internal/rmc           RMC remote-method-call layer and protocol dispatch
+internal/qtypes        Quazal primitive (de)serialisation
+internal/auth          Kerberos tickets, Sony NP and Ubisoft authentication
+internal/obs           logging: levels, output formats, per-run files
+internal/scimitar      the block container and its LZSS codec
+internal/cxb           reads the game settings archive the client fetches at login
+internal/gearbig       the GEAR BigFile archive format
+internal/zlibexact     zlib, transpiled to Go, for byte-identical archives
+internal/settings      builds the settings archive from XML at startup
+internal/schema        the client's reflection table, for validating settings
+internal/services      one file per cluster of RMC protocols
+internal/web           the shared HTTP listener
 internal/onlineconfig  the bootstrap the client contacts first
-internal/uplay     the REST API the Uplay browser overlay talks to
-internal/ddl       DDL parse-tree types and parser, consumed by cmd/ddlparse
-internal/dotenv    reads a .env file of KEY=VALUE settings
-internal/gateway   the UDP endpoints the game connects to
-internal/npticket  decodes PlayStation Network tickets
-internal/store     persists what a player accumulates: who they are, and what they have done
-internal/ubiid     formats and parses the identifier a Ubisoft account is known by
-protos/            Kaitai Struct (.ksy) protocol catalog
-docs/              protocol notes and extracted DDL definitions
-ref/               reference material (the PC community server, for comparison)
-runtime/           what the running server reads and writes: assets, logs, the player database
+internal/uplay         the REST API the Uplay browser overlay talks to
+internal/ddl           DDL parse-tree types and parser, consumed by cmd/tools/ddlparse
+internal/dotenv        reads a .env file of KEY=VALUE settings
+internal/gateway       the UDP endpoints the game connects to
+internal/npticket      decodes PlayStation Network tickets
+internal/store         persists what a player accumulates: who they are, and what they have done
+internal/ubiid         formats and parses the identifier a Ubisoft account is known by
+
+protos/                Kaitai Struct (.ksy) protocol catalog
+docs/                  protocol notes and extracted DDL definitions
+ref/                   reference material (the PC community server, for comparison)
+runtime/               what the running server reads and writes: assets, logs, the player database
 ```
 
 ## How the client reaches this server

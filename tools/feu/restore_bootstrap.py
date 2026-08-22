@@ -23,7 +23,7 @@ must survive repeated firing gets false. Getting one wrong does not break the
 file -- the mapping still installs, it just expires when it should not, or fails
 to. A feature that works exactly once is the symptom.
 
-The package the game downloads is rebuilt with `cmd/gearbig pack`, which
+The package the game downloads is rebuilt with `cmd/tools/gearbig pack`, which
 recomputes the BigFile's absolute-offset index. `Main.pkg` declares the .feu's
 length as well, so that number has to move with it.
 """

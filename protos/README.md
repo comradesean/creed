@@ -61,7 +61,7 @@ here before the binary settled them.
 ## Per-protocol definitions
 
 The RMC method signatures for the services with an embedded definition are in `docs/ddl/`, extracted
-from the game binaries by `cmd/ddlparse`. Those are authoritative: they come from the client's own
+from the game binaries by `cmd/tools/ddlparse`. Those are authoritative: they come from the client's own
 compiled schema rather than from observation.
 
 The matchmaking, game session and remaining Hermes protocols have no embedded definition and must be

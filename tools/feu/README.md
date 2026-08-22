@@ -25,7 +25,7 @@ output reads as expressions rather than opcodes.
 
     python3 tools/feu/as2.py path/to/Main.feu > Main.feu.as
 
-Extract the `.feu` first with `cmd/gearbig`, which handles the zlib-wrapped GEAR BigFile the
+Extract the `.feu` first with `cmd/tools/gearbig`, which handles the zlib-wrapped GEAR BigFile the
 overlay's packages come in.
 
 ## What to distrust in the output
@@ -67,7 +67,7 @@ upstream, the enclosing `DoInitAction` length, and the SWF `FileLength` -- and t
 prints all four as it goes. The `ConstantPool` is deliberately untouched: names it already
 carries are referenced by index and the rest are pushed as inline literals.
 
-Rebuild the package the console downloads with `cmd/gearbig`, which recomputes the BigFile's
+Rebuild the package the console downloads with `cmd/tools/gearbig`, which recomputes the BigFile's
 absolute-offset index, and correct the `<File Size=…>Main\Main.feu` figure in `Main.pkg` --
 the server rewrites `<BigFile Size=…>` for itself but not that one.
 
