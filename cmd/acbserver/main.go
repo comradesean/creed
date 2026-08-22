@@ -41,6 +41,12 @@ const accessKey = "HgBfd54p"
 // it when asking for a ticket to reach us.
 const serverPID = 0x1000
 
+// EnvAdvertise names the setting that carries the advertise address, in .env
+// or the environment. A command line -advertise still beats both. This is
+// what lets a container pass its host's LAN IP in without editing a compose
+// command line.
+const EnvAdvertise = "ACB_ADVERTISE"
+
 func main() {
 	// Ctrl-C, or a supervisor stopping the service, cancels this. Everything
 	// below is shut down through it rather than by killing the process, so that
@@ -173,11 +179,21 @@ func run(ctx context.Context) error {
 	}
 
 	addr := *advertise
+	addrSource := "-advertise"
+	if addr == "" {
+		if v, ok := os.LookupEnv(EnvAdvertise); ok {
+			addr, addrSource = v, "the environment"
+		} else if v, ok := envValues[EnvAdvertise]; ok {
+			addr, addrSource = v, *envPath
+		}
+	}
 	if addr == "" {
 		if addr, err = primaryIP(); err != nil {
-			return fmt.Errorf("determining advertise address: %w (pass -advertise)", err)
+			return fmt.Errorf("determining advertise address: %w (pass -advertise, or set %s)", err, EnvAdvertise)
 		}
 		log.Info("auto-detected advertise address", "addr", addr)
+	} else {
+		log.Info("advertise address set", "addr", addr, "from", addrSource)
 	}
 
 	log.Info("starting",

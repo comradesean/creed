@@ -15,6 +15,7 @@
 *.sqlite-wal
 *.sqlite-journal
 *.db
+/data/
 log.txt
 packetLog.bin
 /captures/

@@ -79,6 +79,34 @@ Requires Go 1.26 or newer.
 go build ./...
 ```
 
+## Running
+
+```
+make run          # go run ./cmd/acbserver, cross-platform, uses .env
+```
+
+or build and run the binary directly with `make build && ./bin/acbserver`. See `.env.example` for
+every setting; `-h` lists the command-line flags, which take precedence over `.env`.
+
+### Docker
+
+```
+cp .env.example .env        # then set ACB_ADVERTISE to this host's LAN IP
+make docker-up               # docker compose build && up -d
+make docker-logs
+make docker-down
+```
+
+The container is unprivileged and cannot bind port 80 itself, so `docker-compose.yml` maps host `80`
+to the container's `8080`; RPCS3's IP swap list only cares about the advertised address, not this
+mapping. `ACB_ADVERTISE` must be set in `.env` — auto-detection would otherwise see the container's
+internal bridge address, which RPCS3 on the LAN cannot reach.
+
+`assets/`, `store/`, `logs/`, `captures/`, `data/` (the player database) and `privacy.txt` are bind
+mounts, not baked into the image, so an extracted Uplay content mirror or an existing database carries
+over with no rebuild — moving the setup to another machine is copying the repo checkout plus these
+directories and `.env`.
+
 ## Reference material
 
 `ref/acb-rdv` is a third-party community server for the **PC** build of the game, kept here for

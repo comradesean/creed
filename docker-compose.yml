@@ -1,0 +1,34 @@
+services:
+  acbserver:
+    build: .
+    image: acbserver:latest
+    restart: unless-stopped
+    ports:
+      # Host 80 -> container 8080: the container runs as a non-root user and
+      # cannot bind a privileged port itself. Change the left-hand side to use
+      # a different host port; the RPCS3 IP swap list only cares about the
+      # advertised address, not this mapping.
+      - "80:8080"
+      - "21030:21030/udp"
+      - "21031:21031/udp"
+    env_file:
+      # Optional -- missing is fine, same as running the binary directly.
+      # Set ACB_ADVERTISE in here to the host's LAN IP: auto-detection would
+      # otherwise see the container's internal bridge address, which RPCS3
+      # cannot reach.
+      - path: .env
+        required: false
+    # -db points into the ./data mount rather than at ./acbserver.sqlite
+    # directly: bind-mounting a file that does not exist yet on the host
+    # makes Docker create a directory there instead, which breaks the sqlite
+    # driver's open call. A directory mount has no such trap.
+    command: ["-http=:8080", "-db=/app/data/acbserver.sqlite"]
+    volumes:
+      # Mounting assets/ whole means an extracted Uplay content mirror
+      # (gitignored, not shipped in the image) is picked up with no rebuild.
+      - ./assets:/app/assets
+      - ./store:/app/store
+      - ./logs:/app/logs
+      - ./captures:/app/captures
+      - ./data:/app/data
+      - ./privacy.txt:/app/privacy.txt:ro
