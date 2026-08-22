@@ -32,7 +32,7 @@ avatar. Leaving them out is a supported configuration, not a broken one.
 
 ## Where the built package lives
 
-**The built packages are not on `master`.** `assets/uplay/content/` is gitignored there, because the
+**The built packages are not on `master`.** `runtime/assets/uplay/content/` is gitignored there, because the
 package is Ubisoft's and is re-downloadable from their content host. What `master` carries is this
 document and the tools in `tools/feu/` — everything needed to *rebuild* the package, and nothing of
 Ubisoft's.
@@ -71,8 +71,8 @@ branch carried a copy of the whole source tree, and building while it was checke
 To install any stage without building anything:
 
 ```sh
-git checkout uplay-package -- assets/uplay/content/Packages/1.0.1/
-git restore --staged assets/uplay/content/          # <- do not skip this
+git checkout uplay-package -- runtime/assets/uplay/content/Packages/1.0.1/
+git restore --staged runtime/assets/uplay/content/          # <- do not skip this
 ```
 
 Any commit on the branch works in place of the branch name, so `git checkout 53c8d7c -- …` installs
@@ -98,9 +98,9 @@ Inputs, all of which must match before starting:
 
 | file | bytes | sha1 |
 |---|---:|---|
-| `assets/uplay/package-original/Main.pkz.cpf` | 2,092,945 | `8414b692172d214638f382cae2429a60e60eef51` |
-| `assets/uplay/package-original/Main.pkg` | 6,730 | `067b0a3098706a266f78c054b379c9368b24c2bf` |
-| `assets/uplay/splash/uplay-splash.png` | 120,827 | `3833d9559cc6f51a9328985f2cfb0399d5a999f5` |
+| `runtime/assets/uplay/package-original/Main.pkz.cpf` | 2,092,945 | `8414b692172d214638f382cae2429a60e60eef51` |
+| `runtime/assets/uplay/package-original/Main.pkg` | 6,730 | `067b0a3098706a266f78c054b379c9368b24c2bf` |
+| `runtime/assets/uplay/splash/uplay-splash.png` | 120,827 | `3833d9559cc6f51a9328985f2cfb0399d5a999f5` |
 | `Main/Main.feu` inside the original | 710,244 | `0224955c6d1487e2885174a5b06cdeb88d79a3ff` |
 
 Outputs:
@@ -142,31 +142,31 @@ If the archive hash matches and the wrapper does not, the build is correct and t
 export PATH=$PATH:~/.local/go/bin
 B=$(mktemp -d)
 
-go run ./cmd/gearbig extract assets/uplay/package-original/Main.pkz.cpf "$B"
+go run ./cmd/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf "$B"
 
 python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/t1.feu"
 python3 tools/feu/highlight_format.py     "$B/t1.feu"        "$B/t2.feu"
 python3 tools/feu/add_stage_placements.py "$B/t2.feu"        "$B/t3.feu" --avatar-only
 python3 tools/feu/show_ps3_avatar.py      "$B/t3.feu"        "$B/t4.feu"          # optional
 python3 tools/feu/add_uplay_logo.py       "$B/t4.feu"        "$B/t5.feu" \
-        --png assets/uplay/logo/uplay_logo.png
+        --png runtime/assets/uplay/logo/uplay_logo.png
 python3 tools/feu/add_bottom_bar.py       "$B/t5.feu"        "$B/Main/Main.feu"
 rm "$B"/t?.feu
 
-cp assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
+cp runtime/assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
 
-cp assets/uplay/logo/uplay_logo.png "$B/Main/Bitmaps/uplay_logo.png"
+cp runtime/assets/uplay/logo/uplay_logo.png "$B/Main/Bitmaps/uplay_logo.png"
 
 mkdir -p "$B/PS3"
-cp assets/uplay/ps3buttons/*.png "$B/PS3/"
+cp runtime/assets/uplay/ps3buttons/*.png "$B/PS3/"
 
 sed -i 's/platforms="pc,xbox360"/platforms="pc,xbox360,ps3"/' "$B/Main/config.xml"   # optional
 
-go run ./cmd/gearbig pack "$B" assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
+go run ./cmd/gearbig pack "$B" runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
 
 # the manifest, from the archive rather than by hand
-cp assets/uplay/package-original/Main.pkg assets/uplay/content/Packages/1.0.1/Main.pkg
-go run ./cmd/gearbig manifest assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
+cp runtime/assets/uplay/package-original/Main.pkg runtime/assets/uplay/content/Packages/1.0.1/Main.pkg
+go run ./cmd/gearbig manifest runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
 ```
 
 `gearbig manifest` rewrites the `.pkg` beside an archive so it describes it: every `<File Size=…>` in
@@ -331,7 +331,7 @@ The replacement is the real Uplay splash, taken from the disc's own media archiv
 
 ```sh
 python3 -c "from PIL import Image; Image.open('media/StartLoadingPage/Bitmaps/splashImg.png') \
-  .convert('RGBA').crop((384,152,1664,872)).save('assets/uplay/splash/uplay-splash.png')"
+  .convert('RGBA').crop((384,152,1664,872)).save('runtime/assets/uplay/splash/uplay-splash.png')"
 ```
 
 That file is a 2048×1024 power-of-two texture with the artwork inside it at native size: the
@@ -411,16 +411,16 @@ in edit 7.
 ```sh
 export PATH=$PATH:~/.local/go/bin
 B=$(mktemp -d)
-go run ./cmd/gearbig extract assets/uplay/package-original/Main.pkz.cpf "$B"
+go run ./cmd/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf "$B"
 
 python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/t1.feu"
 python3 tools/feu/highlight_format.py     "$B/t1.feu"        "$B/t2.feu"
 python3 tools/feu/add_stage_placements.py "$B/t2.feu"        "$B/Main/Main.feu" --avatar-only
 rm "$B/t1.feu" "$B/t2.feu"
 
-cp assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
+cp runtime/assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
 
-go run ./cmd/gearbig pack "$B" assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
+go run ./cmd/gearbig pack "$B" runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
 rm -rf "$B"
 ```
 
@@ -515,7 +515,7 @@ pages; the strip works without them, which is why they were added only once the 
 ```sh
 export PATH=$PATH:~/.local/go/bin
 B=$(mktemp -d)
-go run ./cmd/gearbig extract assets/uplay/package-original/Main.pkz.cpf "$B"
+go run ./cmd/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf "$B"
 
 python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/t1.feu"
 python3 tools/feu/highlight_format.py     "$B/t1.feu"        "$B/t2.feu"
@@ -523,10 +523,10 @@ python3 tools/feu/add_stage_placements.py "$B/t2.feu"        "$B/t3.feu" --avata
 python3 tools/feu/show_ps3_avatar.py      "$B/t3.feu"        "$B/Main/Main.feu"
 rm "$B/t1.feu" "$B/t2.feu" "$B/t3.feu"
 
-cp assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
+cp runtime/assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
 sed -i 's/platforms="pc,xbox360"/platforms="pc,xbox360,ps3"/' "$B/Main/config.xml"
 
-go run ./cmd/gearbig pack "$B" assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
+go run ./cmd/gearbig pack "$B" runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
 rm -rf "$B"
 ```
 
@@ -611,21 +611,21 @@ left unscaled deliberately.
 ```sh
 export PATH=$PATH:~/.local/go/bin
 B=$(mktemp -d)
-go run ./cmd/gearbig extract assets/uplay/package-original/Main.pkz.cpf "$B"
+go run ./cmd/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf "$B"
 
 python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/t1.feu"
 python3 tools/feu/highlight_format.py     "$B/t1.feu"        "$B/t2.feu"
 python3 tools/feu/add_stage_placements.py "$B/t2.feu"        "$B/t3.feu" --avatar-only
 python3 tools/feu/show_ps3_avatar.py      "$B/t3.feu"        "$B/t4.feu"
 python3 tools/feu/add_uplay_logo.py       "$B/t4.feu"        "$B/Main/Main.feu" \
-        --png assets/uplay/logo/uplay_logo.png
+        --png runtime/assets/uplay/logo/uplay_logo.png
 rm "$B"/t?.feu
 
-cp assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
-cp assets/uplay/logo/uplay_logo.png     "$B/Main/Bitmaps/uplay_logo.png"
+cp runtime/assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
+cp runtime/assets/uplay/logo/uplay_logo.png     "$B/Main/Bitmaps/uplay_logo.png"
 sed -i 's/platforms="pc,xbox360"/platforms="pc,xbox360,ps3"/' "$B/Main/config.xml"
 
-go run ./cmd/gearbig pack "$B" assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
+go run ./cmd/gearbig pack "$B" runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
 rm -rf "$B"
 ```
 
@@ -715,7 +715,7 @@ the others do not, the `PS3/` path is wrong rather than the container — the fa
 python3 tools/feu/add_bottom_bar.py "$B/t5.feu" "$B/Main/Main.feu"
 
 mkdir -p "$B/PS3"
-cp assets/uplay/ps3buttons/*.png "$B/PS3/"
+cp runtime/assets/uplay/ps3buttons/*.png "$B/PS3/"
 ```
 
 `Main.pkg` gains three `<File>` lines for the PS3 glyphs, at the **end** of the list: added entries are
@@ -781,8 +781,8 @@ and every entry anonymous. It would have failed on the console while looking per
 Three entries changed and four added, out of 125, which is the whole of it:
 
 ```sh
-gearbig extract assets/uplay/package-original/Main.pkz.cpf a
-gearbig extract assets/uplay/content/Packages/1.0.1/Main.pkz.cpf b
+gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf a
+gearbig extract runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf b
 diff -rq --exclude=gearbig-index.json a b
 ```
 
@@ -803,7 +803,7 @@ file in the build directory, which `pack` will happily include now that it no lo
 ## Checking a rebuild
 
 ```sh
-go run ./cmd/gearbig verify assets/uplay/content/Packages/1.0.1/Main.pkz.cpf   # named 125 of 125
+go run ./cmd/gearbig verify runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf   # named 125 of 125
 python3 tools/feu/as2.py <extracted>/Main/Main.feu | grep -c 'commandMap().mapEvent('   # 26
 python3 tools/feu/as2.py <extracted>/Main/Main.feu | grep -c '\.font = '                # 0
 ```
@@ -820,10 +820,10 @@ package, copy it somewhere outside the tree and verify:
 ```
 B=/mnt/f/ClaudeHole/uplay-package-backup/<date>-<what-changed>
 mkdir -p "$B/package-original" "$B/served-Packages-1.0.1"
-cp -p assets/uplay/package-original/Main.pkz.cpf  "$B/package-original/"
-cp -p assets/uplay/package-original/Main.pkg      "$B/package-original/"
-cp -p assets/uplay/content/Packages/1.0.1/Main.pkz.cpf "$B/served-Packages-1.0.1/"
-cp -p assets/uplay/content/Packages/1.0.1/Main.pkg     "$B/served-Packages-1.0.1/"
+cp -p runtime/assets/uplay/package-original/Main.pkz.cpf  "$B/package-original/"
+cp -p runtime/assets/uplay/package-original/Main.pkg      "$B/package-original/"
+cp -p runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf "$B/served-Packages-1.0.1/"
+cp -p runtime/assets/uplay/content/Packages/1.0.1/Main.pkg     "$B/served-Packages-1.0.1/"
 (cd "$B" && sha1sum package-original/* served-Packages-1.0.1/* > SHA1SUMS)
 ```
 

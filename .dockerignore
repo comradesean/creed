@@ -15,6 +15,5 @@ packetLog.bin
 *.swp
 ref/
 tmp/
-store/
 data/
 .env

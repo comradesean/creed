@@ -165,7 +165,7 @@ answers are wrong, it is that it never asks those questions.
 
 It is the console build: `../PS3/X.png` and `../Xbox/A.png` glyph references sit side by side.
 
-`internal/uplay` serves this from `assets/uplay/content/`, fetching anything absent from upstream
+`internal/uplay` serves this from `runtime/assets/uplay/content/`, fetching anything absent from upstream
 once and caching it. The mirror is the point; the CDN is convenience for the first run.
 
 ### `Main/config.xml`
@@ -821,7 +821,7 @@ buying something already owned succeeds without charging again — the overlay r
 did not see acknowledged. Everything hangs off an account row, so a purchase for a principal that has
 never logged in is refused with a logged warning rather than failing on a foreign key.
 
-The catalog (`assets/uplay/catalog.json`) is content, not player data. The five codes are compiled
+The catalog (`runtime/assets/uplay/catalog.json`) is content, not player data. The five codes are compiled
 into the game and cannot be renamed. The names, descriptions and prices are **transcribed from video
 of the retail store**, so they are recovered rather than inferred — and every price matched the
 number already there from the PC reference server's seed data, arrived at independently, which is
@@ -1346,7 +1346,7 @@ file the entry reads:
 appears nowhere in `Main.feu` in any encoding. Ubisoft wrote it and never wired it up.
 
 So the fix is a caption rewrite in `Content.transform`, alongside the package and manifest rewrites and
-for the same reason: `assets/uplay/content/` is a cache of somebody else's data, re-fetched when
+for the same reason: `runtime/assets/uplay/content/` is a cache of somebody else's data, re-fetched when
 absent, so an edit made in place is both invisible and impermanent. The pattern is anchored on the
 closing quote of the name so that `Carousel_comingsoon2` beside it is left alone — which is what the
 test asserts, since a pattern that matched both would look correct against the retail file, where the

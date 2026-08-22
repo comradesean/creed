@@ -2,7 +2,7 @@
 """Put the Uplay logo back in the corner of the carousel.
 
     python3 tools/feu/add_uplay_logo.py Main.feu Main.logo.feu \\
-        --png assets/uplay/logo/uplay_logo.png [--x 40] [--y 70] [--depth 10]
+        --png runtime/assets/uplay/logo/uplay_logo.png [--x 40] [--y 70] [--depth 10]
 
 Why this exists. `UplayContext.mapInjections` maps `_contextView.uPlayLogo` into
 the injection point `uplayIconContainer`, and `uplay.ui.components.UplayIcon`

@@ -6,7 +6,7 @@ other.
 
 ## What the splash is now
 
-`assets/uplay/splash/uplay-splash.png` — the **last frame** of the original Bink video, decoded from
+`runtime/assets/uplay/splash/uplay-splash.png` — the **last frame** of the original Bink video, decoded from
 the disc and swapped into the package in place of the Ubisoft Club redirect screen. It is the image
 the animation settles on, so a player sees the right picture; it simply does not move.
 
@@ -62,7 +62,7 @@ http://static8.cdn.ubi.com/u/Uplay/Games/ACB/rewards/reward1.bik
 ```
 
 That is the same base that still serves all seventeen localisation tables, so it is worth one request
-each. If they are there, this is a download into `assets/uplay/content/Games/ACB/rewards/` and
+each. If they are there, this is a download into `runtime/assets/uplay/content/Games/ACB/rewards/` and
 nothing else.
 
 Note the console asked for `reward1.bik` through `reward6.bik` while we were serving artwork named

@@ -176,7 +176,7 @@ Each block decompresses to an XML document describing one replication class:
 </root>
 ```
 
-The 28 decoded documents are in [`../assets/gamesettings/`](../assets/gamesettings).
+The 28 decoded documents are in [`../runtime/assets/gamesettings/`](../runtime/assets/gamesettings).
 
 ## What the blocks are for
 

@@ -53,7 +53,7 @@ them, which took listing all 38 plus a structural scan of every byte to establis
 
 `gamesettings_C50049_D50041_S6155.cxb`, delivered by the server, never present on the disc. Three
 layers: directory, per-block Scimitar/LZO2A container, XML. Format in
-[`game-data.md`](game-data.md); decoded documents in [`../assets/gamesettings/`](../assets/gamesettings).
+[`game-data.md`](game-data.md); decoded documents in [`../runtime/assets/gamesettings/`](../runtime/assets/gamesettings).
 
 **Answers:** the multiplayer content vocabulary — game modes, abilities, maps, scoring — and, by
 cross-referencing its `propertyName` attributes against the client's reflection table, confirmation
@@ -79,7 +79,7 @@ carefully (§3.4).
 
 ### The server's own log
 
-`logs/acbserver-<stamp>.log`, written alongside stderr, structured key/value or JSON
+`runtime/logs/acbserver-<stamp>.log`, written alongside stderr, structured key/value or JSON
 (`-log-format json`). The stamp is the same one the captures carry, so a log and a capture from the
 same run are identifiable as two halves of one session rather than paired by their timestamps.
 
@@ -108,9 +108,9 @@ last one added.
 a read:
 
 ```
-jq -r 'select(.msg=="RMC call") | "\(.callID)\t\(.call)"'   logs/acbserver-*.log
-jq -r 'select(.msg|startswith("client disconnected"))'      logs/acbserver-*.log
-jq -r 'select(.level=="WARN" or .level=="ERROR") | .msg'    logs/acbserver-*.log | sort | uniq -c
+jq -r 'select(.msg=="RMC call") | "\(.callID)\t\(.call)"'   runtime/logs/acbserver-*.log
+jq -r 'select(.msg|startswith("client disconnected"))'      runtime/logs/acbserver-*.log
+jq -r 'select(.level=="WARN" or .level=="ERROR") | .msg'    runtime/logs/acbserver-*.log | sort | uniq -c
 ```
 
 **State this plainly:** nine test sessions were run on captures alone while the answer was being
@@ -187,12 +187,12 @@ mixed: `SetProtocolID`, `LocalizationPackage_English`, `TaskRDV_Statistics.cpp`.
 finds none of them. Search case-insensitively first (`grep -i`), then narrow.
 
 **Trap 3 — trailing NUL bytes.** Several files here, including every decoded settings document in
-`assets/gamesettings/`, end in a NUL. `grep` classifies the whole file as binary and silently prints
+`runtime/assets/gamesettings/`, end in a NUL. `grep` classifies the whole file as binary and silently prints
 nothing for `-c` and `-l`. This looks exactly like "no matches".
 
 ```
-grep -c  OasisLineID assets/gamesettings/scorebonusmanager.xml   # prints nothing
-grep -ac OasisLineID assets/gamesettings/scorebonusmanager.xml   # 82
+grep -c  OasisLineID runtime/assets/gamesettings/scorebonusmanager.xml   # prints nothing
+grep -ac OasisLineID runtime/assets/gamesettings/scorebonusmanager.xml   # 82
 ```
 
 **Always pass `-a`.** Treat a zero result from a `grep` without `-a` as no result at all.
@@ -616,7 +616,7 @@ route to the 28 statistic part identifiers recorded as *not established* in
 
 ### The corpus to resolve
 
-Five of the 28 decoded blocks in [`../assets/gamesettings/`](../assets/gamesettings) carry them —
+Five of the 28 decoded blocks in [`../runtime/assets/gamesettings/`](../runtime/assets/gamesettings) carry them —
 **1872 values in total**, all within `294822`–`321075`:
 
 | Block | `OasisLineID` values |

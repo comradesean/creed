@@ -27,7 +27,7 @@ func loadSchema(t *testing.T) (*schema.Schema, map[string]bool) {
 func TestShippedTreeValidatesClean(t *testing.T) {
 	s, bricks := loadSchema(t)
 
-	r, err := Validate(filepath.Join("..", "..", "assets", "gamesettings"), s, bricks)
+	r, err := Validate(filepath.Join("..", "..", "runtime", "assets", "gamesettings"), s, bricks)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestShippedTreeValidatesClean(t *testing.T) {
 // copyTree makes an editable copy so a test can break one thing.
 func copyTree(t *testing.T) string {
 	t.Helper()
-	src := filepath.Join("..", "..", "assets", "gamesettings")
+	src := filepath.Join("..", "..", "runtime", "assets", "gamesettings")
 	dst := t.TempDir()
 
 	entries, err := os.ReadDir(src)

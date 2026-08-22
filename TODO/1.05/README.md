@@ -1,7 +1,7 @@
 # PC 1.05 settings — held for version selection
 
 The 28 documents in `gamesettings/` are the settings archive from the **PC v1.05** build, decoded and
-untouched. They are kept here because `assets/gamesettings/` is about to be edited against the PS3
+untouched. They are kept here because `runtime/assets/gamesettings/` is about to be edited against the PS3
 `BLUS30537` v1.0 client, and this is the only copy of the 1.05 data anyone has.
 
 Nothing here is served. Nothing here is built. It is a reference set, waiting for the day the server
@@ -61,7 +61,7 @@ they may well be live on 1.05, where the mode list could differ.
 
 1. One archive per build name in the store, and the fallback in `persistentstore.go` removed or made
    opt-in.
-2. A per-build source directory, so `assets/gamesettings/` becomes a 1.0 tree and this becomes the
+2. A per-build source directory, so `runtime/assets/gamesettings/` becomes a 1.0 tree and this becomes the
    1.05 tree, both buildable by the same tool.
 3. A per-build brick list. `docs/client-gamebricks.txt` is the 1.0 executable's set; validating 1.05
    content needs the 1.05 executable's, which nobody has extracted.

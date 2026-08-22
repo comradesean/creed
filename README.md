@@ -56,6 +56,7 @@ internal/ubiid     formats and parses the identifier a Ubisoft account is known 
 protos/            Kaitai Struct (.ksy) protocol catalog
 docs/              protocol notes and extracted DDL definitions
 ref/               reference material (the PC community server, for comparison)
+runtime/           what the running server reads and writes: assets, logs, the player database
 ```
 
 ## How the client reaches this server
@@ -126,10 +127,10 @@ maps host `80` to its container's `8080`; RPCS3's IP swap list only cares about 
 address, not this mapping. `ACB_ADVERTISE` must be set in `.env` — auto-detection would otherwise see
 each container's internal bridge address, which RPCS3 on the LAN cannot reach.
 
-`assets/`, `logs/`, `ref/captures/`, `data/` (the shared player database) and `privacy.txt` are bind
-mounts, not baked into the image, so an extracted Uplay content mirror or an existing database carries
-over with no rebuild — moving the setup to another machine is copying the repo checkout plus these
-directories and `.env`.
+`runtime/assets/` (which includes `privacy.txt`), `runtime/logs/`, `runtime/data/` (the shared player
+database) and `ref/captures/` are bind mounts, not baked into the image, so an extracted Uplay content
+mirror or an existing database carries over with no rebuild — moving the setup to another machine is
+copying the repo checkout plus these directories and `.env`.
 
 ## Reference material
 

@@ -1,6 +1,6 @@
 # Reward text in languages other than English
 
-The catalog in `assets/uplay/catalog.json` holds one name and one description per reward, in English,
+The catalog in `runtime/assets/uplay/catalog.json` holds one name and one description per reward, in English,
 and `handleBootstrap` sends them to every console regardless of what language it asked for. A French
 player gets a French interface wrapped around an English store.
 

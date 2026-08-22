@@ -28,7 +28,7 @@ WORKDIR /app
 
 COPY --from=build /out/acbserver /app/acbserver
 COPY --from=build /out/uplayserver /app/uplayserver
-COPY assets /app/assets
+COPY runtime/assets /app/assets
 COPY docs /app/docs
 
 # State that must survive a container replacing this one -- the player

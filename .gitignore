@@ -15,10 +15,10 @@
 *.sqlite-wal
 *.sqlite-journal
 *.db
-/data/
+/runtime/data/
 log.txt
 packetLog.bin
-/logs/
+/runtime/logs/
 acbserver.log
 
 # local config
@@ -48,34 +48,34 @@ __pycache__/
 #
 # The *built* package -- the one with our edits -- is force-added on the
 # `uplay-package` branch, one commit per edit. To install it:
-#   git checkout uplay-package -- assets/uplay/content/Packages/1.0.1/
+#   git checkout uplay-package -- runtime/assets/uplay/content/Packages/1.0.1/
 # It stays ignored here, so it will not show up in `git status` afterwards.
 # See docs/uplay-package.md.
-/assets/uplay/content/
+/runtime/assets/uplay/content/
 
 # The pristine sunset package, kept beside the mirror because the copy we serve
 # is patched in place and this is what `tools/feu/restore_bootstrap.py` runs
 # against. Ignored for the same reason as the mirror, and re-downloadable:
 #   Main.pkz.cpf  2092945 bytes  sha1 8414b692172d214638f382cae2429a60e60eef51
 #   Main.pkg         6730 bytes  sha1 067b0a3098706a266f78c054b379c9368b24c2bf
-/assets/uplay/package-original/
+/runtime/assets/uplay/package-original/
 
 # Pages extracted from the disc's own media archive with `gearbig extract`.
 # They are Ubisoft's, and they come off hardware the user already owns, so they
 # are reproduced locally rather than committed.
-/assets/uplay/pages/
+/runtime/assets/uplay/pages/
 
 # The Uplay logo, likewise off the disc, put back into a package that had it
 # removed. Reproduce with:
 #   gearbig extract .../USRDIR/UPlayBrowserMedia.ubf <dir>
 #   cp <dir>/media/UplayLinkApp/Uplay_uplay_logo_MapDesc.png \
-#      assets/uplay/logo/uplay_logo.png
+#      runtime/assets/uplay/logo/uplay_logo.png
 #   256x128, 10096 bytes, sha1 c092e8665582d2aa41023370db67878ed62a67d9
-/assets/uplay/logo/
+/runtime/assets/uplay/logo/
 
 # The PS3 face-button glyphs the bottom prompt bar loads, also off the disc.
 # Reproduce with:
 #   gearbig extract .../USRDIR/UPlayBrowserMedia.ubf <dir>
-#   cp <dir>/media/PS3/{X,circle,triangle}.png assets/uplay/ps3buttons/
+#   cp <dir>/media/PS3/{X,circle,triangle}.png runtime/assets/uplay/ps3buttons/
 #   X.png 344  circle.png 543  triangle.png 352 bytes
-/assets/uplay/ps3buttons/
+/runtime/assets/uplay/ps3buttons/

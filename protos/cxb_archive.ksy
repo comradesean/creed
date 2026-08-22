@@ -49,7 +49,7 @@ doc-ref: |
 
   That reference is the PC 1.05 archive. The archive this server now builds is
   a 1.0-native one of 18 blocks (five modes with their parameter blocks, plus
-  eight managers) assembled from assets/gamesettings; the 1.05-only documents
+  eight managers) assembled from runtime/assets/gamesettings; the 1.05-only documents
   are parked under TODO/1.05. Both are the same format.
 
 seq:

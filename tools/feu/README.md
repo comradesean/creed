@@ -76,16 +76,16 @@ the server rewrites `<BigFile Size=…>` for itself but not that one.
 The full account of every edit, with the hashes to check a rebuild against, is
 [docs/uplay-package.md](../../docs/uplay-package.md). The short version:
 
-`assets/uplay/content/Packages/1.0.1/` is the sunset package with our edits applied. It is gitignored
+`runtime/assets/uplay/content/Packages/1.0.1/` is the sunset package with our edits applied. It is gitignored
 (Ubisoft's asset, and re-downloadable), so the pristine copy is kept beside it in
-`assets/uplay/package-original/` and the build is reproducible from that:
+`runtime/assets/uplay/package-original/` and the build is reproducible from that:
 
 ```sh
-gearbig extract assets/uplay/package-original/Main.pkz.cpf build
+gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf build
 python3 tools/feu/restore_bootstrap.py build/Main/Main.feu build/Main/Main.feu.new
 mv build/Main/Main.feu.new build/Main/Main.feu
-cp assets/uplay/splash/uplay-splash.png build/Main/Bitmaps/old_gen_redirect.png
-gearbig pack build assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
+cp runtime/assets/uplay/splash/uplay-splash.png build/Main/Bitmaps/old_gen_redirect.png
+gearbig pack build runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
 ```
 
 Then correct `Main.pkg`: it declares a size for `Main\Main.feu` and for the splash, and a `BigFile`
@@ -97,7 +97,7 @@ name is not worth moving -- but the picture in it is the real Uplay splash, take
 
 ```sh
 python3 -c "from PIL import Image; Image.open('media/StartLoadingPage/Bitmaps/splashImg.png') \
-  .convert('RGBA').crop((384,152,1664,872)).save('assets/uplay/splash/uplay-splash.png')"
+  .convert('RGBA').crop((384,152,1664,872)).save('runtime/assets/uplay/splash/uplay-splash.png')"
 ```
 
 `splashImg.png` is a 2048x1024 power-of-two texture with the artwork sitting inside it at native

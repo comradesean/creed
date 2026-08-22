@@ -126,7 +126,7 @@ Method 5 is called last, after the three checks, with the player's country and l
 it then shows is headed **"Ubisoft Online Privacy Statement"**. So its three strings are that document,
 chosen by country and language. It was recorded here as terms of use until somebody read the heading.
 
-The document is [`privacy.txt`](../privacy.txt) beside the binary, or wherever `-privacy` points. It is
+The document is [`runtime/assets/privacy.txt`](../runtime/assets/privacy.txt) by default, or wherever `-privacy` points. It is
 sent in all three slots: **the second is the one the screen renders**, established by wording them
 distinctly and seeing which appeared, and what the other two are for is still unknown.
 

@@ -373,7 +373,7 @@ func TestOnlyTheThemeCarriesADownload(t *testing.T) {
 // other one Downloadable without a location would hang the purchase on a
 // PlayStation Store call that never returns.
 func TestTheShippedCatalogueMarksOnlyTheTheme(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "assets", "uplay", "catalog.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "runtime", "assets", "uplay", "catalog.json"))
 	if err != nil {
 		t.Skipf("no catalogue to check: %v", err)
 	}

@@ -38,7 +38,7 @@ rather than reading order — reach for them when a question is about what the *
 | [`discfeu-map.md`](discfeu-map.md) | The four Flash pages that ship on the disc, including the link app that registration and sign-in run in |
 | [`uplay-live-read.md`](uplay-live-read.md) | Reading the overlay's boot state at runtime, when static analysis has run out |
 
-> **The built overlay package is on its own branch, not on `master`.** `assets/uplay/content/` is
+> **The built overlay package is on its own branch, not on `master`.** `runtime/assets/uplay/content/` is
 > gitignored here because those files are Ubisoft's. `git checkout uplay-package` has them, one
 > commit per edit, with checksums in each commit message. See
 > [uplay-package.md](uplay-package.md#where-the-built-package-lives).
@@ -108,7 +108,7 @@ entry appear at all. The server answers protocol `0x79`, and the Venetian and Me
 through the game's own code path rather than by editing a save. See [facebook.md](facebook.md).
 
 The settings archive is authored here rather than borrowed: the server builds it from
-[`../assets/gamesettings/`](../assets/gamesettings) at startup, compresses it with the game's own
+[`../runtime/assets/gamesettings/`](../runtime/assets/gamesettings) at startup, compresses it with the game's own
 codec, and the whole format round-trips byte for byte against the reference archive.
 
 Not yet working: finding somebody else's session. `SearchSessions`, `GetSession` and the invitation

@@ -61,7 +61,7 @@ const EnvAdvertise = "ACB_ADVERTISE"
 const EnvSettings = "ACB_SETTINGS"
 
 // DefaultSettingsPath is what ACB_SETTINGS defaults to when unset.
-const DefaultSettingsPath = "assets/gamesettings"
+const DefaultSettingsPath = "runtime/assets/gamesettings"
 
 func main() {
 	// Ctrl-C, or a supervisor stopping the service, cancels this. Everything
@@ -82,18 +82,18 @@ func run(ctx context.Context) error {
 		authPort        = flag.Uint("auth-port", 21030, "UDP port for the authentication server")
 		rdvPort         = flag.Uint("rdv-port", 21031, "UDP port for the secure Rendez-Vous server")
 		captureTo       = flag.String("capture", "", "directory to record raw datagrams into")
-		uplayFile       = flag.String("uplay-catalog", "assets/uplay/catalog.json", "Uplay reward catalog the game reads over UplayWin; keep this in step with uplayserver's -uplay-catalog, since it is the same file")
+		uplayFile       = flag.String("uplay-catalog", "runtime/assets/uplay/catalog.json", "Uplay reward catalog the game reads over UplayWin; keep this in step with uplayserver's -uplay-catalog, since it is the same file")
 		uplayM11        = flag.String("uplay-method11", "", "the string UplayWin method 11 answers with; the overlay keeps it, but what it means there is not established")
 		newsText        = flag.String("news", services.DefaultNewsText, "the item published to the news channel, shown on the game's title menu; empty publishes none. Usually set as "+services.EnvNewsText+" in .env instead")
-		privacyPath     = flag.String("privacy", "privacy.txt", "the document the registration screen shows under \"Ubisoft Online Privacy Statement\"; missing or blank falls back to one line saying this server publishes none")
+		privacyPath     = flag.String("privacy", "runtime/assets/privacy.txt", "the document the registration screen shows under \"Ubisoft Online Privacy Statement\"; missing or blank falls back to one line saying this server publishes none")
 		signupBonus     = flag.Int("ubi-signup-bonus", 10, "Uplay units credited to a newly registered account")
 		signinReject    = flag.Bool("ubi-signin-reject", true, "refuse a wrong password with an RMC error the client does not tolerate, so the sign-in screen shows the failure and stays put; off answers success instead, which makes the console congratulate the player on an account they did not sign in to")
 		accountLinked   = flag.String("ubi-account-linked", "auto", "whether to report a Ubisoft account as linked: auto follows whether the player has registered, yes claims one either way, no forces the sign-in overlay")
 		grantPrivileges = flag.String("grant-privileges", "", "privilege identifiers to grant every known player at startup, comma separated, or \"all\" for the whole catalogue; these are the multiplayer counterpart of uplayserver's -uplay-grant")
-		dbPath          = flag.String("db", "acbserver.sqlite", "player database; empty keeps everything in memory and nothing survives a restart. Shared with uplayserver -- point both at the same file")
+		dbPath          = flag.String("db", "runtime/data/acbserver.sqlite", "player database; empty keeps everything in memory and nothing survives a restart. Shared with uplayserver -- point both at the same file")
 		envPath         = flag.String("env", ".env", "settings file; missing is fine, and a real environment variable of the same name overrides it. See .env.example")
 		rc4Key          = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
-		logDir          = flag.String("log-dir", "logs", "directory for per-run log files; empty disables writing one")
+		logDir          = flag.String("log-dir", "runtime/logs", "directory for per-run log files; empty disables writing one")
 		logFormat       = flag.String("log-format", "text", "log format: text or json")
 		logSource       = flag.Bool("log-source", false, "record the file and line that emitted each log record")
 		fragDelay       = flag.Duration("fragment-delay", 0, "pacing between fragments of a large response; zero uses the default")
