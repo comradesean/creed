@@ -33,6 +33,10 @@ config.local.yml
 .DS_Store
 Thumbs.db
 
+# python tooling (tools/feu)
+__pycache__/
+*.pyc
+
 # scratch
 /tmp/
 
