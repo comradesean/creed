@@ -22,6 +22,7 @@ called out.
 | [`facebook.md`](facebook.md) | The Project Legacy link: what protocol `0x79` must return, what each value grants, and why title update 01.01 is what makes it reachable |
 | [`binaries.md`](binaries.md) | Constants, file offsets and tables recovered from the game executables |
 | [`field-semantics.md`](field-semantics.md) | What individual fields *mean*, with the address of the code that reads each |
+| [`proto-coverage.md`](proto-coverage.md) | Every field in every `.ksy` file, sorted into fully understood, believed to be understood, and completely unknown |
 | [`implementation-notes.md`](implementation-notes.md) | Mistakes that cost time, and what the symptoms looked like |
 | [`capture.md`](capture.md) | Running a session against a real client and reading what comes back |
 | [`findings-log.md`](findings-log.md) | How each of the above was established, in the order it was found |
