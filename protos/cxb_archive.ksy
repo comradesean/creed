@@ -47,7 +47,9 @@ doc-ref: |
   28 blocks totalling 57324 bytes in a 58484-byte file, whose trailer
   identifier 781866825 is the CRC-32 of itself with bytes 0x460..0x47f zeroed.
 
-  That reference is the PC 1.05 archive. The archive this server now builds is
+  That reference is the PC 1.05 archive, not shipped at a fixed path in this repo -- point
+  ACB_CXB_REFERENCE (see internal/settings/reference_test.go) at a copy, such as the one already in
+  ref/acb-rdv, to re-verify. The archive this server now builds is
   a 1.0-native one of 18 blocks (five modes with their parameter blocks, plus
   eight managers) assembled from runtime/assets/gamesettings; the 1.05-only documents
   are parked under TODO/1.05. Both are the same format.
@@ -83,7 +85,7 @@ types:
           where the blocks start arithmetically. They are still covered by the
           trailer CRC, because only the thirty-two identifier bytes are zeroed
           before hashing, so they must be present and reproduced exactly. They
-          are zero in the reference archive.
+          are zero in the PC 1.05 reference archive (see the cxb_archive.ksy doc block for how to reobtain one).
     instances:
       name:
         value: 'name_raw.to_s("ASCII")'
@@ -153,7 +155,7 @@ types:
         doc: |
           Adler-32 over the compressed bytes, seeded with 0 rather than the
           usual 1. Computed at 0x10c6e9c, called from 0x1075728 with r3 = 0,
-          and verified against all 37 chunks of the reference archive.
+          and verified against all 37 chunks of the PC 1.05 reference archive (see the cxb_archive.ksy doc block).
 
           Recorded here for a long time as "not CRC-32, not Adler-32, and not a
           byte sum": the unusual seed is why none of the obvious candidates
@@ -166,8 +168,8 @@ types:
         size: 'flag != 0 ? len_data : len_stored'
         doc: |
           Kaitai still cannot decompress this, but Go can: internal/scimitar
-          implements the codec in both directions and reproduces the reference
-          archive byte for byte. Note the engine's own type table names codec 2
+          implements the codec in both directions and reproduces the PC 1.05
+          reference archive byte for byte. Note the engine's own type table names codec 2
           LZO2A and that name is wrong -- the routine at 0x10c6b48 is an LZSS.
 
 enums:

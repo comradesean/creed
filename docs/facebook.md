@@ -180,7 +180,7 @@ This is the only code reference to that key in the binary. `FacebookIsOnline` (h
 is a separate, later question — it calls `vtable[0x40]` on the singleton at `0x2294FDC` — but the UI
 never reaches it, because the first answer is already 0.
 
-## 5. Why protocol `0x79` never appears on the wire
+## 5. Why protocol `0x79` never appeared on the wire, under 01.00
 
 This explains an observation that predates the disassembly: `unimplemented=0` on every disconnect line
 in every capture, while `0x78 UplayWin` arrives 73+ times from the same binary over the same connection.

@@ -71,6 +71,9 @@ they may well be live on 1.05, where the mode list could differ.
 
 ## Provenance
 
-Decoded from `store/gamesettings_c1380_d873_s6285.cxb`. Note that file and
-`store/gamesettings_C50049_D50041_S6155.cxb` are **byte-identical** — the PS3-named file is the PC
-archive renamed, which is what the server has been serving all along.
+Decoded from `gamesettings_c1380_d873_s6285.cxb`, the PC v1.05 archive. That specific file no longer
+sits anywhere in this repo -- it briefly lived under a since-removed `store/` directory, both under
+its own name and renamed to the PS3 name (`gamesettings_C50049_D50041_S6155.cxb`) to confirm the two
+were **byte-identical**, i.e. the server was once serving the PC archive relabelled as the PS3 one. A
+byte-identical copy still exists at `ref/acb-rdv/ACB RDV/bin/x86/Release/gamesettings_c1380_d873_s6285.cxb`,
+and `ACB_CXB_REFERENCE` (see `internal/settings/reference_test.go`) can point at it to re-verify.

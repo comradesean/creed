@@ -43,8 +43,10 @@ zero. The older rule recorded here — "the first name that is not a name" — i
 difference is real: a block whose recorded size were the string `"0"` would not terminate the
 directory.
 
-The reference archive holds 28 blocks totalling 57324 bytes in a 58484-byte file, with a trailer
-identifier of `781866825`.
+The PC 1.05 reference archive holds 28 blocks totalling 57324 bytes in a 58484-byte file, with a
+trailer identifier of `781866825`. It is not shipped at a fixed path in this repo; point
+`ACB_CXB_REFERENCE` (see `internal/settings/reference_test.go`) at a copy, such as the one in
+`ref/acb-rdv`, to re-verify any of the claims below against it.
 
 ### The trailer identifier is a CRC-32, and the client verifies it
 
@@ -91,7 +93,7 @@ Both of the things previously unresolved here are now settled.
 
 **The checksum is Adler-32 with an initial value of 0**, over the *compressed* chunk bytes:
 `0x1075728` calls `lzo_adler32` at `0x10c6e9c` with `r3 = 0`. It had been ruled out because the
-standard seed is 1; with 0 it matches all 37 chunks of the reference archive exactly. On the normal
+standard seed is 1; with 0 it matches all 37 chunks of the PC 1.05 reference archive exactly. On the normal
 decode path the client never inspects it — the codec is invoked without it — so writing zero is safe.
 Writing the real value costs nothing and is what we should do.
 
@@ -155,7 +157,7 @@ just not to the right thing:
   is the single byte `0xFF`. Writing `0x00 0x00` makes the decoder read the final zero as another
   255 and the length runs away.
 
-`internal/scimitar` implements both directions, and the round trip is exact: the reference archive
+`internal/scimitar` implements both directions, and the round trip is exact: the PC 1.05 reference archive
 decoded to its 28 documents and recompressed reproduces **the same 58484 bytes**, trailer included.
 Every layer has to be right at once for that — directory, block order, sizes, trailer CRC, container
 headers, chunk splits, Adler-32 seed, and every parsing decision the compressor makes.

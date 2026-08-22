@@ -109,7 +109,9 @@ through the game's own code path rather than by editing a save. See [facebook.md
 
 The settings archive is authored here rather than borrowed: the server builds it from
 [`../runtime/assets/gamesettings/`](../runtime/assets/gamesettings) at startup, compresses it with the game's own
-codec, and the whole format round-trips byte for byte against the reference archive.
+codec, and the whole format round-trips byte for byte against a PC 1.05 reference archive (not
+shipped at a fixed path in this repo; point `ACB_CXB_REFERENCE` at one to re-verify -- see
+[`internal/settings/reference_test.go`](../internal/settings/reference_test.go)).
 
 Not yet working: finding somebody else's session. `SearchSessions`, `GetSession` and the invitation
 calls are unimplemented, as is the NAT traversal that introduces two peers. Until those exist a

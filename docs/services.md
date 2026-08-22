@@ -322,22 +322,6 @@ of a match as a failure.
 
 ## SonyNP, 0x53
 
-PlayStation 3 only. **Not implemented, and it currently blocks the sequence** — the client alternates
-`ReadPlayerStats` and this call for as long as we answer it with an error.
-
-**LookupSceNpIds(list&lt;u32&gt; pids)**
-
-```
-u32  count
-     per entry: u32 principal identifier, qBuffer SceNpId (u16 length, then 36 bytes)
-```
-
-The client asks this to turn the principal identifiers it received in `ReadPlayerStats` into
-PlayStation Network online IDs, so it can show names. A principal the reply omits comes back as a
-zeroed `SceNpId` rather than an error.
-
-## SonyNP, 0x53
-
 Console-only, which is why the PC community server has no such protocol.
 
 **LookupSceNpIds(qlist&lt;u32&gt; pids)** returns a map of principal to PlayStation Network identity:

@@ -381,7 +381,8 @@ against `docs/authentication.md`.
 
 ## `cxb_archive.ksy`
 
-The game settings archive. Confirmed by rebuilding the reference archive byte for byte.
+The game settings archive. Confirmed by rebuilding a PC 1.05 reference archive byte for byte (not
+shipped at a fixed path in this repo; point `ACB_CXB_REFERENCE` at one to re-verify).
 Cross-referenced against `docs/game-data.md`.
 
 | Type | Field | Category | Purpose | Citation |

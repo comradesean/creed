@@ -316,7 +316,7 @@ Three layers, each documented in [`game-data.md`](game-data.md) and described de
    compression (2 = LZO2A), u32 maximum chunk size (`0x8000`), then chunks.
 3. **XML** — ISO-8859-1, one replication class per document.
 
-The proof that layer 1 is understood is that `internal/cxb` **rebuilds the reference archive byte for
+The proof that layer 1 is understood is that `internal/cxb` **rebuilds a PC 1.05 reference archive byte for
 byte**. That is a much stronger check than parsing it leniently, and it is the check to reach for on
 any container format: round-trip, don't just read.
 

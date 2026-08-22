@@ -132,6 +132,28 @@ database) and `ref/captures/` are bind mounts, not baked into the image, so an e
 mirror or an existing database carries over with no rebuild — moving the setup to another machine is
 copying the repo checkout plus these directories and `.env`.
 
+## Conventions
+
+**Runtime state lives under `runtime/`, and nowhere else.** Settings XML, the Uplay catalog and
+content mirror, `privacy.txt`, per-run logs, the player database — everything the running server
+reads or writes is one directory, kept apart from source and docs. A new setting that needs a file or
+directory of its own belongs there too, not loose at the repo root.
+
+**A binary's local-dev default and its container path are never assumed to coincide.** The two
+binaries' flag/env defaults point under `runtime/`, which is correct for a plain local run, but the
+Docker image's own filesystem is flat (`/app/assets`, `/app/data`, `/app/logs`). `docker-compose.yml`
+spells out every one of those paths explicitly in `command:`/`environment:` rather than relying on the
+binary's default matching both layouts — because the day it doesn't, the container fails silently
+until someone reads the log. Adding a new path-shaped flag or env var means adding its container
+override too, not just its default.
+
+**Reference or verification data too large, third-party, or copyrighted to commit is named by an env
+var, not a hardcoded path.** `ACB_SETTINGS` and `ACB_CXB_REFERENCE` both work this way: the variable
+names a filesystem path, and whether it's a file or a directory selects the mode (serve a finished
+archive directly, versus build one from source documents) — nothing is hardcoded to one committed
+fixture, and nothing breaks when the path is unset, it just skips. See
+`internal/settings/reference_test.go` for the pattern to copy.
+
 ## Reference material
 
 `ref/acb-rdv` is a third-party community server for the **PC** build of the game, kept here for

@@ -73,7 +73,7 @@ types:
           Adler-32 over the compressed bytes, seeded with 0 rather than the
           usual 1. That seed is why it read as none of the obvious candidates.
           Computed at 0x10c6e9c, called from 0x1075728 with r3 = 0, and verified
-          against all 37 chunks of the reference archive.
+          against all 37 chunks of the PC 1.05 reference archive (see cxb_archive.ksy's doc block for how to reobtain one).
 
           The normal decode path does not check it -- the codec is invoked
           without it. An alternative branch guarded by a thread-local at

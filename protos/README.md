@@ -12,7 +12,7 @@ them, so the two are kept in step deliberately: a change to one should be reflec
 | `quazal_types.ksy` | The primitives every message is built from, plus station URLs, gatherings and session properties | Confirmed against captures |
 | `rmc_bodies.ksy` | Request and result layouts for every call the server answers, including the `0x1D` registration cascade and the `0x79` Project Legacy link | Confirmed against captures |
 | `npticket.ksy` | The PlayStation Network ticket presented at registration | Confirmed against a captured ticket |
-| `cxb_archive.ksy` | The game settings archive | Confirmed by rebuilding the reference archive byte for byte |
+| `cxb_archive.ksy` | The game settings archive | Confirmed by rebuilding a PC 1.05 reference archive byte for byte (not shipped at a fixed path; see ACB_CXB_REFERENCE) |
 | `scimitar_container.ksy` | The compressed container wrapping each settings block | Both directions implemented; codec and checksum confirmed against all 37 chunks |
 
 `rmc_bodies.ksy` is a type library rather than something to parse from the top. Kaitai cannot choose
@@ -44,7 +44,7 @@ decrypted. A Kaitai-generated parser can read the framing of live traffic but no
 **Compression.** Inside a decrypted payload a leading byte gives a compression count: zero means the
 remainder is stored, anything else means one zlib stream. The settings archive's blocks use the
 engine's codec 2, which its own type table calls LZO2A and which is in fact an LZSS. Kaitai cannot
-decompress it. Go now can — `internal/scimitar` implements it in both directions and reproduces the
+decompress it. Go now can — `internal/scimitar` implements it in both directions and reproduces the PC 1.05
 reference archive byte for byte — so the limitation is Kaitai's alone.
 
 **Structures whose position depends on earlier parsing.** The settings archive's blocks follow the
