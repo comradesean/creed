@@ -110,9 +110,15 @@ func discardLogger() *slog.Logger {
 // be shadowed and the overlay would receive a profile in place of everything
 // it asked for.
 func TestRoutePrecedence(t *testing.T) {
-	svc := New(Config{Catalog: testCatalog()}, discardLogger())
+	// principal() now only accepts an explicit identifier that matches who
+	// this server believes the current player is, so a couple of these
+	// routes need a real current player behind the store rather than an
+	// arbitrary GUID nobody is signed in as.
+	db := testDB(t)
+	pid := testAccount(t, db)
+	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
 	mux := mount(svc)
-	id := guid(0x10000)
+	id := guid(pid)
 
 	cases := []struct {
 		target string
@@ -338,9 +344,57 @@ func TestUnknownUserIdentifierIsRefused(t *testing.T) {
 	}
 }
 
-// Everything written hangs off an account row. Buying for a player who has
-// never logged in must be refused rather than failing on a foreign key, which
-// would report an internal error for a request that is merely about a stranger.
+// The identifier in the path is not a credential: it must agree with who
+// this server independently believes is the current player, or the request
+// is refused rather than acted on. Without this, one console could spend or
+// read another's balance by naming their principal -- principals are
+// sequential and start at 0x10000, so this is enumerable, not guessed.
+func TestPlayerCannotActAsAnotherPrincipal(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+
+	// Timestamps deliberately differ and are passed explicitly, rather than
+	// via the testAccount helper (which hardcodes 0 for both): "current" is
+	// resolved by last_seen, so ties there would make which account wins
+	// arbitrary instead of proving self is the one this server names.
+	victim, err := db.AccountFor(ctx, "victim", 0)
+	if err != nil {
+		t.Fatalf("creating the victim's account: %v", err)
+	}
+	self, err := db.AccountFor(ctx, "self", 1)
+	if err != nil {
+		t.Fatalf("creating self's account: %v", err)
+	}
+	if self.Principal == victim.Principal {
+		t.Fatalf("test setup: self (%d) and victim (%d) must differ", self.Principal, victim.Principal)
+	}
+
+	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
+	svc.cfg.Catalog.Rewards = append(svc.cfg.Catalog.Rewards, Reward{Code: "ACBREWARD07", TokenCost: 0})
+	mux := mount(svc)
+
+	// self is the most recently touched account, so it is who "current"
+	// resolves to; a request naming the victim's principal explicitly must
+	// still be refused, not silently redirected to self or honoured as the
+	// victim.
+	rec := do(t, mux, http.MethodGet, Prefix+guid(victim.Principal)+"/Accounts/Balance/", "")
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("reading the victim's balance: status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+
+	rec = do(t, mux, http.MethodPost,
+		Prefix+guid(victim.Principal)+"/Rewards/PS3", "<rewardCode>ACBREWARD07</rewardCode>")
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("buying for the victim: status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+}
+
+// A player nobody is signed in as is refused at the identity check in
+// principal(), before a handler naming them ever runs -- so this is refused
+// earlier and by a different mechanism than it used to be, but the outcome
+// this test cares about (nobody's foreign-key boundary gets exercised on
+// behalf of a stranger) still holds, and more strongly: this now refuses
+// every route for that identifier, not just the ones that write.
 func TestBuyingForAnUnknownPlayerIsRefused(t *testing.T) {
 	db := testDB(t)
 	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
@@ -350,16 +404,18 @@ func TestBuyingForAnUnknownPlayerIsRefused(t *testing.T) {
 
 	rec := do(t, mount(svc), http.MethodPost,
 		Prefix+guid(0x99999)+"/Rewards/PS3", "<rewardCode>ACBREWARD07</rewardCode>")
-	if rec.Code != http.StatusNotFound {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusNotFound)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want %d", rec.Code, http.StatusBadRequest)
 	}
 }
 
 // The signed-in flag is what separates a player with a Uplay account from one
 // the overlay sends to an enrolment flow that has nowhere to go here.
 func TestUserIsReportedAsAUplayUser(t *testing.T) {
-	svc := New(Config{Catalog: testCatalog()}, discardLogger())
-	rec := do(t, mount(svc), http.MethodGet, Prefix+guid(0x10000)+"/", "")
+	db := testDB(t)
+	pid := testAccount(t, db)
+	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
+	rec := do(t, mount(svc), http.MethodGet, Prefix+guid(pid)+"/", "")
 
 	var parsed struct {
 		IsUplayUser bool   `xml:"IsUplayUser"`

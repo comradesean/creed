@@ -349,6 +349,16 @@ func contentPath(p string) (string, bool) {
 	// which stays inside the mirror but answers a question nobody asked -- and
 	// with fetching on it would put the result into the tree under a name the
 	// overlay never requested. The overlay only ever asks for literal paths.
+	//
+	// A literal backslash is refused unconditionally, not just when it forms
+	// "..\": below, filepath.FromSlash treats "\" as the separator on
+	// Windows, so a path this check let through as one opaque segment (no "/"
+	// in it) could still resolve outside c.Dir there. The check runs on every
+	// platform regardless of which one is serving, since the request itself
+	// carries no reliable signal of the host OS.
+	if strings.ContainsRune(rel, '\\') {
+		return "", false
+	}
 	for _, seg := range strings.Split(rel, "/") {
 		if seg == ".." {
 			return "", false

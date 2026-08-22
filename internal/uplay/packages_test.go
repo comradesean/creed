@@ -62,6 +62,12 @@ func TestContentPathRefusesEscapes(t *testing.T) {
 		// The overlay never sends one, so accepting it only widens what the
 		// handler can be talked into.
 		"/u/Uplay/Packages/../Games/x.png",
+		// A literal backslash has no "/" in it, so the old check -- splitting
+		// only on "/" -- let it through as one opaque segment. filepath.Join
+		// treats "\" as a separator on Windows, so this escaped c.Dir there
+		// even though nothing here looks like ".." to a slash-only check.
+		`/u/Uplay/..\..\..\Windows\System32\config\SAM`,
+		`/u/Uplay/Packages\..\..\secrets.txt`,
 	}
 	for _, p := range bad {
 		if rel, ok := contentPath(p); ok {

@@ -18,11 +18,15 @@
 // through internal/store, or the overlay would sell content the game refuses to
 // honour.
 //
-// Nothing here authenticates. The requests carry no ticket, token or signature:
-// the only Authorization strings anywhere in the browser's binary belong to
-// libcurl, and the identity is simply the {userId} in the path. The overlay is
-// launched by the game on the same console, having already authenticated over
-// Rendez-Vous, so there is no second credential to check even in principle.
+// Nothing here authenticates in the sense of a ticket, token or signature: the
+// only Authorization strings anywhere in the browser's binary belong to
+// libcurl. The overlay is launched by the game on the same console, having
+// already authenticated over Rendez-Vous, so there is no second credential to
+// check even in principle -- but that does not make the {userId} in the path
+// safe to trust on its own. It is only ever accepted when it agrees with who
+// this server independently believes the current player is (see
+// Service.principal); a request naming a different, sequentially guessable
+// principal is refused rather than honoured.
 package uplay
 
 import (
@@ -307,41 +311,37 @@ func last(seg []string) string {
 
 // principal resolves the {userId} path segment to a player.
 //
+// The REST surface carries no session or token of its own -- see
+// store.CurrentPrincipal's own note on why that was ever sound -- so the only
+// identity this server can act on is whoever it independently believes is
+// the current player. An explicit identifier is therefore never trusted on
+// its own: it is only accepted when it names that same player, which is a
+// consistency check rather than an authorization one. Trusting it outright
+// let any request claim any principal, including ones sequentially
+// enumerated from another player's account, and act on their balance or
+// rewards -- there was no session to have stolen, because none was ever
+// checked.
+//
 // The identifier the overlay carries is whatever UbiAccountManagement.GetAccount
 // handed it over RMC, which is a GUID synthesised from the principal ID with
 // the principal in its first field. Both that form and a bare decimal are
-// accepted: the GUID is what we expect, and the decimal costs nothing to allow
-// in case the overlay passes the principal through unchanged.
-//
-// An unrecognised identifier is logged rather than guessed at. It would mean
-// the overlay carries an identity from somewhere we have not found yet, which
-// is worth knowing about explicitly.
+// accepted, since the overlay may pass either back; the GUID adds no secrecy
+// of its own, since it is derived from the principal in the open, so it must
+// not be treated as a credential.
 func (s *Service) principal(r *http.Request) (uint32, bool) {
 	id := r.PathValue("userId")
 	if id == "" {
 		return 0, false
 	}
 
+	current, found, err := s.currentPrincipal(r.Context())
+	if err != nil {
+		s.log.ErrorContext(r.Context(), "finding the current Uplay player failed", "err", err)
+		return 0, false
+	}
+
 	// The overlay names the current player rather than identifying them.
 	if id == CurrentUserID {
-		if s.cfg.Store == nil {
-			return 0, false
-		}
-		// Whoever last proved a password, before whoever the game last logged
-		// in. Both are guesses about who is sitting there, but a sign-in is a
-		// deliberate act and a login is not.
-		principal, found, err := s.cfg.Store.SignedInPrincipal(r.Context())
-		if err != nil {
-			s.log.ErrorContext(r.Context(), "finding the signed-in Uplay player failed", "err", err)
-			return 0, false
-		}
-		if !found {
-			principal, found, err = s.cfg.Store.CurrentPrincipal(r.Context())
-		}
-		if err != nil {
-			s.log.ErrorContext(r.Context(), "finding the current Uplay player failed", "err", err)
-			return 0, false
-		}
 		if !found {
 			// Nobody has ever logged in, so there is no one for the overlay to
 			// be asking about. That is a real answer, not a failure.
@@ -349,17 +349,50 @@ func (s *Service) principal(r *http.Request) (uint32, bool) {
 				"uri", r.RequestURI)
 			return 0, false
 		}
-		return principal, true
+		return current, true
 	}
 
-	if principal, ok := ubiid.Parse(id); ok {
-		return principal, true
+	claimed, ok := ubiid.Parse(id)
+	if !ok {
+		s.log.WarnContext(r.Context(), "unrecognised Uplay user identifier",
+			"userId", id, "uri", r.RequestURI,
+			"note", "expected the account GUID handed out by UbiAccountManagement.GetAccount")
+		return 0, false
 	}
+	if !found || claimed != current {
+		// Refused, not resolved to the current player anyway: silently
+		// substituting the real player would make the response look right
+		// while quietly ignoring the identifier the request claimed to act
+		// on, which is worse than refusing outright.
+		s.log.WarnContext(r.Context(), "uplay request claimed a principal that is not the current player",
+			"claimed", claimed, "uri", r.RequestURI,
+			"note", "refused -- the REST surface has no session of its own, so only the console that just signed in over RMC may be acted on")
+		return 0, false
+	}
+	return current, true
+}
 
-	s.log.WarnContext(r.Context(), "unrecognised Uplay user identifier",
-		"userId", id, "uri", r.RequestURI,
-		"note", "expected the account GUID handed out by UbiAccountManagement.GetAccount")
-	return 0, false
+// currentPrincipal reports who this server currently believes is the player,
+// for the connection-less identity model the whole Uplay REST surface relies
+// on -- see store.CurrentPrincipal's own note on why that guess is sound.
+func (s *Service) currentPrincipal(ctx context.Context) (uint32, bool, error) {
+	if s.cfg.Store == nil {
+		return 0, false, nil
+	}
+	// Whoever last proved a password, before whoever the game last logged in.
+	// Both are guesses about who is sitting there, but a sign-in is a
+	// deliberate act and a login is not.
+	principal, found, err := s.cfg.Store.SignedInPrincipal(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	if !found {
+		principal, found, err = s.cfg.Store.CurrentPrincipal(ctx)
+		if err != nil {
+			return 0, false, err
+		}
+	}
+	return principal, found, nil
 }
 
 // write marshals a response.
