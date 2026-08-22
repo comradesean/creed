@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/comradesean/acb-server/internal/auth"
+	"github.com/comradesean/acb-server/internal/cxb"
 	"github.com/comradesean/acb-server/internal/dotenv"
 	"github.com/comradesean/acb-server/internal/gateway"
 	"github.com/comradesean/acb-server/internal/obs"
@@ -53,6 +54,15 @@ const serverPID = 0x1000
 // command line.
 const EnvAdvertise = "ACB_ADVERTISE"
 
+// EnvSettings names the setting that says what to serve as the game settings
+// archive: either a directory of block documents to build one from, or a
+// single .cxb file to serve as-is. There is deliberately no command-line flag
+// for this one -- see the resolution block in run() for why.
+const EnvSettings = "ACB_SETTINGS"
+
+// DefaultSettingsPath is what ACB_SETTINGS defaults to when unset.
+const DefaultSettingsPath = "assets/gamesettings"
+
 func main() {
 	// Ctrl-C, or a supervisor stopping the service, cancels this. Everything
 	// below is shut down through it rather than by killing the process, so that
@@ -72,8 +82,6 @@ func run(ctx context.Context) error {
 		authPort        = flag.Uint("auth-port", 21030, "UDP port for the authentication server")
 		rdvPort         = flag.Uint("rdv-port", 21031, "UDP port for the secure Rendez-Vous server")
 		captureTo       = flag.String("capture", "", "directory to record raw datagrams into")
-		storeDir        = flag.String("store", "store", "directory holding persistent store items such as the settings archive")
-		settings        = flag.String("settings", "assets/gamesettings", "directory of settings block documents to build the archive from; empty serves the store directory instead")
 		uplayFile       = flag.String("uplay-catalog", "assets/uplay/catalog.json", "Uplay reward catalog the game reads over UplayWin; keep this in step with uplayserver's -uplay-catalog, since it is the same file")
 		uplayM11        = flag.String("uplay-method11", "", "the string UplayWin method 11 answers with; the overlay keeps it, but what it means there is not established")
 		newsText        = flag.String("news", services.DefaultNewsText, "the item published to the news channel, shown on the game's title menu; empty publishes none. Usually set as "+services.EnvNewsText+" in .env instead")
@@ -133,6 +141,38 @@ func run(ctx context.Context) error {
 			*newsText, newsSource = v, "the environment"
 		} else if v, ok := envValues[services.EnvNewsText]; ok {
 			*newsText, newsSource = v, *envPath
+		}
+	}
+
+	// What to serve as the game settings archive: a directory of block
+	// documents to build one from, or a single .cxb file to serve as-is. This
+	// has no command-line flag on purpose -- it names a path, and paths belong
+	// in .env or the environment the same way -advertise's does, not typed
+	// fresh on every invocation.
+	settingsPath := DefaultSettingsPath
+	settingsSource := "the built-in default"
+	if v, ok := os.LookupEnv(EnvSettings); ok {
+		settingsPath, settingsSource = v, "the environment"
+	} else if v, ok := envValues[EnvSettings]; ok {
+		settingsPath, settingsSource = v, *envPath
+	}
+
+	// Mode is inferred from what the path IS, not a separate setting: a
+	// directory is built from, a file is served directly. store.Dir keeps the
+	// PersistentStore fallback lookup (for anything requested by a name other
+	// than the primary archive) pointed at the right place either way.
+	var settingsIsDir bool
+	storeDir := ""
+	if settingsPath != "" {
+		info, statErr := os.Stat(settingsPath)
+		if statErr != nil {
+			return fmt.Errorf("locating settings at %s (set by %s): %w", settingsPath, settingsSource, statErr)
+		}
+		settingsIsDir = info.IsDir()
+		if settingsIsDir {
+			storeDir = settingsPath
+		} else {
+			storeDir = filepath.Dir(settingsPath)
 		}
 	}
 
@@ -358,7 +398,7 @@ func run(ctx context.Context) error {
 	router := rmc.NewRouter()
 	router.Register(services.NewAuthentication(accounts, sealer).Service())
 	router.Register(services.NewSecure(stations).Service())
-	store := services.NewPersistentStore(*storeDir)
+	store := services.NewPersistentStore(storeDir)
 	router.Register(store.Service())
 	router.Register(services.NewGameInfo(store.SizeOf).Service())
 
@@ -588,16 +628,21 @@ func run(ctx context.Context) error {
 	sessions := services.NewSessions()
 	router.Register(services.NewGameSessionService(sessions, stations).Service())
 
-	// Build the archive from its sources at startup rather than serving
-	// whatever file happens to be lying in the store. The settings are rules
-	// people edit, and a stale archive on disk looks exactly like a current one
-	// until a client says otherwise.
+	// Serve the archive built from its sources at startup, or the archive
+	// itself if that's what ACB_SETTINGS names, rather than serving whatever
+	// file happens to be lying in the store. The settings are rules people
+	// edit, and a stale archive on disk looks exactly like a current one until
+	// a client says otherwise.
 	//
 	// A failure here is fatal on purpose. Falling back to the store would mean
 	// a broken edit silently serves yesterday's rules, which is the failure
 	// mode this is meant to remove.
-	if *settings != "" {
-		dir := services.ResolveDir(*settings)
+	switch {
+	case settingsPath == "":
+		// Explicitly opted out: nothing to build or serve.
+
+	case settingsIsDir:
+		dir := services.ResolveDir(settingsPath)
 
 		// Validate before building. Almost every way of breaking these
 		// documents is silent -- a misspelt field binds to a hash matching
@@ -636,20 +681,39 @@ func run(ctx context.Context) error {
 		built, err := settingsbuild.BuildCompressed(dir)
 		if err != nil {
 			return fmt.Errorf("building the settings archive from %s: %w "+
-				"(pass -settings= to serve the store directory instead)", dir, err)
+				"(set %s to a .cxb file to serve one directly instead)", dir, err, EnvSettings)
 		}
 		store.SetBuilt(built.Data, dir)
 		log.Info("built the settings archive",
 			"from", dir, "blocks", len(built.Blocks),
 			"bytes", len(built.Data), "trailer", built.TrailerID)
+
+	default:
+		// A single file: it is already a finished archive, not something to
+		// build. Parsed and served as-is, with no validation against the
+		// reflection schema -- there are no source documents here to check a
+		// field name or a brick reference against.
+		raw, err := os.ReadFile(settingsPath)
+		if err != nil {
+			return fmt.Errorf("reading settings archive %s: %w", settingsPath, err)
+		}
+		parsed, err := cxb.Parse(raw)
+		if err != nil {
+			return fmt.Errorf("%s does not parse as a settings archive: %w "+
+				"(set %s to a directory of block documents to build one instead)", settingsPath, err, EnvSettings)
+		}
+		store.SetBuilt(raw, settingsPath)
+		log.Info("serving the settings archive directly",
+			"from", settingsPath, "blocks", len(parsed.Entries),
+			"bytes", len(raw), "trailer", parsed.TrailerID)
 	}
 
 	if archives := store.Archives(); len(archives) > 0 {
 		log.Info("settings archives on disk", "dir", store.Dir, "archives", archives)
-	} else if *settings == "" {
+	} else if settingsPath == "" {
 		log.Warn("no settings archive found; the client will not reach the lobby",
 			"dir", store.Dir,
-			"fix", "place a gamesettings_*.cxb there, or pass -store or -settings")
+			"fix", fmt.Sprintf("set %s to a directory of block documents or a .cxb file", EnvSettings))
 	}
 
 	svcCfg := gateway.ServiceConfig{
