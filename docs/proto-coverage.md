@@ -22,22 +22,35 @@ than invented as a separate finding per call site.
 
 ## Summary
 
-| File | Total fields | Fully understood | Believed to be understood | Completely unknown |
-|---|---:|---:|---:|---:|
-| `prudp_packet.ksy` | 24 | 22 | 2 | 0 |
-| `rmc_message.ksy` | 23 | 23 | 0 | 0 |
-| `quazal_types.ksy` | 58 | 44 | 11 | 3 |
-| `rmc_bodies.ksy` | 188 | 157 | 17 | 14 |
-| `npticket.ksy` | 23 | 16 | 6 | 1 |
-| `cxb_archive.ksy` | 19 | 18 | 1 | 0 |
-| `scimitar_container.ksy` | 12 | 11 | 1 | 0 |
-| **Total** | **347** | **291** | **38** | **18** |
+**Recount, 2026-08-22.** The table below was wrong: it claimed 11 `quazal_types.ksy` +
+17 `rmc_bodies.ksy` "believed" fields (38 total), but a direct grep of the tier label actually
+written on each row of the per-file tables finds 32 "Believed to be understood" rows, not 38. The
+numbers below are that direct count, one row of a per-file table = one count, for every category in
+every file — not just the column that was known to be wrong — so a stale "fully understood" or
+"completely unknown" figure doesn't survive alongside the corrected one. The completely-unknown
+column was already right: it sums to 18, matching the independently-maintained punch list later in
+this document, which is the cross-check that this recount is the trustworthy one.
 
-Counts are of individual fields (`seq` entries and the `instances` that derive a reading from
-them), not of types — a type with nine fields contributes nine rows. Enum value sets are counted
-as one row per named value where each value carries distinct evidence (`session_attribute` in
-`quazal_types.ksy`), and as a single row where the values were established together as one finding
-(`packet_type`, `stream_type`, `protocol`, `result_code` in the transport and framing files).
+| File | Total rows | Fully understood | Believed to be understood | Completely unknown |
+|---|---:|---:|---:|---:|
+| `prudp_packet.ksy` | 25 | 23 | 2 | 0 |
+| `rmc_message.ksy` | 16 | 16 | 0 | 0 |
+| `quazal_types.ksy` | 49 | 36 | 10 | 3 |
+| `rmc_bodies.ksy` | 144 | 118 | 12 | 14 |
+| `npticket.ksy` | 22 | 16 | 5 | 1 |
+| `cxb_archive.ksy` | 17 | 16 | 1 | 0 |
+| `scimitar_container.ksy` | 10 | 9 | 1 | 0 |
+| **Total** | **283** | **234** | **31** | **18** |
+
+Counts are of table rows, not of underlying wire fields — a row that groups several fields sharing
+one piece of evidence (`result_range.offset / size`, an enum's whole named-value set) counts once,
+the same way the punch list and the per-file tables already present them. This is a different, more
+conservative convention than the one the previous version of this table claimed to use (individual
+`seq`/`instances` entries); recomputing under that finer-grained convention was not attempted here
+because several of its edge cases (how much an enum value set or a grouped row is worth) were never
+written down precisely enough to reproduce, which is itself most of why the old numbers had drifted.
+Row count is unambiguous and directly checkable with `grep -c` against each file's table, which is
+the property that matters for keeping this table honest going forward.
 
 ---
 
@@ -336,7 +349,7 @@ against `docs/authentication.md`.
 | Type | Field | Category | Purpose | Citation |
 |---|---|---|---|---|
 | root | `len_structure` | Fully understood | Structural length prefix. | `.ksy` inline |
-| root | `len_ticket` | Believed to be understood | Size of the ticket payload, distinct from `len_buffer`; the exact distinction between the two is flagged, not pinned to a consumer. | `.ksy` inline (flags the ambiguity itself) |
+| root | `len_ticket` | Fully understood | Structural — `m_uiTicketSize`, the client's own DDL-declared field name for `SonyNPTicket`; distinct from `len_buffer`, which is `qBuffer`'s own wire-length prefix on the field that follows it. | `docs/ddl/EBOOT.ddl.md`:826-833; `docs/ddl/mp_scimitar_fin.ddl.md`:577-584 |
 | root | `len_buffer` | Fully understood | Structural size prefix driving the `ticket` read. | `.ksy` inline; `authentication.md`:130 |
 | root | `ticket` | Fully understood | Authentication — the PSN ticket body. | `authentication.md`:122-168 |
 | `ticket_body` | `version` | Fully understood | Authentication — format-version tag (2.1, `0x21010000`) confirming which layout follows. | `.ksy` inline |
@@ -345,15 +358,15 @@ against `docs/authentication.md`.
 | `field` | `field_type` | Fully understood | Structural — tag selecting interpretation of `data`. | `.ksy`; enum `field_type` |
 | `field` | `len_data` | Fully understood | Structural length prefix. | `.ksy` |
 | `field` | `data` | Fully understood | Authentication — carries the positional body fields (see below). | `.ksy`; `authentication.md`:155-165 |
-| body field 0 (serial) | — | Believed to be understood | Authentication — ticket serial number; plausibly anti-replay/uniqueness, not tied to a client consumer. | `.ksy`:90; `authentication.md`:158 |
-| body field 1 (issuer identifier) | — | Believed to be understood | Authentication — identifies the ticket issuer (`np` vs. RPCN). | `.ksy`:91; `authentication.md`:159 |
-| body field 2 (issued at) | — | Believed to be understood | Authentication — ticket issuance timestamp, presumably the validity window's start. | `.ksy`:92; `authentication.md`:161 |
+| body field 0 (serial) | — | Believed to be understood | Authentication — ticket serial number; plausibly anti-replay/uniqueness. Checked and confirmed structurally uncheckable further: the client's own DDL tree declares the whole ticket as an opaque `qBuffer` (no nested DDL type for the TLV body), and neither binary parses this field at all — this is Sony's format, decoded only by system software before the game sees it. Would need Sony's own NP ticket documentation or a live capture, not more binary reading. | `.ksy`:90; `authentication.md`:158; DDL negative finding, `authentication.md` "PlayStation Network tickets" |
+| body field 1 (issuer identifier) | — | Believed to be understood | Authentication — identifies the ticket issuer (`np` vs. RPCN). Same DDL-confirmed ceiling as field 0: the client never decodes its own ticket body. | `.ksy`:91; `authentication.md`:159; DDL negative finding |
+| body field 2 (issued at) | — | Believed to be understood | Authentication — ticket issuance timestamp, presumably the validity window's start. Same DDL-confirmed ceiling as field 0. | `.ksy`:92; `authentication.md`:161; DDL negative finding |
 | body field 3 (expires at) | — | Fully understood | Authentication — validity window end; documented as a fifteen-minute window. | `.ksy`:93; `authentication.md`:165 |
 | body field 4 (numeric account identifier) | — | Fully understood | Authentication — the stable per-account key, used elsewhere for the `SonyNP` principal mapping. | `.ksy`:94-95; `authentication.md`:119-121 |
 | body field 5 (online ID) | — | Fully understood | Authentication/notification — the visible player name shown to other players. | `.ksy`:96; `authentication.md`:158; corroborated by `field-semantics.md`'s `SceNpId` section |
-| body field 6 (region) | — | Believed to be understood | Game logic/notification — a locale/region tag (e.g. `"br"`); no consumer found. | `.ksy`:97; `authentication.md`:159 |
-| body field 7 (domain) | — | **Completely unknown** | No purpose stated beyond an example value (`"un"`). | `.ksy`:98; `authentication.md`:160 |
-| body field 8 (service ID) | — | Believed to be understood | Authentication — identifies the title/service (`UP0001-BLUS30537_00`); presumably scopes the ticket to this game server-side. | `.ksy`:99; `authentication.md`:161 |
+| body field 6 (region) | — | Believed to be understood | Game logic/notification — a locale/region tag (e.g. `"br"`). Same DDL-confirmed ceiling as field 0. | `.ksy`:97; `authentication.md`:159; DDL negative finding |
+| body field 7 (domain) | — | **Completely unknown** | No purpose stated beyond an example value (`"un"`). Same DDL-confirmed ceiling as field 0 — this one was already correctly tiered, since even the example value's meaning is unstated. | `.ksy`:98; `authentication.md`:160; DDL negative finding |
+| body field 8 (service ID) | — | Believed to be understood | Authentication — identifies the title/service (`UP0001-BLUS30537_00`); presumably scopes the ticket to this game server-side. Same DDL-confirmed ceiling as field 0. | `.ksy`:99; `authentication.md`:161; DDL negative finding |
 | body field 9 (status) | — | Fully understood | Authentication — account health flag; zero is healthy. | `.ksy`:100; `authentication.md`:161 |
 | footer (issuer name) | — | Fully understood | Authentication — distinguishes real Sony (`np`) from RPCS3's RPCN, which is why the ticket signature proves nothing under emulation. | `.ksy`:102-103; `authentication.md`:167-168 |
 | footer (signature) | — | Fully understood (as a negative finding) | Explicitly documented as not verifiable and proving nothing under RPCS3 — a complete finding in the project's own terms. | `authentication.md`:167-168; `.ksy` doc block |
@@ -448,7 +461,7 @@ list is in the per-file tables above.
 | `rmc_bodies.ksy` | `stat_container.player_name` | Plausible from name and type; no address citation |
 | `rmc_bodies.ksy` | `get_rewards_request.offset/count/kind` | Purpose inferred from the one observed value each (0, 100, `"Code"`); never varied to confirm |
 | `rmc_bodies.ksy` | `news_channel_response.channel/name/locale/subscribable` | Values explicitly "taken from the reference server," not from this game's binary or a capture |
-| `npticket.ksy` | body fields 0, 1, 2, 6, 8 (serial, issuer, issued-at, region, service ID) | Plausible authentication roles from position and example value; no client consumer traced |
+| `npticket.ksy` | body fields 0, 1, 2, 6, 8 (serial, issuer, issued-at, region, service ID) | Plausible authentication roles from position and example value; confirmed (via the client's own DDL tree for `SonyNPTicket`) that the client never decodes its own ticket body at all, so no client consumer can exist to find — resolving these needs Sony's NP ticket documentation or a live capture, not more binary reading |
 | `cxb_archive.ksy` / `scimitar_container.ksy` | `version` | Read, presumably gates parsing; unlike `compression` (cited dispatch table) or `flag` (cited branch), no citation ties a version mismatch to any client behavior |
 
 ---

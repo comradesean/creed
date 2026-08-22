@@ -132,6 +132,21 @@ u16  buffer length
 ...  the ticket
 ```
 
+`ticket size` and `buffer length` are not the same field duplicated: the client's own embedded DDL
+tree for `SonyNPTicket` (`Client/SonyNP/SonyNPTicketDDL.cpp`, present in both `EBOOT.elf` and
+`mp_scimitar_fin.elf`; `docs/ddl/EBOOT.ddl.md`:826-833, `docs/ddl/mp_scimitar_fin.ddl.md`:577-584)
+declares exactly two fields — `uint32 m_uiTicketSize`, then `qBuffer m_oBuffer` — so `ticket size` is
+the DDL-declared field and `buffer length` is `qBuffer`'s own wire-length prefix on the bytes that
+follow it. The same tree also settles what the client does with the ticket body: `m_oBuffer` is a
+plain `qBuffer`, not a further DDL type, so the client has **no reflection-based reader for the TLV
+body at all** — it hands the whole ticket to `Secure.RegisterEx` as opaque bytes and never decodes
+its own fields. That is a checked negative finding, not an unsearched one: neither binary contains a
+comparison against the ticket's section markers (`0x3000`/`0x3002`) or any other per-field parsing of
+this ticket. A purpose for an individual body field (serial, issuer, issued-at, region, domain,
+service ID) would have to come from Sony's own NP ticket documentation, outside this project's
+sources, or from a live capture correlating a field's value with an observed server-side effect —
+not from further reading of this game's binary, which structurally cannot answer the question.
+
 The ticket is Sony's format, **big endian**:
 
 ```

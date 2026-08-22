@@ -21,10 +21,20 @@ seq:
     doc: Covers everything after this field.
   - id: len_ticket
     type: u4
+    doc: |
+      m_uiTicketSize in the client's own embedded DDL tree for SonyNPTicket
+      (Client/SonyNP/SonyNPTicketDDL.cpp, present in both EBOOT.elf and
+      mp_scimitar_fin.elf: docs/ddl/EBOOT.ddl.md:826-833,
+      docs/ddl/mp_scimitar_fin.ddl.md:577-584). The type has exactly two DDL
+      fields, uint32 m_uiTicketSize then qBuffer m_oBuffer -- so this field
+      and len_buffer below are not redundant by accident, they are two
+      independently-declared lengths: this one a plain uint32 the DDL names
+      as the ticket size, the other qBuffer's own u16 wire-length prefix.
   - id: len_buffer
     type: u2
     doc: |
-      Named separately from the ticket size above, which is a distinct field.
+      qBuffer's own length prefix (m_oBuffer in the DDL tree above), distinct
+      from the DDL-declared m_uiTicketSize/len_ticket field it follows.
   - id: ticket
     type: ticket_body
     size: len_buffer
@@ -103,3 +113,18 @@ doc-ref: |
   under RPCS3, followed by the signature.
 
   Strings are fixed width and padded with NULs, so the padding must be trimmed.
+
+  None of these ten positional body fields (serial, issuer, issued-at, region,
+  domain, service ID) has a consumer in the client's own code, and that is now
+  a checked negative finding rather than an unsearched one: the client's DDL
+  tree for SonyNPTicket (Client/SonyNP/SonyNPTicketDDL.cpp, both EBOOT.elf and
+  mp_scimitar_fin.elf) declares the whole ticket as a plain qBuffer -- opaque
+  bytes, no nested DDL type -- so the client has no reflection-based reader for
+  this TLV body at all, and a string search of both binaries for the ticket's
+  section markers (0x3000/0x3002) or any per-field parsing turns up nothing.
+  The ticket is Sony's own format, produced by the PS3 system software before
+  the game ever sees it and forwarded verbatim; the game does not decode it,
+  which is exactly what the DDL tree says. A field-by-field purpose for the
+  body would have to come from Sony's NP ticket documentation (outside this
+  project's sources) or a live capture that correlates a field's value with an
+  observed server-side effect -- not from more reading of this game's binary.
