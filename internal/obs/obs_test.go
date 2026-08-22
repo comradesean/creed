@@ -137,6 +137,37 @@ func TestLogFileIsNamedForTheRunStamp(t *testing.T) {
 	}
 }
 
+// Two binaries sharing one -log-dir -- cmd/acbserver and cmd/uplayserver, in
+// Docker -- can start within the same second, so the stamp alone does not
+// make the filename unique between them. Without Prefix distinguishing them,
+// the second process's os.Create truncates the first process's file instead
+// of merely failing to open its own.
+func TestPrefixKeepsTwoBinariesFromColliding(t *testing.T) {
+	dir := t.TempDir()
+
+	game, err := Setup(Options{Dir: dir, Stamp: "20260811-160137", Prefix: "acbserver", Console: new(bytes.Buffer)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer game.Close()
+
+	web, err := Setup(Options{Dir: dir, Stamp: "20260811-160137", Prefix: "uplayserver", Console: new(bytes.Buffer)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer web.Close()
+
+	if game.Path == web.Path {
+		t.Fatalf("both processes wrote to %s", game.Path)
+	}
+	if filepath.Base(game.Path) != "acbserver-20260811-160137.log" {
+		t.Errorf("game log file is %s, want the acbserver- prefix", game.Path)
+	}
+	if filepath.Base(web.Path) != "uplayserver-20260811-160137.log" {
+		t.Errorf("web log file is %s, want the uplayserver- prefix", web.Path)
+	}
+}
+
 func TestSetupWritesToBothConsoleAndFile(t *testing.T) {
 	dir := t.TempDir()
 	var console bytes.Buffer

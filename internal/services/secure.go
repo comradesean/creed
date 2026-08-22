@@ -95,7 +95,7 @@ func (s *Secure) registerResponse(ctx *rmc.Context, urls []*qtypes.StationURL, l
 
 	attrs := []any{
 		"peer", ctx.Peer,
-		"pid", pid,
+		"principal", pid,
 		"connectionID", station.ConnectionID,
 		"public", public.String(),
 	}

@@ -57,6 +57,10 @@ services:
     volumes:
       - ./assets:/app/assets
       - ./data:/app/data
+      # Without this, uplayserver's per-run log is written inside the
+      # container and lost on every restart -- half the cross-process debugging
+      # trail acbserver's own log (mounted above) already survives.
+      - ./logs:/app/logs
     depends_on:
       # Not a startup-order guarantee the client needs -- RPCS3 retries its
       # own bootstrap request -- just avoids advertising a port acbserver

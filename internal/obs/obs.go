@@ -100,6 +100,19 @@ type Options struct {
 	// AddSource records the file and line that emitted each record. Useful
 	// when a message turns out to be ambiguous about which path produced it.
 	AddSource bool
+
+	// Prefix names the per-run log file, as "<Prefix>-<stamp>.log". Empty
+	// keeps the original "acbserver" name.
+	//
+	// This has to distinguish binaries, not just runs: cmd/acbserver and
+	// cmd/uplayserver can share one -log-dir (Docker mounts the same host
+	// directory for both, so their logs sit together for cross-process
+	// debugging), and both can start within the same second, so the stamp
+	// alone does not make the filename unique between them. Without this
+	// they raced on one path -- os.Create truncates, so the second process to
+	// open it did not just fail to log, it silently destroyed the first
+	// process's log for that run.
+	Prefix string
 }
 
 // Logger is a configured logger together with the file it is writing to.
@@ -159,7 +172,11 @@ func Setup(opts Options) (*Logger, error) {
 		if err := os.MkdirAll(opts.Dir, 0o755); err != nil {
 			return nil, fmt.Errorf("creating log directory %s: %w", opts.Dir, err)
 		}
-		path = filepath.Join(opts.Dir, "acbserver-"+stamp+".log")
+		prefix := opts.Prefix
+		if prefix == "" {
+			prefix = "acbserver"
+		}
+		path = filepath.Join(opts.Dir, prefix+"-"+stamp+".log")
 		f, err := os.Create(path)
 		if err != nil {
 			return nil, fmt.Errorf("creating log file: %w", err)
@@ -186,6 +203,62 @@ func Setup(opts Options) (*Logger, error) {
 	slog.SetDefault(log)
 
 	return &Logger{Logger: log, Path: path, Stamp: stamp, closer: closer}, nil
+}
+
+// SetupFromFlags builds a Logger from the five flags every binary in this
+// project exposes for logging -- -log-dir, -log-format, -log-source, -v and
+// -trace -- so that cmd/acbserver and cmd/uplayserver share one
+// implementation of what those flags mean instead of each carrying its own
+// copy that could drift.
+//
+// The flags themselves stay declared in each main, since their help text
+// differs by one string (what -trace's firehose actually contains differs
+// between a PRUDP server and an HTTP one) and each binary's flag block reads
+// better kept alongside its other flags. This is everything downstream of
+// parsing them.
+//
+// prefix names the caller for Options.Prefix -- pass the binary's own name
+// ("acbserver", "uplayserver"), not a shared default, since the two are
+// expected to share one -log-dir.
+func SetupFromFlags(logDir, logFormat string, addSource, verbose, trace bool, prefix string) (*Logger, error) {
+	format, err := ParseFormat(logFormat)
+	if err != nil {
+		return nil, err
+	}
+
+	// Three tiers, because they answer different questions. Info is what the
+	// server decided. Debug is why. Trace is the traffic itself, which is
+	// continuous on a live connection and would bury the other two.
+	level := slog.LevelInfo
+	switch {
+	case trace:
+		level = LevelTrace
+	case verbose:
+		level = slog.LevelDebug
+	}
+
+	// Stamp is left for Setup to generate: every caller wants a fresh one for
+	// its own run, and Logger.Stamp hands it back for anything else in that
+	// run -- a capture file, most notably -- that needs to share it.
+	logger, err := Setup(Options{
+		Level:     level,
+		Format:    format,
+		Dir:       logDir,
+		AddSource: addSource,
+		Prefix:    prefix,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	if logger.Path != "" {
+		// Not "level": slog writes the record's own level under that key, and a
+		// second one collides with it -- silently in text, and as a duplicate
+		// key in JSON, where a parser keeps whichever it saw last.
+		logger.Info("writing a copy of this log", "file", logger.Path, "format", format, "minLevel", level)
+	}
+
+	return logger, nil
 }
 
 // replaceAttr names the custom level so it does not render as an offset from a

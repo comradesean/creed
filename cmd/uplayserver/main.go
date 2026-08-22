@@ -83,40 +83,13 @@ func run(ctx context.Context) error {
 	)
 	flag.Parse()
 
-	format, err := obs.ParseFormat(*logFormat)
-	if err != nil {
-		return err
-	}
-
-	level := slog.LevelInfo
-	switch {
-	case *trace:
-		level = obs.LevelTrace
-	case *verbose:
-		level = slog.LevelDebug
-	}
-
-	stamp := obs.NewStamp()
-
-	logger, err := obs.Setup(obs.Options{
-		Level:     level,
-		Format:    format,
-		Dir:       *logDir,
-		Stamp:     stamp,
-		AddSource: *logSource,
-	})
+	logger, err := obs.SetupFromFlags(*logDir, *logFormat, *logSource, *verbose, *trace, "uplayserver")
 	if err != nil {
 		return err
 	}
 	defer logger.Close()
 
 	log := logger.Logger
-	if logger.Path != "" {
-		// Not "level": slog writes the record's own level under that key, and a
-		// second one collides with it -- silently in text, and as a duplicate
-		// key in JSON, where a parser keeps whichever it saw last.
-		log.Info("writing a copy of this log", "file", logger.Path, "format", format, "minLevel", level)
-	}
 
 	// Settings come from .env, so this has to happen before anything reads one.
 	// Precedence is command line, then a real environment variable, then the

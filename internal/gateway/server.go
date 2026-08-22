@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 
@@ -148,6 +149,20 @@ func (s *Server) Send(peer net.Addr, data []byte) error {
 }
 
 func (s *Server) handleDatagram(ctx context.Context, peer *net.UDPAddr, data []byte) {
+	// This runs on the read loop, not its own goroutine, so an unrecovered
+	// panic here would take the whole endpoint down over one datagram -- and
+	// an adversarial or merely malformed one is exactly the input a peer
+	// controls. Recovering and logging keeps the loop alive to serve every
+	// other peer; the datagram that caused it is simply dropped, same as one
+	// that fails to decode.
+	defer func() {
+		if rec := recover(); rec != nil {
+			s.log().ErrorContext(ctx, "panic handling datagram",
+				"endpoint", s.Name, "peer", peer, "bytes", len(data),
+				"recover", rec, "stack", string(debug.Stack()))
+		}
+	}()
+
 	// Record first. If decoding is wrong or panics, the bytes are still safe.
 	if s.Capture != nil {
 		if err := s.Capture.Record(Inbound, peer.String(), data); err != nil {

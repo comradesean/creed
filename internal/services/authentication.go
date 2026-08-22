@@ -105,7 +105,7 @@ func (a *Authentication) login(ctx *rmc.Context, req *rmc.Message) ([]byte, erro
 
 	ctx.Logger().Info("login",
 		"peer", ctx.Peer, "vport", ctx.VPort,
-		"name", name, "pid", account.PID)
+		"name", name, "principal", account.PID)
 
 	return a.loginResponse(ctx, account)
 }
@@ -144,7 +144,7 @@ func (a *Authentication) loginEx(ctx *rmc.Context, req *rmc.Message) ([]byte, er
 
 	ctx.Logger().Info("login (extended)",
 		"peer", ctx.Peer, "vport", ctx.VPort,
-		"name", name, "pid", account.PID, "customData", className)
+		"name", name, "principal", account.PID, "customData", className)
 
 	return a.loginResponse(ctx, account)
 }

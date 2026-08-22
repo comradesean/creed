@@ -178,7 +178,7 @@ func (c *Connection) identify(pid uint32, name string) {
 	}
 	c.PrincipalID = pid
 	c.Name = name
-	c.Log = c.logLocked().With("pid", pid, "player", name)
+	c.Log = c.logLocked().With("principal", pid, "player", name)
 }
 
 // logger returns this connection's scoped logger.
@@ -603,7 +603,7 @@ func (h *Handshake) onConnect(ctx context.Context, peer net.Addr, p *prudp.Packe
 
 	log.InfoContext(ctx, "CONNECT",
 		"vport", p.Source,
-		"pid", challenge.PrincipalID, "cid", challenge.ConnectionID,
+		"principal", challenge.PrincipalID, "cid", challenge.ConnectionID,
 		"challenge", fmt.Sprintf("%#08x", challenge.Challenge),
 		"answer", fmt.Sprintf("%#08x", answer),
 		"ticketBody", len(payload.TicketBody), "fromTicket", sealed)

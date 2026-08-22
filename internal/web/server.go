@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"time"
 )
 
@@ -39,6 +40,26 @@ func New(log *slog.Logger) *Server {
 
 // Mux returns the mux services register their routes on.
 func (s *Server) Mux() *http.ServeMux { return s.mux }
+
+// recover wraps a handler so that a panic becomes a 500 through this
+// package's own logger instead of net/http's built-in per-connection
+// recovery, which writes an unformatted stack trace to the stdlib log
+// package's default output -- outside obs's structured pipeline and outside
+// the per-run log file, so a panic here would otherwise be the one failure
+// this server cannot actually show you.
+func (s *Server) recover(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				s.log.ErrorContext(r.Context(), "panic handling request",
+					"remote", r.RemoteAddr, "method", r.Method, "uri", r.RequestURI,
+					"recover", rec, "stack", string(debug.Stack()))
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
 
 func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {
 	// Log these loudly: an unexpected request is usually the client asking for
@@ -72,7 +93,7 @@ func (s *Server) Serve(ctx context.Context, addr string) error {
 // worth finishing rather than cutting off.
 func (s *Server) ServeListener(ctx context.Context, ln net.Listener) error {
 	srv := &http.Server{
-		Handler: s.mux,
+		Handler: s.recover(s.mux),
 		// The client opens a connection per request and can be slow to send it.
 		ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout:       60 * time.Second,

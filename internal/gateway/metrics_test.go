@@ -261,7 +261,7 @@ func TestIdentityIsFoldedIntoTheConnectionLogger(t *testing.T) {
 	recs := records(t, &buf)
 	if before := find(recs, "before"); before == nil {
 		t.Fatal("the first line was not logged")
-	} else if _, ok := before["pid"]; ok {
+	} else if _, ok := before["principal"]; ok {
 		t.Error("a principal was reported before the client said who it was")
 	}
 
@@ -269,8 +269,8 @@ func TestIdentityIsFoldedIntoTheConnectionLogger(t *testing.T) {
 	if after == nil {
 		t.Fatal("the second line was not logged")
 	}
-	if after["pid"] != float64(0x2E5FF0) {
-		t.Errorf("pid = %v, want the one just established", after["pid"])
+	if after["principal"] != float64(0x2E5FF0) {
+		t.Errorf("principal = %v, want the one just established", after["principal"])
 	}
 	if after["player"] != "Ezio" {
 		t.Errorf("player = %v, want Ezio", after["player"])

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"runtime/debug"
 	"time"
 
 	"github.com/comradesean/acb-server/internal/obs"
@@ -168,6 +169,16 @@ func (h *Handshake) sendRMC(ctx context.Context, log *slog.Logger, r Responder, 
 	// the receive path: blocking there would drop the acknowledgements the
 	// client sends back during the transfer.
 	go func() {
+		// This goroutine has no caller left to propagate a panic to by the
+		// time it runs, so an unrecovered one here is silent right up until it
+		// crashes the whole process. Recover and log instead: the one transfer
+		// is lost, not the server.
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.ErrorContext(ctx, "panic in fragmented send",
+					"recover", rec, "stack", string(debug.Stack()))
+			}
+		}()
 		if err := h.sendFragments(ctx, log, r, peer, conn, req, body); err != nil {
 			log.ErrorContext(ctx, "fragmented send failed", "err", err)
 		}

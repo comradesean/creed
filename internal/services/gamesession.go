@@ -470,7 +470,7 @@ func (g *GameSessionService) registerURLs(ctx *rmc.Context, req *rmc.Message) ([
 	session, ok := g.Sessions.ByHost(pid)
 	if !ok {
 		ctx.Logger().Warn("addresses published by a player hosting nothing",
-			"peer", ctx.Peer, "pid", pid)
+			"peer", ctx.Peer, "principal", pid)
 		return nil, nil
 	}
 	session.HostURL = urls

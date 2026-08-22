@@ -95,46 +95,18 @@ func run(ctx context.Context) error {
 	)
 	flag.Parse()
 
-	format, err := obs.ParseFormat(*logFormat)
-	if err != nil {
-		return err
-	}
-
-	// Three tiers, because they answer different questions. Info is what the
-	// server decided. Debug is why. Trace is the traffic itself, which is
-	// continuous on a live connection and would bury the other two.
-	level := slog.LevelInfo
-	switch {
-	case *trace:
-		level = obs.LevelTrace
-	case *verbose:
-		level = slog.LevelDebug
-	}
-
-	// One stamp for the whole run, shared with the captures below. A log and a
-	// capture that carry the same stamp are known to be two halves of the same
-	// session, which is the thing that makes them worth reading together.
-	stamp := obs.NewStamp()
-
-	logger, err := obs.Setup(obs.Options{
-		Level:     level,
-		Format:    format,
-		Dir:       *logDir,
-		Stamp:     stamp,
-		AddSource: *logSource,
-	})
+	logger, err := obs.SetupFromFlags(*logDir, *logFormat, *logSource, *verbose, *trace, "acbserver")
 	if err != nil {
 		return err
 	}
 	defer logger.Close()
 
 	log := logger.Logger
-	if logger.Path != "" {
-		// Not "level": slog writes the record's own level under that key, and a
-		// second one collides with it -- silently in text, and as a duplicate
-		// key in JSON, where a parser keeps whichever it saw last.
-		log.Info("writing a copy of this log", "file", logger.Path, "format", format, "minLevel", level)
-	}
+
+	// The captures below reuse this run's stamp, so that a log and a capture
+	// carrying the same one are known to be two halves of the same session --
+	// which is the thing that makes them worth reading together.
+	stamp := logger.Stamp
 
 	// Settings come from .env, so this has to happen before anything reads one.
 	// Precedence is command line, then a real environment variable, then the
