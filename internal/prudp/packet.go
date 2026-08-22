@@ -175,6 +175,9 @@ type Packet struct {
 	Type   PacketType
 	Flags  Flags
 
+	// SessionID is the transport substream id (protos/prudp_packet.ksy calls
+	// it connection_session_id) -- unrelated to quazal_types.ksy's
+	// session_key.session_id, the 4-byte game-session instance id.
 	SessionID  uint8
 	Signature  uint32
 	SequenceID uint16

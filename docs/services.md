@@ -383,10 +383,10 @@ helper at `0x15bd208` and reading back the identifier each passes.
 | 6 | currently occupied private slots | established |
 | 0x32 | free public slots, `3 − 5` — the client derives this itself | established |
 | 0x33 | free private slots, `4 − 6` — likewise | established |
-| 0x64 | settings archive checksum; the client sends the archive's trailer identifier | id only |
+| 0x64 | opaque caller value; not a checksum despite the old name -- echoed back unexamined | id only |
 | 0x65 | map | id only |
 | 0x66 | the local player's level **band** | established |
-| 0x67 | — | id only |
+| 0x67 | the fourth match-quality axis, beside country and level band; the data it carries is unidentified | id only |
 | 0x68 | ISO-3166 country index, into the 110-entry table at `0x021aa12c` | established |
 | 0x69, 0x6A | minimum and maximum level **band** | established |
 | 0x6B | constant 1 | value only |

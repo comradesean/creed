@@ -64,7 +64,7 @@ primary cross-reference.
 | `prudp_packet` | `source_vport` | Fully understood | Authentication/routing. Identifies which of the two independent virtual connections (player/telemetry) and stream type the packet belongs to; used to match acks and demux sequence counters. | `transport.md` "Virtual ports"; `.ksy` comment |
 | `prudp_packet` | `dest_vport` | Fully understood | Routing. Destination virtual port. | `transport.md` "Virtual ports" |
 | `prudp_packet` | `type_and_flags` | Fully understood | Game logic. Packet type (SYN/CONNECT/DATA/...) plus reliability flags; drives client dispatch and retransmission. | `transport.md` "Types"/"Flags"; `0x14569e8` |
-| `prudp_packet` | `session_id` | Fully understood | Authentication. Identifies the logical session on a virtual port; a CONNECT with a differing session id is rejected (`0x80050009`) and the connection closed. | `transport.md` "Three gates"; `0x146c3ac` |
+| `prudp_packet` | `connection_session_id` | Fully understood | Authentication. Identifies the logical session on a virtual port; a CONNECT with a differing session id is rejected (`0x80050009`) and the connection closed. Unrelated to `quazal_types.ksy`'s `session_key.session_id`, the 4-byte game-session instance id. | `transport.md` "Three gates"; `0x146c3ac` |
 | `prudp_packet` | `signature` | Fully understood | Authentication. Connection signature the peer must echo; server derives it from `(udp_port<<16)\|ipv4`, no stored state. | `transport.md` "The connection signature is our own address"; `0x1422410` |
 | `prudp_packet` | `sequence_id` | Fully understood | Game logic/reliability. Per-substream sequence number (player/telemetry × reliable/unreliable = four counters) gating delivery order and reassembly. | `transport.md` "Sequence numbering"; `0x146c664`/`0x146c408` |
 | `prudp_packet` | `connection_signature` | Fully understood | Authentication. Present on SYN/CONNECT; server's own signature returned at SYN, expected quoted back afterward. | `transport.md` "Connection lifecycle" |
@@ -81,7 +81,7 @@ primary cross-reference.
 | `connect_payload` | `len_sealed` | Fully understood | Structural length prefix (includes the trailing HMAC). | `.ksy` doc |
 | `connect_payload` | `ciphertext` | Fully understood | Authentication. RC4-encrypted `connect_challenge` under the session key. | `transport.md` "The CONNECT challenge" |
 | `connect_payload` | `hmac` | Believed to be understood | Authentication (presumed). Read as an integrity/authenticity tag by shape; no citation shows it is actually verified, or names the algorithm. | no consumer citation found |
-| `connect_challenge` | `principal_id` | Fully understood | Authentication. Client's account/session principal identifier. | `transport.md` "The CONNECT challenge" |
+| `connect_challenge` | `principal` | Fully understood | Authentication. Client's account/session principal identifier. | `transport.md` "The CONNECT challenge" |
 | `connect_challenge` | `connection_id` | Believed to be understood | Authentication (presumed). Assumed to be a connection/session identifier tied to the ticket; not traced to a consuming instruction. | no address citation found |
 | `connect_challenge` | `challenge` | Fully understood | Authentication. Server must reply with `challenge + 1` to prove it holds the session key. | `transport.md` "The CONNECT challenge" |
 | enum `packet_type` (8 values) | — | Fully understood | Game logic. Recovered from the client's packet-name jump table. | `.ksy` comment; `0x14569e8`–`0x1456b68` |
@@ -143,14 +143,14 @@ here; see the note at the top of this document about not re-litigating usage sit
 | `gathering` | `min_participants` | Fully understood | Game logic — lower capacity bound. | `.ksy` structural; concrete values inferred from `ref/acb-rdv` |
 | `gathering` | `max_participants` | Fully understood | Game logic — upper capacity bound. | `.ksy` structural; concrete values inferred from `ref/acb-rdv` |
 | `gathering` | `participation_policy` | Believed to be understood | Game logic — how one joins. Names are the reference server's; only values 1 and 9 are confirmed as what the client itself writes (`SetDefaults` at `0x13d7774`, `NewsChannel::Reset` at `0x13e6e8c`), and no policy enum exists in the binary to corroborate the rest. | `.ksy` comment (explicit) |
-| `gathering` | `policy_argument` | **Completely unknown** | No purpose documented. Layout confirmed by the decoder/encoder pair but nothing in the binary tests the value. | `.ksy` comment (explicit: "not established... nothing in the binary tests any of them") |
-| `gathering` | `flags` | **Completely unknown** | Same as `policy_argument`. | `.ksy` comment |
-| `gathering` | `state` | **Completely unknown** | Same as `policy_argument`. | `.ksy` comment |
+| `gathering` | `unknown_policy_argument` | **Completely unknown** | No purpose documented. Layout confirmed by the decoder/encoder pair but nothing in the binary tests the value. | `.ksy` comment (explicit: "not established... nothing in the binary tests any of them") |
+| `gathering` | `unknown_flags` | **Completely unknown** | Same as `unknown_policy_argument`. | `.ksy` comment |
+| `gathering` | `unknown_state` | **Completely unknown** | Same as `unknown_policy_argument`. | `.ksy` comment |
 | `gathering` | `description` | Fully understood | Notification/game logic — display text for the gathering. | `.ksy`; `services.md`:197 |
 | `session_property` | `id` | Fully understood | Game logic — selects which of the ~20 matchmaking attributes this is; see `session_attribute` below. | `.ksy` extensive comment |
 | `session_property` | `value` | Fully understood | Game logic — its meaning is entirely determined by `id`; that dependency, and what each `id` does with it, is the documented finding. | `.ksy` extensive comment |
 | `session_key` | `type_id` | Fully understood | Game logic/routing — the session's type. | `services.md`; `rmc_bodies.ksy` usage (`session_search_result.key` etc.) |
-| `session_key` | `session_id` | Fully understood | Authentication/routing — the session instance. | `services.md` |
+| `session_key` | `session_id` | Fully understood | Authentication/routing — the session instance (the 4-byte game-session instance id; not `prudp_packet`'s `connection_session_id`, an unrelated 1-byte transport substream id). | `services.md` |
 | enum `session_attribute` `0x00 query_mode` | — | Fully understood | Game logic — gates whether a search request is valid at all; the client refuses to search while this word is zero. | `.ksy` comment; `0x13b607c` |
 | enum `session_attribute` `0x03 max_public_slots` | — | Fully understood | Game logic — capacity; the PUBLIC/RANKED/PRIVATE writer branches differ only in whether the slot count goes to id 3 or 4. | `.ksy` comment |
 | enum `session_attribute` `0x04 max_private_slots` | — | Fully understood | Game logic — capacity, private pool. | `.ksy` comment |
@@ -161,7 +161,7 @@ here; see the note at the top of this document about not re-litigating usage sit
 | enum `session_attribute` `0x64 opaque_caller_value` | — | Fully understood | Game logic — an opaque u32 chosen by whoever creates the session; not a checksum despite its old name. Echo what the client sent. | `.ksy` comment (explicit, refutes the old "settings archive checksum" theory) |
 | enum `session_attribute` `0x65 map` | — | Believed to be understood | Game logic — plausibly the map identifier; appears in the create-session and required-attribute sets, no dedicated consumer citation. | `.ksy` comment |
 | enum `session_attribute` `0x66 level_band` | — | Fully understood | Game logic — matchmaking band 0–6 indexing the table at `0x20d1520`; a search with no restriction spans the whole range. | `.ksy` comment (extensive) |
-| enum `session_attribute` `0x67 unnamed_0x67` | — | Believed to be understood | Game logic — established as the fourth quality-of-match axis beside country and level band, retained on the session summary for match setup; the concrete data it carries (what the registry holds) could not be identified — no allocation tag, no vtable type name. | `.ksy` comment (explicit: "stays blank until it is known") |
+| enum `session_attribute` `0x67 match_quality_axis_4` | — | Believed to be understood | Game logic — established as the fourth quality-of-match axis beside country and level band, retained on the session summary for match setup; the concrete data it carries (what the registry holds) could not be identified — no allocation tag, no vtable type name. | `.ksy` comment (explicit: "stays blank until it is known") |
 | enum `session_attribute` `0x68 country_index` | — | Fully understood | Game logic — index into a 111-entry ISO-3166 table. | `.ksy` comment; `0x21aa12c`, `0x14d238` |
 | enum `session_attribute` `0x69 level_band_minimum` | — | Fully understood | Game logic — search bound on `0x66`. | `.ksy` comment |
 | enum `session_attribute` `0x6a level_band_maximum` | — | Fully understood | Game logic — search bound on `0x66`. | `.ksy` comment |
@@ -272,7 +272,7 @@ Cross-referenced against `docs/services.md`, `docs/field-semantics.md`, `docs/ac
 | `sce_np_id` | `name` | Fully understood | Authentication — 16-character PSN online-ID handle. | `field-semantics.md`:256-266 |
 | `sce_np_id` | `terminator` | Believed to be understood | Self-evident NUL terminator by convention; not confirmed to be read. | `field-semantics.md`:1131 |
 | `sce_np_id` | `padding` | **Completely unknown** | Sent as zero; unconfirmed. | `field-semantics.md`:1131 |
-| `sce_np_id` | `opt` | **Completely unknown** | Sent as zero; unconfirmed. | `field-semantics.md`:1131 |
+| `sce_np_id` | `unknown_opt` | **Completely unknown** | Sent as zero; unconfirmed. | `field-semantics.md`:1131 |
 | `sce_np_id` | `reserved` | **Completely unknown** | Sent as zero; unconfirmed. | `field-semantics.md`:1131 |
 
 ### Player statistics, sessions, Uplay rewards, save game / ACPL
@@ -291,14 +291,14 @@ Cross-referenced against `docs/services.md`, `docs/field-semantics.md`, `docs/ac
 | `stat_part` | `value` | Fully understood | Game logic — the live figure. The client's own read-modify-write loop means a wrong value here is laundered into permanence. | `field-semantics.md` "What we send is the seed of a read-modify-write loop" |
 | `stat_part` | `write_policy` | Fully understood | Game logic — merge policy: 2 replaces with a lifetime total, 0 adds a delta. Name recovered from `EBOOT.ddl.json`'s `writePolicy` field. | `field-semantics.md`; `docs/ddl/EBOOT.ddl.md` |
 | `stat_part` | `value2` / `value3` | Fully understood | Decoded, never read by any of 114 variant-getter call sites in the binary — a complete "consumed but unused" finding. | `field-semantics.md` |
-| `stat_value` | `int32` / `int64` / `double_bits` / `text` | Fully understood | Live only when `type_tag` selects it (a Hermes variant, not four parallel fields). | `field-semantics.md` "A value is a variant"; jump table `0x13cd030` |
+| `stat_value` | `int32` / `int64` / `double_bits` / `string` | Fully understood | Live only when `type_tag` selects it (a Hermes variant, not four parallel fields). | `field-semantics.md` "A value is a variant"; jump table `0x13cd030` |
 | `stat_value` | `type_tag` | Fully understood | Discriminator; must be 1 (32-bit integer live) to be read at all on this path. | `field-semantics.md`; `0x1397544` |
 | `contact_sessions_request` | `session_type` | Believed to be understood | Plausibly filters which session type to check contacts against; no consuming address cited. | `services.md` §ContactsExtensions (shape only) |
 | `contact_sessions_request` | `names` | Fully understood | Contact account names to check. | `services.md`; `.ksy` |
 | `contact_session` | `name` | Fully understood | Account name the client `strcmp`s to match against its own contact list. | `0x154ef10`/`0xbb4ca8` |
 | `contact_session` | `principal` | Fully understood | The friend's principal id; stored unconditionally. | `0x139f6a4` |
 | `contact_session` | `has_session` | Fully understood | Gate — "session data follows, import it." | `0x139f698` |
-| `contact_session` | `unread` | **Completely unknown** | Decoded and copied but read by no instruction in the binary; the `.ksy`'s own comment calls the purpose unrecoverable from this build. | `.ksy` comment (explicit: unrecoverable) |
+| `contact_session` | `unknown_flag` | **Completely unknown** | Decoded and copied but read by no instruction in the binary; the `.ksy`'s own comment calls the purpose unrecoverable from this build. | `.ksy` comment (explicit: unrecoverable) |
 | `contact_session` | `session` | Fully understood | The contact's active session, if any. | structural |
 | `session_search_result` | `key` / `host_principal` / `urls` | Fully understood | Session identifier, host, and the host's connect addresses. | `services.md` |
 | `session_search_result` | `properties` | Fully understood | Slot/attribute vocabulary from `quazal_types.session_attribute`; four identifiers (3, 4, 5, 6) are required and logged if missing. | `services.md` §GameSession vocabulary |
@@ -424,9 +424,9 @@ say nothing, or say outright that the field is unresolved. Eighteen fields.
 
 | # | File | Type.Field | What's missing |
 |---|---|---|---|
-| 1 | `quazal_types.ksy` | `gathering.policy_argument` | No consumer found; the `.ksy` itself says nothing in the binary tests it |
-| 2 | `quazal_types.ksy` | `gathering.flags` | Same |
-| 3 | `quazal_types.ksy` | `gathering.state` | Same |
+| 1 | `quazal_types.ksy` | `gathering.unknown_policy_argument` | No consumer found; the `.ksy` itself says nothing in the binary tests it |
+| 2 | `quazal_types.ksy` | `gathering.unknown_flags` | Same |
+| 3 | `quazal_types.ksy` | `gathering.unknown_state` | Same |
 | 4 | `rmc_bodies.ksy` | `get_item_request.unknown` | No cross-reference anywhere |
 | 5 | `rmc_bodies.ksy` | `get_file_list_request.min_elements` | No cross-reference anywhere |
 | 6 | `rmc_bodies.ksy` | `get_file_list_request.max_elements` | No cross-reference anywhere |
@@ -437,10 +437,10 @@ say nothing, or say outright that the field is unresolved. Eighteen fields.
 | 11 | `rmc_bodies.ksy` | `news_header.unknown_7` | Same |
 | 12 | `rmc_bodies.ksy` | `news_header.unknown_8` | Same |
 | 13 | `rmc_bodies.ksy` | `sce_np_id.padding` | Sent as zero, unconfirmed |
-| 14 | `rmc_bodies.ksy` | `sce_np_id.opt` | Sent as zero, unconfirmed |
+| 14 | `rmc_bodies.ksy` | `sce_np_id.unknown_opt` | Sent as zero, unconfirmed |
 | 15 | `rmc_bodies.ksy` | `sce_np_id.reserved` | Sent as zero, unconfirmed |
 | 16 | `rmc_bodies.ksy` | `get_rewards_request.identifier` | No purpose, no characterized value at all |
-| 17 | `rmc_bodies.ksy` | `contact_session.unread` | The `.ksy`'s own comment calls this unrecoverable from this build |
+| 17 | `rmc_bodies.ksy` | `contact_session.unknown_flag` | The `.ksy`'s own comment calls this unrecoverable from this build |
 | 18 | `npticket.ksy` | `field 7 (domain)` | Example value only (`"un"`), no explanation — checked against RPCN's own ticket issuer too, which hardcodes the identical value with no comment beyond the field name |
 
 Nothing in `prudp_packet.ksy`, `rmc_message.ksy`, `cxb_archive.ksy` or `scimitar_container.ksy` is
@@ -457,7 +457,7 @@ list is in the per-file tables above.
 |---|---|---|
 | `quazal_types.ksy` | `gathering.participation_policy` | Names are the PC reference server's; only two of six values (1, 9) are confirmed as what the client itself writes |
 | `quazal_types.ksy` | `session_attribute 0x6d required_free_slots` | The `.ksy` itself flags the name as possibly inverted |
-| `quazal_types.ksy` | `session_attribute 0x67 unnamed_0x67` | Role (fourth match-quality axis) is evidenced; the data it actually carries could not be identified — no allocation tag, no vtable name |
+| `quazal_types.ksy` | `session_attribute 0x67 match_quality_axis_4` | Role (fourth match-quality axis) is evidenced; the data it actually carries could not be identified — no allocation tag, no vtable name |
 | `rmc_bodies.ksy` | `stat_container.player_name` | Plausible from name and type; no address citation |
 | `rmc_bodies.ksy` | `get_rewards_request.offset/count/kind` | Purpose inferred from the one observed value each (0, 100, `"Code"`); never varied to confirm |
 | `rmc_bodies.ksy` | `news_channel_response.channel/name/locale/subscribable` | Values explicitly "taken from the reference server," not from this game's binary or a capture |

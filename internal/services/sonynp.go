@@ -88,8 +88,10 @@ func (s *SonyNP) lookupSceNpIds(ctx *rmc.Context, req *rmc.Message) ([]byte, err
 
 // sceNpID builds Sony's SceNpId for an online name.
 //
-// Layout: a sixteen-byte name, a terminator, three bytes of padding, then eight
-// bytes of options and eight reserved, making 36 in total.
+// Layout: a sixteen-byte name, a terminator, three bytes of padding, then
+// eight bytes whose purpose is unconfirmed (the .ksy calls them
+// unknown_opt rather than asserting "options") and eight reserved, making 36
+// in total.
 func sceNpID(name string) []byte {
 	out := make([]byte, sceNpIdSize)
 	if len(name) > 16 {

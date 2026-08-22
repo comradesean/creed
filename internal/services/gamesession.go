@@ -54,8 +54,13 @@ const (
 	AttrFreePublicSlots  = 0x32
 	AttrFreePrivateSlots = 0x33
 
-	AttrCxbChecksum = 0x64
-	AttrMapID       = 0x65
+	// Named settings_archive_checksum once, on the theory that it kept peers
+	// on mismatched rulesets apart. It does not: the value is read straight
+	// out of the caller's session configuration and no archive trailer
+	// getter ever writes that field, so it is an opaque u32 chosen by
+	// whoever creates the session. Echo what the client sent.
+	AttrOpaqueCallerValue = 0x64
+	AttrMapID             = 0x65
 
 	// The player's level band, and the bounds a search asks for. NOT raw
 	// levels: see the level band note below.

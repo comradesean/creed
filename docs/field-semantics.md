@@ -254,7 +254,7 @@ embedded DDL.
 value — into the per-player record. It does not consult a length.
 
 `SceNpId` is a 16-character online-ID handle, a terminator and three padding bytes (20 bytes), then
-eight bytes of `opt` and eight reserved, all zero for our purposes.
+eight bytes of `unknown_opt` and eight reserved, all zero for our purposes.
 
 On the wire, one entry answering a request for principal `0x2E5FF0` is:
 
@@ -263,7 +263,7 @@ On the wire, one entry answering a request for principal `0x2E5FF0` is:
 f0 5f 2e 00                 the principal identifier, echoed
 24 00                       qBuffer length, 36
 <16 bytes of online ID> 00 00 00 00      the handle, NUL-terminated, padded
-<8 bytes zero> <8 bytes zero>            opt and reserved
+<8 bytes zero> <8 bytes zero>            unknown_opt and reserved
 ```
 
 `internal/services/statsfollowup.go` currently offers four guessed shapes behind a flag; none of

@@ -666,7 +666,7 @@ types:
         size: 1
       - id: padding
         size: 3
-      - id: opt
+      - id: unknown_opt
         size: 8
       - id: reserved
         size: 8
@@ -932,7 +932,7 @@ types:
         type: u8
       - id: double_bits
         type: u8
-      - id: text
+      - id: string
         type: quazal_types::qstring
       - id: type_tag
         type: u1
@@ -1002,7 +1002,7 @@ types:
           The session below is still written when this is false -- the
           deserialiser runs unconditionally, so omitting it desynchronises the
           rest of the list.
-      - id: unread
+      - id: unknown_flag
         type: u1
         doc: |
           Decoded into the element at +0x0d, copied around by the container,

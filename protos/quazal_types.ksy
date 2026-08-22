@@ -146,11 +146,11 @@ types:
       # least what the client itself writes: SetDefaults at 0x13d7774 stores
       # policy 1, and NewsChannel::Reset at 0x13e6e8c overrides it to 9 and
       # sets flags bit 0.
-      - id: policy_argument
+      - id: unknown_policy_argument
         type: u4
-      - id: flags
+      - id: unknown_flags
         type: u4
-      - id: state
+      - id: unknown_state
         type: u4
       - id: description
         type: qstring
@@ -277,7 +277,7 @@ enums:
     # pass and the first criterion dropped as the search relaxes. The reader at
     # 0x11b490 keeps it on the session summary at +0xb8, so it is retained for
     # match setup rather than merely displayed.
-    0x67: unnamed_0x67
+    0x67: match_quality_axis_4
 
     # An index into the 111-pointer table at 0x21aa12c: [0] is the empty string
     # and [1..110] are ISO-3166 codes, matched by string compare at 0x14d238.

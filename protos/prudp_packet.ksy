@@ -34,7 +34,7 @@ seq:
     doc: |
       The low three bits are the packet type; the upper five are flags.
 
-  - id: session_id
+  - id: connection_session_id
     type: u1
 
   - id: signature
@@ -177,7 +177,7 @@ types:
       What the CONNECT ciphertext decrypts to. The server proves it holds the
       session key by replying with the challenge plus one.
     seq:
-      - id: principal_id
+      - id: principal
         type: u4
       - id: connection_id
         type: u4
