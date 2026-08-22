@@ -1,4 +1,12 @@
-// Command acbserver runs the Assassin's Creed Brotherhood backend.
+// Command acbserver runs the Assassin's Creed Brotherhood multiplayer
+// backend: the PRUDP transport and every RMC service the game itself calls.
+//
+// The Uplay browser overlay's HTTP surface -- the bootstrap and the REST
+// facade -- is a separate process, cmd/uplayserver. The two share nothing in
+// memory; they coordinate only through the player database (see
+// internal/store's WAL note) and through agreeing on this server's advertise
+// address and auth port, which uplayserver needs to hand out in its bootstrap
+// replies.
 package main
 
 import (
@@ -22,7 +30,6 @@ import (
 	"github.com/comradesean/acb-server/internal/dotenv"
 	"github.com/comradesean/acb-server/internal/gateway"
 	"github.com/comradesean/acb-server/internal/obs"
-	"github.com/comradesean/acb-server/internal/onlineconfig"
 	"github.com/comradesean/acb-server/internal/prudp"
 	"github.com/comradesean/acb-server/internal/rmc"
 	"github.com/comradesean/acb-server/internal/schema"
@@ -30,7 +37,6 @@ import (
 	settingsbuild "github.com/comradesean/acb-server/internal/settings"
 	playerstore "github.com/comradesean/acb-server/internal/store"
 	"github.com/comradesean/acb-server/internal/uplay"
-	"github.com/comradesean/acb-server/internal/web"
 )
 
 // accessKey is the Quazal access key for this title, recovered from the game
@@ -63,29 +69,20 @@ func main() {
 func run(ctx context.Context) error {
 	var (
 		advertise       = flag.String("advertise", "", "address to advertise to clients (defaults to the primary local IP)")
-		httpAddr        = flag.String("http", ":80", "listen address for the online config service")
 		authPort        = flag.Uint("auth-port", 21030, "UDP port for the authentication server")
 		rdvPort         = flag.Uint("rdv-port", 21031, "UDP port for the secure Rendez-Vous server")
 		captureTo       = flag.String("capture", "", "directory to record raw datagrams into")
 		storeDir        = flag.String("store", "store", "directory holding persistent store items such as the settings archive")
 		settings        = flag.String("settings", "assets/gamesettings", "directory of settings block documents to build the archive from; empty serves the store directory instead")
-		uplayFile       = flag.String("uplay-catalog", "assets/uplay/catalog.json", "Uplay reward catalog served to the browser overlay")
+		uplayFile       = flag.String("uplay-catalog", "assets/uplay/catalog.json", "Uplay reward catalog the game reads over UplayWin; keep this in step with uplayserver's -uplay-catalog, since it is the same file")
 		uplayM11        = flag.String("uplay-method11", "", "the string UplayWin method 11 answers with; the overlay keeps it, but what it means there is not established")
 		newsText        = flag.String("news", services.DefaultNewsText, "the item published to the news channel, shown on the game's title menu; empty publishes none. Usually set as "+services.EnvNewsText+" in .env instead")
 		privacyPath     = flag.String("privacy", "privacy.txt", "the document the registration screen shows under \"Ubisoft Online Privacy Statement\"; missing or blank falls back to one line saying this server publishes none")
-		uplayCDN        = flag.String("uplay-content", "assets/uplay/content", "local mirror of the Uplay browser's packages and artwork")
-		uplayUp         = flag.String("uplay-upstream", uplay.DefaultUpstream, "where to fetch unmirrored Uplay content from; empty serves only what is mirrored")
-		uplayProbe      = flag.String("uplay-probe", "uplay-probe", "marker segment in the advertised Uplay web service URL, to tell whether the overlay ever uses it; empty disables")
-		uplayPatch      = flag.Bool("uplay-patch-vars", false, "write the overlay's settings into the package's config.xml as it is served, bypassing the host's variable bridge")
-		uplayPage       = flag.String("uplay-page", "", "a .feu served in place of the overlay's start page; the disc's own pages are the candidates")
-		uplayGrant      = flag.String("uplay-grant", "", "reward codes to grant every known player at startup, comma separated, or \"all\" for the whole catalog")
 		signupBonus     = flag.Int("ubi-signup-bonus", 10, "Uplay units credited to a newly registered account")
 		signinReject    = flag.Bool("ubi-signin-reject", true, "refuse a wrong password with an RMC error the client does not tolerate, so the sign-in screen shows the failure and stays put; off answers success instead, which makes the console congratulate the player on an account they did not sign in to")
 		accountLinked   = flag.String("ubi-account-linked", "auto", "whether to report a Ubisoft account as linked: auto follows whether the player has registered, yes claims one either way, no forces the sign-in overlay")
-		grantPrivileges = flag.String("grant-privileges", "", "privilege identifiers to grant every known player at startup, comma separated, or \"all\" for the whole catalogue; these are the multiplayer counterpart of -uplay-grant")
-		uplayUnits      = flag.Int("uplay-units", -1, "Uplay unit balance to set for every known player at startup; negative leaves it alone")
-		uplayArt        = flag.String("uplay-page-assets", "", "directory of files added to the package under Main/, so a substituted page finds the art it refers to")
-		dbPath          = flag.String("db", "acbserver.sqlite", "player database; empty keeps everything in memory and nothing survives a restart")
+		grantPrivileges = flag.String("grant-privileges", "", "privilege identifiers to grant every known player at startup, comma separated, or \"all\" for the whole catalogue; these are the multiplayer counterpart of uplayserver's -uplay-grant")
+		dbPath          = flag.String("db", "acbserver.sqlite", "player database; empty keeps everything in memory and nothing survives a restart. Shared with uplayserver -- point both at the same file")
 		envPath         = flag.String("env", ".env", "settings file; missing is fine, and a real environment variable of the same name overrides it. See .env.example")
 		rc4Key          = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
 		logDir          = flag.String("log-dir", "logs", "directory for per-run log files; empty disables writing one")
@@ -237,7 +234,9 @@ func run(ctx context.Context) error {
 	accounts := services.NewAccounts()
 
 	// The player database. Everything a player accumulates lives here; the
-	// settings archive holds the rules and never anybody's progress.
+	// settings archive holds the rules and never anybody's progress. The same
+	// file is opened independently by uplayserver -- WAL mode (internal/store)
+	// is what makes that safe.
 	var db *playerstore.Store
 	if *dbPath != "" {
 		if db, err = playerstore.Open(ctx, *dbPath); err != nil {
@@ -286,14 +285,10 @@ func run(ctx context.Context) error {
 		}
 	}
 
-	// The Uplay reward catalog. Both the browser overlay and the game read
-	// from it, so it is loaded once here rather than by each. Resolve it the
-	// same way the settings directory is, so running the server from elsewhere
-	// still finds the assets shipped beside the binary.
-	//
-	// A failure is fatal for the same reason a broken settings archive is: an
-	// empty catalog is indistinguishable from a player who owns nothing, so the
-	// mistake would only surface as an empty store nobody could explain.
+	// The Uplay reward catalog. The game reads it over UplayWin (RMC); the
+	// browser overlay reads the same file independently over HTTP, in
+	// uplayserver. It is read-only after load, so each process loading its own
+	// copy needs no coordination.
 	catalogPath := *uplayFile
 	if catalogPath != "" && !filepath.IsAbs(catalogPath) {
 		catalogPath = filepath.Join(services.ResolveDir(filepath.Dir(catalogPath)), filepath.Base(catalogPath))
@@ -340,74 +335,11 @@ func run(ctx context.Context) error {
 		}
 	}
 
-	// Granting is how the game gets asked what it does with a reward it owns.
-	// The overlay's store is the intended way to acquire one and does not
-	// currently work, so without this there is no way to exercise the half of
-	// the feature that runs inside the game.
-	if db != nil && (*uplayGrant != "" || *uplayUnits >= 0) {
-		principals, err := db.Principals(ctx)
-		if err != nil {
-			return err
-		}
-		if len(principals) == 0 {
-			log.Warn("nothing to grant to: no player has logged in yet",
-				"fix", "start the game once so an account exists, then restart with -uplay-grant")
-		}
-
-		codes := strings.Split(*uplayGrant, ",")
-		if *uplayGrant == "all" {
-			codes = nil
-			for _, r := range rewardCatalog.Rewards {
-				codes = append(codes, r.Code)
-			}
-		}
-
-		now := time.Now().Unix()
-		for _, p := range principals {
-			if *uplayUnits >= 0 {
-				account, found, err := db.AccountOf(ctx, p)
-				if err != nil {
-					return err
-				}
-				if !found {
-					log.Warn("no Uplay account to set units on",
-						"principal", p, "fix", "register on the console first; units belong to the account, not the machine")
-					continue
-				}
-				if err := db.UbiSetBalance(ctx, account, uint32(*uplayUnits), now); err != nil {
-					return err
-				}
-			}
-			for _, code := range codes {
-				if code = strings.TrimSpace(code); code == "" {
-					continue
-				}
-				if _, known := rewardCatalog.Reward(code); !known {
-					log.Warn("granting a reward the catalog does not describe",
-						"code", code, "note", "the game matches on the code alone, so this may still work")
-				}
-				account, found, err := db.AccountOf(ctx, p)
-				if err != nil {
-					return err
-				}
-				if !found {
-					log.Warn("no Uplay account to grant a reward to",
-						"principal", p, "code", code, "fix", "register on the console first")
-					continue
-				}
-				if err := db.UbiGrantReward(ctx, account, code, uplay.PlatformPS3, now); err != nil {
-					return err
-				}
-			}
-			log.Info("uplay rewards granted", "principal", p, "codes", codes, "units", *uplayUnits,
-				"note", "the game re-reads ownership over UplayWin.GetRewards at every boot")
-		}
-	}
-
-	// Privileges are granted exactly as rewards are, because they are the same
-	// thing carried on a different call. Without this a player holds none, and
-	// the game is told they own no downloadable content -- including the online
-	// pass, which is what permits multiplayer at all.
+	// Privileges are granted exactly as Uplay rewards are (see uplayserver's
+	// -uplay-grant), because they are the same thing carried on a different
+	// call. Without this a player holds none, and the game is told they own no
+	// downloadable content -- including the online pass, which is what permits
+	// multiplayer at all.
 	if db != nil && *grantPrivileges != "" {
 		principals, err := db.Principals(ctx)
 		if err != nil {
@@ -570,8 +502,9 @@ func run(ctx context.Context) error {
 	router.Register((&services.Messaging{}).Service())
 	router.Register((&services.Friends{}).Service())
 	// The reward list the game reads at boot comes from the same tables the
-	// Uplay browser writes to over HTTP. Without a database it stays empty,
-	// which is what a player who has bought nothing would see anyway.
+	// Uplay browser writes to over HTTP, on uplayserver. Without a database it
+	// stays empty, which is what a player who has bought nothing would see
+	// anyway.
 	uplayWin := services.NewUplayWin()
 	uplayWin.Registrations = registrations
 	uplayWin.Unknown11Value = *uplayM11
@@ -767,7 +700,7 @@ func run(ctx context.Context) error {
 	}
 
 	// Each endpoint runs until the shared context is cancelled. The first one
-	// to fail cancels the others, so a server that cannot bind its port stops
+	// to fail cancels the other, so a server that cannot bind its port stops
 	// the whole thing rather than leaving a half-started backend that answers
 	// some of the client's calls and not others.
 	ctx, cancel := context.WithCancel(ctx)
@@ -791,84 +724,12 @@ func run(ctx context.Context) error {
 		Log:     log,
 	}
 
-	// One HTTP listener carries both the bootstrap and the Uplay REST surface:
-	// the Uplay URLs we advertise carry no port of their own, so they have to
-	// arrive on the same one.
-	httpSrv := web.New(log)
-	onlineconfig.New(onlineconfig.Config{
-		Advertise: addr,
-		AuthPort:  uint16(*authPort),
-		Probe:     *uplayProbe,
-	}, log).Mount(httpSrv.Mux())
-	uplay.New(uplay.Config{
-		Catalog: rewardCatalog,
-		Store:   db,
-		Probe:   *uplayProbe,
-	}, log).Mount(httpSrv.Mux())
-
-	if *uplayProbe != "" {
-		log.Info("uplay web service probe armed",
-			"marker", *uplayProbe,
-			"watch", "uplay web service base url reached us",
-			"means", "a request carrying the marker proves the overlay read our config and built its URL from it")
-	}
-
-	// The overlay's own user interface. It is not on the disc -- only a
-	// bootstrap shell is -- so it has to be served, and the paths below are the
-	// ones the retail service handed out.
-	contentDir := *uplayCDN
-	if contentDir != "" && !filepath.IsAbs(contentDir) {
-		contentDir = filepath.Join(services.ResolveDir(filepath.Dir(contentDir)), filepath.Base(contentDir))
-	}
-	content := uplay.NewContent(contentDir, *uplayUp, log)
-	if *uplayPatch {
-		probe := ""
-		if *uplayProbe != "" {
-			probe = "/" + strings.Trim(*uplayProbe, "/")
-		}
-		base := "http://" + addr
-		content.Vars = &uplay.PatchVars{
-			WebServiceBaseURL: base + probe + "/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/",
-			DynContentBaseURL: base + uplay.ContentPrefix,
-			Platform:          uplay.PlatformPS3,
-			GameLanguage:      "en-US",
-			// The content host files this title's artwork under ACB, which is
-			// what the carousel's Games/{GAME}/ paths resolve against. It is
-			// not the game code the RMC side uses.
-			GameCode: "ACB",
-			TitleID:  "UP0001-BLUS30537_00",
-		}
-		log.Info("uplay package will be patched as it is served",
-			"webServiceBaseUrl", content.Vars.WebServiceBaseURL,
-			"why", "the package asks the host for UPlayVar_* settings and the 2010 host has no such bridge",
-			"disable", "-uplay-patch-vars=false")
-	}
-	if *uplayPage != "" {
-		page, err := uplay.LoadPage(*uplayPage)
-		if err != nil {
-			return err
-		}
-		content.Page = page
-		if assets, err := uplay.LoadPageAssets(*uplayArt); err != nil {
-			return err
-		} else if len(assets) > 0 {
-			content.PageAssets = assets
-			log.Info("uplay page assets will be added", "dir", *uplayArt, "files", len(assets))
-		}
-		log.Info("uplay start page will be substituted",
-			"file", *uplayPage, "bytes", len(page), "entry", uplay.MainPageEntry,
-			"note", "the rest of the package is served as it came, so a failure now is the page's")
-	}
-	content.Mount(httpSrv.Mux())
-	log.Info("uplay content", "mirror", contentDir, "upstream", *uplayUp)
-
 	endpoints := []struct {
 		name string
 		run  func() error
 	}{
 		{"auth", func() error { return authSrv.ListenAndServe(ctx, fmt.Sprintf(":%d", *authPort)) }},
 		{"rdv", func() error { return rdvSrv.ListenAndServe(ctx, fmt.Sprintf(":%d", *rdvPort)) }},
-		{"http", func() error { return httpSrv.Serve(ctx, *httpAddr) }},
 	}
 
 	var wg sync.WaitGroup

@@ -9,6 +9,13 @@ offline for years. This project rebuilds the infrastructure side of it: bootstra
 authentication, lobby services, matchmaking and the peer handoff. Actual gameplay traffic is
 peer-to-peer UDP between clients and is not proxied.
 
+It is two processes. **`cmd/acbserver`** is the PRUDP/RMC multiplayer backend -- everything the game
+itself calls. **`cmd/uplayserver`** is the Uplay browser overlay's HTTP surface -- the bootstrap and
+the Uplay REST/content facade. Uplay was Ubisoft's cross-title platform, not something specific to
+this game, so it runs separately; the two share nothing in memory, only the player database (see
+`internal/store`) and an agreement on the game server's advertise address and auth port, which
+`uplayserver` needs in order to hand out `acbserver`'s station URL in its bootstrap replies.
+
 ## Status
 
 Early. See `docs/` for the protocol catalog and `ksy/` for the Kaitai Struct definitions.
@@ -16,7 +23,8 @@ Early. See `docs/` for the protocol catalog and `ksy/` for the Kaitai Struct def
 ## Layout
 
 ```
-cmd/acbserver      server entrypoint
+cmd/acbserver      the multiplayer backend: PRUDP transport, RMC services
+cmd/uplayserver    the Uplay overlay's HTTP surface: bootstrap, REST facade, content
 cmd/ddlparse       extracts Quazal DDL parse trees from the game binaries
 cmd/gearbig        reads, writes and verifies GEAR BigFile archives
 cmd/ksygen         generates the .ksy catalog and Wireshark dissector from DDL output
@@ -62,14 +70,14 @@ with `Internet enabled` set to `Connected`.
 
 ## Services
 
-| Protocol | Port  | Purpose                                      |
-|----------|-------|----------------------------------------------|
-| TCP/HTTP | 80    | online config bootstrap, and the Uplay REST API |
-| UDP      | 21030 | authentication (PRUDP)                       |
-| UDP      | 21031 | secure / Rendez-Vous services (PRUDP)        |
+| Process       | Protocol | Port  | Purpose                                      |
+|---------------|----------|-------|-----------------------------------------------|
+| `uplayserver` | TCP/HTTP | 80    | online config bootstrap, and the Uplay REST API |
+| `acbserver`   | UDP      | 21030 | authentication (PRUDP)                       |
+| `acbserver`   | UDP      | 21031 | secure / Rendez-Vous services (PRUDP)        |
 
-Both HTTP surfaces share one listener because the Uplay URLs the client is given carry no port of
-their own. See [docs/uplay.md](docs/uplay.md).
+`uplayserver`'s two HTTP surfaces share one listener because the Uplay URLs the client is given carry
+no port of their own. See [docs/uplay.md](docs/uplay.md).
 
 ## Building
 
@@ -81,31 +89,36 @@ go build ./...
 
 ## Running
 
+Two processes, side by side, sharing one `.env` and one player database:
+
 ```
-make run          # go run ./cmd/acbserver, cross-platform, uses .env
+make run-game      # go run ./cmd/acbserver, in one terminal
+make run-uplay      # go run ./cmd/uplayserver, in another
 ```
 
-or build and run the binary directly with `make build && ./bin/acbserver`. See `.env.example` for
-every setting; `-h` lists the command-line flags, which take precedence over `.env`.
+or `make run` to background both under one command. Build and run the binaries directly with
+`make build && ./bin/acbserver` / `./bin/uplayserver`. See `.env.example` for every setting; `-h` on
+either binary lists its command-line flags, which take precedence over `.env`.
 
 ### Docker
 
 ```
 cp .env.example .env        # then set ACB_ADVERTISE to this host's LAN IP
-make docker-up               # docker compose build && up -d
+make docker-up               # docker compose build && up -d, both services
 make docker-logs
 make docker-down
 ```
 
-The container is unprivileged and cannot bind port 80 itself, so `docker-compose.yml` maps host `80`
-to the container's `8080`; RPCS3's IP swap list only cares about the advertised address, not this
-mapping. `ACB_ADVERTISE` must be set in `.env` — auto-detection would otherwise see the container's
-internal bridge address, which RPCS3 on the LAN cannot reach.
+One image, two containers (`docker-compose.yml`'s `acbserver` and `uplayserver` services), built from
+the same `Dockerfile`. Both are unprivileged and `uplayserver` cannot bind port 80 itself, so compose
+maps host `80` to its container's `8080`; RPCS3's IP swap list only cares about the advertised
+address, not this mapping. `ACB_ADVERTISE` must be set in `.env` — auto-detection would otherwise see
+each container's internal bridge address, which RPCS3 on the LAN cannot reach.
 
-`assets/`, `store/`, `logs/`, `captures/`, `data/` (the player database) and `privacy.txt` are bind
-mounts, not baked into the image, so an extracted Uplay content mirror or an existing database carries
-over with no rebuild — moving the setup to another machine is copying the repo checkout plus these
-directories and `.env`.
+`assets/`, `store/`, `logs/`, `captures/`, `data/` (the shared player database) and `privacy.txt` are
+bind mounts, not baked into the image, so an extracted Uplay content mirror or an existing database
+carries over with no rebuild — moving the setup to another machine is copying the repo checkout plus
+these directories and `.env`.
 
 ## Reference material
 

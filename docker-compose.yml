@@ -1,14 +1,12 @@
 services:
+  # The PRUDP/RMC multiplayer backend: authentication, RDV, and every game
+  # protocol. No HTTP surface at all -- that's uplayserver, below.
   acbserver:
     build: .
     image: acbserver:latest
+    entrypoint: ["/app/acbserver"]
     restart: unless-stopped
     ports:
-      # Host 80 -> container 8080: the container runs as a non-root user and
-      # cannot bind a privileged port itself. Change the left-hand side to use
-      # a different host port; the RPCS3 IP swap list only cares about the
-      # advertised address, not this mapping.
-      - "80:8080"
       - "21030:21030/udp"
       - "21031:21031/udp"
     env_file:
@@ -21,8 +19,10 @@ services:
     # -db points into the ./data mount rather than at ./acbserver.sqlite
     # directly: bind-mounting a file that does not exist yet on the host
     # makes Docker create a directory there instead, which breaks the sqlite
-    # driver's open call. A directory mount has no such trap.
-    command: ["-http=:8080", "-db=/app/data/acbserver.sqlite"]
+    # driver's open call. A directory mount has no such trap. uplayserver
+    # points at the same file -- WAL mode (internal/store) is what makes two
+    # containers opening it concurrently safe.
+    command: ["-db=/app/data/acbserver.sqlite"]
     volumes:
       # Mounting assets/ whole means an extracted Uplay content mirror
       # (gitignored, not shipped in the image) is picked up with no rebuild.
@@ -32,3 +32,33 @@ services:
       - ./captures:/app/captures
       - ./data:/app/data
       - ./privacy.txt:/app/privacy.txt:ro
+
+  # The Uplay browser overlay's HTTP surface: the online config bootstrap and
+  # the Uplay REST/content facade. A separate service from acbserver on
+  # purpose -- see cmd/uplayserver's package comment for why.
+  uplayserver:
+    build: .
+    image: acbserver:latest
+    entrypoint: ["/app/uplayserver"]
+    restart: unless-stopped
+    ports:
+      # Host 80 -> container 8080: the container runs as a non-root user and
+      # cannot bind a privileged port itself. Change the left-hand side to use
+      # a different host port; the RPCS3 IP swap list only cares about the
+      # advertised address, not this mapping.
+      - "80:8080"
+    env_file:
+      - path: .env
+        required: false
+    # -game-auth-port defaults to 21030, matching acbserver's own -auth-port
+    # default, so this is only needed if that default is ever changed on the
+    # acbserver service above.
+    command: ["-http=:8080", "-db=/app/data/acbserver.sqlite"]
+    volumes:
+      - ./assets:/app/assets
+      - ./data:/app/data
+    depends_on:
+      # Not a startup-order guarantee the client needs -- RPCS3 retries its
+      # own bootstrap request -- just avoids advertising a port acbserver
+      # hasn't bound yet on a fresh `docker compose up`.
+      - acbserver

@@ -34,7 +34,15 @@ type Store struct {
 func Open(ctx context.Context, path string) (*Store, error) {
 	// Foreign keys are off by default in SQLite and have to be asked for.
 	// Without them the statistics of a deleted account would linger.
-	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	//
+	// WAL mode matters once the game server and the Uplay server are two
+	// separate processes opening the same file: the default rollback journal
+	// takes an exclusive lock for a whole write transaction, so a stats submit
+	// on one process and a reward purchase on the other can queue behind each
+	// other for the full busy_timeout instead of proceeding concurrently. WAL
+	// lets one writer and any number of readers run at once, which is the
+	// actual shape of this workload.
+	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
 	if err != nil {
 		return nil, fmt.Errorf("store: opening %s: %w", path, err)
 	}
