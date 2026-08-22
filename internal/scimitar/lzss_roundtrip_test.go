@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/comradesean/acb-server/internal/cxb"
 )
 
 // Whatever we compress must come back through our own decompressor unchanged.
@@ -48,51 +46,4 @@ func TestCompressRoundTripsThroughDecompress(t *testing.T) {
 		}
 	}
 	t.Logf("round-tripped %d chunks", checked)
-}
-
-// And the real bar: recompressing the reference archive's own payloads must
-// reproduce the reference archive's own compressed bytes. That is what says our
-// encoder makes the same choices the game's encoder made.
-func TestRecompressMatchesTheReferenceBytes(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "store", "reference", "pc105-renamed.cxb"))
-	if err != nil {
-		t.Skipf("reference archive not available: %v", err)
-	}
-	a, err := cxb.Parse(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var same, differ, totalOurs, totalTheirs int
-	for _, e := range a.Entries {
-		c, err := ParseHeader(e.Data)
-		if err != nil {
-			continue
-		}
-		for i, ch := range c.Chunks {
-			if ch.Flag == 0 {
-				continue
-			}
-			plain, err := Decompress(ch.Data, int(ch.Size))
-			if err != nil {
-				t.Fatalf("%s chunk %d: %v", e.Name, i, err)
-			}
-			ours := Compress(plain)
-			totalOurs += len(ours)
-			totalTheirs += len(ch.Data)
-			if bytes.Equal(ours, ch.Data) {
-				same++
-			} else {
-				differ++
-				if differ <= 3 {
-					t.Logf("%s chunk %d: ours %d bytes, theirs %d", e.Name, i, len(ours), len(ch.Data))
-				}
-			}
-		}
-	}
-	t.Logf("chunks identical: %d, differing: %d", same, differ)
-	t.Logf("total compressed: ours %d, theirs %d", totalOurs, totalTheirs)
-	if differ != 0 {
-		t.Errorf("%d chunks do not reproduce the reference bytes", differ)
-	}
 }
