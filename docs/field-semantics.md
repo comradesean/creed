@@ -266,9 +266,9 @@ f0 5f 2e 00                 the principal identifier, echoed
 <8 bytes zero> <8 bytes zero>            unknown_opt and reserved
 ```
 
-`internal/services/statsfollowup.go` currently offers four guessed shapes behind a flag; none of
-them is this one, and `internal/rmc/protocol.go` names the protocol `ProtoStatsFollowUp`. Both are
-noted here rather than changed, per the terms of this investigation.
+This is now settled rather than guessed: `internal/services/sonynp.go` implements exactly this shape,
+registered as `internal/rmc/protocol.go`'s `ProtoSonyNP` (`0x53`). See `docs/services.md`'s SonyNP
+section for the current, single description.
 
 **A principal the response omits is not an error.** The lookup at `0x13d4c88`–`0x13d5060` uses the
 insert-on-miss form of the map (`0x1acc620`), so an absent key yields a default-constructed, zeroed

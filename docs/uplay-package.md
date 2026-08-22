@@ -781,8 +781,8 @@ and every entry anonymous. It would have failed on the console while looking per
 Three entries changed and four added, out of 125, which is the whole of it:
 
 ```sh
-gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf a
-gearbig extract runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf b
+go run ./cmd/tools/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf a
+go run ./cmd/tools/gearbig extract runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf b
 diff -rq --exclude=gearbig-index.json a b
 ```
 

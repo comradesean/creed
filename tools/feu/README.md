@@ -81,11 +81,11 @@ The full account of every edit, with the hashes to check a rebuild against, is
 `runtime/assets/uplay/package-original/` and the build is reproducible from that:
 
 ```sh
-gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf build
+go run ./cmd/tools/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf build
 python3 tools/feu/restore_bootstrap.py build/Main/Main.feu build/Main/Main.feu.new
 mv build/Main/Main.feu.new build/Main/Main.feu
 cp runtime/assets/uplay/splash/uplay-splash.png build/Main/Bitmaps/old_gen_redirect.png
-gearbig pack build runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
+go run ./cmd/tools/gearbig pack build runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
 ```
 
 Then correct `Main.pkg`: it declares a size for `Main\Main.feu` and for the splash, and a `BigFile`

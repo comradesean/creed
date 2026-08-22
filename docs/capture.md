@@ -97,7 +97,7 @@ the server in tests, which is what stops a later change from silently breaking t
 21031 or TCP on 80, and confirm both `acbserver.exe` and `uplayserver.exe` are actually running.
 
 **The config service is hit but no UDP follows.** The client did not accept the configuration.
-Compare the served JSON against `docs/protocol.md`; the client's reader scans for the exact literals
+Compare the served JSON against `docs/bootstrap.md`; the client's reader scans for the exact literals
 `"Name":"` and `","Values":[`, so stray whitespace breaks it.
 
 **Checksum mismatches on every packet.** Either the base or the byte order is wrong. The analysis
