@@ -38,8 +38,10 @@ func TestRegisterExFromCapturedTraffic(t *testing.T) {
 	}
 
 	stations := NewStations()
+	secure := NewSecure(stations)
+	secure.PeerPort = RPCS3PeerPortRemap
 	router := rmc.NewRouter()
-	router.Register(NewSecure(stations).Service())
+	router.Register(secure.Service())
 
 	ctx := testStationContext(t)
 	req := &rmc.Message{
@@ -181,6 +183,7 @@ func TestParsePeerPortRemap(t *testing.T) {
 // the host's addresses, and those are the ones the searcher probes.
 func TestRegisterURLsCorrectsThePublishedPort(t *testing.T) {
 	svc := NewGameSessionService(NewSessions(), nil)
+	svc.PeerPort = RPCS3PeerPortRemap
 	svc.Sessions.Create(&Session{TypeID: 1, HostPID: 0x12345})
 
 	body := qtypes.NewWriter().

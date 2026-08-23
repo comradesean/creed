@@ -36,7 +36,10 @@ type Secure struct {
 
 // NewSecure builds the service.
 func NewSecure(stations *Stations) *Secure {
-	return &Secure{Stations: stations, PeerPort: RPCS3PeerPortRemap}
+	// PeerPort defaults off; see EnvPeerPortRemap for why this is opt-in
+	// rather than assumed. cmd/acbserver sets it explicitly from
+	// ACB_PEER_PORT_REMAP after construction.
+	return &Secure{Stations: stations}
 }
 
 // Service returns the RMC registration.
@@ -211,8 +214,16 @@ func publicStationURL(peer net.Addr, published []*qtypes.StationURL) *qtypes.Sta
 	return u
 }
 
-// EnvPeerPortRemap names the setting that overrides the port correction below.
-// "from:to" replaces the rule; "off", "none" or "0" disables it entirely.
+// EnvPeerPortRemap names the setting that turns the port correction below on.
+// It defaults off: "on" or "rpcs3" enables the correction described at
+// RPCS3PeerPortRemap, and "from:to" enables a specific rule instead. Off
+// (unset, "off", "none" or "0") is the only correct setting against real
+// hardware -- applying this correction there moves a real console's traffic
+// to a port nothing is listening on, which is worse than not correcting
+// anything at all. This has to be opt-in for exactly that reason: unlike a
+// correction that is merely unnecessary when wrong, this one is actively
+// harmful when wrong, so guessing RPCS3 by default is not an acceptable
+// default the way it once was here.
 const EnvPeerPortRemap = "ACB_PEER_PORT_REMAP"
 
 // PeerPortRemap corrects the UDP port a client claims to be reachable on,
@@ -250,12 +261,15 @@ type PeerPortRemap struct {
 // as the client believes it, 3659 as RPCS3 actually bound it.
 var RPCS3PeerPortRemap = PeerPortRemap{From: 3658, To: 3659}
 
-// ParsePeerPortRemap reads a "from:to" setting. An empty value, "off", "none"
-// or "0" disables the correction.
+// ParsePeerPortRemap reads an ACB_PEER_PORT_REMAP setting: "on" or "rpcs3"
+// for RPCS3PeerPortRemap, "from:to" for a specific rule, or an empty value,
+// "off", "none" or "0" to disable the correction.
 func ParsePeerPortRemap(s string) (PeerPortRemap, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "", "off", "none", "0":
 		return PeerPortRemap{}, nil
+	case "on", "rpcs3":
+		return RPCS3PeerPortRemap, nil
 	}
 
 	from, to, ok := strings.Cut(strings.TrimSpace(s), ":")

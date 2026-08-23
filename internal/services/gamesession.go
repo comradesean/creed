@@ -129,6 +129,31 @@ type Session struct {
 	// Public and Private are the participants, by principal.
 	Public  []uint32
 	Private []uint32
+
+	// Migrating records that MigrateSession named this session and the server
+	// could not tell who the new host is yet, so the session must survive its
+	// current host leaving. It is cleared as soon as a host is settled on. See
+	// (*GameSessionService).migrateSession.
+	Migrating bool
+}
+
+// HasParticipant reports whether a principal is in the session at all, hosting
+// or joined, public or private.
+func (s *Session) HasParticipant(pid uint32) bool {
+	if s.HostPID == pid {
+		return true
+	}
+	for _, p := range s.Public {
+		if p == pid {
+			return true
+		}
+	}
+	for _, p := range s.Private {
+		if p == pid {
+			return true
+		}
+	}
+	return false
 }
 
 // Attribute returns a session property.
@@ -327,6 +352,20 @@ func (s *Sessions) ByParticipant(pid uint32) (*Session, bool) {
 	return nil, false
 }
 
+// ByMigratingParticipant returns a session awaiting a new host that the named
+// principal is already in.
+func (s *Sessions) ByMigratingParticipant(pid uint32) (*Session, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, session := range s.byID {
+		if session.Migrating && session.HasParticipant(pid) {
+			return session, true
+		}
+	}
+	return nil, false
+}
+
 // Remove deletes a session.
 func (s *Sessions) Remove(id uint32) {
 	s.mu.Lock()
@@ -422,12 +461,15 @@ type GameSessionService struct {
 }
 
 // NewGameSessionService builds the service.
+//
+// PeerPort defaults off; see EnvPeerPortRemap for why this is opt-in rather
+// than assumed. cmd/acbserver sets it explicitly from ACB_PEER_PORT_REMAP
+// after construction.
 func NewGameSessionService(sessions *Sessions, stations *Stations) *GameSessionService {
 	return &GameSessionService{
 		Sessions:    sessions,
 		Stations:    stations,
 		Invitations: NewInvitations(),
-		PeerPort:    RPCS3PeerPortRemap,
 	}
 }
 
@@ -437,6 +479,7 @@ func (g *GameSessionService) Service() *rmc.Service {
 		Protocol: rmc.ProtoGameSession,
 		Methods: map[uint32]rmc.MethodHandler{
 			MethodCreateSession:          g.createSession,
+			MethodMigrateSession:         g.migrateSession,
 			MethodGetSession:             g.getSession,
 			MethodSearchSessions:         g.searchSessions,
 			MethodAddParticipants:        g.addParticipants,
@@ -497,6 +540,25 @@ func readSession(r *qtypes.Reader) (uint32, []SessionAttribute, error) {
 	return typeID, attrs, nil
 }
 
+// registeredURLs returns the addresses a principal registered with Secure when
+// it connected, which is the best a session can publish for a host that has not
+// called RegisterURLs yet.
+func (g *GameSessionService) registeredURLs(pid uint32) []*qtypes.StationURL {
+	if g.Stations == nil {
+		return nil
+	}
+	station, ok := g.Stations.ByPID(pid)
+	if !ok {
+		return nil
+	}
+
+	urls := append([]*qtypes.StationURL(nil), station.URLs...)
+	if station.Public != nil {
+		urls = append(urls, station.Public)
+	}
+	return urls
+}
+
 // createSession handles CreateSession(GameSession session) and returns the key
 // identifying it.
 func (g *GameSessionService) createSession(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
@@ -547,14 +609,7 @@ func (g *GameSessionService) createSession(ctx *rmc.Context, req *rmc.Message) (
 
 	// Adopt whatever addresses the host registered when it connected. It may
 	// also publish them explicitly through RegisterURLs.
-	if g.Stations != nil {
-		if station, ok := g.Stations.ByPID(pid); ok {
-			session.HostURL = append([]*qtypes.StationURL(nil), station.URLs...)
-			if station.Public != nil {
-				session.HostURL = append(session.HostURL, station.Public)
-			}
-		}
-	}
+	session.HostURL = g.registeredURLs(pid)
 
 	attrsLog := make([]any, 0, len(attrs)*2+8)
 	attrsLog = append(attrsLog,
@@ -615,6 +670,85 @@ func (g *GameSessionService) updateSession(ctx *rmc.Context, req *rmc.Message) (
 	return nil, nil
 }
 
+// migrateSession handles MigrateSession(GameSessionKey key) and answers with
+// the key of the session that survived, so that a session outlives the player
+// hosting it.
+//
+// **The request shape is established from the wire.** All three calls captured
+// in the 2026-08-23 two-player session carry eight bytes, `01000000 0N000000`,
+// and the leading word is 1 in every one -- the type identifier every
+// CreateSession in the same log was answered with -- while the trailing word is
+// 1, 3 and 4, each of which is a session this server had minted and had not yet
+// removed. That is a GameSessionKey, not a lone identifier.
+//
+// **The caller is the incoming host, not the outgoing one.** In all three
+// captures the principal issuing the call is a *participant* of the named
+// session rather than its host, and in two of them the host tore the session
+// down within a second afterwards (`AbandonSession` at 09:03:07.834 against the
+// migration at 09:03:07.339, and a `LeaveSession` five seconds after the
+// 08:07:06 one). So the surviving player asks for the session, and the host
+// then departs. Handing the session to the caller here, rather than waiting for
+// its RegisterURLs, is what makes that ordering safe: by the time the old host
+// leaves it is no longer the host, so leaveSession's "a session nobody hosts is
+// over" branch does not fire.
+//
+// The old host's addresses go with the old host. They are replaced with
+// whatever the new host registered with Secure, and are replaced again the
+// moment it publishes its own through RegisterURLs -- serving a departed host's
+// addresses to a joiner is strictly worse than serving none.
+//
+// **The response shape is inferred**, from `ref/acb-rdv`'s
+// `GameSessionService.cs` case 4, which answers with the same key it was given
+// (`RMCPacketResponseGameSessionService_MigrateSession`). Nothing on the PS3
+// side corroborates it: the client's response dispatcher at 0x14a3db0 indexes
+// its jump table at 0x014a3e44 by method - 1, so entry 3 is what would settle
+// whether this reply is read at all, and no disassembly of it has been done.
+// The key is sent rather than an empty body because the two failure modes are
+// not symmetric -- a decoder that reads nothing ignores a trailing eight bytes,
+// where a decoder that reads a key from an empty body reads past the end.
+//
+// A caller that is not in the session is not made its host. The session is
+// flagged instead, and registerURLs adopts whoever publishes addresses for it
+// next; that is the path ref/acb-rdv takes for every migration, and it is kept
+// here for the orderings this capture did not show.
+func (g *GameSessionService) migrateSession(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	typeID, sessionID, err := readSessionKey(qtypes.NewReader(req.Body))
+	if err != nil {
+		return nil, err
+	}
+
+	var pid uint32
+	if ctx.Account != nil {
+		pid = ctx.Account.PID
+	}
+
+	session, ok := g.Sessions.Get(sessionID)
+	if !ok {
+		ctx.Logger().Warn("migration of an unknown session",
+			"peer", ctx.Peer, "principal", pid, "sessionID", sessionID)
+		return nil, rmc.Error(rmc.ErrGameSessionInvalidSessionKey)
+	}
+
+	previous := session.HostPID
+	if session.HasParticipant(pid) {
+		session.HostPID = pid
+		session.HostURL = g.registeredURLs(pid)
+		session.Migrating = false
+	} else {
+		session.Migrating = true
+	}
+
+	ctx.Logger().Info("session migrated",
+		"peer", ctx.Peer, "typeID", typeID, "sessionID", sessionID,
+		"previousHost", previous, "host", session.HostPID,
+		"awaitingHost", session.Migrating, "urls", len(session.HostURL))
+
+	w := qtypes.NewWriter()
+	w.U32(session.TypeID)
+	w.U32(session.SessionID)
+	return w.Bytes(), nil
+}
+
 // registerURLs handles RegisterURLs(qlist<StationURL> urls).
 //
 // It carries no session key: the addresses belong to whichever session the
@@ -633,9 +767,21 @@ func (g *GameSessionService) registerURLs(ctx *rmc.Context, req *rmc.Message) ([
 
 	session, ok := g.Sessions.ByHost(pid)
 	if !ok {
-		ctx.Logger().Warn("addresses published by a player hosting nothing",
-			"peer", ctx.Peer, "principal", pid)
-		return nil, nil
+		// A session left waiting for a host by MigrateSession takes whoever
+		// publishes addresses for it next, which is ref/acb-rdv's whole
+		// migration mechanism (its case 21 reads the new host out of the first
+		// URL's PID field and clears the flag). Reached only when migrateSession
+		// could not name the new host itself.
+		session, ok = g.Sessions.ByMigratingParticipant(pid)
+		if !ok {
+			ctx.Logger().Warn("addresses published by a player hosting nothing",
+				"peer", ctx.Peer, "principal", pid)
+			return nil, nil
+		}
+		session.HostPID = pid
+		session.Migrating = false
+		ctx.Logger().Info("session host migrated",
+			"peer", ctx.Peer, "sessionID", session.SessionID, "host", pid)
 	}
 	session.HostURL = urls
 
@@ -933,9 +1079,19 @@ func (g *GameSessionService) leaveSession(ctx *rmc.Context, req *rmc.Message) ([
 		return nil, nil
 	}
 
-	// A session nobody hosts is over. Host migration would change this, and is
-	// not implemented.
+	// A session nobody hosts is over -- unless MigrateSession has named it and
+	// no new host has been settled on yet, in which case the departure is the
+	// whole point of the migration and destroying the session here would strand
+	// the players it was migrated for. Once migrateSession has handed the
+	// session to its new host this branch no longer sees the outgoing one as the
+	// host at all, so the flag only covers the ordering where the host leaves
+	// first.
 	if session.HostPID == pid {
+		if session.Migrating {
+			ctx.Logger().Info("host left a session awaiting migration",
+				"peer", ctx.Peer, "sessionID", sessionID)
+			return nil, nil
+		}
 		g.Sessions.Remove(sessionID)
 		ctx.Logger().Info("session ended", "peer", ctx.Peer, "sessionID", sessionID)
 		return nil, nil

@@ -425,9 +425,50 @@ host during creation or the occupied slots are counted twice.
 
 **RegisterURLs(qlist&lt;StationURL&gt; urls)** returns nothing. Note it carries **no session key**: the
 addresses belong to whichever session the caller hosts. This publishes what a joining player is
-eventually handed, and is the last thing the server does before two peers talk directly.
+eventually handed, and is the last thing the server does before two peers talk directly. A caller
+hosting nothing is normally a no-op, with one exception: a session left awaiting a host by
+`MigrateSession` is taken over here. See that section below.
 
 **LeaveSession** and **AbandonSession** take a session key and return nothing.
+
+### MigrateSession — surviving the host leaving
+
+**MigrateSession(GameSessionKey key)** hands a live session to a new host instead of letting it die
+with the old one. The request shape is **established from the wire**; the response shape is
+**inferred** from `ref/acb-rdv`.
+
+```
+request:   u32 session type identifier, u32 session identifier
+response:  u32 session type identifier, u32 session identifier   -- inferred
+```
+
+The request is a full `GameSessionKey`, not the lone identifier it was first read as. All three calls
+in the 2026-08-23 two-player session carry eight bytes — `01000000 01000000`, `01000000 03000000`,
+`01000000 04000000` — and the leading word is the `1` every `CreateSession` in the same log was
+answered with, while the trailing word is a session this server had minted and not yet removed.
+
+**The caller is the incoming host, not the outgoing one.** In all three captures the principal
+issuing the call is a *participant* of the named session rather than its host, and the host tears the
+session down immediately afterwards: `AbandonSession` on session 4 at 09:03:07.834 against the
+migration at 09:03:07.339, and a `LeaveSession` on session 3 five seconds after the 08:07:06 one. The
+server therefore promotes the caller to host on the spot, so that by the time the old host leaves it
+is no longer the host and `LeaveSession`'s "a session nobody hosts is over" branch does not fire.
+
+The old host's addresses go with the old host: `HostURL` is replaced with whatever the new host
+registered through `Secure.RegisterEx`, and replaced again when it publishes its own through
+`RegisterURLs`. Serving a departed host's addresses to a joiner is strictly worse than serving none.
+
+A caller that is **not** in the session is not made its host. The session is flagged instead, and
+`RegisterURLs` adopts whoever publishes addresses for it next — which is the path `ref/acb-rdv` takes
+for every migration (its case 21 reads the new host out of the first URL's `PID` field and clears its
+own `Migrating` flag). While that flag is set, a host leaving does not destroy the session either.
+That ordering was not observed here; it is kept because nothing rules it out.
+
+**What is not settled.** Whether the client reads the reply at all. Its response dispatcher at
+`0x14a3db0` indexes the jump table at `0x014a3e44` by method − 1, so entry 3 is what would answer
+this, and no disassembly of it has been done. The key is sent rather than an empty body because the
+two failure modes are not symmetric: a decoder that reads nothing ignores a trailing eight bytes,
+where a decoder that reads a key from an empty body reads past the end.
 
 ### Invitations — SendInvitation, GetInvitationsReceived, AcceptInvitation
 
@@ -685,10 +726,12 @@ every other key in a station URL is the client's own statement about how it want
 is republished verbatim, which is the same reasoning `publicStationURL` already documents.
 
 This is **emulator behaviour, not protocol behaviour**, and it is recorded that way: on real PS3
-hardware the client's claim is correct and the correction must be switched off with
-`ACB_PEER_PORT_REMAP=off`. `ACB_PEER_PORT_REMAP=from:to` replaces the rule outright, should a future
-RPCS3 build pick a different fallback port. The default is on, because RPCS3 is what this server is
-run against.
+hardware the client's claim is correct, and applying this correction there does not merely do nothing
+-- it moves a real console's traffic to a port nothing is listening on, actively breaking a peer that
+was reachable. That asymmetry is why the default is **off**, unlike this server's other RPCS3-specific
+conveniences: `ACB_PEER_PORT_REMAP=on` (or `=rpcs3`) turns the correction above on;
+`ACB_PEER_PORT_REMAP=from:to` sets some other rule outright, should a future RPCS3 build pick a
+different fallback port.
 
 **Confidence.** That RPCS3 reserves 3658, that the game's host socket is 3659, and that PRUDP NAT
 probes are arriving at 3658 and being discarded are all **established** — each read directly out of
@@ -714,7 +757,6 @@ themselves, since the peer handoff itself is client-side from here:
 
 - `GameSession.DeclineInvitation` (18) and `CancelInvitation` (19) — `SendInvitation`,
   `GetInvitationsReceived` and `AcceptInvitation` are implemented, see above
-- `GameSession.MigrateSession` (4) — surviving the host leaving
 - `GlobalNotificationEvent` (0x0E) — server-initiated messages, which nothing currently sends
 - `RichPresence` (0x6D) — confirmed registered by `mp_scimitar_fin.elf` (see
   [field-semantics.md](field-semantics.md)'s "Register-taking call sites"), no handler written and

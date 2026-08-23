@@ -130,10 +130,12 @@ now corrected.** RPCS3 reserves UDP 3658 -- Quazal's default -- for its own Play
 peer-to-peer emulation before the game starts, so the game's transport socket is bound on host port
 3659 while the game itself still publishes 3658. Every peer probe therefore landed in the emulator's
 socket and was discarded, which RPCS3 logs as `Received a P2P packet with no bound target(dst_vport
-= 20817)` -- `0x5151`, a PRUDP NAT-stream header. The server now rewrites `port=3658` to `port=3659`
-in every address it republishes from one player to another, and nothing else in the URL. This is an
-emulator workaround, not a protocol fact: `ACB_PEER_PORT_REMAP=off` for real hardware. Whether
-correcting it is enough to complete a join has not been observed yet. See
+= 20817)` -- `0x5151`, a PRUDP NAT-stream header. The server can rewrite `port=3658` to `port=3659` in
+every address it republishes from one player to another, and nothing else in the URL -- but only when
+asked: `ACB_PEER_PORT_REMAP=on` (or `=rpcs3`) turns it on, and it defaults **off**, because applying
+this correction against real hardware, where the client's claim is already right, actively breaks a
+peer that was reachable rather than doing nothing. This is an emulator workaround, not a protocol
+fact. Whether correcting it is enough to complete a join has not been observed yet. See
 [services.md](services.md)'s NATTraversalRelay section for the log lines that establish each step.
 
 **A ranked lobby will not start a match below six players, and that number is the client's own.** It
@@ -141,8 +143,12 @@ is not a session attribute and no reply changes it, so testing with two consoles
 runtime patch; there is one in [`../patches/`](../patches), derived in
 [`client-patches.md`](client-patches.md). It has not been run yet.
 
-Not started: host migration, and the peer-to-peer gameplay traffic, which never passes through the
-server.
+Host migration is answered: `GameSession.MigrateSession` hands a live session to a surviving player
+rather than letting it die with its host. The request shape is established from three captured calls;
+whether the client reads the reply is not — see [services.md](services.md)'s MigrateSession section.
+It has not been exercised against a live console yet.
+
+Not started: the peer-to-peer gameplay traffic, which never passes through the server.
 
 Known rough edges, each with its reason recorded rather than left to be rediscovered:
 
