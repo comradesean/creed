@@ -502,6 +502,9 @@ A player can host a session and play. Finding somebody else's is what remains:
 
 - `GameSession.SearchSessions` (7) and `GetSession` (6) — shapes above, handlers not written
 - `GameSession.SendInvitation` (12) and the accept, decline and cancel calls
+- `GameSession.GetInvitationsReceived` (14) — lists a player's pending invitations by session type
+  and result range; *inferred, not fact*, from `ref/acb-rdv`'s `GameSessionService.cs` (method
+  dispatch and request/response shape), with no PS3-binary or wire corroboration yet
 - `GameSession.MigrateSession` (4) — surviving the host leaving
 - `NATTraversalRelay` (0x03) — introducing two peers so they can reach each other; protocol ID
   confirmed, method shapes inferred only, see above
