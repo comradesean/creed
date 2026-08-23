@@ -17,7 +17,7 @@ Everything established about the Uplay rewards path, including what turned out t
 | Profile services REST | implemented **against the disc-era API**, which the shipped package does not use |
 | The login page's buttons | dead only because **we** report the account as already linked; one bool changes it |
 | Entitlements | **working.** Privileges unlock DLC in game, Drachen Armor observed |
-| Reward grants | **working in game.** `ACB_UPLAY_GRANT=all` served `count=6` and the unlocks appeared |
+| Reward grants | **working in game.** granting all six via what is now `tools/grant.py` served `count=6` and the unlocks appeared |
 
 Two things follow from the first and fifth rows together, and the second corrects what was written
 here before. The console is signed in and never launches the link app -- but the reason is a byte
@@ -1181,7 +1181,7 @@ spinner; this is the channel that turns silence into a readable failure.
 
 This is the same shape the Uplay rewards take: the server asserts, the game unlocks. Those arrive by a
 different call, `UplayWin.GetRewards`, as codes `ACBREWARD02`-`ACBREWARD06`. It has answered `count=0`
-in every session ever logged, because `ACB_UPLAY_GRANT` has never been set.
+in every session ever logged, because nothing has granted a reward via `tools/grant.py`.
 
 
 

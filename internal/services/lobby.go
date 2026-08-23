@@ -119,8 +119,8 @@ var KnownPrivileges = []Privilege{
 // Each is boolean and defaults to false: a new account starts with nothing,
 // same as it always has (there being no row for a principal in the privileges
 // table already means "not granted"; these settings are the only way that
-// changes at registration time rather than needing a separate
-// ACB_GRANT_PRIVILEGES pass afterwards).
+// changes at registration time -- there is no other way to grant a privilege
+// to an account from outside the game).
 var GrantOnRegister = []struct {
 	Env string
 	ID  uint32

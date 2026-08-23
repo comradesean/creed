@@ -82,19 +82,13 @@ const (
 // EnvSettings and EnvPrivacy don't: each names a path or a long-lived policy
 // value, the kind of thing set once in .env and left alone rather than typed
 // fresh per invocation.
-//
-// EnvGrantPrivileges is not the same thing as the ACB_GRANT_* settings in
-// services.GrantOnRegister -- those grant one named privilege to every NEW
-// account at registration; this grants an arbitrary list to every EXISTING
-// account, once, at this startup. Both are real and both are kept.
 const (
-	EnvUplayCatalog    = "ACB_UPLAY_CATALOG"
-	EnvUplayMethod11   = "ACB_UPLAY_METHOD11"
-	EnvGrantPrivileges = "ACB_GRANT_PRIVILEGES"
-	EnvDB              = "ACB_DB"
-	EnvRC4Key          = "ACB_RC4_KEY"
-	EnvLogDir          = "ACB_LOG_DIR"
-	EnvLogFormat       = "ACB_LOG_FORMAT"
+	EnvUplayCatalog  = "ACB_UPLAY_CATALOG"
+	EnvUplayMethod11 = "ACB_UPLAY_METHOD11"
+	EnvDB            = "ACB_DB"
+	EnvRC4Key        = "ACB_RC4_KEY"
+	EnvLogDir        = "ACB_LOG_DIR"
+	EnvLogFormat     = "ACB_LOG_FORMAT"
 )
 
 const (
@@ -194,7 +188,6 @@ func run(ctx context.Context) error {
 		rc4Key = v
 	}
 	uplayM11 := envLookup(EnvUplayMethod11)
-	grantPrivileges := envLookup(EnvGrantPrivileges)
 
 	// The news item. No command-line flag on purpose -- see EnvPrivacy's
 	// comment for why. Presence is what is tested rather than emptiness,
@@ -419,52 +412,6 @@ func run(ctx context.Context) error {
 		}
 	}
 
-	// Privileges are granted exactly as Uplay rewards are (see uplayserver's
-	// ACB_UPLAY_GRANT), because they are the same thing carried on a different
-	// call. Without this a player holds none, and the game is told they own no
-	// downloadable content -- including the online pass, which is what permits
-	// multiplayer at all.
-	if db != nil && grantPrivileges != "" {
-		principals, err := db.Principals(ctx)
-		if err != nil {
-			return err
-		}
-		if len(principals) == 0 {
-			log.Warn("nothing to grant to: no player has logged in yet",
-				"fix", fmt.Sprintf("start the game once so an account exists, then restart with %s set", EnvGrantPrivileges))
-		}
-
-		var ids []uint32
-		if grantPrivileges == "all" {
-			for _, priv := range services.KnownPrivileges {
-				ids = append(ids, priv.ID)
-			}
-		} else {
-			for _, field := range strings.Split(grantPrivileges, ",") {
-				field = strings.TrimSpace(field)
-				if field == "" {
-					continue
-				}
-				id, err := strconv.ParseUint(field, 10, 32)
-				if err != nil {
-					return fmt.Errorf("%s: %q is not a privilege identifier", EnvGrantPrivileges, field)
-				}
-				ids = append(ids, uint32(id))
-			}
-		}
-
-		now := time.Now().Unix()
-		for _, p := range principals {
-			for _, id := range ids {
-				if err := db.GrantPrivilege(ctx, p, id, now); err != nil {
-					return err
-				}
-			}
-			log.Info("privileges granted", "principal", p, "ids", ids,
-				"note", "the game re-reads these over Privileges.GetPrivileges at every boot")
-		}
-	}
-
 	stations := services.NewStations()
 
 	router := rmc.NewRouter()
@@ -609,8 +556,8 @@ func run(ctx context.Context) error {
 					"account", created.ID, "username", a.Username, "units", signupBonus)
 			}
 			// Privileges are keyed by principal, not by Ubi account -- the same
-			// table ACB_GRANT_PRIVILEGES writes to at startup, granted here instead
-			// at the moment the console registers one.
+			// table tools/grant.py writes to for an existing account, granted here
+			// instead at the moment the console registers one.
 			for _, id := range grantOnRegister {
 				if err := db.GrantPrivilege(ctx, principal, id, now); err != nil {
 					return nil, err

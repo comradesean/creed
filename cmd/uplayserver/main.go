@@ -22,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/comradesean/acb-server/internal/dotenv"
 	"github.com/comradesean/acb-server/internal/obs"
@@ -67,8 +66,6 @@ const (
 	EnvUplayPatchVars  = "ACB_UPLAY_PATCH_VARS"
 	EnvUplayPage       = "ACB_UPLAY_PAGE"
 	EnvUplayPageAssets = "ACB_UPLAY_PAGE_ASSETS"
-	EnvUplayGrant      = "ACB_UPLAY_GRANT"
-	EnvUplayUnits      = "ACB_UPLAY_UNITS"
 	EnvDB              = "ACB_DB"
 	EnvLogDir          = "ACB_LOG_DIR"
 	EnvLogFormat       = "ACB_LOG_FORMAT"
@@ -162,13 +159,6 @@ func run(ctx context.Context) error {
 	}
 	uplayPage := envLookup(EnvUplayPage)
 	uplayArt := envLookup(EnvUplayPageAssets)
-	uplayGrant := envLookup(EnvUplayGrant)
-	uplayUnits := -1
-	if v := envLookup(EnvUplayUnits); v != "" {
-		if uplayUnits, err = strconv.Atoi(v); err != nil {
-			return fmt.Errorf("%s: %q is not a number", EnvUplayUnits, v)
-		}
-	}
 
 	addr := *advertise
 	addrSource := "-advertise"
@@ -251,70 +241,6 @@ func run(ctx context.Context) error {
 		rewardCatalog = loaded
 		log.Info("uplay catalog loaded",
 			"path", catalogPath, "rewards", len(rewardCatalog.Rewards), "actions", len(rewardCatalog.Actions))
-	}
-
-	// Granting is how the game gets asked what it does with a reward it owns.
-	// The overlay's store is the intended way to acquire one and does not
-	// currently work, so without this there is no way to exercise the half of
-	// the feature that runs inside the game.
-	if db != nil && (uplayGrant != "" || uplayUnits >= 0) {
-		principals, err := db.Principals(ctx)
-		if err != nil {
-			return err
-		}
-		if len(principals) == 0 {
-			log.Warn("nothing to grant to: no player has logged in yet",
-				"fix", fmt.Sprintf("start the game once so an account exists, then restart with %s set", EnvUplayGrant))
-		}
-
-		codes := strings.Split(uplayGrant, ",")
-		if uplayGrant == "all" {
-			codes = nil
-			for _, r := range rewardCatalog.Rewards {
-				codes = append(codes, r.Code)
-			}
-		}
-
-		now := time.Now().Unix()
-		for _, p := range principals {
-			if uplayUnits >= 0 {
-				account, found, err := db.AccountOf(ctx, p)
-				if err != nil {
-					return err
-				}
-				if !found {
-					log.Warn("no Uplay account to set units on",
-						"principal", p, "fix", "register on the console first; units belong to the account, not the machine")
-					continue
-				}
-				if err := db.UbiSetBalance(ctx, account, uint32(uplayUnits), now); err != nil {
-					return err
-				}
-			}
-			for _, code := range codes {
-				if code = strings.TrimSpace(code); code == "" {
-					continue
-				}
-				if _, known := rewardCatalog.Reward(code); !known {
-					log.Warn("granting a reward the catalog does not describe",
-						"code", code, "note", "the game matches on the code alone, so this may still work")
-				}
-				account, found, err := db.AccountOf(ctx, p)
-				if err != nil {
-					return err
-				}
-				if !found {
-					log.Warn("no Uplay account to grant a reward to",
-						"principal", p, "code", code, "fix", "register on the console first")
-					continue
-				}
-				if err := db.UbiGrantReward(ctx, account, code, uplay.PlatformPS3, now); err != nil {
-					return err
-				}
-			}
-			log.Info("uplay rewards granted", "principal", p, "codes", codes, "units", uplayUnits,
-				"note", "the game re-reads ownership over UplayWin.GetRewards at every boot")
-		}
 	}
 
 	// One HTTP listener carries both the bootstrap and the Uplay REST surface:
