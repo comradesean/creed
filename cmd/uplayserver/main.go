@@ -145,31 +145,11 @@ func run(ctx context.Context) error {
 
 	// The game server's auth port. Only worth resolving from .env/environment
 	// when it was not typed explicitly, same precedence as the advertise
-	// address -- and worth logging only when it came from somewhere other than
-	// the default, since the default is right for the common one-host setup.
-	//
-	// Deliberately not envflag.ResolvePort: this chain parses with 16-bit
-	// bounds, so a value over 65535 is refused here at startup, while
-	// ResolvePort (acbserver's ports) parses 32-bit and would accept it.
-	// Kept as-is rather than silently changing which values are rejected.
-	authPort := *gameAuthPort
-	authPortSource := "-game-auth-port"
-	if !envflag.FlagWasSet("game-auth-port") {
-		if v, ok := os.LookupEnv(EnvGameAuthPort); ok {
-			if parsed, err := strconv.ParseUint(v, 10, 16); err == nil {
-				authPort, authPortSource = uint(parsed), "the environment"
-			} else {
-				return fmt.Errorf("%s: %q is not a port number", EnvGameAuthPort, v)
-			}
-		} else if v, ok := envValues[EnvGameAuthPort]; ok {
-			if parsed, err := strconv.ParseUint(v, 10, 16); err == nil {
-				authPort, authPortSource = uint(parsed), *envPath
-			} else {
-				return fmt.Errorf("%s: %q is not a port number", EnvGameAuthPort, v)
-			}
-		} else {
-			authPortSource = "the built-in default"
-		}
+	// address. The default is right for the common one-host setup, so the log
+	// line below mostly confirms that.
+	authPort, authPortSource, err := envflag.ResolvePort("game-auth-port", *gameAuthPort, EnvGameAuthPort, envValues, *envPath)
+	if err != nil {
+		return err
 	}
 	log.Info("game server auth port", "port", authPort, "from", authPortSource,
 		"note", "must match acbserver's -auth-port, since the bootstrap reply hands this to the client")

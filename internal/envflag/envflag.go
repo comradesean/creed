@@ -134,13 +134,14 @@ func ResolveString(flagName, flagDefault, envName string, envValues map[string]s
 
 // ResolvePort is ResolveString for a numeric port: the same flag > environment
 // > .env file > default precedence, with the environment-sourced value parsed
-// as a number so a typo fails the start instead of binding a wrong port.
+// as a 16-bit number so a typo or an out-of-range value fails the start
+// instead of binding a wrong port.
 func ResolvePort(flagName string, flagDefault uint, envName string, envValues map[string]string, envPath string) (uint, string, error) {
 	if FlagWasSet(flagName) {
 		return flagDefault, "-" + flagName, nil
 	}
 	parse := func(raw string) (uint, error) {
-		n, err := strconv.ParseUint(raw, 10, 32)
+		n, err := strconv.ParseUint(raw, 10, 16)
 		if err != nil {
 			return 0, fmt.Errorf("%s: %q is not a port number", envName, raw)
 		}
