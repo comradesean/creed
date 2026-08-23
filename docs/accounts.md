@@ -143,6 +143,11 @@ be initialized".
 `ACB_UBI_SIGNUP_BONUS` (default **10**) is the credit. Without it the store is a list of things the player
 cannot buy, because nothing yet completes an action.
 
+The same moment can also grant privileges: `ACB_GRANT_ONLINE_PASS` and five more `ACB_GRANT_*`
+settings, each off by default, hand the named privilege to the account at registration rather than
+requiring a separate `-grant-privileges` pass afterwards. See [`services.md`](services.md)'s
+Privileges section for what each one unlocks.
+
 ## Passwords
 
 `internal/auth/password.go`. **argon2id**, via `golang.org/x/crypto/argon2` — the project's first direct
