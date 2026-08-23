@@ -12,8 +12,8 @@ import (
 const (
 	MethodGetRewards = 5
 
-	// MethodUnknown11 is called at startup, before anything else on this
-	// protocol, with an empty request body -- so it takes no arguments.
+	// MethodUplayWinUnknown11 is called at startup, before anything else on
+	// this protocol, with an empty request body -- so it takes no arguments.
 	//
 	// Its name is not recovered -- UplayWin has no DDL tree in any binary and
 	// the PC reference server never implements it -- but its reply type is:
@@ -29,12 +29,13 @@ const (
 	// call of its own, so quiet after a reply says nothing about whether the
 	// reply was liked. Two of the shapes that were doubted are ones the decoder
 	// demonstrably accepts.
-	MethodUnknown11 = 11
+	MethodUplayWinUnknown11 = 11
 
-	// MethodUnknown7 is asked by the overlay. Its request stub at 0x13fb84
-	// writes the method id and then one string and nothing else, and the
-	// facade's matching REST template is Actions/{cultureName}/, so the string
-	// is a culture name and the question is "every action, in this language".
+	// MethodUplayWinUnknown7 is asked by the overlay. Its request stub at
+	// 0x13fb84 writes the method id and then one string and nothing else, and
+	// the facade's matching REST template is Actions/{cultureName}/, so the
+	// string is a culture name and the question is "every action, in this
+	// language".
 	//
 	// Its reply type was read from the decoder arm at 0x13f610, through
 	// 0x3fa2e4 and 0x3f898c to the element reader at 0x170710. It is a list of
@@ -56,10 +57,10 @@ const (
 	// This is how the overlay learns which actions the player has completed,
 	// which is what its Uplay unit balance is earned from, which is what buys
 	// the rewards GetRewards then reports to the game.
-	MethodUnknown7 = 7
+	MethodUplayWinUnknown7 = 7
 
-	// MethodUnknown9 is asked by the game rather than the overlay, on the
-	// secure port during the boot sequence, between Privileges.GetPrivileges
+	// MethodUplayWinUnknown9 is asked by the game rather than the overlay, on
+	// the secure port during the boot sequence, between Privileges.GetPrivileges
 	// and GetRewards. It is routine: every session since it was first noticed
 	// has made the call, on the same save, with no reward granted in any of
 	// them. Neither a grant nor a fresh save summons it, though both were
@@ -85,15 +86,16 @@ const (
 	// The codes it asks with remain unexplained. The one observed was "1",
 	// which matches neither the content game code nor the catalog's, so they
 	// are logged and not filtered on.
-	MethodUnknown9 = 9
+	MethodUplayWinUnknown9 = 9
 )
 
-// Unknown11Reply selects what method 11 answers with.
+// Unknown11Reply selected what method 11 answered with, back when its return
+// type was unknown and had to be varied against a live client.
 //
-// The return type is unknown, so this exists to be varied against a live
-// client rather than guessed at once. Every option below is a plausible
-// encoding of "nothing is wrong": the RMC header carries success separately,
-// so the body is purely the return value and an empty one is a valid void.
+// The question is settled -- the method returns exactly one string (see
+// MethodUplayWinUnknown11) -- so the constants below no longer select an
+// encoding: unknown11 answers with a string whichever one is set. The type is
+// retained only so an old command line still runs.
 type Unknown11Reply string
 
 const (
@@ -116,54 +118,6 @@ const (
 	// single output value can take.
 	Unknown11String Unknown11Reply = "string"
 )
-
-// UbiNews method IDs.
-const MethodGetNewsChannel = 1
-
-// TrackingExt method IDs.
-const MethodIsTrackingSessionActive = 1
-
-// Gathering is Quazal's base type for anything players congregate around: a
-// news channel, a chat room or a game session.
-//
-// The layout below is established rather than inherited: the client's decoder
-// at 0x13d79a0 reads these fields in this order at these widths, and its
-// encoder at 0x13d7af0 is the exact mirror.
-//
-// The four numeric fields after the participant counts are a different matter.
-// Nothing in the binary tests ParticipationPolicy, UnknownPolicyArgument,
-// UnknownFlags or UnknownState -- there is no comparison against any of them,
-// and no participation policy enum exists in the executable at all. The
-// values we send come from the PC reference server and cannot be verified
-// here; they work because they are never inspected. Two are at least
-// corroborated as what the client itself would write: SetDefaults at
-// 0x13d7774 stores policy 1, and NewsChannel::Reset at 0x13e6e8c overrides it
-// to 9 and sets flags bit 0 at 0x13e6e78.
-type Gathering struct {
-	ID                    uint32
-	OwnerPID              uint32
-	HostPID               uint32
-	MinParticipants       uint16
-	MaxParticipants       uint16
-	ParticipationPolicy   uint32
-	UnknownPolicyArgument uint32
-	UnknownFlags          uint32
-	UnknownState          uint32
-	Description           string
-}
-
-func (g *Gathering) write(w *qtypes.Writer) {
-	w.U32(g.ID)
-	w.U32(g.OwnerPID)
-	w.U32(g.HostPID)
-	w.U16(g.MinParticipants)
-	w.U16(g.MaxParticipants)
-	w.U32(g.ParticipationPolicy)
-	w.U32(g.UnknownPolicyArgument)
-	w.U32(g.UnknownFlags)
-	w.U32(g.UnknownState)
-	w.String(g.Description)
-}
 
 // UplayWin implements protocol 0x78.
 //
@@ -234,7 +188,7 @@ type UplayRewardPlatform struct {
 // This is the reward structure with the reward's type name removed. The names
 // below are the browser facade's own, taken from the REST achievement type the
 // overlay reads over HTTP; the wire layout they are attached to was read from
-// the decoder. See MethodUnknown7.
+// the decoder. See MethodUplayWinUnknown7.
 type UplayAction struct {
 	Code        string
 	Name        string
@@ -276,19 +230,19 @@ func (u *UplayWin) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoUplayWin,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodGetRewards: u.getRewards,
-			MethodUnknown7:   u.unknown7,
-			MethodUnknown9:   u.unknown9,
-			MethodUnknown11:  u.unknown11,
+			MethodGetRewards:        u.getRewards,
+			MethodUplayWinUnknown7:  u.unknown7,
+			MethodUplayWinUnknown9:  u.unknown9,
+			MethodUplayWinUnknown11: u.unknown11,
 		},
 		Names: map[uint32]string{
-			MethodGetRewards: "GetRewards",
-			MethodUnknown7:   "Unknown7",
-			MethodUnknown9:   "Unknown9",
+			MethodGetRewards:       "GetRewards",
+			MethodUplayWinUnknown7: "Unknown7",
+			MethodUplayWinUnknown9: "Unknown9",
 			// Named for what it is rather than what it might do. Calling it
 			// something plausible would make the logs read as though the
 			// method were understood.
-			MethodUnknown11: "Unknown11",
+			MethodUplayWinUnknown11: "Unknown11",
 		},
 	}
 }
@@ -430,7 +384,7 @@ func (u *UplayWin) unknown11(ctx *rmc.Context, req *rmc.Message) ([]byte, error)
 	w := qtypes.NewWriter()
 	switch reply {
 	case Unknown11String, Unknown11Empty:
-		w.String(string(u.Unknown11Value))
+		w.String(u.Unknown11Value)
 	default:
 		w.String("")
 	}
@@ -478,96 +432,4 @@ func (u *UplayWin) getRewards(ctx *rmc.Context, _ *rmc.Message) ([]byte, error) 
 		}
 	}
 	return w.Bytes(), nil
-}
-
-// UbiNews implements protocol 0x21.
-//
-// Unlike the other news calls this returns a single channel rather than a list,
-// so an empty answer is not available: the structure has to be present even
-// when there is nothing to announce.
-type UbiNews struct{}
-
-// Service returns the RMC registration.
-func (n *UbiNews) Service() *rmc.Service {
-	return &rmc.Service{
-		Protocol: rmc.ProtoUbiNews,
-		Methods: map[uint32]rmc.MethodHandler{
-			MethodGetNewsChannel: n.getNewsChannel,
-		},
-		Names: map[uint32]string{
-			MethodGetNewsChannel: "GetNewsChannel",
-		},
-	}
-}
-
-// participationPolicyNewsChannel is the policy a news channel is published
-// with. The policies are numbered from one, and this is the last of them.
-const participationPolicyNewsChannel = 9
-
-// NewsChannelID is the Gathering identifier the news channel is published
-// under, and the value the reference server uses.
-//
-// It is not decoration: the client quotes it straight back as the recipient
-// identifier on News.GetNumberOfNews and News.GetNewsHeaders, which is what
-// joins the two protocols. Publishing 1 here made the client ask about
-// recipient 1; publishing 2 makes it ask about 2.
-const NewsChannelID = 2
-
-func (n *UbiNews) getNewsChannel(ctx *rmc.Context, _ *rmc.Message) ([]byte, error) {
-	var pid uint32
-	if ctx.Account != nil {
-		pid = ctx.Account.PID
-	}
-	ctx.Logger().Info("news channel requested", "peer", ctx.Peer, "owner", pid)
-
-	// These values follow the reference server exactly. The channel is
-	// described rather than invented because the client may well construct it
-	// by class name, and an approximation is no use if it does.
-	channel := Gathering{
-		ID:                  NewsChannelID,
-		OwnerPID:            pid,
-		MaxParticipants:     64,
-		ParticipationPolicy: participationPolicyNewsChannel,
-		UnknownFlags:        1,
-		Description:         "Description",
-	}
-
-	w := qtypes.NewWriter()
-	channel.write(w)
-	w.String("Name")
-	w.String("UbiNews")
-	w.String("en-US")
-	// Not subscribable: there is nothing to subscribe to, and offering it would
-	// invite a call we do not implement.
-	w.Bool(false)
-	return w.Bytes(), nil
-}
-
-// TrackingExt implements protocol 0x6F.
-type TrackingExt struct{}
-
-// Service returns the RMC registration.
-func (t *TrackingExt) Service() *rmc.Service {
-	return &rmc.Service{
-		Protocol: rmc.ProtoTrackingExt,
-		Methods: map[uint32]rmc.MethodHandler{
-			MethodIsTrackingSessionActive: t.isTrackingSessionActive,
-		},
-		Names: map[uint32]string{
-			MethodIsTrackingSessionActive: "IsTrackingSessionActive",
-		},
-	}
-}
-
-// isTrackingSessionActive reports whether the telemetry session the client
-// opened is still live.
-//
-// The reference server answers yes unconditionally, and that is what is
-// reproduced here. Answering no seemed harmless — nothing reads the telemetry —
-// but it is the client's own session being described, and telling it the
-// session it just opened does not exist is a different statement from telling
-// it telemetry is switched off. The statistics we then discard cost nothing.
-func (t *TrackingExt) isTrackingSessionActive(ctx *rmc.Context, _ *rmc.Message) ([]byte, error) {
-	ctx.Logger().Info("tracking session queried", "peer", ctx.Peer, "active", true)
-	return qtypes.NewWriter().Bool(true).Bytes(), nil
 }

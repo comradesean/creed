@@ -90,7 +90,7 @@ func TestUnknown11AnswersOneString(t *testing.T) {
 		router.Register(u.Service())
 		out, err := router.Dispatch(&rmc.Context{}, &rmc.Message{
 			Protocol:  rmc.ProtoUplayWin,
-			MethodID:  MethodUnknown11,
+			MethodID:  MethodUplayWinUnknown11,
 			IsRequest: true,
 			CallID:    27,
 		})
@@ -131,7 +131,7 @@ func dispatchUnknown7(t *testing.T, u *UplayWin, account *rmc.Account, culture s
 
 	out, err := router.Dispatch(&rmc.Context{Account: account}, &rmc.Message{
 		Protocol:  rmc.ProtoUplayWin,
-		MethodID:  MethodUnknown7,
+		MethodID:  MethodUplayWinUnknown7,
 		IsRequest: true,
 		CallID:    29,
 		Body:      qtypes.NewWriter().String(culture).Bytes(),

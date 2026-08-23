@@ -1,4 +1,3 @@
-// Package services implements the Quazal protocols the game calls.
 package services
 
 import (
@@ -15,6 +14,18 @@ import (
 	"github.com/comradesean/acb-server/internal/qtypes"
 	"github.com/comradesean/acb-server/internal/rmc"
 )
+
+// callerPID is the principal a request was made as: the authenticated
+// account's PID, or 0 for a connection that never authenticated. That is the
+// package's whole nil-account policy -- an unauthenticated caller acts as
+// principal 0 wherever a handler needs the caller's identity, in game state
+// and in logs alike, rather than being refused.
+func callerPID(ctx *rmc.Context) uint32 {
+	if ctx.Account == nil {
+		return 0
+	}
+	return ctx.Account.PID
+}
 
 // Authentication method IDs.
 const (

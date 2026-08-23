@@ -72,14 +72,11 @@ func (n *NATTraversalRelay) requestProbeInitiation(ctx *rmc.Context, req *rmc.Me
 		return nil, fmt.Errorf("implausible target URL count %d", count)
 	}
 
-	var callerPID uint32
-	if ctx.Account != nil {
-		callerPID = ctx.Account.PID
-	}
+	caller := callerPID(ctx)
 
 	var callerURL string
 	if n.Stations != nil {
-		if station, ok := n.Stations.ByPID(callerPID); ok {
+		if station, ok := n.Stations.ByPID(caller); ok {
 			switch {
 			case len(station.URLs) > 0:
 				callerURL = station.URLs[0].String()
@@ -96,9 +93,9 @@ func (n *NATTraversalRelay) requestProbeInitiation(ctx *rmc.Context, req *rmc.Me
 		}
 		targetPID := uint32(target.Int(qtypes.ParamPID))
 
-		log := ctx.Logger().With("peer", ctx.Peer, "caller", callerPID, "target", targetPID)
+		log := ctx.Logger().With("peer", ctx.Peer, "caller", caller, "target", targetPID)
 
-		if targetPID == 0 || targetPID == callerPID {
+		if targetPID == 0 || targetPID == caller {
 			continue
 		}
 		if n.Introduce == nil {

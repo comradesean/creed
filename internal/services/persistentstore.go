@@ -115,8 +115,8 @@ func (p *PersistentStore) Archives() []string {
 // SizeOf reports the size of a stored item, so the listing service can
 // advertise exactly what will be delivered.
 func (p *PersistentStore) SizeOf(name string) (uint32, bool) {
-	content, source := p.load(nil, name)
-	if source == "not found" || source == "rejected item name" || source == "no store directory configured" {
+	content, _, ok := p.load(nil, name)
+	if !ok {
 		return 0, false
 	}
 	return uint32(len(content)), true
@@ -153,7 +153,7 @@ func (p *PersistentStore) getItem(ctx *rmc.Context, req *rmc.Message) ([]byte, e
 		return nil, fmt.Errorf("reading item name: %w", err)
 	}
 
-	content, source := p.load(ctx, name)
+	content, source, _ := p.load(ctx, name)
 
 	attrs := []any{
 		"peer", ctx.Peer, "name", name,
@@ -179,50 +179,54 @@ func (p *PersistentStore) getItem(ctx *rmc.Context, req *rmc.Message) ([]byte, e
 // The fallback exists because the archive name encodes the exact build the
 // client was compiled from, and a differently versioned archive is more likely
 // to work than none at all.
-func (p *PersistentStore) load(ctx *rmc.Context, name string) (content []byte, source string) {
+//
+// ok reports whether the item exists at all; source is a human-readable label
+// for the log saying where the content came from, and nothing branches on its
+// wording.
+func (p *PersistentStore) load(ctx *rmc.Context, name string) (content []byte, source string, ok bool) {
 	p.mu.Lock()
 	built, builtFrom := p.built, p.builtFrom
 	p.mu.Unlock()
 
 	if built != nil && isSettingsArchive(name) {
-		return built, "built from " + builtFrom
+		return built, "built from " + builtFrom, true
 	}
 
 	if p.Dir == "" {
-		return nil, "no store directory configured"
+		return nil, "no store directory configured", false
 	}
 
 	// Refuse anything that would escape the directory. The name comes off the
 	// network.
 	clean := filepath.Base(filepath.Clean("/" + name))
 	if clean == "." || clean == string(filepath.Separator) {
-		return nil, "rejected item name"
+		return nil, "rejected item name", false
 	}
 
 	if data, err := os.ReadFile(filepath.Join(p.Dir, clean)); err == nil {
-		return data, "exact match"
+		return data, "exact match", true
 	}
 
 	if !strings.HasSuffix(strings.ToLower(clean), ".cxb") {
 		p.warnOnce(ctx, name, "item not found and no fallback applies")
-		return nil, "not found"
+		return nil, "not found", false
 	}
 
 	matches, _ := filepath.Glob(filepath.Join(p.Dir, "*.cxb"))
 	if len(matches) == 0 {
 		p.warnOnce(ctx, name,
 			"no settings archive available; serving empty settings, which the lobby may not accept")
-		return nil, "not found"
+		return nil, "not found", false
 	}
 
 	data, err := os.ReadFile(matches[0])
 	if err != nil {
-		return nil, "not found"
+		return nil, "not found", false
 	}
 	p.warnOnce(ctx, name, fmt.Sprintf(
 		"serving %s in place of the requested archive; it was built for a different revision",
 		filepath.Base(matches[0])))
-	return data, "fallback: " + filepath.Base(matches[0])
+	return data, "fallback: " + filepath.Base(matches[0]), true
 }
 
 // warnOnce reports a substitution a single time per item, since the client

@@ -231,10 +231,7 @@ func (u *UbiAccountManagement) Service() *rmc.Service {
 // Ubisoft account unless they linked one, and nothing downstream reads these
 // fields for meaning. They are shaped rather than true.
 func (u *UbiAccountManagement) account(ctx *rmc.Context) *UbiAccount {
-	var pid uint32
-	if ctx.Account != nil {
-		pid = ctx.Account.PID
-	}
+	pid := callerPID(ctx)
 
 	// A registered player is described by what they registered.
 	if a, ok := u.registered(ctx); ok {

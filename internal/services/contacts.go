@@ -36,12 +36,6 @@ type GameSessionSummary struct {
 	Attributes []SessionAttribute
 }
 
-// SessionAttribute is one property of a session, such as its map or game mode.
-type SessionAttribute struct {
-	ID    uint32
-	Value uint32
-}
-
 // Service returns the RMC registration.
 func (c *ContactsExtensions) Service() *rmc.Service {
 	return &rmc.Service{

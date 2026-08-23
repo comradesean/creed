@@ -186,7 +186,7 @@ func (h *HermesPlayerStats) readPlayerStats(ctx *rmc.Context, req *rmc.Message) 
 		}
 	}
 
-	now := packDateTime(time.Now().UTC())
+	now := qtypes.PackDateTime(time.Now().UTC())
 
 	w := qtypes.NewWriter()
 	w.ListLen(len(players))
@@ -603,14 +603,3 @@ const (
 //
 // Part 21 is submitted and never requested, so nothing we send for it can be
 // read. See PartAirAssassinations for what it counts.
-
-// packDateTime encodes a time the way Quazal does: a single 64-bit value with
-// the fields bit-packed rather than an epoch offset.
-func packDateTime(t time.Time) uint64 {
-	return uint64(t.Second()) |
-		uint64(t.Minute())<<6 |
-		uint64(t.Hour())<<12 |
-		uint64(t.Day())<<17 |
-		uint64(int(t.Month()))<<22 |
-		uint64(t.Year())<<26
-}

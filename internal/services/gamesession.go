@@ -73,8 +73,9 @@ const (
 	AttrLevelBandMin = 0x69
 	AttrLevelBandMax = 0x6A
 
-	// The ISO-3166 country index, resolved against the 110-entry table at
-	// 0x021aa12c by the loop at 0x14e5f4, which stores the index and 0 on miss.
+	// The ISO-3166 country index, resolved against the 111-pointer table at
+	// 0x21aa12c ([0] is the empty string; 110 countries) by the loop at
+	// 0x14e5f4, which stores the index and 0 on miss.
 	AttrCountryIndex = 0x68
 
 	AttrGameMode = 0x6C
@@ -85,6 +86,12 @@ const (
 
 	AttrSessionType = 0x6E
 )
+
+// SessionAttribute is one property of a session, such as its map or game mode.
+type SessionAttribute struct {
+	ID    uint32
+	Value uint32
+}
 
 // attrQueryMode is identifier 0, which is reserved and must never be stored on
 // a session or matched against one.
@@ -525,19 +532,30 @@ func readSession(r *qtypes.Reader) (uint32, []SessionAttribute, error) {
 		return 0, nil, fmt.Errorf("implausible attribute count %d", count)
 	}
 
+	attrs, err := readAttributePairs(r, "attribute", count)
+	if err != nil {
+		return 0, nil, err
+	}
+	return typeID, attrs, nil
+}
+
+// readAttributePairs reads count {id, value} pairs, the flat form both a
+// session's property list and a query's parameter list take on the wire. what
+// names the element in errors, matching the name the count was read under.
+func readAttributePairs(r *qtypes.Reader, what string, count int) ([]SessionAttribute, error) {
 	attrs := make([]SessionAttribute, 0, count)
 	for i := 0; i < count; i++ {
 		id, err := r.U32()
 		if err != nil {
-			return 0, nil, fmt.Errorf("reading attribute %d: %w", i, err)
+			return nil, fmt.Errorf("reading %s %d: %w", what, i, err)
 		}
 		value, err := r.U32()
 		if err != nil {
-			return 0, nil, fmt.Errorf("reading attribute %d value: %w", i, err)
+			return nil, fmt.Errorf("reading %s %d value: %w", what, i, err)
 		}
 		attrs = append(attrs, SessionAttribute{ID: id, Value: value})
 	}
-	return typeID, attrs, nil
+	return attrs, nil
 }
 
 // registeredURLs returns the addresses a principal registered with Secure when
@@ -567,10 +585,7 @@ func (g *GameSessionService) createSession(ctx *rmc.Context, req *rmc.Message) (
 		return nil, err
 	}
 
-	var pid uint32
-	if ctx.Account != nil {
-		pid = ctx.Account.PID
-	}
+	pid := callerPID(ctx)
 
 	session := &Session{TypeID: typeID, HostPID: pid, Attributes: attrs}
 
@@ -632,13 +647,9 @@ func (g *GameSessionService) createSession(ctx *rmc.Context, req *rmc.Message) (
 func (g *GameSessionService) updateSession(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	r := qtypes.NewReader(req.Body)
 
-	typeID, err := r.U32()
+	typeID, sessionID, err := readSessionKey(r)
 	if err != nil {
-		return nil, fmt.Errorf("reading session type: %w", err)
-	}
-	sessionID, err := r.U32()
-	if err != nil {
-		return nil, fmt.Errorf("reading session identifier: %w", err)
+		return nil, err
 	}
 
 	count, err := r.ListLen()
@@ -653,6 +664,16 @@ func (g *GameSessionService) updateSession(ctx *rmc.Context, req *rmc.Message) (
 		return nil, rmc.Error(rmc.ErrGameSessionInvalidSessionKey)
 	}
 
+	// The count carries no implausible-count cap, unlike every other
+	// length-prefixed read in this file. The omission is as old as the file --
+	// readSession's guard and this loop arrived in the same commit -- and it is
+	// safe as it stands: each iteration reads at least four bytes or fails, so
+	// an inflated count stops with a read error at the end of the body.
+	//
+	// The pairs are applied as they are read, so this loop stays inline rather
+	// than going through readAttributePairs: a malformed list still applies the
+	// pairs that decoded before the error, and hoisting the read would change
+	// what state such a request leaves behind.
 	for i := 0; i < count; i++ {
 		id, err := r.U32()
 		if err != nil {
@@ -717,10 +738,7 @@ func (g *GameSessionService) migrateSession(ctx *rmc.Context, req *rmc.Message) 
 		return nil, err
 	}
 
-	var pid uint32
-	if ctx.Account != nil {
-		pid = ctx.Account.PID
-	}
+	pid := callerPID(ctx)
 
 	session, ok := g.Sessions.Get(sessionID)
 	if !ok {
@@ -760,10 +778,7 @@ func (g *GameSessionService) registerURLs(ctx *rmc.Context, req *rmc.Message) ([
 		return nil, err
 	}
 
-	var pid uint32
-	if ctx.Account != nil {
-		pid = ctx.Account.PID
-	}
+	pid := callerPID(ctx)
 
 	session, ok := g.Sessions.ByHost(pid)
 	if !ok {
@@ -825,17 +840,8 @@ func readQuery(r *qtypes.Reader) (mode uint32, params []SessionAttribute, err er
 		return 0, nil, fmt.Errorf("implausible query parameter count %d", count)
 	}
 
-	params = make([]SessionAttribute, 0, count)
-	for i := 0; i < count; i++ {
-		id, err := r.U32()
-		if err != nil {
-			return 0, nil, fmt.Errorf("reading query parameter %d: %w", i, err)
-		}
-		value, err := r.U32()
-		if err != nil {
-			return 0, nil, fmt.Errorf("reading query parameter %d value: %w", i, err)
-		}
-		params = append(params, SessionAttribute{ID: id, Value: value})
+	if params, err = readAttributePairs(r, "query parameter", count); err != nil {
+		return 0, nil, err
 	}
 	return mode, params, nil
 }
@@ -912,10 +918,7 @@ func (g *GameSessionService) searchSessions(ctx *rmc.Context, req *rmc.Message) 
 		return nil, err
 	}
 
-	var pid uint32
-	if ctx.Account != nil {
-		pid = ctx.Account.PID
-	}
+	pid := callerPID(ctx)
 
 	var matched []*Session
 	for _, session := range g.Sessions.All() {
@@ -1061,18 +1064,12 @@ func removeAll(existing, removing []uint32) []uint32 {
 func (g *GameSessionService) leaveSession(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	r := qtypes.NewReader(req.Body)
 
-	if _, err := r.U32(); err != nil {
-		return nil, fmt.Errorf("reading session type: %w", err)
-	}
-	sessionID, err := r.U32()
+	_, sessionID, err := readSessionKey(r)
 	if err != nil {
-		return nil, fmt.Errorf("reading session identifier: %w", err)
+		return nil, err
 	}
 
-	var pid uint32
-	if ctx.Account != nil {
-		pid = ctx.Account.PID
-	}
+	pid := callerPID(ctx)
 
 	session, ok := g.Sessions.Get(sessionID)
 	if !ok {
@@ -1139,10 +1136,7 @@ func (g *GameSessionService) sendInvitation(ctx *rmc.Context, req *rmc.Message) 
 		return nil, err
 	}
 
-	var sender uint32
-	if ctx.Account != nil {
-		sender = ctx.Account.PID
-	}
+	sender := callerPID(ctx)
 
 	now := time.Now()
 	for _, recipient := range recipients {
@@ -1187,10 +1181,7 @@ func (g *GameSessionService) getInvitationsReceived(ctx *rmc.Context, req *rmc.M
 		return nil, fmt.Errorf("reading result range size: %w", err)
 	}
 
-	var pid uint32
-	if ctx.Account != nil {
-		pid = ctx.Account.PID
-	}
+	pid := callerPID(ctx)
 
 	pending := g.Invitations.For(pid)
 	sort.Slice(pending, func(i, j int) bool { return pending[i].Created.After(pending[j].Created) })
@@ -1226,7 +1217,7 @@ func (g *GameSessionService) getInvitationsReceived(ctx *rmc.Context, req *rmc.M
 		w.U32(inv.SessionID)
 		w.U32(inv.SenderPID)
 		w.String(inv.Message)
-		w.U64(packDateTime(inv.Created))
+		w.U64(qtypes.PackDateTime(inv.Created))
 	}
 	return w.Bytes(), nil
 }
@@ -1256,10 +1247,7 @@ func (g *GameSessionService) acceptInvitation(ctx *rmc.Context, req *rmc.Message
 		return nil, fmt.Errorf("reading invitation creation time: %w", err)
 	}
 
-	var pid uint32
-	if ctx.Account != nil {
-		pid = ctx.Account.PID
-	}
+	pid := callerPID(ctx)
 
 	found := g.Invitations.Remove(pid, typeID, sessionID, sender)
 

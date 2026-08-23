@@ -92,10 +92,7 @@ func (s *Secure) registerEx(ctx *rmc.Context, req *rmc.Message) ([]byte, error) 
 // registerResponse records the client's addresses and reports back the one we
 // observed.
 func (s *Secure) registerResponse(ctx *rmc.Context, urls []*qtypes.StationURL, login *qtypes.AnyData) ([]byte, error) {
-	pid := uint32(0)
-	if ctx.Account != nil {
-		pid = ctx.Account.PID
-	}
+	pid := callerPID(ctx)
 
 	// The address the packets actually came from, which is the one other peers
 	// must use. A client behind NAT reports its private address and cannot know
