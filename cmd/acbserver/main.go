@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -28,9 +27,8 @@ import (
 
 	"github.com/comradesean/acb-server/internal/auth"
 	"github.com/comradesean/acb-server/internal/cxb"
-	"github.com/comradesean/acb-server/internal/dotenv"
+	"github.com/comradesean/acb-server/internal/envflag"
 	"github.com/comradesean/acb-server/internal/gateway"
-	"github.com/comradesean/acb-server/internal/obs"
 	"github.com/comradesean/acb-server/internal/prudp"
 	"github.com/comradesean/acb-server/internal/qtypes"
 	"github.com/comradesean/acb-server/internal/rmc"
@@ -80,24 +78,21 @@ const (
 )
 
 // The settings below have no command-line flag, for the same reason
-// EnvSettings and EnvPrivacy don't: each names a path or a long-lived policy
-// value, the kind of thing set once in .env and left alone rather than typed
-// fresh per invocation.
+// EnvSettings and services.EnvPrivacy don't: each names a path or a
+// long-lived policy value, the kind of thing set once in .env and left alone
+// rather than typed fresh per invocation. (The log settings both server
+// processes read live in internal/envflag, shared outright.)
 const (
 	EnvUplayCatalog  = "ACB_UPLAY_CATALOG"
 	EnvUplayMethod11 = "ACB_UPLAY_METHOD11"
 	EnvDB            = "ACB_DB"
 	EnvRC4Key        = "ACB_RC4_KEY"
-	EnvLogDir        = "ACB_LOG_DIR"
-	EnvLogFormat     = "ACB_LOG_FORMAT"
 )
 
 const (
 	DefaultUplayCatalog = "runtime/assets/uplay/catalog.json"
 	DefaultDB           = "runtime/data/acbserver.sqlite"
 	DefaultRC4Key       = "CD&ML"
-	DefaultLogDir       = "runtime/logs"
-	DefaultLogFormat    = "text"
 )
 
 func main() {
@@ -128,23 +123,10 @@ func run(ctx context.Context) error {
 	)
 	flag.Parse()
 
-	// Settings come from .env, so this has to happen before anything reads
-	// one -- including the logger below, since ACB_LOG_DIR and
-	// ACB_LOG_FORMAT are two of the things it reads.
-	envValues, envFound, err := dotenv.Load(*envPath)
-	if err != nil {
-		return fmt.Errorf("reading %s: %w", *envPath, err)
-	}
-	envLookup := dotenv.Lookup(envValues)
-
-	// No command-line flag on either -- see the const block above EnvDB.
-	// resolveOptional, not envLookup: an explicit empty ACB_LOG_DIR disables
-	// file logging, which has to stay distinguishable from ACB_LOG_DIR simply
-	// being unset.
-	logDir, _ := resolveOptional(EnvLogDir, DefaultLogDir, envValues, *envPath)
-	logFormat, _ := resolveOptional(EnvLogFormat, DefaultLogFormat, envValues, *envPath)
-
-	logger, err := obs.SetupFromFlags(logDir, logFormat, *logSource, *verbose, *trace, "acbserver")
+	// Settings come from .env, read before the logger is built because
+	// ACB_LOG_DIR and ACB_LOG_FORMAT are two of the things the logger reads;
+	// envflag.Setup is that ordering, shared with cmd/uplayserver.
+	envValues, envLookup, logger, err := envflag.Setup(*envPath, "acbserver", *logSource, *verbose, *trace)
 	if err != nil {
 		return err
 	}
@@ -157,19 +139,14 @@ func run(ctx context.Context) error {
 	// which is the thing that makes them worth reading together.
 	stamp := logger.Stamp
 
-	if envFound {
-		log.Info("settings file read", "path", *envPath, "settings", len(envValues),
-			"note", "a real environment variable of the same name overrides the file")
-	}
-
 	// -auth-port and -rdv-port still exist and still win when given; ACB_AUTH_PORT
 	// and ACB_RDV_PORT are for the docker-compose case, the same reasoning
 	// -advertise/ACB_ADVERTISE already follows.
-	authPortNum, authPortSource, err := resolvePort("auth-port", *authPort, EnvAuthPort, envValues, *envPath)
+	authPortNum, authPortSource, err := envflag.ResolvePort("auth-port", *authPort, EnvAuthPort, envValues, *envPath)
 	if err != nil {
 		return err
 	}
-	rdvPortNum, rdvPortSource, err := resolvePort("rdv-port", *rdvPort, EnvRdvPort, envValues, *envPath)
+	rdvPortNum, rdvPortSource, err := envflag.ResolvePort("rdv-port", *rdvPort, EnvRdvPort, envValues, *envPath)
 	if err != nil {
 		return err
 	}
@@ -179,40 +156,28 @@ func run(ctx context.Context) error {
 
 	// No command-line flag on the settings below -- each names a path or a
 	// long-lived policy value; see the const block above EnvDB. dbPath and
-	// uplayCatalogPath use resolveOptional rather than envLookup because an
+	// uplayCatalogPath use ResolveOptional rather than envLookup because an
 	// explicit empty value is meaningful for both -- no persistence, and no
 	// catalog loaded -- and has to stay distinguishable from being unset.
-	dbPath, dbPathSource := resolveOptional(EnvDB, DefaultDB, envValues, *envPath)
-	uplayCatalogPath, _ := resolveOptional(EnvUplayCatalog, DefaultUplayCatalog, envValues, *envPath)
+	dbPath, dbPathSource := envflag.ResolveOptional(EnvDB, DefaultDB, envValues, *envPath)
+	uplayCatalogPath, _ := envflag.ResolveOptional(EnvUplayCatalog, DefaultUplayCatalog, envValues, *envPath)
 	rc4Key := DefaultRC4Key
 	if v := envLookup(EnvRC4Key); v != "" {
 		rc4Key = v
 	}
 	uplayM11 := envLookup(EnvUplayMethod11)
 
-	// The news item. No command-line flag on purpose -- see EnvPrivacy's
-	// comment for why. Presence is what is tested rather than emptiness,
-	// because an empty news item means "publish none" and is a choice.
-	newsText := services.DefaultNewsText
-	newsSource := "the built-in default"
-	if v, ok := os.LookupEnv(services.EnvNewsText); ok {
-		newsText, newsSource = v, "the environment"
-	} else if v, ok := envValues[services.EnvNewsText]; ok {
-		newsText, newsSource = v, *envPath
-	}
+	// The news item. No command-line flag on purpose -- see services.EnvPrivacy's
+	// comment for why. ResolveOptional because presence is what matters, not
+	// emptiness: an empty news item means "publish none" and is a choice.
+	newsText, newsSource := envflag.ResolveOptional(services.EnvNewsText, services.DefaultNewsText, envValues, *envPath)
 
 	// What to serve as the game settings archive: a directory of block
 	// documents to build one from, or a single .cxb file to serve as-is. This
 	// has no command-line flag on purpose -- it names a path, and paths belong
 	// in .env or the environment the same way -advertise's does, not typed
 	// fresh on every invocation.
-	settingsPath := DefaultSettingsPath
-	settingsSource := "the built-in default"
-	if v, ok := os.LookupEnv(EnvSettings); ok {
-		settingsPath, settingsSource = v, "the environment"
-	} else if v, ok := envValues[EnvSettings]; ok {
-		settingsPath, settingsSource = v, *envPath
-	}
+	settingsPath, settingsSource := envflag.ResolveOptional(EnvSettings, DefaultSettingsPath, envValues, *envPath)
 
 	// Mode is inferred from what the path IS, not a separate setting: a
 	// directory is built from, a file is served directly. store.Dir keeps the
@@ -239,12 +204,7 @@ func run(ctx context.Context) error {
 	// on every invocation. A missing file is the ordinary case and is silent;
 	// one that exists and cannot be read is not, because it was put there to
 	// be shown.
-	privacyPath := DefaultPrivacyPath
-	if v, ok := os.LookupEnv(services.EnvPrivacy); ok {
-		privacyPath = v
-	} else if v, ok := envValues[services.EnvPrivacy]; ok {
-		privacyPath = v
-	}
+	privacyPath, _ := envflag.ResolveOptional(services.EnvPrivacy, DefaultPrivacyPath, envValues, *envPath)
 	privacyText, err := readPrivacy(privacyPath)
 	if err != nil {
 		return err
@@ -253,22 +213,9 @@ func run(ctx context.Context) error {
 		log.Info("privacy statement loaded", "path", privacyPath, "chars", len(privacyText))
 	}
 
-	addr := *advertise
-	addrSource := "-advertise"
-	if addr == "" {
-		if v, ok := os.LookupEnv(EnvAdvertise); ok {
-			addr, addrSource = v, "the environment"
-		} else if v, ok := envValues[EnvAdvertise]; ok {
-			addr, addrSource = v, *envPath
-		}
-	}
-	if addr == "" {
-		if addr, err = primaryIP(); err != nil {
-			return fmt.Errorf("determining advertise address: %w (pass -advertise, or set %s)", err, EnvAdvertise)
-		}
-		log.Info("auto-detected advertise address", "addr", addr)
-	} else {
-		log.Info("advertise address set", "addr", addr, "from", addrSource)
+	addr, err := envflag.ResolveAdvertise(*advertise, EnvAdvertise, envValues, *envPath, log)
+	if err != nil {
+		return err
 	}
 
 	log.Info("starting",
@@ -300,11 +247,6 @@ func run(ctx context.Context) error {
 		defer capRDV.Close()
 
 		log.Info("recording datagrams", "dir", *captureTo, "stamp", stamp)
-	}
-
-	newCodec := func() *prudp.Codec {
-		c := prudp.NewCodec(accessKey, []byte(rc4Key))
-		return c
 	}
 
 	// Both endpoints serve the same protocols. The client is handed from one to
@@ -443,148 +385,9 @@ func run(ctx context.Context) error {
 	// register": UbiAccountManagement records it, UplayWin method 7 is asked.
 	registrations := &services.NewRegistrations{}
 
-	// The three Ubi account settings below have no command-line flag on
-	// purpose; see EnvPrivacy's comment.
-	accountLinked := "auto"
-	if v, ok := os.LookupEnv(services.EnvUbiAccountLinked); ok {
-		accountLinked = v
-	} else if v, ok := envValues[services.EnvUbiAccountLinked]; ok {
-		accountLinked = v
-	}
-
-	signinReject := true
-	if v, ok := os.LookupEnv(services.EnvUbiSigninReject); ok {
-		if signinReject, err = strconv.ParseBool(v); err != nil {
-			return fmt.Errorf("%s: %q is not true or false", services.EnvUbiSigninReject, v)
-		}
-	} else if v, ok := envValues[services.EnvUbiSigninReject]; ok {
-		if signinReject, err = strconv.ParseBool(v); err != nil {
-			return fmt.Errorf("%s: %q is not true or false", services.EnvUbiSigninReject, v)
-		}
-	}
-
-	signupBonus := services.DefaultUbiSignupBonus
-	if v, ok := os.LookupEnv(services.EnvUbiSignupBonus); ok {
-		if signupBonus, err = strconv.Atoi(v); err != nil {
-			return fmt.Errorf("%s: %q is not a number", services.EnvUbiSignupBonus, v)
-		}
-	} else if v, ok := envValues[services.EnvUbiSignupBonus]; ok {
-		if signupBonus, err = strconv.Atoi(v); err != nil {
-			return fmt.Errorf("%s: %q is not a number", services.EnvUbiSignupBonus, v)
-		}
-	}
-
-	// Privileges granted to every account at the moment it registers, same
-	// no-flag-on-purpose reasoning as the settings above. Each is off unless
-	// turned on: a new account starts with nothing, same as it always has.
-	var grantOnRegister []uint32
-	for _, g := range services.GrantOnRegister {
-		raw := envLookup(g.Env)
-		if raw == "" {
-			continue
-		}
-		on, err := strconv.ParseBool(raw)
-		if err != nil {
-			return fmt.Errorf("%s: %q is not true or false", g.Env, raw)
-		}
-		if on {
-			grantOnRegister = append(grantOnRegister, g.ID)
-		}
-	}
-
-	ubiAccounts := &services.UbiAccountManagement{Privacy: privacyText, Registrations: registrations}
-	switch strings.ToLower(accountLinked) {
-	case "auto", "":
-		ubiAccounts.AccountLinked = services.LinkedAuto
-	case "yes", "true":
-		ubiAccounts.AccountLinked = services.LinkedAlways
-	case "no", "false":
-		ubiAccounts.AccountLinked = services.LinkedNever
-	default:
-		return fmt.Errorf("%s: %q is not auto, yes or no", services.EnvUbiAccountLinked, accountLinked)
-	}
-	ubiAccounts.RejectBadPassword = signinReject
-	if db != nil {
-		ubiAccounts.Registered = func(ctx context.Context, principal uint32) (*services.RegisteredAccount, error) {
-			a, found, err := db.UbiAccountForPrincipal(ctx, principal)
-			if err != nil || !found {
-				return nil, err
-			}
-			return &services.RegisteredAccount{
-				Username: a.Username, Email: a.Email, Status: a.Status,
-				DateOfBirth: a.DateOfBirth, CountryCode: a.CountryCode, Language: a.Language,
-				OptIn: a.OptIn, ThirdPartyOptIn: a.ThirdPartyOptIn,
-			}, nil
-		}
-		ubiAccounts.NameTaken = db.UbiNamesTaken
-		ubiAccounts.Signin = func(ctx context.Context, principal uint32, login, password string) (services.SigninResult, error) {
-			acct, found, err := db.UbiAccountByLogin(ctx, login)
-			if err != nil {
-				return services.SigninFailed, err
-			}
-			if !found {
-				return services.SigninUnknownUser, nil
-			}
-			ok, err := auth.VerifyPassword(acct.Password, password)
-			if err != nil {
-				// A record this build cannot read is our problem, not the
-				// player's, and it must not read as a wrong password.
-				return services.SigninFailed, err
-			}
-			if !ok {
-				return services.SigninBadPassword, nil
-			}
-			return services.SigninOK, db.LinkUbiAccount(ctx, principal, acct.ID, time.Now().Unix())
-		}
-		ubiAccounts.Register = func(ctx context.Context, principal uint32, a services.RegisteredAccount, password string) ([]services.UbiAccountProblem, error) {
-			hash, err := auth.HashPassword(password)
-			if err != nil {
-				return nil, err
-			}
-			created, err := db.CreateUbiAccount(ctx, playerstore.UbiAccount{
-				Username: a.Username, Email: a.Email, Password: hash, Status: a.Status,
-				DateOfBirth: a.DateOfBirth, CountryCode: a.CountryCode, Language: a.Language,
-				OptIn: a.OptIn, ThirdPartyOptIn: a.ThirdPartyOptIn,
-			}, time.Now().Unix())
-			switch {
-			case errors.Is(err, playerstore.ErrUbiUsernameTaken):
-				return []services.UbiAccountProblem{services.ProblemUsernameNotAvailable}, nil
-			case errors.Is(err, playerstore.ErrUbiEmailTaken):
-				return []services.UbiAccountProblem{services.ProblemEmailNotAvailable}, nil
-			case err != nil:
-				return nil, err
-			}
-			// Registering signs this console in: the client asks GetAccount
-			// again immediately afterwards, and answering "still no account"
-			// there is what it reports as a failed initialisation.
-			now := time.Now().Unix()
-			if err := db.LinkUbiAccount(ctx, principal, created.ID, now); err != nil {
-				return nil, err
-			}
-			// A new account starts with something to spend. Otherwise the store
-			// is a list of things the player cannot buy until they complete an
-			// action, and there is nothing yet that completes one.
-			if signupBonus > 0 {
-				if err := db.UbiCredit(ctx, created.ID, int32(signupBonus), "registration bonus", now); err != nil {
-					return nil, err
-				}
-				log.Info("credited a registration bonus",
-					"account", created.ID, "username", a.Username, "units", signupBonus)
-			}
-			// Privileges are keyed by principal, not by Ubi account -- the same
-			// table tools/grant.py writes to for an existing account, granted here
-			// instead at the moment the console registers one.
-			for _, id := range grantOnRegister {
-				if err := db.GrantPrivilege(ctx, principal, id, now); err != nil {
-					return nil, err
-				}
-			}
-			if len(grantOnRegister) > 0 {
-				log.Info("granted privileges at registration",
-					"principal", principal, "username", a.Username, "ids", grantOnRegister)
-			}
-			return nil, nil
-		}
+	ubiAccounts, err := wireUbiAccounts(db, log, privacyText, registrations, envValues, *envPath, envLookup)
+	if err != nil {
+		return err
 	}
 	router.Register(ubiAccounts.Service())
 	router.Register((&services.Localization{}).Service())
@@ -609,69 +412,7 @@ func run(ctx context.Context) error {
 	router.Register(news.Service())
 	router.Register((&services.Messaging{}).Service())
 	router.Register((&services.Friends{}).Service())
-	// The reward list the game reads at boot comes from the same tables the
-	// Uplay browser writes to over HTTP, on uplayserver. Without a database it
-	// stays empty, which is what a player who has bought nothing would see
-	// anyway.
-	uplayWin := services.NewUplayWin()
-	uplayWin.Registrations = registrations
-	uplayWin.Unknown11Value = uplayM11
-	// The action list is the catalog itself, so it can be answered without a
-	// database; only who has completed what needs one.
-	uplayWin.Actions = uplayActions(rewardCatalog, nil)
-	if db != nil {
-		// The game asks by principal and knows nothing about Ubisoft accounts,
-		// so its reads are resolved through whichever account this console has
-		// signed in to. One that has not signed in owns nothing.
-		uplayWin.ActionLookup = func(ctx context.Context, principal uint32) ([]services.UplayAction, error) {
-			account, found, err := db.AccountOf(ctx, principal)
-			if err != nil || !found {
-				return uplayActions(rewardCatalog, nil), err
-			}
-			done, err := db.UbiDoneActions(ctx, account)
-			if err != nil {
-				return nil, err
-			}
-			completed := make(map[string]bool, len(done))
-			for _, code := range done {
-				completed[code] = true
-			}
-			return uplayActions(rewardCatalog, completed), nil
-		}
-		uplayWin.Lookup = func(ctx context.Context, principal uint32) ([]services.UplayReward, error) {
-			account, found, err := db.AccountOf(ctx, principal)
-			if err != nil || !found {
-				return nil, err
-			}
-			owned, err := db.UbiOwnedRewards(ctx, account)
-			if err != nil {
-				return nil, err
-			}
-			out := make([]services.UplayReward, 0, len(owned))
-			for _, row := range owned {
-				entry, found := rewardCatalog.Reward(row.Code)
-				if !found {
-					// The catalog was edited after the purchase. The code is
-					// what the game matches on, so ownership still stands; only
-					// the description is lost.
-					entry.Code = row.Code
-				}
-				out = append(out, services.UplayReward{
-					Code:           entry.Code,
-					Name:           entry.Name,
-					Description:    entry.Description,
-					Value:          entry.TokenCost,
-					RewardTypeName: entry.RewardTypeName,
-					GameCode:       entry.GameCode,
-					Platforms: []services.UplayRewardPlatform{
-						{PlatformCode: row.PlatformCode, Purchased: true},
-					},
-				})
-			}
-			return out, nil
-		}
-	}
-	router.Register(uplayWin.Service())
+	router.Register(wireUplayWin(db, rewardCatalog, registrations, uplayM11).Service())
 	router.Register((&services.UbiNews{}).Service())
 	router.Register((&services.TrackingExt{}).Service())
 
@@ -781,15 +522,229 @@ func run(ctx context.Context) error {
 	}
 	router.Register(natRelay.Service())
 
-	// Serve the archive built from its sources at startup, or the archive
-	// itself if that's what ACB_SETTINGS names, rather than serving whatever
-	// file happens to be lying in the store. The settings are rules people
-	// edit, and a stale archive on disk looks exactly like a current one until
-	// a client says otherwise.
-	//
-	// A failure here is fatal on purpose. Falling back to the store would mean
-	// a broken edit silently serves yesterday's rules, which is the failure
-	// mode this is meant to remove.
+	if err := resolveSettingsArchive(settingsPath, settingsIsDir, store, log); err != nil {
+		return err
+	}
+
+	return startEndpoints(ctx, log, addr, rc4Key, authPortNum, rdvPortNum, *fragDelay,
+		sealer, router, capAuth, capRDV, &rdvHandshake, &rdvResponder)
+}
+
+// wireUbiAccounts builds the UbiAccountManagement service: the Ubisoft
+// account registration and sign-in flow the multiplayer menus put a player
+// through before the lobby. The three Ubi account settings it reads have no
+// command-line flag on purpose; see services.EnvPrivacy's comment. Without a
+// database the service still answers, but nobody's registration or sign-in
+// can be looked up or recorded.
+func wireUbiAccounts(db *playerstore.Store, log *slog.Logger, privacyText string,
+	registrations *services.NewRegistrations, envValues map[string]string, envPath string,
+	envLookup func(string) string) (*services.UbiAccountManagement, error) {
+	accountLinked, _ := envflag.ResolveOptional(services.EnvUbiAccountLinked, "auto", envValues, envPath)
+
+	rawReject, _ := envflag.ResolveOptional(services.EnvUbiSigninReject, "true", envValues, envPath)
+	signinReject, err := strconv.ParseBool(rawReject)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %q is not true or false", services.EnvUbiSigninReject, rawReject)
+	}
+
+	rawBonus, _ := envflag.ResolveOptional(services.EnvUbiSignupBonus, strconv.Itoa(services.DefaultUbiSignupBonus), envValues, envPath)
+	signupBonus, err := strconv.Atoi(rawBonus)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %q is not a number", services.EnvUbiSignupBonus, rawBonus)
+	}
+
+	// Privileges granted to every account at the moment it registers, same
+	// no-flag-on-purpose reasoning as the settings above. Each is off unless
+	// turned on: a new account starts with nothing, same as it always has.
+	var grantOnRegister []uint32
+	for _, g := range services.GrantOnRegister {
+		raw := envLookup(g.Env)
+		if raw == "" {
+			continue
+		}
+		on, err := strconv.ParseBool(raw)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %q is not true or false", g.Env, raw)
+		}
+		if on {
+			grantOnRegister = append(grantOnRegister, g.ID)
+		}
+	}
+
+	ubiAccounts := &services.UbiAccountManagement{Privacy: privacyText, Registrations: registrations}
+	switch strings.ToLower(accountLinked) {
+	case "auto", "":
+		ubiAccounts.AccountLinked = services.LinkedAuto
+	case "yes", "true":
+		ubiAccounts.AccountLinked = services.LinkedAlways
+	case "no", "false":
+		ubiAccounts.AccountLinked = services.LinkedNever
+	default:
+		return nil, fmt.Errorf("%s: %q is not auto, yes or no", services.EnvUbiAccountLinked, accountLinked)
+	}
+	ubiAccounts.RejectBadPassword = signinReject
+	if db != nil {
+		ubiAccounts.Registered = func(ctx context.Context, principal uint32) (*services.RegisteredAccount, error) {
+			a, found, err := db.UbiAccountForPrincipal(ctx, principal)
+			if err != nil || !found {
+				return nil, err
+			}
+			return &services.RegisteredAccount{
+				Username: a.Username, Email: a.Email, Status: a.Status,
+				DateOfBirth: a.DateOfBirth, CountryCode: a.CountryCode, Language: a.Language,
+				OptIn: a.OptIn, ThirdPartyOptIn: a.ThirdPartyOptIn,
+			}, nil
+		}
+		ubiAccounts.NameTaken = db.UbiNamesTaken
+		ubiAccounts.Signin = func(ctx context.Context, principal uint32, login, password string) (services.SigninResult, error) {
+			acct, found, err := db.UbiAccountByLogin(ctx, login)
+			if err != nil {
+				return services.SigninFailed, err
+			}
+			if !found {
+				return services.SigninUnknownUser, nil
+			}
+			ok, err := auth.VerifyPassword(acct.Password, password)
+			if err != nil {
+				// A record this build cannot read is our problem, not the
+				// player's, and it must not read as a wrong password.
+				return services.SigninFailed, err
+			}
+			if !ok {
+				return services.SigninBadPassword, nil
+			}
+			return services.SigninOK, db.LinkUbiAccount(ctx, principal, acct.ID, time.Now().Unix())
+		}
+		ubiAccounts.Register = func(ctx context.Context, principal uint32, a services.RegisteredAccount, password string) ([]services.UbiAccountProblem, error) {
+			hash, err := auth.HashPassword(password)
+			if err != nil {
+				return nil, err
+			}
+			created, err := db.CreateUbiAccount(ctx, playerstore.UbiAccount{
+				Username: a.Username, Email: a.Email, Password: hash, Status: a.Status,
+				DateOfBirth: a.DateOfBirth, CountryCode: a.CountryCode, Language: a.Language,
+				OptIn: a.OptIn, ThirdPartyOptIn: a.ThirdPartyOptIn,
+			}, time.Now().Unix())
+			switch {
+			case errors.Is(err, playerstore.ErrUbiUsernameTaken):
+				return []services.UbiAccountProblem{services.ProblemUsernameNotAvailable}, nil
+			case errors.Is(err, playerstore.ErrUbiEmailTaken):
+				return []services.UbiAccountProblem{services.ProblemEmailNotAvailable}, nil
+			case err != nil:
+				return nil, err
+			}
+			// Registering signs this console in: the client asks GetAccount
+			// again immediately afterwards, and answering "still no account"
+			// there is what it reports as a failed initialisation.
+			now := time.Now().Unix()
+			if err := db.LinkUbiAccount(ctx, principal, created.ID, now); err != nil {
+				return nil, err
+			}
+			// A new account starts with something to spend. Otherwise the store
+			// is a list of things the player cannot buy until they complete an
+			// action, and there is nothing yet that completes one.
+			if signupBonus > 0 {
+				if err := db.UbiCredit(ctx, created.ID, int32(signupBonus), "registration bonus", now); err != nil {
+					return nil, err
+				}
+				log.Info("credited a registration bonus",
+					"account", created.ID, "username", a.Username, "units", signupBonus)
+			}
+			// Privileges are keyed by principal, not by Ubi account -- the same
+			// table tools/grant.py writes to for an existing account, granted here
+			// instead at the moment the console registers one.
+			for _, id := range grantOnRegister {
+				if err := db.GrantPrivilege(ctx, principal, id, now); err != nil {
+					return nil, err
+				}
+			}
+			if len(grantOnRegister) > 0 {
+				log.Info("granted privileges at registration",
+					"principal", principal, "username", a.Username, "ids", grantOnRegister)
+			}
+			return nil, nil
+		}
+	}
+	return ubiAccounts, nil
+}
+
+// wireUplayWin builds the UplayWin service: the reward list the game reads at
+// boot, which comes from the same tables the Uplay browser writes to over
+// HTTP, on uplayserver. Without a database it stays empty, which is what a
+// player who has bought nothing would see anyway.
+func wireUplayWin(db *playerstore.Store, rewardCatalog *uplay.Catalog,
+	registrations *services.NewRegistrations, uplayM11 string) *services.UplayWin {
+	uplayWin := services.NewUplayWin()
+	uplayWin.Registrations = registrations
+	uplayWin.Unknown11Value = uplayM11
+	// The action list is the catalog itself, so it can be answered without a
+	// database; only who has completed what needs one.
+	uplayWin.Actions = uplayActions(rewardCatalog, nil)
+	if db != nil {
+		// The game asks by principal and knows nothing about Ubisoft accounts,
+		// so its reads are resolved through whichever account this console has
+		// signed in to. One that has not signed in owns nothing.
+		uplayWin.ActionLookup = func(ctx context.Context, principal uint32) ([]services.UplayAction, error) {
+			account, found, err := db.AccountOf(ctx, principal)
+			if err != nil || !found {
+				return uplayActions(rewardCatalog, nil), err
+			}
+			done, err := db.UbiDoneActions(ctx, account)
+			if err != nil {
+				return nil, err
+			}
+			completed := make(map[string]bool, len(done))
+			for _, code := range done {
+				completed[code] = true
+			}
+			return uplayActions(rewardCatalog, completed), nil
+		}
+		uplayWin.Lookup = func(ctx context.Context, principal uint32) ([]services.UplayReward, error) {
+			account, found, err := db.AccountOf(ctx, principal)
+			if err != nil || !found {
+				return nil, err
+			}
+			owned, err := db.UbiOwnedRewards(ctx, account)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]services.UplayReward, 0, len(owned))
+			for _, row := range owned {
+				entry, found := rewardCatalog.Reward(row.Code)
+				if !found {
+					// The catalog was edited after the purchase. The code is
+					// what the game matches on, so ownership still stands; only
+					// the description is lost.
+					entry.Code = row.Code
+				}
+				out = append(out, services.UplayReward{
+					Code:           entry.Code,
+					Name:           entry.Name,
+					Description:    entry.Description,
+					Value:          entry.TokenCost,
+					RewardTypeName: entry.RewardTypeName,
+					GameCode:       entry.GameCode,
+					Platforms: []services.UplayRewardPlatform{
+						{PlatformCode: row.PlatformCode, Purchased: true},
+					},
+				})
+			}
+			return out, nil
+		}
+	}
+	return uplayWin
+}
+
+// resolveSettingsArchive serves the archive built from its sources at
+// startup, or the archive itself if that's what ACB_SETTINGS names, rather
+// than serving whatever file happens to be lying in the store. The settings
+// are rules people edit, and a stale archive on disk looks exactly like a
+// current one until a client says otherwise.
+//
+// A failure here is fatal on purpose. Falling back to the store would mean a
+// broken edit silently serves yesterday's rules, which is the failure mode
+// this is meant to remove.
+func resolveSettingsArchive(settingsPath string, settingsIsDir bool, store *services.PersistentStore, log *slog.Logger) error {
 	switch {
 	case settingsPath == "":
 		// Explicitly opted out: nothing to build or serve.
@@ -868,6 +823,22 @@ func run(ctx context.Context) error {
 			"dir", store.Dir,
 			"fix", fmt.Sprintf("set %s to a directory of block documents or a .cxb file", EnvSettings))
 	}
+	return nil
+}
+
+// startEndpoints runs the auth and rdv endpoints -- the two UDP ports the
+// client is handed between during login -- until ctx is cancelled, and
+// reports the first failure. The built rdv handshake and responder are
+// published through rdvHandshake and rdvResponder before any listener
+// starts, because NATTraversalRelay's Introduce closure (registered in run)
+// reads them once real traffic flows.
+func startEndpoints(ctx context.Context, log *slog.Logger, addr, rc4Key string,
+	authPortNum, rdvPortNum uint, fragDelay time.Duration, sealer *auth.Sealer, router *rmc.Router,
+	capAuth, capRDV *gateway.Capture, rdvHandshake **gateway.Handshake, rdvResponder *gateway.Responder) error {
+	newCodec := func() *prudp.Codec {
+		c := prudp.NewCodec(accessKey, []byte(rc4Key))
+		return c
+	}
 
 	svcCfg := gateway.ServiceConfig{
 		Advertise:  addr,
@@ -880,7 +851,7 @@ func run(ctx context.Context) error {
 	// the datagram came from -- so each endpoint has to know its own.
 	newHandshake := func(c *prudp.Codec, localPort uint16) *gateway.Handshake {
 		h := gateway.NewHandshake(c, log)
-		h.FragmentDelay = *fragDelay
+		h.FragmentDelay = fragDelay
 		h.Sealer = sealer
 		h.Router = router
 		h.Config = svcCfg
@@ -905,15 +876,15 @@ func run(ctx context.Context) error {
 	}
 
 	rdvCodec := newCodec()
-	rdvHandshake = newHandshake(rdvCodec, uint16(rdvPortNum))
+	*rdvHandshake = newHandshake(rdvCodec, uint16(rdvPortNum))
 	rdvSrv := &gateway.Server{
 		Name:    "rdv",
 		Codec:   rdvCodec,
 		Capture: capRDV,
-		Handler: rdvHandshake,
+		Handler: *rdvHandshake,
 		Log:     log,
 	}
-	rdvResponder = rdvSrv
+	*rdvResponder = rdvSrv
 
 	endpoints := []struct {
 		name string
@@ -975,79 +946,6 @@ func uplayActions(catalog *uplay.Catalog, completed map[string]bool) []services.
 		})
 	}
 	return out
-}
-
-// flagWasSet reports whether a flag was given on the command line, as opposed
-// to sitting at its default. It is what lets a setting file supply a value
-// without overriding one typed explicitly.
-func flagWasSet(name string) bool {
-	var set bool
-	flag.Visit(func(f *flag.Flag) {
-		if f.Name == name {
-			set = true
-		}
-	})
-	return set
-}
-
-// resolveOptional is for a setting whose empty value means something specific
-// -- "disabled", "none of it" -- distinct from being unset. dotenv.Lookup
-// (envLookup elsewhere in this file) cannot make that distinction: a real
-// environment variable explicitly set to "" and one that was never set both
-// read back as "", so a deliberate opt-out would be indistinguishable from
-// never having been configured and would silently fall through to the
-// default instead. os.LookupEnv's second return value is what tells the two
-// apart.
-func resolveOptional(envName, def string, envValues map[string]string, envPath string) (string, string) {
-	if v, ok := os.LookupEnv(envName); ok {
-		return v, "the environment"
-	}
-	if v, ok := envValues[envName]; ok {
-		return v, envPath
-	}
-	return def, "the built-in default"
-}
-
-// resolvePort applies the precedence every dual flag+env setting in this
-// binary follows: the flag wins if given explicitly, then a real environment
-// variable, then the .env file, then the flag's own default (flagDefault, its
-// value when not explicitly set).
-func resolvePort(flagName string, flagDefault uint, envName string, envValues map[string]string, envPath string) (uint, string, error) {
-	if flagWasSet(flagName) {
-		return flagDefault, "-" + flagName, nil
-	}
-	parse := func(raw string) (uint, error) {
-		n, err := strconv.ParseUint(raw, 10, 32)
-		if err != nil {
-			return 0, fmt.Errorf("%s: %q is not a port number", envName, raw)
-		}
-		return uint(n), nil
-	}
-	if v, ok := os.LookupEnv(envName); ok {
-		n, err := parse(v)
-		return n, "the environment", err
-	}
-	if v, ok := envValues[envName]; ok {
-		n, err := parse(v)
-		return n, envPath, err
-	}
-	return flagDefault, "the built-in default", nil
-}
-
-// primaryIP reports the local address that would be used to reach the outside
-// world. No traffic is sent; connecting a UDP socket only selects a route.
-func primaryIP() (string, error) {
-	conn, err := net.Dial("udp", "192.0.2.1:9")
-	if err != nil {
-		return "", err
-	}
-	defer conn.Close()
-
-	host, _, err := net.SplitHostPort(conn.LocalAddr().String())
-	if err != nil {
-		return "", err
-	}
-	return host, nil
 }
 
 // readPrivacy reads the privacy statement the registration screen shows.

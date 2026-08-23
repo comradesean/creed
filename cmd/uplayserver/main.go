@@ -15,7 +15,6 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
-	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -23,8 +22,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/comradesean/acb-server/internal/dotenv"
-	"github.com/comradesean/acb-server/internal/obs"
+	"github.com/comradesean/acb-server/internal/envflag"
 	"github.com/comradesean/acb-server/internal/onlineconfig"
 	"github.com/comradesean/acb-server/internal/services"
 	playerstore "github.com/comradesean/acb-server/internal/store"
@@ -54,10 +52,11 @@ const EnvHTTP = "ACB_HTTP"
 // The settings below have no command-line flag, for the same reason
 // cmd/acbserver's equivalents don't: each names a path or a long-lived policy
 // value, the kind of thing set once in .env and left alone rather than typed
-// fresh per invocation. EnvUplayCatalog, EnvDB, EnvLogDir and EnvLogFormat are
-// the same names and the same values cmd/acbserver uses for its own copies of
-// these settings -- keep them in step, the way the two -uplay-catalog flags
-// used to have to be kept in step by hand before both moved to ACB_UPLAY_CATALOG.
+// fresh per invocation. EnvUplayCatalog and EnvDB are the same names and the
+// same values cmd/acbserver uses for its own copies of these settings -- keep
+// them in step, the way the two -uplay-catalog flags used to have to be kept
+// in step by hand before both moved to ACB_UPLAY_CATALOG. (The log settings
+// both processes read live in internal/envflag, shared outright.)
 const (
 	EnvUplayCatalog    = "ACB_UPLAY_CATALOG"
 	EnvUplayContent    = "ACB_UPLAY_CONTENT"
@@ -67,8 +66,6 @@ const (
 	EnvUplayPage       = "ACB_UPLAY_PAGE"
 	EnvUplayPageAssets = "ACB_UPLAY_PAGE_ASSETS"
 	EnvDB              = "ACB_DB"
-	EnvLogDir          = "ACB_LOG_DIR"
-	EnvLogFormat       = "ACB_LOG_FORMAT"
 )
 
 const (
@@ -76,8 +73,6 @@ const (
 	DefaultUplayContent = "runtime/assets/uplay/content"
 	DefaultUplayProbe   = "uplay-probe"
 	DefaultDB           = "runtime/data/acbserver.sqlite"
-	DefaultLogDir       = "runtime/logs"
-	DefaultLogFormat    = "text"
 )
 
 func main() {
@@ -105,22 +100,10 @@ func run(ctx context.Context) error {
 	)
 	flag.Parse()
 
-	// Settings come from .env, so this has to happen before anything reads
-	// one -- including the logger below, since ACB_LOG_DIR and
-	// ACB_LOG_FORMAT are two of the things it reads.
-	envValues, envFound, err := dotenv.Load(*envPath)
-	if err != nil {
-		return fmt.Errorf("reading %s: %w", *envPath, err)
-	}
-	envLookup := dotenv.Lookup(envValues)
-
-	// No command-line flag on either -- see the const block above EnvDB.
-	// resolveOptional, not envLookup: an explicit empty ACB_LOG_DIR disables
-	// file logging, which has to stay distinguishable from being unset.
-	logDir, _ := resolveOptional(EnvLogDir, DefaultLogDir, envValues, *envPath)
-	logFormat, _ := resolveOptional(EnvLogFormat, DefaultLogFormat, envValues, *envPath)
-
-	logger, err := obs.SetupFromFlags(logDir, logFormat, *logSource, *verbose, *trace, "uplayserver")
+	// Settings come from .env, read before the logger is built because
+	// ACB_LOG_DIR and ACB_LOG_FORMAT are two of the things the logger reads;
+	// envflag.Setup is that ordering, shared with cmd/acbserver.
+	envValues, envLookup, logger, err := envflag.Setup(*envPath, "uplayserver", *logSource, *verbose, *trace)
 	if err != nil {
 		return err
 	}
@@ -128,15 +111,10 @@ func run(ctx context.Context) error {
 
 	log := logger.Logger
 
-	if envFound {
-		log.Info("settings file read", "path", *envPath, "settings", len(envValues),
-			"note", "a real environment variable of the same name overrides the file")
-	}
-
 	// -http still exists and still wins when given; ACB_HTTP is for the
 	// docker-compose case, the same reasoning -advertise/ACB_ADVERTISE
 	// already follows.
-	httpAddrVal, httpAddrSource, err := resolveString("http", *httpAddr, EnvHTTP, envValues, *envPath)
+	httpAddrVal, httpAddrSource, err := envflag.ResolveString("http", *httpAddr, EnvHTTP, envValues, *envPath)
 	if err != nil {
 		return err
 	}
@@ -144,15 +122,15 @@ func run(ctx context.Context) error {
 
 	// No command-line flag on the settings below -- each names a path or a
 	// long-lived policy value; see the const block above EnvDB. These five use
-	// resolveOptional rather than envLookup because an explicit empty value is
+	// ResolveOptional rather than envLookup because an explicit empty value is
 	// meaningful for each -- no persistence, no catalog, no local mirror, no
 	// upstream fetch, no probe marker -- and has to stay distinguishable from
 	// being unset.
-	dbPath, dbPathSource := resolveOptional(EnvDB, DefaultDB, envValues, *envPath)
-	uplayCatalogPath, _ := resolveOptional(EnvUplayCatalog, DefaultUplayCatalog, envValues, *envPath)
-	uplayContentPath, _ := resolveOptional(EnvUplayContent, DefaultUplayContent, envValues, *envPath)
-	uplayUpstream, _ := resolveOptional(EnvUplayUpstream, uplay.DefaultUpstream, envValues, *envPath)
-	uplayProbe, _ := resolveOptional(EnvUplayProbe, DefaultUplayProbe, envValues, *envPath)
+	dbPath, dbPathSource := envflag.ResolveOptional(EnvDB, DefaultDB, envValues, *envPath)
+	uplayCatalogPath, _ := envflag.ResolveOptional(EnvUplayCatalog, DefaultUplayCatalog, envValues, *envPath)
+	uplayContentPath, _ := envflag.ResolveOptional(EnvUplayContent, DefaultUplayContent, envValues, *envPath)
+	uplayUpstream, _ := envflag.ResolveOptional(EnvUplayUpstream, uplay.DefaultUpstream, envValues, *envPath)
+	uplayProbe, _ := envflag.ResolveOptional(EnvUplayProbe, DefaultUplayProbe, envValues, *envPath)
 	uplayPatch, err := parseBoolEnv(EnvUplayPatchVars, envLookup(EnvUplayPatchVars), false)
 	if err != nil {
 		return err
@@ -160,31 +138,23 @@ func run(ctx context.Context) error {
 	uplayPage := envLookup(EnvUplayPage)
 	uplayArt := envLookup(EnvUplayPageAssets)
 
-	addr := *advertise
-	addrSource := "-advertise"
-	if addr == "" {
-		if v, ok := os.LookupEnv(EnvAdvertise); ok {
-			addr, addrSource = v, "the environment"
-		} else if v, ok := envValues[EnvAdvertise]; ok {
-			addr, addrSource = v, *envPath
-		}
-	}
-	if addr == "" {
-		if addr, err = primaryIP(); err != nil {
-			return fmt.Errorf("determining advertise address: %w (pass -advertise, or set %s)", err, EnvAdvertise)
-		}
-		log.Info("auto-detected advertise address", "addr", addr)
-	} else {
-		log.Info("advertise address set", "addr", addr, "from", addrSource)
+	addr, err := envflag.ResolveAdvertise(*advertise, EnvAdvertise, envValues, *envPath, log)
+	if err != nil {
+		return err
 	}
 
 	// The game server's auth port. Only worth resolving from .env/environment
 	// when it was not typed explicitly, same precedence as the advertise
 	// address -- and worth logging only when it came from somewhere other than
 	// the default, since the default is right for the common one-host setup.
+	//
+	// Deliberately not envflag.ResolvePort: this chain parses with 16-bit
+	// bounds, so a value over 65535 is refused here at startup, while
+	// ResolvePort (acbserver's ports) parses 32-bit and would accept it.
+	// Kept as-is rather than silently changing which values are rejected.
 	authPort := *gameAuthPort
 	authPortSource := "-game-auth-port"
-	if !flagWasSet("game-auth-port") {
+	if !envflag.FlagWasSet("game-auth-port") {
 		if v, ok := os.LookupEnv(EnvGameAuthPort); ok {
 			if parsed, err := strconv.ParseUint(v, 10, 16); err == nil {
 				authPort, authPortSource = uint(parsed), "the environment"
@@ -321,57 +291,6 @@ func run(ctx context.Context) error {
 	return nil
 }
 
-// primaryIP reports the local address that would be used to reach the outside
-// world. No traffic is sent; connecting a UDP socket only selects a route.
-func primaryIP() (string, error) {
-	conn, err := net.Dial("udp", "192.0.2.1:9")
-	if err != nil {
-		return "", err
-	}
-	defer conn.Close()
-
-	host, _, err := net.SplitHostPort(conn.LocalAddr().String())
-	if err != nil {
-		return "", err
-	}
-	return host, nil
-}
-
-// resolveString applies the precedence every dual flag+env setting in this
-// binary follows: the flag wins if given explicitly, then a real environment
-// variable, then the .env file, then the flag's own default (flagDefault, its
-// value when not explicitly set).
-// resolveOptional is for a setting whose empty value means something specific
-// -- "disabled", "none of it" -- distinct from being unset. dotenv.Lookup
-// (envLookup elsewhere in this file) cannot make that distinction: a real
-// environment variable explicitly set to "" and one that was never set both
-// read back as "", so a deliberate opt-out would be indistinguishable from
-// never having been configured and would silently fall through to the
-// default instead. os.LookupEnv's second return value is what tells the two
-// apart.
-func resolveOptional(envName, def string, envValues map[string]string, envPath string) (string, string) {
-	if v, ok := os.LookupEnv(envName); ok {
-		return v, "the environment"
-	}
-	if v, ok := envValues[envName]; ok {
-		return v, envPath
-	}
-	return def, "the built-in default"
-}
-
-func resolveString(flagName, flagDefault, envName string, envValues map[string]string, envPath string) (string, string, error) {
-	if flagWasSet(flagName) {
-		return flagDefault, "-" + flagName, nil
-	}
-	if v, ok := os.LookupEnv(envName); ok {
-		return v, "the environment", nil
-	}
-	if v, ok := envValues[envName]; ok {
-		return v, envPath, nil
-	}
-	return flagDefault, "the built-in default", nil
-}
-
 // parseBoolEnv parses raw as a bool, or returns def when raw is empty.
 func parseBoolEnv(envName, raw string, def bool) (bool, error) {
 	if raw == "" {
@@ -382,17 +301,4 @@ func parseBoolEnv(envName, raw string, def bool) (bool, error) {
 		return false, fmt.Errorf("%s: %q is not true or false", envName, raw)
 	}
 	return v, nil
-}
-
-// flagWasSet reports whether a flag was given on the command line, as opposed
-// to sitting at its default. It is what lets a setting file supply a value
-// without overriding one typed explicitly.
-func flagWasSet(name string) bool {
-	var set bool
-	flag.Visit(func(f *flag.Flag) {
-		if f.Name == name {
-			set = true
-		}
-	})
-	return set
 }
