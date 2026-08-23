@@ -65,7 +65,12 @@ func (c *Connection) reassemble(vport uint8, p *prudp.Packet) ([]byte, error) {
 		c.inbound[vport] = r
 	}
 
-	if p.PartNumber != r.next {
+	// Zero is the terminator, not a position, so it is exempt from the order
+	// check: the final fragment of a message expecting part N arrives as part
+	// zero. Server logs show the client doing exactly that -- part 1 then part
+	// 0 for a two-fragment request -- which this check used to reject as out
+	// of order, discarding every fragmented request the client ever sent.
+	if p.PartNumber != 0 && p.PartNumber != r.next {
 		delete(c.inbound, vport)
 		return nil, fmt.Errorf("fragment %d arrived where %d was expected; discarding %d buffered bytes",
 			p.PartNumber, r.next, len(r.data))
