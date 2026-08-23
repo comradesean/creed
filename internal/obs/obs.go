@@ -105,7 +105,7 @@ type Options struct {
 	// keeps the original "acbserver" name.
 	//
 	// This has to distinguish binaries, not just runs: cmd/acbserver and
-	// cmd/uplayserver can share one -log-dir (Docker mounts the same host
+	// cmd/uplayserver can share one ACB_LOG_DIR (Docker mounts the same host
 	// directory for both, so their logs sit together for cross-process
 	// debugging), and both can start within the same second, so the stamp
 	// alone does not make the filename unique between them. Without this
@@ -205,21 +205,23 @@ func Setup(opts Options) (*Logger, error) {
 	return &Logger{Logger: log, Path: path, Stamp: stamp, closer: closer}, nil
 }
 
-// SetupFromFlags builds a Logger from the five flags every binary in this
-// project exposes for logging -- -log-dir, -log-format, -log-source, -v and
+// SetupFromFlags builds a Logger from the five logging settings every binary
+// in this project exposes -- ACB_LOG_DIR, ACB_LOG_FORMAT, -log-source, -v and
 // -trace -- so that cmd/acbserver and cmd/uplayserver share one
-// implementation of what those flags mean instead of each carrying its own
-// copy that could drift.
+// implementation of what those settings mean instead of each carrying its own
+// copy that could drift. The first two are env-only now (no command-line
+// flag); the caller resolves them from ACB_LOG_DIR/ACB_LOG_FORMAT before
+// calling this.
 //
-// The flags themselves stay declared in each main, since their help text
-// differs by one string (what -trace's firehose actually contains differs
-// between a PRUDP server and an HTTP one) and each binary's flag block reads
-// better kept alongside its other flags. This is everything downstream of
-// parsing them.
+// The remaining three stay declared as flags in each main, since their help
+// text differs by one string (what -trace's firehose actually contains
+// differs between a PRUDP server and an HTTP one) and each binary's flag
+// block reads better kept alongside its other flags. This is everything
+// downstream of resolving/parsing them.
 //
 // prefix names the caller for Options.Prefix -- pass the binary's own name
 // ("acbserver", "uplayserver"), not a shared default, since the two are
-// expected to share one -log-dir.
+// expected to share one ACB_LOG_DIR.
 func SetupFromFlags(logDir, logFormat string, addSource, verbose, trace bool, prefix string) (*Logger, error) {
 	format, err := ParseFormat(logFormat)
 	if err != nil {

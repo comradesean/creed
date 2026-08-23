@@ -145,7 +145,7 @@ cannot buy, because nothing yet completes an action.
 
 The same moment can also grant privileges: `ACB_GRANT_ONLINE_PASS` and five more `ACB_GRANT_*`
 settings, each off by default, hand the named privilege to the account at registration rather than
-requiring a separate `-grant-privileges` pass afterwards. See [`services.md`](services.md)'s
+requiring a separate `ACB_GRANT_PRIVILEGES` pass afterwards. See [`services.md`](services.md)'s
 Privileges section for what each one unlocks.
 
 ## Passwords

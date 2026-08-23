@@ -121,7 +121,7 @@ func (c *Content) handle(w http.ResponseWriter, r *http.Request) {
 	if c.Upstream == "" {
 		c.log.WarnContext(r.Context(), "uplay content is not mirrored and fetching is disabled",
 			"path", rel, "dir", c.Dir,
-			"fix", "mirror the file or pass -uplay-upstream")
+			"fix", "mirror the file or set ACB_UPLAY_UPSTREAM")
 		http.Error(w, "", http.StatusNotFound)
 		return
 	}

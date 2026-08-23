@@ -120,7 +120,7 @@ var KnownPrivileges = []Privilege{
 // same as it always has (there being no row for a principal in the privileges
 // table already means "not granted"; these settings are the only way that
 // changes at registration time rather than needing a separate
-// -grant-privileges pass afterwards).
+// ACB_GRANT_PRIVILEGES pass afterwards).
 var GrantOnRegister = []struct {
 	Env string
 	ID  uint32

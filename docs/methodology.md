@@ -80,7 +80,7 @@ carefully (§3.4).
 ### The server's own log
 
 `runtime/logs/acbserver-<stamp>.log`, written alongside stderr, structured key/value or JSON
-(`-log-format json`). The stamp is the same one the captures carry, so a log and a capture from the
+(`ACB_LOG_FORMAT=json`). The stamp is the same one the captures carry, so a log and a capture from the
 same run are identifiable as two halves of one session rather than paired by their timestamps.
 
 Three tiers, because they answer different questions:

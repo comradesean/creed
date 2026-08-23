@@ -137,7 +137,7 @@ func TestLogFileIsNamedForTheRunStamp(t *testing.T) {
 	}
 }
 
-// Two binaries sharing one -log-dir -- cmd/acbserver and cmd/uplayserver, in
+// Two binaries sharing one ACB_LOG_DIR -- cmd/acbserver and cmd/uplayserver, in
 // Docker -- can start within the same second, so the stamp alone does not
 // make the filename unique between them. Without Prefix distinguishing them,
 // the second process's os.Create truncates the first process's file instead

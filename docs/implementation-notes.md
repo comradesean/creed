@@ -34,7 +34,7 @@ start, so the moment a session became interesting enough to compare against the 
 previous one was already gone — while forty captures sat next to it. Logs are now per-run and share
 the captures' stamp, which is also what identifies the two as halves of the same session.
 
-**Text cannot be queried.** `-log-format json` makes a session's history a `jq` filter rather than a
+**Text cannot be queried.** `ACB_LOG_FORMAT=json` makes a session's history a `jq` filter rather than a
 read.
 
 The counters are the same idea applied to the transport: the summary logged when a connection ends

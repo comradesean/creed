@@ -66,6 +66,45 @@ const DefaultSettingsPath = "runtime/assets/gamesettings"
 // DefaultPrivacyPath is what ACB_PRIVACY defaults to when unset.
 const DefaultPrivacyPath = "runtime/assets/privacy.txt"
 
+// EnvAuthPort and EnvRdvPort name the settings that carry the two port
+// numbers, in .env or the environment. The command-line flags still exist and
+// still win -- unlike the settings below, a port is exactly the kind of thing
+// worth overriding by hand for one run, the same reasoning -advertise's env
+// pairing already follows. EnvAuthPort in particular is what
+// uplayserver's EnvGameAuthPort is meant to be kept in step with; before this
+// there was no way to set this side of that pairing from .env at all.
+const (
+	EnvAuthPort = "ACB_AUTH_PORT"
+	EnvRdvPort  = "ACB_RDV_PORT"
+)
+
+// The settings below have no command-line flag, for the same reason
+// EnvSettings and EnvPrivacy don't: each names a path or a long-lived policy
+// value, the kind of thing set once in .env and left alone rather than typed
+// fresh per invocation.
+//
+// EnvGrantPrivileges is not the same thing as the ACB_GRANT_* settings in
+// services.GrantOnRegister -- those grant one named privilege to every NEW
+// account at registration; this grants an arbitrary list to every EXISTING
+// account, once, at this startup. Both are real and both are kept.
+const (
+	EnvUplayCatalog    = "ACB_UPLAY_CATALOG"
+	EnvUplayMethod11   = "ACB_UPLAY_METHOD11"
+	EnvGrantPrivileges = "ACB_GRANT_PRIVILEGES"
+	EnvDB              = "ACB_DB"
+	EnvRC4Key          = "ACB_RC4_KEY"
+	EnvLogDir          = "ACB_LOG_DIR"
+	EnvLogFormat       = "ACB_LOG_FORMAT"
+)
+
+const (
+	DefaultUplayCatalog = "runtime/assets/uplay/catalog.json"
+	DefaultDB           = "runtime/data/acbserver.sqlite"
+	DefaultRC4Key       = "CD&ML"
+	DefaultLogDir       = "runtime/logs"
+	DefaultLogFormat    = "text"
+)
+
 func main() {
 	// Ctrl-C, or a supervisor stopping the service, cancels this. Everything
 	// below is shut down through it rather than by killing the process, so that
@@ -81,27 +120,36 @@ func main() {
 
 func run(ctx context.Context) error {
 	var (
-		advertise       = flag.String("advertise", "", "address to advertise to clients (defaults to the primary local IP)")
-		authPort        = flag.Uint("auth-port", 21030, "UDP port for the authentication server")
-		rdvPort         = flag.Uint("rdv-port", 21031, "UDP port for the secure Rendez-Vous server")
-		captureTo       = flag.String("capture", "", "directory to record raw datagrams into")
-		uplayFile       = flag.String("uplay-catalog", "runtime/assets/uplay/catalog.json", "Uplay reward catalog the game reads over UplayWin; keep this in step with uplayserver's -uplay-catalog, since it is the same file")
-		uplayM11        = flag.String("uplay-method11", "", "the string UplayWin method 11 answers with; the overlay keeps it, but what it means there is not established")
-		grantPrivileges = flag.String("grant-privileges", "", "privilege identifiers to grant every known player at startup, comma separated, or \"all\" for the whole catalogue; these are the multiplayer counterpart of uplayserver's -uplay-grant")
-		dbPath          = flag.String("db", "runtime/data/acbserver.sqlite", "player database; empty keeps everything in memory and nothing survives a restart. Shared with uplayserver -- point both at the same file")
-		envPath         = flag.String("env", ".env", "settings file; missing is fine, and a real environment variable of the same name overrides it. See .env.example")
-		rc4Key          = flag.String("rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
-		logDir          = flag.String("log-dir", "runtime/logs", "directory for per-run log files; empty disables writing one")
-		logFormat       = flag.String("log-format", "text", "log format: text or json")
-		logSource       = flag.Bool("log-source", false, "record the file and line that emitted each log record")
-		fragDelay       = flag.Duration("fragment-delay", 0, "pacing between fragments of a large response; zero uses the default")
-		verbose         = flag.Bool("v", false, "debug logging: the server's decisions in detail")
-		probeStats      = flag.Bool("probe-stats", false, "report each statistic part as its own identifier, to find out which figure on screen is which part")
-		trace           = flag.Bool("trace", false, "trace logging: every packet, including keepalives (implies -v)")
+		advertise  = flag.String("advertise", "", "address to advertise to clients (defaults to the primary local IP)")
+		authPort   = flag.Uint("auth-port", 21030, "UDP port for the authentication server; "+EnvAuthPort+" in .env also works, this still wins")
+		rdvPort    = flag.Uint("rdv-port", 21031, "UDP port for the secure Rendez-Vous server; "+EnvRdvPort+" in .env also works, this still wins")
+		captureTo  = flag.String("capture", "", "directory to record raw datagrams into")
+		envPath    = flag.String("env", ".env", "settings file; missing is fine, and a real environment variable of the same name overrides it. See .env.example")
+		logSource  = flag.Bool("log-source", false, "record the file and line that emitted each log record")
+		fragDelay  = flag.Duration("fragment-delay", 0, "pacing between fragments of a large response; zero uses the default")
+		verbose    = flag.Bool("v", false, "debug logging: the server's decisions in detail")
+		probeStats = flag.Bool("probe-stats", false, "report each statistic part as its own identifier, to find out which figure on screen is which part")
+		trace      = flag.Bool("trace", false, "trace logging: every packet, including keepalives (implies -v)")
 	)
 	flag.Parse()
 
-	logger, err := obs.SetupFromFlags(*logDir, *logFormat, *logSource, *verbose, *trace, "acbserver")
+	// Settings come from .env, so this has to happen before anything reads
+	// one -- including the logger below, since ACB_LOG_DIR and
+	// ACB_LOG_FORMAT are two of the things it reads.
+	envValues, envFound, err := dotenv.Load(*envPath)
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", *envPath, err)
+	}
+	envLookup := dotenv.Lookup(envValues)
+
+	// No command-line flag on either -- see the const block above EnvDB.
+	// resolveOptional, not envLookup: an explicit empty ACB_LOG_DIR disables
+	// file logging, which has to stay distinguishable from ACB_LOG_DIR simply
+	// being unset.
+	logDir, _ := resolveOptional(EnvLogDir, DefaultLogDir, envValues, *envPath)
+	logFormat, _ := resolveOptional(EnvLogFormat, DefaultLogFormat, envValues, *envPath)
+
+	logger, err := obs.SetupFromFlags(logDir, logFormat, *logSource, *verbose, *trace, "acbserver")
 	if err != nil {
 		return err
 	}
@@ -114,18 +162,39 @@ func run(ctx context.Context) error {
 	// which is the thing that makes them worth reading together.
 	stamp := logger.Stamp
 
-	// Settings come from .env, so this has to happen before anything reads one.
-	// Precedence is command line, then a real environment variable, then the
-	// file, then the built-in default: the narrowest scope wins.
-	envValues, envFound, err := dotenv.Load(*envPath)
-	if err != nil {
-		return fmt.Errorf("reading %s: %w", *envPath, err)
-	}
 	if envFound {
 		log.Info("settings file read", "path", *envPath, "settings", len(envValues),
 			"note", "a real environment variable of the same name overrides the file")
 	}
-	envLookup := dotenv.Lookup(envValues)
+
+	// -auth-port and -rdv-port still exist and still win when given; ACB_AUTH_PORT
+	// and ACB_RDV_PORT are for the docker-compose case, the same reasoning
+	// -advertise/ACB_ADVERTISE already follows.
+	authPortNum, authPortSource, err := resolvePort("auth-port", *authPort, EnvAuthPort, envValues, *envPath)
+	if err != nil {
+		return err
+	}
+	rdvPortNum, rdvPortSource, err := resolvePort("rdv-port", *rdvPort, EnvRdvPort, envValues, *envPath)
+	if err != nil {
+		return err
+	}
+	log.Info("ports resolved",
+		"auth", authPortNum, "authFrom", authPortSource,
+		"rdv", rdvPortNum, "rdvFrom", rdvPortSource)
+
+	// No command-line flag on the settings below -- each names a path or a
+	// long-lived policy value; see the const block above EnvDB. dbPath and
+	// uplayCatalogPath use resolveOptional rather than envLookup because an
+	// explicit empty value is meaningful for both -- no persistence, and no
+	// catalog loaded -- and has to stay distinguishable from being unset.
+	dbPath, dbPathSource := resolveOptional(EnvDB, DefaultDB, envValues, *envPath)
+	uplayCatalogPath, _ := resolveOptional(EnvUplayCatalog, DefaultUplayCatalog, envValues, *envPath)
+	rc4Key := DefaultRC4Key
+	if v := envLookup(EnvRC4Key); v != "" {
+		rc4Key = v
+	}
+	uplayM11 := envLookup(EnvUplayMethod11)
+	grantPrivileges := envLookup(EnvGrantPrivileges)
 
 	// The news item. No command-line flag on purpose -- see EnvPrivacy's
 	// comment for why. Presence is what is tested rather than emptiness,
@@ -240,7 +309,7 @@ func run(ctx context.Context) error {
 	}
 
 	newCodec := func() *prudp.Codec {
-		c := prudp.NewCodec(accessKey, []byte(*rc4Key))
+		c := prudp.NewCodec(accessKey, []byte(rc4Key))
 		return c
 	}
 
@@ -253,15 +322,15 @@ func run(ctx context.Context) error {
 	// file is opened independently by uplayserver -- WAL mode (internal/store)
 	// is what makes that safe.
 	var db *playerstore.Store
-	if *dbPath != "" {
-		if db, err = playerstore.Open(ctx, *dbPath); err != nil {
+	if dbPath != "" {
+		if db, err = playerstore.Open(ctx, dbPath); err != nil {
 			return err
 		}
 		defer db.Close()
-		log.Info("player database open", "path", *dbPath)
+		log.Info("player database open", "path", dbPath, "from", dbPathSource)
 	} else {
 		log.Warn("no player database; identities and statistics will not survive a restart",
-			"fix", "pass -db")
+			"fix", fmt.Sprintf("set %s", EnvDB))
 	}
 
 	// The ticket body carries the session key from the authentication port to
@@ -304,7 +373,7 @@ func run(ctx context.Context) error {
 	// browser overlay reads the same file independently over HTTP, in
 	// uplayserver. It is read-only after load, so each process loading its own
 	// copy needs no coordination.
-	catalogPath := *uplayFile
+	catalogPath := uplayCatalogPath
 	if catalogPath != "" && !filepath.IsAbs(catalogPath) {
 		catalogPath = filepath.Join(services.ResolveDir(filepath.Dir(catalogPath)), filepath.Base(catalogPath))
 	}
@@ -351,34 +420,34 @@ func run(ctx context.Context) error {
 	}
 
 	// Privileges are granted exactly as Uplay rewards are (see uplayserver's
-	// -uplay-grant), because they are the same thing carried on a different
+	// ACB_UPLAY_GRANT), because they are the same thing carried on a different
 	// call. Without this a player holds none, and the game is told they own no
 	// downloadable content -- including the online pass, which is what permits
 	// multiplayer at all.
-	if db != nil && *grantPrivileges != "" {
+	if db != nil && grantPrivileges != "" {
 		principals, err := db.Principals(ctx)
 		if err != nil {
 			return err
 		}
 		if len(principals) == 0 {
 			log.Warn("nothing to grant to: no player has logged in yet",
-				"fix", "start the game once so an account exists, then restart with -grant-privileges")
+				"fix", fmt.Sprintf("start the game once so an account exists, then restart with %s set", EnvGrantPrivileges))
 		}
 
 		var ids []uint32
-		if *grantPrivileges == "all" {
+		if grantPrivileges == "all" {
 			for _, priv := range services.KnownPrivileges {
 				ids = append(ids, priv.ID)
 			}
 		} else {
-			for _, field := range strings.Split(*grantPrivileges, ",") {
+			for _, field := range strings.Split(grantPrivileges, ",") {
 				field = strings.TrimSpace(field)
 				if field == "" {
 					continue
 				}
 				id, err := strconv.ParseUint(field, 10, 32)
 				if err != nil {
-					return fmt.Errorf("-grant-privileges: %q is not a privilege identifier", field)
+					return fmt.Errorf("%s: %q is not a privilege identifier", EnvGrantPrivileges, field)
 				}
 				ids = append(ids, uint32(id))
 			}
@@ -540,7 +609,7 @@ func run(ctx context.Context) error {
 					"account", created.ID, "username", a.Username, "units", signupBonus)
 			}
 			// Privileges are keyed by principal, not by Ubi account -- the same
-			// table -grant-privileges writes to at startup, granted here instead
+			// table ACB_GRANT_PRIVILEGES writes to at startup, granted here instead
 			// at the moment the console registers one.
 			for _, id := range grantOnRegister {
 				if err := db.GrantPrivilege(ctx, principal, id, now); err != nil {
@@ -583,7 +652,7 @@ func run(ctx context.Context) error {
 	// anyway.
 	uplayWin := services.NewUplayWin()
 	uplayWin.Registrations = registrations
-	uplayWin.Unknown11Value = *uplayM11
+	uplayWin.Unknown11Value = uplayM11
 	// The action list is the catalog itself, so it can be answered without a
 	// database; only who has completed what needs one.
 	uplayWin.Actions = uplayActions(rewardCatalog, nil)
@@ -782,7 +851,7 @@ func run(ctx context.Context) error {
 
 	svcCfg := gateway.ServiceConfig{
 		Advertise:  addr,
-		SecurePort: uint16(*rdvPort),
+		SecurePort: uint16(rdvPortNum),
 		ServerPID:  serverPID,
 	}
 
@@ -811,7 +880,7 @@ func run(ctx context.Context) error {
 		Name:    "auth",
 		Codec:   authCodec,
 		Capture: capAuth,
-		Handler: newHandshake(authCodec, uint16(*authPort)),
+		Handler: newHandshake(authCodec, uint16(authPortNum)),
 		Log:     log,
 	}
 
@@ -820,7 +889,7 @@ func run(ctx context.Context) error {
 		Name:    "rdv",
 		Codec:   rdvCodec,
 		Capture: capRDV,
-		Handler: newHandshake(rdvCodec, uint16(*rdvPort)),
+		Handler: newHandshake(rdvCodec, uint16(rdvPortNum)),
 		Log:     log,
 	}
 
@@ -828,8 +897,8 @@ func run(ctx context.Context) error {
 		name string
 		run  func() error
 	}{
-		{"auth", func() error { return authSrv.ListenAndServe(ctx, fmt.Sprintf(":%d", *authPort)) }},
-		{"rdv", func() error { return rdvSrv.ListenAndServe(ctx, fmt.Sprintf(":%d", *rdvPort)) }},
+		{"auth", func() error { return authSrv.ListenAndServe(ctx, fmt.Sprintf(":%d", authPortNum)) }},
+		{"rdv", func() error { return rdvSrv.ListenAndServe(ctx, fmt.Sprintf(":%d", rdvPortNum)) }},
 	}
 
 	var wg sync.WaitGroup
@@ -884,6 +953,63 @@ func uplayActions(catalog *uplay.Catalog, completed map[string]bool) []services.
 		})
 	}
 	return out
+}
+
+// flagWasSet reports whether a flag was given on the command line, as opposed
+// to sitting at its default. It is what lets a setting file supply a value
+// without overriding one typed explicitly.
+func flagWasSet(name string) bool {
+	var set bool
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			set = true
+		}
+	})
+	return set
+}
+
+// resolveOptional is for a setting whose empty value means something specific
+// -- "disabled", "none of it" -- distinct from being unset. dotenv.Lookup
+// (envLookup elsewhere in this file) cannot make that distinction: a real
+// environment variable explicitly set to "" and one that was never set both
+// read back as "", so a deliberate opt-out would be indistinguishable from
+// never having been configured and would silently fall through to the
+// default instead. os.LookupEnv's second return value is what tells the two
+// apart.
+func resolveOptional(envName, def string, envValues map[string]string, envPath string) (string, string) {
+	if v, ok := os.LookupEnv(envName); ok {
+		return v, "the environment"
+	}
+	if v, ok := envValues[envName]; ok {
+		return v, envPath
+	}
+	return def, "the built-in default"
+}
+
+// resolvePort applies the precedence every dual flag+env setting in this
+// binary follows: the flag wins if given explicitly, then a real environment
+// variable, then the .env file, then the flag's own default (flagDefault, its
+// value when not explicitly set).
+func resolvePort(flagName string, flagDefault uint, envName string, envValues map[string]string, envPath string) (uint, string, error) {
+	if flagWasSet(flagName) {
+		return flagDefault, "-" + flagName, nil
+	}
+	parse := func(raw string) (uint, error) {
+		n, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil {
+			return 0, fmt.Errorf("%s: %q is not a port number", envName, raw)
+		}
+		return uint(n), nil
+	}
+	if v, ok := os.LookupEnv(envName); ok {
+		n, err := parse(v)
+		return n, "the environment", err
+	}
+	if v, ok := envValues[envName]; ok {
+		n, err := parse(v)
+		return n, envPath, err
+	}
+	return flagDefault, "the built-in default", nil
 }
 
 // primaryIP reports the local address that would be used to reach the outside

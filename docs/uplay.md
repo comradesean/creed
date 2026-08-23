@@ -17,7 +17,7 @@ Everything established about the Uplay rewards path, including what turned out t
 | Profile services REST | implemented **against the disc-era API**, which the shipped package does not use |
 | The login page's buttons | dead only because **we** report the account as already linked; one bool changes it |
 | Entitlements | **working.** Privileges unlock DLC in game, Drachen Armor observed |
-| Reward grants | **working in game.** `-uplay-grant all` served `count=6` and the unlocks appeared |
+| Reward grants | **working in game.** `ACB_UPLAY_GRANT=all` served `count=6` and the unlocks appeared |
 
 Two things follow from the first and fifth rows together, and the second corrects what was written
 here before. The console is signed in and never launches the link app -- but the reason is a byte
@@ -583,7 +583,7 @@ follows it. `0x3046c0` reads a `u16` byte count then that many bytes, and valida
 having the bytes: no length floor, no character test, no parse. So any well-formed string is accepted,
 including the empty one (`010000`, a count of 1 and the NUL it counts) and a zero-length one (`0000`).
 The value is stored on the RendezVous services object at `+4`; what it means there is not established,
-which is why `-uplay-method11` now sets the string's *value* rather than choosing an encoding.
+which is why `ACB_UPLAY_METHOD11` now sets the string's *value* rather than choosing an encoding.
 
 **A wrong theory died here, and it is worth recording why.** Five reply shapes were each judged
 "rejected" because the overlay fell silent afterwards, and the silence was blamed on a wedged state
@@ -1181,7 +1181,7 @@ spinner; this is the channel that turns silence into a readable failure.
 
 This is the same shape the Uplay rewards take: the server asserts, the game unlocks. Those arrive by a
 different call, `UplayWin.GetRewards`, as codes `ACBREWARD02`-`ACBREWARD06`. It has answered `count=0`
-in every session ever logged, because `-uplay-grant` has never been run.
+in every session ever logged, because `ACB_UPLAY_GRANT` has never been set.
 
 
 
@@ -1227,7 +1227,7 @@ together.
 `iconList.xml` and takes the image address from there. The bootstrap previously sent a constant `1`,
 which is Major Joe Sheridan from R.U.S.E. — a real icon, correctly resolved, from the wrong game. `9`
 is the Brotherhood Ezio and `0` the one from AC2. The art is not in our mirror but is still live on
-Ubisoft's content host, so it mirrors itself on first request as long as `-uplay-upstream` is set.
+Ubisoft's content host, so it mirrors itself on first request as long as `ACB_UPLAY_UPSTREAM` is set.
 
 The quote was worse than wrong: the edit page stored it correctly and the bootstrap then overwrote it
 with `""` on every boot, so setting a quote appeared to do nothing.
