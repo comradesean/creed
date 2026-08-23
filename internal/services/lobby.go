@@ -318,6 +318,16 @@ func NewNews() *News {
 }
 
 // Service returns the RMC registration.
+//
+// Method 9 is left out on purpose. The multiplayer binary issues it after every
+// GetNewsHeaders, always with the same eight bytes, and its request has been
+// narrowed to two readings that this server's own traffic cannot separate --
+// but its response is what the client decodes, and that is unknown. This
+// protocol has already cost this project one long-running bug by having a
+// response shape copied from ref/acb-rdv rather than read out of the client (see
+// getNewsHeaders below), so a clean rejection is preferred to a second guess.
+// The evidence, and the one experiment that would settle the request, are in
+// docs/services.md's "Method 9" section.
 func (n *News) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoNews,

@@ -187,6 +187,55 @@ String                  opened by LinkNewsItem
 middle and three DateTimes -- and a reply in the reference's shape is misread from its fifth field
 onwards. The fifth `u32` and the two after the DateTime are not yet understood and go out as zero.
 
+### Method 9 — not implemented, and deliberately so
+
+**Method 9 is the only News call this server rejects**, and it is refused rather than answered
+because its *response* shape is unknown and a misread reply is worse than a clean error. What is
+known about it, and the one experiment that would settle the rest, is recorded here so the next
+attempt does not start from the log line again.
+
+**Established, from 104 calls across every session logged between 2026-08-12 and 2026-08-23:**
+
+- The body is always the same eight bytes, `01000000 01000000`, in every single one.
+- **Only the multiplayer binary issues it.** The two login phases are distinguishable in the log by
+  their `Secure.RegisterEx`: `EBOOT.elf`'s runs `GetNumberOfNews` then `GetNewsHeaders` and stops,
+  and `mp_scimitar_fin.elf`'s runs `GetChannelsByTypes`, `GetNewsHeaders`, then this. The News client
+  it registers is at `0x13e8284`.
+- **It follows a `GetNewsHeaders` that returned an item, every time**, as the immediately next call
+  on the connection, and it is issued once per `GetNewsHeaders` -- twice per lobby entry, against
+  requests of `size=20` and `size=10`.
+
+**Not the recipient.** Every `GetNewsHeaders` and `GetNumberOfNews` in the same sessions names
+recipient 2, type 2 (the channel `UbiNews.GetNewsChannel` published). Neither word here is 2, so this
+is not the `(recipient, recipientType)` pair the neighbouring methods take.
+
+**Two readings survive, and the data cannot separate them**, because this server publishes exactly
+one item and mints it the identifier 1, so both words are 1 for the same reason:
+
+1. `qlist<u32>` -- a one-element list holding the identifier of the header just received. Word 1 is
+   the count, word 2 the identifier. This is the shape `SonyNP.LookupSceNpIds` takes, and it would
+   make method 9 the "now fetch the bodies for these" step: the header decoder has a sibling at
+   `0x75DF78` that extends it with a **fourth** string, almost certainly the news body.
+2. `(u32 newsID, u32 something)` -- the identifier followed by a flag or a count, i.e. a per-item
+   call rather than a batched one.
+
+**The experiment that separates them** is the identifier experiment of
+[methodology.md](methodology.md) §2.8: change the `u32` this server writes as the header's first
+field (`getNewsHeaders` in `internal/services/lobby.go`) to a value nobody else would send, and read
+the next method 9 body out of the log. Under reading 1 the **second** word changes; under reading 2
+the **first** does. It needs a player to enter the multiplayer lobby, and nothing else.
+
+**Even that would not be enough to implement it.** It settles the request; the response is what the
+client decodes, and this protocol has already cost this project months once by having its response
+shape copied from `ref/acb-rdv` instead of read out of the client (see the `NewsHeader` chain above).
+`ref/acb-rdv`'s `NewsService.cs` implements methods 2, 8 and 10 only and logs "Unknown Method" for
+anything else, so it has nothing to offer here at all. The response must come from the multiplayer
+binary's own decoder, reached the way `0x7483C4` → `0x75DF44` was, starting from the News client at
+`0x13e8284`.
+
+**Nothing visible is broken while it is refused.** The news item drawn by the title menu comes from
+`GetNewsHeaders`, which is answered; whatever method 9 fetches has never been seen on screen.
+
 ## UbiNews, 0x21
 
 **GetNewsChannel()** returns a single channel, not a list, so there is no empty answer:
@@ -757,6 +806,9 @@ themselves, since the peer handoff itself is client-side from here:
 
 - `GameSession.DeclineInvitation` (18) and `CancelInvitation` (19) — `SendInvitation`,
   `GetInvitationsReceived` and `AcceptInvitation` are implemented, see above
+- `News` method 9 (0x1F) — issued by the multiplayer binary after every `GetNewsHeaders`; request
+  narrowed to two readings, response shape unknown, and refused on purpose. See the News section
+  above for the evidence and the experiment that would settle it
 - `GlobalNotificationEvent` (0x0E) — server-initiated messages, which nothing currently sends
 - `RichPresence` (0x6D) — confirmed registered by `mp_scimitar_fin.elf` (see
   [field-semantics.md](field-semantics.md)'s "Register-taking call sites"), no handler written and
