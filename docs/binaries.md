@@ -13,6 +13,14 @@ In `PS3_GAME/USRDIR/`, decrypted from their `.self` counterparts. Big-endian PPC
 | `EBOOT.elf` | Single player: the title menu, the news it shows, Uplay (`0x78`), tracking (`0x6F`), Ubisoft accounts (`0x1D`) and the Facebook proxy (`0x79`). |
 | `UPlayBrowser.ppu.elf` | The Uplay overlay, spawned as a separate process. Speaks REST, not RMC. |
 
+**The `.elf` files are not in this repository and were not on the machine this was last checked from
+(2026-08-23).** Only the `.self` originals are, in `PS3_GAME/USRDIR/` and as RPCS3's own cache copies
+under `rpcs3/cache/BLUS30537/` — those are SELF copies, not decrypted ones. Every offset below is
+therefore against a file that has to be re-derived before it can be read again. The `objdump` this
+work needs is installed (`/usr/bin/powerpc64-linux-gnu-objdump`); no SELF-decryption tool is, so that
+is the missing step, and it is what currently blocks any new disassembly — see the News method 9
+section of [services.md](services.md) for a live question stalled on exactly this.
+
 **Both game executables talk to this server, and telling them apart matters.** `EBOOT.elf` is the
 source of most of what a player sees outside a match, and it was long assumed that only the
 multiplayer binary was worth reading. 132 of 140 `online config requested` lines carry the
