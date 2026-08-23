@@ -13,13 +13,27 @@ In `PS3_GAME/USRDIR/`, decrypted from their `.self` counterparts. Big-endian PPC
 | `EBOOT.elf` | Single player: the title menu, the news it shows, Uplay (`0x78`), tracking (`0x6F`), Ubisoft accounts (`0x1D`) and the Facebook proxy (`0x79`). |
 | `UPlayBrowser.ppu.elf` | The Uplay overlay, spawned as a separate process. Speaks REST, not RMC. |
 
-**The `.elf` files are not in this repository and were not on the machine this was last checked from
-(2026-08-23).** Only the `.self` originals are, in `PS3_GAME/USRDIR/` and as RPCS3's own cache copies
-under `rpcs3/cache/BLUS30537/` — those are SELF copies, not decrypted ones. Every offset below is
-therefore against a file that has to be re-derived before it can be read again. The `objdump` this
-work needs is installed (`/usr/bin/powerpc64-linux-gnu-objdump`); no SELF-decryption tool is, so that
-is the missing step, and it is what currently blocks any new disassembly — see the News method 9
-section of [services.md](services.md) for a live question stalled on exactly this.
+**The `.elf` files are not in this repository, but decrypted copies do exist on the machine this is
+worked from** — a filesystem sweep on 2026-08-23 missed them and wrongly concluded otherwise for a few
+hours; that was a search failure, not an actual absence, and is not worth repeating. They are at
+
+```
+/mnt/f/rpcs3_testing/rpcs3-v0.0.41-19598-357b7d44_win64_msvc/games/AC Brotherhood [BLUS30537]/PS3_GAME/USRDIR/
+```
+
+(the disc-build `games/` library of the second RPCS3 test install, not either `dev_hdd0`), confirmed
+by file type and recorded here by MD5 so this is checkable without re-deriving anything:
+
+| File | MD5 |
+|---|---|
+| `EBOOT.elf` | `d26ad03546e70e81793ded4887f95bcb` |
+| `mp_scimitar_fin.elf` | `eef169923c5734543d2efafe15a2084b` |
+| `UPlayBrowser.ppu.elf` | `5fbccd019733bde6eb3c63b7d702e5c8` |
+
+The `.self` originals are also present, in the same directory and as RPCS3's own cache copies under
+`rpcs3/cache/BLUS30537/` — those are SELF copies, not decrypted ones, and are not what the addresses
+below were read from. `objdump` for this work is installed at
+`/usr/bin/powerpc64-linux-gnu-objdump`.
 
 **Both game executables talk to this server, and telling them apart matters.** `EBOOT.elf` is the
 source of most of what a player sees outside a match, and it was long assumed that only the
