@@ -309,7 +309,7 @@ func TestTicketedConnectOnTheTrackingPortStillIdentifies(t *testing.T) {
 	payload = append(payload, make([]byte, 16)...)
 
 	raw, err := codec.Encode(&prudp.Packet{
-		Source:  prudp.VPort{Type: prudp.StreamOldRVSec, Port: trackingVPort},
+		Source:  prudp.VPort{Type: prudp.StreamOldRVSec, Port: 14},
 		Dest:    prudp.VPort{Type: prudp.StreamOldRVSec, Port: 1},
 		Type:    prudp.TypeConnect,
 		Flags:   prudp.FlagNeedAck | prudp.FlagHasSize,
@@ -391,7 +391,7 @@ func TestDataAcknowledgementCarriesTheClientSignature(t *testing.T) {
 	const clientSignature = uint32(0x7F270001)
 
 	conn := h.Registry.Get(testPeer())
-	conn.PlayerSignature = clientSignature
+	conn.setSignature(15, clientSignature)
 
 	raw, err := codec.Encode(&prudp.Packet{
 		Source:    prudp.VPort{Type: prudp.StreamOldRVSec, Port: 15},
@@ -537,3 +537,34 @@ func TestAStaleSessionReachesNoHandler(t *testing.T) {
 type responderFunc func(net.Addr, []byte) error
 
 func (f responderFunc) Send(peer net.Addr, data []byte) error { return f(peer, data) }
+
+// Signatures are stored under the virtual port a CONNECT actually arrived on,
+// not sorted into a "player" slot and a "telemetry" slot by whether the port
+// is 14. The 14/15-as-roles assumption is established-wrong (see
+// rememberPlayerRoute), and the old two-slot scheme additionally merged every
+// non-14 port into one slot -- safe only while a connection's ports happened
+// to be exactly {14, 15}, which nothing guarantees.
+func TestSignaturesAreKeyedByTheObservedPort(t *testing.T) {
+	c := &Connection{}
+	c.setSignature(15, 0x11111111)
+	c.setSignature(14, 0x22222222)
+	c.setSignature(13, 0x33333333)
+
+	for port, want := range map[uint8]uint32{15: 0x11111111, 14: 0x22222222, 13: 0x33333333} {
+		if got := c.SignatureFor(port); got != want {
+			t.Errorf("SignatureFor(%d) = %#08x, want %#08x", port, got, want)
+		}
+	}
+
+	// Resetting one port must not touch the others.
+	c.resetVPort(14)
+	if got := c.SignatureFor(14); got != 0 {
+		t.Errorf("SignatureFor(14) = %#08x after resetVPort(14), want 0", got)
+	}
+	if got := c.SignatureFor(15); got != 0x11111111 {
+		t.Errorf("resetVPort(14) disturbed port 15's signature: %#08x", got)
+	}
+	if got := c.SignatureFor(13); got != 0x33333333 {
+		t.Errorf("resetVPort(14) disturbed port 13's signature: %#08x", got)
+	}
+}

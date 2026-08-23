@@ -322,10 +322,10 @@ var requestCallID atomic.Uint32
 // confirmed from live two-player captures (see docs/services.md's
 // NATTraversalRelay section): every ordinary response is stamped
 // OldRVSec:1->OldRVSec:15, client requests the mirror image, across every
-// connection checked. It is not per-connection or negotiated, the same way
-// trackingVPort is not -- it is a fixed identity this server answers as, not
-// something a client hands us -- which is why it is a constant here rather
-// than something remembered off a packet the way the client's own vport is.
+// connection checked. It is not per-connection or negotiated -- it is a fixed
+// identity this server answers as, not something a client hands us -- which is
+// why it is a constant here rather than something remembered off a packet the
+// way the client's own vport is.
 var serverVPort = prudp.VPort{Type: prudp.StreamOldRVSec, Port: 1}
 
 // PushRequest sends a server-initiated RMC request into an already-open
@@ -351,9 +351,9 @@ var serverVPort = prudp.VPort{Type: prudp.StreamOldRVSec, Port: 1}
 // SendRequest (RMC.cs) sends exactly this kind of push with FLAG_NEED_ACK but
 // *not* FLAG_RELIABLE, and the first version of this method got that wrong by
 // hardcoding reliable, which draws the outgoing sequence number from the
-// wrong of the two independently-numbered substreams -- see substream's own
-// doc comment for why that leaves a client waiting on a sequence number that
-// will never arrive. Matching sendRMC's own small-vs-large split keeps this
+// wrong of the two independently-numbered substreams -- see NextSequence's
+// counter comment on Connection for why that leaves a client waiting on a
+// sequence number that will never arrive. Matching sendRMC's own small-vs-large split keeps this
 // from silently drifting from that choice if the payload ever grows past one
 // packet.
 func (h *Handshake) PushRequest(ctx context.Context, r Responder, targetPID uint32, proto rmc.ProtocolID, methodID uint32, body []byte) (bool, error) {

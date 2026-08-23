@@ -109,24 +109,30 @@ func TestFragmentedResponseUsesTheReliableSubstream(t *testing.T) {
 	}
 }
 
-// The two substreams and the two virtual ports must not share counters.
+// The two substreams and the virtual ports must not share counters. Ports 14
+// and 15 are the ones every capture shows, but they are per-boot choices
+// rather than roles (see rememberPlayerRoute), so the counters key off the
+// observed port number itself -- a third port value gets its own counters too,
+// where the old fixed four-slot scheme silently merged it with port 15's.
 func TestSequenceCountersAreIndependent(t *testing.T) {
 	c := &Connection{}
 
 	for i := uint16(1); i <= 3; i++ {
 		if got := c.NextSequence(15, false); got != i {
-			t.Errorf("player unreliable %d = %d", i, got)
+			t.Errorf("port 15 unreliable %d = %d", i, got)
 		}
 	}
-	// Each of the other three spaces must still be at one.
+	// Each of the other spaces must still be at one.
 	for _, tc := range []struct {
 		vport    uint8
 		reliable bool
 		name     string
 	}{
-		{15, true, "player reliable"},
-		{14, false, "tracking unreliable"},
-		{14, true, "tracking reliable"},
+		{15, true, "port 15 reliable"},
+		{14, false, "port 14 unreliable"},
+		{14, true, "port 14 reliable"},
+		{13, false, "port 13 unreliable"},
+		{13, true, "port 13 reliable"},
 	} {
 		if got := c.NextSequence(tc.vport, tc.reliable); got != 1 {
 			t.Errorf("%s started at %d, want 1", tc.name, got)

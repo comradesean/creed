@@ -108,9 +108,14 @@ The packing is confirmed from the other direction too. The client assembles a vi
 `0x1443170` as `(stream << 4) | sid`, taking both from the station URL it was given, which is why
 every port we see is `0x3n`: stream 3, the secure stream, with the port in the low nibble.
 
-RMC travels on stream type 3, `RVSec`. Port 15 is the player connection and port 14 is telemetry.
-They are **independent connections over one socket**, each with its own sequence numbering,
-signature and session identifier. The client opens both.
+RMC travels on stream type 3, `RVSec`. The ports seen are 14 and 15, and they are **independent
+connections over one socket**, each with its own sequence numbering, signature and session
+identifier. The client opens both. **The numbers are not roles.** This document used to say port 15
+is the player and port 14 is telemetry; the capture of 2026-08-23 09:39
+(`ref/captures/20260823-093904-rdv.acbcap`) refutes that — one player's game ran its entire ticketed
+session on port 14 after a reconnect, telemetry included. Which number a substream gets is the
+client's per-boot choice, so per-port state must be keyed by the number observed on the wire, never
+by an assumed role.
 
 ## Checksum
 
@@ -318,11 +323,12 @@ should also discard whatever is still queued for that port, since it is supersed
 
 ### Sequence numbering
 
-Four independent counters per connection, all starting at one:
+One independent counter per (virtual port, reliability) pair, all starting at one — with the usual
+two ports that is four counters:
 
 ```
-player   unreliable      telemetry  unreliable
-player   reliable        telemetry  reliable
+port 15  unreliable      port 14  unreliable
+port 15  reliable        port 14  reliable
 ```
 
 Drawing a reliable packet's number from the unreliable counter leaves the client waiting for a
@@ -341,7 +347,7 @@ single endpoint — and begins numbering at one each time.
 retransmission. Carrying state over means everything sent afterwards is numbered far ahead of what
 the client expects, and it discards all of it.
 
-Reset only the port named in the SYN. The player and telemetry connections restart independently.
+Reset only the port named in the SYN. Each virtual port's connection restarts independently.
 
 ## Fragmentation
 

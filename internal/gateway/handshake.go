@@ -14,10 +14,6 @@ import (
 	"github.com/comradesean/acb-server/internal/rmc"
 )
 
-// trackingVPort is the virtual port the telemetry pseudo-user connects on.
-// It is distinct from the player port and keeps its own connection state.
-const trackingVPort = 14
-
 // defaultSessionKey is a fallback for a CONNECT whose challenge we cannot
 // otherwise decrypt. It is a diagnostic aid, not a protocol constant.
 //
@@ -54,15 +50,6 @@ type Connection struct {
 	// quote back to us.
 	RecvSignature uint32
 
-	// SendSignature is the signature the client generated, which we quote in
-	// packets we send.
-	SendSignature uint32
-
-	// PlayerSignature and TrackingSignature are tracked separately because the
-	// two virtual ports are independent connections.
-	PlayerSignature   uint32
-	TrackingSignature uint32
-
 	// PrincipalID is the Quazal account this connection is bound to.
 	PrincipalID uint32
 
@@ -89,16 +76,27 @@ type Connection struct {
 	PlayerVPort     prudp.VPort
 	PlayerSessionID uint8
 
-	// Outgoing sequence numbers.
+	// sigs holds, per virtual port, the connection signature the client
+	// offered in its CONNECT on that port, which is what we must stamp on
+	// everything we send to that port. Keyed by the port number actually
+	// observed rather than split into a player slot and a telemetry slot,
+	// because 14 and 15 are not roles: they are two numbers the client hands
+	// out per connection, and which one the game gets varies from boot to
+	// boot (see rememberPlayerRoute for the capture establishing that). The
+	// port number itself is the only thing that identifies a substream.
+	sigs map[uint8]uint32
+
+	// Outgoing sequence numbers, one counter per (virtual port, reliability)
+	// pair.
 	//
-	// There are four, because two independent things divide the space. The
-	// player and telemetry virtual ports are separate connections, and within
-	// each, the reliable and unreliable substreams are numbered separately.
-	// Drawing a reliable packet's number from the unreliable counter leaves
-	// the client waiting for a sequence number that will never arrive, which
-	// is exactly what a stalled fragmented transfer looks like.
+	// Two independent things divide the space: each virtual port is its own
+	// connection, and within one, the reliable and unreliable substreams are
+	// numbered separately. Drawing a reliable packet's number from the
+	// unreliable counter leaves the client waiting for a sequence number that
+	// will never arrive, which is exactly what a stalled fragmented transfer
+	// looks like.
 	mu      sync.Mutex
-	seq     [4]uint16
+	seq     map[seqKey]uint16
 	pending map[pendingKey]*pending
 
 	// inbound holds messages arriving in fragments, one per virtual port.
@@ -112,16 +110,14 @@ type Connection struct {
 	sending sync.Mutex
 }
 
-// substream indexes the four outgoing sequence counters.
-func substream(vport uint8, reliable bool) int {
-	i := 0
-	if vport == trackingVPort {
-		i |= 1
-	}
-	if reliable {
-		i |= 2
-	}
-	return i
+// seqKey names one outgoing sequence counter: one virtual port's reliable or
+// unreliable substream. This used to be an index derived from "is the port
+// 14", which was safe only while every connection's ports happened to be
+// exactly 14 and 15 -- keying by the observed port number carries no such
+// assumption.
+type seqKey struct {
+	vport    uint8
+	reliable bool
 }
 
 // NextSequence returns the next outgoing sequence number for a virtual port's
@@ -130,12 +126,15 @@ func (c *Connection) NextSequence(vport uint8, reliable bool) uint16 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	seq := &c.seq[substream(vport, reliable)]
-	if *seq == 0 {
-		*seq = 1
+	if c.seq == nil {
+		c.seq = make(map[seqKey]uint16)
 	}
-	v := *seq
-	*seq++
+	key := seqKey{vport, reliable}
+	v := c.seq[key]
+	if v == 0 {
+		v = 1
+	}
+	c.seq[key] = v + 1
 	return v
 }
 
@@ -148,14 +147,15 @@ func (c *Connection) NextSequence(vport uint8, reliable bool) uint16 {
 // queued for retransmission belongs to the previous session and is dropped for
 // the same reason.
 //
-// Only the given port is reset. The player and telemetry connections restart
-// independently, and clearing both would break whichever one was still healthy.
+// Only the given port is reset. Each virtual port is an independent connection
+// that restarts on its own, and clearing the others would break whichever was
+// still healthy.
 func (c *Connection) resetVPort(vport uint8) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.seq[substream(vport, false)] = 0
-	c.seq[substream(vport, true)] = 0
+	delete(c.seq, seqKey{vport, false})
+	delete(c.seq, seqKey{vport, true})
 
 	for key := range c.pending {
 		if key.vport == vport {
@@ -163,21 +163,27 @@ func (c *Connection) resetVPort(vport uint8) {
 		}
 	}
 	c.dropReassembly(vport)
-
-	if vport == trackingVPort {
-		c.TrackingSignature = 0
-	} else {
-		c.PlayerSignature = 0
-	}
+	delete(c.sigs, vport)
 }
 
 // SignatureFor returns the signature to stamp on packets sent to a virtual
-// port. Quoting the wrong one makes the client discard the packet.
+// port, or zero when no CONNECT has offered one on that port. Quoting the
+// wrong one makes the client discard the packet.
 func (c *Connection) SignatureFor(vport uint8) uint32 {
-	if vport == trackingVPort {
-		return c.TrackingSignature
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sigs[vport]
+}
+
+// setSignature records the connection signature the client offered at CONNECT
+// on one virtual port, under the port it actually arrived on.
+func (c *Connection) setSignature(vport uint8, sig uint32) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sigs == nil {
+		c.sigs = make(map[uint8]uint32)
 	}
-	return c.PlayerSignature
+	c.sigs[vport] = sig
 }
 
 // identify records who this connection is acting as and folds that identity
@@ -609,13 +615,12 @@ func (h *Handshake) onConnect(ctx context.Context, peer net.Addr, p *prudp.Packe
 	log := conn.logger()
 
 	// The client's connection signature is what we must quote back on
-	// everything we send it from now on.
-	conn.SendSignature = p.ConnectionSignature
-	if p.Source.Port == trackingVPort {
-		conn.TrackingSignature = p.ConnectionSignature
-	} else {
-		conn.PlayerSignature = p.ConnectionSignature
-	}
+	// everything we send to this port from now on. Stored under the port the
+	// CONNECT arrived on: each virtual port is its own connection with its
+	// own signature, and this used to sort the value into a "player" slot and
+	// a "telemetry" slot by whether the port was 14 -- the same 14/15-as-roles
+	// assumption rememberPlayerRoute documents as wrong.
+	conn.setSignature(p.Source.Port, p.ConnectionSignature)
 
 	// The client just told us what it computed, so check our derivation against
 	// it. This is the one thing that can break the derivation: a source address
