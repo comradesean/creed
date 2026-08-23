@@ -200,3 +200,37 @@ func TestRoundTripsThroughTheStandardLibrary(t *testing.T) {
 		}
 	}
 }
+
+// Decompress must cope with output far larger than its input. 65536 zeros
+// compress to a few dozen bytes; the old one-shot uncompress() path guessed a
+// buffer from the input size, and its retry after Z_BUF_ERROR could never
+// succeed because the failed call had poisoned the module.
+func TestDecompressGrowsPastTheInputSize(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"zeros", make([]byte, 65536)},
+		{"short", []byte("short")},
+		{"empty", nil},
+	} {
+		packed, err := Compress(tc.data, 6)
+		if err != nil {
+			t.Fatalf("%s: compress: %v", tc.name, err)
+		}
+		got, err := Decompress(packed)
+		if err != nil {
+			t.Fatalf("%s: decompress: %v", tc.name, err)
+		}
+		if !bytes.Equal(got, tc.data) {
+			t.Errorf("%s: round trip gave %d bytes, want %d", tc.name, len(got), len(tc.data))
+		}
+	}
+}
+
+// A corrupt stream is an error, not a panic or an empty success.
+func TestDecompressRejectsGarbage(t *testing.T) {
+	if _, err := Decompress([]byte("this is not a zlib stream")); err == nil {
+		t.Error("garbage decompressed without error")
+	}
+}

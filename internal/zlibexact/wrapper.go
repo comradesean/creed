@@ -1,6 +1,7 @@
 package zlibexact
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -123,50 +124,24 @@ func Compress(data []byte, level int) ([]byte, error) {
 }
 
 // Decompress decompresses a zlib-compressed buffer.
+//
+// It inflates through the streaming Reader rather than zlib's one-shot
+// uncompress(). A zlib stream does not carry its uncompressed length, so a
+// one-shot call has to guess a buffer size and grow on Z_BUF_ERROR -- but an
+// undersized uncompress() leaves the module unable to inflate the same input
+// again, returning Z_DATA_ERROR on every retry however large the buffer. The
+// stream API grows its output as it goes and never hits that state.
 func Decompress(data []byte) ([]byte, error) {
-	m := getModule()
-	defer putModule(m)
-	sourceLen := int32(len(data))
-	destLen := sourceLen * 4
-	if destLen < 1024 {
-		destLen = 1024
+	r, err := NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
 	}
-
-	srcPtr := m.Xmalloc(sourceLen)
-	destLenPtr := m.Xmalloc(4)
-	if srcPtr == 0 || destLenPtr == 0 {
-		return nil, fmt.Errorf("zlib: allocation failed")
+	defer r.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
 	}
-	defer m.Xfree(srcPtr)
-	defer m.Xfree(destLenPtr)
-
-	copy(m.memory[srcPtr:], data)
-
-	for {
-		destPtr := m.Xmalloc(destLen)
-		if destPtr == 0 {
-			return nil, fmt.Errorf("zlib: allocation failed")
-		}
-		binary.LittleEndian.PutUint32(m.memory[destLenPtr:], uint32(destLen))
-
-		ret := m.Xuncompress(destPtr, destLenPtr, srcPtr, sourceLen)
-		if ret == -5 { // Z_BUF_ERROR: destination buffer is too small
-			m.Xfree(destPtr)
-			destLen *= 2
-			continue
-		}
-
-		if ret != 0 {
-			m.Xfree(destPtr)
-			return nil, fmt.Errorf("zlib: decompression failed with code %d", ret)
-		}
-
-		actualSize := binary.LittleEndian.Uint32(m.memory[destLenPtr:])
-		result := make([]byte, actualSize)
-		copy(result, m.memory[destPtr:destPtr+int32(actualSize)])
-		m.Xfree(destPtr)
-		return result, nil
-	}
+	return out, nil
 }
 
 // Writer implements an io.WriteCloser that compresses data to an underlying io.Writer.
