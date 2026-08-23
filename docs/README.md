@@ -152,7 +152,8 @@ every address it republishes from one player to another, and nothing else in the
 asked: `ACB_PEER_PORT_REMAP=on` (or `=rpcs3`) turns it on, and it defaults **off**, because applying
 this correction against real hardware, where the client's claim is already right, actively breaks a
 peer that was reachable rather than doing nothing. This is an emulator workaround, not a protocol
-fact. Whether correcting it is enough to complete a join has not been observed yet. See
+fact. With it on, a public two-player match has been joined and played to completion (the 2026-08-23
+09:55 session cited under Status above). See
 [services.md](services.md)'s NATTraversalRelay section for the log lines that establish each step.
 
 **A ranked lobby will not start a match below six players, and that number is the client's own.** It
