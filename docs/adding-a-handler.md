@@ -6,9 +6,10 @@ already known (method ID, request layout, response layout) and covers only how t
 that shape up. Establishing the shape in the first place is [`methodology.md`](methodology.md)'s job.
 
 Two real services are used throughout as the standard: [`SonyNP`](../internal/services/sonynp.go),
-the smallest complete example, and [`GameSession`](../internal/services/gamesession.go), which shows
-the pattern under real complexity — shared state, several methods, a method mapped under two names,
-and methods that are *named* before they are *handled*.
+the smallest complete example — which also carries the one method currently *named* before it is
+*handled* — and [`GameSession`](../internal/services/gamesession.go), which shows the pattern under
+real complexity — shared state, several methods, and a method mapped under two names
+(`LeaveSession`/`AbandonSession` share one handler).
 
 ## The four places a new handler touches
 
@@ -41,24 +42,27 @@ and methods that are *named* before they are *handled*.
 
 `Service.Names` and `Service.Methods` are two separate maps on purpose. `Names` is for logging —
 `Router.Describe` falls back to `method%d` for anything missing from it — and it can name a method
-that has **no handler yet**. `GameSessionService.Service()` does exactly this today:
+that has **no handler yet**. `SonyNP.Service()` does exactly this today:
 
 ```go
+Methods: map[uint32]rmc.MethodHandler{
+    MethodLookupSceNpIds: s.lookupSceNpIds,
+},
 Names: map[uint32]string{
-    MethodCreateSession:  "CreateSession",
-    ...
-    MethodGetSession:     "GetSession",     // named, not in Methods
-    MethodSearchSessions: "SearchSessions", // named, not in Methods
-    ...
+    MethodLookupSceNpIds:     "LookupSceNpIds",
+    MethodLookupPrincipalIds: "LookupPrincipalIds", // named, not in Methods
 },
 ```
 
-`GetSession` and `SearchSessions` have no entry in `Methods`, so `Router.Dispatch` answers them with
+`LookupPrincipalIds` has no entry in `Methods`, so `Router.Dispatch` answers it with
 `ErrUnimplemented` — logged loudly (`UNIMPLEMENTED`, see below) rather than silently, but readably,
 because the name is already there. This is a real, current, useful state: it is the honest way to say
-"the shape of this call is understood, the handler is not written," and it is exactly where
-`SearchSessions`/`GetSession` sit in this codebase right now. Add the method ID and name as soon as
-the shape is known, even before writing the handler.
+"this method is identified, the handler is not written," and it is exactly where
+`LookupPrincipalIds` sits in this codebase right now. It is also where `GetSession` and
+`SearchSessions` sat for some time before their handlers were written — both live in
+`GameSessionService`'s `Methods` map now, which is the intended life cycle: named first, handled
+when a client demonstrates the need. Add the method ID and name as soon as the shape is known, even
+before writing the handler.
 
 ## What a handler returns, and what happens to it
 

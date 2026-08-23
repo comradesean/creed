@@ -279,9 +279,9 @@ enums:
     # match setup rather than merely displayed.
     0x67: match_quality_axis_4
 
-    # An index into the 111-pointer table at 0x21aa12c: [0] is the empty string
-    # and [1..110] are ISO-3166 codes, matched by string compare at 0x14d238.
-    # Index 0 means no match was found.
+    # An index into the 111-pointer table at 0x21aa12c ([0] is the empty string;
+    # 110 countries): entries [1..110] are ISO-3166 codes, matched by string
+    # compare at 0x14d238. Index 0 means no match was found.
     0x68: country_index
 
     0x69: level_band_minimum

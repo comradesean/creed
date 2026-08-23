@@ -24,11 +24,13 @@ than invented as a separate finding per call site.
 
 **Recount, 2026-08-22.** The table below was wrong: it claimed 11 `quazal_types.ksy` +
 17 `rmc_bodies.ksy` "believed" fields (38 total), but a direct grep of the tier label actually
-written on each row of the per-file tables finds 32 "Believed to be understood" rows, not 38. The
+written on each row of the per-file tables finds 31 "Believed to be understood" rows, not 38 (a
+raw `grep -c` of the label says 32, but one of its matches is this summary table's own column
+header, not a row). The
 numbers below are that direct count, one row of a per-file table = one count, for every category in
 every file — not just the column that was known to be wrong — so a stale "fully understood" or
 "completely unknown" figure doesn't survive alongside the corrected one. The completely-unknown
-column was already right: it sums to 18, matching the independently-maintained punch list later in
+column was already right: it summed to 18 at the time, matching the independently-maintained punch list later in
 this document, which is the cross-check that this recount is the trustworthy one.
 
 | File | Total rows | Fully understood | Believed to be understood | Completely unknown |
@@ -177,7 +179,7 @@ here; see the note at the top of this document about not re-litigating usage sit
 | enum `session_attribute` `0x65 map` | — | Believed to be understood | Game logic — plausibly the map identifier; appears in the create-session and required-attribute sets, no dedicated consumer citation. | `.ksy` comment |
 | enum `session_attribute` `0x66 level_band` | — | Fully understood | Game logic — matchmaking band 0–6 indexing the table at `0x20d1520`; a search with no restriction spans the whole range. | `.ksy` comment (extensive) |
 | enum `session_attribute` `0x67 match_quality_axis_4` | — | Believed to be understood | Game logic — established as the fourth quality-of-match axis beside country and level band, retained on the session summary for match setup; the concrete data it carries (what the registry holds) could not be identified — no allocation tag, no vtable type name. | `.ksy` comment (explicit: "stays blank until it is known") |
-| enum `session_attribute` `0x68 country_index` | — | Fully understood | Game logic — index into a 111-entry ISO-3166 table. | `.ksy` comment; `0x21aa12c`, `0x14d238` |
+| enum `session_attribute` `0x68 country_index` | — | Fully understood | Game logic — ISO-3166 country index into the 111-pointer table at `0x21aa12c` ([0] is the empty string; 110 countries). | `.ksy` comment; `0x21aa12c`, `0x14d238` |
 | enum `session_attribute` `0x69 level_band_minimum` | — | Fully understood | Game logic — search bound on `0x66`. | `.ksy` comment |
 | enum `session_attribute` `0x6a level_band_maximum` | — | Fully understood | Game logic — search bound on `0x66`. | `.ksy` comment |
 | enum `session_attribute` `0x6b constant_one` | — | Fully understood | Game logic — a live equality filter that happens to have exactly one legal value; a session missing it matches nothing. | `.ksy` comment; `0x11b128` |

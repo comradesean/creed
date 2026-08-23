@@ -18,7 +18,15 @@ this game, so it runs separately; the two share nothing in memory, only the play
 
 ## Status
 
-Early. See `docs/` for the protocol catalog and `protos/` for the Kaitai Struct definitions.
+A full lobby flow works end to end against a real console: register an account, sign in, log in,
+host a session, play, leave and log out — with real accounts, the Uplay overlay, the Project Legacy
+link, session discovery, invitations, the NAT introduction between peers and host migration all
+answered. The frontier is the peer-to-peer join: the server's introduction is confirmed correct and
+a complete two-player match has been logged under RPCS3 with the peer-port correction on, while
+joining a friend's private match is gated by client-side contact state that no reply from this
+server writes. See
+[`docs/README.md`](docs/README.md)'s Status section for the detail, `docs/` for the protocol catalog
+and `protos/` for the Kaitai Struct definitions.
 
 ## Layout
 
@@ -33,6 +41,7 @@ cmd/tools/forge        dev tool: lists and extracts entries from Scimitar .forge
 cmd/tools/gearbig      dev tool: reads, writes and verifies GEAR BigFile archives
 cmd/tools/uplayclient  dev tool: feeds a server reply through the real Uplay browser's own decoding steps
 cmd/tools/uplayprobe   dev tool: impersonates the Uplay browser overlay against this server
+cmd/tools/internal     shared code for the dev tools: prudpclient, the PRUDP client transport they drive
 
 internal/prudp         PRUDP transport codec
 internal/rmc           RMC remote-method-call layer and protocol dispatch
@@ -42,6 +51,7 @@ internal/obs           logging: levels, output formats, per-run files
 internal/scimitar      the block container and its LZSS codec
 internal/cxb           reads the game settings archive the client fetches at login
 internal/gearbig       the GEAR BigFile archive format
+internal/forge         reads the Scimitar .forge archives that hold the game data
 internal/zlibexact     zlib, transpiled to Go, for byte-identical archives
 internal/settings      builds the settings archive from XML at startup
 internal/schema        the client's reflection table, for validating settings
@@ -51,6 +61,7 @@ internal/onlineconfig  the bootstrap the client contacts first
 internal/uplay         the REST API the Uplay browser overlay talks to
 internal/ddl           DDL parse-tree types and parser, consumed by cmd/tools/ddlparse
 internal/dotenv        reads a .env file of KEY=VALUE settings
+internal/envflag       resolves a setting from its env var and its command-line flag
 internal/gateway       the UDP endpoints the game connects to
 internal/npticket      decodes PlayStation Network tickets
 internal/store         persists what a player accumulates: who they are, and what they have done
@@ -58,6 +69,7 @@ internal/ubiid         formats and parses the identifier a Ubisoft account is kn
 
 protos/                Kaitai Struct (.ksy) protocol catalog
 docs/                  protocol notes and extracted DDL definitions
+patches/               RPCS3 patches applied in memory at boot (see patches/README.md)
 ref/                   reference material (the PC community server, for comparison)
 runtime/               what the running server reads and writes: assets, logs, the player database
 
@@ -65,7 +77,9 @@ tools/                 standalone Python, no Go dependency: cxb_toolkit.py (pure
                         settings-archive round trip, for verifying internal/cxb+internal/scimitar
                         against an independent implementation), grant.py (an operator's tool for
                         granting an existing player a privilege, reward or unit balance directly
-                        against the database), feu/ (the .feu/SWF decompiler and patch scripts
+                        against the database), ppuhash.py (computes the PPU executable hash
+                        RPCS3 files a patch under, so a patch can be aimed at a build without booting
+                        it), feu/ (the .feu/SWF decompiler and patch scripts
                         used to build the Uplay overlay content mirror)
 ```
 

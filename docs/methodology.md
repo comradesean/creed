@@ -313,17 +313,30 @@ Three layers, each documented in [`game-data.md`](game-data.md) and described de
    no element count, terminated by a trailer whose name field is a decimal number. Blocks follow the
    whole directory, concatenated in directory order.
 2. **Scimitar container** — u32 uncompressed total, u64 magic `0x1004FA9957FBAA33`, u16 version, u8
-   compression (2 = LZO2A), u32 maximum chunk size (`0x8000`), then chunks.
+   compression (2 = the engine's own `LZO2A` label; actually an LZSS, see below), u32 maximum
+   chunk size (`0x8000`), then chunks.
 3. **XML** — ISO-8859-1, one replication class per document.
 
 The proof that layer 1 is understood is that `internal/cxb` **rebuilds a PC 1.05 reference archive byte for
 byte**. That is a much stronger check than parsing it leniently, and it is the check to reach for on
 any container format: round-trip, don't just read.
 
-Two things remain unresolved and are recorded as such rather than guessed: the per-chunk checksum is
-not CRC-32, not Adler-32 and not a byte sum of either form of the data, and whether flag 0 selects a
-stored chunk was never confirmed. No LZO2A implementation exists in Go, which is why the second one
-matters.
+Three things stayed unresolved here for a long time, and all three are now settled from the binary
+(the story of how, and why it took so long, is [`implementation-notes.md`](implementation-notes.md)'s
+"A name is not evidence"):
+
+- **The per-chunk checksum** read as none of CRC-32, standard Adler-32 or a byte sum of either form
+  of the data. It is Adler-32 **seeded with zero** rather than one, over the *compressed* bytes: the
+  client's `0x10c6e9c` is `lzo_adler32`, called from `0x1075728` with `r3 = 0`. Implemented in
+  `internal/scimitar/adler.go` and confirmed against all 37 chunks of the reference archive.
+- **Flag 0 does select a stored chunk**, with a shorter header: `ReadChunkHeader` at `0x1074cf4`
+  branches on the flag byte, and a stored chunk carries one length and no checksum
+  (`internal/scimitar/container.go`, cited from `internal/settings/build.go`).
+- **No LZO2A was ever needed.** The routine at `0x10c6b48` is not any LZO variant but an LZSS that
+  the engine's own type table mislabels `LZO2A`; both directions are implemented in
+  `internal/scimitar/lzss.go` and `lzss_compress.go`, and round-trip the reference archive byte for
+  byte. The label was taken at face value for weeks, which is the lesson the implementation note
+  records.
 
 **Note for §5:** in the `.cxb` the container header is **little endian** (the magic appears as
 `33 aa fb 57 99 fa 04 10`). In the PS3 `.forge` data the same magic appears **big endian**. Same

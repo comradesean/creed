@@ -560,6 +560,141 @@ family in the header work is confirmed, not contradicted, by the second being th
 dispatch actually reaches. Handler in `internal/services/lobby.go`, shape details in
 [services.md](services.md)'s News section.
 
+## The NATTraversalRelay push, and the four bugs between it and an acknowledgement — 2026-08-23
+
+`NATTraversalRelay.RequestProbeInitiation` went in on 2026-08-23 (commit `8faef8d`, 03:32), and
+pushing its `InitiateProbe` into the target's open connection was the first time this server had
+ever sent an unsolicited request — `Registry.ByPID`, `Connection.PlayerVPort`/`PlayerSessionID` and
+`Handshake.PushRequest` were added for it (the shape is in [services.md](services.md)'s
+NATTraversalRelay section). The first version did not work, and neither did the next two. Four bugs
+followed, each found against a live capture rather than by inspection; the fixes landed in
+`8faef8d` itself, then `f9e982e` (05:57), `7e1d421` (06:10) and `0987241` (06:13). What each one
+settled is summarised in services.md; this is how each was found.
+
+**The first version of this shipped with the addressing backwards, and only a live capture caught
+it.** `sendFragment` builds an ordinary response by setting its `Source` to the *inbound* packet's
+`Dest` and its `Dest` to the inbound packet's `Source` — so for a genuine response, both fields
+happen to carry the client's vport, which reads as "source and dest share one value" if you only ever
+look at responses. `PushRequest` originally took that literally and stamped both fields with the
+target's vport. A follow-up two-player capture showed every ordinary exchange as
+`OldRVSec:15->OldRVSec:1` (client) and the mirror `OldRVSec:1->OldRVSec:15` (server) — this server's
+own identity on the wire is a fixed `OldRVSec:1`, confirmed across every connection checked, not the
+same value as whichever client it's answering. The pushed datagrams were also carrying
+`Connection.SessionID`, which is last-SYN-wins across *both* the tracking and player virtual ports a
+client opens and was frequently `0` for the player substream by the time a push went out. Both are
+fixed: `serverVPort` is now a real constant (`internal/gateway/rmc.go`), and `PlayerSessionID` is
+recorded separately from the shared, ordinary-response-only `SessionID` field. The client's silent
+non-response — no error, just the packet retransmitting forever with no ack, exactly this project's
+usual shape for a mis-sized or misaddressed reply (see field-semantics.md's "A short read saturates.
+It does not fault.") — was the only symptom visible without decoding the wire format explicitly, which
+is why this took a capture to find rather than showing up as an obvious failure. The session ID fix
+above was found the same way and at the same time: the corrected addressing alone still showed
+`sess=0x00` on every pushed packet, traced back to `Connection.SessionID` never having a real value at
+the point a push needed it (`onSyn` runs before CONNECT, so its `p.SessionID` is always zero) --
+`rememberPlayerRoute` moved to capture it off actual DATA traffic instead, where it is stable and
+correct.
+
+**Even with addressing and session ID both correct, the client still never acknowledged the push --
+which is what led to checking `ref/acb-rdv`'s own `RMC.SendRequest`/`SendRequestPacket` (`RMC.cs`)
+rather than continuing to guess from captures alone.** It sends exactly this kind of push with
+`FLAG_NEED_ACK` but deliberately *without* `FLAG_RELIABLE` -- confirmed by reading `MakeAndSend`,
+which only adds `FLAG_RELIABLE` (and switches to the reliable sequence counter) on its fragmented/large
+branch, never on the small-message branch a single `StationUrl` string always takes. `PushRequest`
+had hardcoded `reliable: true`, which draws the outgoing sequence number from the wrong of the two
+independently-numbered substreams (see the sequence-counter comment on `Connection` in
+`handshake.go`) -- the retail
+client waits for a sequence number on the *unreliable* stream that a reliably-numbered packet will
+never supply, so it keeps retransmitting with no ack, indistinguishable from the earlier addressing
+bug purely by symptom. `PushRequest` now calls `sendRMC` -- the same small-vs-large, reliable-vs-not
+decision every ordinary response already goes through -- instead of calling `sendFragment` directly
+with a hardcoded reliability.
+
+**A fourth bug, found while chasing "Join Friends shows UNREACHABLE": the route was never recorded
+for a client whose game substream came up on virtual port 14, so a push aimed at that player always
+failed.** `rememberPlayerRoute` originally skipped any RMC traffic arriving on `OldRVSec:14`, on the
+assumption that 14 is the telemetry port and 15 the player port. That is the same wrong assumption
+the CONNECT ticket handling once made (see [services.md](services.md)'s Secure section), and it is wrong for the same reason:
+14 and 15 are not roles, they are two numbers the client hands out per connection, and which one the
+game gets varies from one boot to the next. Established from
+`ref/captures/20260823-093904-rdv.acbcap` and the run log beside it
+(`runtime/logs/acbserver-20260823-093904.log`): after a reconnect, player 65537's game presented its
+ticket in a CONNECT on `OldRVSec:14` and ran the entire session there -- every `GameSession`,
+`ContactsExtensions` and `TrackingExt` call of the match -- while the other player's game ran on
+`OldRVSec:15` as usual. The secure endpoint opens exactly one substream per connection; the telemetry
+pseudo-user's own connection lives on the *auth* endpoint, into which nothing is ever pushed. With
+the exclusion in place, that player's `PlayerVPort` stayed zero, and when the joiner's
+`RequestProbeInitiation` arrived (09:44:32 in the log above), the push failed with
+`gateway: connection for principal 65537 has no known virtual port
+yet` and the two were never introduced. The exclusion is
+removed: the route is whatever port the connection's own RMC traffic arrives on. `Registry.ByPID`
+was hardened at the same time to prefer a connection with a known route when one principal holds
+several. That collision was first labeled inferred; it is now **observed**:
+`runtime/logs/acbserver-20260823-074312.log` shows principal 65536's connection at
+`172.18.0.1:45966` last heard from at 08:06:51, never sending a DISCONNECT (only a DISCONNECT
+removes a registry entry, so an unclean drop leaves its entry behind indefinitely), and still
+registered while `:52590`, `:34241` and `:47889` each presented the same principal's ticket from
+08:31 onward. The same log also shows route-presence alone is not enough -- the orphaned entry had
+carried a full session's RMC traffic, so it holds a route too -- which is why `ByPID` breaks the
+remaining tie by recency: every inbound datagram stamps its connection's `lastIn`, and among
+route-holders the most recently heard one wins. A live game connection pings at least every ten
+seconds; an orphan has been silent since its game went away. The recency rule itself is a heuristic
+(**inferred** from that keepalive cadence), but the state it reads is taken off the wire, not
+assumed from a port number.
+
+## The probes arrive, at a port the game is not listening on — 2026-08-23
+
+With the push acknowledged and answered, still no join followed (commit `aaf8a0e`, 03:43, is the
+correction; the reading below is what it rests on).
+
+Three lines of the emulator's log settle it, and they come from different subsystems:
+
+1. At emulation start, before any game code runs:
+
+   ```
+   ·! 0:00:25.939566 sys_net: P2P port 3658 was bound!
+   ```
+
+   RPCS3 reserves host UDP **3658** for its own PlayStation Network peer-to-peer emulation. 3658 is
+   also Quazal's default transport port, and the collision is total.
+
+2. When `mp_scimitar_fin.elf` brings its transport up, the emulator reports what it actually bound
+   on the host:
+
+   ```
+   ·W 0:04:46.765947 {TaskThread2} sys_net: sys_net_bnet_socket(family=INET, type=DGRAM, protocol=IPPROTO_UDP)
+   ·W 0:04:46.768023 {TaskThread2} sys_net: sys_net_bnet_bind(s=26, addr=*0xd01dbe70, addrlen=16)
+   ·W 0:04:46.768701 {TaskThread2} sys_net: [Native] Trying to bind 0.0.0.0:3659
+   ```
+
+   A plain `INET`/`DGRAM` socket — **not** `SOCK_DGRAM_P2P` — on host port **3659**. The game is
+   never told, and moments later publishes `prudp:/address=192.168.1.100;port=3658;sid=15` through
+   `Secure.RegisterEx` (this server's own log, `runtime/logs/acbserver-20260823-060453.log`). Two
+   independent sources, one emulator and one wire capture, disagreeing about the same socket: the
+   game believes 3658, the host is on 3659.
+
+3. Once two players find each other, the probes fly and land in RPCS3's reserved socket instead of
+   the game's:
+
+   ```
+   ·! 0:06:15.390520 {Network P2P Thread} sys_net: Received a P2P packet with no bound target(dst_vport = 20817)
+   ```
+
+   `20817` is `0x5151`, which is the **first two bytes of a PRUDP header**: source virtual port
+   `0x51`, destination virtual port `0x51` — stream type 5, `NAT`, port 1. That is a NAT probe, not
+   a PlayStation Network packet; RPCS3's P2P thread is simply reading a datagram meant for the game
+   and finding no PS3-level vport 0x5151 bound, because none ever will be. The rarer
+   `dst_vport = 12606` is `0x313E`: source `0x3E`, destination `0x31`, stream type 3 (`OldRVSec`) —
+   the peer's actual secure connection attempt, dropped the same way.
+
+So the two clients were reaching each other the whole time. Nothing was firewalled, nothing was
+being retried at the wrong layer, and the introduction this server pushes was correct. The single
+wrong value in the chain was the **port number in the station URL**, and it was wrong before this
+server ever saw it. The correction — `PeerPortRemap` in `internal/services/secure.go`, opt-in
+because on real hardware the client's claim is right and rewriting it would break a reachable peer
+— and what has since been observed with it on are in [services.md](services.md)'s NATTraversalRelay
+section.
+
+
 ## Join Friends' `UNREACHABLE`: chasing a label the server does not write
 
 `UNREACHABLE` under Play → Join Friends survived four consecutive server-side fixes to
