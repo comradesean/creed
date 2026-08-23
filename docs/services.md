@@ -623,10 +623,88 @@ Unit tests (`internal/gateway/push_test.go`) assert the exact addressing and rel
 wrong -- source vport, dest vport, session ID, and the RELIABLE flag's absence all checked
 individually, not just that the payload round-trips -- as well as confirming the pushed datagram
 decodes back through the same codec a real client would use, correctly RC4-sealed, to the exact
-protocol/method/body pushed. **What is still not confirmed is what the retail client does upon
-receiving a correctly-addressed, correctly-flagged one** — whether it attempts a direct connection to
-the address in the payload, and whether that succeeds. That is the next thing to verify against a live
-two-player session.
+protocol/method/body pushed.
+
+### What the client does with the introduction, and why it was not enough
+
+**Established, from RPCS3's own `sys_net` log: the client does exactly what the introduction asks —
+it sends PRUDP NAT probes straight at the peer, and they arrive — but they arrive at a UDP port the
+game is not listening on, because RPCS3 took that port for itself before the game started.**
+
+Three lines of the emulator's log settle it, and they come from different subsystems:
+
+1. At emulation start, before any game code runs:
+
+   ```
+   ·! 0:00:25.939566 sys_net: P2P port 3658 was bound!
+   ```
+
+   RPCS3 reserves host UDP **3658** for its own PlayStation Network peer-to-peer emulation. 3658 is
+   also Quazal's default transport port, and the collision is total.
+
+2. When `mp_scimitar_fin.elf` brings its transport up, the emulator reports what it actually bound
+   on the host:
+
+   ```
+   ·W 0:04:46.765947 {TaskThread2} sys_net: sys_net_bnet_socket(family=INET, type=DGRAM, protocol=IPPROTO_UDP)
+   ·W 0:04:46.768023 {TaskThread2} sys_net: sys_net_bnet_bind(s=26, addr=*0xd01dbe70, addrlen=16)
+   ·W 0:04:46.768701 {TaskThread2} sys_net: [Native] Trying to bind 0.0.0.0:3659
+   ```
+
+   A plain `INET`/`DGRAM` socket — **not** `SOCK_DGRAM_P2P` — on host port **3659**. The game is
+   never told, and moments later publishes `prudp:/address=192.168.1.100;port=3658;sid=15` through
+   `Secure.RegisterEx` (this server's own log, `runtime/logs/acbserver-20260823-060453.log`). Two
+   independent sources, one emulator and one wire capture, disagreeing about the same socket: the
+   game believes 3658, the host is on 3659.
+
+3. Once two players find each other, the probes fly and land in RPCS3's reserved socket instead of
+   the game's:
+
+   ```
+   ·! 0:06:15.390520 {Network P2P Thread} sys_net: Received a P2P packet with no bound target(dst_vport = 20817)
+   ```
+
+   `20817` is `0x5151`, which is the **first two bytes of a PRUDP header**: source virtual port
+   `0x51`, destination virtual port `0x51` — stream type 5, `NAT`, port 1. That is a NAT probe, not
+   a PlayStation Network packet; RPCS3's P2P thread is simply reading a datagram meant for the game
+   and finding no PS3-level vport 0x5151 bound, because none ever will be. The rarer
+   `dst_vport = 12606` is `0x313E`: source `0x3E`, destination `0x31`, stream type 3 (`OldRVSec`) —
+   the peer's actual secure connection attempt, dropped the same way.
+
+So the two clients were reaching each other the whole time. Nothing was firewalled, nothing was
+being retried at the wrong layer, and the introduction this server pushes was correct. The single
+wrong value in the chain was the **port number in the station URL**, and it was wrong before this
+server ever saw it.
+
+**The correction lives in `internal/services/secure.go`'s `PeerPortRemap`**, applied in
+`readStationURLs` — so it covers every path a client's own address takes on its way to another
+player at once: `Secure.Register`/`RegisterEx` (which is what `Stations` records, and therefore what
+`NATTraversalRelay` forwards as the caller's address) and `GameSession.RegisterURLs` (which is what
+`SearchSessions` hands a joiner). It rewrites `port=3658` to `port=3659` and touches nothing else —
+every other key in a station URL is the client's own statement about how it wants to be reached and
+is republished verbatim, which is the same reasoning `publicStationURL` already documents.
+
+This is **emulator behaviour, not protocol behaviour**, and it is recorded that way: on real PS3
+hardware the client's claim is correct and the correction must be switched off with
+`ACB_PEER_PORT_REMAP=off`. `ACB_PEER_PORT_REMAP=from:to` replaces the rule outright, should a future
+RPCS3 build pick a different fallback port. The default is on, because RPCS3 is what this server is
+run against.
+
+**Confidence.** That RPCS3 reserves 3658, that the game's host socket is 3659, and that PRUDP NAT
+probes are arriving at 3658 and being discarded are all **established** — each read directly out of
+the emulator's log and cross-checked against this server's record of what the client published. That
+correcting the published port is *sufficient* to complete a join is **not yet confirmed**: it removes
+the one demonstrated fault, but what the clients do once probes actually reach the game has never
+been observed. That is the next thing to check against a live two-player session.
+
+**A second, separate defect is visible in the same logs and is not fixed here.** This server runs in
+Docker with a published port, so every client appears to arrive from the bridge gateway —
+`peer=172.18.0.1:46125` — and `publicStationURL`, whose whole job is to report the address we
+actually observed, therefore reports `prudp:/address=172.18.0.1;port=46125;...`, which no peer on
+the LAN can reach. It does no harm in the observed flow only because `GameSession.RegisterURLs`
+replaces the session's address list wholesale with the client's own, and the two players here share
+a LAN so the client's private address is the right one. It would matter the moment two players were
+on different networks. Recorded as a known rough edge rather than papered over.
 
 ## Not yet implemented
 

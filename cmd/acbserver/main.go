@@ -415,9 +415,24 @@ func run(ctx context.Context) error {
 
 	stations := services.NewStations()
 
+	// The one thing a client gets wrong about its own address. Defaults to the
+	// RPCS3 correction because RPCS3 is what this server is run against; see
+	// services.PeerPortRemap for what the emulator does and why the game never
+	// finds out. ACB_PEER_PORT_REMAP=off is the setting for real hardware.
+	peerPort := services.RPCS3PeerPortRemap
+	if v := envLookup(services.EnvPeerPortRemap); v != "" {
+		if peerPort, err = services.ParsePeerPortRemap(v); err != nil {
+			return fmt.Errorf("%s: %w", services.EnvPeerPortRemap, err)
+		}
+	}
+	log.Info("peer port correction", "remap", peerPort.String())
+
 	router := rmc.NewRouter()
 	router.Register(services.NewAuthentication(accounts, sealer).Service())
-	router.Register(services.NewSecure(stations).Service())
+
+	secure := services.NewSecure(stations)
+	secure.PeerPort = peerPort
+	router.Register(secure.Service())
 	store := services.NewPersistentStore(storeDir)
 	router.Register(store.Service())
 	router.Register(services.NewGameInfo(store.SizeOf).Service())
@@ -706,7 +721,9 @@ func run(ctx context.Context) error {
 	router.Register((&services.SonyNP{}).Service())
 
 	sessions := services.NewSessions()
-	router.Register(services.NewGameSessionService(sessions, stations).Service())
+	gameSession := services.NewGameSessionService(sessions, stations)
+	gameSession.PeerPort = peerPort
+	router.Register(gameSession.Service())
 
 	// Set once the rdv endpoint is built, below; read by NATTraversalRelay's
 	// Introduce closure, registered further down but not invoked until real

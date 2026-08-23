@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,10 +28,16 @@ const (
 // the client cannot know its own public address, but we can.
 type Secure struct {
 	Stations *Stations
+
+	// PeerPort corrects the port in every address the client publishes. See
+	// PeerPortRemap.
+	PeerPort PeerPortRemap
 }
 
 // NewSecure builds the service.
-func NewSecure(stations *Stations) *Secure { return &Secure{Stations: stations} }
+func NewSecure(stations *Stations) *Secure {
+	return &Secure{Stations: stations, PeerPort: RPCS3PeerPortRemap}
+}
 
 // Service returns the RMC registration.
 func (s *Secure) Service() *rmc.Service {
@@ -48,7 +56,7 @@ func (s *Secure) Service() *rmc.Service {
 
 // register handles Register(qlist<StationURL> urls).
 func (s *Secure) register(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
-	urls, err := readStationURLs(qtypes.NewReader(req.Body))
+	urls, err := readStationURLs(qtypes.NewReader(req.Body), s.PeerPort)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +71,7 @@ func (s *Secure) register(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 func (s *Secure) registerEx(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	r := qtypes.NewReader(req.Body)
 
-	urls, err := readStationURLs(r)
+	urls, err := readStationURLs(r, s.PeerPort)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +211,86 @@ func publicStationURL(peer net.Addr, published []*qtypes.StationURL) *qtypes.Sta
 	return u
 }
 
-func readStationURLs(r *qtypes.Reader) ([]*qtypes.StationURL, error) {
+// EnvPeerPortRemap names the setting that overrides the port correction below.
+// "from:to" replaces the rule; "off", "none" or "0" disables it entirely.
+const EnvPeerPortRemap = "ACB_PEER_PORT_REMAP"
+
+// PeerPortRemap corrects the UDP port a client claims to be reachable on,
+// before that claim is republished to any other player.
+//
+// A station URL is the client's own statement of where its peers should send
+// gameplay traffic, and every other value in it is taken at face value here.
+// The port is the one thing this build gets wrong, and it gets it wrong for a
+// reason that has nothing to do with the protocol: under RPCS3 the emulator
+// reserves UDP 3658 for its own PlayStation Network peer-to-peer emulation
+// before the game starts, so when the game asks sys_net to bind Quazal's
+// default 3658 the emulator quietly binds host port 3659 instead. The game is
+// never told, and publishes 3658. Every peer that believes it therefore sends
+// its NAT probes and its session traffic to a socket RPCS3 owns and the game
+// cannot read, which RPCS3 reports as
+//
+//	sys_net: Received a P2P packet with no bound target(dst_vport = 20817)
+//
+// -- 20817 is 0x5151, the first two bytes of a PRUDP header addressed from
+// virtual port 0x51 to virtual port 0x51, stream type 5 (NAT), which is a NAT
+// probe. See docs/services.md's NATTraversalRelay section.
+//
+// This is emulator behaviour, not game behaviour, which is why it is a
+// correction applied to the claim rather than a change to what the protocol
+// means. On real hardware the claim is right and From should be set to zero.
+type PeerPortRemap struct {
+	// From is the published port to correct. Zero disables the correction.
+	From int
+
+	// To is the port to publish in its place.
+	To int
+}
+
+// RPCS3PeerPortRemap is the correction described above: Quazal's default 3658
+// as the client believes it, 3659 as RPCS3 actually bound it.
+var RPCS3PeerPortRemap = PeerPortRemap{From: 3658, To: 3659}
+
+// ParsePeerPortRemap reads a "from:to" setting. An empty value, "off", "none"
+// or "0" disables the correction.
+func ParsePeerPortRemap(s string) (PeerPortRemap, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "off", "none", "0":
+		return PeerPortRemap{}, nil
+	}
+
+	from, to, ok := strings.Cut(strings.TrimSpace(s), ":")
+	if !ok {
+		return PeerPortRemap{}, fmt.Errorf("%q is not a port remap: want from:to", s)
+	}
+	f, err := strconv.Atoi(from)
+	if err != nil || f <= 0 || f > 65535 {
+		return PeerPortRemap{}, fmt.Errorf("%q is not a port remap: bad source port %q", s, from)
+	}
+	t, err := strconv.Atoi(to)
+	if err != nil || t <= 0 || t > 65535 {
+		return PeerPortRemap{}, fmt.Errorf("%q is not a port remap: bad destination port %q", s, to)
+	}
+	return PeerPortRemap{From: f, To: t}, nil
+}
+
+// String renders the rule the way ParsePeerPortRemap reads it.
+func (p PeerPortRemap) String() string {
+	if p.From == 0 {
+		return "off"
+	}
+	return strconv.Itoa(p.From) + ":" + strconv.Itoa(p.To)
+}
+
+// Apply corrects u's port in place, reporting whether it changed anything.
+func (p PeerPortRemap) Apply(u *qtypes.StationURL) bool {
+	if p.From == 0 || u == nil || u.Port() != p.From {
+		return false
+	}
+	u.SetInt(qtypes.ParamPort, p.To)
+	return true
+}
+
+func readStationURLs(r *qtypes.Reader, remap PeerPortRemap) ([]*qtypes.StationURL, error) {
 	n, err := r.ListLen()
 	if err != nil {
 		return nil, fmt.Errorf("reading station URL count: %w", err)
@@ -218,6 +305,7 @@ func readStationURLs(r *qtypes.Reader) ([]*qtypes.StationURL, error) {
 		if err != nil {
 			return nil, fmt.Errorf("reading station URL %d: %w", i, err)
 		}
+		remap.Apply(u)
 		urls = append(urls, u)
 	}
 	return urls, nil

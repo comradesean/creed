@@ -97,8 +97,119 @@ func TestRegisterExFromCapturedTraffic(t *testing.T) {
 	if got := station.URLs[0].Address(); got != "192.168.1.100" {
 		t.Errorf("recorded URL address = %q", got)
 	}
-	if got := station.URLs[0].Port(); got != 3658 {
-		t.Errorf("recorded URL port = %d, want 3658", got)
+	// 3659, not the 3658 the client published: the recorded URL is what gets
+	// republished to peers, and under RPCS3 the game's socket is on 3659 even
+	// though the game believes it is on 3658. See PeerPortRemap.
+	if got := station.URLs[0].Port(); got != 3659 {
+		t.Errorf("recorded URL port = %d, want the corrected 3659", got)
+	}
+}
+
+// The correction has to be the only thing that changes. Everything else in a
+// station URL is the client's own statement about how it wants to be reached,
+// and a peer is handed it verbatim.
+func TestPeerPortRemapCorrectsOnlyTheMatchingPort(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		remap PeerPortRemap
+		in    string
+		want  string
+	}{{
+		name:  "the RPCS3 correction, keys and order untouched",
+		remap: RPCS3PeerPortRemap,
+		in:    "prudp:/address=192.168.1.100;port=3658;sid=15;PID=65536;RVCID=1234",
+		want:  "prudp:/address=192.168.1.100;port=3659;sid=15;PID=65536;RVCID=1234",
+	}, {
+		name:  "a port we were not asked to correct is left alone",
+		remap: RPCS3PeerPortRemap,
+		in:    "prudp:/address=192.168.1.100;port=9100;sid=15",
+		want:  "prudp:/address=192.168.1.100;port=9100;sid=15",
+	}, {
+		name:  "disabled leaves the claim as published",
+		remap: PeerPortRemap{},
+		in:    "prudp:/address=192.168.1.100;port=3658;sid=15",
+		want:  "prudp:/address=192.168.1.100;port=3658;sid=15",
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			u, err := qtypes.ParseStationURL(tc.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.remap.Apply(u)
+			if got := u.String(); got != tc.want {
+				t.Errorf("got  %q\nwant %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestParsePeerPortRemap(t *testing.T) {
+	for _, tc := range []struct {
+		in      string
+		want    PeerPortRemap
+		wantErr bool
+	}{
+		{in: "", want: PeerPortRemap{}},
+		{in: "off", want: PeerPortRemap{}},
+		{in: "None", want: PeerPortRemap{}},
+		{in: "0", want: PeerPortRemap{}},
+		{in: "3658:3659", want: PeerPortRemap{From: 3658, To: 3659}},
+		{in: " 3658:3659 ", want: PeerPortRemap{From: 3658, To: 3659}},
+		{in: "3658", wantErr: true},
+		{in: "3658:", wantErr: true},
+		{in: "x:3659", wantErr: true},
+		{in: "3658:99999", wantErr: true},
+	} {
+		got, err := ParsePeerPortRemap(tc.in)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("ParsePeerPortRemap(%q) = %v, want an error", tc.in, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("ParsePeerPortRemap(%q): %v", tc.in, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("ParsePeerPortRemap(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}
+
+// What a joining player is actually sent: GameSession.RegisterURLs publishes
+// the host's addresses, and those are the ones the searcher probes.
+func TestRegisterURLsCorrectsThePublishedPort(t *testing.T) {
+	svc := NewGameSessionService(NewSessions(), nil)
+	svc.Sessions.Create(&Session{TypeID: 1, HostPID: 0x12345})
+
+	body := qtypes.NewWriter().
+		ListLen(1).
+		String("prudp:/address=192.168.1.100;port=3658;PID=74565;RVCID=1234").
+		Bytes()
+
+	router := rmc.NewRouter()
+	router.Register(svc.Service())
+
+	if _, err := router.Dispatch(testStationContext(t), &rmc.Message{
+		Protocol:  rmc.ProtoGameSession,
+		MethodID:  MethodRegisterURLs,
+		IsRequest: true,
+		CallID:    1,
+		Body:      body,
+	}); err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+
+	session, ok := svc.Sessions.ByHost(0x12345)
+	if !ok {
+		t.Fatal("no session for the host")
+	}
+	if len(session.HostURL) != 1 {
+		t.Fatalf("published %d URLs, want 1", len(session.HostURL))
+	}
+	if got := session.HostURL[0].Port(); got != 3659 {
+		t.Errorf("published port = %d, want the corrected 3659", got)
 	}
 }
 

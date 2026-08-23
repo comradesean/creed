@@ -120,11 +120,20 @@ shipped at a fixed path in this repo; point `ACB_CXB_REFERENCE` at one to re-ver
 
 `NATTraversalRelay` now introduces two peers too (see [services.md](services.md)'s NATTraversalRelay
 section) -- this is what was actually behind both the stuck matchmaking and every contact reading
-`UNREACHABLE`, confirmed against a live capture rather than only inferred from the binary. What is
-still unverified is what the retail client does once it receives that introduction: whether it
-attempts a direct connection and whether that succeeds is the next thing to check against a real
-two-player session. `ContactsExtensions.RetrieveGameSessionFromContact` correctly reports a contact's
-session once they're in one.
+`UNREACHABLE`, confirmed against a live capture rather than only inferred from the binary.
+`ContactsExtensions.RetrieveGameSessionFromContact` correctly reports a contact's session once
+they're in one.
+
+**The introduction works and the probes arrive; the port they are addressed to is wrong, and that is
+now corrected.** RPCS3 reserves UDP 3658 -- Quazal's default -- for its own PlayStation Network
+peer-to-peer emulation before the game starts, so the game's transport socket is bound on host port
+3659 while the game itself still publishes 3658. Every peer probe therefore landed in the emulator's
+socket and was discarded, which RPCS3 logs as `Received a P2P packet with no bound target(dst_vport
+= 20817)` -- `0x5151`, a PRUDP NAT-stream header. The server now rewrites `port=3658` to `port=3659`
+in every address it republishes from one player to another, and nothing else in the URL. This is an
+emulator workaround, not a protocol fact: `ACB_PEER_PORT_REMAP=off` for real hardware. Whether
+correcting it is enough to complete a join has not been observed yet. See
+[services.md](services.md)'s NATTraversalRelay section for the log lines that establish each step.
 
 Not started: host migration, and the peer-to-peer gameplay traffic, which never passes through the
 server.
@@ -133,6 +142,12 @@ Known rough edges, each with its reason recorded rather than left to be rediscov
 
 - Restarting the server under a running game leaves the console on a session it cannot use until it
   reconnects by itself. It looks like a protocol failure and is not.
+- Run behind Docker's published-port NAT, the server observes every client arriving from the bridge
+  gateway (`172.18.0.1:<ephemeral>`), so the "address we actually saw you on" that `Secure.RegisterEx`
+  reports back is useless to a peer. It does no harm today only because `GameSession.RegisterURLs`
+  replaces a session's address list with the client's own, and both test players share a LAN. Two
+  players on different networks would need this fixed. See [services.md](services.md)'s
+  NATTraversalRelay section.
 - Three of the Project Legacy reward fields index tables in the game's own data that nobody has read,
   so they cannot be aimed yet. The capes and the florins do not depend on them.
 - The account strip's name is the console's, not the Uplay account's. That is the client's own

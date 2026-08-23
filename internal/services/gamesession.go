@@ -414,11 +414,21 @@ type GameSessionService struct {
 	Sessions    *Sessions
 	Stations    *Stations
 	Invitations *Invitations
+
+	// PeerPort corrects the port in the addresses a host publishes for its
+	// session, which are the ones a joining player actually sends to. See
+	// PeerPortRemap.
+	PeerPort PeerPortRemap
 }
 
 // NewGameSessionService builds the service.
 func NewGameSessionService(sessions *Sessions, stations *Stations) *GameSessionService {
-	return &GameSessionService{Sessions: sessions, Stations: stations, Invitations: NewInvitations()}
+	return &GameSessionService{
+		Sessions:    sessions,
+		Stations:    stations,
+		Invitations: NewInvitations(),
+		PeerPort:    RPCS3PeerPortRemap,
+	}
 }
 
 // Service returns the RMC registration.
@@ -611,7 +621,7 @@ func (g *GameSessionService) updateSession(ctx *rmc.Context, req *rmc.Message) (
 // caller is hosting. This publishes what a joining player is eventually handed,
 // so it is the last thing the server does before the two peers talk directly.
 func (g *GameSessionService) registerURLs(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
-	urls, err := readStationURLs(qtypes.NewReader(req.Body))
+	urls, err := readStationURLs(qtypes.NewReader(req.Body), g.PeerPort)
 	if err != nil {
 		return nil, err
 	}
