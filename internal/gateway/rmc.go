@@ -364,7 +364,7 @@ func (h *Handshake) PushRequest(ctx context.Context, r Responder, targetPID uint
 
 	vport, sessionID := conn.playerRoute()
 	if vport == (prudp.VPort{}) {
-		return false, fmt.Errorf("gateway: connection for principal %d has no known virtual port yet", targetPID)
+		return false, fmt.Errorf("connection for principal %d has no known virtual port yet", targetPID)
 	}
 
 	msg := h.rmcCodec().EncodeRequest(proto, requestCallID.Add(1), methodID, body)

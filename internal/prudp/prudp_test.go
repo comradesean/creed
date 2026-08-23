@@ -396,9 +396,11 @@ func TestChecksumIsBlindToZeroFFSwap(t *testing.T) {
 	}
 }
 
-// Endianness of the header fields is still being confirmed against the PS3
-// build, so the codec must genuinely honour the setting rather than assuming
-// little endian somewhere internally.
+// Endianness of the header fields is settled -- the PS3 build is little
+// endian like the PC build, confirmed against a retail capture (see
+// CandidateKeys in analyze.go and the gateway's handshake tests) -- but the
+// codec must still genuinely honour the setting rather than assuming little
+// endian somewhere internally.
 func TestByteOrderIsHonoured(t *testing.T) {
 	p := &Packet{
 		Source:    VPort{Type: StreamOldRVSec, Port: 15},

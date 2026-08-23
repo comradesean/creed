@@ -57,19 +57,13 @@ type Connection struct {
 	// Name is the account name the client logged in with.
 	Name string
 
-	// SessionID is set from the player substream's own SYN, whose SessionID
-	// field is always zero -- the real value only ever appears on DATA
-	// packets once CONNECT has finished -- so this is effectively unused;
-	// nothing reads it besides the assignment itself. Ordinary responses echo
-	// the SessionID off the specific inbound packet being answered instead.
-	// PlayerSessionID below is what a server-initiated push needs, since it
-	// has no inbound packet to echo.
-	SessionID uint8
-
 	// PlayerVPort and PlayerSessionID are the virtual port and session ID this
 	// connection's own RMC traffic carries, remembered the first time that
-	// traffic is seen -- not at SYN, whose SessionID is always zero (see
-	// SessionID's own doc comment just above). Nothing about PlayerVPort is
+	// traffic is seen -- not at SYN, whose SessionID field is always zero; the
+	// real value only ever appears on DATA packets once CONNECT has finished.
+	// Ordinary responses echo the SessionID off the specific inbound packet
+	// being answered; these fields are what a server-initiated push needs,
+	// since it has no inbound packet to echo. Nothing about PlayerVPort is
 	// negotiated -- it is simply whatever the client chose -- so there is no
 	// way to know either field before that first packet, which is why a
 	// server-initiated push into this connection (see PushRequest) has to
@@ -255,7 +249,7 @@ func (c *Connection) touch() {
 }
 
 // playerRoute returns the remembered player virtual port and session ID, or
-// the zero values if the player substream has not SYN'd yet.
+// the zero values if the player substream has not carried RMC traffic yet.
 func (c *Connection) playerRoute() (prudp.VPort, uint8) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -631,7 +625,6 @@ func (h *Handshake) onSyn(ctx context.Context, peer net.Addr, p *prudp.Packet) *
 	// restart presents. Everything numbered against the previous session has to
 	// go.
 	conn.resetVPort(p.Source.Port)
-	conn.SessionID = p.SessionID
 
 	conn.logger().InfoContext(ctx, "SYN",
 		"vport", p.Source,
@@ -824,11 +817,4 @@ func (h *Handshake) countOut(peer net.Addr, n int) {
 		c.Counters.PacketsOut.Add(1)
 		c.Counters.BytesOut.Add(uint64(n))
 	}
-}
-
-func (h *Handshake) log() *slog.Logger {
-	if h.Log != nil {
-		return h.Log
-	}
-	return slog.Default()
 }

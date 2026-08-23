@@ -185,7 +185,7 @@ func TestPushRequestBeforeAnyTrafficSeen(t *testing.T) {
 	conn := h.Registry.Get(peer)
 	conn.identify(65538, "someone")
 	// No rememberPlayerRoute call: this connection's player substream has
-	// never SYN'd.
+	// not carried any RMC traffic yet.
 
 	_, err := h.PushRequest(context.Background(), &capturingResponder{}, 65538, rmc.ProtoNATTraversalRelay, MethodInitiateProbeForTest, nil)
 	if err == nil {

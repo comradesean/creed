@@ -161,6 +161,14 @@ const (
 
 	// MaxRMCPayload is the largest RMC message carried in one packet. Anything
 	// longer is split into fragments, with the last one numbered zero.
+	//
+	// 963 is observed, not derived: retail traffic fragments at this size
+	// (docs/findings-log.md), and the community PC server uses the same
+	// constant (ref/acb-rdv/QuazalWV/RMC/RMC.cs, MaxRmcPayloadSize). Neither
+	// 963 nor 0x3C3 appears as an immediate in the client binary -- the
+	// fragmenter takes its chunk size from a virtual call that was never
+	// resolved to a concrete implementation (docs/transport.md), so the limit
+	// remains observation-only.
 	MaxRMCPayload = 963
 )
 
@@ -190,7 +198,9 @@ type Packet struct {
 	ConnectionSignature uint32
 
 	// PartNumber is present on DATA only. Fragments of a single RMC message
-	// count down, with the final fragment numbered zero.
+	// are numbered from one, and the last carries zero to mark the end; an
+	// unfragmented message is therefore also part zero. Both directions use
+	// this scheme: sendFragments emits it and gateway.reassemble expects it.
 	PartNumber uint8
 
 	// RawPayload is the payload exactly as it appeared on the wire, still
@@ -216,8 +226,11 @@ type Packet struct {
 // Codec encodes and decodes packets for one title.
 type Codec struct {
 	// ByteOrder is the byte order of the multi-byte header fields. Quazal uses
-	// little endian on the PC build; the PS3 build is being verified against
-	// live traffic.
+	// little endian on the PC build, and the PS3 build is confirmed to match:
+	// a retail PS3 capture decodes fully under the little-endian codec -- its
+	// encrypted payloads all recover under the confirmed RC4 key (see
+	// CandidateKeys in analyze.go), and the gateway's handshake tests validate
+	// a real captured SYN's checksum with this setting.
 	ByteOrder binary.ByteOrder
 
 	// ChecksumBase is added into the checksum for packets on the secure

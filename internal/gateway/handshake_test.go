@@ -218,20 +218,7 @@ func TestConnectChallengeIsAnswered(t *testing.T) {
 		wantChallenge = uint32(0xAABBCCDD)
 	)
 
-	// Build a CONNECT payload the way the client does.
-	plain := make([]byte, 12)
-	binary.LittleEndian.PutUint32(plain[0:4], wantPID)
-	binary.LittleEndian.PutUint32(plain[4:8], wantCID)
-	binary.LittleEndian.PutUint32(plain[8:12], wantChallenge)
-
-	sealed := rc4Seal(t, h.SessionKey, plain)
-
-	payload := make([]byte, 0, 8+len(sealed))
-	payload = binary.LittleEndian.AppendUint32(payload, 0) // empty ticket
-	// The declared length includes a trailing 16-byte HMAC.
-	payload = binary.LittleEndian.AppendUint32(payload, uint32(len(sealed)+16))
-	payload = append(payload, sealed...)
-	payload = append(payload, make([]byte, 16)...)
+	payload := buildConnectPayload(t, h.SessionKey, wantPID, wantCID, wantChallenge)
 
 	raw, err := codec.Encode(&prudp.Packet{
 		Source:  prudp.VPort{Type: prudp.StreamOldRVSec, Port: 15},
@@ -295,18 +282,7 @@ func TestTicketedConnectOnTheTrackingPortStillIdentifies(t *testing.T) {
 		wantChallenge = uint32(0x11223344)
 	)
 
-	plain := make([]byte, 12)
-	binary.LittleEndian.PutUint32(plain[0:4], wantPID)
-	binary.LittleEndian.PutUint32(plain[4:8], wantCID)
-	binary.LittleEndian.PutUint32(plain[8:12], wantChallenge)
-
-	sealed := rc4Seal(t, h.SessionKey, plain)
-
-	payload := make([]byte, 0, 8+len(sealed))
-	payload = binary.LittleEndian.AppendUint32(payload, 0)
-	payload = binary.LittleEndian.AppendUint32(payload, uint32(len(sealed)+16))
-	payload = append(payload, sealed...)
-	payload = append(payload, make([]byte, 16)...)
+	payload := buildConnectPayload(t, h.SessionKey, wantPID, wantCID, wantChallenge)
 
 	raw, err := codec.Encode(&prudp.Packet{
 		Source:  prudp.VPort{Type: prudp.StreamOldRVSec, Port: 14},
@@ -360,6 +336,28 @@ func TestUnparseableConnectStillReplies(t *testing.T) {
 	if len(rec.sent) != 1 {
 		t.Errorf("sent %d replies, want 1 even though the challenge was unreadable", len(rec.sent))
 	}
+}
+
+// buildConnectPayload builds a CONNECT payload the way the client does: a
+// 12-byte plaintext of principal ID, connection ID and challenge, sealed with
+// the session key, framed behind an empty ticket.
+func buildConnectPayload(t *testing.T, key []byte, pid, cid, challenge uint32) []byte {
+	t.Helper()
+
+	plain := make([]byte, 12)
+	binary.LittleEndian.PutUint32(plain[0:4], pid)
+	binary.LittleEndian.PutUint32(plain[4:8], cid)
+	binary.LittleEndian.PutUint32(plain[8:12], challenge)
+
+	sealed := rc4Seal(t, key, plain)
+
+	payload := make([]byte, 0, 8+len(sealed))
+	payload = binary.LittleEndian.AppendUint32(payload, 0) // empty ticket
+	// The declared length includes a trailing 16-byte HMAC.
+	payload = binary.LittleEndian.AppendUint32(payload, uint32(len(sealed)+16))
+	payload = append(payload, sealed...)
+	payload = append(payload, make([]byte, 16)...)
+	return payload
 }
 
 // rc4Seal encrypts the challenge the way the client does. The CONNECT payload

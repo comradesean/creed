@@ -1,9 +1,15 @@
-// Package gateway carries the UDP endpoints the game connects to.
+// Package gateway carries the UDP endpoints the game connects to and speaks
+// PRUDP with the console: it answers the SYN/CONNECT handshake, dispatches
+// decoded RMC calls to the registered services, splits large responses into
+// fragments and reassembles inbound ones, retransmits reliable packets until
+// they are acknowledged, and pushes server-initiated requests into a client's
+// connection.
 //
-// At this stage its job is diagnostic. The byte order and the payload key for
-// the PS3 build have not been confirmed against real traffic, so the server
-// records every datagram verbatim and analyses the first one it sees, rather
-// than assuming an interpretation and failing opaquely.
+// A diagnostic facility remains alongside that: every datagram can be
+// recorded verbatim (see Capture), and the first one a server receives is
+// analysed against the configured codec settings, so a wrong byte order or
+// checksum base surfaces as an explicit report rather than as opaque decode
+// failures.
 package gateway
 
 import (
@@ -26,6 +32,12 @@ type Responder interface {
 
 // Handler processes decoded packets. It may be nil while the server is being
 // used purely to capture traffic.
+//
+// The interface is narrower than what the server actually does with it: when
+// the handler is a *Handshake, ListenAndServe starts its retransmission loop
+// and handleDatagram attributes traffic to its connection registry, both via
+// type assertion. Any other implementation still receives every packet, but
+// silently loses retransmission and per-connection accounting.
 type Handler interface {
 	HandlePacket(ctx context.Context, r Responder, peer net.Addr, p *prudp.Packet) error
 }
@@ -52,8 +64,7 @@ type Server struct {
 	// those readers off the receive path's back.
 	conn atomic.Pointer[net.UDPConn]
 
-	once     sync.Once
-	analysed bool
+	once sync.Once
 }
 
 // Addr returns the address the server bound, or nil before it has bound one.
@@ -138,11 +149,11 @@ func (s *Server) Send(peer net.Addr, data []byte) error {
 	}
 	udpPeer, ok := peer.(*net.UDPAddr)
 	if !ok {
-		return fmt.Errorf("gateway: peer %v is not a UDP address", peer)
+		return fmt.Errorf("peer %v is not a UDP address", peer)
 	}
 	c := s.conn.Load()
 	if c == nil {
-		return fmt.Errorf("gateway: %s is not listening", s.Name)
+		return fmt.Errorf("%s is not listening", s.Name)
 	}
 	_, err := c.WriteToUDP(data, udpPeer)
 	return err
@@ -247,7 +258,6 @@ func (s *Server) connectionFor(peer net.Addr, packets int) *Connection {
 
 // reportAnalysis logs what the first datagram implies about the wire format.
 func (s *Server) reportAnalysis(ctx context.Context, peer *net.UDPAddr, data []byte) {
-	s.analysed = true
 	log := s.log()
 
 	log.InfoContext(ctx, "first datagram received, analysing wire format",
