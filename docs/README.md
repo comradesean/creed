@@ -123,7 +123,12 @@ shipped at a fixed path in this repo; point `ACB_CXB_REFERENCE` at one to re-ver
 section) -- this is what was actually behind both the stuck matchmaking and every contact reading
 `UNREACHABLE`, confirmed against a live capture rather than only inferred from the binary.
 `ContactsExtensions.RetrieveGameSessionFromContact` correctly reports a contact's session once
-they're in one.
+they're in one. Join Friends turned out to use the same `SearchSessions` → `RequestProbeInitiation`
+flow as ranked matchmaking, not a separate mechanism -- established from a live Join Friends capture
+-- and its `UNREACHABLE` had one more cause of its own: the server only recorded a client's push
+route off virtual port 15, treating 14 as telemetry, when in fact the game's substream lands on
+either number depending on the boot. A player whose game came up on 14 could never be introduced to.
+Fixed; see services.md's NATTraversalRelay section.
 
 **The introduction works and the probes arrive; the port they are addressed to is wrong, and that is
 now corrected.** RPCS3 reserves UDP 3658 -- Quazal's default -- for its own PlayStation Network

@@ -97,6 +97,69 @@ func TestPushRequestToKnownConnection(t *testing.T) {
 // dependency keeps this package's test boundary the same as its build one).
 const MethodInitiateProbeForTest = 2
 
+// TestPushRequestToPlayerOnPort14 pushes into a client whose game substream
+// landed on OldRVSec:14 rather than :15. Both numbers are ordinary player
+// ports -- which one the game gets is the client's own choice and varies from
+// one boot to the next (see rememberPlayerRoute) -- and treating 14 as
+// telemetry left the route unset, so every peer introduction aimed at that
+// player failed and the two were never introduced.
+func TestPushRequestToPlayerOnPort14(t *testing.T) {
+	h := NewHandshake(prudp.NewCodec("HgBfd54p", []byte("CD&ML")), nil)
+
+	peer := &net.UDPAddr{IP: net.ParseIP("192.168.1.121"), Port: 58342}
+	conn := h.Registry.Get(peer)
+	conn.identify(65537, "mgnomad2")
+	conn.rememberPlayerRoute(prudp.VPort{Type: prudp.StreamOldRVSec, Port: 14}, 0x54)
+
+	r := &capturingResponder{}
+	connected, err := h.PushRequest(context.Background(), r, 65537, rmc.ProtoNATTraversalRelay, MethodInitiateProbeForTest, nil)
+	if err != nil {
+		t.Fatalf("PushRequest: %v", err)
+	}
+	if !connected {
+		t.Fatal("PushRequest reported the target as not connected")
+	}
+
+	packets, err := h.Codec.DecodeAll(r.data)
+	if err != nil {
+		t.Fatalf("decoding the pushed datagram: %v", err)
+	}
+	if len(packets) != 1 {
+		t.Fatalf("decoded %d packets, want 1", len(packets))
+	}
+	if got := packets[0].Dest; got != (prudp.VPort{Type: prudp.StreamOldRVSec, Port: 14}) {
+		t.Errorf("dest vport = %v, want OldRVSec:14 (the port the target's own traffic arrived on)", got)
+	}
+	if got := packets[0].SessionID; got != 0x54 {
+		t.Errorf("session ID = %#x, want 0x54", got)
+	}
+}
+
+// TestByPIDPrefersAPushableConnection picks the connection a push can reach
+// when one principal holds more than one -- a stale entry the console has not
+// closed yet, or the Uplay overlay's own socket. Map order is arbitrary, so
+// without the preference this passes or fails at random.
+func TestByPIDPrefersAPushableConnection(t *testing.T) {
+	h := NewHandshake(prudp.NewCodec("HgBfd54p", []byte("CD&ML")), nil)
+
+	silent := h.Registry.Get(&net.UDPAddr{IP: net.ParseIP("192.168.1.121"), Port: 4100})
+	silent.identify(65537, "mgnomad2")
+
+	live := h.Registry.Get(&net.UDPAddr{IP: net.ParseIP("192.168.1.121"), Port: 4101})
+	live.identify(65537, "mgnomad2")
+	live.rememberPlayerRoute(prudp.VPort{Type: prudp.StreamOldRVSec, Port: 14}, 0x54)
+
+	for i := 0; i < 20; i++ {
+		got, ok := h.Registry.ByPID(65537)
+		if !ok {
+			t.Fatal("ByPID found no connection for a connected principal")
+		}
+		if got != live {
+			t.Fatalf("ByPID returned the connection with no known route, which cannot be pushed into")
+		}
+	}
+}
+
 // TestPushRequestToUnknownPrincipal reports "not connected" rather than an
 // error when nobody is connected as the target principal at all -- the
 // ordinary case for a session peer who has since logged off.

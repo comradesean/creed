@@ -340,9 +340,11 @@ var serverVPort = prudp.VPort{Type: prudp.StreamOldRVSec, Port: 1}
 // an inbound packet by mirroring its own addressing, there is no inbound
 // packet to mirror here. The target's own virtual port and session ID have to
 // already be known, which is why Connection remembers them (see
-// rememberPlayerRoute) the first time that substream's own RMC traffic is
+// rememberPlayerRoute) the first time that connection's own RMC traffic is
 // seen -- a connection that has never made an RMC call of its own cannot be
-// pushed into.
+// pushed into. Which virtual port that traffic arrives on is the client's
+// choice and varies between runs, so it is read off the traffic rather than
+// assumed; see rememberPlayerRoute for the capture that establishes it.
 //
 // This reuses sendRMC rather than calling sendFragment itself specifically to
 // inherit its small-message-is-unreliable choice: ref/acb-rdv's own

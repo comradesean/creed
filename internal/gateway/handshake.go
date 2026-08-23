@@ -78,9 +78,8 @@ type Connection struct {
 	// has no inbound packet to echo.
 	SessionID uint8
 
-	// PlayerVPort and PlayerSessionID are the virtual port and session ID the
-	// player substream's own RMC traffic carries (as opposed to
-	// trackingVPort's telemetry substream), remembered the first time that
+	// PlayerVPort and PlayerSessionID are the virtual port and session ID this
+	// connection's own RMC traffic carries, remembered the first time that
 	// traffic is seen -- not at SYN, whose SessionID is always zero (see
 	// SessionID's own doc comment just above). Nothing about PlayerVPort is
 	// negotiated -- it is simply whatever the client chose -- so there is no
@@ -205,12 +204,27 @@ func (c *Connection) identify(pid uint32, name string) {
 // zero -- the real value is only ever seen on DATA packets once CONNECT has
 // finished). It updates on every call rather than only the first, so a
 // reconnect's new session ID replaces the old one rather than going stale.
-// The tracking substream is not what a peer introduction needs, so it is
-// excluded.
+//
+// It takes the port the traffic actually arrived on, whatever that port is.
+// This used to skip port 14 on the grounds that telemetry connects there --
+// the same wrong assumption onConnect's ticket handling used to make, and
+// wrong for the same reason: 14 and 15 are not roles, they are two numbers the
+// client hands out per connection, and which one the game gets varies from one
+// boot to the next. Established from the capture of 2026-08-23 09:39 (both
+// ref/captures/20260823-093904-rdv.acbcap and the run log beside it): one
+// player's game ran its whole session on OldRVSec:15 while the other, after a
+// reconnect, ran on OldRVSec:14 -- CONNECT ticketed for principal 65537 on
+// port 14, then every GameSession and ContactsExtensions call of that match on
+// port 14 -- and its own telemetry (TrackingExt.IsTrackingSessionActive) came
+// up the same substream. The secure endpoint opens exactly one substream per
+// connection; only the auth endpoint carries the telemetry pseudo-user's own,
+// and nothing is ever pushed into an auth connection.
+//
+// While the exclusion stood, that player's route stayed unset, so every
+// NATTraversalRelay introduction aimed at them failed with "has no known
+// virtual port yet" and the peers were never introduced -- which is what a
+// contact stuck on UNREACHABLE, and a join that never completes, look like.
 func (c *Connection) rememberPlayerRoute(v prudp.VPort, sessionID uint8) {
-	if v.Port == trackingVPort {
-		return
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.PlayerVPort = v
@@ -307,18 +321,35 @@ func (r *Registry) Lookup(peer net.Addr) *Connection {
 // address, since nothing else needs it: a connection is looked up by address
 // on every packet, but by identity only when introducing two peers for NAT
 // traversal, which is comparatively rare.
+//
+// One principal can hold more than one connection here -- the console keeps
+// its old entry until that connection is closed or times out, and the Uplay
+// overlay presents the same player's ticket from a socket of its own -- and a
+// map is scanned in no particular order, so a connection that cannot be pushed
+// into at all must not be allowed to shadow the one that can. A connection
+// that has carried RMC traffic (and so has a known route, see
+// rememberPlayerRoute) therefore wins over one that has not. Inferred rather
+// than observed: no capture has yet caught two live connections for one
+// principal, but the cost of getting it wrong is a push into a dead entry,
+// which is indistinguishable from the server never having answered.
 func (r *Registry) ByPID(pid uint32) (*Connection, bool) {
 	if pid == 0 {
 		return nil, false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
+	var fallback *Connection
 	for _, c := range r.by {
-		if c.PrincipalID == pid {
+		if c.PrincipalID != pid {
+			continue
+		}
+		if vport, _ := c.playerRoute(); vport != (prudp.VPort{}) {
 			return c, true
 		}
+		fallback = c
 	}
-	return nil, false
+	return fallback, fallback != nil
 }
 
 // Remove drops a connection.

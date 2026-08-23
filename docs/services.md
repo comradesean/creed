@@ -712,11 +712,37 @@ bug purely by symptom. `PushRequest` now calls `sendRMC` -- the same small-vs-la
 decision every ordinary response already goes through -- instead of calling `sendFragment` directly
 with a hardcoded reliability.
 
-Unit tests (`internal/gateway/push_test.go`) assert the exact addressing and reliability both bugs got
-wrong -- source vport, dest vport, session ID, and the RELIABLE flag's absence all checked
+**A fourth bug, found while chasing "Join Friends shows UNREACHABLE": the route was never recorded
+for a client whose game substream came up on virtual port 14, so a push aimed at that player always
+failed.** `rememberPlayerRoute` originally skipped any RMC traffic arriving on `OldRVSec:14`, on the
+assumption that 14 is the telemetry port and 15 the player port. That is the same wrong assumption
+the CONNECT ticket handling once made (see the Secure section), and it is wrong for the same reason:
+14 and 15 are not roles, they are two numbers the client hands out per connection, and which one the
+game gets varies from one boot to the next. Established from
+`ref/captures/20260823-093904-rdv.acbcap` and the run log beside it
+(`runtime/logs/acbserver-20260823-093904.log`): after a reconnect, player 65537's game presented its
+ticket in a CONNECT on `OldRVSec:14` and ran the entire session there -- every `GameSession`,
+`ContactsExtensions` and `TrackingExt` call of the match -- while the other player's game ran on
+`OldRVSec:15` as usual. The secure endpoint opens exactly one substream per connection; the telemetry
+pseudo-user's own connection lives on the *auth* endpoint, into which nothing is ever pushed. With
+the exclusion in place, that player's `PlayerVPort` stayed zero, and when the joiner's
+`RequestProbeInitiation` arrived (09:44:32 in the log above -- notably proving **Join Friends uses
+the same `SearchSessions` → `RequestProbeInitiation` flow Ranked Match does**, not some separate
+mechanism), the push failed with `gateway: connection for principal 65537 has no known virtual port
+yet` and the two were never introduced. From the menu that reads as the friend being `UNREACHABLE`,
+even though `ContactsExtensions` had just correctly reported them `playing=1`. The exclusion is
+removed: the route is whatever port the connection's own RMC traffic arrives on. `Registry.ByPID`
+was hardened at the same time to prefer a connection with a known route when one principal briefly
+holds several (a not-yet-expired old entry, or the Uplay overlay's own ticketed socket) -- that part
+is **inferred**, not observed: no capture has caught the collision, but map iteration order would
+otherwise make the choice random.
+
+Unit tests (`internal/gateway/push_test.go`) assert the exact addressing and reliability the first
+bugs got wrong -- source vport, dest vport, session ID, and the RELIABLE flag's absence all checked
 individually, not just that the payload round-trips -- as well as confirming the pushed datagram
 decodes back through the same codec a real client would use, correctly RC4-sealed, to the exact
-protocol/method/body pushed.
+protocol/method/body pushed. The port-14 case and the ByPID preference above each have a test of
+their own.
 
 ### What the client does with the introduction, and why it was not enough
 
