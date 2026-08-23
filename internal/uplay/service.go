@@ -34,14 +34,12 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/comradesean/acb-server/internal/auth"
 	"github.com/comradesean/acb-server/internal/store"
 	"github.com/comradesean/acb-server/internal/ubiid"
 )
@@ -625,30 +623,16 @@ func (s *Service) handleGetAccounts(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "", http.StatusBadRequest)
 		return
 	}
-	s.write(w, r, struct {
-		XMLName  xml.Name `xml:"ArrayOfAccount"`
-		NS       string   `xml:"xmlns,attr"`
-		Accounts []struct {
-			AccountType string `xml:"AccountType"`
-			Balance     uint32 `xml:"Balance"`
-		} `xml:"Account"`
-	}{
-		NS: contractNS,
-		Accounts: []struct {
-			AccountType string `xml:"AccountType"`
-			Balance     uint32 `xml:"Balance"`
-		}{{AccountType: AccountTypeUplayPoint, Balance: s.balance(r.Context(), principal)}},
+	s.write(w, r, accountList{
+		NS:       contractNS,
+		Accounts: []account{{AccountType: AccountTypeUplayPoint, Balance: s.balance(r.Context(), principal)}},
 	})
 }
 
 func (s *Service) handleGetAccountID(w http.ResponseWriter, r *http.Request) {
 	// The account identifier is the player's own: one wallet per player, so
 	// there is nothing to distinguish beyond who is asking.
-	s.write(w, r, struct {
-		XMLName xml.Name `xml:"string"`
-		NS      string   `xml:"xmlns,attr"`
-		Value   string   `xml:",chardata"`
-	}{NS: primitiveNS, Value: r.PathValue("userId")})
+	s.write(w, r, newScalarString(r.PathValue("userId")))
 }
 
 func (s *Service) handleGetBalance(w http.ResponseWriter, r *http.Request) {
@@ -663,43 +647,31 @@ func (s *Service) handleGetBalance(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleGetPlatforms(w http.ResponseWriter, r *http.Request) {
-	s.write(w, r, struct {
-		XMLName   xml.Name `xml:"ArrayOfPlatform"`
-		NS        string   `xml:"xmlns,attr"`
-		Platforms []struct {
-			PlatformCode string `xml:"PlatformCode"`
-			PlatformName string `xml:"PlatformName"`
-		} `xml:"Platform"`
-	}{
-		NS: contractNS,
-		Platforms: []struct {
-			PlatformCode string `xml:"PlatformCode"`
-			PlatformName string `xml:"PlatformName"`
-		}{{PlatformCode: PlatformPS3, PlatformName: "PlayStation 3"}},
+	s.write(w, r, platformList{
+		NS:        contractNS,
+		Platforms: []platform{{PlatformCode: PlatformPS3, PlatformName: "PlayStation 3"}},
 	})
 }
 
 // handleGetGames lists the titles the player has Uplay data for. Only this one
 // exists here, and its code is the one the catalog prices against.
 func (s *Service) handleGetGames(w http.ResponseWriter, r *http.Request) {
-	gameCode := ""
-	if len(s.cfg.Catalog.Rewards) > 0 {
-		gameCode = s.cfg.Catalog.Rewards[0].GameCode
-	}
-	s.write(w, r, struct {
-		XMLName xml.Name `xml:"ArrayOfGame"`
-		NS      string   `xml:"xmlns,attr"`
-		Games   []struct {
-			GameCode string `xml:"GameCode"`
-			GameName string `xml:"GameName"`
-		} `xml:"Game"`
-	}{
-		NS: contractNS,
-		Games: []struct {
-			GameCode string `xml:"GameCode"`
-			GameName string `xml:"GameName"`
-		}{{GameCode: gameCode, GameName: "Assassin's Creed Brotherhood"}},
+	s.write(w, r, gameList{
+		NS:    contractNS,
+		Games: []game{{GameCode: s.catalogGameCode(), GameName: "Assassin's Creed Brotherhood"}},
 	})
+}
+
+// catalogGameCode is the identifier the catalog prices against: the first
+// reward's game code, which the older per-list endpoints report. It is a
+// different identifier for the same title than the one the bootstrap call is
+// asked about -- see handleBootstrap -- and empty when the catalog holds no
+// rewards.
+func (s *Service) catalogGameCode() string {
+	if len(s.cfg.Catalog.Rewards) > 0 {
+		return s.cfg.Catalog.Rewards[0].GameCode
+	}
+	return ""
 }
 
 func (s *Service) handleRewards(w http.ResponseWriter, r *http.Request) {
@@ -766,11 +738,7 @@ func (s *Service) handleActionsCompletedCount(w http.ResponseWriter, r *http.Req
 func (s *Service) handleHistory(w http.ResponseWriter, r *http.Request) {
 	principal, _ := s.principal(r)
 
-	gameCode := ""
-	if len(s.cfg.Catalog.Rewards) > 0 {
-		gameCode = s.cfg.Catalog.Rewards[0].GameCode
-	}
-	entries := s.history(r.Context(), principal, gameCode).Entries
+	entries := s.history(r.Context(), principal, s.catalogGameCode()).Entries
 
 	s.log.InfoContext(r.Context(), "uplay unit history requested",
 		"principal", principal, "entries", len(entries))
@@ -792,11 +760,7 @@ func (s *Service) handleWelcomeUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleGetSecureURL(w http.ResponseWriter, r *http.Request) {
-	s.write(w, r, struct {
-		XMLName xml.Name `xml:"string"`
-		NS      string   `xml:"xmlns,attr"`
-		Value   string   `xml:",chardata"`
-	}{NS: primitiveNS, Value: r.URL.Query().Get("url")})
+	s.write(w, r, newScalarString(r.URL.Query().Get("url")))
 }
 
 // handleBuyReward spends the player's units on a reward.
@@ -930,7 +894,10 @@ func (s *Service) handleSetAchievementCompleted(w http.ResponseWriter, r *http.R
 // It builds an XML body with one element per parameter, but form encoding is
 // accepted too: which of the two goes out has not been confirmed against a
 // live request, and reading both removes the need to guess. The query string
-// is checked last because some templates carry their parameters there.
+// is checked first, because some templates carry their parameters there
+// rather than in the body; only when it lacks the name is the body read and
+// tried in both encodings. (A comment here claimed the query was checked
+// last; the code has checked it first from the beginning.)
 func (s *Service) postParam(r *http.Request, name string) string {
 	if v := r.URL.Query().Get(name); v != "" {
 		return v
@@ -1215,9 +1182,15 @@ func (s *Service) bootstrapUser(ctx context.Context, principal uint32, identifie
 		// A console player has no Ubisoft profile to draw these from, and
 		// nothing gates on them; they are shown on the profile page and
 		// nowhere else.
-		FirstName:   who.Name,
-		LastName:    "",
-		Email:       who.Email,
+		FirstName: who.Name,
+		LastName:  "",
+		Email:     who.Email,
+		// The date serves the same purpose as the one on the user document --
+		// arbitrary, not the player's, and comfortably in the past for the
+		// overlay's suspected age gate; handleGetUser's BirthDate comment has
+		// the full story. The two arbitrary values differ only because they
+		// were chosen independently, in separate commits; nothing compares
+		// them, and changing either would change bytes on the wire.
 		BirthDate:   "1980-01-01T00:00:00",
 		Gender:      "M",
 		CountryCode: who.Country,
@@ -1260,8 +1233,10 @@ const DefaultAvatarIcon = "9"
 func (s *Service) profile(ctx context.Context, principal uint32) (avatar, quote string) {
 	avatar = DefaultAvatarIcon
 
+	// account already answers not-ok when there is no store at all, so no
+	// separate nil check is needed before reading from it below.
 	id, ok := s.account(ctx, principal)
-	if !ok || s.cfg.Store == nil {
+	if !ok {
 		return avatar, ""
 	}
 
@@ -1403,198 +1378,4 @@ func (s *Service) handleHelpSections(w http.ResponseWriter, r *http.Request) {
 	if _, err := w.Write([]byte(xml.Header + "<ArrayOfSectionClient/>\n")); err != nil {
 		s.log.ErrorContext(r.Context(), "writing the help sections failed", "err", err)
 	}
-}
-
-// The profile pages, which the restored bootstrap made reachable.
-//
-// Both submit forms POST to a template we only ever answered for GET, so every
-// submission 404'd with an empty body -- and that pair is exactly what the
-// client treats as a silent failure, or in the quote page's case as LspError,
-// "The Uplay server is not available at this time".
-//
-// Two properties of the client govern the replies below and neither is what you
-// would guess:
-//
-//   - **A bare scalar reading "0" means failure.** The page checks for it and
-//     navigates back without touching its model. Anything else is success. So a
-//     success must not answer with zero.
-//   - **A failure needs a non-200 status AND a non-empty body.** An empty one
-//     falls off the end of the client's fault table without a log or an alert,
-//     which is how a rejected submission becomes a page that simply does
-//     nothing.
-const (
-	// profileOK is the success reply: any scalar that is not "0".
-	profileOK = "1"
-
-	// faultValidation is the fault number that reaches the client's validation
-	// table, where the description selects the message. Every other number in
-	// that table raises a fatal dialog that exits the browser, so this is the
-	// only one worth sending.
-	faultValidation = 26
-)
-
-// writeProfileFault answers a rejected submission in the form the client reads.
-//
-// The description is "anything: Token" -- the client splits on the colon and
-// drops one character, so exactly one space has to follow it. That spelling
-// also satisfies the disc-era client, which matches on the token with its
-// leading space still attached.
-func (s *Service) writeProfileFault(w http.ResponseWriter, r *http.Request, token string) {
-	s.log.InfoContext(r.Context(), "uplay profile edit refused", "token", token, "uri", r.RequestURI)
-
-	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
-	w.WriteHeader(http.StatusBadRequest)
-	fmt.Fprintf(w, "<Fault><FaultNum>%d</FaultNum><FaultDesc>Uplay: %s</FaultDesc></Fault>",
-		faultValidation, token)
-}
-
-func (s *Service) writeProfileOK(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
-	if _, err := io.WriteString(w, xml.Header+"<int>"+profileOK+"</int>\n"); err != nil {
-		s.log.ErrorContext(r.Context(), "writing a profile reply failed", "err", err)
-	}
-}
-
-// handleSetUserProfile takes the quote and the avatar.
-func (s *Service) handleSetUserProfile(w http.ResponseWriter, r *http.Request) {
-	principal, ok := s.principal(r)
-	account, linked := s.account(r.Context(), principal)
-	if !ok || !linked {
-		s.writeProfileFault(w, r, "UbiAccountNotFound")
-		return
-	}
-
-	var body struct {
-		Entries []userProfileField `xml:"UserProfileData"`
-	}
-	if err := s.readBody(r, &body); err != nil {
-		s.log.ErrorContext(r.Context(), "reading a profile edit failed", "err", err)
-		s.writeProfileFault(w, r, "InvalidParameter")
-		return
-	}
-
-	fields := map[string]string{}
-	for _, e := range body.Entries {
-		fields[strings.ToLower(e.Field)] = e.Value
-	}
-
-	// The page caps the quote at 25 characters and the locale table has a
-	// string saying so, so the server enforces the same number rather than a
-	// different one.
-	if quote, set := fields["quote"]; set && len(quote) > 25 {
-		s.writeProfileFault(w, r, "UseOfRestrictedWord")
-		return
-	}
-
-	if err := s.cfg.Store.UpdateUbiProfile(r.Context(), account, fields, time.Now().Unix()); err != nil {
-		s.log.ErrorContext(r.Context(), "saving a profile edit failed", "account", account, "err", err)
-		s.writeProfileFault(w, r, "LspError")
-		return
-	}
-
-	s.log.InfoContext(r.Context(), "uplay profile updated",
-		"principal", principal, "account", account, "fields", len(fields))
-	s.writeProfileOK(w, r)
-}
-
-// handleSetUserInfo takes the e-mail, password, names, birth date, gender and
-// the two opt-ins.
-func (s *Service) handleSetUserInfo(w http.ResponseWriter, r *http.Request) {
-	principal, ok := s.principal(r)
-	account, linked := s.account(r.Context(), principal)
-	if !ok || !linked {
-		s.writeProfileFault(w, r, "UbiAccountNotFound")
-		return
-	}
-
-	var body struct {
-		Entries []struct {
-			Key   string `xml:"Key"`
-			Value string `xml:"Value"`
-		} `xml:"KeyValuePair"`
-	}
-	if err := s.readBody(r, &body); err != nil {
-		s.log.ErrorContext(r.Context(), "reading a user info edit failed", "err", err)
-		s.writeProfileFault(w, r, "InvalidParameter")
-		return
-	}
-
-	fields := map[string]string{}
-	for _, e := range body.Entries {
-		fields[strings.ToLower(e.Key)] = e.Value
-	}
-
-	// A password change is a real credential change and is hashed here rather
-	// than stored as it arrived. It is taken out of the field set so that the
-	// profile update never sees it.
-	if password, set := fields["password"]; set {
-		delete(fields, "password")
-		if problem := validateUbiPassword(password); problem != "" {
-			s.writeProfileFault(w, r, problem)
-			return
-		}
-		hash, err := auth.HashPassword(password)
-		if err != nil {
-			s.log.ErrorContext(r.Context(), "hashing a new password failed", "err", err)
-			s.writeProfileFault(w, r, "LspError")
-			return
-		}
-		if err := s.cfg.Store.SetUbiPassword(r.Context(), account, hash, time.Now().Unix()); err != nil {
-			s.log.ErrorContext(r.Context(), "saving a new password failed", "account", account, "err", err)
-			s.writeProfileFault(w, r, "LspError")
-			return
-		}
-		s.log.InfoContext(r.Context(), "uplay password changed",
-			"principal", principal, "account", account,
-			"note", "hashed before storage; the password itself is never written down")
-	}
-
-	if email, set := fields["email"]; set {
-		if _, taken, err := s.cfg.Store.UbiNamesTaken(r.Context(), "", email); err == nil && taken {
-			// Somebody else already registered it. The client has a string for
-			// exactly this.
-			if existing, found, _ := s.cfg.Store.UbiAccountForPrincipal(r.Context(), principal); !found || !strings.EqualFold(existing.Email, email) {
-				s.writeProfileFault(w, r, "EmailNotAvailable")
-				return
-			}
-		}
-	}
-
-	if len(fields) > 0 {
-		if err := s.cfg.Store.UpdateUbiProfile(r.Context(), account, fields, time.Now().Unix()); err != nil {
-			s.log.ErrorContext(r.Context(), "saving a user info edit failed", "account", account, "err", err)
-			s.writeProfileFault(w, r, "LspError")
-			return
-		}
-	}
-
-	s.log.InfoContext(r.Context(), "uplay user info updated",
-		"principal", principal, "account", account, "fields", len(fields))
-	s.writeProfileOK(w, r)
-}
-
-// validateUbiPassword applies the rule the console's own registration screen
-// applies, so a password accepted there is never refused here.
-func validateUbiPassword(password string) string {
-	var digit, other bool
-	for _, r := range password {
-		if r >= '0' && r <= '9' {
-			digit = true
-		} else {
-			other = true
-		}
-	}
-	if !digit || !other || len(password) > 16 {
-		return "PasswordWrongFormat"
-	}
-	return ""
-}
-
-// readBody decodes a posted document, whichever namespace it carries.
-func (s *Service) readBody(r *http.Request, into any) error {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 64*1024))
-	if err != nil {
-		return err
-	}
-	return xml.Unmarshal(body, into)
 }

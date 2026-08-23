@@ -43,8 +43,10 @@ type PatchVars struct {
 	TitleID           string
 }
 
-// configElements is the order values are written in. Only elements already
-// present in the document are touched.
+// values maps each config.xml element name to the value written into it.
+// Only elements already present in the document are touched, and the order
+// the map yields them in is irrelevant: each replacement targets a distinct
+// empty element, so no write can affect another.
 func (v PatchVars) values() map[string]string {
 	return map[string]string{
 		"webServiceBaseUrl": v.WebServiceBaseURL,

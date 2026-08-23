@@ -196,8 +196,8 @@ func (c *Content) transform(ctx context.Context, rel string, body []byte) []byte
 		}
 
 		if c.Page != nil {
-			m := retitleManifest(body, len(out), len(c.Page), c.PageAssets)
-			c.log.InfoContext(ctx, "uplay manifest retitled for the substituted page",
+			m := amendManifest(body, len(out), len(c.Page), c.PageAssets)
+			c.log.InfoContext(ctx, "uplay manifest amended for the substituted page",
 				"path", rel, "bigFileSize", len(out), "pageSize", len(c.Page),
 				"assetsListed", len(c.PageAssets))
 			return m

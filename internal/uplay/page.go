@@ -71,12 +71,9 @@ func substitutePage(pkz, page []byte, assets map[string][]byte) ([]byte, error) 
 	return a.Write()
 }
 
-var (
-	bigFileSizeRE = regexp.MustCompile(`(<BigFile Size=")(\d+)(")`)
-	mainFeuSizeRE = regexp.MustCompile(`(<File Size=")(\d+)(">Main\\Main\.feu</File>)`)
-)
+var mainFeuSizeRE = regexp.MustCompile(`(<File Size=")(\d+)(">Main\\Main\.feu</File>)`)
 
-// retitleManifest brings the manifest into line with a substituted page.
+// amendManifest brings the manifest into line with a substituted page.
 //
 // Three things change. The archive's compressed length and the page's own
 // length are declared there, and so is every file the package contains -- the
@@ -90,8 +87,8 @@ var (
 // "Main\Bitmaps/foo.png", "Main\..\UplayFonts\Arial.ffd", mixing separators
 // within one path -- and reproducing it wholesale is more risk than the job
 // needs.
-func retitleManifest(pkg []byte, archiveSize, pageSize int, assets map[string][]byte) []byte {
-	out := bigFileSizeRE.ReplaceAll(pkg, []byte("${1}"+strconv.Itoa(archiveSize)+"${3}"))
+func amendManifest(pkg []byte, archiveSize, pageSize int, assets map[string][]byte) []byte {
+	out := patchManifest(pkg, archiveSize)
 	out = mainFeuSizeRE.ReplaceAll(out, []byte("${1}"+strconv.Itoa(pageSize)+"${3}"))
 	return listAssets(out, assets)
 }

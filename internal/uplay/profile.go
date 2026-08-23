@@ -1,0 +1,208 @@
+package uplay
+
+import (
+	"encoding/xml"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/comradesean/acb-server/internal/auth"
+)
+
+// The profile pages, which the restored bootstrap made reachable.
+//
+// Both submit forms POST to a template we only ever answered for GET, so every
+// submission 404'd with an empty body -- and that pair is exactly what the
+// client treats as a silent failure, or in the quote page's case as LspError,
+// "The Uplay server is not available at this time".
+//
+// Two properties of the client govern the replies below and neither is what you
+// would guess:
+//
+//   - **A bare scalar reading "0" means failure.** The page checks for it and
+//     navigates back without touching its model. Anything else is success. So a
+//     success must not answer with zero.
+//   - **A failure needs a non-200 status AND a non-empty body.** An empty one
+//     falls off the end of the client's fault table without a log or an alert,
+//     which is how a rejected submission becomes a page that simply does
+//     nothing.
+const (
+	// profileOK is the success reply: any scalar that is not "0".
+	profileOK = "1"
+
+	// faultValidation is the fault number that reaches the client's validation
+	// table, where the description selects the message. Every other number in
+	// that table raises a fatal dialog that exits the browser, so this is the
+	// only one worth sending.
+	faultValidation = 26
+)
+
+// writeProfileFault answers a rejected submission in the form the client reads.
+//
+// The description is "anything: Token" -- the client splits on the colon and
+// drops one character, so exactly one space has to follow it. That spelling
+// also satisfies the disc-era client, which matches on the token with its
+// leading space still attached.
+func (s *Service) writeProfileFault(w http.ResponseWriter, r *http.Request, token string) {
+	s.log.InfoContext(r.Context(), "uplay profile edit refused", "token", token, "uri", r.RequestURI)
+
+	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+	w.WriteHeader(http.StatusBadRequest)
+	fmt.Fprintf(w, "<Fault><FaultNum>%d</FaultNum><FaultDesc>Uplay: %s</FaultDesc></Fault>",
+		faultValidation, token)
+}
+
+func (s *Service) writeProfileOK(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+	if _, err := io.WriteString(w, xml.Header+"<int>"+profileOK+"</int>\n"); err != nil {
+		s.log.ErrorContext(r.Context(), "writing a profile reply failed", "err", err)
+	}
+}
+
+// handleSetUserProfile takes the quote and the avatar.
+func (s *Service) handleSetUserProfile(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.principal(r)
+	account, linked := s.account(r.Context(), principal)
+	if !ok || !linked {
+		s.writeProfileFault(w, r, "UbiAccountNotFound")
+		return
+	}
+
+	var body struct {
+		Entries []userProfileField `xml:"UserProfileData"`
+	}
+	if err := s.decodeBody(r, &body); err != nil {
+		s.log.ErrorContext(r.Context(), "reading a profile edit failed", "err", err)
+		s.writeProfileFault(w, r, "InvalidParameter")
+		return
+	}
+
+	fields := map[string]string{}
+	for _, e := range body.Entries {
+		fields[strings.ToLower(e.Field)] = e.Value
+	}
+
+	// The page caps the quote at 25 characters and the locale table has a
+	// string saying so, so the server enforces the same number rather than a
+	// different one.
+	if quote, set := fields["quote"]; set && len(quote) > 25 {
+		s.writeProfileFault(w, r, "UseOfRestrictedWord")
+		return
+	}
+
+	if err := s.cfg.Store.UpdateUbiProfile(r.Context(), account, fields, time.Now().Unix()); err != nil {
+		s.log.ErrorContext(r.Context(), "saving a profile edit failed", "account", account, "err", err)
+		s.writeProfileFault(w, r, "LspError")
+		return
+	}
+
+	s.log.InfoContext(r.Context(), "uplay profile updated",
+		"principal", principal, "account", account, "fields", len(fields))
+	s.writeProfileOK(w, r)
+}
+
+// handleSetUserInfo takes the e-mail, password, names, birth date, gender and
+// the two opt-ins.
+func (s *Service) handleSetUserInfo(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.principal(r)
+	account, linked := s.account(r.Context(), principal)
+	if !ok || !linked {
+		s.writeProfileFault(w, r, "UbiAccountNotFound")
+		return
+	}
+
+	var body struct {
+		Entries []struct {
+			Key   string `xml:"Key"`
+			Value string `xml:"Value"`
+		} `xml:"KeyValuePair"`
+	}
+	if err := s.decodeBody(r, &body); err != nil {
+		s.log.ErrorContext(r.Context(), "reading a user info edit failed", "err", err)
+		s.writeProfileFault(w, r, "InvalidParameter")
+		return
+	}
+
+	fields := map[string]string{}
+	for _, e := range body.Entries {
+		fields[strings.ToLower(e.Key)] = e.Value
+	}
+
+	// A password change is a real credential change and is hashed here rather
+	// than stored as it arrived. It is taken out of the field set so that the
+	// profile update never sees it.
+	if password, set := fields["password"]; set {
+		delete(fields, "password")
+		if problem := validateUbiPassword(password); problem != "" {
+			s.writeProfileFault(w, r, problem)
+			return
+		}
+		hash, err := auth.HashPassword(password)
+		if err != nil {
+			s.log.ErrorContext(r.Context(), "hashing a new password failed", "err", err)
+			s.writeProfileFault(w, r, "LspError")
+			return
+		}
+		if err := s.cfg.Store.SetUbiPassword(r.Context(), account, hash, time.Now().Unix()); err != nil {
+			s.log.ErrorContext(r.Context(), "saving a new password failed", "account", account, "err", err)
+			s.writeProfileFault(w, r, "LspError")
+			return
+		}
+		s.log.InfoContext(r.Context(), "uplay password changed",
+			"principal", principal, "account", account,
+			"note", "hashed before storage; the password itself is never written down")
+	}
+
+	if email, set := fields["email"]; set {
+		if _, taken, err := s.cfg.Store.UbiNamesTaken(r.Context(), "", email); err == nil && taken {
+			// Somebody else already registered it. The client has a string for
+			// exactly this.
+			if existing, found, _ := s.cfg.Store.UbiAccountForPrincipal(r.Context(), principal); !found || !strings.EqualFold(existing.Email, email) {
+				s.writeProfileFault(w, r, "EmailNotAvailable")
+				return
+			}
+		}
+	}
+
+	if len(fields) > 0 {
+		if err := s.cfg.Store.UpdateUbiProfile(r.Context(), account, fields, time.Now().Unix()); err != nil {
+			s.log.ErrorContext(r.Context(), "saving a user info edit failed", "account", account, "err", err)
+			s.writeProfileFault(w, r, "LspError")
+			return
+		}
+	}
+
+	s.log.InfoContext(r.Context(), "uplay user info updated",
+		"principal", principal, "account", account, "fields", len(fields))
+	s.writeProfileOK(w, r)
+}
+
+// validateUbiPassword applies the rule the console's own registration screen
+// applies, so a password accepted there is never refused here.
+func validateUbiPassword(password string) string {
+	var digit, other bool
+	for _, r := range password {
+		if r >= '0' && r <= '9' {
+			digit = true
+		} else {
+			other = true
+		}
+	}
+	if !digit || !other || len(password) > 16 {
+		return "PasswordWrongFormat"
+	}
+	return ""
+}
+
+// decodeBody XML-decodes a posted document into a value, whichever namespace
+// it carries. Unlike the package-level readBody it consumes the body without
+// restoring it, so it suits a handler that reads the document exactly once.
+func (s *Service) decodeBody(r *http.Request, into any) error {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 64*1024))
+	if err != nil {
+		return err
+	}
+	return xml.Unmarshal(body, into)
+}

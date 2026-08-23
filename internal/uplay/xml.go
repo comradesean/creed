@@ -156,8 +156,54 @@ type scalarDecimal struct {
 	Value   uint32   `xml:",chardata"`
 }
 
+// scalarString is a bare string, as WCF serialises a primitive return value.
+type scalarString struct {
+	XMLName xml.Name `xml:"string"`
+	NS      string   `xml:"xmlns,attr"`
+	Value   string   `xml:",chardata"`
+}
+
 func newScalarInt(v uint32) scalarInt         { return scalarInt{NS: primitiveNS, Value: v} }
 func newScalarDecimal(v uint32) scalarDecimal { return scalarDecimal{NS: primitiveNS, Value: v} }
+func newScalarString(v string) scalarString   { return scalarString{NS: primitiveNS, Value: v} }
+
+// accountList is the response to the accounts query: the player's one wallet.
+type accountList struct {
+	XMLName  xml.Name  `xml:"ArrayOfAccount"`
+	NS       string    `xml:"xmlns,attr"`
+	Accounts []account `xml:"Account"`
+}
+
+type account struct {
+	AccountType string `xml:"AccountType"`
+	Balance     uint32 `xml:"Balance"`
+}
+
+// platformList is the response to the platforms query. Only the PS3 exists
+// here.
+type platformList struct {
+	XMLName   xml.Name   `xml:"ArrayOfPlatform"`
+	NS        string     `xml:"xmlns,attr"`
+	Platforms []platform `xml:"Platform"`
+}
+
+type platform struct {
+	PlatformCode string `xml:"PlatformCode"`
+	PlatformName string `xml:"PlatformName"`
+}
+
+// gameList is the response to the games query: the titles the player has
+// Uplay data for.
+type gameList struct {
+	XMLName xml.Name `xml:"ArrayOfGame"`
+	NS      string   `xml:"xmlns,attr"`
+	Games   []game   `xml:"Game"`
+}
+
+type game struct {
+	GameCode string `xml:"GameCode"`
+	GameName string `xml:"GameName"`
+}
 
 // The bootstrap document.
 //
