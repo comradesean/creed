@@ -195,6 +195,10 @@ func (s *Server) handleDatagram(ctx context.Context, peer *net.UDPAddr, data []b
 	if conn := s.connectionFor(peer, len(packets)); conn != nil {
 		conn.Counters.PacketsIn.Add(uint64(len(packets)))
 		conn.Counters.BytesIn.Add(uint64(len(data)))
+		// Stamped alongside the counters, for the same reason they are counted
+		// here: this is the one place every valid inbound datagram passes.
+		// ByPID uses it to tell a live connection from an orphaned one.
+		conn.touch()
 	}
 
 	for _, p := range packets {

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/comradesean/acb-server/internal/auth"
@@ -101,6 +102,17 @@ type Connection struct {
 
 	// inbound holds messages arriving in fragments, one per virtual port.
 	inbound map[uint8]*reassembly
+
+	// lastIn is when this connection last received a datagram, as Unix
+	// nanoseconds, stamped on the receive path (see Server.handleDatagram).
+	// It is how ByPID tells a live connection from a dead one when a
+	// principal holds several: a live game connection is heard from
+	// continuously -- a keepalive at least every ten seconds -- while an
+	// entry orphaned by an unclean drop goes silent, and only a DISCONNECT
+	// ever removes an entry from the registry. An atomic because it is
+	// written per-datagram, where taking mu would put every reader behind
+	// the receive path.
+	lastIn atomic.Int64
 
 	// sending serialises fragmented responses. Two of them running at once
 	// interleave their sequence numbers on the same substream, and the client
@@ -237,6 +249,11 @@ func (c *Connection) rememberPlayerRoute(v prudp.VPort, sessionID uint8) {
 	c.PlayerSessionID = sessionID
 }
 
+// touch records that a datagram just arrived on this connection.
+func (c *Connection) touch() {
+	c.lastIn.Store(time.Now().UnixNano())
+}
+
 // playerRoute returns the remembered player virtual port and session ID, or
 // the zero values if the player substream has not SYN'd yet.
 func (c *Connection) playerRoute() (prudp.VPort, uint8) {
@@ -328,16 +345,26 @@ func (r *Registry) Lookup(peer net.Addr) *Connection {
 // on every packet, but by identity only when introducing two peers for NAT
 // traversal, which is comparatively rare.
 //
-// One principal can hold more than one connection here -- the console keeps
-// its old entry until that connection is closed or times out, and the Uplay
-// overlay presents the same player's ticket from a socket of its own -- and a
-// map is scanned in no particular order, so a connection that cannot be pushed
-// into at all must not be allowed to shadow the one that can. A connection
-// that has carried RMC traffic (and so has a known route, see
-// rememberPlayerRoute) therefore wins over one that has not. Inferred rather
-// than observed: no capture has yet caught two live connections for one
-// principal, but the cost of getting it wrong is a push into a dead entry,
-// which is indistinguishable from the server never having answered.
+// One principal holding more than one connection here is observed, not
+// hypothetical -- see runtime/logs/acbserver-20260823-074312.log, where
+// principal 65536's connection at 172.18.0.1:45966 was last heard from at
+// 08:06:51, never sent a DISCONNECT (only a DISCONNECT removes an entry, so
+// an unclean drop leaves its entry behind indefinitely), and was still
+// registered while 172.18.0.1:52590, :34241 and :47889 each presented the
+// same principal's ticket from 08:31 onward. A map is scanned in no
+// particular order, so an entry that cannot be pushed into must not be
+// allowed to shadow the one that can, and the cost of getting this wrong is
+// a push into a dead entry -- indistinguishable from the server never having
+// answered.
+//
+// Two rules pick the winner, both read off what the wire actually showed.
+// First, a connection that has carried RMC traffic (and so has a known
+// route, see rememberPlayerRoute) wins over one that has not. Second --
+// because in the log above the orphaned entry had carried a full session's
+// RMC traffic, so route-presence alone leaves map order to decide -- among
+// route-holders the one heard from most recently wins: a live game
+// connection is heard from continuously (a keepalive at least every ten
+// seconds), while a dead entry has been silent since its game went away.
 func (r *Registry) ByPID(pid uint32) (*Connection, bool) {
 	if pid == 0 {
 		return nil, false
@@ -345,15 +372,21 @@ func (r *Registry) ByPID(pid uint32) (*Connection, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	var fallback *Connection
+	var best, fallback *Connection
 	for _, c := range r.by {
 		if c.PrincipalID != pid {
 			continue
 		}
-		if vport, _ := c.playerRoute(); vport != (prudp.VPort{}) {
-			return c, true
+		if vport, _ := c.playerRoute(); vport == (prudp.VPort{}) {
+			fallback = c
+			continue
 		}
-		fallback = c
+		if best == nil || c.lastIn.Load() > best.lastIn.Load() {
+			best = c
+		}
+	}
+	if best != nil {
+		return best, true
 	}
 	return fallback, fallback != nil
 }

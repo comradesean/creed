@@ -705,7 +705,8 @@ rather than continuing to guess from captures alone.** It sends exactly this kin
 which only adds `FLAG_RELIABLE` (and switches to the reliable sequence counter) on its fragmented/large
 branch, never on the small-message branch a single `StationUrl` string always takes. `PushRequest`
 had hardcoded `reliable: true`, which draws the outgoing sequence number from the wrong of the two
-independently-numbered substreams (see `substream`'s own doc comment in `handshake.go`) -- the retail
+independently-numbered substreams (see the sequence-counter comment on `Connection` in
+`handshake.go`) -- the retail
 client waits for a sequence number on the *unreliable* stream that a reliably-numbered packet will
 never supply, so it keeps retransmitting with no ack, indistinguishable from the earlier addressing
 bug purely by symptom. `PushRequest` now calls `sendRMC` -- the same small-vs-large, reliable-vs-not
@@ -732,10 +733,19 @@ mechanism), the push failed with `gateway: connection for principal 65537 has no
 yet` and the two were never introduced. From the menu that reads as the friend being `UNREACHABLE`,
 even though `ContactsExtensions` had just correctly reported them `playing=1`. The exclusion is
 removed: the route is whatever port the connection's own RMC traffic arrives on. `Registry.ByPID`
-was hardened at the same time to prefer a connection with a known route when one principal briefly
-holds several (a not-yet-expired old entry, or the Uplay overlay's own ticketed socket) -- that part
-is **inferred**, not observed: no capture has caught the collision, but map iteration order would
-otherwise make the choice random.
+was hardened at the same time to prefer a connection with a known route when one principal holds
+several. That collision was first labeled inferred; it is now **observed**:
+`runtime/logs/acbserver-20260823-074312.log` shows principal 65536's connection at
+`172.18.0.1:45966` last heard from at 08:06:51, never sending a DISCONNECT (only a DISCONNECT
+removes a registry entry, so an unclean drop leaves its entry behind indefinitely), and still
+registered while `:52590`, `:34241` and `:47889` each presented the same principal's ticket from
+08:31 onward. The same log also shows route-presence alone is not enough -- the orphaned entry had
+carried a full session's RMC traffic, so it holds a route too -- which is why `ByPID` breaks the
+remaining tie by recency: every inbound datagram stamps its connection's `lastIn`, and among
+route-holders the most recently heard one wins. A live game connection pings at least every ten
+seconds; an orphan has been silent since its game went away. The recency rule itself is a heuristic
+(**inferred** from that keepalive cadence), but the state it reads is taken off the wire, not
+assumed from a port number.
 
 Unit tests (`internal/gateway/push_test.go`) assert the exact addressing and reliability the first
 bugs got wrong -- source vport, dest vport, session ID, and the RELIABLE flag's absence all checked

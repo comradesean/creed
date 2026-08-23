@@ -192,3 +192,36 @@ func TestPushRequestBeforeAnyTrafficSeen(t *testing.T) {
 		t.Fatal("PushRequest succeeded with no known virtual port for the target")
 	}
 }
+
+// TestByPIDPrefersTheMostRecentlyHeardConnection picks the live connection
+// when a principal's orphaned entry also has a route. Observed in
+// runtime/logs/acbserver-20260823-074312.log: an entry that never sent a
+// DISCONNECT stays registered indefinitely, and it carried a full session's
+// RMC traffic before its game went away, so route-presence alone cannot tell
+// it from the connection the same principal is playing on now. What can is
+// recency: the live connection is heard from at least every ten seconds,
+// while the orphan has been silent since its game died.
+func TestByPIDPrefersTheMostRecentlyHeardConnection(t *testing.T) {
+	h := NewHandshake(prudp.NewCodec("HgBfd54p", []byte("CD&ML")), nil)
+	route := prudp.VPort{Type: prudp.StreamOldRVSec, Port: 15}
+
+	orphan := h.Registry.Get(&net.UDPAddr{IP: net.ParseIP("172.18.0.1"), Port: 45966})
+	orphan.identify(65536, "comradesean")
+	orphan.rememberPlayerRoute(route, 0x11)
+	orphan.lastIn.Store(1000)
+
+	live := h.Registry.Get(&net.UDPAddr{IP: net.ParseIP("172.18.0.1"), Port: 47889})
+	live.identify(65536, "comradesean")
+	live.rememberPlayerRoute(route, 0x22)
+	live.lastIn.Store(2000)
+
+	for i := 0; i < 20; i++ {
+		got, ok := h.Registry.ByPID(65536)
+		if !ok {
+			t.Fatal("ByPID found no connection for a connected principal")
+		}
+		if got != live {
+			t.Fatal("ByPID returned the orphaned connection over the one still being heard from")
+		}
+	}
+}
