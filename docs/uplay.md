@@ -810,16 +810,19 @@ principal and logs anything else.
 
 ## Storage
 
-Three tables, all keyed on the principal:
+Progress belongs to the Ubisoft account, not the console: `ubi_owned_rewards`, `ubi_done_actions` and
+`ubi_ledger` are keyed on the account the overlay is signed in to, and the game's reads by principal
+are resolved through `ubi_links`. The balance is not stored anywhere — it is `SUM(delta)` over the
+ledger, so the wallet and its history cannot disagree. The model is laid out in `docs/accounts.md`.
 
-- `uplay_wallet` — the unit balance.
-- `uplay_rewards` — ownership, per platform, because the reward contract is per platform.
-- `uplay_actions` — which actions have been completed, which is what stops one paying out twice.
-
-`PurchaseUplayReward` debits and grants in one transaction, so a failed insert cannot spend units, and
+`UbiPurchaseReward` charges and grants in one transaction, so a failed insert cannot spend units, and
 buying something already owned succeeds without charging again — the overlay re-sends purchases it
-did not see acknowledged. Everything hangs off an account row, so a purchase for a principal that has
-never logged in is refused with a logged warning rather than failing on a foreign key.
+did not see acknowledged. A console that has never signed in to an account owns nothing, which is
+correct: it has never been able to reach the store to buy anything.
+
+The principal-keyed `uplay_wallet`, `uplay_rewards` and `uplay_actions` tables are pre-account legacy.
+`MigrateProgressToAccount` drains them onto the linked account at startup — the wallet becomes one
+ledger entry saying where it came from — and the old rows stay behind as evidence.
 
 The catalog (`runtime/assets/uplay/catalog.json`) is content, not player data. The five codes are compiled
 into the game and cannot be renamed. The names, descriptions and prices are **transcribed from video

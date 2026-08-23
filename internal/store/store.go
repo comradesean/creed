@@ -72,6 +72,10 @@ func (s *Store) Close() error {
 // Migrations are numbered rather than inferred, because a settings archive can
 // be rebuilt from source and a player database cannot.
 var schema = []string{
+	// np_account, the network account identifier, is the only stable,
+	// collision-free identity the client offers: an online ID can be changed,
+	// and a name cannot promise uniqueness. It arrives later than the
+	// principal does, so it is filled in rather than required.
 	`CREATE TABLE IF NOT EXISTS accounts (
 		principal    INTEGER PRIMARY KEY,
 		online_id    TEXT    NOT NULL UNIQUE,
@@ -80,10 +84,6 @@ var schema = []string{
 		last_seen    INTEGER NOT NULL
 	)`,
 
-	// The network account identifier is the only stable, collision-free
-	// identity the client offers: an online ID can be changed, and a name
-	// cannot promise uniqueness. It arrives later than the principal does, so
-	// it is filled in rather than required.
 	`CREATE INDEX IF NOT EXISTS accounts_np_account ON accounts(np_account)`,
 
 	// One row per statistic and part. The client asks for particular parts of
@@ -106,9 +106,9 @@ var schema = []string{
 		updated   INTEGER NOT NULL
 	)`,
 
-	// nextPrincipal is a single-row table holding the allocator's position.
-	// Principals must be handed out rather than derived, or two names that
-	// hash alike become one player.
+	// allocator is a single-row table whose next column is the next principal
+	// to hand out. Principals must be handed out rather than derived, or two
+	// names that hash alike become one player.
 	`CREATE TABLE IF NOT EXISTS allocator (
 		id        INTEGER PRIMARY KEY CHECK (id = 0),
 		next      INTEGER NOT NULL
@@ -336,7 +336,7 @@ func (s *Store) AccountFor(ctx context.Context, onlineID string, now int64) (Acc
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return Account{}, err
+		return Account{}, fmt.Errorf("store: beginning a transaction: %w", err)
 	}
 	defer tx.Rollback()
 
@@ -351,7 +351,7 @@ func (s *Store) AccountFor(ctx context.Context, onlineID string, now int64) (Acc
 		a.NPAccount = uint64(np.Int64)
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE accounts SET last_seen = ? WHERE principal = ?`, now, a.Principal); err != nil {
-			return Account{}, err
+			return Account{}, fmt.Errorf("store: recording when %q was last seen: %w", onlineID, err)
 		}
 		return a, tx.Commit()
 
@@ -377,10 +377,12 @@ func (s *Store) AccountFor(ctx context.Context, onlineID string, now int64) (Acc
 
 // LinkNPAccount records the network account identifier for a principal.
 //
-// It arrives on Secure.RegisterEx, on the secure port, while the principal was
-// minted at Login on the authentication port -- which happens first. So the
-// identity cannot be keyed on it at allocation time, and is reconciled here on
-// first sight of a ticket instead.
+// The identifier arrives on Secure.RegisterEx, on the secure port, while the
+// principal was minted at Login on the authentication port -- which happens
+// first. So the identity cannot be keyed on it at allocation time, and this is
+// meant to reconcile it on first sight of a ticket. That wiring does not exist
+// yet: the RegisterEx handler only logs the identifier, so nothing in
+// production calls this and the column stays empty.
 func (s *Store) LinkNPAccount(ctx context.Context, principal uint32, npAccount uint64) error {
 	if npAccount == 0 {
 		return nil
@@ -404,10 +406,59 @@ func (s *Store) AccountByPrincipal(ctx context.Context, principal uint32) (Accou
 		return Account{}, false, nil
 	}
 	if err != nil {
-		return Account{}, false, err
+		return Account{}, false, fmt.Errorf("store: reading account %d: %w", principal, err)
 	}
 	a.NPAccount = uint64(np.Int64)
 	return a, true, nil
+}
+
+// Principals lists every account, oldest first.
+//
+// Only administrative work needs this -- granting a reward to whoever is on
+// this machine, so the game can be shown honouring it. Ordinary paths always
+// know which principal they are acting for.
+func (s *Store) Principals(ctx context.Context) ([]uint32, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT principal FROM accounts ORDER BY first_seen`)
+	if err != nil {
+		return nil, fmt.Errorf("store: listing accounts: %w", err)
+	}
+	defer rows.Close()
+
+	var out []uint32
+	for rows.Next() {
+		var p uint32
+		if err := rows.Scan(&p); err != nil {
+			return nil, fmt.Errorf("store: reading an account row: %w", err)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// CurrentPrincipal returns whoever logged in most recently, and whether there
+// was anybody at all.
+//
+// The overlay's own URLs carry the literal segment "UplayUserId" where the
+// player's identifier would go, and never substitute it -- the retail service
+// resolved it from the session. There is no session here: the REST surface
+// carries no ticket or token, and it arrives on a different connection from the
+// login. What it does have is a console with one player on it, who logged in
+// over Rendez-Vous moments before the game spawned the overlay. So the most
+// recent login is who the overlay is asking about.
+//
+// This is the one place the server guesses at identity, and it is only sound
+// because the two processes share a machine.
+func (s *Store) CurrentPrincipal(ctx context.Context) (uint32, bool, error) {
+	var principal uint32
+	err := s.db.QueryRowContext(ctx,
+		`SELECT principal FROM accounts ORDER BY last_seen DESC, first_seen DESC LIMIT 1`).Scan(&principal)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("store: finding the current player: %w", err)
+	}
+	return principal, true, nil
 }
 
 // ServerKey returns a stored key, generating and saving one on first use.
@@ -467,7 +518,7 @@ func (s *Store) Stats(ctx context.Context, principal uint32) (map[uint32]map[uin
 	for rows.Next() {
 		var st Stat
 		if err := rows.Scan(&st.Stat, &st.Part, &st.Value); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("store: reading a statistics row: %w", err)
 		}
 		if out[st.Stat] == nil {
 			out[st.Stat] = map[uint8]uint32{}
@@ -486,7 +537,7 @@ func (s *Store) RecordStats(ctx context.Context, principal uint32, stats []Stat,
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("store: beginning a transaction: %w", err)
 	}
 	defer tx.Rollback()
 
@@ -514,7 +565,7 @@ func (s *Store) XP(ctx context.Context, principal uint32) (uint32, bool, error) 
 		return 0, false, nil
 	}
 	if err != nil {
-		return 0, false, err
+		return 0, false, fmt.Errorf("store: reading experience: %w", err)
 	}
 	return xp, true, nil
 }

@@ -14,6 +14,17 @@ import (
 // AccountOf. A console with no account owns nothing, which is correct: it has
 // never been able to reach the store to buy anything.
 
+// ErrInsufficientTokens is returned when a reward costs more than the player
+// holds. It is a normal outcome rather than a failure: the browser asks the
+// server to price the purchase precisely because the client does not.
+var ErrInsufficientTokens = errors.New("store: not enough Uplay units")
+
+// OwnedReward is one reward a player has bought, on one platform.
+type OwnedReward struct {
+	Code         string
+	PlatformCode string
+}
+
 // LedgerEntry is one movement of Uplay units.
 //
 // Delta is signed and is the amount as it was at the time, not as the catalogue
@@ -92,7 +103,7 @@ func (s *Store) UbiLedgerEntries(ctx context.Context, account int64) ([]LedgerEn
 	for rows.Next() {
 		var e LedgerEntry
 		if err := rows.Scan(&e.ID, &e.At, &e.Delta, &e.Kind, &e.Code, &e.Note); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("store: reading a Uplay ledger row: %w", err)
 		}
 		out = append(out, e)
 	}
@@ -113,7 +124,7 @@ func (s *Store) UbiOwnedRewards(ctx context.Context, account int64) ([]OwnedRewa
 	for rows.Next() {
 		var r OwnedReward
 		if err := rows.Scan(&r.Code, &r.PlatformCode); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("store: reading an owned-reward row: %w", err)
 		}
 		out = append(out, r)
 	}
@@ -133,7 +144,7 @@ func (s *Store) UbiDoneActions(ctx context.Context, account int64) ([]string, er
 	for rows.Next() {
 		var code string
 		if err := rows.Scan(&code); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("store: reading a completed-action row: %w", err)
 		}
 		out = append(out, code)
 	}
@@ -149,7 +160,7 @@ func (s *Store) UbiDoneActions(ctx context.Context, account int64) ([]string, er
 func (s *Store) UbiCompleteAction(ctx context.Context, account int64, code string, award uint32, now int64) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("store: beginning a transaction: %w", err)
 	}
 	defer tx.Rollback()
 
@@ -186,7 +197,7 @@ func (s *Store) UbiCompleteAction(ctx context.Context, account int64, code strin
 func (s *Store) UbiPurchaseReward(ctx context.Context, account int64, code, platformCode string, price uint32, now int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("store: beginning a transaction: %w", err)
 	}
 	defer tx.Rollback()
 
@@ -200,10 +211,14 @@ func (s *Store) UbiPurchaseReward(ctx context.Context, account int64, code, plat
 		return nil
 	}
 
+	// The same SUM(delta) as UbiBalance, inside this transaction. Unlike
+	// UbiBalance it does not clamp a negative total to zero: a ledger that
+	// disagrees with itself should refuse the purchase, not price it against
+	// a balance it does not have.
 	var total sql.NullInt64
 	if err := tx.QueryRowContext(ctx,
 		`SELECT SUM(delta) FROM ubi_ledger WHERE account = ?`, account).Scan(&total); err != nil {
-		return fmt.Errorf("store: totalling the Uplay ledger: %w", err)
+		return fmt.Errorf("store: pricing reward %s: %w", code, err)
 	}
 	if !total.Valid || total.Int64 < int64(price) {
 		return ErrInsufficientTokens
@@ -286,7 +301,7 @@ func (s *Store) UbiSetBalance(ctx context.Context, account int64, want uint32, n
 func (s *Store) MigrateProgressToAccount(ctx context.Context, principal uint32, account int64, now int64) (moved int, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("store: beginning a transaction: %w", err)
 	}
 	defer tx.Rollback()
 
@@ -304,7 +319,7 @@ func (s *Store) MigrateProgressToAccount(ctx context.Context, principal uint32, 
 		var o owned
 		if err := rewards.Scan(&o.code, &o.platform, &o.at); err != nil {
 			rewards.Close()
-			return 0, err
+			return 0, fmt.Errorf("store: reading an old reward: %w", err)
 		}
 		carry = append(carry, o)
 	}
@@ -331,26 +346,30 @@ func (s *Store) MigrateProgressToAccount(ctx context.Context, principal uint32, 
 	if err != nil {
 		return 0, fmt.Errorf("store: reading the old actions: %w", err)
 	}
-	var done []owned
+	type completed struct {
+		code string
+		at   int64
+	}
+	var done []completed
 	for actions.Next() {
-		var o owned
-		if err := actions.Scan(&o.code, &o.at); err != nil {
+		var c completed
+		if err := actions.Scan(&c.code, &c.at); err != nil {
 			actions.Close()
-			return 0, err
+			return 0, fmt.Errorf("store: reading an old action: %w", err)
 		}
-		done = append(done, o)
+		done = append(done, c)
 	}
 	actions.Close()
 	if err := actions.Err(); err != nil {
 		return 0, err
 	}
 
-	for _, o := range done {
+	for _, c := range done {
 		res, err := tx.ExecContext(ctx,
 			`INSERT INTO ubi_done_actions (account, code, completed_at) VALUES (?, ?, ?)
-			 ON CONFLICT (account, code) DO NOTHING`, account, o.code, o.at)
+			 ON CONFLICT (account, code) DO NOTHING`, account, c.code, c.at)
 		if err != nil {
-			return 0, fmt.Errorf("store: carrying action %s over: %w", o.code, err)
+			return 0, fmt.Errorf("store: carrying action %s over: %w", c.code, err)
 		}
 		if n, _ := res.RowsAffected(); n > 0 {
 			moved++

@@ -22,7 +22,7 @@ func (s *Store) Privileges(ctx context.Context, principal uint32) ([]uint32, err
 	for rows.Next() {
 		var id uint32
 		if err := rows.Scan(&id); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("store: reading a privilege row: %w", err)
 		}
 		out = append(out, id)
 	}
@@ -32,7 +32,7 @@ func (s *Store) Privileges(ctx context.Context, principal uint32) ([]uint32, err
 // GrantPrivilege records that a principal holds one, and is silent about
 // holding it already.
 //
-// This is the privilege counterpart of GrantUplayReward and behaves the same
+// This is the privilege counterpart of UbiGrantReward and behaves the same
 // way deliberately: the two are the same idea carried on different calls, and a
 // grant that behaved differently depending on which kind of entitlement it was
 // would be a trap.

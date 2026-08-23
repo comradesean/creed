@@ -59,7 +59,7 @@ func (s *Store) CreateUbiAccount(ctx context.Context, a UbiAccount, now int64) (
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return UbiAccount{}, err
+		return UbiAccount{}, fmt.Errorf("store: beginning a transaction: %w", err)
 	}
 	defer tx.Rollback()
 
@@ -99,7 +99,7 @@ func (s *Store) CreateUbiAccount(ctx context.Context, a UbiAccount, now int64) (
 		return UbiAccount{}, fmt.Errorf("store: creating the Ubisoft account: %w", err)
 	}
 	if a.ID, err = res.LastInsertId(); err != nil {
-		return UbiAccount{}, err
+		return UbiAccount{}, fmt.Errorf("store: reading the new account's identifier: %w", err)
 	}
 	return a, tx.Commit()
 }
@@ -221,18 +221,6 @@ func (s *Store) SignedInPrincipal(ctx context.Context) (uint32, bool, error) {
 	return principal, true, nil
 }
 
-// UpdateUbiProfile writes the profile fields the overlay's edit pages send.
-//
-// The map is keyed on the lower-cased field name because the two pages spell
-// the same thing differently -- one posts KeyValuePair with Key "FirstName",
-// the other UserProfileData with Field "Quote" -- and a caller should not have
-// to know which page a value came from.
-//
-// The e-mail is the account's own and carries the uniqueness, so it is written
-// to ubi_accounts along with its folded twin. Everything else is a profile
-// field and is stored as one, including fields we do not recognise: the client
-// sends only what the player changed, and an unknown name is far more likely a
-// page nobody has implemented yet than anything to be defended against.
 // optInColumn maps the field names the overlay posts onto the account columns
 // registration fills. The keys are lower-cased, as UpdateUbiProfile's map is.
 //
@@ -246,11 +234,11 @@ var optInColumn = map[string]string{
 
 // parseBool reads the spellings a checkbox arrives as.
 //
-// **The overlay sends the literal "true" or "false", lower case.** Read from the
+// The overlay sends the literal "true" or "false", lower case. Read from the
 // notifications page's submit handler, which builds
-// `optIn = checkbox.selected ? "true" : "false"` and wraps it as
-// `<KeyValuePair><Key>OptInUbisoft</Key><Value>…</Value></KeyValuePair>`. It
-// reads the same way: the bootstrap parser compares `getValue() == "true"`, and
+// optIn = checkbox.selected ? "true" : "false" and wraps it as
+// <KeyValuePair><Key>OptInUbisoft</Key><Value>…</Value></KeyValuePair>. It
+// reads the same way: the bootstrap parser compares getValue() == "true", and
 // Go's XML encoder writes a bool as exactly that, so both directions agree.
 //
 // The other spellings are tolerance, not guesswork. They cost a line and mean a
@@ -265,10 +253,22 @@ func parseBool(v string) (bool, bool) {
 	return false, false
 }
 
+// UpdateUbiProfile writes the profile fields the overlay's edit pages send.
+//
+// The map is keyed on the lower-cased field name because the two pages spell
+// the same thing differently -- one posts KeyValuePair with Key "FirstName",
+// the other UserProfileData with Field "Quote" -- and a caller should not have
+// to know which page a value came from.
+//
+// The e-mail is the account's own and carries the uniqueness, so it is written
+// to ubi_accounts along with its folded twin. Everything else is a profile
+// field and is stored as one, including fields we do not recognise: the client
+// sends only what the player changed, and an unknown name is far more likely a
+// page nobody has implemented yet than anything to be defended against.
 func (s *Store) UpdateUbiProfile(ctx context.Context, id int64, fields map[string]string, now int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("store: beginning a transaction: %w", err)
 	}
 	defer tx.Rollback()
 
@@ -323,7 +323,7 @@ func (s *Store) UbiProfile(ctx context.Context, id int64) (map[string]string, er
 	for rows.Next() {
 		var field, value string
 		if err := rows.Scan(&field, &value); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("store: reading a profile row: %w", err)
 		}
 		out[field] = value
 	}
