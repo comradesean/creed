@@ -41,13 +41,97 @@ sites of `0x1413914` and the `li r4,N` preceding each one gives the client's pro
 | `0x1408b00` | `0x19` AccountManagement | | | |
 | `0x13ebc0c` | `0x1D` UbiAccountManagement | | | |
 
-Sites that take the identifier in a register are the generic base constructor `0x1407c58` and the
-registry helper `0x1407da8`; the Hermes `RDVCustomised` protocols (`0x6C` and friends) are
-constructed through `0x14b1b18` and their identifiers were not resolved this way.
+Sites that take the identifier in a register are the generic base constructor `0x1407c58`, the
+registry helper `0x1407da8`, and the Hermes `RDVCustomised` base constructor `0x14b1b18`. All three
+are now traced — see "Register-taking call sites" below.
 
 **This table is `mp_scimitar_fin.elf`'s and is not a list of everything the game speaks.** `0x6F`
-TrackingExt and `0x78` UplayWin arrive from `EBOOT.elf`, which registers its own set; and in both
-binaries the register-taking sites are not resolved here.
+TrackingExt and `0x78` UplayWin arrive from `EBOOT.elf`, which registers its own set.
+
+### Register-taking call sites: `0x1407c58`, `0x1407da8`, `0x14b1b18`
+
+`0x1407c58(r3=this, r4=id)` and `0x14b1b18(r3=this, r4=id)` are both a base protocol-client
+constructor with an identical body: store a vtable pointer at `+0`, and — only if `r4 != 0` — mask
+`r4` to a byte and call `SetProtocolID` (`0x1413914`) directly with it, same as every literal site
+above. `0x1407da8(r3, r4=client, r5=id)` is a "register with the interface" helper: it makes an
+indirect call through `client`'s own vtable slot `+100` (arguments `(client, *(r3+8))`, a
+registration/lookup method), then calls `SetProtocolID` on `client` with `r5` masked to a byte. All
+three, when the id argument is `0`, skip the `SetProtocolID` call entirely — `0` is a
+"use-the-class-default" convention seen at every one of these sites, not a real identifier, and a
+real constructor always overwrites it once the id is known.
+
+Each function has exactly 3 static call sites in `.text` (confirmed exhaustively: neither `bl` nor
+any 8-byte literal reference to any other address exists for these functions beyond what's listed).
+
+- **`0x1407c58`** — `0x1407d18` (its own `r4==0` fallback path recursing into itself, not a distinct
+  registration), `0x1408f08` (SonyNP, `0x53`, already in the table above), and `0x1add38c`. The last
+  is a tiny standalone factory (`0x1add35c`–`0x1add3a4`) that allocates a 60-byte object tagged
+  `Client/SonyNP/SonyNPProtocolDDL.h` — the same tag `0x1407c58` uses internally at `0x1407cf4` for
+  its own generic fallback, so the tag identifies shared boilerplate, not this site's class — and
+  calls `0x1407c58` with `r4=0`. **This factory has zero references anywhere else in the binary**: no
+  `bl`, no `b`, and no literal 8-byte function-descriptor pair `(0x1add35c, 0x20c9110)` exists
+  anywhere in the file. Confidence **high** that it is unreferenced by any direct or OPD-style
+  indirect call this search can find; **medium** that this makes it actually unreachable at runtime,
+  since a call computed purely by register arithmetic would not appear in either search.
+
+- **`0x14b1b18`** — `0x14b1cfc` (its own `r4==0` fallback, identical shape to `0x1407c58`'s),
+  `0x1b0c670` (inside a standalone factory `0x1b0c640`–`0x1b0c688`, same tag-and-`r4=0` pattern,
+  **also zero references anywhere in the binary** — same dead-code finding as `0x1add35c`), and
+  `0x14a8d28`, which is live — see below.
+
+- **`0x1407da8`** — 9 sites. `0x1407e80` is inside `0x1407da8`'s own body (a continuation, not a
+  distinct call). The other 8 are all inside one function at `0x13d5e94`, reached through
+  `0x14a8800`'s single call site `0x13d5f40`, which is itself inside `0x13d5e94` — `0x14a8800` is a
+  plain dispatcher that runs the 8 registration sites in sequence, gated by 8 one-byte feature flags
+  read from the client object at offsets 443–445 and 447–451 (offset 446 is never read — see below).
+  No direct or literal reference to `0x13d5e94` itself was found either, so its own reachability has
+  the same caveat as the two dead factories above; unlike those two, though, its output is internally
+  consistent and independently corroborated by class-name strings (below), which is why it is treated
+  as live rather than dead.
+
+Each of the 8 `0x1407da8` sites in `0x13d5e94` first allocates a class-specific object (its own
+`operator new` call, tagged with a file and line in `RDVInterface.cpp`) through a small constructor
+unique to that class, then calls `0x1407da8` with a literal `li r5,N` immediately before it —
+confidence **high**, same bar as every literal site in the table above:
+
+| Call site | `li r5` | Protocol | Class (from the `operator new` tag) |
+|---|---|---|---|
+| `0x14a8d40` (base via `0x14b1b18` at `0x14a8d28`) | `108` | `0x6C` PlayerStatistics | `PlayerStatisticsProtocolClient`, `RDVInterface.cpp` Ln 1024 |
+| `0x14a8cc4` | `109` | **`0x6D` RichPresence** | `RichPresenceProtocolClient`, `RDVInterface.cpp` Ln 1031 |
+| `0x14a8c48` | `110` | `0x6E` Clans | `ClansProtocolClient`, `RDVInterface.cpp` Ln 1038 |
+| `0x14a8bcc` | `112` | `0x70` MetaSession | `MetaSessionProtocolClient`, `RDVInterface.cpp` Ln 1044 |
+| `0x14a8b50` | `113` | `0x71` GameInfo | `GameInfoProtocolClient`, `RDVInterface.cpp` Ln 1051 |
+| `0x14a8ad4` | `114` | `0x72` ContactsExtensions | `ContactsExtensionsProtocolClient`, `RDVInterface.cpp` Ln 1058 |
+| `0x14a8a58` | `116` | `0x74` HermesAchievements | `HermesAchievementsProtocolClient`, `RDVInterface.cpp` Ln 1065 |
+| `0x14a89c4` | `117` | `0x75` SocialNetworks | `SocialNetworksProtocolClient`, `RDVInterface.cpp` Ln 1071 |
+
+`0x6F` (id 111) and `0x73` (id 115) are conspicuously missing from this sequence: the dispatcher
+skips straight from checking client-object offset 445 to offset 447 (no check of offset 446 exists at
+all), and the `li r5` sequence jumps from 114 to 116 with no site between. `0x6F` not being
+registered here agrees with [services.md](services.md)'s existing, separately-derived finding that
+`mp_scimitar_fin.elf` never registers `TrackingExt` — independent corroboration, not a repeat of the
+same evidence. `0x73` has no name recovered anywhere in this binary and is simply absent from this
+build's Hermes set as far as this trace goes.
+
+**`0x6D` RichPresence is confirmed registered, confidence high**: both the literal `li r5,109`
+argument into the `SetProtocolID`-calling `0x1407da8` (at `0x14a8cbc`/`0x14a8cc4`), and the class name
+string `RichPresenceProtocolClient` at that object's own `operator new` tag (allocation at
+`0x14a8c7c`/`0x14a8c94`, tag string resolved through TOC slot `r2-5060` → `0x1d37028`), agree.
+
+**`0x1B` MessageDelivery and `0x76` Virgin were not found at any of these register-taking sites** —
+confidence **medium** that neither is registered by `mp_scimitar_fin.elf` at all. Medium rather than
+high because `SetProtocolID` has 42 call sites total in this binary and only the ones reachable
+through these three functions were traced here; other direct call sites exist beyond both this table
+and the literal-`li r4,N` one above. Two further observations, both consistent with "not registered":
+
+- The strings `src/Client/MessageDeliveryServer.cpp` and `src/Common/MessageDeliveryProtocolDDL.h`
+  **are present** in this binary's rodata — the source was compiled into this build at some point —
+  but **no TOC slot anywhere loads either string's address**: a scan of the whole file for a 4-byte
+  pointer to either string found nothing. Every class this document identifies elsewhere is reached
+  through exactly such a TOC load; its absence here matches the "compiled but not wired up" pattern
+  [methodology.md](methodology.md) documents for `TaskRDV_GetUbiAccount`.
+- No string containing `virgin` (case-insensitive) exists anywhere in the binary. `Virgin` is not
+  merely unregistered here — nothing suggests it was compiled into `mp_scimitar_fin.elf` at all.
 
 ## The same, for `EBOOT.elf`
 

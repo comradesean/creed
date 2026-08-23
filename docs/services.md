@@ -509,6 +509,17 @@ A player can host a session and play. Finding somebody else's is what remains:
 - `NATTraversalRelay` (0x03) — introducing two peers so they can reach each other; protocol ID
   confirmed, method shapes inferred only, see above
 - `GlobalNotificationEvent` (0x0E) — server-initiated messages, which nothing currently sends
+- `RichPresence` (0x6D) — confirmed registered by `mp_scimitar_fin.elf` (see
+  [field-semantics.md](field-semantics.md)'s "Register-taking call sites"), no handler written and
+  no method shapes recovered from the binary yet; `ref/acb-rdv`'s `RichPresenceService.cs` is the
+  only shape reference available
 
 `MatchMaking` (0x15) and `MatchMakingExt` (0x32) are the older Rendez-Vous discovery protocols; this
 title appears to use `GameSession` instead, but that is not confirmed.
+
+`MessageDelivery` (0x1B) and `Virgin` (0x76), which `ref/acb-rdv` also implements, were checked
+against `mp_scimitar_fin.elf` and are out of scope the same way: no register-taking construction site
+resolves to either id (see field-semantics.md), and neither class name is wired to anything live in
+this binary — `MessageDelivery`'s source strings are present but never loaded through any TOC slot,
+and no string mentioning `Virgin` exists in the binary at all. Confidence **medium** that both are
+PC-only, on the same footing as `MatchMaking`/`MatchMakingExt` above.
