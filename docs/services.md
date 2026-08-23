@@ -459,6 +459,38 @@ list at `0x13b607c`; the client refuses to issue the search at all while it is s
 **There is no NAT-compatibility filter on search results.** The client probes connectivity itself
 afterwards, launching `TaskRDV2_QOS` and `TaskRDV2_ProbeSession` once a search returns.
 
+## NATTraversalRelay, 0x03 — confirmed, shape unknown
+
+**The identifier is confirmed, by the same recipe that settled `SonyNP`** (see
+[`methodology.md`](methodology.md) §2.3): `mp_scimitar_fin.elf` has 42 calls to `SetProtocolID`
+(`0x1413914`), and two of them, at `0x14c478c` and `0x14c47cc`, load `li r4,3`. The `operator new`
+immediately between them (`0x14c47a4`) takes its `__FILE__` argument from a TOC slot that resolves to
+the string `src/Common/NATTraversalRelayProtocol.cpp` — read directly out of the binary, not
+inferred. This is now a fact, not a guess: protocol `0x03` is `NATTraversalRelay`.
+
+**The method shapes are not confirmed.** No DDL tree exists for this protocol in any of the three
+binaries (checked all three; see §2.2's limit), so there is no packet-free way to recover method IDs
+or bodies the way there was for `SonyNP`. `ref/acb-rdv`'s `NATTraversalService.cs` has a full
+implementation — protocol ID **3**, matching the binary exactly — describing a two-method
+introduction handshake:
+
+- **Method 1, `RequestProbeInitiation`** (client→server): `qlist<string> TargetUrls`, empty response.
+  The server looks up which of those URLs belongs to a currently-connected client.
+- **Method 2, `InitiateProbe`** (server→client, not a response — a server-initiated request on the
+  same protocol): one `StationUrl`, the *original caller's* address, sent to whichever target was
+  found connected.
+
+This shape is **inferred, not fact**: it comes from the PC reference server alone, with no PS3-binary
+or wire corroboration yet. Per this project's own standard for that source (§1, "misleads by being
+another build"), a response copied from `ref/acb-rdv` has worked before and been wrong before, and
+this one hasn't been tested either way. This server's transport layer already anticipates exactly
+this mechanism — `internal/rmc/message.go`'s `Codec.EncodeRequest` doc comment: *"The server calls
+into the client for notifications and for NAT probe initiation"* — unused so far.
+
+**Next step to move this from inferred to confirmed:** capture a real two-player session-join attempt
+(`capture.md`) and check it with `cmd/tools/capscan` for protocol `0x03` traffic, the same way any
+other call's shape gets settled against the live client.
+
 ## Not yet implemented
 
 A player can host a session and play. Finding somebody else's is what remains:
@@ -466,7 +498,8 @@ A player can host a session and play. Finding somebody else's is what remains:
 - `GameSession.SearchSessions` (7) and `GetSession` (6) — shapes above, handlers not written
 - `GameSession.SendInvitation` (12) and the accept, decline and cancel calls
 - `GameSession.MigrateSession` (4) — surviving the host leaving
-- `NATTraversalRelay` (0x03) — introducing two peers so they can reach each other
+- `NATTraversalRelay` (0x03) — introducing two peers so they can reach each other; protocol ID
+  confirmed, method shapes inferred only, see above
 - `GlobalNotificationEvent` (0x0E) — server-initiated messages, which nothing currently sends
 
 `MatchMaking` (0x15) and `MatchMakingExt` (0x32) are the older Rendez-Vous discovery protocols; this

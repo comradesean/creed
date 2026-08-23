@@ -10,8 +10,16 @@ type ProtocolID uint16
 // stock Quazal Rendez-Vous; 0x65 and above are Ubisoft's own additions, built
 // on top of Rendez-Vous as the "Hermes" layer and as per-title extensions.
 const (
-	ProtoRemoteLogDevice         ProtocolID = 0x01
-	ProtoNATTraversalRelay       ProtocolID = 0x03
+	ProtoRemoteLogDevice ProtocolID = 0x01
+
+	// ProtoNATTraversalRelay introduces two peers so they can reach each other
+	// directly; see docs/services.md for what is and is not known about it.
+	//
+	// The identifier is not inferred: mp_scimitar_fin.elf calls SetProtocolID(3)
+	// at 0x14c478c and 0x14c47cc, and the operator new between them takes its
+	// __FILE__ argument from src/Common/NATTraversalRelayProtocol.cpp.
+	ProtoNATTraversalRelay ProtocolID = 0x03
+
 	ProtoAuthentication          ProtocolID = 0x0A
 	ProtoSecure                  ProtocolID = 0x0B
 	ProtoGlobalNotificationEvent ProtocolID = 0x0E
@@ -118,10 +126,10 @@ const (
 	// success value throughout.
 	ResultSuccess uint32 = 0x00010001
 
-	ErrCoreAccessDenied             uint32 = 0x80010009
-	ErrRendezVousInvalidUsername    uint32 = 0x80030064
-	ErrRendezVousInvalidPassword    uint32 = 0x80030065
-	ErrRendezVousNotAuthenticated   uint32 = 0x80030063
+	ErrCoreAccessDenied           uint32 = 0x80010009
+	ErrRendezVousInvalidUsername  uint32 = 0x80030064
+	ErrRendezVousInvalidPassword  uint32 = 0x80030065
+	ErrRendezVousNotAuthenticated uint32 = 0x80030063
 
 	// ErrUbiAccountNotFound refuses a sign-in in the one way the link app
 	// both explains to the player and acts on.
