@@ -201,12 +201,17 @@ builds need separate entries:
 | disc | `APP_VER 01.00`, `CATEGORY DG` | `PPU-533d0e3ddc0932d8f1975be8c45c4683d9b8b87c` |
 | title update | `APP_VER 01.05`, `CATEGORY GD` | `PPU-07fbf700aac550f32ab7b0584ce78397bacb3016` |
 
-**Which of the two RPCS3 actually spawns for multiplayer is unconfirmed.** The
-title update's launcher stub calls `sceNpDrmProcessExitSpawn2` and RPCS3
-resolves the path it is given (`lv2_exitspawn`, `vfs::get(argv[0])`); RPCS3's
-own cache holds shader data under *both* module hashes, so both have run on
-this machine at some point. Shipping both entries in one file sidesteps the
-question — RPCS3 applies whichever matches and ignores the other.
+**Both entries are needed, because the two test machines are not on the same
+build.** The second RPCS3 install has no title update at all — its
+`dev_hdd0/game/BLUS30537` is plain game data (`CATEGORY GD`, no `EBOOT.BIN`,
+no `.self`), so it boots the disc executable. The first has the 01.05 update.
+
+Which of the two the *updated* machine spawns for multiplayer is still
+unconfirmed: the launcher stub calls `sceNpDrmProcessExitSpawn2` and RPCS3
+resolves whatever path it is handed (`lv2_exitspawn`, `vfs::get(argv[0])`), and
+RPCS3's cache holds shader data under both module hashes, so both have run
+there at some point. Shipping both entries in one file sidesteps it — RPCS3
+applies whichever hash matches and ignores the other.
 
 The hashes were computed rather than read out of a log, by
 [`../tools/ppuhash.py`](../tools/ppuhash.py), which ports the algorithm from
@@ -253,8 +258,13 @@ update. Found by scanning every 16-byte window of the decrypted stub against
 the target's metadata-info padding check, and confirmed by the result being a
 valid ELF containing the expected literals.
 
-Two checks establish that a decryption is byte-correct rather than merely
-ELF-shaped, and both are worth repeating on any future build:
+The disc decryption is **confirmed exactly**: it is byte-identical (same MD5) to
+a decrypted `mp_scimitar_fin.elf` that was already sitting beside the second
+machine's disc image, produced months earlier by a different route.
+
+For a build with no such reference — the update one — two checks establish that
+a decryption is byte-correct rather than merely ELF-shaped, and both are worth
+repeating on any future build:
 
 - `HgBfd54p` and `AC_BH_PS3_LT_MULTI_A` appear as literals
   ([`binaries.md`](binaries.md#constants));

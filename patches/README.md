@@ -45,8 +45,10 @@ The visible sign in the game is the lobby counter: **"WAITING FOR ABSTERGO
 AGENTS (2/2)"** instead of `(2/6)`.
 
 The file carries an entry for **both** builds — the 01.00 disc executable and
-the 01.05 title-update one — because which of the two RPCS3 spawns for
-multiplayer depends on how the update's launcher stub asks for it. RPCS3 uses
-whichever hash matches; the other entry is inert. If the log line never
-appears, that is the thing to check first: it means the booted module hashed to
-neither, i.e. a third build is installed.
+the 01.05 title-update one — and both are really in use: the second RPCS3
+install has no title update, so it boots the disc executable, while the first
+has 01.05. RPCS3 applies whichever hash matches and ignores the other, so the
+same file is correct on both machines.
+
+If the log line never appears, that is the thing to check first: it means the
+booted module hashed to neither, i.e. a third build is installed.
