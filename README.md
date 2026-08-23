@@ -60,6 +60,13 @@ protos/                Kaitai Struct (.ksy) protocol catalog
 docs/                  protocol notes and extracted DDL definitions
 ref/                   reference material (the PC community server, for comparison)
 runtime/               what the running server reads and writes: assets, logs, the player database
+
+tools/                 standalone Python, no Go dependency: cxb_toolkit.py (pure-Python
+                        settings-archive round trip, for verifying internal/cxb+internal/scimitar
+                        against an independent implementation), grant.py (an operator's tool for
+                        granting an existing player a privilege, reward or unit balance directly
+                        against the database), feu/ (the .feu/SWF decompiler and patch scripts
+                        used to build the Uplay overlay content mirror)
 ```
 
 ## How the client reaches this server

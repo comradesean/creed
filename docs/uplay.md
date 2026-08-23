@@ -1175,9 +1175,11 @@ spinner; this is the channel that turns silence into a readable failure.
 
 ### The entitlement channel already works
 
-`Privileges.GetPrivileges` grants all ten of `DefaultPrivileges`, and the game honours them -- privilege
-1004 unlocks Ezio's Helmschmied Drachen Armor, observed in game. The ids are the client's own
-`PlayerProgressionManager::KeyIDs` at `0x2234b08`. Note 1008 is `Uplay`.
+`Privileges.GetPrivileges` answers with whatever a principal has actually been granted -- see
+`internal/services.KnownPrivileges` for the ten-identifier catalogue and `tools/grant.py` for handing
+one to an existing account -- and the game honours them: privilege 1004 unlocks Ezio's Helmschmied
+Drachen Armor, observed in game after granting the whole catalogue for the test. The ids are the
+client's own `PlayerProgressionManager::KeyIDs` at `0x2234b08`. Note 1008 is `Uplay`.
 
 This is the same shape the Uplay rewards take: the server asserts, the game unlocks. Those arrive by a
 different call, `UplayWin.GetRewards`, as codes `ACBREWARD02`-`ACBREWARD06`. It has answered `count=0`
