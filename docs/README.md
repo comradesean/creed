@@ -22,6 +22,7 @@ called out.
 | [`game-data.md`](game-data.md) | The settings archive: container, compression, XML, and the class schema |
 | [`facebook.md`](facebook.md) | The Project Legacy link: what protocol `0x79` must return, what each value grants, and why title update 01.01 is what makes it reachable |
 | [`binaries.md`](binaries.md) | Constants, file offsets and tables recovered from the game executables |
+| [`client-patches.md`](client-patches.md) | The one thing the server cannot do from the server: RPCS3 runtime patches, why each is needed, and how each address was found |
 | [`field-semantics.md`](field-semantics.md) | What individual fields *mean*, with the address of the code that reads each |
 | [`proto-coverage.md`](proto-coverage.md) | Every field in every `.ksy` file, sorted into fully understood, believed to be understood, and completely unknown |
 | [`implementation-notes.md`](implementation-notes.md) | Mistakes that cost time, and what the symptoms looked like |
@@ -134,6 +135,11 @@ in every address it republishes from one player to another, and nothing else in 
 emulator workaround, not a protocol fact: `ACB_PEER_PORT_REMAP=off` for real hardware. Whether
 correcting it is enough to complete a join has not been observed yet. See
 [services.md](services.md)'s NATTraversalRelay section for the log lines that establish each step.
+
+**A ranked lobby will not start a match below six players, and that number is the client's own.** It
+is not a session attribute and no reply changes it, so testing with two consoles needs an RPCS3
+runtime patch; there is one in [`../patches/`](../patches), derived in
+[`client-patches.md`](client-patches.md). It has not been run yet.
 
 Not started: host migration, and the peer-to-peer gameplay traffic, which never passes through the
 server.

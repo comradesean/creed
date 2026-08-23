@@ -24,10 +24,19 @@ Runtime addresses as RPCS3 reports them are **file offset plus `0x10000`**, in a
 ### Which build this is
 
 Everything recorded here was read from the **disc executable**, `APP_VER 01.00` (`CATEGORY DG`,
-`VERSION 01.01`, `TITLE_ID BLUS30537`). No title update is installed: `dev_hdd0/game/BLUS30537` holds
-game data (`CATEGORY GD`) with no `EBOOT.BIN`. Since RPCS3 boots an `EBOOT.BIN` from
-`dev_hdd0/game/<id>` in preference to the disc, **installing a title update would replace the binary
-every address in this document refers to.** Check `APP_VER` before trusting an offset.
+`VERSION 01.01`, `TITLE_ID BLUS30537`), and remains correct for it.
+
+> **A title update is installed now, and this section's "no title update" is stale.**
+> `dev_hdd0/game/BLUS30537` is `APP_VER 01.05` (`CATEGORY GD`) with a 50 KB `EBOOT.BIN` launcher stub
+> and its own `mp_scimitar_fin.self` and `scimitar_final.self`. Those are genuine relinks — **no fixed
+> offset carries an address in this document over to them**, and the update's executables need a
+> klicensee lifted out of the launcher stub before they will decrypt at all. Both, and the signature
+> method for porting an address across the two builds, are in
+> [`client-patches.md`](client-patches.md#2-decrypting-the-executables).
+
+RPCS3 boots an `EBOOT.BIN` from `dev_hdd0/game/<id>` in preference to the disc, so a title update
+replaces the binary every address in this document refers to. Check `APP_VER` before trusting an
+offset.
 
 ## Constants
 

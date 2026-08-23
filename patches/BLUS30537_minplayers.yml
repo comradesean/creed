@@ -1,0 +1,89 @@
+Version: 1.2
+
+# =============================================================================
+# Assassin's Creed Brotherhood (BLUS30537) - lower the lobby's minimum player
+# count to 2, for two-console testing against this server.  TESTING ONLY.
+#
+# WHAT IT CHANGES
+#
+# The multiplayer executable, mp_scimitar_fin.self, asks the current game mode
+# for "how many players does this mode need" through one small accessor.  This
+# patch replaces that accessor's body with `return 2`.  Nothing else is
+# touched: no game file is modified, RPCS3 applies these two words in memory at
+# boot and reverts them by unticking the patch.
+#
+# The accessor, on the disc build, is
+#
+#   004fa7c0  cmpwi  cr7,r4,0        ; flag argument
+#   004fa7c4  mflr   r0
+#   ...
+#   004fa7d8  lhz    r3,16(r31)      ; mode->minPlayers
+#   ...
+#   004fa7fc  lhz    r3,20(r31)      ; mode->minPlayers, alternate session type
+#
+# All nine of its callers pass flag = 1, so the value returned is one of those
+# two u16 fields of the mode descriptor.  Every one of the nine sites compares
+# the result against a live player count; none of them uses it as a size, an
+# index or an allocation, which is why overriding the accessor itself is safe
+# and is what makes the lobby, the start gate and the search agree on the same
+# lowered number.  The three that matter:
+#
+#   0x00257b44  the lobby counter.  The screen prints `current / max(min,
+#               current)`, which is where "WAITING FOR ABSTERGO AGENTS (2/6)"
+#               gets its 6.  With the patch it reads (2/2).
+#   0x005ce20c  GBrick_GameStarter::Update's go/no-go.  Reached only when the
+#               game mode's XML sets NeedsMinPlayersReady="true" (parsed at
+#               0x005bb1d0, stored at object+68); every ranked Wanted mode
+#               does.  This is the gate that holds the match in the waiting
+#               state.
+#   0x0068c740  the matchmaking brick's "keep looking for more players" test.
+#
+# Original bytes at the accessor's first two words, in BOTH builds:
+#     2f 84 00 00   7c 08 02 a6
+# The replacement returns before the stack frame is set up and before LR is
+# saved, so no prologue is left half-executed.  Nothing branches to the second
+# word (checked: the only references to the function in either binary are the
+# nine `bl`s to its entry).
+#
+# TWO ENTRIES, ONE FILE.  RPCS3 applies whichever hash matches the binary it
+# actually boots, so install the file as-is on every test machine.
+#
+#   disc build   (PARAM.SFO APP_VER 01.00, CATEGORY DG)
+#     PPU-533d0e3ddc0932d8f1975be8c45c4683d9b8b87c   accessor at 0x004fa7c0
+#   title update (PARAM.SFO APP_VER 01.05, CATEGORY GD)
+#     PPU-07fbf700aac550f32ab7b0584ce78397bacb3016   accessor at 0x005141f0
+#
+# The update build is a genuine relink - there is no fixed delta from the disc
+# build.  Its accessor was located by signature, not by an offset: the
+# seventeen-instruction body above matches exactly once in each binary with
+# only the four branch words wildcarded, and each match has exactly nine `bl`
+# callers whose surrounding code is instruction-for-instruction the same
+# (0x00260960 is the lobby counter, 0x005e6460 the start gate, 0x006a66ac the
+# search test).
+#
+# See docs/client-patches.md for the full derivation.
+# =============================================================================
+
+PPU-533d0e3ddc0932d8f1975be8c45c4683d9b8b87c:
+  "ACB - lobby minimum players = 2 (TESTING ONLY)":
+    Games:
+      "AC Brotherhood":
+        BLUS30537: [ 01.00 ]
+    Author: "acb_server"
+    Notes: "TESTING patch, disc build (APP_VER 01.00). Forces the game mode's minimum-players accessor at 0x004fa7c0 to return 2, so two consoles can start a ranked match instead of waiting for six. Affects the lobby counter, GBrick_GameStarter's start gate and the matchmaking search, consistently. Not for normal play. Original bytes at 0x004fa7c0: 2f 84 00 00 7c 08 02 a6."
+    Patch Version: "1.0"
+    Patch:
+      - [ be32, 0x004fa7c0, 0x38600002 ]  # li  r3,2   (was: cmpwi cr7,r4,0)
+      - [ be32, 0x004fa7c4, 0x4e800020 ]  # blr        (was: mflr  r0)
+
+PPU-07fbf700aac550f32ab7b0584ce78397bacb3016:
+  "ACB - lobby minimum players = 2 (TESTING ONLY)":
+    Games:
+      "AC Brotherhood":
+        BLUS30537: [ 01.05 ]
+    Author: "acb_server"
+    Notes: "TESTING patch, title-update build (APP_VER 01.05). Same fix as the disc entry, ported by signature: the minimum-players accessor is at 0x005141f0 in this build. Original bytes at 0x005141f0: 2f 84 00 00 7c 08 02 a6."
+    Patch Version: "1.0"
+    Patch:
+      - [ be32, 0x005141f0, 0x38600002 ]  # li  r3,2   (was: cmpwi cr7,r4,0)
+      - [ be32, 0x005141f4, 0x4e800020 ]  # blr        (was: mflr  r0)
