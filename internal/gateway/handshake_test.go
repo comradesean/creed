@@ -145,8 +145,8 @@ func TestAcksAreNotAnswered(t *testing.T) {
 	rec := &recorder{}
 
 	raw, err := codec.Encode(&prudp.Packet{
-		Source: prudp.VPort{Type: prudp.StreamOldRVSec, Port: 1},
-		Dest:   prudp.VPort{Type: prudp.StreamOldRVSec, Port: 15},
+		Source: prudp.VPort{Type: prudp.StreamRVSec, Port: 1},
+		Dest:   prudp.VPort{Type: prudp.StreamRVSec, Port: 15},
 		Type:   prudp.TypeSyn,
 		Flags:  prudp.FlagAck,
 	})
@@ -221,8 +221,8 @@ func TestConnectChallengeIsAnswered(t *testing.T) {
 	payload := buildConnectPayload(t, h.SessionKey, wantPID, wantCID, wantChallenge)
 
 	raw, err := codec.Encode(&prudp.Packet{
-		Source:  prudp.VPort{Type: prudp.StreamOldRVSec, Port: 15},
-		Dest:    prudp.VPort{Type: prudp.StreamOldRVSec, Port: 1},
+		Source:  prudp.VPort{Type: prudp.StreamRVSec, Port: 15},
+		Dest:    prudp.VPort{Type: prudp.StreamRVSec, Port: 1},
 		Type:    prudp.TypeConnect,
 		Flags:   prudp.FlagNeedAck | prudp.FlagHasSize,
 		Payload: payload,
@@ -285,8 +285,8 @@ func TestTicketedConnectOnTheTrackingPortStillIdentifies(t *testing.T) {
 	payload := buildConnectPayload(t, h.SessionKey, wantPID, wantCID, wantChallenge)
 
 	raw, err := codec.Encode(&prudp.Packet{
-		Source:  prudp.VPort{Type: prudp.StreamOldRVSec, Port: 14},
-		Dest:    prudp.VPort{Type: prudp.StreamOldRVSec, Port: 1},
+		Source:  prudp.VPort{Type: prudp.StreamRVSec, Port: 14},
+		Dest:    prudp.VPort{Type: prudp.StreamRVSec, Port: 1},
 		Type:    prudp.TypeConnect,
 		Flags:   prudp.FlagNeedAck | prudp.FlagHasSize,
 		Payload: payload,
@@ -315,8 +315,8 @@ func TestUnparseableConnectStillReplies(t *testing.T) {
 	h, codec := newTestHandshake()
 
 	raw, err := codec.Encode(&prudp.Packet{
-		Source:  prudp.VPort{Type: prudp.StreamOldRVSec, Port: 15},
-		Dest:    prudp.VPort{Type: prudp.StreamOldRVSec, Port: 1},
+		Source:  prudp.VPort{Type: prudp.StreamRVSec, Port: 15},
+		Dest:    prudp.VPort{Type: prudp.StreamRVSec, Port: 1},
 		Type:    prudp.TypeConnect,
 		Flags:   prudp.FlagNeedAck | prudp.FlagHasSize,
 		Payload: []byte{0xFF, 0xFF, 0xFF, 0xFF, 0x01},
@@ -392,8 +392,8 @@ func TestDataAcknowledgementCarriesTheClientSignature(t *testing.T) {
 	conn.setSignature(15, clientSignature)
 
 	raw, err := codec.Encode(&prudp.Packet{
-		Source:    prudp.VPort{Type: prudp.StreamOldRVSec, Port: 15},
-		Dest:      prudp.VPort{Type: prudp.StreamOldRVSec, Port: 1},
+		Source:    prudp.VPort{Type: prudp.StreamRVSec, Port: 15},
+		Dest:      prudp.VPort{Type: prudp.StreamRVSec, Port: 1},
 		Type:      prudp.TypeData,
 		Flags:     prudp.FlagReliable | prudp.FlagNeedAck,
 		Signature: conn.RecvSignature,
@@ -507,8 +507,8 @@ func TestAStaleSessionReachesNoHandler(t *testing.T) {
 	peer := &net.UDPAddr{IP: net.IPv4(192, 168, 1, 100), Port: 3659}
 	body := rmc.NewCodec(binary.LittleEndian).EncodeRequest(rmc.ProtoAuthentication, 46, 1, nil)
 	p := &prudp.Packet{
-		Source:  prudp.VPort{Port: 15, Type: prudp.StreamOldRVSec},
-		Dest:    prudp.VPort{Port: 15, Type: prudp.StreamOldRVSec},
+		Source:  prudp.VPort{Port: 15, Type: prudp.StreamRVSec},
+		Dest:    prudp.VPort{Port: 15, Type: prudp.StreamRVSec},
 		Type:    prudp.TypeData,
 		Payload: body,
 	}

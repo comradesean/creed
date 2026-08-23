@@ -44,10 +44,10 @@ func TestChecksumBase(t *testing.T) {
 func TestChecksumSeedIsPerStream(t *testing.T) {
 	c := testCodec()
 
-	if got := c.setting(StreamOldRVSec); got != 0x94 {
+	if got := c.setting(StreamRVSec); got != 0x94 {
 		t.Errorf("secure stream seed = %#02x, want 0x94", got)
 	}
-	for _, s := range []StreamType{StreamDO, StreamNAT, StreamRV, StreamRVSecure} {
+	for _, s := range []StreamType{StreamDO, StreamNAT, StreamRV, StreamRouting} {
 		if got := c.setting(s); got != 0 {
 			t.Errorf("%v seed = %#02x, want 0", s, got)
 		}
@@ -56,10 +56,10 @@ func TestChecksumSeedIsPerStream(t *testing.T) {
 
 func TestVPortRoundTrip(t *testing.T) {
 	for _, v := range []VPort{
-		{Type: StreamOldRVSec, Port: 15},
-		{Type: StreamOldRVSec, Port: 14},
+		{Type: StreamRVSec, Port: 15},
+		{Type: StreamRVSec, Port: 14},
 		{Type: StreamNAT, Port: 1},
-		{Type: StreamRelay, Port: 0},
+		{Type: StreamSessionDiscovery, Port: 0},
 	} {
 		if got := DecodeVPort(v.Byte()); got != v {
 			t.Errorf("DecodeVPort(%#02x) = %v, want %v", v.Byte(), got, v)
@@ -72,8 +72,8 @@ func TestVPortRoundTrip(t *testing.T) {
 // desynchronises both.
 func TestVPortNibbleLayout(t *testing.T) {
 	v := DecodeVPort(0x3F)
-	if v.Type != StreamOldRVSec || v.Port != 15 {
-		t.Errorf("0x3F decoded to %v, want OldRVSec:15", v)
+	if v.Type != StreamRVSec || v.Port != 15 {
+		t.Errorf("0x3F decoded to %v, want RVSec:15", v)
 	}
 	if v := DecodeVPort(0x3E); v.Port != 14 {
 		t.Errorf("0x3E port = %d, want 14", v.Port)
@@ -99,8 +99,8 @@ func TestSynRoundTrip(t *testing.T) {
 	c := testCodec()
 
 	want := &Packet{
-		Source:              VPort{Type: StreamOldRVSec, Port: 15},
-		Dest:                VPort{Type: StreamOldRVSec, Port: 1},
+		Source:              VPort{Type: StreamRVSec, Port: 15},
+		Dest:                VPort{Type: StreamRVSec, Port: 1},
 		Type:                TypeSyn,
 		Flags:               FlagNeedAck,
 		SessionID:           0,
@@ -139,8 +139,8 @@ func TestDataRoundTripEncryptedAndCompressed(t *testing.T) {
 
 	payload := bytes.Repeat([]byte("RMC payload that compresses well. "), 8)
 	want := &Packet{
-		Source:     VPort{Type: StreamOldRVSec, Port: 15},
-		Dest:       VPort{Type: StreamOldRVSec, Port: 1},
+		Source:     VPort{Type: StreamRVSec, Port: 15},
+		Dest:       VPort{Type: StreamRVSec, Port: 1},
 		Type:       TypeData,
 		Flags:      FlagReliable | FlagNeedAck | FlagHasSize,
 		SessionID:  0x42,
@@ -188,8 +188,8 @@ func TestDataRoundTripUncompressed(t *testing.T) {
 
 	payload := []byte{0x01, 0x02, 0x03, 0x04}
 	p := &Packet{
-		Source:     VPort{Type: StreamOldRVSec, Port: 15},
-		Dest:       VPort{Type: StreamOldRVSec, Port: 1},
+		Source:     VPort{Type: StreamRVSec, Port: 15},
+		Dest:       VPort{Type: StreamRVSec, Port: 1},
 		Type:       TypeData,
 		Flags:      FlagHasSize,
 		Payload:    payload,
@@ -221,8 +221,8 @@ func TestSynPayloadNotEncrypted(t *testing.T) {
 
 	payload := []byte("plaintext")
 	p := &Packet{
-		Source:  VPort{Type: StreamOldRVSec, Port: 15},
-		Dest:    VPort{Type: StreamOldRVSec, Port: 1},
+		Source:  VPort{Type: StreamRVSec, Port: 15},
+		Dest:    VPort{Type: StreamRVSec, Port: 1},
 		Type:    TypeSyn,
 		Flags:   FlagHasSize,
 		Payload: payload,
@@ -267,8 +267,8 @@ func TestDecodeAllCoalescedPackets(t *testing.T) {
 	var datagram []byte
 	for i := 0; i < 3; i++ {
 		raw, err := c.Encode(&Packet{
-			Source:     VPort{Type: StreamOldRVSec, Port: 15},
-			Dest:       VPort{Type: StreamOldRVSec, Port: 1},
+			Source:     VPort{Type: StreamRVSec, Port: 15},
+			Dest:       VPort{Type: StreamRVSec, Port: 1},
 			Type:       TypeData,
 			Flags:      FlagHasSize,
 			SequenceID: uint16(i),
@@ -299,8 +299,8 @@ func TestPayloadWithoutExplicitSize(t *testing.T) {
 	c := testCodec()
 
 	p := &Packet{
-		Source:  VPort{Type: StreamOldRVSec, Port: 15},
-		Dest:    VPort{Type: StreamOldRVSec, Port: 1},
+		Source:  VPort{Type: StreamRVSec, Port: 15},
+		Dest:    VPort{Type: StreamRVSec, Port: 1},
 		Type:    TypeData,
 		Payload: []byte{0xAA, 0xBB, 0xCC},
 	}
@@ -325,8 +325,8 @@ func TestDecodeRejectsTruncated(t *testing.T) {
 	c := testCodec()
 
 	raw, err := c.Encode(&Packet{
-		Source: VPort{Type: StreamOldRVSec, Port: 15},
-		Dest:   VPort{Type: StreamOldRVSec, Port: 1},
+		Source: VPort{Type: StreamRVSec, Port: 15},
+		Dest:   VPort{Type: StreamRVSec, Port: 1},
 		Type:   TypeSyn,
 	})
 	if err != nil {
@@ -344,8 +344,8 @@ func TestChecksumDetectsCorruption(t *testing.T) {
 	c := testCodec()
 
 	raw, err := c.Encode(&Packet{
-		Source:  VPort{Type: StreamOldRVSec, Port: 15},
-		Dest:    VPort{Type: StreamOldRVSec, Port: 1},
+		Source:  VPort{Type: StreamRVSec, Port: 15},
+		Dest:    VPort{Type: StreamRVSec, Port: 1},
 		Type:    TypeData,
 		Flags:   FlagHasSize,
 		Payload: []byte{1, 2, 3, 4, 5},
@@ -374,8 +374,8 @@ func TestChecksumIsBlindToZeroFFSwap(t *testing.T) {
 	c := testCodec()
 
 	raw, err := c.Encode(&Packet{
-		Source:    VPort{Type: StreamOldRVSec, Port: 15},
-		Dest:      VPort{Type: StreamOldRVSec, Port: 1},
+		Source:    VPort{Type: StreamRVSec, Port: 15},
+		Dest:      VPort{Type: StreamRVSec, Port: 1},
 		Type:      TypeData,
 		Flags:     FlagHasSize,
 		Signature: 0, // byte 5 is therefore zero
@@ -403,8 +403,8 @@ func TestChecksumIsBlindToZeroFFSwap(t *testing.T) {
 // endian somewhere internally.
 func TestByteOrderIsHonoured(t *testing.T) {
 	p := &Packet{
-		Source:    VPort{Type: StreamOldRVSec, Port: 15},
-		Dest:      VPort{Type: StreamOldRVSec, Port: 1},
+		Source:    VPort{Type: StreamRVSec, Port: 15},
+		Dest:      VPort{Type: StreamRVSec, Port: 1},
 		Type:      TypeData,
 		Flags:     FlagHasSize,
 		Signature: 0x11223344,
@@ -442,8 +442,8 @@ func TestByteOrderIsHonoured(t *testing.T) {
 func TestDecodeWorksWithoutKey(t *testing.T) {
 	c := testCodec()
 	raw, err := c.Encode(&Packet{
-		Source:  VPort{Type: StreamOldRVSec, Port: 15},
-		Dest:    VPort{Type: StreamOldRVSec, Port: 1},
+		Source:  VPort{Type: StreamRVSec, Port: 15},
+		Dest:    VPort{Type: StreamRVSec, Port: 1},
 		Type:    TypeData,
 		Flags:   FlagHasSize,
 		Payload: []byte("secret"),

@@ -99,7 +99,7 @@ func AnalyzeDatagram(data []byte) []Candidate {
 
 			// Solve for the base: the checksum is linear in it, so subtracting
 			// the base-zero checksum from the observed value yields it.
-			if p.Source.Type == StreamOldRVSec {
+			if p.Source.Type == StreamRVSec {
 				implied := p.Checksum - c.checksumWith(data[offset:offset+p.Size-1], 0)
 				if cand.SolvedBase && implied != cand.ChecksumBase {
 					cand.Consistent = false
@@ -200,7 +200,7 @@ func (c *Codec) SolveChecksumBase(packet []byte) (byte, bool) {
 	if len(packet) < headerSize+1 {
 		return 0, false
 	}
-	if DecodeVPort(packet[0]).Type != StreamOldRVSec {
+	if DecodeVPort(packet[0]).Type != StreamRVSec {
 		return 0, false
 	}
 	observed := packet[len(packet)-1]

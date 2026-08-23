@@ -19,27 +19,28 @@ import (
 )
 
 // StreamType identifies the logical stream a virtual port belongs to.
+//
+// The nine names are the client's own, contiguous at 0x1d31408-0x1d31468.
+// Earlier revisions carried Game, RVSecure and Relay beyond them, and spelled
+// stream 3 OldRVSec; none of those is attested in this binary.
 type StreamType uint8
 
 const (
 	StreamUnused StreamType = iota
 	StreamDO
 	StreamRV
-	StreamOldRVSec // carries RMC; payloads on this stream are encrypted
+	StreamRVSec // carries RMC; payloads on this stream are encrypted
 	StreamSBMGMT
 	StreamNAT
 	StreamSessionDiscovery
 	StreamNATEcho
 	StreamRouting
-	StreamGame
-	StreamRVSecure
-	StreamRelay
 )
 
 func (s StreamType) String() string {
 	names := [...]string{
-		"Unused", "DO", "RV", "OldRVSec", "SBMGMT", "NAT",
-		"SessionDiscovery", "NATEcho", "Routing", "Game", "RVSecure", "Relay",
+		"Unused", "DO", "RV", "RVSec", "SBMGMT", "NAT",
+		"SessionDiscovery", "NATEcho", "Routing",
 	}
 	if int(s) < len(names) {
 		return names[s]

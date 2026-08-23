@@ -224,8 +224,8 @@ func (c *Connection) identify(pid uint32, name string) {
 // client hands out per connection, and which one the game gets varies from one
 // boot to the next. Established from the capture of 2026-08-23 09:39 (both
 // ref/captures/20260823-093904-rdv.acbcap and the run log beside it): one
-// player's game ran its whole session on OldRVSec:15 while the other, after a
-// reconnect, ran on OldRVSec:14 -- CONNECT ticketed for principal 65537 on
+// player's game ran its whole session on RVSec:15 while the other, after a
+// reconnect, ran on RVSec:14 -- CONNECT ticketed for principal 65537 on
 // port 14, then every GameSession and ContactsExtensions call of that match on
 // port 14 -- and its own telemetry (TrackingExt.IsTrackingSessionActive) came
 // up the same substream. The secure endpoint opens exactly one substream per
@@ -611,7 +611,8 @@ func (h *Handshake) HandlePacket(ctx context.Context, r Responder, peer net.Addr
 		defer h.Registry.Remove(peer)
 		return h.reply(r, peer, h.ack(peer, p))
 	default:
-		// NATPING belongs to the traversal layer, which is not built yet.
+		// USER, ROUTE and RAW: the client neither sends nor expects them (see
+		// the PacketType comment in prudp), so they are dropped.
 		return nil
 	}
 }

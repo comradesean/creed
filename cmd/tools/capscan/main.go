@@ -208,7 +208,7 @@ func dumpPackets(records []gateway.Record, order binary.ByteOrder, base byte, ke
 			}
 
 			// Any encrypted payload is a chance to identify the key.
-			if len(p.RawPayload) > 0 && p.Type != prudp.TypeSyn && p.Source.Type == prudp.StreamOldRVSec {
+			if len(p.RawPayload) > 0 && p.Type != prudp.TypeSyn && p.Source.Type == prudp.StreamRVSec {
 				withData++
 				for _, k := range prudp.TryRC4Keys(p.RawPayload, keys) {
 					keyWins[string(k.Key)]++

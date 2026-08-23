@@ -20,7 +20,7 @@ func (p *Packet) transforms() bool {
 // encrypted reports whether the payload is RC4 encrypted. Only the secure
 // stream is.
 func (p *Packet) encrypted() bool {
-	return p.Source.Type == StreamOldRVSec
+	return p.Source.Type == StreamRVSec
 }
 
 // Unseal decrypts and decompresses p.RawPayload into p.Payload.

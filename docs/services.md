@@ -765,7 +765,7 @@ the log lines and the wrong assumption each fix overturned — is in
 [`findings-log.md`](findings-log.md)'s 2026-08-23 entries, per this project's split between what is
 true and how it came to be known. What they settled, which is what anyone touching this code needs:
 
-- **This server's own identity on the wire is a fixed `OldRVSec:1`**, not a mirror of whichever
+- **This server's own identity on the wire is a fixed `RVSec:1`**, not a mirror of whichever
   client it is answering: `serverVPort` is a real constant (`internal/gateway/rmc.go`), and a pushed
   packet's `Source` carries it while only `Dest` carries the target's vport. An ordinary response
   copies both fields from the inbound packet, so both happen to carry the client's vport there — a
@@ -813,7 +813,7 @@ server's own log, `runtime/logs/acbserver-20260823-060453.log`). Once two player
 their probes land in the emulator's reserved socket instead of the game's, which RPCS3's P2P thread
 logs as `Received a P2P packet with no bound target` — and the `dst_vport` values in those
 complaints are the first two bytes of a PRUDP header (`0x5151`, a NAT-stream probe; `0x313E`, the
-peer's `OldRVSec` connection attempt). The three emulator log lines that establish this, each from a
+peer's `RVSec` connection attempt). The three emulator log lines that establish this, each from a
 different subsystem and cross-checked against this server's record of what the client published,
 are quoted and decoded in [`findings-log.md`](findings-log.md)'s 2026-08-23 entries.
 

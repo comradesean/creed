@@ -65,7 +65,7 @@ checksum.
 
 A virtual port packs a stream type in the high nibble and a port number in the low nibble. Port 15
 is the player connection, port 14 is telemetry; each keeps independent sequence and signature state.
-RMC travels on stream type 3 (`OldRVSec`).
+RMC travels on stream type 3 (`RVSec`).
 
 Several packets may share one datagram.
 
@@ -275,6 +275,8 @@ out CONNECT  ACK                OldRVSec:1  -> OldRVSec:15  sess=0xf6 seq=1
 in  DATA     RELIABLE|NEED_ACK  OldRVSec:15 -> OldRVSec:1   sess=0xf6 seq=2
       Authentication.1 request callID=8, body: "comradesean"
 ```
+
+(The capture tool spelled stream 3 `OldRVSec` at the time; the client's own name for it is `RVSec`.)
 
 Two observations worth recording:
 
@@ -577,8 +579,8 @@ it.** `sendFragment` builds an ordinary response by setting its `Source` to the 
 happen to carry the client's vport, which reads as "source and dest share one value" if you only ever
 look at responses. `PushRequest` originally took that literally and stamped both fields with the
 target's vport. A follow-up two-player capture showed every ordinary exchange as
-`OldRVSec:15->OldRVSec:1` (client) and the mirror `OldRVSec:1->OldRVSec:15` (server) — this server's
-own identity on the wire is a fixed `OldRVSec:1`, confirmed across every connection checked, not the
+`RVSec:15->RVSec:1` (client) and the mirror `RVSec:1->RVSec:15` (server) — this server's
+own identity on the wire is a fixed `RVSec:1`, confirmed across every connection checked, not the
 same value as whichever client it's answering. The pushed datagrams were also carrying
 `Connection.SessionID`, which is last-SYN-wins across *both* the tracking and player virtual ports a
 client opens and was frequently `0` for the player substream by the time a push went out. Both are
@@ -611,16 +613,16 @@ with a hardcoded reliability.
 
 **A fourth bug, found while chasing "Join Friends shows UNREACHABLE": the route was never recorded
 for a client whose game substream came up on virtual port 14, so a push aimed at that player always
-failed.** `rememberPlayerRoute` originally skipped any RMC traffic arriving on `OldRVSec:14`, on the
+failed.** `rememberPlayerRoute` originally skipped any RMC traffic arriving on `RVSec:14`, on the
 assumption that 14 is the telemetry port and 15 the player port. That is the same wrong assumption
 the CONNECT ticket handling once made (see [services.md](services.md)'s Secure section), and it is wrong for the same reason:
 14 and 15 are not roles, they are two numbers the client hands out per connection, and which one the
 game gets varies from one boot to the next. Established from
 `ref/captures/20260823-093904-rdv.acbcap` and the run log beside it
 (`runtime/logs/acbserver-20260823-093904.log`): after a reconnect, player 65537's game presented its
-ticket in a CONNECT on `OldRVSec:14` and ran the entire session there -- every `GameSession`,
+ticket in a CONNECT on `RVSec:14` and ran the entire session there -- every `GameSession`,
 `ContactsExtensions` and `TrackingExt` call of the match -- while the other player's game ran on
-`OldRVSec:15` as usual. The secure endpoint opens exactly one substream per connection; the telemetry
+`RVSec:15` as usual. The secure endpoint opens exactly one substream per connection; the telemetry
 pseudo-user's own connection lives on the *auth* endpoint, into which nothing is ever pushed. With
 the exclusion in place, that player's `PlayerVPort` stayed zero, and when the joiner's
 `RequestProbeInitiation` arrived (09:44:32 in the log above), the push failed with
@@ -683,7 +685,7 @@ Three lines of the emulator's log settle it, and they come from different subsys
    `0x51`, destination virtual port `0x51` — stream type 5, `NAT`, port 1. That is a NAT probe, not
    a PlayStation Network packet; RPCS3's P2P thread is simply reading a datagram meant for the game
    and finding no PS3-level vport 0x5151 bound, because none ever will be. The rarer
-   `dst_vport = 12606` is `0x313E`: source `0x3E`, destination `0x31`, stream type 3 (`OldRVSec`) —
+   `dst_vport = 12606` is `0x313E`: source `0x3E`, destination `0x31`, stream type 3 (`RVSec`) —
    the peer's actual secure connection attempt, dropped the same way.
 
 So the two clients were reaching each other the whole time. Nothing was firewalled, nothing was

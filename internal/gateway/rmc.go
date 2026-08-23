@@ -321,12 +321,12 @@ var requestCallID atomic.Uint32
 // serverVPort is this server's own virtual port on the secure/RVSec stream,
 // confirmed from live two-player captures (see docs/services.md's
 // NATTraversalRelay section): every ordinary response is stamped
-// OldRVSec:1->OldRVSec:15, client requests the mirror image, across every
+// RVSec:1->RVSec:15, client requests the mirror image, across every
 // connection checked. It is not per-connection or negotiated -- it is a fixed
 // identity this server answers as, not something a client hands us -- which is
 // why it is a constant here rather than something remembered off a packet the
 // way the client's own vport is.
-var serverVPort = prudp.VPort{Type: prudp.StreamOldRVSec, Port: 1}
+var serverVPort = prudp.VPort{Type: prudp.StreamRVSec, Port: 1}
 
 // PushRequest sends a server-initiated RMC request into an already-open
 // connection, identified by principal ID rather than by address since the

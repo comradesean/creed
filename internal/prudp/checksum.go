@@ -24,7 +24,7 @@ func ChecksumBase(accessKey string) byte {
 // Only the secure stream contributes the title constant; the observed streams
 // on the PC build use zero. This mirrors Quazal's per-protocol settings table.
 func (c *Codec) setting(stream StreamType) byte {
-	if stream == StreamOldRVSec {
+	if stream == StreamRVSec {
 		return c.ChecksumBase
 	}
 	return 0

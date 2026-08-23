@@ -33,7 +33,7 @@ import (
 const accessKey = "HgBfd54p"
 
 // serverVPort is the virtual port the server answers on; both the game and the
-// overlay address it as OldRVSec:1.
+// overlay address it as RVSec:1.
 const serverVPort = 1
 
 // Conn is one PRUDP connection driven from the client's side, one call at a
@@ -89,8 +89,8 @@ func (c *Conn) Close() {
 	// matters when these tools are used alongside it.
 	c.seq++
 	_ = c.send(&prudp.Packet{
-		Source:     prudp.VPort{Type: prudp.StreamOldRVSec, Port: c.vport},
-		Dest:       prudp.VPort{Type: prudp.StreamOldRVSec, Port: serverVPort},
+		Source:     prudp.VPort{Type: prudp.StreamRVSec, Port: c.vport},
+		Dest:       prudp.VPort{Type: prudp.StreamRVSec, Port: serverVPort},
 		Type:       prudp.TypeDisconnect,
 		Flags:      prudp.FlagReliable | prudp.FlagNeedAck,
 		SessionID:  c.sessionID,
@@ -153,8 +153,8 @@ func (c *Conn) receive(deadline time.Time) ([]*prudp.Packet, error) {
 // ack mirrors a packet back, which is what stops the server retransmitting it.
 func (c *Conn) ack(p *prudp.Packet) error {
 	return c.send(&prudp.Packet{
-		Source:     prudp.VPort{Type: prudp.StreamOldRVSec, Port: c.vport},
-		Dest:       prudp.VPort{Type: prudp.StreamOldRVSec, Port: serverVPort},
+		Source:     prudp.VPort{Type: prudp.StreamRVSec, Port: c.vport},
+		Dest:       prudp.VPort{Type: prudp.StreamRVSec, Port: serverVPort},
 		Type:       p.Type,
 		Flags:      prudp.FlagAck,
 		SessionID:  c.sessionID,
@@ -188,8 +188,8 @@ func (c *Conn) await(want prudp.PacketType) (*prudp.Packet, error) {
 // CONNECT to carry.
 func (c *Conn) Syn() error {
 	if err := c.send(&prudp.Packet{
-		Source: prudp.VPort{Type: prudp.StreamOldRVSec, Port: c.vport},
-		Dest:   prudp.VPort{Type: prudp.StreamOldRVSec, Port: serverVPort},
+		Source: prudp.VPort{Type: prudp.StreamRVSec, Port: c.vport},
+		Dest:   prudp.VPort{Type: prudp.StreamRVSec, Port: serverVPort},
 		Type:   prudp.TypeSyn,
 		Flags:  prudp.FlagNeedAck,
 	}); err != nil {
@@ -232,8 +232,8 @@ func (r ConnectResult) OK() bool {
 // server issued; without them the CONNECT is empty.
 func (c *Conn) Connect(principal uint32, ticketBody, sessionKey []byte) (ConnectResult, error) {
 	connect := &prudp.Packet{
-		Source:              prudp.VPort{Type: prudp.StreamOldRVSec, Port: c.vport},
-		Dest:                prudp.VPort{Type: prudp.StreamOldRVSec, Port: serverVPort},
+		Source:              prudp.VPort{Type: prudp.StreamRVSec, Port: c.vport},
+		Dest:                prudp.VPort{Type: prudp.StreamRVSec, Port: serverVPort},
 		Type:                prudp.TypeConnect,
 		Flags:               prudp.FlagReliable | prudp.FlagNeedAck,
 		SessionID:           c.sessionID,
@@ -317,8 +317,8 @@ func (c *Conn) Call(proto rmc.ProtocolID, method uint32, body []byte) (*rmc.Mess
 
 	c.seq++
 	if err := c.send(&prudp.Packet{
-		Source:     prudp.VPort{Type: prudp.StreamOldRVSec, Port: c.vport},
-		Dest:       prudp.VPort{Type: prudp.StreamOldRVSec, Port: serverVPort},
+		Source:     prudp.VPort{Type: prudp.StreamRVSec, Port: c.vport},
+		Dest:       prudp.VPort{Type: prudp.StreamRVSec, Port: serverVPort},
 		Type:       prudp.TypeData,
 		Flags:      prudp.FlagReliable | prudp.FlagNeedAck,
 		SessionID:  c.sessionID,

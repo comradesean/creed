@@ -13,8 +13,8 @@ func TestAnalyzeRecoversChecksumBase(t *testing.T) {
 
 	enc := &Codec{ByteOrder: binary.LittleEndian, ChecksumBase: wantBase, RC4Key: []byte("CD&ML")}
 	raw, err := enc.Encode(&Packet{
-		Source:              VPort{Type: StreamOldRVSec, Port: 15},
-		Dest:                VPort{Type: StreamOldRVSec, Port: 1},
+		Source:              VPort{Type: StreamRVSec, Port: 15},
+		Dest:                VPort{Type: StreamRVSec, Port: 1},
 		Type:                TypeSyn,
 		Flags:               FlagNeedAck,
 		ConnectionSignature: 0xCAFEBABE,
@@ -57,8 +57,8 @@ func TestAnalyzeDistinguishesByteOrder(t *testing.T) {
 		var datagram []byte
 		for i := 0; i < 4; i++ {
 			raw, err := enc.Encode(&Packet{
-				Source:     VPort{Type: StreamOldRVSec, Port: 15},
-				Dest:       VPort{Type: StreamOldRVSec, Port: 1},
+				Source:     VPort{Type: StreamRVSec, Port: 15},
+				Dest:       VPort{Type: StreamRVSec, Port: 1},
 				Type:       TypeData,
 				Flags:      FlagHasSize,
 				SequenceID: uint16(i),
@@ -91,8 +91,8 @@ func TestAnalyzeDistinguishesByteOrder(t *testing.T) {
 func TestSolveChecksumBaseSinglePacket(t *testing.T) {
 	enc := &Codec{ByteOrder: binary.LittleEndian, ChecksumBase: 0x5A}
 	raw, err := enc.Encode(&Packet{
-		Source: VPort{Type: StreamOldRVSec, Port: 15},
-		Dest:   VPort{Type: StreamOldRVSec, Port: 1},
+		Source: VPort{Type: StreamRVSec, Port: 15},
+		Dest:   VPort{Type: StreamRVSec, Port: 1},
 		Type:   TypeSyn,
 	})
 	if err != nil {
@@ -135,8 +135,8 @@ func TestTryRC4KeysIdentifiesTheRightKey(t *testing.T) {
 	enc := &Codec{ByteOrder: binary.LittleEndian, ChecksumBase: 0x94, RC4Key: want}
 	payload := bytes.Repeat([]byte("an RMC message body. "), 12)
 	p := &Packet{
-		Source:     VPort{Type: StreamOldRVSec, Port: 15},
-		Dest:       VPort{Type: StreamOldRVSec, Port: 1},
+		Source:     VPort{Type: StreamRVSec, Port: 15},
+		Dest:       VPort{Type: StreamRVSec, Port: 1},
 		Type:       TypeData,
 		Flags:      FlagHasSize,
 		Payload:    payload,

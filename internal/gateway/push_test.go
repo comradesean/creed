@@ -32,7 +32,7 @@ func TestPushRequestToKnownConnection(t *testing.T) {
 	targetPeer := &net.UDPAddr{IP: net.ParseIP("192.168.1.50"), Port: 4000}
 	conn := h.Registry.Get(targetPeer)
 	conn.identify(65537, "mgnomad2")
-	conn.rememberPlayerRoute(prudp.VPort{Type: prudp.StreamOldRVSec, Port: 15}, 0xea)
+	conn.rememberPlayerRoute(prudp.VPort{Type: prudp.StreamRVSec, Port: 15}, 0xea)
 
 	r := &capturingResponder{}
 	body := []byte("prudp:/address=192.168.1.100;port=3658;PID=65536")
@@ -56,8 +56,8 @@ func TestPushRequestToKnownConnection(t *testing.T) {
 		t.Fatalf("decoded %d packets, want 1", len(packets))
 	}
 	p := packets[0]
-	if p.Dest != (prudp.VPort{Type: prudp.StreamOldRVSec, Port: 15}) {
-		t.Errorf("dest vport = %v, want OldRVSec:15 (the target's remembered vport)", p.Dest)
+	if p.Dest != (prudp.VPort{Type: prudp.StreamRVSec, Port: 15}) {
+		t.Errorf("dest vport = %v, want RVSec:15 (the target's remembered vport)", p.Dest)
 	}
 	if p.Source != serverVPort {
 		t.Errorf("source vport = %v, want %v (this server's own identity)", p.Source, serverVPort)
@@ -98,7 +98,7 @@ func TestPushRequestToKnownConnection(t *testing.T) {
 const MethodInitiateProbeForTest = 2
 
 // TestPushRequestToPlayerOnPort14 pushes into a client whose game substream
-// landed on OldRVSec:14 rather than :15. Both numbers are ordinary player
+// landed on RVSec:14 rather than :15. Both numbers are ordinary player
 // ports -- which one the game gets is the client's own choice and varies from
 // one boot to the next (see rememberPlayerRoute) -- and treating 14 as
 // telemetry left the route unset, so every peer introduction aimed at that
@@ -109,7 +109,7 @@ func TestPushRequestToPlayerOnPort14(t *testing.T) {
 	peer := &net.UDPAddr{IP: net.ParseIP("192.168.1.121"), Port: 58342}
 	conn := h.Registry.Get(peer)
 	conn.identify(65537, "mgnomad2")
-	conn.rememberPlayerRoute(prudp.VPort{Type: prudp.StreamOldRVSec, Port: 14}, 0x54)
+	conn.rememberPlayerRoute(prudp.VPort{Type: prudp.StreamRVSec, Port: 14}, 0x54)
 
 	r := &capturingResponder{}
 	connected, err := h.PushRequest(context.Background(), r, 65537, rmc.ProtoNATTraversalRelay, MethodInitiateProbeForTest, nil)
@@ -127,8 +127,8 @@ func TestPushRequestToPlayerOnPort14(t *testing.T) {
 	if len(packets) != 1 {
 		t.Fatalf("decoded %d packets, want 1", len(packets))
 	}
-	if got := packets[0].Dest; got != (prudp.VPort{Type: prudp.StreamOldRVSec, Port: 14}) {
-		t.Errorf("dest vport = %v, want OldRVSec:14 (the port the target's own traffic arrived on)", got)
+	if got := packets[0].Dest; got != (prudp.VPort{Type: prudp.StreamRVSec, Port: 14}) {
+		t.Errorf("dest vport = %v, want RVSec:14 (the port the target's own traffic arrived on)", got)
 	}
 	if got := packets[0].SessionID; got != 0x54 {
 		t.Errorf("session ID = %#x, want 0x54", got)
@@ -147,7 +147,7 @@ func TestByPIDPrefersAPushableConnection(t *testing.T) {
 
 	live := h.Registry.Get(&net.UDPAddr{IP: net.ParseIP("192.168.1.121"), Port: 4101})
 	live.identify(65537, "mgnomad2")
-	live.rememberPlayerRoute(prudp.VPort{Type: prudp.StreamOldRVSec, Port: 14}, 0x54)
+	live.rememberPlayerRoute(prudp.VPort{Type: prudp.StreamRVSec, Port: 14}, 0x54)
 
 	for i := 0; i < 20; i++ {
 		got, ok := h.Registry.ByPID(65537)
@@ -203,7 +203,7 @@ func TestPushRequestBeforeAnyTrafficSeen(t *testing.T) {
 // while the orphan has been silent since its game died.
 func TestByPIDPrefersTheMostRecentlyHeardConnection(t *testing.T) {
 	h := NewHandshake(prudp.NewCodec("HgBfd54p", []byte("CD&ML")), nil)
-	route := prudp.VPort{Type: prudp.StreamOldRVSec, Port: 15}
+	route := prudp.VPort{Type: prudp.StreamRVSec, Port: 15}
 
 	orphan := h.Registry.Get(&net.UDPAddr{IP: net.ParseIP("172.18.0.1"), Port: 45966})
 	orphan.identify(65536, "comradesean")
