@@ -569,11 +569,11 @@ shape `GetInvitationsReceived` hands back (minus the outer list), echoed to say 
 accepted.
 
 **Invitations are held in memory, not pushed.** `SendInvitation` records the invite against the
-recipient's principal; nothing calls back into the recipient's client to announce it, since the
-server-to-client transport this project anticipates (see the `NATTraversalRelay` section above) is
-still unused. A recipient only learns of an invite the next time their client calls
-`GetInvitationsReceived` — this server does not yet know whether the retail client polls that on its
-own or only when a player opens some invitations screen.
+recipient's principal; nothing calls back into the recipient's client to announce it — the
+server-to-client transport (see the `NATTraversalRelay` section above) is not used for invitations.
+A recipient only learns of an invite the next time their client calls `GetInvitationsReceived` —
+and no client has ever called `SendInvitation` or `GetInvitationsReceived` in any session logged,
+which the next subsection explains.
 
 **Accepting does not complete a join.** `AcceptInvitation` only clears the invitation server-side.
 Actually joining the session needs the host's addresses, which come from `GetSession` (implemented,
@@ -582,6 +582,53 @@ behalf.
 
 **DeclineInvitation (18) and CancelInvitation (19) are not implemented.** Both are simple by the same
 reference (mark-and-notify, no reply payload), but nothing calls them yet.
+
+### The in-game Invite button never reaches this server — established 2026-08-23
+
+Play → Private Match → Invite → [select friend] → Invite sends a **PlayStation-system invite
+through `sceNpBasic`, not an RMC call**, so nothing this server does can influence its delivery
+or make it actionable. Both halves are proven:
+
+**Live.** RPCS3's own log for the session whose server half is
+`runtime/logs/acbserver-20260823-095535.log` shows `mp_scimitar_fin.self` booted at +0:01:45 and
+the Invite button producing, at +0:02:59.705 and again at +0:04:07.069 (≈10:01:46Z and ≈10:02:53Z),
+on `TaskThread2`:
+
+```
+sceNpBasicSendMessageGui(msg=*0x51535db8, containerId=4294967295)
+  msgId: 0, mainType: 3, subType: 1, msgFeatures: 983042, count: 1
+  subject: "INVITE"
+  body: "comradesean invites you to play AC Brotherhood."
+```
+
+`mainType` 3 is `SCE_NP_BASIC_MESSAGE_MAIN_TYPE_INVITE`. The lines are quoted here rather than
+cited by path because RPCS3 overwrites its log on every launch and the rotated copy is held by the
+running emulator. The matching server log covers 09:55:35–10:16:28Z and the calls around those
+instants are ordinary session setup (`CreateSession`, `RegisterURLs`, `AddParticipants`,
+`ContactsExtensions.RetrieveGameSessionFromContact`, `SonyNP.LookupSceNpIds`) — no
+`SendInvitation`, no `GetInvitationsReceived`, no `GlobalNotificationEvent` (0x0E), nothing
+invite-shaped; `ref/captures/20260823-095535-rdv.acbcap` decodes completely (345/345 encrypted
+payloads with the known key), so nothing is hiding undecoded. No other log ever recorded carries
+an invitation call either.
+
+**Binary.** `mp_scimitar_fin.elf` imports `sceNpBasicSendMessageGui` (FNID `0x01fbbc9b`, import
+table entry at runtime `0x1b5b928`, stub at `0x1b5a218`) and calls it from **exactly one site**,
+`0x14ba85c`, in a function at `0x14ba830` that passes the prepared message structure (`this+0x198`)
+and containerId `-1` — the precise call the live log shows. The receive side is the same API
+family: the game registers `sceNpBasicRegisterContextSensitiveHandler` (FNID `0x4026eac5`, stub
+`0x1b5a368`) from `0x13bdc98` and `0x13bddac`, which is how a PS3 title is told the user accepted
+an invite from the XMB.
+
+**So the recipient's missing accept-UI is an RPCS3/RPCN gap, not a missing server trigger.** The
+invite travels game → `sceNpBasicSendMessageGui` → RPCN → recipient's RPCS3, and acting on it is
+the system software's job — on hardware, the XMB message inbox boots the game into the session.
+No Quazal message is involved at any point, and a `GlobalNotificationEvent` push would not help:
+the accept-UI the recipient lacks is system-level, outside the game process this server talks to.
+A fix belongs in RPCS3's `sceNpBasic` emulation or RPCN, not here. Meanwhile the recipient is not
+stranded: Join Friends reaches the same session by hand through `SearchSessions` →
+`RequestProbeInitiation` (see the `NATTraversalRelay` section). *Inferred:* an accepted invite
+would complete its join through that same `GameSession`/`NATTraversalRelay` flow, since the invite
+message itself carries no addressing a peer could use.
 
 ### Discovery — GetSession and SearchSessions, implemented
 

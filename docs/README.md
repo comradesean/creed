@@ -118,6 +118,10 @@ shipped at a fixed path in this repo; point `ACB_CXB_REFERENCE` at one to re-ver
 **Finding somebody else's session works now**: `SearchSessions`, `GetSession`, `SendInvitation`,
 `GetInvitationsReceived` and `AcceptInvitation` are all implemented (see
 [services.md](services.md)'s GameSession section for what each answers and how matching is decided).
+Note that the in-game Invite button uses none of them: it sends a PlayStation-system invite through
+`sceNpBasicSendMessageGui`, entirely outside this server (established 2026-08-23 — see services.md's
+"The in-game Invite button never reaches this server"), so making that invite actionable on the
+recipient's side is RPCS3/RPCN's job, not this project's.
 
 `NATTraversalRelay` now introduces two peers too (see [services.md](services.md)'s NATTraversalRelay
 section) -- this is what was actually behind both the stuck matchmaking and every contact reading
