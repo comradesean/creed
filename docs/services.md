@@ -429,7 +429,57 @@ eventually handed, and is the last thing the server does before two peers talk d
 
 **LeaveSession** and **AbandonSession** take a session key and return nothing.
 
-### Discovery — the shapes, recovered but not yet implemented
+### Invitations — SendInvitation, GetInvitationsReceived, AcceptInvitation
+
+Shapes are `ref/acb-rdv`'s `GameSessionService.cs`, the same *inferred, not fact* source as
+`GetSession`/`SearchSessions` above — no PS3-binary or wire corroboration yet.
+
+**SendInvitation(GameSessionInvitation invitation)** returns nothing:
+
+```
+u32              session type identifier
+u32              session identifier
+u32              count, then that many u32 recipient principals
+string           message
+```
+
+**GetInvitationsReceived(u32 sessionType, ResultRange range)** answers with the caller's pending
+invitations, most recent first:
+
+```
+request:  u32 sessionType, u32 rangeOffset, u32 rangeSize
+response: u32 count, then that many {
+              u32     session type identifier
+              u32     session identifier
+              u32     sender principal
+              string  message
+              u64     creation time (Quazal DateTime, see HermesPlayerStats' packDateTime)
+          }
+```
+
+`sessionType` of 0 is treated as "any type" and a range `size` of 0 as "no limit", by analogy with
+`SearchSessions`' own query-mode convention — neither is confirmed against a capture.
+
+**AcceptInvitation(GameSessionInvitationReceived invitation)** returns nothing, and takes the same
+shape `GetInvitationsReceived` hands back (minus the outer list), echoed to say which invite was
+accepted.
+
+**Invitations are held in memory, not pushed.** `SendInvitation` records the invite against the
+recipient's principal; nothing calls back into the recipient's client to announce it, since the
+server-to-client transport this project anticipates (see the `NATTraversalRelay` section above) is
+still unused. A recipient only learns of an invite the next time their client calls
+`GetInvitationsReceived` — this server does not yet know whether the retail client polls that on its
+own or only when a player opens some invitations screen.
+
+**Accepting does not complete a join.** `AcceptInvitation` only clears the invitation server-side.
+Actually joining the session needs the host's addresses, which come from `GetSession` — still
+unimplemented (see below) — so there is currently no path from "accepted" to "connected" without
+`GetSession` (or `SearchSessions`) also existing.
+
+**DeclineInvitation (18) and CancelInvitation (19) are not implemented.** Both are simple by the same
+reference (mark-and-notify, no reply payload), but nothing calls them yet.
+
+### Discovery — GetSession and SearchSessions, implemented
 
 The response dispatcher is `0x14a3db0`, whose 23-entry jump table at `0x014a3e44` is indexed by
 method − 1. The request encoders are `0x14a2a60` (method 6) and `0x14a4f58` (method 7).
@@ -455,7 +505,24 @@ SearchSessions (7)  request:  u32 A, u32 B, u32 count, count x { u32 id, u32 val
 ```
 
 **The query is a flat list of equality pairs.** There is no comparison operator, no range and no
-result limit anywhere in the request — the encoder writes nothing else.
+result limit anywhere in the request — the encoder writes nothing else. What "matches" means for
+this server is therefore its own decision rather than something the wire format states; the handler
+(`(*Session).matchesQuery` in `internal/services/gamesession.go`) follows `ref/acb-rdv`'s
+`GameSessionService`'s own `CheckQuery`, translated onto this project's independently-established
+attribute vocabulary: exact equality on `AttrGameMode` (`0x6C`) and `AttrSessionType` (`0x6E`) when
+the query names them, a *minimum* rather than exact match on `AttrRequiredFreeSlots` (`0x6D`) since
+its own doc comment says it is "the mode's capacity less the caller's party size" — a requirement,
+not a target — and a session never matches its own host. That minimum-free-slots check is also what
+keeps a private session out of search results with no separate privacy check: a private session
+carries zero public capacity, so it can never satisfy a non-zero requirement. `AttrLevelBandMin`/`Max`
+(`0x69`/`0x6A`) appear in captured queries but their matching semantics are unconfirmed — do they
+describe the searching player's own band, or an acceptable range? — so they are not filtered on;
+a search may return sessions a stricter level match would have excluded. Any other parameter is
+ignored when the session does not carry that attribute at all, rather than treated as a mismatch.
+
+`GetSession` has no field saying which slot pool the caller wanted, so when a session is full, which
+of `GameSession_NoPublicSlotLeft` / `GameSession_NoPrivateSlotLeft` it answers with is inferred from
+the same privacy-is-the-slot-split shape: no public capacity at all means it is a private session.
 
 `A` is hardcoded to 1 (`0x13b6020`). `B` is the query mode, attribute 0 lifted out of the property
 list at `0x13b607c`; the client refuses to issue the search at all while it is still zero
@@ -464,7 +531,7 @@ list at `0x13b607c`; the client refuses to issue the search at all while it is s
 **There is no NAT-compatibility filter on search results.** The client probes connectivity itself
 afterwards, launching `TaskRDV2_QOS` and `TaskRDV2_ProbeSession` once a search returns.
 
-## NATTraversalRelay, 0x03 — confirmed, shape unknown
+## NATTraversalRelay, 0x03 — implemented, shape partly confirmed
 
 **The identifier is confirmed, by the same recipe that settled `SonyNP`** (see
 [`methodology.md`](methodology.md) §2.3): `mp_scimitar_fin.elf` has 42 calls to `SetProtocolID`
@@ -473,41 +540,103 @@ immediately between them (`0x14c47a4`) takes its `__FILE__` argument from a TOC 
 the string `src/Common/NATTraversalRelayProtocol.cpp` — read directly out of the binary, not
 inferred. This is now a fact, not a guess: protocol `0x03` is `NATTraversalRelay`.
 
-**The method shapes are not confirmed.** No DDL tree exists for this protocol in any of the three
-binaries (checked all three; see §2.2's limit), so there is no packet-free way to recover method IDs
-or bodies the way there was for `SonyNP`. `ref/acb-rdv`'s `NATTraversalService.cs` has a full
-implementation — protocol ID **3**, matching the binary exactly — describing a two-method
-introduction handshake:
+**Method 1, `RequestProbeInitiation`, is now confirmed live.** A two-player capture
+(`ref/captures/20260823-052809-rdv.acbcap`, taken while `SearchSessions`/`GetSession` were already
+working but this protocol was not) shows the client calling `NATTraversalRelay.1` repeatedly and
+getting back `0x80010009` — this server's stock "no handler" error — every time, while matchmaking
+sat stuck at 1/6 and a contact's session read `UNREACHABLE` regardless of `ContactsExtensions`
+correctly reporting them as playing. That is what identified this as the actual blocker behind both
+symptoms, not just an inference from the binary.
+
+**The full shape is still `ref/acb-rdv`'s alone.** No DDL tree exists for this protocol in any of the
+three binaries (checked all three; see §2.2's limit), so there is no packet-free way to recover method
+IDs or bodies the way there was for `SonyNP`, and the request body's exact contents beyond "some
+target URLs" have not been decoded byte-for-byte against the capture. `ref/acb-rdv`'s
+`NATTraversalService.cs` describes a two-method introduction handshake, now implemented here as
+described:
 
 - **Method 1, `RequestProbeInitiation`** (client→server): `qlist<string> TargetUrls`, empty response.
-  The server looks up which of those URLs belongs to a currently-connected client.
+  Implemented in `internal/services/nattraversal.go`. For each target URL whose `PID` parameter names
+  a currently-connected principal (other than the caller), the server looks up the caller's own
+  registered station (`Stations.ByPID`, the same one `GameSession.RegisterURLs` populates) and pushes
+  method 2 to the target.
 - **Method 2, `InitiateProbe`** (server→client, not a response — a server-initiated request on the
-  same protocol): one `StationUrl`, the *original caller's* address, sent to whichever target was
-  found connected.
+  same protocol): one `StationUrl` string, the *original caller's* address, sent to whichever target
+  was found connected.
 
-This shape is **inferred, not fact**: it comes from the PC reference server alone, with no PS3-binary
-or wire corroboration yet. Per this project's own standard for that source (§1, "misleads by being
-another build"), a response copied from `ref/acb-rdv` has worked before and been wrong before, and
-this one hasn't been tested either way. This server's transport layer already anticipates exactly
-this mechanism — `internal/rmc/message.go`'s `Codec.EncodeRequest` doc comment: *"The server calls
-into the client for notifications and for NAT probe initiation"* — unused so far.
+**Pushing method 2 needed new transport plumbing, since nothing in this server had ever sent an
+unsolicited request into an open connection before.** `internal/rmc/message.go`'s
+`Codec.EncodeRequest` already built the message bytes but nothing called it; `internal/gateway`
+gained the rest:
 
-**Next step to move this from inferred to confirmed:** capture a real two-player session-join attempt
-(`capture.md`) and check it with `cmd/tools/capscan` for protocol `0x03` traffic, the same way any
-other call's shape gets settled against the live client.
+- `Connection.PlayerVPort`/`PlayerSessionID`, remembered (`rememberPlayerRoute`) the first time that
+  substream's own RMC traffic is seen -- *not* at SYN, whose `SessionID` field is always zero; the
+  real value only appears once CONNECT has finished, which this took a capture to notice (see below) --
+  since there is no other way to learn which virtual port and session ID a given client is using
+  before pushing something unsolicited into its connection.
+- `Registry.ByPID`, a scan for the live connection currently authenticated as a given principal —
+  the address-keyed `Get`/`Lookup` that answer every other packet don't help when the caller only
+  knows *who*, not *where*.
+- `Handshake.PushRequest`, which builds the framing `sendFragment` already uses for ordinary
+  responses (signature, sequence number, RC4 sealing) around an `EncodeRequest` payload instead,
+  addressed to the target's remembered player route rather than to whoever sent the packet being
+  answered — there is no such packet here.
+
+**The first version of this shipped with the addressing backwards, and only a live capture caught
+it.** `sendFragment` builds an ordinary response by setting its `Source` to the *inbound* packet's
+`Dest` and its `Dest` to the inbound packet's `Source` — so for a genuine response, both fields
+happen to carry the client's vport, which reads as "source and dest share one value" if you only ever
+look at responses. `PushRequest` originally took that literally and stamped both fields with the
+target's vport. A follow-up two-player capture showed every ordinary exchange as
+`OldRVSec:15->OldRVSec:1` (client) and the mirror `OldRVSec:1->OldRVSec:15` (server) — this server's
+own identity on the wire is a fixed `OldRVSec:1`, confirmed across every connection checked, not the
+same value as whichever client it's answering. The pushed datagrams were also carrying
+`Connection.SessionID`, which is last-SYN-wins across *both* the tracking and player virtual ports a
+client opens and was frequently `0` for the player substream by the time a push went out. Both are
+fixed: `serverVPort` is now a real constant (`internal/gateway/rmc.go`), and `PlayerSessionID` is
+recorded separately from the shared, ordinary-response-only `SessionID` field. The client's silent
+non-response — no error, just the packet retransmitting forever with no ack, exactly this project's
+usual shape for a mis-sized or misaddressed reply (see field-semantics.md's "A short read saturates.
+It does not fault.") — was the only symptom visible without decoding the wire format explicitly, which
+is why this took a capture to find rather than showing up as an obvious failure. The session ID fix
+above was found the same way and at the same time: the corrected addressing alone still showed
+`sess=0x00` on every pushed packet, traced back to `Connection.SessionID` never having a real value at
+the point a push needed it (`onSyn` runs before CONNECT, so its `p.SessionID` is always zero) --
+`rememberPlayerRoute` moved to capture it off actual DATA traffic instead, where it is stable and
+correct.
+
+**Even with addressing and session ID both correct, the client still never acknowledged the push --
+which is what led to checking `ref/acb-rdv`'s own `RMC.SendRequest`/`SendRequestPacket` (`RMC.cs`)
+rather than continuing to guess from captures alone.** It sends exactly this kind of push with
+`FLAG_NEED_ACK` but deliberately *without* `FLAG_RELIABLE` -- confirmed by reading `MakeAndSend`,
+which only adds `FLAG_RELIABLE` (and switches to the reliable sequence counter) on its fragmented/large
+branch, never on the small-message branch a single `StationUrl` string always takes. `PushRequest`
+had hardcoded `reliable: true`, which draws the outgoing sequence number from the wrong of the two
+independently-numbered substreams (see `substream`'s own doc comment in `handshake.go`) -- the retail
+client waits for a sequence number on the *unreliable* stream that a reliably-numbered packet will
+never supply, so it keeps retransmitting with no ack, indistinguishable from the earlier addressing
+bug purely by symptom. `PushRequest` now calls `sendRMC` -- the same small-vs-large, reliable-vs-not
+decision every ordinary response already goes through -- instead of calling `sendFragment` directly
+with a hardcoded reliability.
+
+Unit tests (`internal/gateway/push_test.go`) assert the exact addressing and reliability both bugs got
+wrong -- source vport, dest vport, session ID, and the RELIABLE flag's absence all checked
+individually, not just that the payload round-trips -- as well as confirming the pushed datagram
+decodes back through the same codec a real client would use, correctly RC4-sealed, to the exact
+protocol/method/body pushed. **What is still not confirmed is what the retail client does upon
+receiving a correctly-addressed, correctly-flagged one** — whether it attempts a direct connection to
+the address in the payload, and whether that succeeds. That is the next thing to verify against a live
+two-player session.
 
 ## Not yet implemented
 
-A player can host a session and play. Finding somebody else's is what remains:
+A player can host a session, and another can find and fetch it with `SearchSessions`/`GetSession`
+(see above) or clear an invite with `AcceptInvitation` — none of those three complete a join by
+themselves, since the peer handoff itself is client-side from here:
 
-- `GameSession.SearchSessions` (7) and `GetSession` (6) — shapes above, handlers not written
-- `GameSession.SendInvitation` (12) and the accept, decline and cancel calls
-- `GameSession.GetInvitationsReceived` (14) — lists a player's pending invitations by session type
-  and result range; *inferred, not fact*, from `ref/acb-rdv`'s `GameSessionService.cs` (method
-  dispatch and request/response shape), with no PS3-binary or wire corroboration yet
+- `GameSession.DeclineInvitation` (18) and `CancelInvitation` (19) — `SendInvitation`,
+  `GetInvitationsReceived` and `AcceptInvitation` are implemented, see above
 - `GameSession.MigrateSession` (4) — surviving the host leaving
-- `NATTraversalRelay` (0x03) — introducing two peers so they can reach each other; protocol ID
-  confirmed, method shapes inferred only, see above
 - `GlobalNotificationEvent` (0x0E) — server-initiated messages, which nothing currently sends
 - `RichPresence` (0x6D) — confirmed registered by `mp_scimitar_fin.elf` (see
   [field-semantics.md](field-semantics.md)'s "Register-taking call sites"), no handler written and

@@ -114,9 +114,17 @@ codec, and the whole format round-trips byte for byte against a PC 1.05 referenc
 shipped at a fixed path in this repo; point `ACB_CXB_REFERENCE` at one to re-verify -- see
 [`internal/settings/reference_test.go`](../internal/settings/reference_test.go)).
 
-Not yet working: finding somebody else's session. `SearchSessions`, `GetSession` and the invitation
-calls are unimplemented, as is the NAT traversal that introduces two peers. Until those exist a
-session is visible only to the player hosting it.
+**Finding somebody else's session works now**: `SearchSessions`, `GetSession`, `SendInvitation`,
+`GetInvitationsReceived` and `AcceptInvitation` are all implemented (see
+[services.md](services.md)'s GameSession section for what each answers and how matching is decided).
+
+`NATTraversalRelay` now introduces two peers too (see [services.md](services.md)'s NATTraversalRelay
+section) -- this is what was actually behind both the stuck matchmaking and every contact reading
+`UNREACHABLE`, confirmed against a live capture rather than only inferred from the binary. What is
+still unverified is what the retail client does once it receives that introduction: whether it
+attempts a direct connection and whether that succeeds is the next thing to check against a real
+two-player session. `ContactsExtensions.RetrieveGameSessionFromContact` correctly reports a contact's
+session once they're in one.
 
 Not started: host migration, and the peer-to-peer gameplay traffic, which never passes through the
 server.

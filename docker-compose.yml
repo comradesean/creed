@@ -39,6 +39,11 @@ services:
       - ACB_DB=/app/data/acbserver.sqlite
       - ACB_LOG_DIR=/app/logs
       - ACB_UPLAY_CATALOG=/app/assets/uplay/catalog.json
+    # -capture has no env equivalent (unlike the vars above), so it has to be
+    # set here rather than in .env. Writes every raw datagram to
+    # ./ref/captures, already mounted below.
+    command:
+      - "-capture=/app/captures"
     volumes:
       # Mounting assets/ whole means an extracted Uplay content mirror
       # (gitignored, not shipped in the image) is picked up with no rebuild.

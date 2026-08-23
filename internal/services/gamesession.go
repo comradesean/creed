@@ -2,7 +2,9 @@ package services
 
 import (
 	"fmt"
+	"sort"
 	"sync"
+	"time"
 
 	"github.com/comradesean/acb-server/internal/qtypes"
 	"github.com/comradesean/acb-server/internal/rmc"
@@ -10,16 +12,19 @@ import (
 
 // GameSession method IDs.
 const (
-	MethodCreateSession      = 1
-	MethodUpdateSession      = 2
-	MethodMigrateSession     = 4
-	MethodLeaveSession       = 5
-	MethodGetSession         = 6
-	MethodSearchSessions     = 7
-	MethodAddParticipants    = 8
-	MethodRemoveParticipants = 9
-	MethodRegisterURLs       = 21
-	MethodAbandonSession     = 23
+	MethodCreateSession          = 1
+	MethodUpdateSession          = 2
+	MethodMigrateSession         = 4
+	MethodLeaveSession           = 5
+	MethodGetSession             = 6
+	MethodSearchSessions         = 7
+	MethodAddParticipants        = 8
+	MethodRemoveParticipants     = 9
+	MethodSendInvitation         = 12
+	MethodGetInvitationsReceived = 14
+	MethodAcceptInvitation       = 17
+	MethodRegisterURLs           = 21
+	MethodAbandonSession         = 23
 )
 
 // Session attributes. A session is described entirely by numbered properties
@@ -202,6 +207,58 @@ func (s *Session) setOccupancy() {
 	s.SetAttribute(AttrCurrentPrivateSlots, uint32(len(s.Private)))
 }
 
+// matchesQuery reports whether a session satisfies a SearchSessions query.
+//
+// The wire format is a flat list of equality pairs with no comparison
+// operator (see docs/services.md's "Discovery" section), so what "matches"
+// means for anything beyond plain equality is a server-side decision, not
+// something recoverable from the client. This follows ref/acb-rdv's
+// GameSessionService's own CheckQuery, translated onto this project's own
+// (independently established) attribute vocabulary:
+//
+//   - a session never matches its own host
+//   - AttrGameMode and AttrSessionType must match exactly, when the query
+//     names them
+//   - AttrRequiredFreeSlots is a minimum, not a target -- its own doc comment
+//     says it is "the mode's capacity less the caller's party size", i.e. how
+//     much room the searching party needs, so the session must have at least
+//     that many free public slots rather than exactly that many. This is also
+//     what excludes private sessions from search results with no separate
+//     privacy check: a private session carries zero public capacity, so it
+//     never has enough free public slots to satisfy any non-zero requirement.
+//   - AttrLevelBandMin/Max appear in captured queries but their matching
+//     semantics are unconfirmed (do they describe the searching player's own
+//     band, or an acceptable range?), so they are not filtered on here --
+//     a search may return sessions a stricter level match would have excluded
+//   - every other parameter is ignored if the session does not carry that
+//     attribute at all, rather than treated as a mismatch, since a field this
+//     server does not yet stamp on a session should not make it unfindable
+func (s *Session) matchesQuery(callerPID uint32, params []SessionAttribute) bool {
+	if s.HostPID == callerPID {
+		return false
+	}
+
+	maxPublic, _ := s.Attribute(AttrMaxPublicSlots)
+	curPublic, _ := s.Attribute(AttrCurrentPublicSlots)
+	freePublic := maxPublic - curPublic
+
+	for _, p := range params {
+		switch p.ID {
+		case AttrRequiredFreeSlots:
+			if freePublic < p.Value {
+				return false
+			}
+		case AttrLevelBandMin, AttrLevelBandMax:
+			// Unconfirmed semantics; not filtered on, see doc comment above.
+		default:
+			if value, ok := s.Attribute(p.ID); ok && value != p.Value {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // Sessions holds every live session.
 type Sessions struct {
 	mu     sync.Mutex
@@ -246,6 +303,30 @@ func (s *Sessions) ByHost(pid uint32) (*Session, bool) {
 	return nil, false
 }
 
+// ByParticipant returns the session a player is in, whether hosting or
+// joined, public or private.
+func (s *Sessions) ByParticipant(pid uint32) (*Session, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, session := range s.byID {
+		if session.HostPID == pid {
+			return session, true
+		}
+		for _, p := range session.Public {
+			if p == pid {
+				return session, true
+			}
+		}
+		for _, p := range session.Private {
+			if p == pid {
+				return session, true
+			}
+		}
+	}
+	return nil, false
+}
+
 // Remove deletes a session.
 func (s *Sessions) Remove(id uint32) {
 	s.mu.Lock()
@@ -265,19 +346,79 @@ func (s *Sessions) All() []*Session {
 	return out
 }
 
+// Invitation is a pending GameSession invite: who sent it, which session it
+// points at, and the message that came with it.
+type Invitation struct {
+	TypeID    uint32
+	SessionID uint32
+	SenderPID uint32
+	Message   string
+	Created   time.Time
+}
+
+// Invitations holds pending invites, one list per recipient.
+//
+// Nothing here pushes an invite to its recipient -- the transport this server
+// anticipates for the server calling into a client exists but is unused (see
+// docs/services.md's GameSessionService section) -- so an invitation sits
+// here until the recipient polls for it with GetInvitationsReceived. This is
+// deliberately in-memory rather than in the player database, the same way
+// Sessions is: an invite to a session that does not survive a restart is
+// meaningless once the session itself is gone.
+type Invitations struct {
+	mu          sync.Mutex
+	byRecipient map[uint32][]Invitation
+}
+
+// NewInvitations returns an empty registry.
+func NewInvitations() *Invitations {
+	return &Invitations{byRecipient: make(map[uint32][]Invitation)}
+}
+
+// Add records an invitation for a recipient.
+func (i *Invitations) Add(recipient uint32, inv Invitation) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.byRecipient[recipient] = append(i.byRecipient[recipient], inv)
+}
+
+// For returns a recipient's pending invitations.
+func (i *Invitations) For(recipient uint32) []Invitation {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return append([]Invitation(nil), i.byRecipient[recipient]...)
+}
+
+// Remove drops one invitation, matched by session key and sender, and
+// reports whether one was found.
+func (i *Invitations) Remove(recipient, typeID, sessionID, sender uint32) bool {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+
+	list := i.byRecipient[recipient]
+	for idx, inv := range list {
+		if inv.TypeID == typeID && inv.SessionID == sessionID && inv.SenderPID == sender {
+			i.byRecipient[recipient] = append(list[:idx], list[idx+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
 // GameSessionService implements protocol 0x2A.
 //
 // This is matchmaking. A player creates a session, others search for it and
 // join, and the server hands joiners the host's addresses. Gameplay itself is
 // peer-to-peer and never passes through here.
 type GameSessionService struct {
-	Sessions *Sessions
-	Stations *Stations
+	Sessions    *Sessions
+	Stations    *Stations
+	Invitations *Invitations
 }
 
 // NewGameSessionService builds the service.
 func NewGameSessionService(sessions *Sessions, stations *Stations) *GameSessionService {
-	return &GameSessionService{Sessions: sessions, Stations: stations}
+	return &GameSessionService{Sessions: sessions, Stations: stations, Invitations: NewInvitations()}
 }
 
 // Service returns the RMC registration.
@@ -285,25 +426,33 @@ func (g *GameSessionService) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoGameSession,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodCreateSession:      g.createSession,
-			MethodAddParticipants:    g.addParticipants,
-			MethodRemoveParticipants: g.removeParticipants,
-			MethodUpdateSession:      g.updateSession,
-			MethodLeaveSession:       g.leaveSession,
-			MethodAbandonSession:     g.leaveSession,
-			MethodRegisterURLs:       g.registerURLs,
+			MethodCreateSession:          g.createSession,
+			MethodGetSession:             g.getSession,
+			MethodSearchSessions:         g.searchSessions,
+			MethodAddParticipants:        g.addParticipants,
+			MethodRemoveParticipants:     g.removeParticipants,
+			MethodUpdateSession:          g.updateSession,
+			MethodLeaveSession:           g.leaveSession,
+			MethodAbandonSession:         g.leaveSession,
+			MethodRegisterURLs:           g.registerURLs,
+			MethodSendInvitation:         g.sendInvitation,
+			MethodGetInvitationsReceived: g.getInvitationsReceived,
+			MethodAcceptInvitation:       g.acceptInvitation,
 		},
 		Names: map[uint32]string{
-			MethodCreateSession:      "CreateSession",
-			MethodUpdateSession:      "UpdateSession",
-			MethodMigrateSession:     "MigrateSession",
-			MethodLeaveSession:       "LeaveSession",
-			MethodGetSession:         "GetSession",
-			MethodSearchSessions:     "SearchSessions",
-			MethodAddParticipants:    "AddParticipants",
-			MethodRemoveParticipants: "RemoveParticipants",
-			MethodRegisterURLs:       "RegisterURLs",
-			MethodAbandonSession:     "AbandonSession",
+			MethodCreateSession:          "CreateSession",
+			MethodUpdateSession:          "UpdateSession",
+			MethodMigrateSession:         "MigrateSession",
+			MethodLeaveSession:           "LeaveSession",
+			MethodGetSession:             "GetSession",
+			MethodSearchSessions:         "SearchSessions",
+			MethodAddParticipants:        "AddParticipants",
+			MethodRemoveParticipants:     "RemoveParticipants",
+			MethodSendInvitation:         "SendInvitation",
+			MethodGetInvitationsReceived: "GetInvitationsReceived",
+			MethodAcceptInvitation:       "AcceptInvitation",
+			MethodRegisterURLs:           "RegisterURLs",
+			MethodAbandonSession:         "AbandonSession",
 		},
 	}
 }
@@ -500,6 +649,136 @@ func readSessionKey(r *qtypes.Reader) (typeID, sessionID uint32, err error) {
 	return typeID, sessionID, nil
 }
 
+// readQuery reads a SearchSessions query: two header words -- a constant and
+// the query mode, attribute 0 already lifted out of the parameter list on the
+// client's own side (see docs/services.md's GameSession section) -- followed
+// by a flat list of equality pairs.
+func readQuery(r *qtypes.Reader) (mode uint32, params []SessionAttribute, err error) {
+	if _, err = r.U32(); err != nil {
+		return 0, nil, fmt.Errorf("reading query header: %w", err)
+	}
+	if mode, err = r.U32(); err != nil {
+		return 0, nil, fmt.Errorf("reading query mode: %w", err)
+	}
+
+	count, err := r.ListLen()
+	if err != nil {
+		return 0, nil, fmt.Errorf("reading query parameter count: %w", err)
+	}
+	if count < 0 || count > 64 {
+		return 0, nil, fmt.Errorf("implausible query parameter count %d", count)
+	}
+
+	params = make([]SessionAttribute, 0, count)
+	for i := 0; i < count; i++ {
+		id, err := r.U32()
+		if err != nil {
+			return 0, nil, fmt.Errorf("reading query parameter %d: %w", i, err)
+		}
+		value, err := r.U32()
+		if err != nil {
+			return 0, nil, fmt.Errorf("reading query parameter %d value: %w", i, err)
+		}
+		params = append(params, SessionAttribute{ID: id, Value: value})
+	}
+	return mode, params, nil
+}
+
+// writeSearchResult writes a session the way both GetSession and
+// SearchSessions describe one: the shape recovered from the client's own
+// decoder at 0x14a3608 (see docs/services.md).
+func writeSearchResult(w *qtypes.Writer, s *Session) {
+	w.U32(s.TypeID)
+	w.U32(s.SessionID)
+	w.U32(s.HostPID)
+	w.ListLen(len(s.HostURL))
+	for _, u := range s.HostURL {
+		w.String(u.String())
+	}
+	attrs := WithRequiredSlotAttributes(s.Attributes)
+	w.ListLen(len(attrs))
+	for _, a := range attrs {
+		w.U32(a.ID)
+		w.U32(a.Value)
+	}
+}
+
+// getSession handles GetSession(GameSessionKey key) and answers with one
+// search result, or a GameSession error if the session is gone or full.
+func (g *GameSessionService) getSession(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	_, sessionID, err := readSessionKey(qtypes.NewReader(req.Body))
+	if err != nil {
+		return nil, err
+	}
+
+	session, ok := g.Sessions.Get(sessionID)
+	if !ok {
+		ctx.Logger().Warn("GetSession for an unknown session",
+			"peer", ctx.Peer, "sessionID", sessionID)
+		return nil, rmc.Error(rmc.ErrGameSessionInvalidSessionKey)
+	}
+
+	maxPublic, _ := session.Attribute(AttrMaxPublicSlots)
+	curPublic, _ := session.Attribute(AttrCurrentPublicSlots)
+	maxPrivate, _ := session.Attribute(AttrMaxPrivateSlots)
+	curPrivate, _ := session.Attribute(AttrCurrentPrivateSlots)
+
+	if curPublic >= maxPublic && curPrivate >= maxPrivate {
+		// Privacy is the slot split (see AttrMaxPublicSlots' doc comment): a
+		// session with capacity only in the private pool is a private one, and
+		// the reverse. Which of the two errors to send when both are full is
+		// therefore inferred from that shape, not from a signal the request
+		// carries -- GetSession has no field saying which pool the caller
+		// wanted.
+		respErr := rmc.Error(rmc.ErrGameSessionNoPublicSlotLeft)
+		if maxPrivate > 0 && maxPublic == 0 {
+			respErr = rmc.Error(rmc.ErrGameSessionNoPrivateSlotLeft)
+		}
+		ctx.Logger().Info("GetSession: session full",
+			"peer", ctx.Peer, "sessionID", sessionID)
+		return nil, respErr
+	}
+
+	ctx.Logger().Info("session found",
+		"peer", ctx.Peer, "sessionID", sessionID, "host", session.HostPID)
+
+	w := qtypes.NewWriter()
+	writeSearchResult(w, session)
+	return w.Bytes(), nil
+}
+
+// searchSessions handles SearchSessions(GameSessionQuery query) and answers
+// with every live session that matches -- see (*Session).matchesQuery for
+// what "matches" means here.
+func (g *GameSessionService) searchSessions(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	_, params, err := readQuery(qtypes.NewReader(req.Body))
+	if err != nil {
+		return nil, err
+	}
+
+	var pid uint32
+	if ctx.Account != nil {
+		pid = ctx.Account.PID
+	}
+
+	var matched []*Session
+	for _, session := range g.Sessions.All() {
+		if session.matchesQuery(pid, params) {
+			matched = append(matched, session)
+		}
+	}
+
+	ctx.Logger().Info("sessions searched",
+		"peer", ctx.Peer, "principal", pid, "params", len(params), "matched", len(matched))
+
+	w := qtypes.NewWriter()
+	w.ListLen(len(matched))
+	for _, session := range matched {
+		writeSearchResult(w, session)
+	}
+	return w.Bytes(), nil
+}
+
 // readPIDList reads a list of principal identifiers.
 func readPIDList(r *qtypes.Reader, what string) ([]uint32, error) {
 	count, err := r.ListLen()
@@ -663,5 +942,165 @@ func (g *GameSessionService) leaveSession(ctx *rmc.Context, req *rmc.Message) ([
 
 	ctx.Logger().Info("participant left",
 		"peer", ctx.Peer, "sessionID", sessionID, "remaining", len(session.Public))
+	return nil, nil
+}
+
+// readInvitation reads a GameSessionInvitation: a session key, the
+// recipients' principal IDs, and a message.
+func readInvitation(r *qtypes.Reader) (typeID, sessionID uint32, recipients []uint32, message string, err error) {
+	if typeID, sessionID, err = readSessionKey(r); err != nil {
+		return 0, 0, nil, "", err
+	}
+	if recipients, err = readPIDList(r, "invitation recipient"); err != nil {
+		return 0, 0, nil, "", err
+	}
+	if message, err = r.String(); err != nil {
+		return 0, 0, nil, "", fmt.Errorf("reading invitation message: %w", err)
+	}
+	return typeID, sessionID, recipients, message, nil
+}
+
+// sendInvitation handles
+// SendInvitation(GameSessionInvitation invitation), where the invitation
+// carries a session key, the recipients' principal IDs, and a message.
+//
+// Invitations are held here rather than pushed to the recipient immediately;
+// see the Invitations type doc for why. A recipient learns of one the next
+// time they call GetInvitationsReceived.
+func (g *GameSessionService) sendInvitation(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	typeID, sessionID, recipients, message, err := readInvitation(qtypes.NewReader(req.Body))
+	if err != nil {
+		return nil, err
+	}
+
+	var sender uint32
+	if ctx.Account != nil {
+		sender = ctx.Account.PID
+	}
+
+	now := time.Now()
+	for _, recipient := range recipients {
+		g.Invitations.Add(recipient, Invitation{
+			TypeID:    typeID,
+			SessionID: sessionID,
+			SenderPID: sender,
+			Message:   message,
+			Created:   now,
+		})
+	}
+
+	ctx.Logger().Info("invitation sent",
+		"peer", ctx.Peer, "sender", sender, "typeID", typeID, "sessionID", sessionID,
+		"recipients", recipients, "message", message)
+	return nil, nil
+}
+
+// getInvitationsReceived handles
+// GetInvitationsReceived(u32 sessionType, ResultRange range) and answers with
+// this player's pending invitations, most recent first.
+//
+// sessionType of 0 is treated as "any type", matching the query-mode
+// convention the client's own SearchSessions header uses (see
+// attrQueryMode) -- this call's exact filtering behaviour is otherwise
+// unconfirmed; see docs/services.md's note on GetInvitationsReceived being
+// inferred rather than settled against a capture. A range Size of 0 is
+// treated as "no limit" for the same reason.
+func (g *GameSessionService) getInvitationsReceived(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	r := qtypes.NewReader(req.Body)
+
+	sessionType, err := r.U32()
+	if err != nil {
+		return nil, fmt.Errorf("reading session type: %w", err)
+	}
+	offset, err := r.U32()
+	if err != nil {
+		return nil, fmt.Errorf("reading result range offset: %w", err)
+	}
+	size, err := r.U32()
+	if err != nil {
+		return nil, fmt.Errorf("reading result range size: %w", err)
+	}
+
+	var pid uint32
+	if ctx.Account != nil {
+		pid = ctx.Account.PID
+	}
+
+	pending := g.Invitations.For(pid)
+	sort.Slice(pending, func(i, j int) bool { return pending[i].Created.After(pending[j].Created) })
+
+	if sessionType != 0 {
+		filtered := pending[:0]
+		for _, inv := range pending {
+			if inv.TypeID == sessionType {
+				filtered = append(filtered, inv)
+			}
+		}
+		pending = filtered
+	}
+
+	start := int(offset)
+	if start > len(pending) {
+		start = len(pending)
+	}
+	end := len(pending)
+	if size != 0 && start+int(size) < end {
+		end = start + int(size)
+	}
+	page := pending[start:end]
+
+	ctx.Logger().Info("invitations requested",
+		"peer", ctx.Peer, "principal", pid, "sessionType", sessionType,
+		"pending", len(pending), "returned", len(page))
+
+	w := qtypes.NewWriter()
+	w.ListLen(len(page))
+	for _, inv := range page {
+		w.U32(inv.TypeID)
+		w.U32(inv.SessionID)
+		w.U32(inv.SenderPID)
+		w.String(inv.Message)
+		w.U64(packDateTime(inv.Created))
+	}
+	return w.Bytes(), nil
+}
+
+// acceptInvitation handles
+// AcceptInvitation(GameSessionInvitationReceived invitation): the same shape
+// GetInvitationsReceived hands back, echoed to say which one was accepted.
+//
+// This only clears the invitation. It does not join the session on the
+// caller's behalf -- GameSession.GetSession, which is what would supply the
+// session's host addresses, has no handler yet (see docs/services.md), so
+// accepting confirms the invite but cannot complete a join by itself until
+// that exists too.
+func (g *GameSessionService) acceptInvitation(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	r := qtypes.NewReader(req.Body)
+
+	typeID, sessionID, err := readSessionKey(r)
+	if err != nil {
+		return nil, err
+	}
+	sender, err := r.U32()
+	if err != nil {
+		return nil, fmt.Errorf("reading invitation sender: %w", err)
+	}
+	if _, err := r.String(); err != nil {
+		return nil, fmt.Errorf("reading invitation message: %w", err)
+	}
+	if _, err := r.U64(); err != nil {
+		return nil, fmt.Errorf("reading invitation creation time: %w", err)
+	}
+
+	var pid uint32
+	if ctx.Account != nil {
+		pid = ctx.Account.PID
+	}
+
+	found := g.Invitations.Remove(pid, typeID, sessionID, sender)
+
+	ctx.Logger().Info("invitation accepted",
+		"peer", ctx.Peer, "principal", pid, "sender", sender,
+		"typeID", typeID, "sessionID", sessionID, "found", found)
 	return nil, nil
 }

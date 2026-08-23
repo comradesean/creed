@@ -32,6 +32,7 @@ import (
 	"github.com/comradesean/acb-server/internal/gateway"
 	"github.com/comradesean/acb-server/internal/obs"
 	"github.com/comradesean/acb-server/internal/prudp"
+	"github.com/comradesean/acb-server/internal/qtypes"
 	"github.com/comradesean/acb-server/internal/rmc"
 	"github.com/comradesean/acb-server/internal/schema"
 	"github.com/comradesean/acb-server/internal/services"
@@ -703,10 +704,65 @@ func run(ctx context.Context) error {
 	}
 	router.Register(stats.Service())
 	router.Register((&services.SonyNP{}).Service())
-	router.Register((&services.ContactsExtensions{}).Service())
 
 	sessions := services.NewSessions()
 	router.Register(services.NewGameSessionService(sessions, stations).Service())
+
+	// Set once the rdv endpoint is built, below; read by NATTraversalRelay's
+	// Introduce closure, registered further down but not invoked until real
+	// traffic flows, long after both are assigned.
+	var (
+		rdvHandshake *gateway.Handshake
+		rdvResponder gateway.Responder
+	)
+
+	// Resolves a contact's session by account name, which is how "join
+	// friend" learns whether a contact is reachable at all -- left nil (see
+	// ContactsExtensions' own comment) meant nobody was ever reported as
+	// playing, no matter what session they were actually in.
+	contactSessions := &services.ContactsExtensions{
+		Sessions: func(name string) (services.GameSessionSummary, bool) {
+			pid, ok := accounts.PrincipalFor(name)
+			if !ok {
+				return services.GameSessionSummary{}, false
+			}
+			session, ok := sessions.ByParticipant(pid)
+			if !ok {
+				return services.GameSessionSummary{}, false
+			}
+			urls := make([]string, len(session.HostURL))
+			for i, u := range session.HostURL {
+				urls[i] = u.String()
+			}
+			return services.GameSessionSummary{
+				PID:        pid,
+				TypeID:     session.TypeID,
+				SessionID:  session.SessionID,
+				HostPID:    session.HostPID,
+				URLs:       urls,
+				Attributes: session.Attributes,
+			}, true
+		},
+	}
+	router.Register(contactSessions.Service())
+
+	// Introducing two peers found through GameSession needs a live push into
+	// the target's own connection, which only exists once the rdv endpoint
+	// below is built -- these are assigned there and read here through the
+	// closure, by which point real traffic is flowing and both are long since
+	// set. See docs/services.md's NATTraversalRelay section.
+	natRelay := &services.NATTraversalRelay{
+		Stations: stations,
+		Introduce: func(ctx context.Context, targetPID uint32, callerURL string) (bool, error) {
+			if rdvHandshake == nil || rdvResponder == nil {
+				return false, fmt.Errorf("rdv endpoint is not listening yet")
+			}
+			body := qtypes.NewWriter().String(callerURL).Bytes()
+			return rdvHandshake.PushRequest(ctx, rdvResponder, targetPID,
+				rmc.ProtoNATTraversalRelay, services.MethodInitiateProbe, body)
+		},
+	}
+	router.Register(natRelay.Service())
 
 	// Serve the archive built from its sources at startup, or the archive
 	// itself if that's what ACB_SETTINGS names, rather than serving whatever
@@ -832,13 +888,15 @@ func run(ctx context.Context) error {
 	}
 
 	rdvCodec := newCodec()
+	rdvHandshake = newHandshake(rdvCodec, uint16(rdvPortNum))
 	rdvSrv := &gateway.Server{
 		Name:    "rdv",
 		Codec:   rdvCodec,
 		Capture: capRDV,
-		Handler: newHandshake(rdvCodec, uint16(rdvPortNum)),
+		Handler: rdvHandshake,
 		Log:     log,
 	}
+	rdvResponder = rdvSrv
 
 	endpoints := []struct {
 		name string

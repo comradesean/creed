@@ -69,7 +69,26 @@ type Connection struct {
 	// Name is the account name the client logged in with.
 	Name string
 
+	// SessionID is set from the player substream's own SYN, whose SessionID
+	// field is always zero -- the real value only ever appears on DATA
+	// packets once CONNECT has finished -- so this is effectively unused;
+	// nothing reads it besides the assignment itself. Ordinary responses echo
+	// the SessionID off the specific inbound packet being answered instead.
+	// PlayerSessionID below is what a server-initiated push needs, since it
+	// has no inbound packet to echo.
 	SessionID uint8
+
+	// PlayerVPort and PlayerSessionID are the virtual port and session ID the
+	// player substream's own RMC traffic carries (as opposed to
+	// trackingVPort's telemetry substream), remembered the first time that
+	// traffic is seen -- not at SYN, whose SessionID is always zero (see
+	// SessionID's own doc comment just above). Nothing about PlayerVPort is
+	// negotiated -- it is simply whatever the client chose -- so there is no
+	// way to know either field before that first packet, which is why a
+	// server-initiated push into this connection (see PushRequest) has to
+	// wait for one.
+	PlayerVPort     prudp.VPort
+	PlayerSessionID uint8
 
 	// Outgoing sequence numbers.
 	//
@@ -181,6 +200,31 @@ func (c *Connection) identify(pid uint32, name string) {
 	c.Log = c.logLocked().With("principal", pid, "player", name)
 }
 
+// rememberPlayerRoute records the player substream's virtual port and session
+// ID, from its own RMC traffic (not from SYN, whose SessionID field is always
+// zero -- the real value is only ever seen on DATA packets once CONNECT has
+// finished). It updates on every call rather than only the first, so a
+// reconnect's new session ID replaces the old one rather than going stale.
+// The tracking substream is not what a peer introduction needs, so it is
+// excluded.
+func (c *Connection) rememberPlayerRoute(v prudp.VPort, sessionID uint8) {
+	if v.Port == trackingVPort {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.PlayerVPort = v
+	c.PlayerSessionID = sessionID
+}
+
+// playerRoute returns the remembered player virtual port and session ID, or
+// the zero values if the player substream has not SYN'd yet.
+func (c *Connection) playerRoute() (prudp.VPort, uint8) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.PlayerVPort, c.PlayerSessionID
+}
+
 // logger returns this connection's scoped logger.
 func (c *Connection) logger() *slog.Logger {
 	if c == nil {
@@ -254,6 +298,27 @@ func (r *Registry) Lookup(peer net.Addr) *Connection {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.by[peer.String()]
+}
+
+// ByPID returns the live connection for a principal, if one is currently
+// connected as that principal.
+//
+// Unlike Get and Lookup this scans every connection rather than keying by
+// address, since nothing else needs it: a connection is looked up by address
+// on every packet, but by identity only when introducing two peers for NAT
+// traversal, which is comparatively rare.
+func (r *Registry) ByPID(pid uint32) (*Connection, bool) {
+	if pid == 0 {
+		return nil, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, c := range r.by {
+		if c.PrincipalID == pid {
+			return c, true
+		}
+	}
+	return nil, false
 }
 
 // Remove drops a connection.
