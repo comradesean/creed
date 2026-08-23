@@ -559,3 +559,90 @@ different stream classes), naming identical offsets and widths; the layout recov
 family in the header work is confirmed, not contradicted, by the second being the one the response
 dispatch actually reaches. Handler in `internal/services/lobby.go`, shape details in
 [services.md](services.md)'s News section.
+
+## Join Friends' `UNREACHABLE`: chasing a label the server does not write
+
+`UNREACHABLE` under Play → Join Friends survived four consecutive server-side fixes to
+`NATTraversalRelay` — push addressing, push session ID, push reliability, and the virtual-port role
+assumption — which is a strong hint on its own that the last one was not a fifth server bug. It was
+not. Two independent lines of evidence closed it.
+
+**First, the logs, and specifically what is missing from them.** Every run in `runtime/logs/` shows
+the same shape when one player hosts a private match: the host's `CreateSession` carries
+`attr0x7=1 attr0x3=0 attr0x4=8 attr0x6c=1 attr0x6e=2`, the friend's client calls
+`ContactsExtensions.RetrieveGameSessionFromContact`, this server answers `playing=1` with the whole
+session, and then the friend's client asks this server nothing further about it — no
+`SearchSessions` for that mode and type, no `GetSession`, no `RequestProbeInitiation`, no
+`AddParticipants`. `GetSession` in fact has **never been called once** in any log or capture on
+disk; `SearchSessions` is the only discovery method a client has ever used, and decoding every
+`GameSession.7` body in `ref/captures/*-rdv.acbcap` shows `AttrSessionType` is always 0 or 1 and
+never the 2 a private match carries. A verdict reached with no server call to blame is a verdict
+about the client.
+
+That also retired an earlier claim. "Join Friends uses the same `SearchSessions` →
+`RequestProbeInitiation` flow Ranked Match does" had been drawn from one `RequestProbeInitiation` at
+09:44:32 in `acbserver-20260823-093904.log`. Reading the surrounding minute rather than the single
+line: that client's last contact refresh, at 09:42:45, had returned `playing=0`, so it did not hold
+the friend's session at all; it had just abandoned its own private session at 09:44:27 and was
+matchmaking publicly. The real Join Friends attempt in that run is the *other* client's, at 09:44:10,
+and it produced nothing. **A correlation read off one log line, without the minute around it.**
+
+**Second, the row builder in `mp_scimitar_fin.elf`.** The contact list's status field is a literal
+UTF-16BE `"0"`, `"1"` or `"2"` appended into a `|`-delimited record (format at `0x1C7B518`) by the
+loop at `0x4202c0`, and the branch that chooses reads `contact+0x148` bit 0 (`0x420588`, via the
+one-instruction getter `0x13991e0`) and then `contact+0x14C` (`0x420a90`). Tracing writers of those
+two offsets: `contact+0x148` is set exactly once, in the constructor at `0x13994c8`, from its own
+argument — the literal `1` at one friend-list build site (`0x14b8d64`) and `0` at the other
+(`0x14b9448`) — and everything else touching either offset in the contacts module is a struct copy or
+writes the *session* object's `+0x148` instead. Nothing this server sends reaches them. What the
+server does drive is `contact+0x360`, `Contact::IsPlaying()`, written only by the
+`RetrieveGameSessionFromContact` consumer at `0x139f6f0`; and that gates the join *action* at
+`0x110354` (`JoinContactRequest` vs `MetaJoinContactRequest`, chosen on `contact+0x6B0`), not the
+label. So the server supplies both of the things it owns, correctly, and the label is decided from
+fields it cannot address.
+
+Not everything closed. Which of `0`, `1`, `2` renders as `UNREACHABLE` is in the multiplayer FEU
+inside `multi/dataps3.forge` and was not extracted, and the producer of `contact+0x148`/`+0x14C` was
+traced to the friend-list builder around `0x14b8c80` — the same module as the
+`sceNpBasicGetFriendPresenceByIndex` error strings and the
+`npBasicEventHandler(event = SCE_NP_BASIC_EVENT_PRESENCE, …)` trace — but not to a specific `sceNp`
+call. Both are recorded as inferred rather than dressed up.
+
+### The emulator log on this machine is a different game
+
+The obvious way to settle whether RPCS3 delivers the presence events this depends on is its log. The
+one at `rpcs3-v0.0.41-.../log/RPCS3.log` is **Uncharted 3 (BCUS98233)** — `SYS: Title:` on line 242
+says so — and its only `sceNpBasic` lines are import-table entries from `ppu_loader`, not calls. The
+Brotherhood clients run in two Hyper-V VMs whose logs are not on this machine at all. Nearly an hour
+went into that file before the title line was checked.
+
+**Check whose log it is before mining it.** What the file did establish is worth one line: RPCN
+connects and logs in successfully from this host (`rpcn: You are now logged in RPCN(comradesean |
+comradesean)!`). And `rpcs3.exe` itself carries `np_handler::send_basic_event`, the
+`basic_event: event:%d, …` format and RPCN parsers for `FriendStatus` and `FriendPresenceChanged`, so
+the presence machinery is implemented rather than stubbed — necessary, not sufficient, and not a
+substitute for a log taken inside a VM during a Brotherhood session.
+
+## `0x6D` read backwards, and why searches kept coming back empty
+
+Chasing the above turned up a real server bug beside it. `AttrRequiredFreeSlots` (`0x6D`) had been
+implemented as a *minimum number of free public slots*, on the reasoning — recorded in its own doc
+comment — that "the mode's capacity less the caller's party size" describes what the searching party
+needs. The client's side of that is **established**: `0x14d4f8` loads the mode capacity, `0x14d500`
+subtracts the local party size, `0x14d51c` stores the difference under `0x6D`. But `ref/acb-rdv`,
+which this server's `matchesQuery` claimed to follow, names the same identifier `MaximumCurrentSlot`
+and rejects on `currentSlots > value` — a ceiling on how full the target already is. The two readings
+diverge badly. On an eight-slot mode a solo player sends `0x6D=7`; as a free-slot minimum that admits
+only sessions holding exactly one player, so **no session could ever reach three**, and the observed
+values across the captures are 6, 7 and 8 against eight-slot sessions, so this was the normal case,
+not a corner. Every client that searched and found nothing then created its own session, which is
+exactly the pattern the logs show over and over.
+
+Fixed to compare the ceiling as a ceiling; occupancy is now counted in the pool the session's own
+`AttrSessionType` names, the way `ref/acb-rdv` picks it, and a session with no room left in that pool
+is refused outright (that last part is inferred, not read off the client). Private sessions stay out
+of ordinary search results as before, but through the session-type equality check rather than through
+the slot arithmetic.
+
+**"Follows `ref/acb-rdv`" was in the doc comment, and the code did the opposite.** The citation was
+to the right function; nobody had re-read the comparison in it.

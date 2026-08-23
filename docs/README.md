@@ -124,15 +124,23 @@ Note that the in-game Invite button uses none of them: it sends a PlayStation-sy
 recipient's side is RPCS3/RPCN's job, not this project's.
 
 `NATTraversalRelay` now introduces two peers too (see [services.md](services.md)'s NATTraversalRelay
-section) -- this is what was actually behind both the stuck matchmaking and every contact reading
-`UNREACHABLE`, confirmed against a live capture rather than only inferred from the binary.
+section) -- this is what was actually behind the stuck matchmaking, confirmed against a live capture
+rather than only inferred from the binary, and a public two-player match has since been joined and
+played to completion (`runtime/logs/acbserver-20260823-095535.log`, 10:04:33 to 10:15:38).
 `ContactsExtensions.RetrieveGameSessionFromContact` correctly reports a contact's session once
-they're in one. Join Friends turned out to use the same `SearchSessions` → `RequestProbeInitiation`
-flow as ranked matchmaking, not a separate mechanism -- established from a live Join Friends capture
--- and its `UNREACHABLE` had one more cause of its own: the server only recorded a client's push
-route off virtual port 15, treating 14 as telemetry, when in fact the game's substream lands on
-either number depending on the boot. A player whose game came up on 14 could never be introduced to.
-Fixed; see services.md's NATTraversalRelay section.
+they're in one. The server only recorded a client's push route off virtual port 15, treating 14 as
+telemetry, when in fact the game's substream lands on either number depending on the boot; a player
+whose game came up on 14 could never be introduced to. Fixed; see services.md's NATTraversalRelay
+section.
+
+**`UNREACHABLE` under Join Friends is a different thing, and it is not ours to clear.** Joining a
+friend's private match never produces a single RMC call, in any log on disk: the client asks for the
+contact's session, gets it, and stops. The row's status is chosen at `0x4202c0` from two contact
+fields (`+0x148` bit 0 and `+0x14C`) that are written once at contact construction from the
+PSN/RPCN friend-list path and by nothing this server sends; the one field we do drive,
+`Contact::IsPlaying()`, gates the join *action*, not the label, and we already set it. See
+services.md's "Join Friends shows UNREACHABLE" section for the full trace and for what is
+established versus inferred.
 
 **The introduction works and the probes arrive; the port they are addressed to is wrong, and that is
 now corrected.** RPCS3 reserves UDP 3658 -- Quazal's default -- for its own PlayStation Network

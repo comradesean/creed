@@ -339,7 +339,10 @@ query, one entry per requested part. Fewer leaves the client reading past the en
 ```
 u32  container count
      per container:
-       u32     principal identifier of this player  (we send 0x2E5FF0)
+       u32     principal identifier of this player  (the player's real principal, resolved by
+                                                     name from the account store; zero when the
+                                                     name resolves to no account, which the client
+                                                     treats as "no lookup to do")
        string  player name
        u32     entry count
          per entry:
@@ -436,7 +439,7 @@ helper at `0x15bd208` and reading back the identifier each passes.
 | 0x65 | map | id only |
 | 0x66 | the local player's level **band** | established |
 | 0x67 | the fourth match-quality axis, beside country and level band; the data it carries is unidentified | id only |
-| 0x68 | ISO-3166 country index, into the 110-entry table at `0x021aa12c` | established |
+| 0x68 | ISO-3166 country index, into the 111-pointer table at `0x21aa12c` ([0] is the empty string; 110 countries) | established |
 | 0x69, 0x6A | minimum and maximum level **band** | established |
 | 0x6B | constant 1 | value only |
 | 0x6C | game mode | established |
@@ -535,8 +538,10 @@ where a decoder that reads a key from an empty body reads past the end.
 
 ### Invitations — SendInvitation, GetInvitationsReceived, AcceptInvitation
 
-Shapes are `ref/acb-rdv`'s `GameSessionService.cs`, the same *inferred, not fact* source as
-`GetSession`/`SearchSessions` above — no PS3-binary or wire corroboration yet.
+Shapes are `ref/acb-rdv`'s `GameSessionService.cs` alone — *inferred, not fact*, with no PS3-binary
+or wire corroboration yet. That is unlike `GetSession`/`SearchSessions` (implemented, see the
+Discovery subsection below), whose search-result layout is read out of the client binary itself and
+where only the matching semantics follow the reference.
 
 **SendInvitation(GameSessionInvitation invitation)** returns nothing:
 
@@ -661,11 +666,31 @@ this server is therefore its own decision rather than something the wire format 
 (`(*Session).matchesQuery` in `internal/services/gamesession.go`) follows `ref/acb-rdv`'s
 `GameSessionService`'s own `CheckQuery`, translated onto this project's independently-established
 attribute vocabulary: exact equality on `AttrGameMode` (`0x6C`) and `AttrSessionType` (`0x6E`) when
-the query names them, a *minimum* rather than exact match on `AttrRequiredFreeSlots` (`0x6D`) since
-its own doc comment says it is "the mode's capacity less the caller's party size" — a requirement,
-not a target — and a session never matches its own host. That minimum-free-slots check is also what
-keeps a private session out of search results with no separate privacy check: a private session
-carries zero public capacity, so it can never satisfy a non-zero requirement. `AttrLevelBandMin`/`Max`
+the query names them, a *ceiling on the session's current occupancy* for `0x6D`, and a session never
+matches its own host.
+
+**`0x6D` was read backwards until 2026-08-23, and the mistake capped every session at two players.**
+It is **established** from the binary what the client puts in it: `0x14d4f8` loads the mode's
+capacity (halfword at `+0x8` of the mode configuration), `0x14d500` subtracts the caller's own party
+size (word at `+0x3B0` of the object `0x1392d60` returns) and `0x14d51c` stores the difference under
+identifier `0x6D`. What that difference *means* is the part that has to be decided: `ref/acb-rdv`
+names the identifier `MaximumCurrentSlot` and rejects on `currentSlots > value` — "the target may
+already hold at most this many" — which is the reading that makes the subtraction sensible. This
+server had it as `freePublic < value`, a *minimum free slots* requirement, which on an eight-slot
+mode means a solo player (whose `0x6D` is 7) only ever matches a session holding exactly one player,
+so a third player could never be seated. Every captured query carries `0x6D` ∈ {6, 7, 8} against
+eight-slot sessions, so this was not a corner case: it is why searches kept returning nothing and
+each client fell back to creating its own session. `matchesQuery` now compares
+`AttrMaxCurrentSlots` as the ceiling it is, counts occupancy in the pool the *session's* own type
+names (public for types 0 and 1, private for type 2 — `ref/acb-rdv`'s `CheckQuery` picks the pool
+the same way; the query has no field naming one), and additionally refuses a session with no room
+left in that pool at all, which `ref/acb-rdv` does not check and which is **inferred** rather than
+read off the client.
+
+Privacy still keeps a private session out of ordinary search results, but through `AttrSessionType`
+rather than through slot arithmetic: a private session carries session type 2, and **no captured
+query has ever asked for anything but 0 or 1** (checked across every `.acbcap` in `ref/captures`), so
+the exact-match rule rejects it. `AttrLevelBandMin`/`Max`
 (`0x69`/`0x6A`) appear in captured queries but their matching semantics are unconfirmed — do they
 describe the searching player's own band, or an acceptable range? — so they are not filtered on;
 a search may return sessions a stricter level match would have excluded. Any other parameter is
@@ -722,9 +747,10 @@ gained the rest:
 
 - `Connection.PlayerVPort`/`PlayerSessionID`, remembered (`rememberPlayerRoute`) the first time that
   substream's own RMC traffic is seen -- *not* at SYN, whose `SessionID` field is always zero; the
-  real value only appears once CONNECT has finished, which this took a capture to notice (see below) --
-  since there is no other way to learn which virtual port and session ID a given client is using
-  before pushing something unsolicited into its connection.
+  real value only appears once CONNECT has finished, which took a capture to notice (see
+  [`findings-log.md`](findings-log.md)'s 2026-08-23 entries) -- since there is no other way to learn
+  which virtual port and session ID a given client is using before pushing something unsolicited
+  into its connection.
 - `Registry.ByPID`, a scan for the live connection currently authenticated as a given principal —
   the address-keyed `Get`/`Lookup` that answer every other packet don't help when the caller only
   knows *who*, not *where*.
@@ -785,11 +811,9 @@ ticket in a CONNECT on `OldRVSec:14` and ran the entire session there -- every `
 `OldRVSec:15` as usual. The secure endpoint opens exactly one substream per connection; the telemetry
 pseudo-user's own connection lives on the *auth* endpoint, into which nothing is ever pushed. With
 the exclusion in place, that player's `PlayerVPort` stayed zero, and when the joiner's
-`RequestProbeInitiation` arrived (09:44:32 in the log above -- notably proving **Join Friends uses
-the same `SearchSessions` → `RequestProbeInitiation` flow Ranked Match does**, not some separate
-mechanism), the push failed with `gateway: connection for principal 65537 has no known virtual port
-yet` and the two were never introduced. From the menu that reads as the friend being `UNREACHABLE`,
-even though `ContactsExtensions` had just correctly reported them `playing=1`. The exclusion is
+`RequestProbeInitiation` arrived (09:44:32 in the log above), the push failed with
+`gateway: connection for principal 65537 has no known virtual port
+yet` and the two were never introduced. The exclusion is
 removed: the route is whatever port the connection's own RMC traffic arrives on. `Registry.ByPID`
 was hardened at the same time to prefer a connection with a known route when one principal holds
 several. That collision was first labeled inferred; it is now **observed**:
@@ -882,9 +906,15 @@ different fallback port.
 **Confidence.** That RPCS3 reserves 3658, that the game's host socket is 3659, and that PRUDP NAT
 probes are arriving at 3658 and being discarded are all **established** — each read directly out of
 the emulator's log and cross-checked against this server's record of what the client published. That
-correcting the published port is *sufficient* to complete a join is **not yet confirmed**: it removes
-the one demonstrated fault, but what the clients do once probes actually reach the game has never
-been observed. That is the next thing to check against a live two-player session.
+correcting the published port is *sufficient* to complete a join is now **confirmed**, for a public
+session: with the remap on, `runtime/logs/acbserver-20260823-095535.log` shows a complete two-player
+match. At 10:04:33 principal 65536 searched and got `matched=1`; at 10:04:34 its
+`RequestProbeInitiation` for target 65537 reported `targetConnected=true` and the target answered the
+pushed `NATTraversalRelay.2` twice ("RMC response from client ... callID=1/2" — the first time this
+server has ever seen a client *answer* a push); at 10:04:35 the host's `AddParticipants` took the
+session to `nowInSession=2`; both clients then played until 10:15:15, when each uploaded
+`HermesPlayerStats.SendPlayerStats measurements=26 sessions=4`, followed by `MigrateSession` and a
+clean teardown. The introduction chain works end to end.
 
 **A second, separate defect is visible in the same logs and is not fixed here.** This server runs in
 Docker with a published port, so every client appears to arrive from the bridge gateway —
@@ -894,6 +924,85 @@ the LAN can reach. It does no harm in the observed flow only because `GameSessio
 replaces the session's address list wholesale with the client's own, and the two players here share
 a LAN so the client's private address is the right one. It would matter the moment two players were
 on different networks. Recorded as a known rough edge rather than papered over.
+
+## "Join Friends shows UNREACHABLE" — where that decision is actually made
+
+**Established, from the logs: joining a friend's *private* match never reaches this server at all.**
+Across every run recorded in `runtime/logs/` the shape is identical. The host creates a private
+session — `attr0x7=1 attr0x3=0 attr0x4=8 attr0x6c=1 attr0x6e=2`, i.e. no public capacity, eight
+private, session type 2 — and puts itself in the private pool. The friend's client then calls
+`ContactsExtensions.RetrieveGameSessionFromContact` and this server answers `playing=1` with the full
+session description, host URLs and all. And then nothing: no `SearchSessions` for that session, no
+`GetSession`, no `NATTraversalRelay.RequestProbeInitiation`, no `AddParticipants`. The next RMC call
+is always an ordinary matchmaking ladder for a *different* mode and type
+(`runtime/logs/acbserver-20260823-051250.log` 05:16:37→05:17:26,
+`…-052809.log` 05:32:35→05:32:48, `…-054755.log` 05:50:21→05:50:48,
+`…-093904.log` 09:44:10→09:44:21, `…-095535.log` 10:02:00 and 10:03:24). The client decides the
+friend is unreachable before it ever asks this server anything about them.
+
+**`GameSession.GetSession` has never been called once**, in any capture or log on disk — the only
+discovery method a client has ever used is `SearchSessions`. And `SearchSessions` is not how a friend's
+private session could be found either: decoding every `GameSession.7` request body in
+`ref/captures/*-rdv.acbcap` shows `AttrSessionType` (`0x6E`) is **always 0 or 1, never 2**, and
+`AttrGameMode` always 4 or 0x0D, never the 1 a private match carries. So the earlier note that "Join
+Friends uses the same `SearchSessions` → `RequestProbeInitiation` flow Ranked Match does" was wrong
+and has been removed: the `RequestProbeInitiation` it was drawn from (09:44:32 in
+`…-093904.log`) came from a client that had just abandoned its own private session and was matchmaking
+publicly — its last contact refresh, at 09:42:45, had reported `playing=0`, so it did not hold the
+friend's session at all at that moment.
+
+**Established, from `mp_scimitar_fin.elf`: the friend row's status is computed from three inputs, and
+only one of them is ours.** The contact-list row builder at `0x4202c0` walks the contact array
+(stride 1848) and appends a `|`-delimited record — the format string is at `0x1C7B518`,
+`"%i|%s|%i|%i|%i|%s"` in UTF-16BE — with a status field that takes one of three literal values, all
+UTF-16BE constants: `"0"` (`0x1C7B398`), `"1"` (`0x1C7B3A0`), `"2"` (`0x1C7B588`). The branch that
+picks between them:
+
+- `0x420588` calls the getter at `0x13991e0` (`lwz r3,0x148(r3)`) and tests bit 0 of `contact+0x148`.
+  Clear → `0x420adc`, which appends `"0"`.
+- otherwise `0x420a90` reads `contact+0x14C` and appends `"1"` when it is zero (`0x420b0c`), `"2"`
+  when it is not (`0x420a9c`).
+
+Neither `contact+0x148` nor `contact+0x14C` is ever written from anything this server sends.
+`contact+0x148` is set once, in the contact constructor at `0x13994c8` (`stw r25,0x148(r29)`), from
+the constructor's own argument — passed as the literal `1` at the friend-list build site `0x14b8d64`
+and as the literal `0` at `0x14b9448`. Everything else that touches those two offsets in the contacts
+module (`0x1399b50`, `0x139fa3c`, `0x13a359c`, `0x13a55ec`, `0x13a76f8`, `0x13aa1ec`) is a struct copy
+or writes the *session* object's own `+0x148`, not the contact's. What this server does control is
+`contact+0x360` — `Contact::IsPlaying()`, read by the getter at `0x13991ec` — which is set to 1
+exclusively by the `RetrieveGameSessionFromContact` response consumer (`0x139f6f0` → `0x139a0b4`),
+and the session object hung off `contact+0x364`.
+
+`IsPlaying` gates the *action*, not the label. The join-menu builder at `0x110354` calls
+`IsPlaying()`, and only if it is non-zero queues one of two requests, chosen on `contact+0x6B0`:
+`JoinContactRequest` (`0x1C5E978`) when it is zero, `MetaJoinContactRequest` (`0x1C5E990`) when it is
+not. `contact+0x6B0` is set to the name-comparison result — zero on a match — by the same contacts
+response consumer at `0x139f6f8`, so a friend this server reports is on the direct
+`JoinContactRequest` path.
+
+**Verdict.** This server already supplies both things it owns: `IsPlaying=1` and a complete session
+description including the host's station URLs. The remaining gate on the label is a pair of contact
+fields populated from the PSN/RPCN friend-list path at construction time, which no RMC response can
+reach. On the strength of the row builder alone this is **established**; that those two fields carry
+PSN presence specifically is **inferred** — the constructor's callers are in the friend-list builder
+around `0x14b8c80`, in the same module as the `sceNpBasicGetFriendPresenceByIndex`/`ByNpId` error
+strings and the `npBasicEventHandler(event = SCE_NP_BASIC_EVENT_PRESENCE, …)` trace, but the exact
+producer was not traced to a `sceNp` call. What is **not established** either way is which of `0`,
+`1`, `2` the front-end renders as `UNREACHABLE`; the mapping lives in the multiplayer FEU inside
+`multi/dataps3.forge`, which was not extracted.
+
+**On whether RPCS3 delivers the presence events this depends on.** `mp_scimitar_fin.elf` imports
+`sceNpBasicRegisterHandler`, `sceNpBasicGetEvent`, `sceNpBasicGetFriendPresenceByIndex` and
+`ByNpId`, and carries handler traces for `SCE_NP_BASIC_EVENT_PRESENCE` and
+`SCE_NP_BASIC_EVENT_END_OF_INITIAL_PRESENCE` (`ContactServicePSN.cpp`, `TaskPSN_GetPresence`). On the
+emulator side, `rpcs3.exe` contains `np_handler::send_basic_event`, the log format
+`basic_event: event:%d, from:%s(%s), size:%d`, and RPCN notification parsers for both `FriendStatus`
+and `FriendPresenceChanged` — so the machinery exists and this is **not** a case of a stubbed call.
+That is as far as the evidence on this machine goes: `.../rpcs3-v0.0.41-.../log/RPCS3.log` is a
+**Uncharted 3 (BCUS98233)** session, not Brotherhood, so it says nothing about what this game
+receives; it does confirm RPCN itself connects and logs in (`rpcn: You are now logged in
+RPCN(comradesean | comradesean)!`). Confirming the presence path end to end needs an RPCS3 log taken
+*from one of the test VMs during a Brotherhood session*, which is not on this machine.
 
 ## Not yet implemented
 
