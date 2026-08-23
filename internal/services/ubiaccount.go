@@ -841,6 +841,11 @@ const EnvPrivacy = "ACB_PRIVACY"
 
 // DefaultUbiSignupBonus is the Uplay unit balance credited to a newly
 // registered account when nothing else is configured.
+//
+// The value is not a guess: the link app's own welcome-page string,
+// IGA_Confirmation_textbody, reads "you've just earned 10 Uplay Units" -- see
+// docs/accounts.md's "welcome page" section for where that string comes from
+// and how the client decides to show it.
 const DefaultUbiSignupBonus = 10
 
 // EnvUbiSignupBonus names the setting that carries the signup bonus, in .env
