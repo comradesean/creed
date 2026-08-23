@@ -86,15 +86,51 @@ type Privilege struct {
 // four are ours, and their labels are guesses from the enumeration.
 var KnownPrivileges = []Privilege{
 	{1, "Online Pass -- allow to play online", true},
-	{1000, "Trajan Market Map", true},
-	{1001, "Aqueduct Map", true},
+
+	// 1000 and 1001 unlock the Templar Lairs at Trajan's Market and the
+	// Aqueducts, per Animus Project Update 3.0 / The Da Vinci Disappearance --
+	// cross-checked against the DLC's own naming, not just the reference
+	// server's paraphrase ("Trajan Market Map" / "Aqueduct Map").
+	{1000, "Trajan's Market", true},
+	{1001, "the Aqueducts", true},
+
 	{1002, "Lair of Romulus map", false},
 	{1003, "Lair of Romulus map", false},
-	{1004, "Ezio's Helmschmied Drachen Armor Skin", true},
+
+	// The armor's real name has no "Ezio's" prefix and no "Skin" suffix --
+	// both are ours, not the DLC's.
+	{1004, "Helmschmied Drachen Armor", true},
+
+	// Harlequin and Officer are two of the six multiplayer characters Animus
+	// Project Update 3.0 added; the other four (Dama Rossa, Knight, Marquis,
+	// Pariah) are not in this catalogue because nothing has identified which
+	// identifiers, if any, they hold.
 	{1005, "Harlequin -- male multiplayer character", true},
 	{1006, "Officer -- multiplayer character", true},
+
 	{1007, "Multiplayer character skin", false},
 	{1008, "Uplay", false},
+}
+
+// GrantOnRegister names the settings that grant one privilege to every newly
+// registered account, in .env or the environment. No command-line flag; see
+// EnvPrivacy in cmd/acbserver.
+//
+// Each is boolean and defaults to false: a new account starts with nothing,
+// same as it always has (there being no row for a principal in the privileges
+// table already means "not granted"; these settings are the only way that
+// changes at registration time rather than needing a separate
+// -grant-privileges pass afterwards).
+var GrantOnRegister = []struct {
+	Env string
+	ID  uint32
+}{
+	{"ACB_GRANT_ONLINE_PASS", 1},
+	{"ACB_GRANT_TRAJANS_MARKET", 1000},
+	{"ACB_GRANT_AQUEDUCTS", 1001},
+	{"ACB_GRANT_HELMSCHMIED_ARMOR", 1004},
+	{"ACB_GRANT_HARLEQUIN", 1005},
+	{"ACB_GRANT_OFFICER", 1006},
 }
 
 // Localization implements protocol 0x27.

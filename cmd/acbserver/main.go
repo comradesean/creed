@@ -442,6 +442,24 @@ func run(ctx context.Context) error {
 		}
 	}
 
+	// Privileges granted to every account at the moment it registers, same
+	// no-flag-on-purpose reasoning as the settings above. Each is off unless
+	// turned on: a new account starts with nothing, same as it always has.
+	var grantOnRegister []uint32
+	for _, g := range services.GrantOnRegister {
+		raw := envLookup(g.Env)
+		if raw == "" {
+			continue
+		}
+		on, err := strconv.ParseBool(raw)
+		if err != nil {
+			return fmt.Errorf("%s: %q is not true or false", g.Env, raw)
+		}
+		if on {
+			grantOnRegister = append(grantOnRegister, g.ID)
+		}
+	}
+
 	ubiAccounts := &services.UbiAccountManagement{Privacy: privacyText, Registrations: registrations}
 	switch strings.ToLower(accountLinked) {
 	case "auto", "":
@@ -520,6 +538,18 @@ func run(ctx context.Context) error {
 				}
 				log.Info("credited a registration bonus",
 					"account", created.ID, "username", a.Username, "units", signupBonus)
+			}
+			// Privileges are keyed by principal, not by Ubi account -- the same
+			// table -grant-privileges writes to at startup, granted here instead
+			// at the moment the console registers one.
+			for _, id := range grantOnRegister {
+				if err := db.GrantPrivilege(ctx, principal, id, now); err != nil {
+					return nil, err
+				}
+			}
+			if len(grantOnRegister) > 0 {
+				log.Info("granted privileges at registration",
+					"principal", principal, "username", a.Username, "ids", grantOnRegister)
 			}
 			return nil, nil
 		}

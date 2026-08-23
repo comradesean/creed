@@ -144,9 +144,9 @@ u32  count
 rest are downloadable content, and granting them makes that content available to everyone:
 
 ```
-1     Allow to play online          1004  Ezio's Helmschmied Drachen Armor Skin
-1000  Trajan Market Map             1005  Harlequin
-1001  Aqueduct Map                  1006  Officer
+1     Allow to play online          1004  Helmschmied Drachen Armor
+1000  Trajan's Market               1005  Harlequin
+1001  the Aqueducts                 1006  Officer
 ```
 
 The identifiers are an enum in the multiplayer binary, `PlayerProgressionManager::KeyIDs` at
@@ -154,6 +154,11 @@ The identifiers are an enum in the multiplayer binary, `PlayerProgressionManager
 So **1002, 1003, 1007 and 1008 exist and we do not grant them.** No comparison against any privilege
 identifier could be found in the code, so what privilege 1 gates and when is *not* established; see
 [field-semantics.md](field-semantics.md).
+
+1000, 1001, 1004, 1005 and 1006 are Animus Project Update 3.0 / The Da Vinci Disappearance content —
+two Templar Lairs, an armor skin and two of the update's six new multiplayer characters (the other
+four, Dama Rossa, Knight, Marquis and Pariah, have no identified identifier). `ACB_GRANT_*` (see
+`.env.example`) grants any of these five, plus the Online Pass, to every account at registration.
 
 ## News, 0x1F
 
