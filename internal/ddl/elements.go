@@ -150,6 +150,12 @@ type MethodVariant struct {
 
 // MethodDeclaration declares a method. In v1 the parameters live directly in
 // NameSpace; in v2 they live in the per-variant namespaces.
+//
+// A v2 tree stores two variant lists back to back, and what distinguishes
+// them is unknown: the reference C# tool reads both (naming both counts
+// "RequestVariantCount") but renders only list 1, and every tree in this
+// game's binaries is v1, so no local data exercises either. List 1 is the one
+// observed to carry the parameters, and it is what RMC.Variants returns.
 type MethodDeclaration struct {
 	Type          Kind              `json:"elemType"`
 	Declaration   *Declaration      `json:"decl"`
@@ -174,7 +180,10 @@ func (*RMC) ElemType() Kind { return KindRMC }
 // Name returns the method's short name.
 func (r *RMC) Name() string { return r.MethodDeclaration.Declaration.Name() }
 
-// Variants returns the v2 method variants, or nil for v1 trees.
+// Variants returns the v2 method variants, or nil for v1 trees. Of the two
+// lists a v2 tree stores it returns only list 1, the one observed to carry
+// the parameters and the only one the reference C# tool renders; see
+// MethodDeclaration for what little is known of the distinction.
 func (r *RMC) Variants() []*MethodVariant {
 	if r.MethodDeclaration == nil || r.MethodDeclaration.Variants1 == nil {
 		return nil

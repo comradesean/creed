@@ -290,12 +290,3 @@ func Trace(ctx context.Context, l *slog.Logger, msg string, args ...any) {
 	}
 	l.Log(ctx, LevelTrace, msg, args...)
 }
-
-// Enabled reports whether a level would be recorded. Worth checking before
-// assembling an expensive attribute such as a hex dump of a whole datagram.
-func Enabled(ctx context.Context, l *slog.Logger, level slog.Level) bool {
-	if l == nil {
-		l = slog.Default()
-	}
-	return l.Enabled(ctx, level)
-}

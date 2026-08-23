@@ -49,9 +49,10 @@ const (
 	CompressionLZO1X1   Compression = 0
 	CompressionLZO1X999 Compression = 1
 
-	// CompressionLZO2A is what the reference archive uses, decompressed at
-	// 0x10c6b48. No Go implementation exists yet, so this package can read the
-	// framing of such a container but not its payloads.
+	// CompressionLZO2A is what the reference archive uses, and Compress and
+	// Decompress in lzss.go implement it. The name is the engine's own label
+	// and it is misleading: the routine at 0x10c6b48 is not an LZO variant but
+	// an LZSS, whose token layout lzss.go's header describes.
 	CompressionLZO2A Compression = 2
 
 	// CompressionLZX names a codec whose decompressor at 0x9d9d58 is a stub:
@@ -91,13 +92,16 @@ type Header struct {
 
 // Chunk is one piece of the payload.
 type Chunk struct {
-	// Flag is 1 on every chunk in the reference archive. Whether 0 selects a
-	// stored payload is the open question this package exists to test.
+	// Flag selects the payload's form: zero means stored, anything else means
+	// compressed with the declared codec. The client's ReadChunkHeader at
+	// 0x1074cf4 branches on it, and the header's shape changes with it too --
+	// see chunkHeaderSize. Every chunk in the reference archive carries a 1.
 	Flag uint8
 
-	// Checksum is a four-byte value that is not CRC-32, Adler-32, or a byte sum
-	// of either form of the data. Whether the client verifies it is unknown, so
-	// it is preserved on read and written as zero.
+	// Checksum is a zero-seeded Adler-32 over the compressed bytes -- see
+	// Adler32 in adler.go, a transcription of the client's lzo_adler32 at
+	// 0x10c6e9c called with an initial value of zero. BuildCompressed writes
+	// it; a stored chunk has no checksum on the wire at all.
 	Checksum uint32
 
 	Data []byte
@@ -189,22 +193,8 @@ func Build(payload []byte, compression Compression) ([]byte, error) {
 			"the client indexes it without a bounds check and would call a garbage pointer", compression)
 	}
 
-	out := make([]byte, 0, len(payload)+headerSize+storedChunkHeaderSize*4)
-	out = binary.LittleEndian.AppendUint32(out, uint32(len(payload)))
-	out = binary.LittleEndian.AppendUint64(out, Magic)
-	out = binary.LittleEndian.AppendUint16(out, 1)
-	out = append(out, byte(compression))
-	out = binary.LittleEndian.AppendUint32(out, DefaultChunkSize)
-
-	// Chunk exactly as the game does, so the only thing that differs from a
-	// real archive is whether the payload is compressed.
-	for offset := 0; offset < len(payload); {
-		end := offset + DefaultChunkSize
-		if end > len(payload) {
-			end = len(payload)
-		}
-		piece := payload[offset:end]
-
+	sizeHint := len(payload) + headerSize + storedChunkHeaderSize*4
+	out := buildFrame(payload, compression, sizeHint, func(out, piece []byte) []byte {
 		// A stored chunk: the flag, one length, and the bytes. Nothing else.
 		//
 		// This used to write the full thirteen-byte compressed header with a
@@ -214,10 +204,8 @@ func Build(payload []byte, compression Compression) ([]byte, error) {
 		// before this was malformed.
 		out = append(out, 0)
 		out = binary.LittleEndian.AppendUint32(out, uint32(len(piece)))
-		out = append(out, piece...)
-
-		offset = end
-	}
+		return append(out, piece...)
+	})
 
 	// An empty payload still needs a container, but has no chunks at all.
 	return out, nil
@@ -226,11 +214,28 @@ func Build(payload []byte, compression Compression) ([]byte, error) {
 // BuildCompressed wraps a payload in a container whose chunks are compressed,
 // which is what the game itself produces.
 func BuildCompressed(payload []byte) ([]byte, error) {
-	out := make([]byte, 0, len(payload)/2+headerSize)
+	out := buildFrame(payload, CompressionLZO2A, len(payload)/2+headerSize, func(out, piece []byte) []byte {
+		packed := Compress(piece)
+
+		out = append(out, 1)
+		out = binary.LittleEndian.AppendUint32(out, uint32(len(packed)))
+		out = binary.LittleEndian.AppendUint32(out, uint32(len(piece)))
+		out = binary.LittleEndian.AppendUint32(out, Adler32(packed))
+		return append(out, packed...)
+	})
+	return out, nil
+}
+
+// buildFrame writes the framing both builders share -- the fixed header, then
+// the payload cut into DefaultChunkSize pieces exactly as the game cuts it, so
+// the only thing that differs from a real archive is what emit writes for each
+// piece. emit appends one whole chunk, header and payload, and returns out.
+func buildFrame(payload []byte, compression Compression, sizeHint int, emit func(out, piece []byte) []byte) []byte {
+	out := make([]byte, 0, sizeHint)
 	out = binary.LittleEndian.AppendUint32(out, uint32(len(payload)))
 	out = binary.LittleEndian.AppendUint64(out, Magic)
 	out = binary.LittleEndian.AppendUint16(out, 1)
-	out = append(out, byte(CompressionLZO2A))
+	out = append(out, byte(compression))
 	out = binary.LittleEndian.AppendUint32(out, DefaultChunkSize)
 
 	for offset := 0; offset < len(payload); {
@@ -238,18 +243,10 @@ func BuildCompressed(payload []byte) ([]byte, error) {
 		if end > len(payload) {
 			end = len(payload)
 		}
-		piece := payload[offset:end]
-		packed := Compress(piece)
-
-		out = append(out, 1)
-		out = binary.LittleEndian.AppendUint32(out, uint32(len(packed)))
-		out = binary.LittleEndian.AppendUint32(out, uint32(len(piece)))
-		out = binary.LittleEndian.AppendUint32(out, Adler32(packed))
-		out = append(out, packed...)
-
+		out = emit(out, payload[offset:end])
 		offset = end
 	}
-	return out, nil
+	return out
 }
 
 // Payload returns the uncompressed contents.

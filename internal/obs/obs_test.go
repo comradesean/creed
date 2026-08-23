@@ -2,7 +2,6 @@ package obs
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"log/slog"
 	"os"
@@ -202,21 +201,5 @@ func TestParseFormatRejectsUnknown(t *testing.T) {
 		if err != nil || got != FormatJSON {
 			t.Errorf("ParseFormat(%q) = %v, %v", in, got, err)
 		}
-	}
-}
-
-func TestEnabledReportsTheThreshold(t *testing.T) {
-	log, err := Setup(Options{Level: slog.LevelInfo, Console: new(bytes.Buffer)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer log.Close()
-
-	ctx := context.Background()
-	if Enabled(ctx, log.Logger, LevelTrace) {
-		t.Error("trace reported as enabled at info level")
-	}
-	if !Enabled(ctx, log.Logger, slog.LevelWarn) {
-		t.Error("warn reported as disabled at info level")
 	}
 }

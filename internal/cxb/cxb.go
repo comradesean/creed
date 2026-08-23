@@ -1,4 +1,5 @@
-// Package cxb reads the game settings archive the client fetches at login.
+// Package cxb reads and writes the game settings archive the client fetches
+// at login.
 //
 // The file is named gamesettings_C<n>_D<n>_S<n>.cxb, where the numbers are the
 // content, data and settings revisions the client was built against, and it
@@ -253,16 +254,4 @@ func indexZero(b []byte) int {
 		}
 	}
 	return -1
-}
-
-func isNumeric(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
 }

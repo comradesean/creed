@@ -105,14 +105,7 @@ func renderV2Variant(v *MethodVariant) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## %s\n\n", v.Name)
 
-	var params []*Parameter
-	if v.NameSpace != nil {
-		for _, item := range v.NameSpace.Items {
-			if p, ok := item.(*Parameter); ok {
-				params = append(params, p)
-			}
-		}
-	}
+	params := paramsOf(v.NameSpace)
 	b.WriteString(renderParamSection("### Request", params, (*Parameter).IsRequest,
 		"\nThis method does not take any parameters.\n"))
 	b.WriteString("\n")
@@ -144,16 +137,22 @@ func renderParamSection(heading string, params []*Parameter, match func(*Paramet
 }
 
 func renderV1Request(m *RMC) string {
+	return renderParamSection("## Request", paramsOf(m.NameSpace), (*Parameter).IsRequest,
+		"This method does not take any parameters.\n")
+}
+
+// paramsOf collects a namespace's parameters in declaration order.
+func paramsOf(ns *NameSpace) []*Parameter {
+	if ns == nil {
+		return nil
+	}
 	var params []*Parameter
-	if m.NameSpace != nil {
-		for _, item := range m.NameSpace.Items {
-			if p, ok := item.(*Parameter); ok {
-				params = append(params, p)
-			}
+	for _, item := range ns.Items {
+		if p, ok := item.(*Parameter); ok {
+			params = append(params, p)
 		}
 	}
-	return renderParamSection("## Request", params, (*Parameter).IsRequest,
-		"This method does not take any parameters.\n")
+	return params
 }
 
 func renderV1Response(m *RMC) string {

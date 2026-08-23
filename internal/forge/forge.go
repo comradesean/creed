@@ -146,8 +146,11 @@ func newArchive(f *os.File) (*Archive, error) {
 	count := binary.LittleEndian.Uint32(idx[0:])
 	table := binary.LittleEndian.Uint64(idx[0x30:])
 
-	// The table pointer is absolute and has always been indexOffset+0x58.
-	// Fall back to that when the pointer looks wrong rather than giving up.
+	// The table pointer is absolute and has always been indexOffset+0x58. The
+	// two ways it can disagree are treated differently: a pointer outside the
+	// file is plainly garbage and is silently replaced with the known offset,
+	// but an in-range pointer that still differs describes a layout this
+	// reader has never seen, and it refuses rather than guess.
 	if table < a.IndexOffset || table >= uint64(a.size) {
 		table = a.IndexOffset + entryTableAt
 	}
