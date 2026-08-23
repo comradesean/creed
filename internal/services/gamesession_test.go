@@ -134,14 +134,16 @@ func TestSearchAndGetSession(t *testing.T) {
 	}
 	sessionID, _ := qtypes.NewReader(out[4:]).U32() // skip the type identifier
 
-	// A query matching the session, with a required-free-slots minimum well
-	// under the 8 available -- this must match.
+	// A query matching the session. AttrMaxCurrentSlots is what a solo player
+	// sends into an 8-slot mode: capacity less its own party size, i.e. the
+	// most players the target may already hold. The empty session is well
+	// under it, so this must match.
 	matchingQuery := qtypes.NewWriter().
 		U32(1).U32(1). // header, query mode
 		ListLen(3).
 		U32(AttrGameMode).U32(4).
 		U32(AttrSessionType).U32(1).
-		U32(AttrRequiredFreeSlots).U32(2).
+		U32(AttrMaxCurrentSlots).U32(7).
 		Bytes()
 
 	out, err = router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: seeker}}, &rmc.Message{
@@ -170,23 +172,50 @@ func TestSearchAndGetSession(t *testing.T) {
 		t.Fatalf("self search: results = %d, want 0", n)
 	}
 
-	// A query asking for more free slots than the session has left must not
-	// match.
-	tooManyQuery := qtypes.NewWriter().
-		U32(1).U32(1).
-		ListLen(1).
-		U32(AttrRequiredFreeSlots).U32(9).
+	// Seat three players, then search again. A session that is already busier
+	// than the query's ceiling must drop out, and one that is exactly at it
+	// must stay -- the comparison is "no fuller than", not "emptier than".
+	addBody := qtypes.NewWriter().
+		U32(1).U32(sessionID).
+		ListLen(3).U32(host).U32(70000).U32(70001).
+		ListLen(0).
 		Bytes()
-	out, err = router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: seeker}}, &rmc.Message{
-		Protocol: rmc.ProtoGameSession, MethodID: MethodSearchSessions, IsRequest: true, CallID: 4,
-		Body: tooManyQuery,
-	})
-	if err != nil {
-		t.Fatalf("SearchSessions (too many): %v", err)
+	if _, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: host}}, &rmc.Message{
+		Protocol: rmc.ProtoGameSession, MethodID: MethodAddParticipants, IsRequest: true, CallID: 4,
+		Body: addBody,
+	}); err != nil {
+		t.Fatalf("AddParticipants: %v", err)
 	}
-	n, _ = qtypes.NewReader(out).ListLen()
-	if n != 0 {
-		t.Fatalf("over-capacity search: results = %d, want 0", n)
+
+	for _, tc := range []struct {
+		name    string
+		ceiling uint32
+		want    int
+	}{
+		// The bug this replaces read 0x6D as a free-slot minimum, which made
+		// this case -- a solo player meeting a session that already holds
+		// three of eight -- the one that wrongly returned nothing, so no
+		// session could ever grow past two.
+		{"room to spare", 7, 1},
+		{"exactly at the ceiling", 3, 1},
+		{"already too full", 2, 0},
+	} {
+		query := qtypes.NewWriter().
+			U32(1).U32(1).
+			ListLen(1).
+			U32(AttrMaxCurrentSlots).U32(tc.ceiling).
+			Bytes()
+		out, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: seeker}}, &rmc.Message{
+			Protocol: rmc.ProtoGameSession, MethodID: MethodSearchSessions, IsRequest: true, CallID: 5,
+			Body: query,
+		})
+		if err != nil {
+			t.Fatalf("SearchSessions (%s): %v", tc.name, err)
+		}
+		got, _ := qtypes.NewReader(out).ListLen()
+		if got != tc.want {
+			t.Errorf("%s (ceiling %d): results = %d, want %d", tc.name, tc.ceiling, got, tc.want)
+		}
 	}
 
 	// GetSession(GameSessionKey{TypeID, SessionID}) fetches the same session
@@ -377,5 +406,61 @@ func TestMigrateSessionOfAnUnknownSessionIsRefused(t *testing.T) {
 	var rmcErr rmc.Error
 	if !errors.As(err, &rmcErr) || rmcErr.Code() != rmc.ErrGameSessionInvalidSessionKey {
 		t.Fatalf("MigrateSession error = %v, want %#08x", err, uint32(rmc.ErrGameSessionInvalidSessionKey))
+	}
+}
+
+// TestMatchesQueryCountsTheSessionsOwnPool checks the two things the slot
+// arithmetic in matchesQuery decides on its own, neither of which the query
+// states: that a session with no room left is never offered, and that which
+// pool "no room left" is counted in follows the session's declared type.
+//
+// The private half is not reachable from a real client today -- no captured
+// query has ever asked for session type 2 -- so it is here to pin the
+// behaviour, not because a live flow depends on it.
+func TestMatchesQueryCountsTheSessionsOwnPool(t *testing.T) {
+	const seeker = 65537
+
+	public := func(max, cur uint32) *Session {
+		s := &Session{TypeID: 1, HostPID: 65536}
+		s.SetAttribute(AttrSessionType, SessionTypePublic)
+		s.SetAttribute(AttrMaxPublicSlots, max)
+		s.SetAttribute(AttrCurrentPublicSlots, cur)
+		s.SetAttribute(AttrMaxPrivateSlots, 0)
+		s.SetAttribute(AttrCurrentPrivateSlots, 0)
+		return s
+	}
+	private := func(max, cur uint32) *Session {
+		s := &Session{TypeID: 1, HostPID: 65536}
+		s.SetAttribute(AttrSessionType, SessionTypePrivate)
+		s.SetAttribute(AttrMaxPublicSlots, 0)
+		s.SetAttribute(AttrCurrentPublicSlots, 0)
+		s.SetAttribute(AttrMaxPrivateSlots, max)
+		s.SetAttribute(AttrCurrentPrivateSlots, cur)
+		return s
+	}
+	query := func(sessionType, ceiling uint32) []SessionAttribute {
+		return []SessionAttribute{
+			{ID: AttrSessionType, Value: sessionType},
+			{ID: AttrMaxCurrentSlots, Value: ceiling},
+		}
+	}
+
+	for _, tc := range []struct {
+		name    string
+		session *Session
+		params  []SessionAttribute
+		want    bool
+	}{
+		{"public with room", public(8, 3), query(SessionTypePublic, 7), true},
+		{"public full", public(8, 8), query(SessionTypePublic, 8), false},
+		{"private counts its private pool", private(8, 3), query(SessionTypePrivate, 7), true},
+		{"private full", private(8, 8), query(SessionTypePrivate, 8), false},
+		// The private session is kept out of an ordinary search by its type,
+		// not by having no public capacity.
+		{"private hidden from a public search", private(8, 1), query(SessionTypePublic, 7), false},
+	} {
+		if got := tc.session.matchesQuery(seeker, tc.params); got != tc.want {
+			t.Errorf("%s: matchesQuery = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

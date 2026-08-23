@@ -80,11 +80,31 @@ const (
 
 	AttrGameMode = 0x6C
 
-	// Required free public slots: the mode's capacity less the caller's party
-	// size, computed at 0x14d4f8.
-	AttrRequiredFreeSlots = 0x6D
+	// The largest occupancy a session may already have and still be able to
+	// seat the caller's party: the mode's capacity less the caller's own party
+	// size, computed at 0x14d4f8 as a plain `subf` of the party count (word at
+	// +0x3B0 of the object 0x1392d60 returns) from the mode capacity
+	// (halfword at +0x8 of the mode configuration), then stored under
+	// identifier 0x6D by the addAttribute call at 0x14d51c.
+	//
+	// It is a ceiling on how full the target already is, not a floor on how
+	// empty: `ref/acb-rdv` names the same identifier MaximumCurrentSlot and
+	// rejects on `current > value`. Reading it the other way (as a required
+	// number of free slots) caps every session at the caller's own party size
+	// -- with an 8-slot mode and a solo player it admits only sessions holding
+	// exactly one player -- so no session could ever reach three.
+	AttrMaxCurrentSlots = 0x6D
 
+	// Session type, and the three values it takes. Privacy is carried here as
+	// well as in the slot split: the client stamps 2 on the session it creates
+	// for a private match and 0 or 1 on the ones it creates for matchmaking,
+	// and every SearchSessions query captured so far asks for 0 or 1, never 2
+	// (checked across every capture in ref/captures).
 	AttrSessionType = 0x6E
+
+	SessionTypeRanked  = 0
+	SessionTypePublic  = 1
+	SessionTypePrivate = 2
 )
 
 // SessionAttribute is one property of a session, such as its map or game mode.
@@ -251,13 +271,14 @@ func (s *Session) setOccupancy() {
 //   - a session never matches its own host
 //   - AttrGameMode and AttrSessionType must match exactly, when the query
 //     names them
-//   - AttrRequiredFreeSlots is a minimum, not a target -- its own doc comment
-//     says it is "the mode's capacity less the caller's party size", i.e. how
-//     much room the searching party needs, so the session must have at least
-//     that many free public slots rather than exactly that many. This is also
-//     what excludes private sessions from search results with no separate
-//     privacy check: a private session carries zero public capacity, so it
-//     never has enough free public slots to satisfy any non-zero requirement.
+//   - AttrMaxCurrentSlots is a ceiling on the session's current occupancy, not
+//     a floor on its free slots: see its doc comment for why, and which pool
+//     that occupancy is counted in
+//   - a session with no room left in that pool never matches, whatever the
+//     query asks for. ref/acb-rdv has no such check and would hand back a full
+//     session whenever the ceiling was the mode's whole capacity; that is
+//     inferred rather than read off the client, but returning a session the
+//     joiner cannot be seated in has no useful outcome
 //   - AttrLevelBandMin/Max appear in captured queries but their matching
 //     semantics are unconfirmed (do they describe the searching player's own
 //     band, or an acceptable range?), so they are not filtered on here --
@@ -265,19 +286,33 @@ func (s *Session) setOccupancy() {
 //   - every other parameter is ignored if the session does not carry that
 //     attribute at all, rather than treated as a mismatch, since a field this
 //     server does not yet stamp on a session should not make it unfindable
+//
+// Private sessions stay out of search results without a privacy check of their
+// own, but through AttrSessionType rather than through the slot arithmetic: a
+// private session carries session type 2 and no captured query has ever asked
+// for anything but 0 or 1, so the exact-match rule above rejects it.
 func (s *Session) matchesQuery(callerPID uint32, params []SessionAttribute) bool {
 	if s.HostPID == callerPID {
 		return false
 	}
 
-	maxPublic, _ := s.Attribute(AttrMaxPublicSlots)
-	curPublic, _ := s.Attribute(AttrCurrentPublicSlots)
-	freePublic := maxPublic - curPublic
+	// Which pool a joiner would be seated in is the session's own business, not
+	// the query's -- the query has no field naming a pool. Follow the session's
+	// declared type, as ref/acb-rdv's CheckQuery does.
+	maxAttr, curAttr := uint32(AttrMaxPublicSlots), uint32(AttrCurrentPublicSlots)
+	if t, ok := s.Attribute(AttrSessionType); ok && t == SessionTypePrivate {
+		maxAttr, curAttr = AttrMaxPrivateSlots, AttrCurrentPrivateSlots
+	}
+	maxSlots, _ := s.Attribute(maxAttr)
+	curSlots, _ := s.Attribute(curAttr)
+	if curSlots >= maxSlots {
+		return false
+	}
 
 	for _, p := range params {
 		switch p.ID {
-		case AttrRequiredFreeSlots:
-			if freePublic < p.Value {
+		case AttrMaxCurrentSlots:
+			if curSlots > p.Value {
 				return false
 			}
 		case AttrLevelBandMin, AttrLevelBandMax:
