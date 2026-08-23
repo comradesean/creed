@@ -1086,28 +1086,28 @@ func (g *GameSessionService) leaveSession(ctx *rmc.Context, req *rmc.Message) ([
 	// session to its new host this branch no longer sees the outgoing one as the
 	// host at all, so the flag only covers the ordering where the host leaves
 	// first.
-	if session.HostPID == pid {
-		if session.Migrating {
-			ctx.Logger().Info("host left a session awaiting migration",
-				"peer", ctx.Peer, "sessionID", sessionID)
-			return nil, nil
-		}
+	if session.HostPID == pid && !session.Migrating {
 		g.Sessions.Remove(sessionID)
 		ctx.Logger().Info("session ended", "peer", ctx.Peer, "sessionID", sessionID)
 		return nil, nil
 	}
-
-	remaining := session.Public[:0]
-	for _, p := range session.Public {
-		if p != pid {
-			remaining = append(remaining, p)
-		}
+	if session.HostPID == pid {
+		ctx.Logger().Info("host left a session awaiting migration",
+			"peer", ctx.Peer, "sessionID", sessionID)
 	}
-	session.Public = remaining
+
+	// Both pools, because AddParticipants puts the host in whichever one the
+	// session's capacity lives in -- the private one for a private session --
+	// and a departing host left listed there keeps the occupancy wrong for
+	// whoever takes the session over.
+	leaving := []uint32{pid}
+	session.Public = removeAll(session.Public, leaving)
+	session.Private = removeAll(session.Private, leaving)
 	session.setOccupancy()
 
 	ctx.Logger().Info("participant left",
-		"peer", ctx.Peer, "sessionID", sessionID, "remaining", len(session.Public))
+		"peer", ctx.Peer, "sessionID", sessionID,
+		"remaining", len(session.Public)+len(session.Private))
 	return nil, nil
 }
 

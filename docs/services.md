@@ -478,7 +478,10 @@ eventually handed, and is the last thing the server does before two peers talk d
 hosting nothing is normally a no-op, with one exception: a session left awaiting a host by
 `MigrateSession` is taken over here. See that section below.
 
-**LeaveSession** and **AbandonSession** take a session key and return nothing.
+**LeaveSession** and **AbandonSession** take a session key and return nothing. The caller is dropped
+from both slot pools, since `AddParticipants` puts the host in whichever pool the session's capacity
+lives in. The host leaving ends the session, unless `MigrateSession` has named it and no new host has
+been settled on yet.
 
 ### MigrateSession — surviving the host leaving
 
