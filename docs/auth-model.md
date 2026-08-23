@@ -5,7 +5,7 @@ Every claim below is marked **read** (observed in the disassembly, strings or re
 
 > **This is the investigation, not the current state.** It was written before the link app was
 > reachable, and its recommendations have since been carried out: all nine `0x1D` methods are
-> answered, registration and sign-in are real, and `-ubi-account-linked` defaults to `auto`. For what
+> answered, registration and sign-in are real, and `ACB_UBI_ACCOUNT_LINKED` defaults to `auto`. For what
 > the server does *now*, read [accounts.md](accounts.md). The analysis below is kept because the state
 > model it establishes is what everything since has relied on, and because the option it rejected is
 > still the recovery position.
@@ -449,7 +449,7 @@ That is wrong. A reply we send is exactly what changes it, and it is one boolean
 All four steps were carried out. Recorded here because the predictions are worth scoring.
 
 1. **Report the account as unlinked and boot.** Correct, and it worked first time: the console reached
-   the link app, with no error dialog. Now `-ubi-account-linked`, defaulting to `auto`.
+   the link app, with no error dialog. Now `ACB_UBI_ACCOUNT_LINKED`, defaulting to `auto`.
 2. **Log every `0x1D` call to learn which methods the link app uses.** This was the step that paid.
    The registration screen made exactly one call before dying — method 6 with a single string, the
    username — which identified 6 as the availability check and, with 7 and 8, the validation cascade.

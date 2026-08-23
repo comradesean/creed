@@ -833,6 +833,31 @@ func (u *UbiAccountManagement) unknown5(ctx *rmc.Context, req *rmc.Message) ([]b
 // truthful answer for a server that publishes none.
 const DefaultPrivacy = "This server publishes no privacy statement."
 
+// EnvPrivacy names the setting that carries the path to the privacy statement
+// document, in .env or the environment. There is no command-line flag for
+// this on purpose -- it names a path, and paths belong in .env the same way
+// ACB_SETTINGS's does, not typed fresh on every invocation.
+const EnvPrivacy = "ACB_PRIVACY"
+
+// DefaultUbiSignupBonus is the Uplay unit balance credited to a newly
+// registered account when nothing else is configured.
+const DefaultUbiSignupBonus = 10
+
+// EnvUbiSignupBonus names the setting that carries the signup bonus, in .env
+// or the environment. No command-line flag; see EnvPrivacy.
+const EnvUbiSignupBonus = "ACB_UBI_SIGNUP_BONUS"
+
+// EnvUbiSigninReject names the setting that decides whether a wrong password
+// is refused with an RMC error the client does not tolerate (true, the
+// default) or answered with success (false), in .env or the environment. No
+// command-line flag; see EnvPrivacy.
+const EnvUbiSigninReject = "ACB_UBI_SIGNIN_REJECT"
+
+// EnvUbiAccountLinked names the setting that carries the account-linked
+// policy (auto, yes or no), in .env or the environment. No command-line
+// flag; see EnvPrivacy.
+const EnvUbiAccountLinked = "ACB_UBI_ACCOUNT_LINKED"
+
 // privacy is the document to show, never empty.
 //
 // Empty is the one answer that must not happen: three empty strings crashed the

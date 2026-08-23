@@ -33,10 +33,10 @@ services:
     # it concurrently safe.
     environment:
       - ACB_SETTINGS=/app/assets/gamesettings
+      - ACB_PRIVACY=/app/assets/privacy.txt
     command:
       - "-db=/app/data/acbserver.sqlite"
       - "-log-dir=/app/logs"
-      - "-privacy=/app/assets/privacy.txt"
       - "-uplay-catalog=/app/assets/uplay/catalog.json"
     volumes:
       # Mounting assets/ whole means an extracted Uplay content mirror

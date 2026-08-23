@@ -207,7 +207,8 @@ func (p *Privileges) getPrivileges(ctx *rmc.Context, _ *rmc.Message) ([]byte, er
 const DefaultNewsText = "Welcome to Ubisoft news channel"
 
 // EnvNewsText names the setting that carries the news item, in .env or the
-// environment. A command line -news still beats both.
+// environment. There is no command-line flag for this; see cmd/acbserver's
+// EnvPrivacy-adjacent settings for why.
 const EnvNewsText = "ACB_NEWS_TEXT"
 
 // MaxNewsText is the longest text that still leaves the reply inside a single

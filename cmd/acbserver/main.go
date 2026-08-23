@@ -63,6 +63,9 @@ const EnvSettings = "ACB_SETTINGS"
 // DefaultSettingsPath is what ACB_SETTINGS defaults to when unset.
 const DefaultSettingsPath = "runtime/assets/gamesettings"
 
+// DefaultPrivacyPath is what ACB_PRIVACY defaults to when unset.
+const DefaultPrivacyPath = "runtime/assets/privacy.txt"
+
 func main() {
 	// Ctrl-C, or a supervisor stopping the service, cancels this. Everything
 	// below is shut down through it rather than by killing the process, so that
@@ -84,11 +87,6 @@ func run(ctx context.Context) error {
 		captureTo       = flag.String("capture", "", "directory to record raw datagrams into")
 		uplayFile       = flag.String("uplay-catalog", "runtime/assets/uplay/catalog.json", "Uplay reward catalog the game reads over UplayWin; keep this in step with uplayserver's -uplay-catalog, since it is the same file")
 		uplayM11        = flag.String("uplay-method11", "", "the string UplayWin method 11 answers with; the overlay keeps it, but what it means there is not established")
-		newsText        = flag.String("news", services.DefaultNewsText, "the item published to the news channel, shown on the game's title menu; empty publishes none. Usually set as "+services.EnvNewsText+" in .env instead")
-		privacyPath     = flag.String("privacy", "runtime/assets/privacy.txt", "the document the registration screen shows under \"Ubisoft Online Privacy Statement\"; missing or blank falls back to one line saying this server publishes none")
-		signupBonus     = flag.Int("ubi-signup-bonus", 10, "Uplay units credited to a newly registered account")
-		signinReject    = flag.Bool("ubi-signin-reject", true, "refuse a wrong password with an RMC error the client does not tolerate, so the sign-in screen shows the failure and stays put; off answers success instead, which makes the console congratulate the player on an account they did not sign in to")
-		accountLinked   = flag.String("ubi-account-linked", "auto", "whether to report a Ubisoft account as linked: auto follows whether the player has registered, yes claims one either way, no forces the sign-in overlay")
 		grantPrivileges = flag.String("grant-privileges", "", "privilege identifiers to grant every known player at startup, comma separated, or \"all\" for the whole catalogue; these are the multiplayer counterpart of uplayserver's -uplay-grant")
 		dbPath          = flag.String("db", "runtime/data/acbserver.sqlite", "player database; empty keeps everything in memory and nothing survives a restart. Shared with uplayserver -- point both at the same file")
 		envPath         = flag.String("env", ".env", "settings file; missing is fine, and a real environment variable of the same name overrides it. See .env.example")
@@ -129,19 +127,15 @@ func run(ctx context.Context) error {
 	}
 	envLookup := dotenv.Lookup(envValues)
 
-	// The news item is a setting rather than a flag now, but -news still wins
-	// when it is given. Presence is what is tested rather than emptiness,
+	// The news item. No command-line flag on purpose -- see EnvPrivacy's
+	// comment for why. Presence is what is tested rather than emptiness,
 	// because an empty news item means "publish none" and is a choice.
+	newsText := services.DefaultNewsText
 	newsSource := "the built-in default"
-	switch {
-	case flagWasSet("news"):
-		newsSource = "-news"
-	default:
-		if v, ok := os.LookupEnv(services.EnvNewsText); ok {
-			*newsText, newsSource = v, "the environment"
-		} else if v, ok := envValues[services.EnvNewsText]; ok {
-			*newsText, newsSource = v, *envPath
-		}
+	if v, ok := os.LookupEnv(services.EnvNewsText); ok {
+		newsText, newsSource = v, "the environment"
+	} else if v, ok := envValues[services.EnvNewsText]; ok {
+		newsText, newsSource = v, *envPath
 	}
 
 	// What to serve as the game settings archive: a directory of block
@@ -176,15 +170,24 @@ func run(ctx context.Context) error {
 		}
 	}
 
-	// The privacy statement the registration screen shows. A missing file is the
-	// ordinary case and is silent; one that exists and cannot be read is not,
-	// because it was put there to be shown.
-	privacyText, err := readPrivacy(*privacyPath)
+	// The privacy statement the registration screen shows. No command-line flag
+	// on purpose -- it names a path, and paths belong in .env or the
+	// environment the same way -advertise's replacement does, not typed fresh
+	// on every invocation. A missing file is the ordinary case and is silent;
+	// one that exists and cannot be read is not, because it was put there to
+	// be shown.
+	privacyPath := DefaultPrivacyPath
+	if v, ok := os.LookupEnv(services.EnvPrivacy); ok {
+		privacyPath = v
+	} else if v, ok := envValues[services.EnvPrivacy]; ok {
+		privacyPath = v
+	}
+	privacyText, err := readPrivacy(privacyPath)
 	if err != nil {
 		return err
 	}
 	if privacyText != "" {
-		log.Info("privacy statement loaded", "path", *privacyPath, "chars", len(privacyText))
+		log.Info("privacy statement loaded", "path", privacyPath, "chars", len(privacyText))
 	}
 
 	addr := *advertise
@@ -408,8 +411,39 @@ func run(ctx context.Context) error {
 	// register": UbiAccountManagement records it, UplayWin method 7 is asked.
 	registrations := &services.NewRegistrations{}
 
+	// The three Ubi account settings below have no command-line flag on
+	// purpose; see EnvPrivacy's comment.
+	accountLinked := "auto"
+	if v, ok := os.LookupEnv(services.EnvUbiAccountLinked); ok {
+		accountLinked = v
+	} else if v, ok := envValues[services.EnvUbiAccountLinked]; ok {
+		accountLinked = v
+	}
+
+	signinReject := true
+	if v, ok := os.LookupEnv(services.EnvUbiSigninReject); ok {
+		if signinReject, err = strconv.ParseBool(v); err != nil {
+			return fmt.Errorf("%s: %q is not true or false", services.EnvUbiSigninReject, v)
+		}
+	} else if v, ok := envValues[services.EnvUbiSigninReject]; ok {
+		if signinReject, err = strconv.ParseBool(v); err != nil {
+			return fmt.Errorf("%s: %q is not true or false", services.EnvUbiSigninReject, v)
+		}
+	}
+
+	signupBonus := services.DefaultUbiSignupBonus
+	if v, ok := os.LookupEnv(services.EnvUbiSignupBonus); ok {
+		if signupBonus, err = strconv.Atoi(v); err != nil {
+			return fmt.Errorf("%s: %q is not a number", services.EnvUbiSignupBonus, v)
+		}
+	} else if v, ok := envValues[services.EnvUbiSignupBonus]; ok {
+		if signupBonus, err = strconv.Atoi(v); err != nil {
+			return fmt.Errorf("%s: %q is not a number", services.EnvUbiSignupBonus, v)
+		}
+	}
+
 	ubiAccounts := &services.UbiAccountManagement{Privacy: privacyText, Registrations: registrations}
-	switch strings.ToLower(*accountLinked) {
+	switch strings.ToLower(accountLinked) {
 	case "auto", "":
 		ubiAccounts.AccountLinked = services.LinkedAuto
 	case "yes", "true":
@@ -417,9 +451,9 @@ func run(ctx context.Context) error {
 	case "no", "false":
 		ubiAccounts.AccountLinked = services.LinkedNever
 	default:
-		return fmt.Errorf("-ubi-account-linked: %q is not auto, yes or no", *accountLinked)
+		return fmt.Errorf("%s: %q is not auto, yes or no", services.EnvUbiAccountLinked, accountLinked)
 	}
-	ubiAccounts.RejectBadPassword = *signinReject
+	ubiAccounts.RejectBadPassword = signinReject
 	if db != nil {
 		ubiAccounts.Registered = func(ctx context.Context, principal uint32) (*services.RegisteredAccount, error) {
 			a, found, err := db.UbiAccountForPrincipal(ctx, principal)
@@ -480,12 +514,12 @@ func run(ctx context.Context) error {
 			// A new account starts with something to spend. Otherwise the store
 			// is a list of things the player cannot buy until they complete an
 			// action, and there is nothing yet that completes one.
-			if *signupBonus > 0 {
-				if err := db.UbiCredit(ctx, created.ID, int32(*signupBonus), "registration bonus", now); err != nil {
+			if signupBonus > 0 {
+				if err := db.UbiCredit(ctx, created.ID, int32(signupBonus), "registration bonus", now); err != nil {
 					return nil, err
 				}
 				log.Info("credited a registration bonus",
-					"account", created.ID, "username", a.Username, "units", *signupBonus)
+					"account", created.ID, "username", a.Username, "units", signupBonus)
 			}
 			return nil, nil
 		}
@@ -498,7 +532,7 @@ func run(ctx context.Context) error {
 	}
 	router.Register(privileges.Service())
 	news := services.NewNews()
-	news.Text = *newsText
+	news.Text = newsText
 	if len(news.Text) > services.MaxNewsText {
 		return fmt.Errorf("the news text is %d bytes and the limit is %d, so that the reply fits one packet",
 			len(news.Text), services.MaxNewsText)
@@ -836,19 +870,6 @@ func primaryIP() (string, error) {
 		return "", err
 	}
 	return host, nil
-}
-
-// flagWasSet reports whether a flag was given on the command line, as opposed
-// to sitting at its default. It is what lets a setting file supply a value
-// without overriding one typed explicitly.
-func flagWasSet(name string) bool {
-	var set bool
-	flag.Visit(func(f *flag.Flag) {
-		if f.Name == name {
-			set = true
-		}
-	})
-	return set
 }
 
 // readPrivacy reads the privacy statement the registration screen shows.

@@ -95,7 +95,7 @@ Answer from the registered account when this principal has one, and otherwise sy
 PlayStation Network identity. Report it as **existing and complete**: anything else sends the client
 into an account creation or profile completion flow with nowhere to go — unless you mean to, which is
 how the link app is reached. See [accounts.md](accounts.md) for registration and for
-`-ubi-account-linked`, which chooses between the two.
+`ACB_UBI_ACCOUNT_LINKED`, which chooses between the two.
 
 Whether the account reports itself *linked* is the single boolean that decides between the overlay and
 the sign-in screen, so it must agree with reality within one call: an account that says it is unlinked

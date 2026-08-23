@@ -126,7 +126,7 @@ Method 5 is called last, after the three checks, with the player's country and l
 it then shows is headed **"Ubisoft Online Privacy Statement"**. So its three strings are that document,
 chosen by country and language. It was recorded here as terms of use until somebody read the heading.
 
-The document is [`runtime/assets/privacy.txt`](../runtime/assets/privacy.txt) by default, or wherever `-privacy` points. It is
+The document is [`runtime/assets/privacy.txt`](../runtime/assets/privacy.txt) by default, or wherever `ACB_PRIVACY` points. It is
 sent in all three slots: **the second is the one the screen renders**, established by wording them
 distinctly and seeing which appeared, and what the other two are for is still unknown.
 
@@ -140,7 +140,7 @@ the registration bonus. The linking is not optional: `GetAccount` is called agai
 two, and an account that reports itself unlinked one call after being created produces "Uplay could not
 be initialized".
 
-`-ubi-signup-bonus` (default **10**) is the credit. Without it the store is a list of things the player
+`ACB_UBI_SIGNUP_BONUS` (default **10**) is the credit. Without it the store is a list of things the player
 cannot buy, because nothing yet completes an action.
 
 ## Passwords
@@ -197,7 +197,7 @@ explicitly in every step it owns. The historical "method 6 killed the console" w
 fatal: step 13's failure arm returns without changing the step, so the controller re-polls it forever
 behind a spinner that has no timeout.
 
-`-ubi-signin-reject` defaults to **true**. Both failure kinds answer with the same code, because the
+`ACB_UBI_SIGNIN_REJECT` defaults to **true**. Both failure kinds answer with the same code, because the
 client says the same thing for either and distinguishing them on the wire would only tell an attacker
 which half they got right.
 
@@ -209,7 +209,7 @@ the flag false restores that behaviour; it never let anyone in, it only lied abo
 
 ## `GetAccount` and the linked policy
 
-`-ubi-account-linked` takes `auto` (default), `yes` or `no`:
+`ACB_UBI_ACCOUNT_LINKED` takes `auto` (default), `yes` or `no`:
 
 - **auto** — linked when this principal has a link. A new console goes to the sign-in screen; a
   returning one goes straight to the overlay. This is the honest answer.

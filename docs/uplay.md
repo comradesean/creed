@@ -25,7 +25,7 @@ here before. The console is signed in and never launches the link app -- but the
 account is linked", and we have always sent true. It was recorded here that "no reply we could send
 would have changed it"; that is wrong. Sending false routes the boot sequencer to the step that
 launches the link app, which registers the sign-in commands and shows the real login UI -- and it does
-so on a *success* path, so the session stays up. `-ubi-account-linked=false` is that byte.
+so on a *success* path, so the session stays up. `ACB_UBI_ACCOUNT_LINKED=false` is that byte.
 
 The remaining gap in the overlay is the one in row four -- there are **two generations** of Uplay
 client, and this server implements the older one. That is separate from rewards, which reach the game
