@@ -33,9 +33,11 @@ type Context struct {
 	// Peer is the client's network address.
 	Peer net.Addr
 
-	// VPort is the virtual port the call arrived on. The player and telemetry
-	// connections both issue calls and must be distinguished, since the
-	// telemetry pseudo-user is not a real account.
+	// VPort is the virtual port the call arrived on. Each virtual port is an
+	// independent connection issuing calls of its own, so log lines carry it
+	// to tell them apart. It says nothing about who is calling: 14 and 15 are
+	// per-boot choices, not roles, so identity comes from Account, never from
+	// this number.
 	VPort uint8
 
 	// Account is the caller's identity, populated once it has logged in.

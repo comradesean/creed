@@ -26,9 +26,10 @@ const (
 //
 // The overlay establishes its own identity rather than being handed one: the
 // game's launch line carries no login token, so the overlay logs in, asks for a
-// ticket to the secure server, and presents it on virtual port 14 -- the same
-// port the telemetry pseudo-user uses, which is why a guard on that port once
-// cost the overlay its identity.
+// ticket to the secure server, and presents it on virtual port 14 -- the port
+// the telemetry pseudo-user also happened to use in the sessions then on
+// record, which is why a guard treating 14 as telemetry-only once cost the
+// overlay its identity.
 func stepRMC(rep *Report, st *state) {
 	s := rep.Begin("2. Rendez-Vous session")
 

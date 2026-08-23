@@ -128,9 +128,13 @@ func (f Flags) String() string {
 	return s
 }
 
-// VPort is a virtual port: a stream type paired with a port number. Port 15 is
-// the player connection and port 14 carries telemetry, each with independent
-// sequence and signature state.
+// VPort is a virtual port: a stream type paired with a port number. The client
+// opens ports 14 and 15, each an independent connection with its own sequence
+// and signature state. The numbers are not roles: which one the game session
+// gets is a per-boot choice (the capture of 2026-08-23 09:39 shows a whole
+// game session, telemetry included, running on 14 after a reconnect), so state
+// must be keyed by the number observed, never by an assumed 14=telemetry,
+// 15=player split.
 type VPort struct {
 	Type StreamType
 	Port uint8

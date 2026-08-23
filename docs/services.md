@@ -11,7 +11,7 @@ Call identifiers reveal the sequence. Identifiers are allocated once and reused 
 retries, so seeing the same one repeatedly means it is retrying rather than progressing.
 
 ```
- 8  Authentication.Login                 22  Authentication.Login  (telemetry port)
+ 8  Authentication.Login                 22  Authentication.Login  (the Tracking pseudo-user)
 13  Authentication.RequestTicket         24  UbiAccountManagement.GetAccount
 16  Secure.RegisterEx                    25  GameInfo.GetFileListOnGameStorage
                                          26  PersistentStore.GetItem

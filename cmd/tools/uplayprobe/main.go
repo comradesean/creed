@@ -89,7 +89,7 @@ func main() {
 	flag.StringVar(&o.buy, "buy", "", "reward code to purchase, exercising the POST path; empty skips it")
 	flag.StringVar(&o.complete, "complete", "", "action code to mark completed, exercising the POST path; empty skips it")
 
-	flag.UintVar(&o.vport, "vport", 14, "virtual port to run the RMC session on; the overlay uses 14, the game uses 15")
+	flag.UintVar(&o.vport, "vport", 14, "virtual port to run the RMC session on; captures show the overlay on 14 and the game usually on 15, but either number works -- they are per-boot choices, not roles")
 	flag.DurationVar(&o.timeout, "timeout", 10*time.Second, "per-request timeout")
 	flag.StringVar(&o.steps, "steps", strings.Join(stepNames, ","), "comma-separated steps to run: "+strings.Join(stepNames, ", "))
 	flag.BoolVar(&o.strict, "strict", false, "treat warnings -- documented calls the server does not answer -- as failures")

@@ -130,7 +130,7 @@ func main() {
 	flag.StringVar(&o.bootstrapFile, "bootstrap", "", "judge this saved bootstrap XML document instead of contacting a server")
 	flag.StringVar(&o.culture, "culture", "en-US", "culture the reward list is asked for in")
 	flag.StringVar(&o.packageName, "package", "Main", "startup package, which names the manifest, the payload and the movie inside it")
-	flag.UintVar(&o.vport, "vport", 14, "virtual port to run on; the overlay uses 14, the game uses 15")
+	flag.UintVar(&o.vport, "vport", 14, "virtual port to run on; captures show the overlay on 14 and the game usually on 15, but either number works -- they are per-boot choices, not roles")
 	flag.DurationVar(&o.timeout, "timeout", 10*time.Second, "per-request timeout")
 
 	flag.StringVar(&o.check, "check", "", "judge this hex reply body instead of contacting a server; spaces are ignored, and an empty body is written as \"-\"")

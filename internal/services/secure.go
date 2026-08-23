@@ -188,6 +188,10 @@ func publicStationURL(peer net.Addr, published []*qtypes.StationURL) *qtypes.Sta
 		u = published[0].Clone()
 	} else {
 		u = qtypes.NewStationURL("prudp")
+		// A guess, and only a guess: the sid is the client's own per-boot
+		// choice (14 and 15 both occur, see gateway.Connection's sigs comment),
+		// and a client that published no URL gave us nothing to read it from.
+		// 15 is merely the value most sessions show.
 		u.SetInt(qtypes.ParamSID, 15)
 	}
 
