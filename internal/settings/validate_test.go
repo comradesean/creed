@@ -168,6 +168,9 @@ func TestUnknownBrickIsOnlyAWarning(t *testing.T) {
 
 	path := filepath.Join(dir, "gamemode_vip.xml")
 	b, _ := os.ReadFile(path)
+	// GBrick_ScoreVIP is a real brick name, but only in the 1.05 section of
+	// docs/client-gamebricks.txt, which LoadBricks excludes -- so it exercises
+	// exactly the case of a plausible brick this build cannot make.
 	broken := strings.Replace(string(b), "<GBrick_Respawn ", "<GBrick_ScoreVIP ", 1)
 	if err := os.WriteFile(path, []byte(broken), 0o644); err != nil {
 		t.Fatal(err)

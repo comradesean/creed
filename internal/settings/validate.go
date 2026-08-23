@@ -163,8 +163,6 @@ func decoder(doc []byte) *xml.Decoder {
 	return d
 }
 
-var valueField = regexp.MustCompile(`^\s*<(\w+) value="([^"]*)"`)
-
 // validateReflection checks a document against the class it names.
 func validateReflection(r *Report, block string, doc []byte, s *schema.Schema) {
 	d := decoder(doc)
@@ -417,7 +415,14 @@ func validateModeList(r *Report, dir string, present map[string]bool) {
 	}
 }
 
-// LoadBricks reads the game brick names this build knows from the notes.
+// LoadBricks reads the game brick names this build knows from
+// docs/client-gamebricks.txt (callers pass its path). It takes every GBrick_
+// word between the prose headings "Brick names present in 1.0" and "Brick
+// names the 1.05", so only the 1.0 set is loaded -- the retail 1.0 PS3 client
+// is what this server serves, and a brick only 1.05 knows is one its factory
+// cannot build. Those two heading strings are load-bearing: rewording them in
+// the notes breaks this parser, which fails loudly rather than returning an
+// empty set.
 func LoadBricks(path string) (map[string]bool, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {

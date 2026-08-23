@@ -95,6 +95,89 @@ func TestLevelIsHonoured(t *testing.T) {
 	}
 }
 
+// The streaming Writer must produce the same bytes as one-shot Compress at
+// levels 1 through 9, the equivalence doc.go promises. The "pseudo" and
+// "repetitive" vectors are larger than the Writer's 16 KiB buffer, so a single
+// Write exercises the internal chunk loop; the byte-per-byte feed below
+// exercises many small deflate calls over the same stream.
+func TestWriterMatchesCompress(t *testing.T) {
+	for name, data := range vectors() {
+		for level := 1; level <= 9; level++ {
+			want, err := Compress(data, level)
+			if err != nil {
+				t.Fatalf("%s level %d: Compress: %v", name, level, err)
+			}
+
+			var buf bytes.Buffer
+			w, err := NewWriterLevel(&buf, level)
+			if err != nil {
+				t.Fatalf("%s level %d: NewWriterLevel: %v", name, level, err)
+			}
+			if _, err := w.Write(data); err != nil {
+				t.Fatalf("%s level %d: Write: %v", name, level, err)
+			}
+			if err := w.Close(); err != nil {
+				t.Fatalf("%s level %d: Close: %v", name, level, err)
+			}
+			if !bytes.Equal(buf.Bytes(), want) {
+				t.Errorf("%s level %d: streaming output differs from Compress (%d vs %d bytes)",
+					name, level, buf.Len(), len(want))
+			}
+		}
+	}
+
+	// Same stream fed in small pieces: levels 1-9 buffer into the window, so
+	// how the input is chunked must not show in the output.
+	data := vectors()["pseudo"]
+	want, err := Compress(data, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	w, err := NewWriterLevel(&buf, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for off := 0; off < len(data); off += 1000 {
+		end := off + 1000
+		if end > len(data) {
+			end = len(data)
+		}
+		if _, err := w.Write(data[off:end]); err != nil {
+			t.Fatalf("Write at %d: %v", off, err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(buf.Bytes(), want) {
+		t.Errorf("chunked writes changed the output (%d vs %d bytes)", buf.Len(), len(want))
+	}
+}
+
+// The streaming Reader must invert Compress.
+func TestReaderRoundTrip(t *testing.T) {
+	for name, data := range vectors() {
+		packed, err := Compress(data, 6)
+		if err != nil {
+			t.Fatalf("%s: Compress: %v", name, err)
+		}
+
+		r, err := NewReader(bytes.NewReader(packed))
+		if err != nil {
+			t.Fatalf("%s: NewReader: %v", name, err)
+		}
+		back, err := io.ReadAll(r)
+		if err != nil {
+			t.Fatalf("%s: reading: %v", name, err)
+		}
+		r.Close()
+		if !bytes.Equal(back, data) {
+			t.Errorf("%s: Reader round trip lost data: %d bytes in, %d out", name, len(data), len(back))
+		}
+	}
+}
+
 // Both ways: whatever we produce must inflate back to what went in, using an
 // independent decompressor.
 func TestRoundTripsThroughTheStandardLibrary(t *testing.T) {

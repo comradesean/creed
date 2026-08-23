@@ -6,9 +6,12 @@
 // edit, and an editing loop that requires a separate build step is one where the
 // running server and the files on disk drift apart silently.
 //
-// The archive it produces uses stored chunks, so no compressor is needed. The
-// client chooses per chunk: ReadChunkHeader at 0x1074cf4 branches on a flag
-// byte, and a flag of zero means the payload follows verbatim.
+// BuildCompressed is the entry point, and what the server calls at startup:
+// each block goes into the archive compressed the way the game compresses its
+// own, so the result differs from a real archive only in content. The client
+// would also accept stored chunks -- ReadChunkHeader at 0x1074cf4 branches on a
+// flag byte, and a flag of zero means the payload follows verbatim -- but
+// nothing here writes them.
 package settings
 
 import (
@@ -101,16 +104,11 @@ func orderBlocks(names []string) []string {
 	return append(out, extra...)
 }
 
-// Build assembles an archive from every XML document in dir.
+// BuildCompressed assembles an archive from every XML document in dir, with
+// each block compressed the way the game compresses them.
 //
 // Blocks are written in the reference archive's order; see referenceOrder.
-func Build(dir string) (*Archive, error) { return build(dir, false) }
-
-// BuildCompressed assembles an archive whose blocks are compressed the way the
-// game compresses them, rather than stored.
-func BuildCompressed(dir string) (*Archive, error) { return build(dir, true) }
-
-func build(dir string, compress bool) (*Archive, error) {
+func BuildCompressed(dir string) (*Archive, error) {
 	names, err := blockNames(dir)
 	if err != nil {
 		return nil, err
@@ -130,17 +128,7 @@ func build(dir string, compress bool) (*Archive, error) {
 		// The payload goes in exactly as it is on disk, trailing NUL included.
 		// Every block of the reference archive ends with one, and it is inside
 		// the compressed payload rather than framing, so it is content.
-		//
-		// The header declares LZO2A because that is what the reference archive
-		// declares. Our chunks are all stored and so never reach a codec, but a
-		// container that names a codec no chunk uses is inconsistent, and this
-		// is the one field where matching the original costs nothing.
-		var block []byte
-		if compress {
-			block, err = scimitar.BuildCompressed(doc)
-		} else {
-			block, err = scimitar.Build(doc, scimitar.CompressionLZO2A)
-		}
+		block, err := scimitar.BuildCompressed(doc)
 		if err != nil {
 			return nil, fmt.Errorf("settings: wrapping block %q: %w", name, err)
 		}

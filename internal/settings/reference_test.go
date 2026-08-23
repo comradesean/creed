@@ -12,13 +12,13 @@ import (
 )
 
 // EnvReference names what these tests validate against: either a single .cxb
-// archive, or a directory of already-extracted block documents. There is
-// nothing checked into this repository at a fixed path any more (see the
-// commit that removed store/reference/pc105-renamed.cxb) -- these tests are
-// generic validators of the FORMAT and the SCHEMA, not a comparison against
-// one hardcoded external file. Point this at whatever you have; a copy of the
-// PC 1.05 archive already lives at ref/acb-rdv, unrelated to this repo's own
-// build, if you want one to test against.
+// archive, or a directory of already-extracted block documents. The reference
+// archive is game data and is not distributed with this repository -- whoever
+// runs these tests supplies their own copy and points this variable at it;
+// unset, the tests skip. Taking the path from the environment rather than a
+// checked-in fixture is deliberate: it keeps these tests validators of the
+// FORMAT and the SCHEMA against any real archive, not a comparison against
+// one hardcoded file.
 const EnvReference = "ACB_CXB_REFERENCE"
 
 // resolveReference finds what ACB_CXB_REFERENCE points at, or skips.
