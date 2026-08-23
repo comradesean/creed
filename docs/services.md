@@ -562,9 +562,9 @@ still unused. A recipient only learns of an invite the next time their client ca
 own or only when a player opens some invitations screen.
 
 **Accepting does not complete a join.** `AcceptInvitation` only clears the invitation server-side.
-Actually joining the session needs the host's addresses, which come from `GetSession` — still
-unimplemented (see below) — so there is currently no path from "accepted" to "connected" without
-`GetSession` (or `SearchSessions`) also existing.
+Actually joining the session needs the host's addresses, which come from `GetSession` (implemented,
+see below) — the client has to ask for them itself, and this server does not join anyone on their
+behalf.
 
 **DeclineInvitation (18) and CancelInvitation (19) are not implemented.** Both are simple by the same
 reference (mark-and-notify, no reply payload), but nothing calls them yet.

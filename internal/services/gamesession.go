@@ -1236,10 +1236,8 @@ func (g *GameSessionService) getInvitationsReceived(ctx *rmc.Context, req *rmc.M
 // GetInvitationsReceived hands back, echoed to say which one was accepted.
 //
 // This only clears the invitation. It does not join the session on the
-// caller's behalf -- GameSession.GetSession, which is what would supply the
-// session's host addresses, has no handler yet (see docs/services.md), so
-// accepting confirms the invite but cannot complete a join by itself until
-// that exists too.
+// caller's behalf: the host addresses a joiner needs come from GetSession, and
+// the client has to ask for them itself.
 func (g *GameSessionService) acceptInvitation(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	r := qtypes.NewReader(req.Body)
 
