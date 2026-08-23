@@ -53,17 +53,19 @@ from the disc. The console has already asked us for them, and the requests are i
 Games/ACB/rewards/reward1.bik … reward6.bik
 ```
 
-So the page requests them and the host plays them; they are simply not in our mirror, and they are
-not on the disc either -- the disc's only Bink is the splash. The one open question is whether the CDN
-still carries them:
+So the page requests them and the host plays them. **The mirror now has them:**
+`runtime/assets/uplay/content/Games/ACB/rewards/` holds `reward1.bik` through `reward7.bik`, each
+opening with the genuine `BIKi` magic, sitting beside the artwork the page already gets. They were
+never on the disc -- the disc's only Bink is the splash. The candidate source was the CDN base that
+still serves the localisation tables:
 
 ```
 http://static8.cdn.ubi.com/u/Uplay/Games/ACB/rewards/reward1.bik
 ```
 
-That is the same base that still serves all seventeen localisation tables, so it is worth one request
-each. If they are there, this is a download into `runtime/assets/uplay/content/Games/ACB/rewards/` and
-nothing else.
+What is not recorded here is a console session confirming the overlay actually plays them; the files
+being servable is necessary, not proof. Until a reward detail page is seen playing its video, treat
+this half as staged rather than done.
 
 Note the console asked for `reward1.bik` through `reward6.bik` while we were serving artwork named
 `reward1.jpg`..`reward7.jpg`, so the video names track the image names. If the mapping between reward

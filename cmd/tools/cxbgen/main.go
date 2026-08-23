@@ -1,12 +1,14 @@
 // Command cxbgen builds game settings archives.
 //
 // The client asks for an archive whose name encodes its own replication schema
-// version, so no archive from another build will be accepted. Until the real
-// one can be produced, this generates candidates to test against the client and
-// narrow down what it requires.
+// version, so no archive from another build will be accepted. That experiment
+// concluded: the server now assembles the accepted archive itself at startup
+// (internal/settings), and this tool remains as the RE apparatus that got
+// there (docs/methodology.md) -- kept for regenerating any rung of the ladder
+// if the client's acceptance ever needs to be probed again.
 //
 // The strategies form a ladder from least to most content. Running them in
-// order and watching where the client's behaviour changes is what identifies
+// order and watching where the client's behaviour changes is what identified
 // which part is actually checked.
 package main
 
@@ -44,13 +46,13 @@ var blockNames = []string{
 	"scorebonusmanager",
 }
 
-// cleanModes are the nine game modes this build actually asks for, named by
+// cleanModes are the five game modes this build actually asks for, named by
 // gamemodemanagermulti. There is no "free" -- that mode is not in the list, so
 // its blocks were never requested and have been removed from the asset tree.
-//
-// All nine are clean now. The four that referenced bricks this build lacks had
-// those elements stripped, so "clean" and "xml" produce the same archive; the
-// distinction is kept only because a future build's assets might not be.
+// Four more modes referenced bricks this build lacks and have been dropped
+// from the asset tree entirely (they are preserved in TODO/1.05/degraded-modes/),
+// so "clean" and "xml" produce the same archive; the distinction is kept only
+// because a future build's assets might not be clean.
 var cleanModes = []string{
 	"advteamwanted",
 	"advwanted",
@@ -204,9 +206,13 @@ func build(strategy, from, xmlDir, trailer string) (*cxb.Archive, error) {
 		// Real settings, authored as XML and wrapped the way the game wraps
 		// them. Each block is one XML document in a Scimitar container.
 		//
-		// The containers are written stored rather than compressed, because no
-		// Go implementation of LZO2A exists. Whether the client accepts a
-		// stored chunk is the open question this strategy exists to answer.
+		// The containers are written with stored chunks; the CompressionLZO2A
+		// argument only sets the codec the header declares, matching the
+		// reference archive. This strategy existed to answer whether the
+		// client accepts a stored chunk, and it does -- the server now serves
+		// stored chunks in production -- and a compressor exists too
+		// (scimitar.BuildCompressed, an LZSS despite the LZO2A label) should
+		// compressed candidates ever be needed.
 		if xmlDir == "" {
 			return nil, fmt.Errorf("the xml strategy needs -xml")
 		}

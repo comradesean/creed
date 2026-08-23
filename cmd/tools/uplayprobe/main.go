@@ -26,6 +26,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -106,7 +107,7 @@ func run(o *options) int {
 		if s == "" {
 			continue
 		}
-		if !contains(stepNames, s) {
+		if !slices.Contains(stepNames, s) {
 			fmt.Fprintf(os.Stderr, "unknown step %q; known steps are %s\n", s, strings.Join(stepNames, ", "))
 			return 2
 		}
@@ -205,13 +206,4 @@ func (s *state) fillDefaults() {
 	if s.dynBase == "" {
 		s.dynBase = base + "/u/Uplay/"
 	}
-}
-
-func contains(list []string, want string) bool {
-	for _, s := range list {
-		if s == want {
-			return true
-		}
-	}
-	return false
 }

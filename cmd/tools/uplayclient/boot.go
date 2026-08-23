@@ -132,7 +132,7 @@ func stepSession(rep *Report, st *bootState) {
 	}
 	rep.Note("authentication server at %s, virtual port %d", authAddr, st.opts.vport)
 
-	ac, err := dial(authAddr, st.opts.rc4Key, uint8(st.opts.vport), st.opts.timeout, rep.Note)
+	ac, err := dial(authAddr, st.opts.rc4Key, uint8(st.opts.vport), st.opts.timeout)
 	if err != nil {
 		rep.Fail("%v", err)
 		return
@@ -197,7 +197,7 @@ func stepSession(rep *Report, st *bootState) {
 	secureAddr := net.JoinHostPort(hostOnly(secure.Address()), strconv.Itoa(secure.Port()))
 	rep.Note("secure server at %s", secureAddr)
 
-	sc, err := dial(secureAddr, st.opts.rc4Key, uint8(st.opts.vport), st.opts.timeout, rep.Note)
+	sc, err := dial(secureAddr, st.opts.rc4Key, uint8(st.opts.vport), st.opts.timeout)
 	if err != nil {
 		rep.Fail("%v", err)
 		return

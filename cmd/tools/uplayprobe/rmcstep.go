@@ -149,7 +149,7 @@ func stepRMC(rep *Report, st *state) {
 	// of and the server does not verify. Omitting it exercises the same path
 	// with one field less.
 	local := qtypes.NewStationURL("prudp")
-	local.Set("address", localAddress(sc))
+	local.Set("address", sc.LocalIP())
 	local.SetInt("port", 0)
 	local.SetInt("sid", int(st.opts.vport))
 	local.SetInt("type", 3)
@@ -291,13 +291,6 @@ func hostOnly(addr string) string {
 		return h
 	}
 	return addr
-}
-
-func localAddress(c *client) string {
-	if a, ok := c.conn.LocalAddr().(*net.UDPAddr); ok {
-		return a.IP.String()
-	}
-	return "0.0.0.0"
 }
 
 type loginReply struct {

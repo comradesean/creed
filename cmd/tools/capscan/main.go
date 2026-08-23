@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 
 	"github.com/comradesean/acb-server/internal/gateway"
 	"github.com/comradesean/acb-server/internal/prudp"
@@ -45,7 +46,14 @@ func main() {
 
 	candidateKeys := append([][]byte(nil), prudp.CandidateKeys...)
 	if *keys != "" {
-		for _, k := range splitComma(*keys) {
+		// A trailing comma would otherwise add an empty RC4 key candidate,
+		// which is noise in the per-packet key report, so drop the empty
+		// element strings.Split keeps for it.
+		parts := strings.Split(*keys, ",")
+		if parts[len(parts)-1] == "" {
+			parts = parts[:len(parts)-1]
+		}
+		for _, k := range parts {
 			candidateKeys = append(candidateKeys, []byte(k))
 		}
 	}
@@ -268,21 +276,4 @@ func leadingString(order binary.ByteOrder, body []byte) (string, bool) {
 		return "", false
 	}
 	return string(body[2 : 2+n-1]), true
-}
-
-func splitComma(s string) []string {
-	var out []string
-	cur := ""
-	for _, r := range s {
-		if r == ',' {
-			out = append(out, cur)
-			cur = ""
-			continue
-		}
-		cur += string(r)
-	}
-	if cur != "" {
-		out = append(out, cur)
-	}
-	return out
 }

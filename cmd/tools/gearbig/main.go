@@ -1,9 +1,16 @@
 // Command gearbig reads, writes and verifies GEAR BigFile archives.
 //
-//	gearbig list    <archive>              index, offset, size and name of every entry
-//	gearbig extract <archive> <dir>        write every entry, plus the index needed to rebuild
-//	gearbig pack    <dir> <archive>        rebuild from a directory produced by extract
-//	gearbig verify  <archive>              read and write it back, and report whether it matches
+//	gearbig list     <archive>             index, offset, size and name of every entry
+//	gearbig extract  <archive> <dir>       write every entry, plus the index needed to rebuild
+//	gearbig pack     <dir> <archive>       rebuild from a directory produced by extract
+//	gearbig verify   <archive>             read and write it back, and report whether it matches
+//	gearbig manifest <archive>             rewrite the .pkg beside it to describe the archive
+//	gearbig replace  <archive> <entry> <file> <out>  swap one entry's bytes and write the result
+//
+// The manifest is the .pkg the client reads before the archive, declaring the
+// archive's length and every entry's; replace relayouts the archive around the
+// new entry, so a swapped file usually needs `gearbig manifest` run on the
+// result afterwards.
 //
 // Archives may be plain or wrapped in zlib, as Main.pkz.cpf is; the wrapper is
 // detected on read and reapplied on write.
@@ -383,7 +390,7 @@ func verify(path string) error {
 	fmt.Printf("  original     %d bytes, sha1 %s\n", len(original), sha(original))
 	fmt.Printf("  rebuilt      %d bytes, sha1 %s\n", len(rebuilt), sha(rebuilt))
 
-	if !equal(original, rebuilt) {
+	if !bytes.Equal(original, rebuilt) {
 		return fmt.Errorf("round trip does NOT match")
 	}
 	fmt.Println("  archive      round trip IDENTICAL")
@@ -399,7 +406,7 @@ func verify(path string) error {
 			return err
 		}
 		fmt.Printf("  file         %d bytes, sha1 %s\n", len(whole), sha(whole))
-		if !equal(raw, whole) {
+		if !bytes.Equal(raw, whole) {
 			return fmt.Errorf("the compressed file does NOT match: %d bytes out vs %d in", len(whole), len(raw))
 		}
 		fmt.Println("  file         round trip IDENTICAL")
@@ -413,7 +420,7 @@ func verify(path string) error {
 			return err
 		}
 		fmt.Printf("  re-encoded   %d bytes, sha1 %s\n", len(reencoded), sha(reencoded))
-		if !equal(raw, reencoded) {
+		if !bytes.Equal(raw, reencoded) {
 			return fmt.Errorf("re-encoding does NOT reproduce the original stream")
 		}
 		fmt.Println("  re-encoded   IDENTICAL (compressor reproduces the original)")
@@ -487,17 +494,6 @@ func verify(path string) error {
 	names, _ := archiveLayout(a)
 	fmt.Printf("  manifest     %d files, order and sizes agree\n", len(names))
 	return nil
-}
-func equal(a, b []byte) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 func sha(b []byte) string {
