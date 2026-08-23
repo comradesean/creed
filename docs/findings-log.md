@@ -530,3 +530,32 @@ the three claims took a few minutes and turned up the fourth-string trap that th
 
 **Re-derive a wire format before writing it, however confident the report.** The cost of checking is
 minutes; the cost of a wrong layout is a screen that stays blank and gives no reason.
+
+## News method 9, settled from the binary after the log could not settle it
+
+Method 9 on `News` (0x1F) sat refused for weeks with its evidence carefully filed: 104 live calls,
+every one the same eight bytes `01000000 01000000`, two surviving readings of the request, an
+experiment designed to separate them, and a note that even the experiment would not license an
+implementation because the *response* shape lived only in the client. All of that reasoning held up;
+what unblocked it was simply reading the multiplayer binary once the decrypted ELFs were confirmed
+present (after a filesystem sweep had wrongly concluded they were not — see
+[binaries.md](binaries.md)).
+
+Both sides fell out of `mp_scimitar_fin.elf` in one sitting, runtime addresses throughout. The
+marshaller at `0x13e82f0` writes method 9 and hands its one parameter to the `u32`-list writer at
+`0x1ad1fe8` — count, then values — so the eight bytes are count 1, identifier 1, and reading 1
+(`qlist<u32>` of header identifiers) wins without the experiment. The response dispatch at
+`0x13e78b4` routes method 9 to a list reader whose element reader `0x13e6c14` is the NewsHeader
+chain plus **one more string at +52**: the four-string sibling the header work had already flagged
+as "almost certainly the news body" is exactly the class this method returns. `EBOOT.elf` carries
+the identical decoder (`0x75e90c` → `0x191d970` → `0x75def0`), so the two binaries corroborate
+each other.
+
+Two smaller things worth keeping. First, the dispatch settles every neighbouring method's response
+in passing — channels list for 1–5, bool for 6–7, one `u32` for 10 — which is cheap corroboration
+that this server's existing answers are the right shapes. Second, EBOOT holds *two* parallel
+function families over the same news classes (`0x7483C4`/`0x750670` and `0x748a74`/`0x750460`,
+different stream classes), naming identical offsets and widths; the layout recovered from the first
+family in the header work is confirmed, not contradicted, by the second being the one the response
+dispatch actually reaches. Handler in `internal/services/lobby.go`, shape details in
+[services.md](services.md)'s News section.

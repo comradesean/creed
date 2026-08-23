@@ -141,3 +141,72 @@ func TestNewsCountMatchesTheHeadersPublished(t *testing.T) {
 		t.Errorf("GetNumberOfNews says %d, GetNewsHeaders sends %d", want, got)
 	}
 }
+
+// A message is a header plus one string, decoded by the multiplayer binary's
+// element reader at 0x13e6c14: the header chain (0x1417378 + 0x13e6bc0), then
+// a fourth string at +52. This walks the reply that way, against the exact
+// eight bytes every live capture of method 9 has carried -- count 1, item 1 --
+// and the leftover-bytes check is the real assertion, as it is for headers.
+func TestAMessageIsAHeaderPlusItsBody(t *testing.T) {
+	n := NewNews()
+	live := []byte{0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00}
+	out := newsReply(t, n, MethodGetNewsMessages, live)
+
+	r := qtypes.NewReader(out)
+	if count, _ := r.ListLen(); count != 1 {
+		t.Fatalf("message count = %d, want 1", count)
+	}
+	id, _ := r.U32()
+	if id != 1 {
+		t.Errorf("the message identifies itself as %d, want the requested 1", id)
+	}
+	recipient, _ := r.U32()
+	recipientType, _ := r.U32()
+	if recipient != NewsChannelID || recipientType != NewsRecipientGathering {
+		t.Errorf("recipient %d type %d, want the channel the headers named (%d, %d)",
+			recipient, recipientType, NewsChannelID, NewsRecipientGathering)
+	}
+	r.U32() // publisher principal
+	r.U32()
+	r.U64()
+	r.U32()
+	r.U32()
+	for _, name := range []string{"text", "publisher name", "link", "body"} {
+		s, err := r.String()
+		if err != nil {
+			t.Fatalf("reading the %s: %v", name, err)
+		}
+		if s == "" {
+			t.Errorf("the %s is empty, which is the shape that crashed the console on 0x1D", name)
+		}
+	}
+	if r.Remaining() != 0 {
+		t.Errorf("%d bytes left over, so the message is not the shape the client decodes", r.Remaining())
+	}
+}
+
+// Identifiers this server never minted get no element, and a request naming
+// only those gets an empty list -- the answer the news manager is already
+// built to accept, not an error.
+func TestUnknownMessageIDsAreOmittedNotInvented(t *testing.T) {
+	n := NewNews()
+
+	// Item 1 exists; 7 was never minted. Only 1 comes back.
+	out := newsReply(t, n, MethodGetNewsMessages, qtypes.NewWriter().ListLen(2).U32(7).U32(1).Bytes())
+	if count, _ := qtypes.NewReader(out).ListLen(); count != 1 {
+		t.Errorf("asked for one real and one invented item, got %d elements, want 1", count)
+	}
+
+	// Nothing real requested: an empty list, never an invented item.
+	out = newsReply(t, n, MethodGetNewsMessages, qtypes.NewWriter().ListLen(1).U32(7).Bytes())
+	if !bytes.Equal(out, []byte{0, 0, 0, 0}) {
+		t.Errorf("asked only for an invented item, got %x, want an empty list", out)
+	}
+
+	// No news published: the live request gets an empty list too.
+	n.Text = ""
+	out = newsReply(t, n, MethodGetNewsMessages, qtypes.NewWriter().ListLen(1).U32(1).Bytes())
+	if !bytes.Equal(out, []byte{0, 0, 0, 0}) {
+		t.Errorf("no news is published, got %x, want an empty list", out)
+	}
+}

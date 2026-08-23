@@ -162,7 +162,8 @@ four, Dama Rossa, Knight, Marquis and Pariah, have no identified identifier). `A
 
 ## News, 0x1F
 
-**GetChannelsByTypes** and **GetNewsHeaders** return a count and that many items; empty is accepted.
+**GetChannelsByTypes**, **GetNewsHeaders** and **GetNewsMessages** (method 9, below) return a count
+and that many items; empty is accepted.
 **GetNumberOfNews** returns a single count, and it gates everything: the news manager's state machine
 short-circuits to idle when the count is zero, so a zero count means the client never asks for headers.
 
@@ -187,54 +188,64 @@ String                  opened by LinkNewsItem
 middle and three DateTimes -- and a reply in the reference's shape is misread from its fifth field
 onwards. The fifth `u32` and the two after the DateTime are not yet understood and go out as zero.
 
-### Method 9 — not implemented, and deliberately so
+### Method 9 — GetNewsMessages
 
-**Method 9 is the only News call this server rejects**, and it is refused rather than answered
-because its *response* shape is unknown and a misread reply is worse than a clean error. What is
-known about it, and the one experiment that would settle the rest, is recorded here so the next
-attempt does not start from the log line again.
+**Implemented 2026-08-23, with both sides read out of the multiplayer binary's own code.** This call
+was refused for months because its response shape was unknown; it is now the fourth News method this
+server answers. Every address below is a **runtime** address in the disc build (file offset +
+`0x10000`), read with `powerpc64-linux-gnu-objdump` from the decrypted ELFs
+[binaries.md](binaries.md) records.
 
-**Established, from 104 calls across every session logged between 2026-08-12 and 2026-08-23:**
+**The request is a `qlist<u32>` of news item identifiers — established.** The marshaller at
+`0x13e82f0` in `mp_scimitar_fin.elf` writes method 9 into the call (`li r4,9` at `0x13e8598`,
+through the same method-id writer `0x1416c30` that `Login` uses) and hands its one parameter to the
+list writer at `0x1ad1fe8`, which writes the list's count as a `u32` and then each node's `u32`
+value. The one game call site (`0x4c4f80`) fills that list from the news manager's own header
+record, so the identifiers are the ones `GetNewsHeaders` minted. The observed `01000000 01000000`
+is therefore count 1, identifier 1: reading 1 of the two this section used to record, and the
+identifier experiment designed to separate them is no longer needed.
 
-- The body is always the same eight bytes, `01000000 01000000`, in every single one.
-- **Only the multiplayer binary issues it.** The two login phases are distinguishable in the log by
-  their `Secure.RegisterEx`: `EBOOT.elf`'s runs `GetNumberOfNews` then `GetNewsHeaders` and stops,
-  and `mp_scimitar_fin.elf`'s runs `GetChannelsByTypes`, `GetNewsHeaders`, then this. The News client
-  it registers is at `0x13e8284`.
-- **It follows a `GetNewsHeaders` that returned an item, every time**, as the immediately next call
-  on the connection, and it is issued once per `GetNewsHeaders` -- twice per lobby entry, against
-  requests of `size=20` and `size=10`.
+**The response is a `qlist<NewsMessage>`, and a NewsMessage is a NewsHeader plus one string —
+established.** The client's response dispatch at `0x13e78b4` switches on `methodID - 1` (jump table
+at `0x13e78e0`) and routes method 9 to `0x13e7a2c`, whose list reader `0x1ad255c` reads a `u32`
+count and then, per element, the reader at `0x13e6c14`:
 
-**Not the recipient.** Every `GetNewsHeaders` and `GetNumberOfNews` in the same sessions names
-recipient 2, type 2 (the channel `UbiNews.GetNewsChannel` published). Neither word here is 2, so this
-is not the `(recipient, recipientType)` pair the neighbouring methods take.
+```
+0x1417378   five u32s at +4..+20, one 8-byte DateTime at +24,
+            two u32s at +32/+36, strings at +40/+44
+0x13e6bc0   + string at +48          this far is a NewsHeader
+0x13e6c14   + string at +52          the NewsMessage
+```
 
-**Two readings survive, and the data cannot separate them**, because this server publishes exactly
-one item and mints it the identifier 1, so both words are 1 for the same reason:
+Each primitive read names its own width (`0x1446898` is `Read(stream, dst, elemSize, count)` here;
+`0x1494370` is the qString reader), and the fixed fields match the NewsHeader layout above
+one-for-one — the message *is* the header re-sent with its fourth string attached. `EBOOT.elf`
+carries the identical decoder — dispatch `0x75e90c`, method-9 case `0x75ea44`, list reader
+`0x191d970`, element reader `0x75def0` (parent `0x748a74`, qString reader `0x750460`, primitive
+`0x6f6e58`) — a second reader family over the same classes that names exactly the widths the
+`0x7483C4` chain already cited, so the two binaries and the two chains all agree.
 
-1. `qlist<u32>` -- a one-element list holding the identifier of the header just received. Word 1 is
-   the count, word 2 the identifier. This is the shape `SonyNP.LookupSceNpIds` takes, and it would
-   make method 9 the "now fetch the bodies for these" step: the header decoder has a sibling at
-   `0x75DF78` that extends it with a **fourth** string, almost certainly the news body.
-2. `(u32 newsID, u32 something)` -- the identifier followed by a flag or a count, i.e. a per-item
-   call rather than a batched one.
+For the other methods the same dispatch settles in passing: methods 1–5 return a `qlist` of
+channels, 6 and 7 return a bool, 8 the header list, 10 a single `u32` — each matching what this
+server already sends.
 
-**The experiment that separates them** is the identifier experiment of
-[methodology.md](methodology.md) §2.8: change the `u32` this server writes as the header's first
-field (`getNewsHeaders` in `internal/services/lobby.go`) to a value nobody else would send, and read
-the next method 9 body out of the log. Under reading 1 the **second** word changes; under reading 2
-the **first** does. It needs a player to enter the multiplayer lobby, and nothing else.
+**Two things are inferred, not read.** The *name* GetNewsMessages: no method-name string survives in
+either binary, but the class is named — `NewsMessage` and `NewsMessageDDL.cpp` sit in the DDL name
+pool (file offsets `0x1d1e758`, `0x1d1e7c8`) — and the number is the standard Quazal News DDL's
+`GetNewsMessages` slot. And the fourth string's *purpose*: nothing that draws it has been found, but
+the completion event is named `OnlineEventGetNewsBodiesFinished` (file offset `0x1ce2128`, event 0x28
+in the table at `0x22a69f0`), and a header-plus-one-string fetched immediately after the headers is a
+body by every available signal. This server publishes the item's text there — the only text it has,
+and an empty string is the one alternative known to be dangerous.
 
-**Even that would not be enough to implement it.** It settles the request; the response is what the
-client decodes, and this protocol has already cost this project months once by having its response
-shape copied from `ref/acb-rdv` instead of read out of the client (see the `NewsHeader` chain above).
-`ref/acb-rdv`'s `NewsService.cs` implements methods 2, 8 and 10 only and logs "Unknown Method" for
-anything else, so it has nothing to offer here at all. The response must come from the multiplayer
-binary's own decoder, reached the way `0x7483C4` → `0x75DF44` was, starting from the News client at
-`0x13e8284`.
+`ref/acb-rdv` still has nothing to offer here: its `NewsService.cs` implements methods 2, 8 and 10
+only, re-checked 2026-08-23.
 
-**Nothing visible is broken while it is refused.** The news item drawn by the title menu comes from
-`GetNewsHeaders`, which is answered; whatever method 9 fetches has never been seen on screen.
+**What the server answers**: the subset of requested identifiers it actually minted (`1..count` of
+the published items on its own channel), each as the identical header fields plus the text as body;
+unknown identifiers are omitted and an unknown-only or empty request gets an empty list. Whether the
+body ever reaches a screen has still never been observed — what is established is that the reply now
+parses cleanly instead of being refused.
 
 ## UbiNews, 0x21
 
@@ -845,9 +856,6 @@ themselves, since the peer handoff itself is client-side from here:
 
 - `GameSession.DeclineInvitation` (18) and `CancelInvitation` (19) — `SendInvitation`,
   `GetInvitationsReceived` and `AcceptInvitation` are implemented, see above
-- `News` method 9 (0x1F) — issued by the multiplayer binary after every `GetNewsHeaders`; request
-  narrowed to two readings, response shape unknown, and refused on purpose. See the News section
-  above for the evidence and the experiment that would settle it
 - `GlobalNotificationEvent` (0x0E) — server-initiated messages, which nothing currently sends
 - `RichPresence` (0x6D) — confirmed registered by `mp_scimitar_fin.elf` (see
   [field-semantics.md](field-semantics.md)'s "Register-taking call sites"), no handler written and

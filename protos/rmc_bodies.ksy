@@ -612,8 +612,9 @@ types:
       A reply in the reference's shape is misread from its fifth field onwards,
       which is what this server sent until it was corrected.
 
-      A sibling class at 0x75DF78 extends this one with a fourth string and is
-      almost certainly the news *body*. A header carries three.
+      A sibling class extends this one with a fourth string: the NewsMessage
+      that method 9 returns (news_messages_response below). A header carries
+      three strings; only the message carries the fourth.
     seq:
       - id: id
         type: u4
@@ -669,6 +670,50 @@ types:
       - id: link
         type: quazal_types::qstring
         doc: Opened by the title menu's LinkNewsItem event.
+
+  news_messages_request:
+    doc: |
+      Method 9, issued only by the multiplayer binary, once after every
+      GetNewsHeaders that returned an item. Read from the marshaller at
+      0x13e82f0 in mp_scimitar_fin.elf (runtime): the one parameter goes
+      through the u32-list writer at 0x1ad1fe8 -- count, then values -- and
+      the one game call site (0x4c4f80) fills it with the identifiers the
+      headers carried. Every live capture is count 1, identifier 1, because
+      this server publishes one item and mints it identifier 1.
+    seq:
+      - id: ids
+        type: quazal_types::u4_list
+
+  news_messages_response:
+    doc: |
+      Read from the response dispatch at 0x13e78b4 (mp_scimitar_fin.elf,
+      runtime), which routes method 9 to the list reader at 0x1ad255c;
+      EBOOT.elf's dispatch at 0x75e90c reads the same shape via 0x191d970.
+    seq:
+      - id: num_messages
+        type: u4
+      - id: messages
+        type: news_message
+        repeat: expr
+        repeat-expr: num_messages
+
+  news_message:
+    doc: |
+      A NewsHeader with one string appended -- the element reader at 0x13e6c14
+      runs the header chain (0x1417378, then 0x13e6bc0 for the third string)
+      and adds the fourth string at +52 through the qString reader 0x1494370.
+      The class is named NewsMessage in the DDL name pool, and the engine event
+      raised when the call completes is OnlineEventGetNewsBodiesFinished, so
+      the fourth string is the item's body by every available signal; no code
+      that draws it has been found.
+    seq:
+      - id: header
+        type: news_header
+      - id: body
+        type: quazal_types::qstring
+        doc: |
+          Sent as the same text as the header's, the only text this server
+          has. Must not be empty (the UbiAccountManagement method-5 crash).
 
   # ---------------------------------------------------------------- 0x21
   # UbiNews. GetNewsChannel takes no arguments and returns one channel, not a

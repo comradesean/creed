@@ -36,11 +36,11 @@ this document, which is the cross-check that this recount is the trustworthy one
 | `prudp_packet.ksy` | 25 | 23 | 2 | 0 |
 | `rmc_message.ksy` | 16 | 16 | 0 | 0 |
 | `quazal_types.ksy` | 49 | 36 | 10 | 3 |
-| `rmc_bodies.ksy` | 144 | 121 | 15 | 8 |
+| `rmc_bodies.ksy` | 147 | 123 | 16 | 8 |
 | `npticket.ksy` | 22 | 16 | 5 | 1 |
 | `cxb_archive.ksy` | 17 | 16 | 1 | 0 |
 | `scimitar_container.ksy` | 10 | 9 | 1 | 0 |
-| **Total** | **283** | **237** | **34** | **12** |
+| **Total** | **286** | **239** | **35** | **12** |
 
 **Updated same day, after the recount above.** A binary-reading pass against the completely-unknown
 punch list (below) resolved three `rmc_bodies.ksy` fields to fully understood
@@ -49,6 +49,13 @@ punch list (below) resolved three `rmc_bodies.ksy` fields to fully understood
 (`sce_np_id.padding`/`unknown_opt`/`reserved`, on external corroboration from RPCS3's own
 `SceNpId` reconstruction). `rmc_bodies.ksy`'s row counts above reflect that: 118→121 fully
 understood, 12→15 believed, 14→8 completely unknown. The other files are untouched by this pass.
+
+**Updated 2026-08-23**, when News method 9 (GetNewsMessages) was read out of the multiplayer
+binary and implemented (see [services.md](services.md)'s News section): three rows added for
+`news_messages_request.ids`, `news_message.header` and `news_message.body`, the first two fully
+understood, the body believed to be understood (its purpose is inferred from the class name and
+completion event; no drawing consumer found). `rmc_bodies.ksy` 144→147 rows, 121→123 fully
+understood, 15→16 believed.
 
 Counts are of table rows, not of underlying wire fields — a row that groups several fields sharing
 one piece of evidence (`result_range.offset / size`, an enum's whole named-value set) counts once,
@@ -272,6 +279,9 @@ Cross-referenced against `docs/services.md`, `docs/field-semantics.md`, `docs/ac
 | `news_header` | `text` | Fully understood | Notification — text shown on the title menu; confirmed on console. | `.ksy` inline; `field-semantics.md`:96 |
 | `news_header` | `publisher_name` | Fully understood | None on this screen — decoded, never read, but must not be empty. | `.ksy`; `field-semantics.md`:98 |
 | `news_header` | `link` | Fully understood | Notification — opened by the `LinkNewsItem` event. | `.ksy`; `field-semantics.md`:97 |
+| `news_messages_request` | `ids` | Fully understood | Game logic — the identifiers `GetNewsHeaders` minted, echoed back to fetch the items' bodies; filled at the one call site `0x4c4f80`, written by the u32-list writer `0x1ad1fe8`. | `.ksy` inline; `services.md` News §Method 9 |
+| `news_message` | `header` | Fully understood | The same fields as `news_header`, decoded by the same inherited reader (`0x1417378` → `0x13e6bc0`) — the message re-describes the item the header announced. | `.ksy` inline; `services.md` News §Method 9 |
+| `news_message` | `body` | Believed to be understood | Notification — the item's body text, by the class name (`NewsMessage`) and the completion event (`OnlineEventGetNewsBodiesFinished`); decoded at `0x13e6c14`, but nothing that draws it has been found. | `.ksy` inline; `services.md` News §Method 9 |
 | `news_channel_response` | `channel` / `name` / `locale` / `subscribable` | Believed to be understood | Gathering identity/display for the news channel; sample values inferred from the PC reference server. | `services.md`:197-199 (explicitly "taken from the reference server") |
 | `news_channel_response` | `class_name` | Fully understood | Game logic — the client may construct the object from this string; must be exact. | `.ksy` inline; `services.md`:201 |
 | `lookup_np_ids_request` | `principals` | Fully understood | Authentication — list of principal IDs to resolve to PSN identities. | `field-semantics.md`:222-267 |

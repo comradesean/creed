@@ -25,9 +25,18 @@ const MethodSetLocaleCode = 2
 const MethodGetPrivileges = 1
 
 // News method IDs.
+//
+// 9 is named GetNewsMessages by inference, not from the binary: no method-name
+// string survives in either executable. The class its reply carries is named --
+// `NewsMessage` and `NewsMessageDDL.cpp` sit in `mp_scimitar_fin.elf`'s name
+// pool at file offsets 0x1d1e758 and 0x1d1e7c8 -- and the engine event raised
+// when the call completes is `OnlineEventGetNewsBodiesFinished` (0x1ce2128),
+// so the number is certain, the payload class is certain, and only the exact
+// method name is borrowed from the standard Quazal News DDL.
 const (
 	MethodGetChannelsByTypes = 2
 	MethodGetNewsHeaders     = 8
+	MethodGetNewsMessages    = 9
 	MethodGetNumberOfNews    = 10
 )
 
@@ -318,27 +327,19 @@ func NewNews() *News {
 }
 
 // Service returns the RMC registration.
-//
-// Method 9 is left out on purpose. The multiplayer binary issues it after every
-// GetNewsHeaders, always with the same eight bytes, and its request has been
-// narrowed to two readings that this server's own traffic cannot separate --
-// but its response is what the client decodes, and that is unknown. This
-// protocol has already cost this project one long-running bug by having a
-// response shape copied from ref/acb-rdv rather than read out of the client (see
-// getNewsHeaders below), so a clean rejection is preferred to a second guess.
-// The evidence, and the one experiment that would settle the request, are in
-// docs/services.md's "Method 9" section.
 func (n *News) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoNews,
 		Methods: map[uint32]rmc.MethodHandler{
 			MethodGetChannelsByTypes: n.getChannelsByTypes,
 			MethodGetNewsHeaders:     n.getNewsHeaders,
+			MethodGetNewsMessages:    n.getNewsMessages,
 			MethodGetNumberOfNews:    n.getNumberOfNews,
 		},
 		Names: map[uint32]string{
 			MethodGetChannelsByTypes: "GetChannelsByTypes",
 			MethodGetNewsHeaders:     "GetNewsHeaders",
+			MethodGetNewsMessages:    "GetNewsMessages",
 			MethodGetNumberOfNews:    "GetNumberOfNews",
 		},
 	}
@@ -416,8 +417,9 @@ func (n *News) getNumberOfNews(ctx *rmc.Context, req *rmc.Message) ([]byte, erro
 // thing to vary if the menu still shows nothing.
 //
 // The item is one class in a family: a sibling reader at 0x75DF78 extends this
-// one with a fourth string, which is almost certainly the news *body*. This
-// method must write three.
+// one with a fourth string. That sibling is now identified -- it is the
+// NewsMessage that method 9 returns (see getNewsMessages below), which repeats
+// these fields and appends the body. This method must write three strings.
 func (n *News) getNewsHeaders(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	r := qtypes.NewReader(req.Body)
 	recipient, _ := r.U32()
@@ -448,17 +450,112 @@ func (n *News) getNewsHeaders(ctx *rmc.Context, req *rmc.Message) ([]byte, error
 	w := qtypes.NewWriter()
 	w.ListLen(len(items))
 	for i, text := range items {
-		w.U32(uint32(i) + offset + 1)
-		w.U32(recipient)
-		w.U32(recipientType)
-		w.U32(publisher)
-		w.U32(0)
-		w.U64(published)
-		w.U32(0)
-		w.U32(0)
-		w.String(text)
-		w.String(newsPublisherName)
-		w.String(newsLink)
+		n.writeHeaderFields(w, uint32(i)+offset+1, recipient, recipientType, publisher, published, text)
+	}
+	return w.Bytes(), nil
+}
+
+// writeHeaderFields writes the NewsHeader layout getNewsHeaders documents. It
+// is shared with getNewsMessages because a NewsMessage *is* a NewsHeader with
+// one string appended -- the client decodes the message's fixed fields with the
+// same inherited reader (`0x1417378` in `mp_scimitar_fin.elf`), so the two
+// replies must agree about every field or the same item would describe itself
+// differently on the two calls.
+func (n *News) writeHeaderFields(w *qtypes.Writer, id, recipient, recipientType, publisher uint32, published uint64, text string) {
+	w.U32(id)
+	w.U32(recipient)
+	w.U32(recipientType)
+	w.U32(publisher)
+	w.U32(0)
+	w.U64(published)
+	w.U32(0)
+	w.U32(0)
+	w.String(text)
+	w.String(newsPublisherName)
+	w.String(newsLink)
+}
+
+// getNewsMessages answers method 9: the bodies of named news items.
+//
+// Only the multiplayer binary issues this, once after every GetNewsHeaders that
+// returned an item, and both sides of it are now **read out of that binary's
+// own code** (`mp_scimitar_fin.elf`, disc build, runtime addresses = file
+// offset + 0x10000 throughout):
+//
+// **The request is a qList<u32> of news item identifiers.** The marshaller at
+// `0x13e82f0` writes method 9 into the call (`li r4,9` at `0x13e8598`) and
+// hands its one parameter to the list writer at `0x1ad1fe8`, which writes the
+// list's count as a u32 and then each node's u32 value. At the one game call
+// site (`0x4c4f80`) that list is copied out of the news manager's header
+// record, so the identifiers are the ones getNewsHeaders minted. This settles
+// the question the doc's earlier "two readings" experiment was designed for:
+// the observed `01000000 01000000` is count 1, identifier 1 -- one element
+// naming our single item -- and the pair-of-words reading is dead.
+//
+// **The response is a qList<NewsMessage>, and NewsMessage is NewsHeader plus
+// one string.** The client's response dispatch at `0x13e78b4` switches on
+// method-1 and routes 9 to `0x13e7a2c`, whose list reader `0x1ad255c` reads a
+// u32 count and then, per element, the reader at `0x13e6c14`: the NewsHeader
+// chain (`0x1417378`: five u32s at +4..+20, one 8-byte DateTime at +24, two
+// u32s at +32/+36, strings at +40/+44; `0x13e6bc0` appends +48) plus **one
+// more string at +52** via the qString reader `0x1494370`. `EBOOT.elf` carries
+// the identical decoder -- dispatch `0x75e90c`, method-9 case `0x75ea44`, list
+// reader `0x191d970`, element reader `0x75def0` -- so both binaries agree.
+//
+// What the fourth string is *for* is inferred rather than read: no code that
+// draws it has been found. The class is named `NewsMessage` in the DDL name
+// pool, the completion event is `OnlineEventGetNewsBodiesFinished`, and a
+// header-plus-one-string fetched right after the headers arrive is a body by
+// every signal available. We publish the item's text there: it is the only
+// text this server has, and an empty string is the one thing known to be
+// dangerous (the UbiAccountManagement method-5 console crash).
+//
+// Identifiers we never minted get no element rather than an error -- the reply
+// is the subset of requested items that exist, exactly as a list-shaped answer
+// allows -- and an unknown-only request yields an empty list, which the news
+// manager's state machine already accepts from GetNewsHeaders.
+func (n *News) getNewsMessages(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	r := qtypes.NewReader(req.Body)
+	count, _ := r.ListLen()
+	var ids []uint32
+	for i := 0; i < count; i++ {
+		id, err := r.U32()
+		if err != nil {
+			break
+		}
+		ids = append(ids, id)
+	}
+
+	// The request names items, not a recipient, so the published set is our
+	// own channel's: the identifiers getNewsHeaders mints are 1..len(items)
+	// on that channel, and those are the only ones a client can echo back.
+	items := n.published(n.Channel, NewsRecipientGathering)
+
+	var known []uint32
+	for _, id := range ids {
+		if id >= 1 && id <= uint32(len(items)) {
+			known = append(known, id)
+		}
+	}
+
+	// The same principal and date getNewsHeaders published for the item, for
+	// the reason writeHeaderFields gives: this is a re-description of the same
+	// item, not a new one.
+	var publisher uint32
+	if ctx.Account != nil {
+		publisher = ctx.Account.PID
+	}
+	published := packDateTime(time.Now().UTC().Add(-24 * time.Hour))
+
+	ctx.Logger().Info("news messages requested",
+		"peer", ctx.Peer, "ids", ids, "sent", len(known))
+
+	w := qtypes.NewWriter()
+	w.ListLen(len(known))
+	for _, id := range known {
+		text := items[id-1]
+		n.writeHeaderFields(w, id, n.Channel, NewsRecipientGathering, publisher, published, text)
+		w.String(text) // the body, the string at +52 only this class carries
 	}
 	return w.Bytes(), nil
 }
