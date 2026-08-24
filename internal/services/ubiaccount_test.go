@@ -46,7 +46,7 @@ func TestNoUbiAccountMethodEverFails(t *testing.T) {
 	}
 
 	methods := []uint32{
-		MethodCreateUbiAccount, MethodUbiUnknown2, MethodGetAccount, MethodUbiSignin,
+		MethodUbiCreateAccount, MethodUbiUnknown2, MethodUbiGetAccount, MethodUbiSignin,
 		MethodUbiUnknown5, MethodUbiUnknown6, MethodUbiUnknown7, MethodUbiUnknown8,
 		MethodUbiUnknown9,
 	}
@@ -311,7 +311,7 @@ func TestRegisteringLeavesThePlayerLinked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := callUbi(t, u, MethodCreateUbiAccount, body); err != nil {
+	if _, err := callUbi(t, u, MethodUbiCreateAccount, body); err != nil {
 		t.Fatalf("registering: %v", err)
 	}
 	if !linked {
@@ -322,7 +322,7 @@ func TestRegisteringLeavesThePlayerLinked(t *testing.T) {
 	}
 
 	// Now the call the client makes next.
-	reply, err := callUbi(t, u, MethodGetAccount, nil)
+	reply, err := callUbi(t, u, MethodUbiGetAccount, nil)
 	if err != nil {
 		t.Fatalf("asking for the account: %v", err)
 	}
@@ -362,7 +362,7 @@ func TestRegistrationTrimsWhatThePlayerTyped(t *testing.T) {
 	w := qtypes.NewWriter()
 	form.write(w)
 
-	if _, err := callUbi(t, u, MethodCreateUbiAccount, w.Bytes()); err != nil {
+	if _, err := callUbi(t, u, MethodUbiCreateAccount, w.Bytes()); err != nil {
 		t.Fatalf("creating the account: %v", err)
 	}
 
@@ -421,7 +421,7 @@ func TestAnUnregisteredPlayerGetsAnEmptyAccount(t *testing.T) {
 		Registered:    func(context.Context, uint32) (*RegisteredAccount, error) { return nil, nil },
 	}
 
-	reply, err := callUbi(t, u, MethodGetAccount, nil)
+	reply, err := callUbi(t, u, MethodUbiGetAccount, nil)
 	if err != nil {
 		t.Fatalf("asking for the account: %v", err)
 	}
@@ -499,7 +499,7 @@ func TestAnUnregisteredPlayerIsReportedUnlinked(t *testing.T) {
 		Registered:    func(context.Context, uint32) (*RegisteredAccount, error) { return nil, nil },
 	}
 
-	reply, err := callUbi(t, u, MethodGetAccount, nil)
+	reply, err := callUbi(t, u, MethodUbiGetAccount, nil)
 	if err != nil {
 		t.Fatalf("asking for the account: %v", err)
 	}

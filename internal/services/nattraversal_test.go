@@ -40,7 +40,7 @@ func TestRequestProbeInitiationIntroducesConnectedTarget(t *testing.T) {
 	}).Bytes()
 
 	_, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: 65536}}, &rmc.Message{
-		Protocol: rmc.ProtoNATTraversalRelay, MethodID: MethodRequestProbeInitiation,
+		Protocol: rmc.ProtoNATTraversalRelay, MethodID: MethodNATRequestProbeInitiation,
 		IsRequest: true, CallID: 1, Body: body,
 	})
 	if err != nil {
@@ -77,7 +77,7 @@ func TestRequestProbeInitiationSkipsSelf(t *testing.T) {
 	}).Bytes()
 
 	_, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: 65536}}, &rmc.Message{
-		Protocol: rmc.ProtoNATTraversalRelay, MethodID: MethodRequestProbeInitiation,
+		Protocol: rmc.ProtoNATTraversalRelay, MethodID: MethodNATRequestProbeInitiation,
 		IsRequest: true, CallID: 1, Body: body,
 	})
 	if err != nil {

@@ -13,7 +13,7 @@ import (
 )
 
 // PersistentStore method IDs.
-const MethodGetItem = 4
+const MethodPersistentStoreGetItem = 4
 
 // PersistentStore implements protocol 0x18.
 //
@@ -127,10 +127,10 @@ func (p *PersistentStore) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoPersistentStore,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodGetItem: p.getItem,
+			MethodPersistentStoreGetItem: p.getItem,
 		},
 		Names: map[uint32]string{
-			MethodGetItem: "GetItem",
+			MethodPersistentStoreGetItem: "GetItem",
 		},
 	}
 }

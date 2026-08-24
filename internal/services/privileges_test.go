@@ -17,7 +17,7 @@ func dispatchPrivileges(t *testing.T, p *Privileges, account *rmc.Account) []byt
 
 	out, err := router.Dispatch(&rmc.Context{Account: account}, &rmc.Message{
 		Protocol:  rmc.ProtoPrivileges,
-		MethodID:  MethodGetPrivileges,
+		MethodID:  MethodPrivilegesGet,
 		IsRequest: true,
 		CallID:    27,
 	})

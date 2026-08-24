@@ -16,8 +16,8 @@ import (
 
 // Secure method IDs.
 const (
-	MethodRegister   = 1
-	MethodRegisterEx = 4
+	MethodSecureRegister   = 1
+	MethodSecureRegisterEx = 4
 )
 
 // Secure implements protocol 0x0B.
@@ -47,12 +47,12 @@ func (s *Secure) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoSecure,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodRegister:   s.register,
-			MethodRegisterEx: s.registerEx,
+			MethodSecureRegister:   s.register,
+			MethodSecureRegisterEx: s.registerEx,
 		},
 		Names: map[uint32]string{
-			MethodRegister:   "Register",
-			MethodRegisterEx: "RegisterEx",
+			MethodSecureRegister:   "Register",
+			MethodSecureRegisterEx: "RegisterEx",
 		},
 	}
 }

@@ -57,7 +57,7 @@ func TestLoginFromCapturedTraffic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the captured call did not decode: %v", err)
 	}
-	if req.Protocol != rmc.ProtoAuthentication || req.MethodID != MethodLogin {
+	if req.Protocol != rmc.ProtoAuthentication || req.MethodID != MethodAuthLogin {
 		t.Fatalf("decoded %s method %d, want Authentication.Login", req.Protocol, req.MethodID)
 	}
 
@@ -199,7 +199,7 @@ func TestRequestTicket(t *testing.T) {
 	body := qtypes.NewWriter().U32(source).U32(target).Bytes()
 	req := &rmc.Message{
 		Protocol:  rmc.ProtoAuthentication,
-		MethodID:  MethodRequestTicket,
+		MethodID:  MethodAuthRequestTicket,
 		IsRequest: true,
 		CallID:    9,
 		Body:      body,

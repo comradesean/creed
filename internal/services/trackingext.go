@@ -6,7 +6,7 @@ import (
 )
 
 // TrackingExt method IDs.
-const MethodIsTrackingSessionActive = 1
+const MethodTrackingExtIsSessionActive = 1
 
 // TrackingExt implements protocol 0x6F.
 type TrackingExt struct{}
@@ -16,10 +16,10 @@ func (t *TrackingExt) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoTrackingExt,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodIsTrackingSessionActive: t.isTrackingSessionActive,
+			MethodTrackingExtIsSessionActive: t.isTrackingSessionActive,
 		},
 		Names: map[uint32]string{
-			MethodIsTrackingSessionActive: "IsTrackingSessionActive",
+			MethodTrackingExtIsSessionActive: "IsTrackingSessionActive",
 		},
 	}
 }

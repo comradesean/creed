@@ -16,15 +16,15 @@ import (
 // app the console never spoke to directly -- it asked Ubisoft's proxy, which is
 // this protocol, for the numbers the canvas app owned.
 const (
-	MethodRegisterSaveGame   = 1
-	MethodGetACPLAssassins   = 2
-	MethodGetACPLCash        = 3
-	MethodGetACPLCollections = 4
-	MethodGetACPLContracts   = 5
-	MethodGetACPLLandmarks   = 6
-	MethodUpdateAssassins    = 7
-	MethodUpdateContracts    = 8
-	MethodUpdateSaveGame     = 9
+	MethodGameProfileRegisterSaveGame   = 1
+	MethodGameProfileGetACPLAssassins   = 2
+	MethodGameProfileGetACPLCash        = 3
+	MethodGameProfileGetACPLCollections = 4
+	MethodGameProfileGetACPLContracts   = 5
+	MethodGameProfileGetACPLLandmarks   = 6
+	MethodGameProfileUpdateAssassins    = 7
+	MethodGameProfileUpdateContracts    = 8
+	MethodGameProfileUpdateSaveGame     = 9
 )
 
 // FacebookAssassin is one recruit's standing in Project Legacy.
@@ -264,26 +264,26 @@ func (f *ACBProxyGameProfile) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoACBProxyGameProfile,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodRegisterSaveGame:   f.registerSaveGame,
-			MethodGetACPLAssassins:   f.getAssassins,
-			MethodGetACPLCash:        f.getCash,
-			MethodGetACPLCollections: f.getCollections,
-			MethodGetACPLContracts:   f.getContracts,
-			MethodGetACPLLandmarks:   f.getLandmarks,
-			MethodUpdateAssassins:    f.updateAssassins,
-			MethodUpdateContracts:    f.updateContracts,
-			MethodUpdateSaveGame:     f.updateSaveGame,
+			MethodGameProfileRegisterSaveGame:   f.registerSaveGame,
+			MethodGameProfileGetACPLAssassins:   f.getAssassins,
+			MethodGameProfileGetACPLCash:        f.getCash,
+			MethodGameProfileGetACPLCollections: f.getCollections,
+			MethodGameProfileGetACPLContracts:   f.getContracts,
+			MethodGameProfileGetACPLLandmarks:   f.getLandmarks,
+			MethodGameProfileUpdateAssassins:    f.updateAssassins,
+			MethodGameProfileUpdateContracts:    f.updateContracts,
+			MethodGameProfileUpdateSaveGame:     f.updateSaveGame,
 		},
 		Names: map[uint32]string{
-			MethodRegisterSaveGame:   "RegisterSaveGame",
-			MethodGetACPLAssassins:   "GetACPLAssassins",
-			MethodGetACPLCash:        "GetACPLCash",
-			MethodGetACPLCollections: "GetACPLCollections",
-			MethodGetACPLContracts:   "GetACPLContracts",
-			MethodGetACPLLandmarks:   "GetACPLLandmarks",
-			MethodUpdateAssassins:    "UpdateAssassins",
-			MethodUpdateContracts:    "UpdateContracts",
-			MethodUpdateSaveGame:     "UpdateSaveGame",
+			MethodGameProfileRegisterSaveGame:   "RegisterSaveGame",
+			MethodGameProfileGetACPLAssassins:   "GetACPLAssassins",
+			MethodGameProfileGetACPLCash:        "GetACPLCash",
+			MethodGameProfileGetACPLCollections: "GetACPLCollections",
+			MethodGameProfileGetACPLContracts:   "GetACPLContracts",
+			MethodGameProfileGetACPLLandmarks:   "GetACPLLandmarks",
+			MethodGameProfileUpdateAssassins:    "UpdateAssassins",
+			MethodGameProfileUpdateContracts:    "UpdateContracts",
+			MethodGameProfileUpdateSaveGame:     "UpdateSaveGame",
 		},
 	}
 }

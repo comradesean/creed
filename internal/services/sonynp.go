@@ -7,8 +7,8 @@ import (
 
 // SonyNP method IDs.
 const (
-	MethodLookupSceNpIds     = 1
-	MethodLookupPrincipalIds = 2
+	MethodSonyNPLookupSceNpIds     = 1
+	MethodSonyNPLookupPrincipalIds = 2
 )
 
 // sceNpIdSize is the size of Sony's SceNpId structure.
@@ -34,11 +34,11 @@ func (s *SonyNP) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoSonyNP,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodLookupSceNpIds: s.lookupSceNpIds,
+			MethodSonyNPLookupSceNpIds: s.lookupSceNpIds,
 		},
 		Names: map[uint32]string{
-			MethodLookupSceNpIds:     "LookupSceNpIds",
-			MethodLookupPrincipalIds: "LookupPrincipalIds",
+			MethodSonyNPLookupSceNpIds:     "LookupSceNpIds",
+			MethodSonyNPLookupPrincipalIds: "LookupPrincipalIds",
 		},
 	}
 }

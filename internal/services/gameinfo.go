@@ -8,7 +8,7 @@ import (
 )
 
 // GameInfo method IDs.
-const MethodGetFileListOnGameStorage = 5
+const MethodGameInfoGetFileListOnGameStorage = 5
 
 // defaultGameFileSize is the size reported for a stored file.
 //
@@ -63,10 +63,10 @@ func (g *GameInfo) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoGameInfo,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodGetFileListOnGameStorage: g.getFileList,
+			MethodGameInfoGetFileListOnGameStorage: g.getFileList,
 		},
 		Names: map[uint32]string{
-			MethodGetFileListOnGameStorage: "GetFileListOnGameStorage",
+			MethodGameInfoGetFileListOnGameStorage: "GetFileListOnGameStorage",
 		},
 	}
 }

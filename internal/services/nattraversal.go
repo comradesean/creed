@@ -8,16 +8,16 @@ import (
 	"github.com/comradesean/acb-server/internal/rmc"
 )
 
-// MethodRequestProbeInitiation is NATTraversalRelay's method 1: a client
+// MethodNATRequestProbeInitiation is NATTraversalRelay's method 1: a client
 // asking the server to introduce it to one or more session peers it found
 // through GameSession.
-const MethodRequestProbeInitiation = 1
+const MethodNATRequestProbeInitiation = 1
 
-// MethodInitiateProbe is method 2: the server-initiated call this pushes into
+// MethodNATInitiateProbe is method 2: the server-initiated call this pushes into
 // the target's own connection. Nothing here decodes it back -- it is built
 // with a plain qtypes.Writer at the call site -- this constant exists so the
 // method ID is named the same way everywhere it's spelled out.
-const MethodInitiateProbe = 2
+const MethodNATInitiateProbe = 2
 
 // NATTraversalRelay implements protocol 0x03: introducing two peers that
 // found each other through GameSession, so they can attempt a direct
@@ -43,10 +43,10 @@ func (n *NATTraversalRelay) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoNATTraversalRelay,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodRequestProbeInitiation: n.requestProbeInitiation,
+			MethodNATRequestProbeInitiation: n.requestProbeInitiation,
 		},
 		Names: map[uint32]string{
-			MethodRequestProbeInitiation: "RequestProbeInitiation",
+			MethodNATRequestProbeInitiation: "RequestProbeInitiation",
 		},
 	}
 }

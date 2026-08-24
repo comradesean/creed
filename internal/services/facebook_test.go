@@ -47,7 +47,7 @@ func TestRegisterSaveGameAnswersANonZeroHandle(t *testing.T) {
 
 	// i8 slot, string label, u32 last save time -- the body a live console sent.
 	req := qtypes.NewWriter().I8(0).String("comradesean").U32(1786571273).Bytes()
-	body := callFacebook(t, f, MethodRegisterSaveGame, req)
+	body := callFacebook(t, f, MethodGameProfileRegisterSaveGame, req)
 
 	if len(body) != 8 {
 		t.Fatalf("replied with %d bytes, want 8", len(body))
@@ -76,10 +76,10 @@ func TestTheScalarGettersAnswerOneU32(t *testing.T) {
 		req    []byte
 		want   uint32
 	}{
-		{"cash", MethodGetACPLCash, nil, 500},
-		{"collections", MethodGetACPLCollections, nil, 1},
-		{"landmarks", MethodGetACPLLandmarks, nil, 0x0F},
-		{"contracts", MethodGetACPLContracts, sgid, 0x03},
+		{"cash", MethodGameProfileGetACPLCash, nil, 500},
+		{"collections", MethodGameProfileGetACPLCollections, nil, 1},
+		{"landmarks", MethodGameProfileGetACPLLandmarks, nil, 0x0F},
+		{"contracts", MethodGameProfileGetACPLContracts, sgid, 0x03},
 	} {
 		body := callFacebook(t, f, c.method, c.req)
 		if len(body) != 4 {
@@ -105,7 +105,7 @@ func TestGetAssassinsIsACountThenFlatPairs(t *testing.T) {
 		Assassins: []FacebookAssassin{{ID: 3, XP: 1200}, {ID: 7, XP: 40}},
 	}}
 
-	body := callFacebook(t, f, MethodGetACPLAssassins, qtypes.NewWriter().U64(1).Bytes())
+	body := callFacebook(t, f, MethodGameProfileGetACPLAssassins, qtypes.NewWriter().U64(1).Bytes())
 	if len(body) != 4+2*8 {
 		t.Fatalf("replied with %d bytes, want %d", len(body), 4+2*8)
 	}
@@ -137,7 +137,7 @@ func TestGetAssassinsIsACountThenFlatPairs(t *testing.T) {
 // empty body.
 func TestGetAssassinsAnswersAZeroCountWhenEmpty(t *testing.T) {
 	f := &ACBProxyGameProfile{Profile: DefaultFacebookProfile()}
-	body := callFacebook(t, f, MethodGetACPLAssassins, qtypes.NewWriter().U64(1).Bytes())
+	body := callFacebook(t, f, MethodGameProfileGetACPLAssassins, qtypes.NewWriter().U64(1).Bytes())
 	if len(body) != 4 {
 		t.Fatalf("replied with %d bytes, want 4", len(body))
 	}
@@ -161,9 +161,9 @@ func TestTheWritesAnswerWithNothing(t *testing.T) {
 		method uint32
 		req    []byte
 	}{
-		{"assassins", MethodUpdateAssassins, roster.Bytes()},
-		{"contracts", MethodUpdateContracts, qtypes.NewWriter().U64(1).U32(3).U32(1).Bytes()},
-		{"save game", MethodUpdateSaveGame, qtypes.NewWriter().U64(1).U32(1786571273).Bytes()},
+		{"assassins", MethodGameProfileUpdateAssassins, roster.Bytes()},
+		{"contracts", MethodGameProfileUpdateContracts, qtypes.NewWriter().U64(1).U32(3).U32(1).Bytes()},
+		{"save game", MethodGameProfileUpdateSaveGame, qtypes.NewWriter().U64(1).U32(1786571273).Bytes()},
 	} {
 		if body := callFacebook(t, f, c.method, c.req); len(body) != 0 {
 			t.Errorf("%s replied with %d bytes, want none", c.name, len(body))

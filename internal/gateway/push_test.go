@@ -91,7 +91,7 @@ func TestPushRequestToKnownConnection(t *testing.T) {
 	}
 }
 
-// MethodInitiateProbeForTest mirrors services.MethodInitiateProbe (2) without
+// MethodInitiateProbeForTest mirrors services.MethodNATInitiateProbe (2) without
 // importing the services package, which would be a cycle (services already
 // imports nothing from gateway, but gateway's own tests staying free of that
 // dependency keeps this package's test boundary the same as its build one).

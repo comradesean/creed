@@ -10,7 +10,7 @@ import (
 
 // UplayWin method IDs.
 const (
-	MethodGetRewards = 5
+	MethodUplayWinGetRewards = 5
 
 	// MethodUplayWinUnknown11 is called at startup, before anything else on
 	// this protocol, with an empty request body -- so it takes no arguments.
@@ -230,15 +230,15 @@ func (u *UplayWin) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoUplayWin,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodGetRewards:        u.getRewards,
-			MethodUplayWinUnknown7:  u.unknown7,
-			MethodUplayWinUnknown9:  u.unknown9,
-			MethodUplayWinUnknown11: u.unknown11,
+			MethodUplayWinGetRewards: u.getRewards,
+			MethodUplayWinUnknown7:   u.unknown7,
+			MethodUplayWinUnknown9:   u.unknown9,
+			MethodUplayWinUnknown11:  u.unknown11,
 		},
 		Names: map[uint32]string{
-			MethodGetRewards:       "GetRewards",
-			MethodUplayWinUnknown7: "Unknown7",
-			MethodUplayWinUnknown9: "Unknown9",
+			MethodUplayWinGetRewards: "GetRewards",
+			MethodUplayWinUnknown7:   "Unknown7",
+			MethodUplayWinUnknown9:   "Unknown9",
 			// Named for what it is rather than what it might do. Calling it
 			// something plausible would make the logs read as though the
 			// method were understood.

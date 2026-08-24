@@ -517,7 +517,7 @@ func run(ctx context.Context) error {
 			}
 			body := qtypes.NewWriter().String(callerURL).Bytes()
 			return rdvHandshake.PushRequest(ctx, rdvResponder, targetPID,
-				rmc.ProtoNATTraversalRelay, services.MethodInitiateProbe, body)
+				rmc.ProtoNATTraversalRelay, services.MethodNATInitiateProbe, body)
 		},
 	}
 	router.Register(natRelay.Service())

@@ -17,18 +17,18 @@ import (
 // handle.
 
 // Localization method IDs.
-const MethodSetLocaleCode = 2
+const MethodLocalizationSetLocaleCode = 2
 
 // Messaging method IDs.
 const (
-	MethodGetMessagesHeaders = 3
-	MethodRetrieveMessages   = 5
+	MethodMessagingGetMessagesHeaders = 3
+	MethodMessagingRetrieveMessages   = 5
 )
 
 // Friends method IDs.
 const (
-	MethodGetDetailedList  = 12
-	MethodGetRelationships = 13
+	MethodFriendsGetDetailedList  = 12
+	MethodFriendsGetRelationships = 13
 )
 
 // Localization implements protocol 0x27.
@@ -39,10 +39,10 @@ func (l *Localization) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoLocalization,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodSetLocaleCode: l.setLocaleCode,
+			MethodLocalizationSetLocaleCode: l.setLocaleCode,
 		},
 		Names: map[uint32]string{
-			MethodSetLocaleCode: "SetLocaleCode",
+			MethodLocalizationSetLocaleCode: "SetLocaleCode",
 		},
 	}
 }
@@ -68,12 +68,12 @@ func (m *Messaging) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoMessaging,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodGetMessagesHeaders: emptyList("message headers"),
-			MethodRetrieveMessages:   emptyList("messages"),
+			MethodMessagingGetMessagesHeaders: emptyList("message headers"),
+			MethodMessagingRetrieveMessages:   emptyList("messages"),
 		},
 		Names: map[uint32]string{
-			MethodGetMessagesHeaders: "GetMessagesHeaders",
-			MethodRetrieveMessages:   "RetrieveMessages",
+			MethodMessagingGetMessagesHeaders: "GetMessagesHeaders",
+			MethodMessagingRetrieveMessages:   "RetrieveMessages",
 		},
 	}
 }
@@ -89,12 +89,12 @@ func (f *Friends) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoFriends,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodGetDetailedList:  emptyList("friends"),
-			MethodGetRelationships: emptyList("relationships"),
+			MethodFriendsGetDetailedList:  emptyList("friends"),
+			MethodFriendsGetRelationships: emptyList("relationships"),
 		},
 		Names: map[uint32]string{
-			MethodGetDetailedList:  "GetDetailedList",
-			MethodGetRelationships: "GetRelationships",
+			MethodFriendsGetDetailedList:  "GetDetailedList",
+			MethodFriendsGetRelationships: "GetRelationships",
 		},
 	}
 }

@@ -22,8 +22,9 @@ real complexity — shared state, several methods, and a method mapped under two
 2. **`internal/services/<name>.go`** — one file per protocol cluster (see the existing files for what
    "cluster" means; a protocol with several related methods is one file, not one file per method).
    This is where the actual work happens:
-   - Method ID constants: `Method<Name> = <id>`. IDs are the DDL declaration's one-based order, not
-     invented.
+   - Method ID constants: `Method<Service><Name> = <id>` (`MethodSecureRegister`,
+     `MethodGameSessionRegisterURLs`), so every constant names its service in the package-wide
+     namespace. IDs are the DDL declaration's one-based order, not invented.
    - A struct holding whatever state or dependencies the handlers need (`SonyNP.Names`,
      `GameSessionService.Sessions`/`.Stations`). A stateless service can skip this and use a bare
      `&services.X{}` at registration, the way `ContactsExtensions` and several others do.
@@ -46,11 +47,11 @@ that has **no handler yet**. `SonyNP.Service()` does exactly this today:
 
 ```go
 Methods: map[uint32]rmc.MethodHandler{
-    MethodLookupSceNpIds: s.lookupSceNpIds,
+    MethodSonyNPLookupSceNpIds: s.lookupSceNpIds,
 },
 Names: map[uint32]string{
-    MethodLookupSceNpIds:     "LookupSceNpIds",
-    MethodLookupPrincipalIds: "LookupPrincipalIds", // named, not in Methods
+    MethodSonyNPLookupSceNpIds:     "LookupSceNpIds",
+    MethodSonyNPLookupPrincipalIds: "LookupPrincipalIds", // named, not in Methods
 },
 ```
 
@@ -147,7 +148,7 @@ router.Register(p.Service())
 
 out, err := router.Dispatch(&rmc.Context{Account: account}, &rmc.Message{
     Protocol:  rmc.ProtoPrivileges,
-    MethodID:  MethodGetPrivileges,
+    MethodID:  MethodPrivilegesGet,
     IsRequest: true,
     CallID:    27,
 })

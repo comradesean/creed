@@ -105,7 +105,7 @@ func (h *Handshake) onData(ctx context.Context, r Responder, peer net.Addr, p *p
 	rctx := &rmc.Context{
 		Ctx:        ctx,
 		Peer:       peer,
-		VPort:      p.Source.Port,
+		Port:       p.Source.Port,
 		Advertise:  h.Config.Advertise,
 		SecurePort: h.Config.SecurePort,
 		ServerPID:  h.Config.ServerPID,

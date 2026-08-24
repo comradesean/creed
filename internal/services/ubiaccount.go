@@ -23,9 +23,9 @@ import (
 // source dressed as a reading, and the client carries no method names for this
 // protocol at all.
 const (
-	MethodCreateUbiAccount = 1
+	MethodUbiCreateAccount = 1
 	MethodUbiUnknown2      = 2
-	MethodGetAccount       = 3
+	MethodUbiGetAccount    = 3
 	MethodUbiSignin        = 4
 	MethodUbiUnknown5      = 5
 
@@ -205,9 +205,9 @@ func (u *UbiAccountManagement) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoUbiAccountManagement,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodCreateUbiAccount: u.createAccount,
+			MethodUbiCreateAccount: u.createAccount,
 			MethodUbiUnknown2:      u.unknown2,
-			MethodGetAccount:       u.getAccount,
+			MethodUbiGetAccount:    u.getAccount,
 			MethodUbiSignin:        u.signin,
 			MethodUbiUnknown5:      u.unknown5,
 			MethodUbiUnknown6:      u.unknown6,
@@ -218,8 +218,8 @@ func (u *UbiAccountManagement) Service() *rmc.Service {
 		// Only the three that were recovered are named. The rest fall through
 		// to the router's methodN, which is honest about what we know.
 		Names: map[uint32]string{
-			MethodCreateUbiAccount: "CreateUbiAccount",
-			MethodGetAccount:       "GetAccount",
+			MethodUbiCreateAccount: "CreateUbiAccount",
+			MethodUbiGetAccount:    "GetAccount",
 			MethodUbiSignin:        "UbiSignin",
 		},
 	}

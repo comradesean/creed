@@ -8,7 +8,7 @@ import (
 )
 
 // Privileges method IDs.
-const MethodGetPrivileges = 1
+const MethodPrivilegesGet = 1
 
 // Privilege is one entitlement, and the multiplayer counterpart of a Uplay
 // reward.
@@ -123,10 +123,10 @@ func (p *Privileges) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoPrivileges,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodGetPrivileges: p.getPrivileges,
+			MethodPrivilegesGet: p.getPrivileges,
 		},
 		Names: map[uint32]string{
-			MethodGetPrivileges: "GetPrivileges",
+			MethodPrivilegesGet: "GetPrivileges",
 		},
 	}
 }

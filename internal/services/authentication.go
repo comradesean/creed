@@ -29,9 +29,9 @@ func callerPID(ctx *rmc.Context) uint32 {
 
 // Authentication method IDs.
 const (
-	MethodLogin         = 1
-	MethodLoginEx       = 2
-	MethodRequestTicket = 3
+	MethodAuthLogin         = 1
+	MethodAuthLoginEx       = 2
+	MethodAuthRequestTicket = 3
 )
 
 // TrackingAccount is the pseudo-user the telemetry connection logs in as. It
@@ -92,14 +92,14 @@ func (a *Authentication) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoAuthentication,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodLogin:         a.login,
-			MethodLoginEx:       a.loginEx,
-			MethodRequestTicket: a.requestTicket,
+			MethodAuthLogin:         a.login,
+			MethodAuthLoginEx:       a.loginEx,
+			MethodAuthRequestTicket: a.requestTicket,
 		},
 		Names: map[uint32]string{
-			MethodLogin:         "Login",
-			MethodLoginEx:       "LoginEx",
-			MethodRequestTicket: "RequestTicket",
+			MethodAuthLogin:         "Login",
+			MethodAuthLoginEx:       "LoginEx",
+			MethodAuthRequestTicket: "RequestTicket",
 		},
 	}
 }
@@ -115,7 +115,7 @@ func (a *Authentication) login(ctx *rmc.Context, req *rmc.Message) ([]byte, erro
 	ctx.Account = account
 
 	ctx.Logger().Info("login",
-		"peer", ctx.Peer, "vport", ctx.VPort,
+		"peer", ctx.Peer, "vport", ctx.Port,
 		"name", name, "principal", account.PID)
 
 	return a.loginResponse(ctx, account)
@@ -154,7 +154,7 @@ func (a *Authentication) loginEx(ctx *rmc.Context, req *rmc.Message) ([]byte, er
 	ctx.Account = account
 
 	ctx.Logger().Info("login (extended)",
-		"peer", ctx.Peer, "vport", ctx.VPort,
+		"peer", ctx.Peer, "vport", ctx.Port,
 		"name", name, "principal", account.PID, "customData", className)
 
 	return a.loginResponse(ctx, account)

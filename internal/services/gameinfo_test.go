@@ -24,7 +24,7 @@ func TestGetFileListFromCapturedTraffic(t *testing.T) {
 
 	out, err := router.Dispatch(&rmc.Context{}, &rmc.Message{
 		Protocol:  rmc.ProtoGameInfo,
-		MethodID:  MethodGetFileListOnGameStorage,
+		MethodID:  MethodGameInfoGetFileListOnGameStorage,
 		IsRequest: true,
 		CallID:    25,
 		Body:      body,

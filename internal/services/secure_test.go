@@ -46,7 +46,7 @@ func TestRegisterExFromCapturedTraffic(t *testing.T) {
 	ctx := testStationContext(t)
 	req := &rmc.Message{
 		Protocol:  rmc.ProtoSecure,
-		MethodID:  MethodRegisterEx,
+		MethodID:  MethodSecureRegisterEx,
 		IsRequest: true,
 		CallID:    16,
 		Body:      body,
@@ -196,7 +196,7 @@ func TestRegisterURLsCorrectsThePublishedPort(t *testing.T) {
 
 	if _, err := router.Dispatch(testStationContext(t), &rmc.Message{
 		Protocol:  rmc.ProtoGameSession,
-		MethodID:  MethodRegisterURLs,
+		MethodID:  MethodGameSessionRegisterURLs,
 		IsRequest: true,
 		CallID:    1,
 		Body:      body,
@@ -261,7 +261,7 @@ func TestRegisterExRejectsImplausibleURLCount(t *testing.T) {
 
 	_, err := router.Dispatch(testStationContext(t), &rmc.Message{
 		Protocol:  rmc.ProtoSecure,
-		MethodID:  MethodRegisterEx,
+		MethodID:  MethodSecureRegisterEx,
 		IsRequest: true,
 		Body:      body,
 	})

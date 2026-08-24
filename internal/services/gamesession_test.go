@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/comradesean/acb-server/internal/qtypes"
@@ -32,7 +33,7 @@ func TestInvitationRoundTrip(t *testing.T) {
 
 	if _, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: sender}}, &rmc.Message{
 		Protocol:  rmc.ProtoGameSession,
-		MethodID:  MethodSendInvitation,
+		MethodID:  MethodGameSessionSendInvitation,
 		IsRequest: true,
 		CallID:    1,
 		Body:      sendBody,
@@ -45,7 +46,7 @@ func TestInvitationRoundTrip(t *testing.T) {
 
 	out, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: recipient}}, &rmc.Message{
 		Protocol:  rmc.ProtoGameSession,
-		MethodID:  MethodGetInvitationsReceived,
+		MethodID:  MethodGameSessionGetInvitationsReceived,
 		IsRequest: true,
 		CallID:    2,
 		Body:      getBody,
@@ -88,7 +89,7 @@ func TestInvitationRoundTrip(t *testing.T) {
 
 	if _, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: recipient}}, &rmc.Message{
 		Protocol:  rmc.ProtoGameSession,
-		MethodID:  MethodAcceptInvitation,
+		MethodID:  MethodGameSessionAcceptInvitation,
 		IsRequest: true,
 		CallID:    3,
 		Body:      acceptBody,
@@ -126,7 +127,7 @@ func TestSearchAndGetSession(t *testing.T) {
 		Bytes()
 
 	out, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: host}}, &rmc.Message{
-		Protocol: rmc.ProtoGameSession, MethodID: MethodCreateSession, IsRequest: true, CallID: 1,
+		Protocol: rmc.ProtoGameSession, MethodID: MethodGameSessionCreate, IsRequest: true, CallID: 1,
 		Body: createBody,
 	})
 	if err != nil {
@@ -147,7 +148,7 @@ func TestSearchAndGetSession(t *testing.T) {
 		Bytes()
 
 	out, err = router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: seeker}}, &rmc.Message{
-		Protocol: rmc.ProtoGameSession, MethodID: MethodSearchSessions, IsRequest: true, CallID: 2,
+		Protocol: rmc.ProtoGameSession, MethodID: MethodGameSessionSearch, IsRequest: true, CallID: 2,
 		Body: matchingQuery,
 	})
 	if err != nil {
@@ -161,7 +162,7 @@ func TestSearchAndGetSession(t *testing.T) {
 
 	// The same query from the host itself must not return its own session.
 	out, err = router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: host}}, &rmc.Message{
-		Protocol: rmc.ProtoGameSession, MethodID: MethodSearchSessions, IsRequest: true, CallID: 3,
+		Protocol: rmc.ProtoGameSession, MethodID: MethodGameSessionSearch, IsRequest: true, CallID: 3,
 		Body: matchingQuery,
 	})
 	if err != nil {
@@ -181,7 +182,7 @@ func TestSearchAndGetSession(t *testing.T) {
 		ListLen(0).
 		Bytes()
 	if _, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: host}}, &rmc.Message{
-		Protocol: rmc.ProtoGameSession, MethodID: MethodAddParticipants, IsRequest: true, CallID: 4,
+		Protocol: rmc.ProtoGameSession, MethodID: MethodGameSessionAddParticipants, IsRequest: true, CallID: 4,
 		Body: addBody,
 	}); err != nil {
 		t.Fatalf("AddParticipants: %v", err)
@@ -206,7 +207,7 @@ func TestSearchAndGetSession(t *testing.T) {
 			U32(AttrMaxCurrentSlots).U32(tc.ceiling).
 			Bytes()
 		out, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: seeker}}, &rmc.Message{
-			Protocol: rmc.ProtoGameSession, MethodID: MethodSearchSessions, IsRequest: true, CallID: 5,
+			Protocol: rmc.ProtoGameSession, MethodID: MethodGameSessionSearch, IsRequest: true, CallID: 5,
 			Body: query,
 		})
 		if err != nil {
@@ -222,7 +223,7 @@ func TestSearchAndGetSession(t *testing.T) {
 	// by key, which is the next step a client takes after finding it.
 	getBody := qtypes.NewWriter().U32(1).U32(sessionID).Bytes()
 	out, err = router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: seeker}}, &rmc.Message{
-		Protocol: rmc.ProtoGameSession, MethodID: MethodGetSession, IsRequest: true, CallID: 5,
+		Protocol: rmc.ProtoGameSession, MethodID: MethodGameSessionGet, IsRequest: true, CallID: 5,
 		Body: getBody,
 	})
 	if err != nil {
@@ -260,7 +261,7 @@ func TestMigrateSessionSurvivesTheHostLeaving(t *testing.T) {
 		Bytes()
 
 	out, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: host}}, &rmc.Message{
-		Protocol: rmc.ProtoGameSession, MethodID: MethodCreateSession, IsRequest: true, CallID: 1,
+		Protocol: rmc.ProtoGameSession, MethodID: MethodGameSessionCreate, IsRequest: true, CallID: 1,
 		Body: createBody,
 	})
 	if err != nil {
@@ -274,7 +275,7 @@ func TestMigrateSessionSurvivesTheHostLeaving(t *testing.T) {
 		ListLen(0).
 		Bytes()
 	if _, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: host}}, &rmc.Message{
-		Protocol: rmc.ProtoGameSession, MethodID: MethodAddParticipants, IsRequest: true, CallID: 2,
+		Protocol: rmc.ProtoGameSession, MethodID: MethodGameSessionAddParticipants, IsRequest: true, CallID: 2,
 		Body: addBody,
 	}); err != nil {
 		t.Fatalf("AddParticipants: %v", err)
@@ -282,7 +283,7 @@ func TestMigrateSessionSurvivesTheHostLeaving(t *testing.T) {
 
 	key := qtypes.NewWriter().U32(typeID).U32(sessionID).Bytes()
 	out, err = router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: joiner}}, &rmc.Message{
-		Protocol: rmc.ProtoGameSession, MethodID: MethodMigrateSession, IsRequest: true, CallID: 3,
+		Protocol: rmc.ProtoGameSession, MethodID: MethodGameSessionMigrate, IsRequest: true, CallID: 3,
 		Body: key,
 	})
 	if err != nil {
@@ -311,7 +312,7 @@ func TestMigrateSessionSurvivesTheHostLeaving(t *testing.T) {
 	// The outgoing host abandons the session it no longer hosts. That must read
 	// as one participant leaving, not as the session ending.
 	if _, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: host}}, &rmc.Message{
-		Protocol: rmc.ProtoGameSession, MethodID: MethodAbandonSession, IsRequest: true, CallID: 4,
+		Protocol: rmc.ProtoGameSession, MethodID: MethodGameSessionAbandon, IsRequest: true, CallID: 4,
 		Body: key,
 	}); err != nil {
 		t.Fatalf("AbandonSession: %v", err)
@@ -342,7 +343,7 @@ func TestMigrateSessionWithoutAParticipantAwaitsRegisterURLs(t *testing.T) {
 
 	key := qtypes.NewWriter().U32(typeID).U32(session.SessionID).Bytes()
 	if _, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: outsider}}, &rmc.Message{
-		Protocol: rmc.ProtoGameSession, MethodID: MethodMigrateSession, IsRequest: true, CallID: 1,
+		Protocol: rmc.ProtoGameSession, MethodID: MethodGameSessionMigrate, IsRequest: true, CallID: 1,
 		Body: key,
 	}); err != nil {
 		t.Fatalf("MigrateSession: %v", err)
@@ -356,7 +357,7 @@ func TestMigrateSessionWithoutAParticipantAwaitsRegisterURLs(t *testing.T) {
 
 	// The host leaves before a new one is settled on. The session must stand.
 	if _, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: host}}, &rmc.Message{
-		Protocol: rmc.ProtoGameSession, MethodID: MethodLeaveSession, IsRequest: true, CallID: 2,
+		Protocol: rmc.ProtoGameSession, MethodID: MethodGameSessionLeave, IsRequest: true, CallID: 2,
 		Body: key,
 	}); err != nil {
 		t.Fatalf("LeaveSession: %v", err)
@@ -371,7 +372,7 @@ func TestMigrateSessionWithoutAParticipantAwaitsRegisterURLs(t *testing.T) {
 		String("prudp:/address=192.168.1.121;port=3659;PID=65536;RVCID=1").
 		Bytes()
 	if _, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: joiner}}, &rmc.Message{
-		Protocol: rmc.ProtoGameSession, MethodID: MethodRegisterURLs, IsRequest: true, CallID: 3,
+		Protocol: rmc.ProtoGameSession, MethodID: MethodGameSessionRegisterURLs, IsRequest: true, CallID: 3,
 		Body: urls,
 	}); err != nil {
 		t.Fatalf("RegisterURLs: %v", err)
@@ -397,7 +398,7 @@ func TestMigrateSessionOfAnUnknownSessionIsRefused(t *testing.T) {
 
 	key := qtypes.NewWriter().U32(1).U32(99).Bytes()
 	_, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: 65536}}, &rmc.Message{
-		Protocol: rmc.ProtoGameSession, MethodID: MethodMigrateSession, IsRequest: true, CallID: 1,
+		Protocol: rmc.ProtoGameSession, MethodID: MethodGameSessionMigrate, IsRequest: true, CallID: 1,
 		Body: key,
 	})
 	if err == nil {
@@ -406,6 +407,56 @@ func TestMigrateSessionOfAnUnknownSessionIsRefused(t *testing.T) {
 	var rmcErr rmc.Error
 	if !errors.As(err, &rmcErr) || rmcErr.Code() != rmc.ErrGameSessionInvalidSessionKey {
 		t.Fatalf("MigrateSession error = %v, want %#08x", err, uint32(rmc.ErrGameSessionInvalidSessionKey))
+	}
+}
+
+// TestUpdateSessionRefusesAnImplausibleAttributeCount checks that
+// UpdateSession applies the same cap to its property list as readSession
+// does, so an inflated count is refused before any pair is applied rather
+// than being walked until the body runs out.
+func TestUpdateSessionRefusesAnImplausibleAttributeCount(t *testing.T) {
+	svc := NewGameSessionService(NewSessions(), nil)
+	router := rmc.NewRouter()
+	router.Register(svc.Service())
+
+	createBody := qtypes.NewWriter().
+		U32(1). // type identifier
+		ListLen(1).
+		U32(AttrGameMode).U32(4).
+		Bytes()
+	out, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: 100}}, &rmc.Message{
+		Protocol: rmc.ProtoGameSession, MethodID: MethodGameSessionCreate, IsRequest: true, CallID: 1,
+		Body: createBody,
+	})
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	sessionID, _ := qtypes.NewReader(out[4:]).U32() // skip the type identifier
+
+	// A count over the cap, followed by one well-formed pair that must not be
+	// applied.
+	updateBody := qtypes.NewWriter().
+		U32(1).U32(sessionID).
+		ListLen(257).
+		U32(AttrGameMode).U32(9).
+		Bytes()
+	_, err = router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: 100}}, &rmc.Message{
+		Protocol: rmc.ProtoGameSession, MethodID: MethodGameSessionUpdate, IsRequest: true, CallID: 2,
+		Body: updateBody,
+	})
+	if err == nil {
+		t.Fatal("UpdateSession accepted an attribute count of 257")
+	}
+	if !strings.Contains(err.Error(), "implausible attribute count 257") {
+		t.Fatalf("UpdateSession error = %v, want an implausible attribute count", err)
+	}
+
+	session, ok := svc.Sessions.Get(sessionID)
+	if !ok {
+		t.Fatal("session vanished")
+	}
+	if got, _ := session.Attribute(AttrGameMode); got != 4 {
+		t.Errorf("game mode = %d after a refused update, want 4 (unchanged)", got)
 	}
 }
 

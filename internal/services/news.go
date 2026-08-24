@@ -24,14 +24,14 @@ import (
 // so the number is certain, the payload class is certain, and only the exact
 // method name is borrowed from the standard Quazal News DDL.
 const (
-	MethodGetChannelsByTypes = 2
-	MethodGetNewsHeaders     = 8
-	MethodGetNewsMessages    = 9
-	MethodGetNumberOfNews    = 10
+	MethodNewsGetChannelsByTypes = 2
+	MethodNewsGetHeaders         = 8
+	MethodNewsGetMessages        = 9
+	MethodNewsGetNumberOfNews    = 10
 )
 
 // UbiNews method IDs.
-const MethodGetNewsChannel = 1
+const MethodUbiNewsGetChannel = 1
 
 // Gathering is Quazal's base type for anything players congregate around: a
 // news channel, a chat room or a game session.
@@ -87,10 +87,10 @@ func (n *UbiNews) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoUbiNews,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodGetNewsChannel: n.getNewsChannel,
+			MethodUbiNewsGetChannel: n.getNewsChannel,
 		},
 		Names: map[uint32]string{
-			MethodGetNewsChannel: "GetNewsChannel",
+			MethodUbiNewsGetChannel: "GetNewsChannel",
 		},
 	}
 }
@@ -218,16 +218,16 @@ func (n *News) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoNews,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodGetChannelsByTypes: n.getChannelsByTypes,
-			MethodGetNewsHeaders:     n.getNewsHeaders,
-			MethodGetNewsMessages:    n.getNewsMessages,
-			MethodGetNumberOfNews:    n.getNumberOfNews,
+			MethodNewsGetChannelsByTypes: n.getChannelsByTypes,
+			MethodNewsGetHeaders:         n.getNewsHeaders,
+			MethodNewsGetMessages:        n.getNewsMessages,
+			MethodNewsGetNumberOfNews:    n.getNumberOfNews,
 		},
 		Names: map[uint32]string{
-			MethodGetChannelsByTypes: "GetChannelsByTypes",
-			MethodGetNewsHeaders:     "GetNewsHeaders",
-			MethodGetNewsMessages:    "GetNewsMessages",
-			MethodGetNumberOfNews:    "GetNumberOfNews",
+			MethodNewsGetChannelsByTypes: "GetChannelsByTypes",
+			MethodNewsGetHeaders:         "GetNewsHeaders",
+			MethodNewsGetMessages:        "GetNewsMessages",
+			MethodNewsGetNumberOfNews:    "GetNumberOfNews",
 		},
 	}
 }

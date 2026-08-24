@@ -8,7 +8,7 @@ import (
 )
 
 // ContactsExtensions method IDs.
-const MethodRetrieveGameSessionFromContact = 3
+const MethodContactsRetrieveGameSessionFromContact = 3
 
 // ContactsExtensions implements protocol 0x72.
 //
@@ -41,10 +41,10 @@ func (c *ContactsExtensions) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoContactsExtensions,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodRetrieveGameSessionFromContact: c.retrieveGameSessionFromContact,
+			MethodContactsRetrieveGameSessionFromContact: c.retrieveGameSessionFromContact,
 		},
 		Names: map[uint32]string{
-			MethodRetrieveGameSessionFromContact: "RetrieveGameSessionFromContact",
+			MethodContactsRetrieveGameSessionFromContact: "RetrieveGameSessionFromContact",
 		},
 	}
 }

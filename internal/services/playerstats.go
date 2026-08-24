@@ -11,8 +11,8 @@ import (
 
 // HermesPlayerStats method IDs.
 const (
-	MethodSendPlayerStats = 2
-	MethodReadPlayerStats = 3
+	MethodPlayerStatsSend = 2
+	MethodPlayerStatsRead = 3
 )
 
 // The value heading a statistics container is the subject's **principal
@@ -93,12 +93,12 @@ func (h *HermesPlayerStats) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoHermesPlayerStats,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodReadPlayerStats: h.readPlayerStats,
-			MethodSendPlayerStats: h.sendPlayerStats,
+			MethodPlayerStatsRead: h.readPlayerStats,
+			MethodPlayerStatsSend: h.sendPlayerStats,
 		},
 		Names: map[uint32]string{
-			MethodReadPlayerStats: "ReadPlayerStats",
-			MethodSendPlayerStats: "SendPlayerStats",
+			MethodPlayerStatsRead: "ReadPlayerStats",
+			MethodPlayerStatsSend: "SendPlayerStats",
 		},
 	}
 }

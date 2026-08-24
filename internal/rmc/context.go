@@ -33,13 +33,13 @@ type Context struct {
 	// Peer is the client's network address.
 	Peer net.Addr
 
-	// VPort is the virtual port the call arrived on -- only the port nibble
-	// of the PRUDP virtual port, narrower than prudp.VPort, which also
+	// Port is the port half of the PRUDP virtual port the call arrived on --
+	// only the port nibble, narrower than prudp.VPort, which also
 	// carries the stream type. Each virtual port is an independent connection
 	// issuing calls of its own, so log lines carry it to tell them apart. It
 	// says nothing about who is calling: 14 and 15 are per-boot choices, not
 	// roles, so identity comes from Account, never from this number.
-	VPort uint8
+	Port uint8
 
 	// Account is the caller's identity, populated once it has logged in.
 	Account *Account

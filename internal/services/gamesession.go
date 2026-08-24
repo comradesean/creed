@@ -12,19 +12,19 @@ import (
 
 // GameSession method IDs.
 const (
-	MethodCreateSession          = 1
-	MethodUpdateSession          = 2
-	MethodMigrateSession         = 4
-	MethodLeaveSession           = 5
-	MethodGetSession             = 6
-	MethodSearchSessions         = 7
-	MethodAddParticipants        = 8
-	MethodRemoveParticipants     = 9
-	MethodSendInvitation         = 12
-	MethodGetInvitationsReceived = 14
-	MethodAcceptInvitation       = 17
-	MethodRegisterURLs           = 21
-	MethodAbandonSession         = 23
+	MethodGameSessionCreate                 = 1
+	MethodGameSessionUpdate                 = 2
+	MethodGameSessionMigrate                = 4
+	MethodGameSessionLeave                  = 5
+	MethodGameSessionGet                    = 6
+	MethodGameSessionSearch                 = 7
+	MethodGameSessionAddParticipants        = 8
+	MethodGameSessionRemoveParticipants     = 9
+	MethodGameSessionSendInvitation         = 12
+	MethodGameSessionGetInvitationsReceived = 14
+	MethodGameSessionAcceptInvitation       = 17
+	MethodGameSessionRegisterURLs           = 21
+	MethodGameSessionAbandon                = 23
 )
 
 // Session attributes. A session is described entirely by numbered properties
@@ -520,34 +520,34 @@ func (g *GameSessionService) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoGameSession,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodCreateSession:          g.createSession,
-			MethodMigrateSession:         g.migrateSession,
-			MethodGetSession:             g.getSession,
-			MethodSearchSessions:         g.searchSessions,
-			MethodAddParticipants:        g.addParticipants,
-			MethodRemoveParticipants:     g.removeParticipants,
-			MethodUpdateSession:          g.updateSession,
-			MethodLeaveSession:           g.leaveSession,
-			MethodAbandonSession:         g.leaveSession,
-			MethodRegisterURLs:           g.registerURLs,
-			MethodSendInvitation:         g.sendInvitation,
-			MethodGetInvitationsReceived: g.getInvitationsReceived,
-			MethodAcceptInvitation:       g.acceptInvitation,
+			MethodGameSessionCreate:                 g.createSession,
+			MethodGameSessionMigrate:                g.migrateSession,
+			MethodGameSessionGet:                    g.getSession,
+			MethodGameSessionSearch:                 g.searchSessions,
+			MethodGameSessionAddParticipants:        g.addParticipants,
+			MethodGameSessionRemoveParticipants:     g.removeParticipants,
+			MethodGameSessionUpdate:                 g.updateSession,
+			MethodGameSessionLeave:                  g.leaveSession,
+			MethodGameSessionAbandon:                g.leaveSession,
+			MethodGameSessionRegisterURLs:           g.registerURLs,
+			MethodGameSessionSendInvitation:         g.sendInvitation,
+			MethodGameSessionGetInvitationsReceived: g.getInvitationsReceived,
+			MethodGameSessionAcceptInvitation:       g.acceptInvitation,
 		},
 		Names: map[uint32]string{
-			MethodCreateSession:          "CreateSession",
-			MethodUpdateSession:          "UpdateSession",
-			MethodMigrateSession:         "MigrateSession",
-			MethodLeaveSession:           "LeaveSession",
-			MethodGetSession:             "GetSession",
-			MethodSearchSessions:         "SearchSessions",
-			MethodAddParticipants:        "AddParticipants",
-			MethodRemoveParticipants:     "RemoveParticipants",
-			MethodSendInvitation:         "SendInvitation",
-			MethodGetInvitationsReceived: "GetInvitationsReceived",
-			MethodAcceptInvitation:       "AcceptInvitation",
-			MethodRegisterURLs:           "RegisterURLs",
-			MethodAbandonSession:         "AbandonSession",
+			MethodGameSessionCreate:                 "CreateSession",
+			MethodGameSessionUpdate:                 "UpdateSession",
+			MethodGameSessionMigrate:                "MigrateSession",
+			MethodGameSessionLeave:                  "LeaveSession",
+			MethodGameSessionGet:                    "GetSession",
+			MethodGameSessionSearch:                 "SearchSessions",
+			MethodGameSessionAddParticipants:        "AddParticipants",
+			MethodGameSessionRemoveParticipants:     "RemoveParticipants",
+			MethodGameSessionSendInvitation:         "SendInvitation",
+			MethodGameSessionGetInvitationsReceived: "GetInvitationsReceived",
+			MethodGameSessionAcceptInvitation:       "AcceptInvitation",
+			MethodGameSessionRegisterURLs:           "RegisterURLs",
+			MethodGameSessionAbandon:                "AbandonSession",
 		},
 	}
 }
@@ -691,6 +691,9 @@ func (g *GameSessionService) updateSession(ctx *rmc.Context, req *rmc.Message) (
 	if err != nil {
 		return nil, fmt.Errorf("reading attribute count: %w", err)
 	}
+	if count < 0 || count > 256 {
+		return nil, fmt.Errorf("implausible attribute count %d", count)
+	}
 
 	session, ok := g.Sessions.Get(sessionID)
 	if !ok {
@@ -699,11 +702,9 @@ func (g *GameSessionService) updateSession(ctx *rmc.Context, req *rmc.Message) (
 		return nil, rmc.Error(rmc.ErrGameSessionInvalidSessionKey)
 	}
 
-	// The count carries no implausible-count cap, unlike every other
-	// length-prefixed read in this file. The omission is as old as the file --
-	// readSession's guard and this loop arrived in the same commit -- and it is
-	// safe as it stands: each iteration reads at least four bytes or fails, so
-	// an inflated count stops with a read error at the end of the body.
+	// The count is capped above, at the same bound readSession applies to a
+	// session's property list, so an inflated count is refused before any
+	// pair is applied.
 	//
 	// The pairs are applied as they are read, so this loop stays inline rather
 	// than going through readAttributePairs: a malformed list still applies the

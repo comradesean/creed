@@ -18,7 +18,7 @@ func dispatchGetRewards(t *testing.T, u *UplayWin, account *rmc.Account) []byte 
 
 	out, err := router.Dispatch(&rmc.Context{Account: account}, &rmc.Message{
 		Protocol:  rmc.ProtoUplayWin,
-		MethodID:  MethodGetRewards,
+		MethodID:  MethodUplayWinGetRewards,
 		IsRequest: true,
 		CallID:    28,
 	})
