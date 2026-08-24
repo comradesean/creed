@@ -179,7 +179,7 @@ Each block decompresses to an XML document describing one replication class:
 ```
 
 The decoded documents are in the per-build trees under
-[`../runtime/assets/gamesettings/`](../runtime/assets/gamesettings) — 18 blocks in the 1.0 tree
+[`../runtime/assets/gamesettings/`](../runtime/assets/gamesettings) — 16 blocks in the 1.0 tree
 (`gamesettings_C50049_D50041_S6155/`), 26 in the 1.05 tree (`gamesettings_c1380_d873_s6285/`).
 
 ## What the blocks are for

@@ -30,12 +30,10 @@ var blockNames = []string{
 	"communityinfo",
 	"custommanagermulti",
 	"gamemodemanagermulti",
-	"gamemodeparams_advteamwanted",
 	"gamemodeparams_advwanted",
 	"gamemodeparams_teamwanted",
 	"gamemodeparams_vip",
 	"gamemodeparams_wanted_2",
-	"gamemode_advteamwanted",
 	"gamemode_advwanted",
 	"gamemode_teamwanted",
 	"gamemode_vip",
@@ -46,15 +44,15 @@ var blockNames = []string{
 	"scorebonusmanager",
 }
 
-// cleanModes are the five game modes this build actually asks for, named by
+// cleanModes are the four game modes this build actually asks for, named by
 // gamemodemanagermulti. There is no "free" -- that mode is not in the list, so
 // its blocks were never requested and have been removed from the asset tree.
 // Four more modes referenced bricks this build lacks and have been dropped
 // from the asset tree entirely (they are preserved in TODO/1.05/degraded-modes/),
-// so "clean" and "xml" produce the same archive; the distinction is kept only
-// because a future build's assets might not be clean.
+// and "advteamwanted" was dropped as update-era content the retail 1.0 service
+// never offered, so "clean" and "xml" produce the same archive; the distinction
+// is kept only because a future build's assets might not be clean.
 var cleanModes = []string{
-	"advteamwanted",
 	"advwanted",
 	"teamwanted",
 	"vip",

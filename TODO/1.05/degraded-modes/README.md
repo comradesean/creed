@@ -52,5 +52,7 @@ Copy its two documents into the 1.0 build tree,
 `gamemodemanagermulti.xml` with the identifier above, and bump both `Array_Size` values. Add the name
 to `cleanModes` and `blockNames` in `cmd/tools/cxbgen` as well, which keeps its own list.
 
-The five modes that remain are `wanted_2`, `vip`, `teamwanted`, `advwanted` and `advteamwanted` —
-every one of them clean against this executable's brick set.
+The four modes that remain are `wanted_2`, `vip`, `teamwanted` and `advwanted` — every one of them
+clean against this executable's brick set. `advteamwanted` was clean too, and came out later for a
+different reason: it is update-era content the retail 1.0 service never offered. See
+[`../README.md`](../README.md).

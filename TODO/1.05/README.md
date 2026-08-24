@@ -52,9 +52,16 @@ directory without one is validated against the 1.0 list in `docs/client-gamebric
 `gamesettings_C50049_D50041_S6155/` is edited against the 1.0 client, but its provenance is this
 same PC 1.05 archive (the server originally served that archive relabelled as the PS3 one). It
 therefore carries update-era content the retail 1.0-era service never offered — the observed case
-is `advteamwanted` (Advanced Alliance), a mode the Animus Project updates introduced, which our 1.0
-tree lists and our 1.0 client demonstrably plays. Whether to prune such modes from the 1.0 tree for
-fidelity, or keep them as a bonus, is an open editorial decision, not a correctness bug.
+was `advteamwanted` (Advanced Alliance), a mode the Animus Project updates introduced, which our 1.0
+client demonstrably plays despite it never having been on offer in 1.0.
+
+That one has been pruned for fidelity: the 1.0 tree now lists four modes, `wanted_2`, `vip`,
+`teamwanted` and `advwanted`. Its two documents are not archived separately because they were
+byte-identical to the copies in `gamesettings_C60257_D50041_S6155/`, which is where a restore would
+come from. Restoring it means the same three edits any mode takes — see
+[`degraded-modes/README.md`](degraded-modes/README.md) — with `objID` 3958150743, a DLC unlock
+condition of `Code=1`, and re-adding the name to `cleanModes` and `blockNames` in `cmd/tools/cxbgen`.
+Whether any other update-era content is still in this tree has not been surveyed.
 
 ## Provenance
 
