@@ -123,25 +123,50 @@ func sessionTypeName(v uint32) string {
 	}
 }
 
-// gameModeName labels an AttrGameMode value for the log, for the identifiers
-// tied to a mode by observation -- a completed match, or the client's own
-// on-screen mode name during a queue that emitted the value -- rather than
-// inferred from the settings archive's own numbering (which is a different,
-// unrelated index space -- see gamemodemanagermulti.xml). Anything else
-// answers "": a blank label is honest, a guessed one is not.
+// gameModeName labels an AttrGameMode value for the log with the mode's engine
+// name -- the name the settings archive knows it by, which is also the name of
+// the document that defines it.
+//
+// These are the idGameMode attributes of the gamemode_* documents this server
+// serves. That identifier IS the wire value, which was doubted here once: an
+// earlier version of this comment held that the archive's numbering was a
+// different, unrelated index space. It is not, and four observations pin it --
+// 13/advwanted and 3/teamwanted were separately confirmed as Advanced Wanted
+// and Alliance by completed matches, and 8/advteamwanted and 12/catsmice by
+// the client's own on-screen mode name during queues that emitted them. What
+// IS a separate index space is the manager block's Index and objID fields; the
+// two were conflated.
+//
+// Engine names rather than display names because the display name is a
+// localised string this server never sees, and because the engine name is what
+// lets a log line be matched against the archive it came from. The mapping to
+// display names is in docs/matchmaking.md, which only claims the ones actually
+// observed on screen.
+//
+// Both trees served today agree on every identifier they share. A build whose
+// archive numbered them differently would make these labels wrong for that
+// build -- the value is logged in raw hex regardless, so a mislabel is
+// recoverable.
 func gameModeName(v uint32) string {
 	switch v {
+	case 2:
+		return "pacman"
 	case 3:
-		return "Alliance"
+		return "teamwanted"
+	case 4:
+		return "wanted_2"
+	case 5:
+		return "vip"
+	case 6:
+		return "assassinate"
+	case 7:
+		return "teamvip"
+	case 8:
+		return "advteamwanted"
 	case 12:
-		// The client displayed MANHUNT while every query and both sessions of
-		// that queue carried 12; see the 2026-08-24 findings-log entry on PLAY
-		// NOW and PLAYER MATCH. Manhunt is the mode the settings archive calls
-		// teamwanted, but that name is not what fixes this number -- the
-		// display was.
-		return "Manhunt"
+		return "catsmice"
 	case 13:
-		return "AdvancedWanted"
+		return "advwanted"
 	default:
 		return ""
 	}

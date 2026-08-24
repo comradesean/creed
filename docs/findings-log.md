@@ -1053,8 +1053,10 @@ re-entering is what changes it" is read off behaviour, not off a write instructi
 
 > **Both open ends above were closed later the same day**, in "PLAY NOW and PLAYER MATCH are the
 > same queue" below: the write site is the random draw at `0x11e054` (so "populated once when FIND
-> MATCH is entered" is now established, not inferred), and `AttrGameMode` 12 is Manhunt. Value 4 is
-> still unnamed. See [`matchmaking.md`](matchmaking.md) for the mechanism.
+> MATCH is entered" is now established, not inferred), and every mode identifier including the 4
+> left unnamed here is settled at once — `AttrGameMode` is the `idGameMode` of the archive's own
+> `gamemode_*` document, so 4 is `wanted_2`. See [`matchmaking.md`](matchmaking.md) for the
+> mechanism and the full table.
 
 **Net conclusion:** this is shipped, intended behaviour, not a protocol gap. FIND MATCH holds one
 mode for its whole search and requires leaving and re-entering the menu to pick another; the server
@@ -1270,11 +1272,40 @@ the served mode list was rejected as well, for the reason above. Two clients dra
 still never meet, and that is shipped client behaviour rather than a defect this server can fix
 without changing what the client is offered or what it asked for.
 
-### `AttrGameMode` 12 is Manhunt
+### `AttrGameMode` 12 is Manhunt — and the archive names every mode, which we had denied
 
-Both queues above displayed MANHUNT while every query and both created sessions carried
-`0x6C=12`. That is the same class of evidence that named 3 and 13, so `gameModeName` now names it.
-Value 4 remains unnamed.
+Both queues above displayed MANHUNT while every query and both created sessions carried `0x6C=12`.
+That is the same class of evidence that named 3 and 13, so `gameModeName` named it — and, wrongly,
+recorded Manhunt as the mode the archive calls `teamwanted`.
+
+**That parenthetical was caught within the hour, by a support question that had nothing to do with
+it.** Two players both believed they were queueing for ADVANCED ALLIANCE and never met; the log
+showed one searching `0x6C=8` and the other `0x6C=13`, which is simply two different modes (the
+second player had picked Advanced Wanted). Checking what 8 was meant the `idGameMode` attributes of
+the `gamemode_*` documents, and those settle the whole table at once:
+
+| `idGameMode` | document | `idGameMode` | document |
+|---|---|---|---|
+| 2 | `pacman` | 7 | `teamvip` |
+| 3 | `teamwanted` | 8 | `advteamwanted` |
+| 4 | `wanted_2` | 12 | `catsmice` |
+| 5 | `vip` | 13 | `advwanted` |
+| 6 | `assassinate` | | |
+
+So **12 is `catsmice`, not `teamwanted`** — the MANHUNT observation was right and the engine name
+attached to it was wrong. And 3 is `teamwanted`, which was separately confirmed as Alliance by a
+completed match, so the display names do not track the engine names at all: Manhunt is `catsmice`,
+Alliance is `teamwanted`.
+
+**`AttrGameMode` is `idGameMode`.** This contradicts what `gameModeName`'s own comment asserted
+earlier the same day — that the archive's numbering was "a different, unrelated index space" — which
+was a conflation: the manager block's `Index` and `objID` fields *are* a separate space,
+`idGameMode` is not. Four observations pin the identity (3 and 13 by completed matches, 8 and 12 by
+on-screen mode names), and the practical consequence is that no further observation is needed to
+name a mode id. Value 4, recorded as unnamed above, is `wanted_2`.
+
+The lesson is the cheaper one to have learned twice: an attribute value was named from behaviour
+when the file that defines it was sitting in `runtime/assets/` all along.
 
 ### Loose ends this session opened
 

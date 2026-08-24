@@ -279,14 +279,34 @@ carries `attr0x68`.
 
 ## Game mode identifiers
 
-Named only where an observation ties a number to a mode — a completed match, or the client's own
-on-screen mode name during a queue that emitted the value. The settings archive's own mode numbering
-is a different, unrelated index space.
+**`AttrGameMode` (`0x6C`) is the `idGameMode` attribute of the `gamemode_*` document that defines the
+mode**, so the archive names every value — there is no need to wait for an observation to name one.
 
-| `0x6C` | Mode | How it was named |
-|---|---|---|
-| 1 | private match | `0x246464` branches on it as the private-match id; every private `CreateSession` carries it |
-| 3 | Alliance | completed match |
-| 12 | Manhunt (`teamwanted`) | client displayed MANHUNT through two queues emitting 12 |
-| 13 | Advanced Wanted | completed match |
-| 4 | **unnamed** | seen in traffic; never tied to a display |
+This was doubted at first, on the grounds that the archive had "its own unrelated numbering". That
+was a conflation: the manager block's `Index` and `objID` fields are indeed a separate space, but
+`idGameMode` is not. Four independent observations pin it, two from completed matches and two from
+the client's own on-screen mode name during a queue that emitted the value.
+
+| `0x6C` | Engine name | Display name | Confirmed by |
+|---|---|---|---|
+| 2 | `pacman` | | archive only |
+| 3 | `teamwanted` | Alliance | completed match |
+| 4 | `wanted_2` | | archive only |
+| 5 | `vip` | | archive only |
+| 6 | `assassinate` | | archive only |
+| 7 | `teamvip` | | archive only |
+| 8 | `advteamwanted` | Advanced Alliance | on-screen during a queue emitting 8 |
+| 12 | `catsmice` | Manhunt | on-screen during two queues emitting 12 |
+| 13 | `advwanted` | Advanced Wanted | completed match |
+
+Display names are blank where nobody has yet read one off the screen — they are localised strings
+this server never sees, so they cannot be derived from the archive the way the engine names can.
+Note that the display names do not track the engine names: Manhunt is `catsmice`, and Alliance is
+`teamwanted`.
+
+Value **1** is not a mode in any archive. It is the private-match identifier the client branches on
+at `0x246464`, and every private `CreateSession` carries it.
+
+Both trees this server currently serves agree on every identifier they share (`3`, `4`, `5`, `13`).
+A build numbering them differently would make this table wrong for that build; `sessionType` and the
+raw hex are logged regardless.
