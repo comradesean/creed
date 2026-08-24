@@ -640,6 +640,12 @@ message itself carries no addressing a peer could use.
 The response dispatcher is `0x14a3db0`, whose 23-entry jump table at `0x014a3e44` is indexed by
 method − 1. The request encoders are `0x14a2a60` (method 6) and `0x14a4f58` (method 7).
 
+This section is the wire shape and what this server does with it.
+[`matchmaking.md`](matchmaking.md) is the client's side of the same calls: where the criteria come
+from, which of them the client relaxes when a search comes back empty, and the fact that it adopts a
+returned session's mode rather than checking it — which is why the exact match below is a policy
+decision of ours rather than something the client requires.
+
 A **search result** (decoder `0x14a3608`) is:
 
 ```

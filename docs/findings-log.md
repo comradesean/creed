@@ -1051,6 +1051,11 @@ lines up with `CreateSession`'s own attribute vocabulary and was never observed 
 menu navigation — but the specific UI write site that sets it was not located, so "backing out and
 re-entering is what changes it" is read off behaviour, not off a write instruction.
 
+> **Both open ends above were closed later the same day**, in "PLAY NOW and PLAYER MATCH are the
+> same queue" below: the write site is the random draw at `0x11e054` (so "populated once when FIND
+> MATCH is entered" is now established, not inferred), and `AttrGameMode` 12 is Manhunt. Value 4 is
+> still unnamed. See [`matchmaking.md`](matchmaking.md) for the mechanism.
+
 **Net conclusion:** this is shipped, intended behaviour, not a protocol gap. FIND MATCH holds one
 mode for its whole search and requires leaving and re-entering the menu to pick another; the server
 already reflects whatever the client asks for correctly. No change was made to `gamesession.go` or
@@ -1171,6 +1176,10 @@ work. The 01.05 source tree is now catalogued under the announced name, so a res
 answers 01.05 exactly, with the full ten-mode tree.
 
 ## PLAY NOW and PLAYER MATCH are the same queue, and `AttrGameMode` 12 is Manhunt — 2026-08-24
+
+> The mechanism this entry established is written up as reference in
+> [`matchmaking.md`](matchmaking.md), in more detail than the account below. Read that one to find
+> out how the client behaves; read this one for how it came to be known.
 
 Two questions were open after the FIND MATCH entry above: whether the mode the client holds for
 the life of a search is something the *client* enforces or merely something it asks for, and
