@@ -275,7 +275,7 @@ Cross-referenced against `docs/services.md`, `docs/field-semantics.md`, `docs/ac
 | `news_header` | `recipient_id` / `recipient_type` | Fully understood | Game logic — the client matches the header against the recipient it asked about. | `.ksy` inline; `field-semantics.md`:99 |
 | `news_header` | `publisher` | Believed to be understood | Authentication-adjacent — a principal identifier; nothing has been seen to resolve it. | `field-semantics.md`:101 |
 | `news_header` | `unknown_5` | **Completely unknown** | Sent as zero; decoder reads it, purpose not placed. | `.ksy`; `field-semantics.md`:102 |
-| `news_header` | `published` | Fully understood | Notification — backdated a day to dodge clock skew. | `.ksy` |
+| `news_header` | `published` | Fully understood | Notification — the date the screen draws; authored per item, or backdated a day when the item names none. Confirmed on console. | `.ksy` |
 | `news_header` | `unknown_7` | **Completely unknown** | Same as `unknown_5`. | `.ksy`; `field-semantics.md`:102 |
 | `news_header` | `unknown_8` | **Completely unknown** | Same as `unknown_5`. | `.ksy`; `field-semantics.md`:102 |
 | `news_header` | `text` | Fully understood | Notification — text shown on the title menu; confirmed on console. | `.ksy` inline; `field-semantics.md`:96 |

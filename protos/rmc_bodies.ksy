@@ -645,7 +645,14 @@ types:
           narrower entry point.
       - id: published
         type: quazal_types::datetime
-        doc: Backdated a day, so clock skew cannot put it in the future.
+        doc: |
+          When the item says it was published, and the screen draws it.
+          An item that names no date is backdated a day, so clock skew cannot
+          put it in the future -- the reader hides an item it thinks is not
+          published yet. An item may instead carry its own date, which is what
+          the server's news file authors; those are refused at load if they
+          are in the future. Confirmed on console 2026-08-24: three items
+          dated 22/08, 23/08 and 24/08 drew those three dates.
       - id: unknown_7
         type: u4
         doc: Not understood; see unknown_5, including the 2026-08-22 recheck.
@@ -678,8 +685,10 @@ types:
       0x13e82f0 in mp_scimitar_fin.elf (runtime): the one parameter goes
       through the u32-list writer at 0x1ad1fe8 -- count, then values -- and
       the one game call site (0x4c4f80) fills it with the identifiers the
-      headers carried. Every live capture is count 1, identifier 1, because
-      this server publishes one item and mints it identifier 1.
+      headers carried. The client asks only for bodies it does not already
+      hold: on a three-item feed that replaced a one-item one mid-session it
+      asked for ids [2 3], having kept item 1, and an unchanged feed produces
+      a request naming none at all.
     seq:
       - id: ids
         type: quazal_types::u4_list
