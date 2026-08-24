@@ -124,14 +124,22 @@ func sessionTypeName(v uint32) string {
 }
 
 // gameModeName labels an AttrGameMode value for the log, for the identifiers
-// confirmed by an actual completed match rather than inferred from the
-// settings archive's own numbering (which is a different, unrelated index
-// space -- see gamemodemanagermulti.xml). Anything else answers "": a blank
-// label is honest, a guessed one is not.
+// tied to a mode by observation -- a completed match, or the client's own
+// on-screen mode name during a queue that emitted the value -- rather than
+// inferred from the settings archive's own numbering (which is a different,
+// unrelated index space -- see gamemodemanagermulti.xml). Anything else
+// answers "": a blank label is honest, a guessed one is not.
 func gameModeName(v uint32) string {
 	switch v {
 	case 3:
 		return "Alliance"
+	case 12:
+		// The client displayed MANHUNT while every query and both sessions of
+		// that queue carried 12; see the 2026-08-24 findings-log entry on PLAY
+		// NOW and PLAYER MATCH. Manhunt is the mode the settings archive calls
+		// teamwanted, but that name is not what fixes this number -- the
+		// display was.
+		return "Manhunt"
 	case 13:
 		return "AdvancedWanted"
 	default:

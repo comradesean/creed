@@ -1169,3 +1169,111 @@ the morning, whose anonymous catch-all archive answered every settings name — 
 played on the **1.0** settings tree (18 blocks, five modes), which the schema identity made
 work. The 01.05 source tree is now catalogued under the announced name, so a restarted server
 answers 01.05 exactly, with the full ten-mode tree.
+
+## PLAY NOW and PLAYER MATCH are the same queue, and `AttrGameMode` 12 is Manhunt — 2026-08-24
+
+Two questions were open after the FIND MATCH entry above: whether the mode the client holds for
+the life of a search is something the *client* enforces or merely something it asks for, and
+whether the four multiplayer menu entries can be told apart on the wire. Both were chased, the
+first statically, the second with a labelled two-queue capture on one console.
+
+### The mode is a request, not a client-side requirement
+
+Established by reading the non-empty search-result path in the disc `mp_scimitar_fin.elf`
+(runtime addresses; the earlier entry quotes file offsets for the same region, so mind the
+`0x10000`):
+
+- The completion handler `0x15c94c` reaches the driver `0x155894`, which walks the parsed results
+  (796-byte records) and calls the per-result processor `0x154e14`.
+- `0x154e14` scans each result's attributes and, on wire id 108 (`0x6C`), at `0x155604`–`0x155618`
+  extracts the returned session's mode and **stores it over** the pending-selection slot at
+  `0x230a850+0xB4` -- the same slot the client's own mode draw writes at `0x11e168`. Wire id 101
+  (`0x65`) is treated the same way at `0x1554bc`, into `+0xBC`.
+- There is no `cmpw` between the returned value and the slot's previous contents anywhere in
+  `0x154e14`, `0x155404` or `0x1555a8`. The client does not check that a returned session is
+  running the mode it asked for; it adopts the host's mode and map and proceeds to join.
+- No mismatch assert exists: the 01.05 build, which retains assert strings the disc build strips,
+  has no string about a session-mode mismatch.
+
+So the exact `AttrGameMode` match in `matchesQuery` is **our** enforcement, inherited from
+`ref/acb-rdv`. The wire format is a flat list of equality pairs with no comparison operator, so
+what "matches" means was always a server-side decision.
+
+**Not determined:** what mode document the joiner actually loads. The adopted slot is read by the
+on-screen mode line (`0x246464`) and written by the create-own-session path (`0x14e8a8`), so it is
+the live pending-mode rather than a UI leftover, but the hop from there to the mode-descriptor
+lookup at match start was not traced. Session content is plausibly host-fed over the
+duplicated-objects layer regardless; that clause is inferred.
+
+### The mode selection is a uniform random draw, not a rotation or a cycle
+
+Filling the gap the earlier entry left open ("the specific UI write site was not located"): the
+picker is `0x11e054`–`0x11ea84`, the function holding the `playNowSequence` string. It filters the
+mode list to those whose descriptor minimum level (`+0x30`, the archive's `PlayNowMinimumLevel`)
+is at or below the player's level (`0x5654b8`), draws an index from an LCG
+(`state*1664525 + 1013904223`, state at `0x23572c0+4`) at `0x11e0d8`–`0x11e13c`, rerolls while the
+id is 5, and stores the result at `0x11e168`. One draw per menu entry.
+
+**The settings archive therefore controls the candidate pool**, through the level gate. That is a
+lever: a narrower mode list in `gamemodemanagermulti.xml` makes two clients more likely to draw
+the same mode, without any deviation from client semantics.
+
+### The four menu entries, on the wire
+
+Three are distinguishable, one pair is not. From real-console traffic only (`192.168.1.100`,
+`192.168.1.121`; peers on `127.0.0.1` and `172.18.0.1` are harness replays and were excluded):
+
+| Menu entry | Signature |
+|---|---|
+| PRIVATE MATCH | `CreateSession` with `0x6E=2`, privacy flag `0x7=1`, capacity in the **private** pool (`0x4=8`, `0x3=0`). Never preceded by a search, and no captured query has ever asked for `0x6E=2`. Corroborated from the other side: `0x246464` branches on mode id 1 as the private-match id, and every private `CreateSession` carries `attr0x6C=1` |
+| RANKED MATCH | `0x6E=0`, on both query and created session, with the public slot split (`0x7=0`, `0x3=8`, `0x4=0`). One real-console sample only |
+| PLAY NOW / PLAYER MATCH | `0x6E=1`. **Indistinguishable from each other** |
+
+The pair was tested directly on 2026-08-24 at 17:08–17:10: a PLAY NOW queue (Manhunt, Venice
+Night) followed immediately by a PLAYER MATCH queue (Manhunt, Mont St-Michel) on the same console.
+Every PLAYER MATCH query matched PLAY NOW's refresh bursts field for field -- `params=9`,
+`0x6D=7`, `0x6C=12`, `0x6E=1`, `0x64=2885267121`, `0x72=2`, `0x70=4`, band ladder
+`4/4 → 5/5 → 0/6 → 0/6`.
+
+**The menu transition produced no network event at all.** No `AbandonSession` ended the PLAY NOW
+session, no new `CreateSession` opened one, nothing fired on any other protocol: from 17:09:12 the
+server saw 21 consecutive `SearchSessions` and nothing else, while the session created under PLAY
+NOW stayed open throughout. There is no boundary to key on, let alone a field.
+
+This matches the static picture: one search builder (`0x14cfb8`), one create builder, and the two
+non-retry callers of the search builder are the *build* (`0x150f10`, query-mode word from
+task+100) and *refresh* (`0x14fa64`, hardcoding query-mode 2 at `0x14f958`) phases of a single
+search -- not two menu paths. The query-mode header word and the presence of `0x6D` are therefore
+**phase markers, not menu markers**: both values appear within one menu entry's own burst, which
+the capture shows directly (first burst `params=8` with no `0x6D`, every later burst `params=9`
+with `0x6D=7`).
+
+**Consequence:** a relaxation of `AttrGameMode` cannot be scoped to PLAY NOW and withheld from
+PLAYER MATCH. The request carries the mode but never its provenance, and the server cannot see a
+player-chosen mode differently from a randomly drawn one. Whether PLAYER MATCH lets the player
+choose the mode at all is **not determined** -- the task constructor at `0x150d74` reads the value
+from a manager object's `selectionObj+92`, and that field's write site was not found. The
+decision taken was to relax nothing and use the settings-archive lever instead.
+
+### `AttrGameMode` 12 is Manhunt
+
+Both queues above displayed MANHUNT while every query and both created sessions carried
+`0x6C=12`. That is the same class of evidence that named 3 and 13, so `gameModeName` now names it.
+Value 4 remains unnamed.
+
+### Loose ends this session opened
+
+- **`0x65` may not be the map.** The two sessions created during the Venice Night queue carry
+  *different* `0x65` values (2479111774, then 1982001666), and no session was created during the
+  Mont St-Michel queue to compare against. Our vocabulary calls it `AttrMapID`; that name is not
+  earned yet. The map is in any case never a search criterion -- `0x65` appears in no query -- which
+  is consistent with the player being unable to choose it.
+- **The 01.05 band ladder differs from the disc build's.** The disc build widens the level band by
+  a configured radius (`0x14d7a0`); the 01.05 client observed here goes own-band `4/4`, then band
+  `5/5` **exactly** -- a different band, not a widened one -- then fully open twice. Four rungs, not
+  six. Whether the compiled-in rung table changed or is being read differently was not chased.
+- **`0x6F` is not a client matchmaking field.** The matchmaking attribute builders call
+  `addAttribute` (`0x15bd208`) with ids {0,3,4,100,101,103,104,105,106,107,108,109,110,112} and
+  never 111, and no `li rX,111` exists in `0x14a000`–`0x15e000`. It is set deeper, consistent with
+  `services.md`'s "a boolean owned by Hermes". Its observed 3/0/2 correlation with ranked/public/
+  private on created sessions is real but its write site is unknown.
