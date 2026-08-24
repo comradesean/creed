@@ -21,27 +21,9 @@
     "Keys starting with an underscore, like this one, are ignored."
   ],
 
-  "_test": [
-    "This is currently a TEST feed, written to exercise every field at once.",
-    "Each string says what it is, so whatever appears on screen identifies itself.",
-    "Restore the shipped one-item file with: git checkout runtime/assets/news.json"
-  ],
-
   "items": [
     {
-      "title": "ONE of three. Ticker shows this one.",
-      "body": "BODY of item one. If this text appears anywhere, body is a separate field from title.",
-      "date": "2026-08-22"
-    },
-    {
-      "title": "TWO of three. Only a list shows this.",
-      "body": "BODY of item two. Seeing this proves the list is not just repeating item one.",
-      "date": "2026-08-23 09:30"
-    },
-    {
-      "title": "THREE of three, newest date.",
-      "body": "BODY of item three. If the list sorts by date, this one leads.",
-      "date": "2026-08-24"
+      "title": "Welcome to Ubisoft news channel"
     }
   ]
 }
