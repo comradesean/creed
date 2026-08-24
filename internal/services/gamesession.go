@@ -107,6 +107,57 @@ const (
 	SessionTypePrivate = 2
 )
 
+// sessionTypeName labels an AttrSessionType value for the log. All three
+// values are established client constants, not guesses, so every one gets a
+// name.
+func sessionTypeName(v uint32) string {
+	switch v {
+	case SessionTypeRanked:
+		return "Ranked"
+	case SessionTypePublic:
+		return "Public"
+	case SessionTypePrivate:
+		return "Private"
+	default:
+		return ""
+	}
+}
+
+// gameModeName labels an AttrGameMode value for the log, for the identifiers
+// confirmed by an actual completed match rather than inferred from the
+// settings archive's own numbering (which is a different, unrelated index
+// space -- see gamemodemanagermulti.xml). Anything else answers "": a blank
+// label is honest, a guessed one is not.
+func gameModeName(v uint32) string {
+	switch v {
+	case 3:
+		return "Alliance"
+	case 13:
+		return "AdvancedWanted"
+	default:
+		return ""
+	}
+}
+
+// attrLabel names the readable key/value pair to log alongside an attribute's
+// raw hex, for the two identifiers this project has named values for. The hex
+// is logged unconditionally by the caller either way -- this only ever adds
+// to it, never replaces it. ok is false when the attribute isn't one of these
+// two, or its value has no confirmed name.
+func attrLabel(id, value uint32) (key, name string, ok bool) {
+	switch id {
+	case AttrGameMode:
+		if name = gameModeName(value); name != "" {
+			return "gameMode", name, true
+		}
+	case AttrSessionType:
+		if name = sessionTypeName(value); name != "" {
+			return "sessionType", name, true
+		}
+	}
+	return "", "", false
+}
+
 // SessionAttribute is one property of a session, such as its map or game mode.
 type SessionAttribute struct {
 	ID    uint32
@@ -668,6 +719,9 @@ func (g *GameSessionService) createSession(ctx *rmc.Context, req *rmc.Message) (
 		"urls", len(session.HostURL))
 	for _, a := range attrs {
 		attrsLog = append(attrsLog, fmt.Sprintf("attr%#x", a.ID), a.Value)
+		if key, name, ok := attrLabel(a.ID, a.Value); ok {
+			attrsLog = append(attrsLog, key, name)
+		}
 	}
 	ctx.Logger().Info("session created", attrsLog...)
 
@@ -963,8 +1017,19 @@ func (g *GameSessionService) searchSessions(ctx *rmc.Context, req *rmc.Message) 
 		}
 	}
 
-	ctx.Logger().Info("sessions searched",
-		"peer", ctx.Peer, "principal", pid, "params", len(params), "matched", len(matched))
+	// The attribute IDs and values themselves, not just the count -- this is
+	// the only way to tell, after the fact, whether a search that came back
+	// empty was actually filtering on something (e.g. AttrGameMode) or was
+	// genuinely open and just found nothing live.
+	paramsLog := make([]any, 0, len(params)*2)
+	for _, p := range params {
+		paramsLog = append(paramsLog, fmt.Sprintf("param%#x", p.ID), p.Value)
+		if key, name, ok := attrLabel(p.ID, p.Value); ok {
+			paramsLog = append(paramsLog, key, name)
+		}
+	}
+	logArgs := append([]any{"peer", ctx.Peer, "principal", pid, "params", len(params), "matched", len(matched)}, paramsLog...)
+	ctx.Logger().Info("sessions searched", logArgs...)
 
 	w := qtypes.NewWriter()
 	w.ListLen(len(matched))

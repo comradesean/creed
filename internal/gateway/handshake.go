@@ -612,7 +612,13 @@ func (h *Handshake) HandlePacket(ctx context.Context, r Responder, peer net.Addr
 		return h.reply(r, peer, h.ack(peer, p))
 	default:
 		// USER, ROUTE and RAW: the client neither sends nor expects them (see
-		// the PacketType comment in prudp), so they are dropped.
+		// the PacketType comment in prudp), so they are dropped. Logged
+		// rather than silently discarded -- that assumption has never been
+		// tested against a real client, and if it is ever wrong this is the
+		// only place that would show it.
+		h.logger().WarnContext(ctx, "packet type not handled",
+			"peer", peer, "type", p.Type, "flags", p.Flags,
+			"payload", fmt.Sprintf("%x", p.RawPayload))
 		return nil
 	}
 }
