@@ -199,9 +199,15 @@ templar entry has four children of its own, and choosing one selects a different
 3, 13, 23, 33, spaced by ten, one per mode class — rather than a different part of the ranked one.
 Part 1 is that statistic's primary value, the way statistic 1 part 1 is Experience.
 
-It also explains why PLAYER LEADERBOARDS offers fewer boards: its `B` values (12, 4, 25, 13, 17) are
-exactly the parts that exist under statistic 10 as well as 11, while parts 2 and 3 are carried only
-by the ranked statistic.
+**The same seven boards appear under every filter**, in the same order: RANKED FRIENDS offers what
+RANKED WORLDWIDE does, and PLAYER LEADERBOARDS offers the same list without the TEMPLAR GRADE
+LEADERBOARD entry and its four children. Only the method changes with the filter.
+
+Five of the player table's boards were opened (`B` = 12, 4, 25, 13, 17) and its ALL-TIME SCORE and
+AVERAGE SCORE PER SESSION were not, so `(10, 2)` and `(10, 3)` are expected but unobserved. An
+earlier reading here took those five as the whole menu and concluded that parts 2 and 3 existed only
+under statistic 11 — that was a conclusion drawn from which rows happened to be clicked, not from
+what the menu offers.
 
 **What this means for implementing it:** the server does not need a board table. It needs to rank the
 players it has by the `(statistic, part)` the request names, using the values `SendPlayerStats`
@@ -212,9 +218,9 @@ special-cases at update `0x265100`, so that inference is now confirmed. That men
 WORLDWIDE filter**, and accordingly no method 4 was seen anywhere in it: every board sent method 5
 then method 6 with the friend list, the same shape FRIENDS takes under RANKED.
 
-Its `B` values were 12, 4, 25, 13 and 17 — all five of which also appear under RANKED. The two seen
-only under RANKED are `B` = 2 and 3, along with the four rewritten rows. So `B` names a column in a
-vocabulary the two menus share, and the ranked table carries a few the player table does not.
+The five of its boards that were opened sent `B` = 12, 4, 25, 13 and 17, the same parts those boards
+use under RANKED — the pair names the statistic and the part, and only the statistic changes between
+the two menus.
 
 **TEMPLAR GRADE PYRAMID asks this server for nothing.** Its FREE FOR ALL and ALL MODES views were
 opened on 2026-08-24 and produced **no RMC traffic of any kind** — not on `0x6C`, not on `0x70`, not
