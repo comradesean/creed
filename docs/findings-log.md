@@ -783,3 +783,278 @@ the slot arithmetic.
 
 **"Follows `ref/acb-rdv`" was in the doc comment, and the code did the opposite.** The citation was
 to the right function; nobody had re-read the comparison in it.
+
+## Protocol `0x73`: single-player, shaped like a stat submission, not pinned down
+
+`0x73` is the one gap in `ProtocolID`'s Hermes range: it falls between `ContactsExtensions` (`0x72`)
+and `HermesAchievements` (`0x74`), and `ref/acb-rdv`'s own `RMCP.cs` has the identical gap — that
+project has never seen this protocol either, so there was nothing to read off it. 23 real calls to
+`Protocol(0x73).method1` are in `runtime/logs/acbserver-20260813-211956.log`, all from `pid=65536`
+(comradesean's principal), all exactly 12 bytes.
+
+**The session context is the strongest evidence recovered, and it is solid.** Filtering that log to
+every call on `vport=15` — the connection these 23 calls arrived on — shows nothing but
+`Authentication`, `Secure`, `Privileges`, `News`, `UbiNews`, `Localization`,
+`UbiAccountManagement`, `TrackingExt`, `UplayWin`, `ACBProxyGameProfile`, and `Protocol(0x73)`. No
+`MatchMaking`, `GameSession`, `Friends`, or `Messaging` — nothing from the multiplayer lobby side —
+appears on this connection at all. That is exactly the protocol set `docs/binaries.md` already
+attributes to `EBOOT.elf` (single player): Uplay, `TrackingExt`, Ubisoft accounts, and the Facebook
+proxy (`ACBProxyGameProfile`). **`0x73` belongs with them, in `EBOOT.elf`, not `mp_scimitar_fin.elf`**
+— this is read off which calls share a connection with which, not off any binary address, but it is
+consistent across all 23 occurrences and there is no competing explanation for why a multiplayer
+protocol would ride the same connection as three single-player-only ones and never once alongside a
+lobby call.
+
+The calls also come in a burst immediately after three `ACBProxyGameProfile.UpdateSaveGame` /
+`UpdateAssassins` / `UpdateContracts` calls — the Project Legacy sync this server already answers
+with silence ("the client reads no reply to this") — which is consistent with `0x73` being part of
+the same post-login, single-player account-sync sequence, though the interleaving breaks down after
+the first three calls (16 of the 23 fire back to back with nothing else between them), so this is
+weaker than the connection-filtering result above.
+
+**The wire shape matches `AC2RomeLeaderboardProtocol.SubmitStats` exactly.** Every body is 12 bytes:
+a little-endian u32 that climbs across the burst (`0x07, 0x0a, 0x0b, ... 0x1f`, then jumping to
+`0x67..0x6b`), four zero bytes, then a second u32 that varies. `docs/ddl/EBOOT.ddl.md`'s
+`AC2RomeLeaderboardProtocol.SubmitStats` (method 1, confirmed at `0x77` both here and in
+`ref/acb-rdv`) request is `uint32 missionType, qlist<uint32> friendIDs, uint32
+timeInMilliseconds` — and an **empty** `qlist<uint32>` serialises as a single zero u32 (the count),
+which reproduces the exact 12-byte, three-u32, middle-field-always-zero shape observed. This is a
+structural coincidence worth taking seriously (`0x73` is itself an `EBOOT.elf` protocol per the
+connection evidence above, and `AC2RomeLeaderboardProtocol` is confirmed to live in `EBOOT.elf` too,
+per `docs/binaries.md`'s DDL tree table), but it is not proof of identity: nothing found ties `0x73`'s
+method 1 to `SubmitStats` specifically, only to a request shaped like it.
+
+Two ranges of the climbing first field were observed: `0x07`-`0x1f` (7-31, second field 2265-9210)
+and `0x67`-`0x6b` (103-107, second field 35-792). The two ranges' second-field values sit on visibly
+different scales, which argues against them being the same kind of quantity (e.g. both millisecond
+durations) — one more reason to hold the "per-item stat submission" reading as a hypothesis about the
+wire shape, not a decoded meaning.
+
+**Ruled out: multiplayer ability/customisation IDs.** `abilitymanagermulti.xml` (75 abilities) and
+`custommanagermulti.xml` (29 unlock conditions, 197 customisations) were the leading hypothesis
+before the connection was filtered by `vport`. It does not survive that filtering: those blocks are
+multiplayer character data, and this connection never carries a multiplayer call. The numeric ranges
+do not fit well either (id 31 exceeds `custommanagermulti`'s 29 unlock conditions; the 103-107
+cluster is a poor fit for either count), but the decisive objection is that the calls are not on a
+multiplayer connection at all.
+
+**Binary registration evidence was searched for and not found**, despite real effort:
+
+- In `mp_scimitar_fin.elf`, `SetProtocolID` was located at `0x1413914` (confirmed the same way
+  `ProtoNATTraversalRelay` and `ProtoSonyNP` already were: called directly with `li r4,N` before
+  `bl 0x1413914`, immediately preceded by an `operator new`/constructor). All 42 call sites to
+  `0x1413914` in that binary were enumerated; the 17 with a literal `li r4,N` right before the call
+  cover exactly the stock Rendez-Vous protocols already in `protocolNames` (`1, 3, 10, 11, 14, 20,
+  24, 25, 29, 31, 33, 35, 36, 39, 42, 83`) and nothing in the Hermes range — meaning the Hermes-layer
+  protocols (`0x65` and up) are evidently not registered through this same call site pattern in this
+  binary, consistent with `0x73` (and, on the single-player-only reading above, all of `0x73`'s
+  neighbours) belonging to `EBOOT.elf` instead. The other 25 call sites run through a shared
+  guard-checked singleton helper whose protocol-id argument is threaded through several layers of
+  caller, and tracing it fully for one specific ID was not completed in the time available.
+- `RDVInterface.cpp`'s protocol-client construction list was recovered from strings embedded in
+  `mp_scimitar_fin.elf` (`PlayerStatisticsProtocolClient` through `SocialNetworksProtocolClient`,
+  `Ln 1024`-`1071`). The line spacing between `ContactsExtensionsProtocolClient` (`Ln 1058`) and
+  `HermesAchievementsProtocolClient` (`Ln 1065`) is the same ~7 lines as every other adjacent pair in
+  that list, with no extra entry and no doubled gap — evidence, though not conclusive on its own,
+  that whatever constructs `0x73`'s client is not in this same initialisation sequence. (Neither is
+  `TrackingExt`, `0x6F`, which is independently known to live in `EBOOT.elf` — the same absence
+  pattern.)
+- A promising-looking lead in `EBOOT.elf` — a function at `0x1a125a0` called throughout the binary as
+  `(this, id, stringConstant)`, including sites with `id=115` (`0x73`) and `id=121` (`0x79`,
+  `ACBProxyGameProfile`, matching) — turned out to be a false trail. The string constant at one
+  `id=115` call site resolves (file offset `0x1CA1D30`, i.e. runtime `0x1CB1D30`) to `"ExitGrabStart"`,
+  an animation/action state name, not a protocol name. `115` there is an unrelated numeric argument,
+  not this protocol's identifier. Recorded so the same dead end is not walked twice.
+- No DDL parse tree in any of the three binaries covers `0x73`. This is unremarkable on its own —
+  `docs/binaries.md` already notes most Hermes-range protocols (`RichPresence`, `Clans`,
+  `MetaSession`, `GameInfo`, `ContactsExtensions`, `HermesAchievements`, `SocialNetworks`, `Virgin`,
+  `UplayWin`, `ShopRenting`) have no embedded tree either.
+
+**Net conclusion, and why nothing was added to `protocol.go`:** `0x73` is confidently a single-player
+`EBOOT.elf` protocol (connection evidence), plausibly method 1 is a per-item stat/score/id submission
+shaped exactly like `AC2RomeLeaderboardProtocol.SubmitStats` (structural evidence), but no name and no
+binary address tie those two facts together the way this project's existing entries (`SetProtocolID(3)`
+at `0x14c478c`/`0x14c47cc` for `NATTraversalRelay`, `SetProtocolID(83)` at `0x1408f14` for `SonyNP`)
+are held to. Calling it `AC2RomeLeaderboard`'s sibling, or guessing a name like "MissionStats" or
+"ChallengeStats," would be presenting an inference as an identification. `protocol.go` and
+`protocolNames` are left unchanged; the router will keep refusing it with `ErrCoreAccessDenied` until
+someone finds the `EBOOT.elf` construction site directly, or captures a reply body (none of the 23
+observed calls in this log include one) to check the `SubmitStats`-shaped-response hypothesis against
+real bytes.
+
+### Round two: chasing code adjacency between `0x73` and `0x77`, all of it false
+
+Pushed further on the specific idea that `0x73` and `AC2RomeLeaderboardProtocol` (`0x77`), being
+structurally similar on the wire, might also sit near each other in `EBOOT.elf` — same registration
+helper, a shared caller, or a name-string cross-reference. None of it panned out, and each dead end is
+worth recording so it is not walked twice.
+
+**The `AC2RomeLeaderboardProtocol` name strings have no findable cross-reference at all.** The class
+name string appears twice in `.rodata`/`.data` (file offsets `0x200cb5b` and `0x200cb79`, 26 bytes
+apart) and `AC2RomeLeaderboardProtocolDDL` once (`0x1c3d22d`). `EBOOT.elf` carries **no symbol table**
+(`readelf -sW` returns nothing), and an exhaustive scan of every `lis`/`addis` instruction in the
+binary paired with a following `addi`/`ori` on the same register — the pattern that correctly decoded
+the earlier `ExitGrabStart` string address — found no code that constructs either address. A raw byte
+search for the runtime addresses themselves (`0x201cb5b`, `0x201cb79`, `0x1c4d22d`, as both 4-byte and
+8-byte big-endian values) also found zero hits anywhere in the file, meaning nothing references them
+through a stored pointer/table entry either. The likely explanation, visible once `addis` instructions
+using `r13` as base turned up (3,332 of them): the compiler is using small-data-area–relative
+addressing through a register whose runtime value is never in the file (no `_SDA_BASE_` symbol
+survives stripping), so these string constants are simply unreachable by static address arithmetic
+without a live/emulated runtime to read `r13` from.
+
+**`cmd/tools/ddlparse`'s DDL trees carry no protocol ID field to check against, confirmed from the
+source.** `ddl.ProtocolDeclaration` (`internal/ddl/elements.go:204`) has only `Declaration` and
+`NameSpace` — no numeric ID anywhere in the parsed structure. The wire IDs in `protocol.go`'s Hermes
+range were never binary-sourced to begin with; they come from `ref/acb-rdv`'s `RMCP.cs` enum, which is
+exactly why that project's own gap at `0x73` was a dead end from the start of this investigation, not
+a new one.
+
+**Three further "adjacency" leads were chased through raw immediate comparisons and each one broke
+under closer inspection:**
+
+- An unrolled loop at `0x18b5db4`-`0x18b5ef4` runs `cmpwi` against every value from 112 through 121 in
+  strict sequence (`112, 113, 114, 115, 116, 117, 118, 119, 120, 121`), each paired with a `lwzu`
+  reading a fixed-stride array and conditionally appending an index — including a `115`/`119` pair
+  only 128 bytes apart, which looked promising at first glance. It is not protocol dispatch: the
+  compared register is fed a compile-time-constant loop index in a fully unrolled fixed-count loop
+  (walking some other 128-ish-entry table, condensing non-`-1` slots), and the sequence continues
+  past 121 with no protocol meaning at either end. The IDs are loop counters, not protocol numbers.
+- A large binary-search-style switch at `0x158ad84` compares against `81, 119, 150, 137, 129, 136,
+  121`, interleaved with `20079, 20012, 20056, 20011` in the same function. Protocol IDs in this
+  family top out well under 200; a switch that also branches on values in the 20,000s is dispatching
+  on some other, much larger enumeration (event codes, achievement/message IDs) that happens to
+  include 119 as one case among many unrelated ones. `115` never appears in this switch at all.
+- The most convincing false lead: two functions call into what looked like a shared "protocol
+  membership" helper — one comparing its argument against `{83, 119}` (`0x135833c`), the other against
+  `{114, 115}` (`0x1122d78`), both calling addresses in the `0x15c5ae4`-`0x15c5af4` range right after
+  the compare. Disassembling that address range directly shows it is not one function but the tail of
+  the standard PPC `_savegpr0_N`/`_restgpr0_N` prologue/epilogue helpers GCC-family compilers splice
+  in to save space (`std r26,-48(r1)` / `std r27,-40(r1)` / ... one instruction per register, entered
+  at whichever offset matches how many registers that particular caller needs saved). Two unrelated
+  functions landing in the same four-instruction window of a shared prologue stub is exactly what
+  should happen by chance in a 36 MB binary with thousands of functions; it says nothing about the
+  values `{83, 119}` or `{114, 115}` being related to each other. Recorded so the same "shared callee"
+  read is not repeated — always disassemble the callee before treating a shared `bl` target as
+  evidence, in this class of binary a shared target is more often a codegen artifact than a shared
+  subsystem.
+
+**Every standalone `cmpwi ...,115` site in `EBOOT.elf` (`0xa9a300`, `0xabad5c`, `0xba95a0`,
+`0xbab54c`, and others) sits inside small integer-classification functions that return `1`/`2`/`3`-style
+category codes off several unrelated case values (`10`, `30`, `115`, ...), dereferencing unrelated
+object fields per case — general-purpose state/category logic, not a protocol factory.** None of them
+resemble the `SetProtocolID`-adjacent pattern that worked in `mp_scimitar_fin.elf` (construct-then-
+register immediately after an `operator new`).
+
+**One real, if indirect, piece of behavioral evidence did come out of this pass — from the log, not the
+binary.** Every one of the 23 `Protocol(0x73).method1` calls in
+`acbserver-20260813-211956.log` gets an `UNIMPLEMENTED` error back from this server today, and the
+client never once retries a `callID`, pauses, or drops the connection over it — `callID` 60 through 71
+fire 60-135ms apart with nothing else interleaved, indistinguishable in cadence whether the previous
+call errored or not. That is consistent with the "fire-and-forget telemetry" hypothesis specifically
+(a call whose result gates nothing in the client), though `TrackingExt.IsTrackingSessionActive` in the
+same log is a poor comparison to test it against — that call is a single once-per-session gate check
+this server does implement (`internal/services/trackingext.go`), not a repeated fire-and-forget burst,
+so the two don't share a comparable shape. This is suggestive, not proof: a client can equally ignore
+errors on a call it *does* care about if its error handling is simply "log and continue," which is
+common in this game's networking code elsewhere.
+
+**Conclusion unchanged, and now on firmer ground for why it's unchanged.** No `SetProtocolID(0x73)`
+address, no code-adjacency to `0x77`'s handler, and no shared-caller relationship were found after
+deliberately hunting for all three. What was found is that `EBOOT.elf` is stripped of symbols, that
+its DDL trees never carried protocol IDs to cross-check in the first place, and that several
+tempting-looking immediate-comparison coincidences in a 7.2-million-line disassembly are exactly that —
+coincidences, verifiable false the moment the surrounding function is actually read rather than just
+the matching instruction. `protocol.go` and `protocolNames` remain unchanged. Closing this out for real
+now needs either a decompiler with type/call propagation (Ghidra/IDA) to resolve the `r13`-relative
+string references and follow the small-data area, or a live capture of a reply body to test the
+`SubmitStats`-shape hypothesis against actual bytes — neither is available in this pass.
+
+## `HermesPlayerStats` methods 4 and 5: two more calls with no decoder — 2026-08-24
+
+Bodies for both were captured in `runtime/logs/acbserver-20260812-024337.log` (the first
+`UNIMPLEMENTED` run) and `acbserver-20260812-093921.log` (a repeat from a different `pid`), and have
+not recurred in any log since. Only `SendPlayerStats` (2) and `ReadPlayerStats` (3) are implemented
+in `playerstats.go`; nothing here changes that, this just records what was seen so the next person
+chasing an `UNIMPLEMENTED` line on this protocol does not start from zero.
+
+`method4` (`callID=86`/`78`): 24 bytes, six little-endian u32s: `11, 2, 1, 20, 0, 0`. Not read
+against a decoder — no structure is claimed beyond the raw words. `1` and `20` sit where a
+`(stat, part)` pair would in `ReadPlayerStatsRequest`'s vocabulary, which is worth noting, but `2`
+and the two trailing zeros do not fit that request's shape at all, so this is flagged as an
+unresolved word sequence, not a parsed request.
+
+`method5` (`callID=85`/`77`): 34 bytes: the same leading pair `11, 2` as `method4`, then an
+unambiguous `qString` — a `u16` length `12` (`0c00`) followed by `comradesean` (11 ASCII bytes) and
+a NUL, 12 bytes total — then 13 trailing bytes (`00 01 00 00 00 00 00 00 00 00 00 00 00`) that do
+not divide evenly into u32s and were not resolved. So `method5` carries an account name where
+`method4` doesn't; a name-keyed stats lookup is a plausible shape for what the trailing bytes might
+qualify, but nothing here confirms it.
+
+The shared leading value `11` in both calls falls inside the `0x07`-`0x1f` range the `Protocol(0x73)`
+investigation above documents as "climbing across the burst" for that protocol's first field — the
+two protocols were not observed in the same log, so this is noted as a coincidence worth being aware
+of, not treated as a link between them.
+
+Both arrived back to back, in the same burst as the `Protocol(0x73)` calls documented above, on the
+same single-player connection — consistent with a stats-family call the account-linking/summary
+screen makes, distinct from the two multiplayer-facing methods this server already answers. Neither
+has an address citation from either binary; nothing was disassembled for this entry, only the two
+captured bodies were parsed against the existing wire vocabulary. **Inferred, not established** —
+recorded so a repeat sighting has two prior data points to compare against, not so this counts as
+resolved.
+
+## FIND MATCH holds one game mode for the life of the search, and that is shipped behaviour — 2026-08-24
+
+Both players in a two-console test session put themselves in FIND MATCH and never converged: the
+server's own `sessions searched` log (enriched the same session with `attrLabel`, see the diff to
+`gamesession.go`) showed one client searching `AttrGameMode` (`0x6C`) `=13` (`AdvancedWanted`)
+forever, the other searching `=4` (unnamed) forever, each having created its own `Public` session
+under its own mode and never seeing the other's. `AttrGameMode` and `AttrSessionType` are matched
+exactly (`matchesQuery`, `gamesession.go`), so two sessions on different mode values can never see
+each other — the server side of this is correct and was not the question. The question was whether
+FIND MATCH is supposed to rotate through candidate modes while it searches, the way many console
+shooters' quickplay does, and our protocol understanding is simply missing the mechanism that would
+make that rotation happen.
+
+**Established, from reading `mp_scimitar_fin.elf` directly: it does not rotate, and nothing in the
+traced code is a broken or unreached rotation mechanism — it is a single value, re-read fresh on
+every search, that nothing in the search loop ever changes.**
+
+- The query builder is `MatchmakingServiceRDV2`/`TaskRDV2_SearchSession`, at file offset `0x14f6e4`
+  (class/file tag strings `MatchmakingServiceRDV2.cpp`, `TaskRDV2_SearchSession.cpp` around file
+  offset 30501680–30509392). It scans a caller-supplied `{id,value}` list for wire ids **110**
+  (`0x6E`, `AttrSessionType`), **108** (`0x6C`, `AttrGameMode`), **101** (`0x65`, `AttrMapID`) and
+  **100** (`0x64`, `AttrOpaqueCallerValue`) — the same vocabulary this project's own `gamesession.go`
+  already has confirmed.
+- There is a cached-flag fast path (byte at `+36` of a persistent object, gated at file offset
+  `0x14f758`–`0x14f760`, `bne cr7,0x14f984`), and even that path does not reuse a stale copy of
+  `AttrGameMode`: at `0x14f9d4`–`0x14fa4c` it independently re-scans a second list (rooted at
+  `0x13a83c0`) for wire id 108 and overwrites just that field before the encoder call at `0x14cfb8`
+  (traced back through `0x14d158`, where `li r4,108` supplies the wire attribute id). So the design
+  is "read the current selection fresh every time," the opposite of caching a value that should have
+  been advancing.
+- `0x13a83c0` is a one-line accessor, `addi r3,r3,24; blr` — a fixed field offset, not a computation.
+  `0x5509d0` and `0x1392d60` (its callers/siblings) are likewise plain accessors: no loop, no
+  increment, no randomisation anywhere in the three.
+- The search task's own retry/"still searching" gate is `Update()`, file offset `0x68c554`–
+  `0x68c7fc` — the same function `docs/client-patches.md` §1.4 already documents two addresses inside
+  (`0x0068c5e0`, `0x0068c740`) for comparing player-roster counts against a per-session minimum via
+  `0x4fa7c0`. It contains no reference to wire id 108 or any mode-selection state at all: it is a
+  pure roster-threshold gate on whether to keep searching, not a query-mutation loop that would
+  advance the mode.
+
+No rotation table, mode index, or "any mode"/"random mode" concept was found anywhere in this code
+path. **Inferred, not established:** the field the query builder re-reads is almost certainly the
+player's own pending-session/menu-selection object, populated once when FIND MATCH is entered — it
+lines up with `CreateSession`'s own attribute vocabulary and was never observed to change without
+menu navigation — but the specific UI write site that sets it was not located, so "backing out and
+re-entering is what changes it" is read off behaviour, not off a write instruction.
+
+**Net conclusion:** this is shipped, intended behaviour, not a protocol gap. FIND MATCH holds one
+mode for its whole search and requires leaving and re-entering the menu to pick another; the server
+already reflects whatever the client asks for correctly. No change was made to `gamesession.go` or
+any handler as a result of this investigation. Naming `AttrGameMode` value 4 remains unresolved — no
+string table mapping mode integers to display names was found near the matchmaking code, and per the
+existing note in `docs/methodology.md` §5, that most likely needs the still-open `OasisLineID`/
+localisation-package work rather than another pass over the matchmaking code.

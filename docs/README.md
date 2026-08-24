@@ -156,6 +156,16 @@ fact. With it on, a public two-player match has been joined and played to comple
 09:55 session cited under Status above). See
 [services.md](services.md)'s NATTraversalRelay section for the log lines that establish each step.
 
+**FIND MATCH holding one game mode for its whole search, requiring you to back out and re-enter to
+change it, is shipped behaviour, not a protocol gap.** Read directly out of `mp_scimitar_fin.elf`'s
+matchmaking query builder: `AttrGameMode` is re-read fresh on every `SearchSessions` call rather than
+cached, but nothing in the search loop or its "still searching" gate ever writes a new value into the
+field it reads from, and no rotation table or "any mode" concept exists anywhere in the traced code.
+Two players who each select a different mode will search forever without converging, which is
+`matchesQuery`'s exact-match semantics on `AttrGameMode`/`AttrSessionType` working as intended, not a
+bug in either. See findings-log.md's "FIND MATCH holds one game mode for the life of the search"
+section for the addresses.
+
 **A ranked lobby will not start a match below six players, and that number is the client's own.** It
 is not a session attribute and no reply changes it, so testing with two consoles needs an RPCS3
 runtime patch; there is one in [`../patches/`](../patches), derived in

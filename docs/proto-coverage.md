@@ -438,6 +438,13 @@ checksum confirmed against all 37 chunks. This is the same shape as the containe
 
 ---
 
+**Out of this document's scope: calls with no `.ksy` body at all.** `Protocol(0x73)` method 1,
+and `HermesPlayerStats` methods 4 and 5, are observed on the wire but have never had a request or
+response structure decoded for them, so there is no row to place them in below — this file only
+sorts *parsed* fields, and none of these three calls have been parsed. See
+`findings-log.md`'s "Protocol `0x73`" and "`HermesPlayerStats` methods 4 and 5" sections for what was
+captured and why each is still unresolved at the method level, not just the field level.
+
 ## The completely-unknown punch list
 
 Every field across all seven files with no purpose documented anywhere — the existing docs either
