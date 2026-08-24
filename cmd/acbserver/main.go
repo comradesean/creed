@@ -293,13 +293,37 @@ func run(ctx context.Context) error {
 		log.Warn("ticket sealer key is per-process; a restart invalidates outstanding tickets")
 	}
 
+	// Starting XP for a newly minted multiplayer principal. No command-line
+	// flag on purpose, same reasoning as ACB_UBI_SIGNUP_BONUS: this is an
+	// operator policy, not something to be retyped on every invocation.
+	rawStartingXP, startingXPSource := envflag.ResolveOptional(services.EnvStartingXP, "0", envValues, *envPath)
+	startingXP, err := strconv.ParseUint(rawStartingXP, 0, 32)
+	if err != nil {
+		return fmt.Errorf("%s: %q is not a number", services.EnvStartingXP, rawStartingXP)
+	}
+	if startingXP > 0 {
+		log.Info("new multiplayer accounts start with experience",
+			"xp", startingXP, "source", startingXPSource)
+	}
+
 	// Principals come from the database when there is one, so a player keeps
 	// one identity and two names that hash alike stay two players.
 	if db != nil {
+		var seed []playerstore.Stat
+		if startingXP > 0 {
+			seed = []playerstore.Stat{{Stat: services.StatExperience, Part: services.PartXP, Value: uint32(startingXP)}}
+		}
 		accounts.Allocate = func(ctx context.Context, onlineID string) (uint32, error) {
-			a, err := db.AccountFor(ctx, onlineID, time.Now().Unix())
+			// seed is written in the same transaction as the account, and
+			// only when AccountFor is what creates it -- never for one
+			// already on record.
+			a, err := db.AccountFor(ctx, onlineID, time.Now().Unix(), seed...)
 			if err != nil {
 				return 0, err
+			}
+			if a.Created && startingXP > 0 {
+				log.Info("new multiplayer account credited with starting experience",
+					"principal", a.Principal, "online_id", onlineID, "xp", startingXP)
 			}
 			return a.Principal, nil
 		}
@@ -446,14 +470,25 @@ func run(ctx context.Context) error {
 	if db != nil {
 		stats.Stats = db.Stats
 		stats.Record = func(ctx context.Context, principal uint32, recorded []services.RecordedStat) error {
-			// The client sends absolute lifetime totals rather than the match's
-			// deltas -- it seeds its own block from the reply we gave it and
-			// folds the match into that. So these replace what we hold, and
-			// RecordStats replaces rather than accumulates. Adding would
-			// double-count from the second match of a session onwards.
+			// The client sends absolute lifetime totals for every statistic
+			// except experience, which it never keeps a lifetime block for --
+			// it has only the match's delta to send (see writePolicy in
+			// internal/services/playerstats.go). So statistic 1 must be added
+			// to what we hold; every other statistic replaces it. Adding the
+			// others would double-count from the second match of a session
+			// onwards; replacing experience would throw away everything
+			// earned before the most recent submission.
+			existing, err := db.Stats(ctx, principal)
+			if err != nil {
+				return fmt.Errorf("reading existing statistics before recording: %w", err)
+			}
 			out := make([]playerstore.Stat, len(recorded))
 			for i, r := range recorded {
-				out[i] = playerstore.Stat{Stat: r.Stat, Part: r.Part, Value: r.Value}
+				v := r.Value
+				if r.Stat == services.StatExperience {
+					v += existing[r.Stat][r.Part]
+				}
+				out[i] = playerstore.Stat{Stat: r.Stat, Part: r.Part, Value: v}
 			}
 			return db.RecordStats(ctx, principal, out, time.Now().Unix())
 		}

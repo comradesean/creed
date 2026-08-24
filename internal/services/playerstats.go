@@ -15,6 +15,13 @@ const (
 	MethodPlayerStatsRead = 3
 )
 
+// EnvStartingXP names the setting that credits a newly minted multiplayer
+// principal with starting experience, once, at the moment its account is
+// created -- never to one that already exists. No command-line flag, same
+// reasoning as EnvUbiSignupBonus: this is an operator policy, not something a
+// player should be able to pass on the command line.
+const EnvStartingXP = "ACB_STARTING_XP"
+
 // The value heading a statistics container is the subject's **principal
 // identifier**, not an opaque tag. The client collects every non-zero one and
 // asks SonyNP.LookupSceNpIds to resolve them into PlayStation Network
@@ -541,6 +548,9 @@ const (
 	// identifier means two different things depending on the board, so a part
 	// must never be keyed on its identifier alone.
 	StatExperience = 1
+
+	// PartXP is the part of StatExperience that carries the XP figure itself.
+	PartXP = 1
 
 	PartTimePlayed       = 1
 	PartAllTimeScore     = 2

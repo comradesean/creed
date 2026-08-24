@@ -322,6 +322,10 @@ type Account struct {
 	// NPAccount is the PlayStation Network account identifier, zero until a
 	// ticket has been seen.
 	NPAccount uint64
+
+	// Created is true when this call to AccountFor is what minted the
+	// principal, false when it found one already on record.
+	Created bool
 }
 
 // AccountFor returns the account for an online ID, creating it on first sight.
@@ -329,7 +333,13 @@ type Account struct {
 // The principal is allocated and stored, never derived. A player keeps the same
 // identifier for as long as the database survives, and two players never share
 // one however their names hash.
-func (s *Store) AccountFor(ctx context.Context, onlineID string, now int64) (Account, error) {
+//
+// seed is written in the same transaction as the account, and only when this
+// call is what creates it -- never for one already on record. Folding it into
+// the creating transaction, rather than writing it separately afterwards, is
+// what keeps "account exists but its seed never landed" from being a state a
+// crash between two calls could leave behind.
+func (s *Store) AccountFor(ctx context.Context, onlineID string, now int64, seed ...Stat) (Account, error) {
 	if onlineID == "" {
 		return Account{}, errors.New("store: empty online ID")
 	}
@@ -372,7 +382,15 @@ func (s *Store) AccountFor(ctx context.Context, onlineID string, now int64) (Acc
 		return Account{}, fmt.Errorf("store: creating %q: %w", onlineID, err)
 	}
 
-	return Account{Principal: principal, OnlineID: onlineID}, tx.Commit()
+	for _, st := range seed {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO statistics (principal, stat, part, value, updated) VALUES (?, ?, ?, ?, ?)`,
+			principal, st.Stat, st.Part, st.Value, now); err != nil {
+			return Account{}, fmt.Errorf("store: seeding statistic %d part %d for %q: %w", st.Stat, st.Part, onlineID, err)
+		}
+	}
+
+	return Account{Principal: principal, OnlineID: onlineID, Created: true}, tx.Commit()
 }
 
 // LinkNPAccount records the network account identifier for a principal.
