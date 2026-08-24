@@ -172,12 +172,15 @@ This is the **title menu's** news, not only the multiplayer lobby's. `EBOOT.elf`
 `RequestNewsItem`, and the engine answers with `DisplayNewsItem`. Both binaries consume the same reply,
 so one correct header serves the title menu and the lobby's news page together.
 
-**One feed, three readers, and they cannot be told apart.** Every news request carries
+**One feed, every reader, and they cannot be told apart.** Every news request carries
 `recipient=2 recipientType=2` — the single channel `UbiNews.GetNewsChannel` publishes — and nothing
-in the request names which screen is asking. The only thing that varies is the page size: the ticker
-asks for 1, the news screens for 10 and 20 (observed across every session in `runtime/logs`). That is
-a proxy, not an identity, so the three cannot be served different items. The practical consequence
-for whoever writes the news: **the first item is the one the ticker shows**.
+in the request names which screen is asking. Only the page size varies: 1, 10 and 20 have all been
+observed. So the surfaces cannot be served different items, and **every screen shows every item**.
+
+That includes the scrolling ticker, which was checked on the console rather than assumed: with three
+items published it runs all three titles together into one line. An earlier reading here had the
+ticker as the caller that asks for a single item and therefore as showing only the first item; that
+was wrong on both counts, and **which surface asks for a page of 1 is not determined**.
 
 What is published comes from `runtime/assets/news.json` (`ACB_NEWS_PATH`), re-read when its contents
 change so an operator can edit it without a restart; `ACB_NEWS_TEXT` still publishes a single item
@@ -185,16 +188,13 @@ when there is no file. Each item carries a title, a body, a link and a date of i
 feed is trimmed to what fits one packet — a fragmented reply that never completes is one of the two
 known ways to hang this client on a loading screen.
 
-**Several items work, and this was checked rather than assumed.** A three-item feed published on
-2026-08-24 appeared as three posts on the news screen, each drawing its own title and its own
-authored date (22/08, 23/08 and 24/08). A date written with a time (`2026-08-23 09:30`) is accepted
-and displayed as the day alone. Before this the server had only ever published one item and the
-screens' page sizes of 10 and 20 were the only reason to think more than one would be shown.
+**Several items work.** A three-item feed published on 2026-08-24 appeared as three posts on the news
+screen, each drawing its own title and its own authored date (22/08, 23/08 and 24/08); a date written
+with a time (`2026-08-23 09:30`) is accepted and displayed as the day alone. Before this the server
+had only ever published one item.
 
-Two things about that feed are **not** established. Whether the list follows file order or sorts by
-date is undetermined — the test feed was written in both orders at once, so its output cannot tell
-them apart; reordering the file settles it. And whether the ticker draws only the first item is
-inferred from its page size of 1, not observed.
+Whether the list follows file order or sorts by date is **not determined** — the test feed was
+written in both orders at once, so its output cannot tell them apart. Reordering the file settles it.
 
 A **NewsHeader** is laid out as the client's decoder reads it -- the chain `0x7483C4` → `0x75DF44`,
 where each call to the primitive reader at `0x6E7F48` names its own width:

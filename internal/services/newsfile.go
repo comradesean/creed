@@ -18,11 +18,16 @@ import (
 // without the restart: an operator edits the file and the next request serves
 // what they wrote.
 //
-// One feed, three readers. The client asks about the single channel UbiNews
-// publishes from three places -- the ticker (a page of 1), and the news list
-// (pages of 10 and 20) -- and the request names no surface, only a recipient
-// and a result range. So there is no way to address one of them, and **the
-// first item in the file is the one the ticker shows**.
+// One feed, several readers. The client asks about the single channel UbiNews
+// publishes from more than one screen, and the request names no surface, only a
+// recipient and a result range -- so there is no way to address one of them.
+// Every screen sees every item.
+//
+// The ticker included: it runs the published titles together into one scrolling
+// line rather than showing only the first, which was checked on the console
+// with a three-item feed. Order is still worth thinking about, because it is
+// the order the ticker reads them in, but it is not a choice about what appears
+// where.
 
 // NewsItemFileVersion is the `version` a news file must declare.
 //
@@ -33,7 +38,7 @@ const NewsItemFileVersion = 1
 
 // NewsItem is one published item.
 //
-// Title is what the ticker and the list draw. Body is what the item's own page
+// Title is what the news list and the scrolling ticker draw. Body is what the item's own page
 // shows, and the client fetches it separately (News method 9). Both reach the
 // client as strings that must never be empty -- see the News type's comment for
 // the console crash that taught us that -- so an item without a body publishes
@@ -183,9 +188,10 @@ func (i NewsItem) wireCost() int {
 // fitNewsItems returns the longest run of items from the front that fits one
 // packet, and how many were left off.
 //
-// From the front, because order is the only editorial control the file has:
-// the ticker shows item one, so the operator's ordering is a statement about
-// priority and dropping from the end respects it.
+// From the front, because order is the only editorial control the file has --
+// it is the order the screens and the ticker read them in -- so an operator's
+// ordering is a statement about priority and dropping from the end respects
+// it.
 func fitNewsItems(items []NewsItem) ([]NewsItem, int) {
 	budget := maxNewsReply
 	for i, item := range items {

@@ -94,7 +94,7 @@ func TestAnUnknownVersionIsRefused(t *testing.T) {
 
 // The reply has to fit one packet: a fragmented reply that never completes is a
 // known way to hang this client on a loading screen. Items are dropped from the
-// end so that the operator's ordering -- which decides what the ticker shows --
+// end so that the operator's ordering -- the order every screen reads them in --
 // survives the trim.
 func TestItemsAreTrimmedFromTheEndToFitOnePacket(t *testing.T) {
 	long := strings.Repeat("x", 400)

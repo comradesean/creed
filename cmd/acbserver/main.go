@@ -1073,7 +1073,7 @@ func wireNews(log *slog.Logger, news *services.News, path, text, textFrom string
 		}
 		log.Info("news published from a file", "path", path, "items", len(items),
 			"first", items[0].Title,
-			"note", "edit the file and the change is served without a restart; the first item is the one the ticker shows")
+			"note", "edit the file and the change is served without a restart; every screen shows every item, in this order")
 		if text != "" && text != services.DefaultNewsText {
 			log.Warn("the news file overrides "+services.EnvNewsText,
 				"ignored", text, "from", textFrom, "path", path)
