@@ -4,9 +4,9 @@
   "_readme": [
     "The news this server publishes. Edit and save -- the next request serves it, no restart.",
     "",
-    "Order matters. The game asks for this list from three places and cannot tell them apart,",
-    "and that order is the order every screen reads them in -- the ticker runs all the titles",
-    "together into one scrolling line, and the news pages list them all.",
+    "Order matters, and it is yours: the screens show these in the order they appear here,",
+    "not sorted by date. The ticker runs all the titles together into one scrolling line, the",
+    "single-player menu rotates through them one at a time, and the news pages list them all.",
     "",
     "Each item takes: title (required), body, link, date.",
     "  title -- what the news list and the ticker draw. Never leave it empty.",
@@ -29,9 +29,9 @@
 
   "items": [
     {
-      "title": "THREE of three, newest date.",
-      "body": "BODY of item three. If the list sorts by date, this one leads.",
-      "date": "2026-08-24"
+      "title": "ONE of three. Ticker shows this one.",
+      "body": "BODY of item one. If this text appears anywhere, body is a separate field from title.",
+      "date": "2026-08-22"
     },
     {
       "title": "TWO of three. Only a list shows this.",
@@ -39,9 +39,9 @@
       "date": "2026-08-23 09:30"
     },
     {
-      "title": "ONE of three. Ticker shows this one.",
-      "body": "BODY of item one. If this text appears anywhere, body is a separate field from title.",
-      "date": "2026-08-22"
+      "title": "THREE of three, newest date.",
+      "body": "BODY of item three. If the list sorts by date, this one leads.",
+      "date": "2026-08-24"
     }
   ]
 }

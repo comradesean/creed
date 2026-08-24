@@ -203,8 +203,9 @@ day alone. The file was edited while the server ran and the change went out on t
 without a restart. The client fetches bodies only for items it does not have: on that reload it
 asked `GetNewsMessages` for ids `[2 3]`, having kept item 1 from before.
 
-Whether the list follows file order or sorts by date is **not determined** — the test feed was
-written in both orders at once, so its output cannot tell them apart. Reordering the file settles it.
+**The list follows the order it is sent in, not the dates.** Reordering the file reorders the screen
+while the dates stay attached to their own items, so a date is display text and the sequence is the
+server's to choose. Whoever writes the news controls what is read first by putting it first.
 
 A **NewsHeader** is laid out as the client's decoder reads it -- the chain `0x7483C4` → `0x75DF44`,
 where each call to the primitive reader at `0x6E7F48` names its own width:
