@@ -1,11 +1,18 @@
 # PC 1.05 settings — now in service; the degraded variants remain here
 
 The 28-document settings tree that used to sit here — the **PC v1.05** archive decoded and
-untouched — moved into service on 2026-08-24 as
-`runtime/assets/gamesettings/gamesettings_c1380_d873_s6285/`, when the server learned to build one
-archive per client build and answer each request by the exact name it asks
+untouched — moved into service on 2026-08-24, when the server learned to build one archive per
+client build and answer each request by the exact name it asks
 (`internal/services/persistentstore.go`; the layout is described in `.env.example` under
-`ACB_SETTINGS`). Two of its documents were dropped on the way in: `gamemode_free.xml` and
+`ACB_SETTINGS`). It now lives as
+`runtime/assets/gamesettings/gamesettings_C60257_Dunknown_Sunknown/` — the **PS3 01.05** tree in
+waiting, named for the one part of that client's archive name we know (`C` is the code changelist,
+60257 for the title update) and honest about the two parts we do not. The undecoded original also
+serves: `runtime/assets/gamesettings/gamesettings_c1380_d873_s6285.cxb` is a byte-for-byte copy of
+`ref/gamesettings_c1380_d873_s6285.cxb`, answering exactly that name — the PC 1.05 client's own —
+as-is, untouched by any build step, until something is observed to request it.
+
+Two documents were dropped on the way: `gamemode_free.xml` and
 `gamemodeparams_free.xml`, because the validator proved what the old copy of this README only
 suspected — `free` is absent from **1.05's own** `gamemodemanagermulti` mode list too, so those
 blocks are never requested by any known build. Git history holds them.
@@ -16,28 +23,29 @@ someone decides to offer those modes to a 1.0 client. They are not needed for a 
 PS3 01.05 executable has all fifteen bricks (`docs/findings-log.md`, 2026-08-24 entry), so the
 full-fat tree serves it undegraded.
 
-## How the two builds are answered now
+## How builds are answered now
 
 The client asks for its archive by exact name, and the name encodes its own build:
 
 ```
 PS3 BLUS30537 v1.0    gamesettings_C50049_D50041_S6155.cxb   → built from gamesettings_C50049_D50041_S6155/
-PC v1.05              gamesettings_c1380_d873_s6285.cxb      → built from gamesettings_c1380_d873_s6285/
-PS3 01.05 (expected)  gamesettings_C60257_D…_S….cxb          → not yet catalogued
+PC v1.05              gamesettings_c1380_d873_s6285.cxb      → the .cxb file, served as-is
+PS3 01.05 (expected)  gamesettings_C60257_D…_S….cxb          → REFUSED until the name is known
 ```
 
-Matching is case-insensitive. A `.cxb` file dropped beside the source folders answers requests for
-its own name when no folder was built for it, read at request time as-is — so a finished archive
-can be served under a new name without a restart or a decode. A request naming no catalogued build
-— the PS3 01.05 client's first contact — is served the build with the highest S number (today the s6285 tree, which is the right
-content for it) and logged with a warning carrying the requested name. Once that name is known,
-renaming the source directory to it (or adding a directory under it) makes the answer exact; that
-is the remaining step of version selection, plus the matchmaking-side filter that keeps the two
-populations from seeing each other's sessions.
+Matching is case-insensitive; a source folder beats a `.cxb` file of the same name; a `.cxb` file
+is read at request time as-is, so a finished archive can serve under a new name without a restart
+or a decode. **There is no cross-version fallback.** A request naming neither a folder nor a file
+fails the call, and the error in the log quotes the requested name verbatim — that error is how
+the PS3 01.05 client will announce its archive name on first contact. Renaming
+`gamesettings_C60257_Dunknown_Sunknown/` to that name completes version selection on the settings
+side; the matchmaking-side filter that keeps the two populations from seeing each other's sessions
+is still to come. If a cross-version fallback is ever wanted again, it should be an explicitly
+designated folder of its own, not a guess at the nearest version.
 
 Each build directory may carry a `gamebricks.txt` naming the bricks its client's executable has;
-the s6285 tree carries the 83-brick 01.05 set extracted from the update executable, and a directory
-without one is validated against the 1.0 list in `docs/client-gamebricks.txt`.
+the C60257 tree carries the 83-brick 01.05 set extracted from the update executable, and a
+directory without one is validated against the 1.0 list in `docs/client-gamebricks.txt`.
 
 ## A caution on what "the 1.0 tree" contains
 

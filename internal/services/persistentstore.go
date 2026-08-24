@@ -42,8 +42,7 @@ type PersistentStore struct {
 	// archive built for it, not with whichever was built last.
 	built map[string]builtArchive
 
-	mu     sync.Mutex
-	warned map[string]bool
+	mu sync.Mutex
 }
 
 // builtArchive is one archive assembled at startup, and where it came from.
@@ -118,9 +117,8 @@ func IsSettingsArchiveName(name string) bool {
 // back to the menu.
 func NewPersistentStore(dir string) *PersistentStore {
 	return &PersistentStore{
-		Dir:    resolveDir(dir),
-		built:  map[string]builtArchive{},
-		warned: map[string]bool{},
+		Dir:   resolveDir(dir),
+		built: map[string]builtArchive{},
 	}
 }
 
@@ -191,10 +189,14 @@ func (p *PersistentStore) Service() *rmc.Service {
 
 // getItem handles GetItem(uint32 unknown, string name).
 //
-// The reply is the contents followed by a success flag. An item we do not have
-// is answered with empty contents and success, because failing the call stops
-// the client from proceeding at all, whereas empty settings at least let it
-// reach the lobby and show us what it does next.
+// The reply is the contents followed by a success flag. A settings archive we
+// have not catalogued under the exact requested name FAILS the call: failing
+// stops the client from proceeding at all, which is what we want from an
+// unknown client build -- the error in the log carries the name to catalogue,
+// and serving it a different build's archive would hide that a version walked
+// in unannounced. A non-settings item we do not have is still answered with
+// empty contents and success, because nothing rides on those and an empty
+// answer shows us what the client does next.
 func (p *PersistentStore) getItem(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	r := qtypes.NewReader(req.Body)
 
@@ -207,7 +209,13 @@ func (p *PersistentStore) getItem(ctx *rmc.Context, req *rmc.Message) ([]byte, e
 		return nil, fmt.Errorf("reading item name: %w", err)
 	}
 
-	content, source, _ := p.load(ctx, name)
+	content, source, ok := p.load(ctx, name)
+	if !ok && isSettingsArchive(name) {
+		return nil, fmt.Errorf(
+			"no settings archive catalogued under %q (catalogued: %v, dir %s); "+
+				"an uncatalogued client build -- add a source directory or .cxb under exactly that name",
+			name, p.BuiltNames(), p.Dir)
+	}
 
 	attrs := []any{
 		"peer", ctx.Peer, "name", name,
@@ -228,26 +236,25 @@ func (p *PersistentStore) getItem(ctx *rmc.Context, req *rmc.Message) ([]byte, e
 	return w.Bytes(), nil
 }
 
-// load finds an item, falling back to any settings archive in the directory.
+// load finds an item by the exact name requested, and only that name.
 //
-// The fallback exists because the archive name encodes the exact build the
-// client was compiled from, and a differently versioned archive is more likely
-// to work than none at all. A previously uncatalogued client build is expected
-// to arrive this way: its first request misses every named build, the fallback
-// keeps it alive, and the warning in the log carries the name to catalogue.
+// There is deliberately no cross-version fallback: the archive name encodes
+// the exact build the client was compiled from, and serving a different
+// build's archive would paper over a version we have not catalogued. An
+// unknown build's request is refused instead (see getItem), and the refusal
+// in the log carries the name to catalogue -- adding a source directory or a
+// .cxb file under that name is the whole fix.
 //
-// ok reports whether the item exists at all; source is a human-readable label
-// for the log saying where the content came from, and nothing branches on its
+// ok reports whether the item exists; source is a human-readable label for
+// the log saying where the content came from, and nothing branches on its
 // wording.
 func (p *PersistentStore) load(ctx *rmc.Context, name string) (content []byte, source string, ok bool) {
 	p.mu.Lock()
 	exact, exactOK := p.built[strings.ToLower(name)]
 	anon, anonOK := p.built[""]
-	fallbackName, fallback, fallbackOK := newestBuild(p.built)
 	p.mu.Unlock()
 
-	settings := isSettingsArchive(name)
-	if settings {
+	if isSettingsArchive(name) {
 		if exactOK {
 			return exact.data, "built from " + exact.from, true
 		}
@@ -269,92 +276,5 @@ func (p *PersistentStore) load(ctx *rmc.Context, name string) (content []byte, s
 		}
 	}
 
-	if !settings {
-		p.warnOnce(ctx, name, "item not found and no fallback applies")
-		return nil, "not found", false
-	}
-
-	// A settings request nothing matched exactly. A wrong-build archive is
-	// more likely to work than none at all, so serve the newest build we
-	// have, preferring one assembled from sources over a file lying around.
-	if fallbackOK {
-		p.warnOnce(ctx, name, fmt.Sprintf(
-			"no archive is catalogued under this name; serving %s in its place -- "+
-				"if the client accepts it, a source directory under the requested name makes this exact",
-			fallbackName))
-		return fallback.data, "fallback: built " + fallbackName + " from " + fallback.from, true
-	}
-
-	matches, _ := filepath.Glob(filepath.Join(p.Dir, "*.cxb"))
-	if p.Dir == "" || len(matches) == 0 {
-		p.warnOnce(ctx, name,
-			"no settings archive available; serving empty settings, which the lobby may not accept")
-		return nil, "not found", false
-	}
-
-	data, err := os.ReadFile(matches[0])
-	if err != nil {
-		return nil, "not found", false
-	}
-	p.warnOnce(ctx, name, fmt.Sprintf(
-		"serving %s in place of the requested archive; it was built for a different revision",
-		filepath.Base(matches[0])))
-	return data, "fallback: " + filepath.Base(matches[0]), true
-}
-
-// newestBuild picks the named build to serve when a settings request matches
-// no catalogued name. An unknown name means a client build newer than any we
-// have catalogued, so the best guess is the build with the highest schema
-// generation -- the S number its name carries. Ties, and names carrying no S
-// number, fall back to lexicographic order so the choice is at least stable.
-func newestBuild(built map[string]builtArchive) (string, builtArchive, bool) {
-	bestName, best := "", builtArchive{}
-	bestS := -1
-	for name, b := range built {
-		if name == "" {
-			continue
-		}
-		s := schemaNumber(name)
-		if s > bestS || (s == bestS && name > bestName) {
-			bestName, best, bestS = name, b, s
-		}
-	}
-	return bestName, best, bestName != ""
-}
-
-// schemaNumber extracts the S number from an archive name, or -1.
-func schemaNumber(name string) int {
-	i := strings.LastIndex(strings.ToLower(name), "_s")
-	if i < 0 {
-		return -1
-	}
-	n := 0
-	digits := 0
-	for _, c := range name[i+2:] {
-		if c < '0' || c > '9' {
-			break
-		}
-		n = n*10 + int(c-'0')
-		digits++
-	}
-	if digits == 0 {
-		return -1
-	}
-	return n
-}
-
-// warnOnce reports a substitution a single time per item, since the client
-// asks repeatedly.
-func (p *PersistentStore) warnOnce(ctx *rmc.Context, name, message string) {
-	if ctx == nil {
-		return
-	}
-	p.mu.Lock()
-	seen := p.warned[name]
-	p.warned[name] = true
-	p.mu.Unlock()
-
-	if !seen {
-		ctx.Logger().Warn(message, "name", name, "dir", p.Dir)
-	}
+	return nil, "not found", false
 }
