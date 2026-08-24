@@ -1366,3 +1366,28 @@ Also settled by this session: the calls are **not** single-player-only. The Augu
 a single-player connection and reasonably guessed an account-summary screen; they arrive here on the
 multiplayer connection (`vport=15`, principal 65536) right after a ranked match whose
 `SendPlayerStats` this server recorded normally.
+
+## The news page size follows the count, and never identified a screen — 2026-08-24
+
+Three claims were made about the news surfaces today and two of them were wrong. Recorded because
+the mistake has a shape worth recognising: a constant that was really a coincidence of the data.
+
+The client's news requests differ only in their result range, so the range looked like the one way to
+tell the screens apart — a page of 1 for the ticker, 10 and 20 for the news screens. Every session
+before today carried `size=1` somewhere, which seemed to confirm it.
+
+**It was the item count.** `GetNumberOfNews` is answered first and the client asks for exactly that
+many headers. This server published exactly one item in every session up to 2026-08-24, so every
+`size=1` in every log was "there is one item", not "the ticker is asking". Publishing three produced
+`count=3` followed by `size=3` in the same session that had produced `count=1`/`size=1` an hour
+earlier. The 10 and 20 come from callers that do not ask the count first.
+
+So the ticker does not ask for one item, and does not show only the first: with three published it
+runs all three titles together into one scrolling line. The single-player title menu rotates through
+them one at a time, and the news screens list them — three presentations of one feed, none of them
+distinguishable in the request. **Which caller asks for 10 and which for 20 is still not
+determined**, and cannot be settled by page size either.
+
+The lesson is the one the `0x6D` reversal taught in a different key: a field whose observed values
+never varied was read as a constant with meaning, when what it really recorded was that our own data
+had never varied.

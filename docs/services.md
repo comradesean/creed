@@ -174,13 +174,21 @@ so one correct header serves the title menu and the lobby's news page together.
 
 **One feed, every reader, and they cannot be told apart.** Every news request carries
 `recipient=2 recipientType=2` — the single channel `UbiNews.GetNewsChannel` publishes — and nothing
-in the request names which screen is asking. Only the page size varies: 1, 10 and 20 have all been
-observed. So the surfaces cannot be served different items, and **every screen shows every item**.
+in the request names which screen is asking. The surfaces cannot be served different items, and
+**every screen receives every item**. What each one does with them differs, and that is the client's
+own presentation:
 
-That includes the scrolling ticker, which was checked on the console rather than assumed: with three
-items published it runs all three titles together into one line. An earlier reading here had the
-ticker as the caller that asks for a single item and therefore as showing only the first item; that
-was wrong on both counts, and **which surface asks for a page of 1 is not determined**.
+- the **scrolling ticker** runs all the titles together into one line;
+- the **single-player title menu** rotates through them, one at a time;
+- the **news screens** list them.
+
+**The page size is not a surface signature — it follows the count.** `GetNumberOfNews` is answered
+first, and the client then asks for exactly that many headers: `count=1` was followed by `size=1`,
+and `count=3` by `size=3`, in the same session an hour apart. The fixed sizes of 10 and 20 also
+appear, from callers that do not ask the count first. Two earlier readings here were built on the
+sizes instead — that a page of 1 identified the ticker, and that the ticker therefore showed only the
+first item — and both were wrong. Every `size=1` before 2026-08-24 simply meant this server had one
+item to publish.
 
 What is published comes from `runtime/assets/news.json` (`ACB_NEWS_PATH`), re-read when its contents
 change so an operator can edit it without a restart; `ACB_NEWS_TEXT` still publishes a single item
@@ -188,10 +196,12 @@ when there is no file. Each item carries a title, a body, a link and a date of i
 feed is trimmed to what fits one packet — a fragmented reply that never completes is one of the two
 known ways to hang this client on a loading screen.
 
-**Several items work.** A three-item feed published on 2026-08-24 appeared as three posts on the news
-screen, each drawing its own title and its own authored date (22/08, 23/08 and 24/08); a date written
-with a time (`2026-08-23 09:30`) is accepted and displayed as the day alone. Before this the server
-had only ever published one item.
+**Several items work, and so does editing them mid-session.** A three-item feed published on
+2026-08-24 appeared as three posts, each drawing its own title and its own authored date (22/08,
+23/08 and 24/08); a date written with a time (`2026-08-23 09:30`) is accepted and displayed as the
+day alone. The file was edited while the server ran and the change went out on the next request
+without a restart. The client fetches bodies only for items it does not have: on that reload it
+asked `GetNewsMessages` for ids `[2 3]`, having kept item 1 from before.
 
 Whether the list follows file order or sorts by date is **not determined** — the test feed was
 written in both orders at once, so its output cannot tell them apart. Reordering the file settles it.
