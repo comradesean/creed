@@ -104,16 +104,30 @@ func orderBlocks(names []string) []string {
 	return append(out, extra...)
 }
 
+// BlockNames lists the block documents in dir, in the reference archive's
+// order.
+//
+// This is exported so that a tool building an archive from a source directory
+// asks the directory what is in it, the way the server does, instead of
+// carrying its own list of block names that goes stale the first time a block
+// is added or removed.
+func BlockNames(dir string) ([]string, error) {
+	names, err := blockNames(dir)
+	if err != nil {
+		return nil, err
+	}
+	return orderBlocks(names), nil
+}
+
 // BuildCompressed assembles an archive from every XML document in dir, with
 // each block compressed the way the game compresses them.
 //
 // Blocks are written in the reference archive's order; see referenceOrder.
 func BuildCompressed(dir string) (*Archive, error) {
-	names, err := blockNames(dir)
+	names, err := BlockNames(dir)
 	if err != nil {
 		return nil, err
 	}
-	names = orderBlocks(names)
 	if len(names) == 0 {
 		return nil, fmt.Errorf("settings: no %s documents in %s", Ext, dir)
 	}

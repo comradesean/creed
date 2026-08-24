@@ -49,8 +49,10 @@ The object identifiers removed here were:
 
 Copy its two documents into the 1.0 build tree,
 `runtime/assets/gamesettings/gamesettings_C50049_D50041_S6155/`, re-add both entries to
-`gamemodemanagermulti.xml` with the identifier above, and bump both `Array_Size` values. Add the name
-to `cleanModes` and `blockNames` in `cmd/tools/cxbgen` as well, which keeps its own list.
+`gamemodemanagermulti.xml` with the identifier above, and bump both `Array_Size` values. Nothing in
+Go needs editing: the server and `cmd/tools/cxbgen` both build from whatever documents the directory
+holds, and `cxbgen`'s `clean` strategy decides what a build can express by reading the bricks each
+mode names against that build's brick list.
 
 The four modes that remain are `wanted_2`, `vip`, `teamwanted` and `advwanted` — every one of them
 clean against this executable's brick set. `advteamwanted` was clean too, and came out later for a

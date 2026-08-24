@@ -59,8 +59,8 @@ That one has been pruned for fidelity: the 1.0 tree now lists four modes, `wante
 `teamwanted` and `advwanted`. Its two documents are not archived separately because they were
 byte-identical to the copies in `gamesettings_C60257_D50041_S6155/`, which is where a restore would
 come from. Restoring it means the same three edits any mode takes — see
-[`degraded-modes/README.md`](degraded-modes/README.md) — with `objID` 3958150743, a DLC unlock
-condition of `Code=1`, and re-adding the name to `cleanModes` and `blockNames` in `cmd/tools/cxbgen`.
+[`degraded-modes/README.md`](degraded-modes/README.md) — with `objID` 3958150743 and a DLC unlock
+condition of `Code=1`.
 Whether any other update-era content is still in this tree has not been surveyed.
 
 ## Provenance

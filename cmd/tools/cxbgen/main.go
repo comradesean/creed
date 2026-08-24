@@ -10,6 +10,11 @@
 // The strategies form a ladder from least to most content. Running them in
 // order and watching where the client's behaviour changes is what identified
 // which part is actually checked.
+//
+// Every strategy works from the inputs it is given -- a source directory of
+// XML documents, an existing archive, a brick list -- and the tool is tied to
+// no particular client build. Point it at a build's tree and it builds that
+// build's archive.
 package main
 
 import (
@@ -17,76 +22,145 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/comradesean/acb-server/internal/cxb"
 	"github.com/comradesean/acb-server/internal/scimitar"
+	"github.com/comradesean/acb-server/internal/settings"
 )
 
-// blockNames are the settings blocks, in the order the reference archive lists
-// them. Every one corresponds to a replication class named in the game binary.
-var blockNames = []string{
-	"abilitymanagermulti",
-	"communityinfo",
-	"custommanagermulti",
-	"gamemodemanagermulti",
-	"gamemodeparams_advwanted",
-	"gamemodeparams_teamwanted",
-	"gamemodeparams_vip",
-	"gamemodeparams_wanted_2",
-	"gamemode_advwanted",
-	"gamemode_teamwanted",
-	"gamemode_vip",
-	"gamemode_wanted_2",
-	"globalparams",
-	"levelxpmanager",
-	"mapmanagermulti",
-	"scorebonusmanager",
+// The tool holds no list of blocks or modes of its own. What a build contains
+// is a property of the source tree or the archive it is handed, and what a
+// build can express is a property of that client's brick set, so both are read
+// from the inputs. A second list here would name whichever build was current
+// when it was written and go quietly wrong for every other one.
+
+// gbrickElement and gameModeName find the two things a strategy has to know
+// about a document. These scan rather than parse: the documents declare
+// ISO-8859-1, carry a byte order mark and end in a NUL, and every one of those
+// is a decoder special case for no gain here. Anything rigorous is the
+// validator's job (internal/settings.Validate), which does parse them.
+var (
+	gbrickElement = regexp.MustCompile(`<(GBrick_\w+)`)
+	gameModeName  = regexp.MustCompile(`<GameModeName value="([^"]*)"`)
+)
+
+// modeOf returns the game mode a block belongs to, and whether it is a game
+// mode block at all as opposed to a reflection block.
+func modeOf(block string) (string, bool) {
+	for _, prefix := range []string{"gamemode_", "gamemodeparams_"} {
+		if strings.HasPrefix(block, prefix) {
+			return strings.TrimPrefix(block, prefix), true
+		}
+	}
+	return "", false
 }
 
-// cleanModes are the four game modes this build actually asks for, named by
-// gamemodemanagermulti. There is no "free" -- that mode is not in the list, so
-// its blocks were never requested and have been removed from the asset tree.
-// Four more modes referenced bricks this build lacks and have been dropped
-// from the asset tree entirely (they are preserved in TODO/1.05/degraded-modes/),
-// and "advteamwanted" was dropped as update-era content the retail 1.0 service
-// never offered, so "clean" and "xml" produce the same archive; the distinction
-// is kept only because a future build's assets might not be clean.
-var cleanModes = []string{
-	"advwanted",
-	"teamwanted",
-	"vip",
-	"wanted_2",
+// degradedModes names the modes in docs that reference a brick this client
+// build has no factory for. Such a mode still loads -- the factory lookup at
+// 0x1f108 misses and 0x5231f4 skips the element -- so it appears in the menu
+// with those behaviours silently absent, which is what "clean" excludes.
+//
+// bricks may be nil, in which case nothing is degraded and clean == xml.
+func degradedModes(docs map[string][]byte, bricks map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	if bricks == nil {
+		return out
+	}
+	for block, doc := range docs {
+		mode, ok := modeOf(block)
+		if !ok || !strings.HasPrefix(block, "gamemode_") {
+			continue
+		}
+		for _, m := range gbrickElement.FindAllSubmatch(doc, -1) {
+			if !bricks[string(m[1])] {
+				out[mode] = true
+			}
+		}
+	}
+	return out
 }
 
-// isGameModeBlock reports whether a block is one of the hand-authored game mode
-// documents, as opposed to a reflection block.
-func isGameModeBlock(name string) bool {
-	return strings.HasPrefix(name, "gamemode_") || strings.HasPrefix(name, "gamemodeparams_")
+// warnUnbuildable reports modes that would be dropped while gamemodemanagermulti
+// still names them. That combination is the one thing the client refuses
+// outright: the loader's counter never reaches zero, the whole settings load
+// fails, and the client returns to the menu saying nothing. A candidate archive
+// in that state tells an experiment nothing, so it is worth a word here rather
+// than an evening spent wondering why the client went quiet.
+func warnUnbuildable(manager []byte, dropped map[string]bool) {
+	for _, m := range gameModeName.FindAllSubmatch(manager, -1) {
+		if mode := string(m[1]); dropped[mode] {
+			fmt.Fprintf(os.Stderr,
+				"warning: dropping %q, which gamemodemanagermulti still names -- this archive will fail the client's settings load entirely\n",
+				mode)
+		}
+	}
 }
 
 // keepBlock reports whether a block belongs in a "clean" archive: every
 // reflection block, plus only those game modes this build can express.
-func keepBlock(name string) bool {
-	if !isGameModeBlock(name) {
-		return true
+func keepBlock(name string, dropped map[string]bool) bool {
+	mode, ok := modeOf(name)
+	return !ok || !dropped[mode]
+}
+
+// payload decompresses one archive block back to its XML document.
+func payload(block []byte) ([]byte, error) {
+	c, err := scimitar.ParseHeader(block)
+	if err != nil {
+		return nil, err
 	}
-	for _, m := range cleanModes {
-		if name == "gamemode_"+m || name == "gamemodeparams_"+m {
-			return true
+	return c.Payload()
+}
+
+// blockSet names the blocks of whichever input was given: a source tree, or an
+// existing archive to mirror the block set of.
+func blockSet(from, xmlDir string) ([]string, error) {
+	switch {
+	case xmlDir != "":
+		return settings.BlockNames(xmlDir)
+	case from != "":
+		data, err := os.ReadFile(from)
+		if err != nil {
+			return nil, err
 		}
+		src, err := cxb.Parse(data)
+		if err != nil {
+			return nil, fmt.Errorf("parsing %s: %w", from, err)
+		}
+		return src.Names(), nil
+	default:
+		return nil, fmt.Errorf("the names strategy needs -xml or -from to say which blocks to write")
 	}
-	return false
+}
+
+// loadBricks reads the brick set the "clean" and "trim" strategies judge modes
+// against: the source tree's own gamebricks.txt when it has one, so the set
+// belongs to the client build the tree is for, and the given list otherwise.
+// Only those two strategies need it, and neither can do its job without it --
+// a missing list would silently pass every mode as clean.
+func loadBricks(strategy, xmlDir, path string) (map[string]bool, error) {
+	if strategy != "clean" && strategy != "trim" {
+		return nil, nil
+	}
+	if xmlDir != "" {
+		return settings.LoadBricksFor(xmlDir, path)
+	}
+	return settings.LoadBricks(path)
 }
 
 func main() {
 	var (
 		strategy = flag.String("strategy", "names", "empty, names, copy, xml, clean, or trim")
-		xmlDir   = flag.String("xml", "", "directory of <block>.xml files, for the xml strategy")
-		from     = flag.String("from", "", "archive to copy blocks from, for the copy strategy")
+		xmlDir   = flag.String("xml", "", "directory of <block>.xml files, for the xml, clean and names strategies")
+		from     = flag.String("from", "", "archive to read blocks from, for the copy, trim and names strategies")
 		out      = flag.String("out", "", "output path (required)")
 		trailer  = flag.String("trailer", "", "trailer identifier")
 		describe = flag.String("describe", "", "describe an existing archive and exit")
+		bricks   = flag.String("bricks", filepath.Join("docs", "client-gamebricks.txt"),
+			"brick list to judge modes against, for the clean and trim strategies;"+
+				" a source directory's own "+settings.BricksName+" wins over it")
 	)
 	flag.Parse()
 
@@ -100,7 +174,12 @@ func main() {
 		fail(fmt.Errorf("-out is required"))
 	}
 
-	archive, err := build(*strategy, *from, *xmlDir, *trailer)
+	brickSet, err := loadBricks(*strategy, *xmlDir, *bricks)
+	if err != nil {
+		fail(fmt.Errorf("brick list: %w", err))
+	}
+
+	archive, err := build(*strategy, *from, *xmlDir, *trailer, brickSet)
 	if err != nil {
 		fail(err)
 	}
@@ -129,7 +208,7 @@ func main() {
 	}
 }
 
-func build(strategy, from, xmlDir, trailer string) (*cxb.Archive, error) {
+func build(strategy, from, xmlDir, trailer string, bricks map[string]bool) (*cxb.Archive, error) {
 	a := &cxb.Archive{TrailerID: trailer}
 
 	switch strategy {
@@ -141,7 +220,14 @@ func build(strategy, from, xmlDir, trailer string) (*cxb.Archive, error) {
 	case "names":
 		// Every block present but empty. Tests whether the client checks that
 		// the blocks it expects exist, separately from their contents.
-		for _, n := range blockNames {
+		//
+		// The set of names comes from whichever input was given: a source tree
+		// with -xml, or an existing archive with -from.
+		names, err := blockSet(from, xmlDir)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range names {
 			a.Entries = append(a.Entries, cxb.Entry{Name: n})
 		}
 		return a, nil
@@ -169,13 +255,14 @@ func build(strategy, from, xmlDir, trailer string) (*cxb.Archive, error) {
 		return a, nil
 
 	case "trim":
-		// The reference archive's own blocks, still compressed exactly as the
-		// game shipped them, with only the modes this build cannot express
-		// removed.
+		// An existing archive's own blocks, still compressed exactly as the
+		// game shipped them, with only the modes the target build cannot
+		// express removed.
 		//
 		// This needs no compressor, because nothing is re-encoded. It is the
 		// cheapest way to test the schema conclusion without also changing the
-		// container encoding, which the xml strategies necessarily do.
+		// container encoding, which the xml strategies necessarily do. The
+		// blocks are decompressed only to read which bricks they name.
 		if from == "" {
 			return nil, fmt.Errorf("the trim strategy needs -from")
 		}
@@ -187,8 +274,18 @@ func build(strategy, from, xmlDir, trailer string) (*cxb.Archive, error) {
 		if err != nil {
 			return nil, fmt.Errorf("parsing %s: %w", from, err)
 		}
+		docs := map[string][]byte{}
 		for _, e := range src.Entries {
-			if keepBlock(e.Name) {
+			doc, err := payload(e.Data)
+			if err != nil {
+				return nil, fmt.Errorf("decompressing block %q of %s: %w", e.Name, from, err)
+			}
+			docs[e.Name] = doc
+		}
+		dropped := degradedModes(docs, bricks)
+		warnUnbuildable(docs["gamemodemanagermulti"], dropped)
+		for _, e := range src.Entries {
+			if keepBlock(e.Name, dropped) {
 				a.Entries = append(a.Entries, e)
 			}
 		}
@@ -199,10 +296,16 @@ func build(strategy, from, xmlDir, trailer string) (*cxb.Archive, error) {
 		return a, nil
 
 	case "clean", "xml":
-		// clean drops the game modes this build cannot express; xml includes
-		// everything.
 		// Real settings, authored as XML and wrapped the way the game wraps
-		// them. Each block is one XML document in a Scimitar container.
+		// them. Each block is one XML document in a Scimitar container, and
+		// every document in the directory becomes a block.
+		//
+		// xml takes the tree as it stands; clean additionally drops the modes
+		// that reference bricks the target build lacks. On a tree that has
+		// already had those modes removed the two produce the same archive,
+		// which is the case for everything shipped today -- the distinction
+		// earns its keep on a tree that has not been pruned, such as one
+		// freshly decoded from another build's archive.
 		//
 		// The containers are written with stored chunks; the CompressionLZO2A
 		// argument only sets the codec the header declares, matching the
@@ -212,17 +315,35 @@ func build(strategy, from, xmlDir, trailer string) (*cxb.Archive, error) {
 		// (scimitar.BuildCompressed, an LZSS despite the LZO2A label) should
 		// compressed candidates ever be needed.
 		if xmlDir == "" {
-			return nil, fmt.Errorf("the xml strategy needs -xml")
+			return nil, fmt.Errorf("the %s strategy needs -xml", strategy)
 		}
-		for _, name := range blockNames {
-			if strategy == "clean" && !keepBlock(name) {
-				continue
-			}
-			doc, err := os.ReadFile(filepath.Join(xmlDir, name+".xml"))
+		names, err := settings.BlockNames(xmlDir)
+		if err != nil {
+			return nil, err
+		}
+		if len(names) == 0 {
+			return nil, fmt.Errorf("no %s documents in %s", settings.Ext, xmlDir)
+		}
+		docs := map[string][]byte{}
+		for _, name := range names {
+			doc, err := os.ReadFile(filepath.Join(xmlDir, name+settings.Ext))
 			if err != nil {
 				return nil, fmt.Errorf("reading block %q: %w", name, err)
 			}
-			wrapped, err := scimitar.Build(doc, scimitar.CompressionLZO2A)
+			docs[name] = doc
+		}
+
+		dropped := map[string]bool{}
+		if strategy == "clean" {
+			dropped = degradedModes(docs, bricks)
+			warnUnbuildable(docs["gamemodemanagermulti"], dropped)
+		}
+
+		for _, name := range names {
+			if !keepBlock(name, dropped) {
+				continue
+			}
+			wrapped, err := scimitar.Build(docs[name], scimitar.CompressionLZO2A)
 			if err != nil {
 				return nil, fmt.Errorf("wrapping block %q: %w", name, err)
 			}
