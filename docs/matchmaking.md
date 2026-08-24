@@ -48,10 +48,11 @@ The picker is the function at `0x11e054`–`0x11ea84`, identified by the `playNo
 **Uniform random, one draw per menu entry, no server involvement.** It is not a rotation, not a
 cycle, and not level-ordered. Backing out of the menu and re-entering is what draws a new one.
 
-**The settings archive controls the candidate pool.** This is the one lever the server has over mode
-selection without deviating from client semantics: the modes listed in `gamemodemanagermulti.xml`
-and their `PlayNowMinimumLevel` values are exactly the set the draw picks from. A narrower list
-makes two clients likelier to draw the same mode.
+**The settings archive controls the candidate pool.** The modes listed in `gamemodemanagermulti.xml`
+and their `PlayNowMinimumLevel` values are exactly the set the draw picks from, so what the server
+serves decides what a player can be assigned. This is a property of the client, recorded because it
+explains the draw — not a proposal to narrow the list, which would be an editorial decision about
+what players are offered.
 
 The map shown beside the mode is not chosen here — there is no second draw in this function. See
 [open questions](#open-questions).
@@ -238,8 +239,9 @@ carries `attr0x68`.
   requirement. Relaxing it would let cross-mode clients meet, and the joiner is built to adopt the
   host's mode and map — but it cannot be scoped to one public queue, and what the joiner ultimately
   *loads* is not determined (see below).
-- The settings archive is the supported lever on mode selection: the candidate pool for the draw is
-  whatever `gamemodemanagermulti.xml` lists that the player's level allows.
+- The candidate pool for the draw is whatever `gamemodemanagermulti.xml` lists that the player's
+  level allows, so the served archive bounds which modes a player can be assigned. What belongs in
+  that list is an editorial question about the service, not a matchmaking fix.
 - `0x69`/`0x6A` are the searching player's **own** band, widened by the ladder — `services.md` records
   their matching semantics as unconfirmed, and this narrows it: the query is describing the searcher,
   so a server filtering on them would compare them against the session's own `AttrLevelBand`

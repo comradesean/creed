@@ -1223,9 +1223,10 @@ is at or below the player's level (`0x5654b8`), draws an index from an LCG
 (`state*1664525 + 1013904223`, state at `0x23572c0+4`) at `0x11e0d8`–`0x11e13c`, rerolls while the
 id is 5, and stores the result at `0x11e168`. One draw per menu entry.
 
-**The settings archive therefore controls the candidate pool**, through the level gate. That is a
-lever: a narrower mode list in `gamemodemanagermulti.xml` makes two clients more likely to draw
-the same mode, without any deviation from client semantics.
+**The settings archive therefore controls the candidate pool**, through the level gate — what the
+server serves bounds what the draw can pick. Narrowing the list was raised as a way to make two
+clients likelier to agree and **rejected**: it works by reducing what players are offered, which is
+a change to the service rather than a matchmaking fix.
 
 ### The four menu entries, on the wire
 
@@ -1261,8 +1262,13 @@ with `0x6D=7`).
 PLAYER MATCH. The request carries the mode but never its provenance, and the server cannot see a
 player-chosen mode differently from a randomly drawn one. Whether PLAYER MATCH lets the player
 choose the mode at all is **not determined** -- the task constructor at `0x150d74` reads the value
-from a manager object's `selectionObj+92`, and that field's write site was not found. The
-decision taken was to relax nothing and use the settings-archive lever instead.
+from a manager object's `selectionObj+92`, and that field's write site was not found.
+
+**The decision taken was to change nothing.** `AttrGameMode` stays an exact match, because the
+scoping that would keep PLAYER MATCH out of a relaxation does not exist on the wire; and narrowing
+the served mode list was rejected as well, for the reason above. Two clients drawing different modes
+still never meet, and that is shipped client behaviour rather than a defect this server can fix
+without changing what the client is offered or what it asked for.
 
 ### `AttrGameMode` 12 is Manhunt
 
