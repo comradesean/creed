@@ -22,27 +22,51 @@ func loadSchema(t *testing.T) (*schema.Schema, map[string]bool) {
 	return s, b
 }
 
-// The tree we actually ship must validate clean, or the validator is telling
-// us something we are ignoring.
-func TestShippedTreeValidatesClean(t *testing.T) {
-	s, bricks := loadSchema(t)
+// Every per-build tree we actually ship must validate clean against the brick
+// set of the client build its directory names, or the validator is telling us
+// something we are ignoring.
+func TestShippedTreesValidateClean(t *testing.T) {
+	s, _ := loadSchema(t)
+	defaultBricks := filepath.Join("..", "..", "docs", "client-gamebricks.txt")
 
-	r, err := Validate(filepath.Join("..", "..", "runtime", "assets", "gamesettings"), s, bricks)
+	root := filepath.Join("..", "..", "runtime", "assets", "gamesettings")
+	entries, err := os.ReadDir(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range r.Diagnostics {
-		t.Errorf("%s", d)
+	validated := 0
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		dir := filepath.Join(root, e.Name())
+		bricks, err := LoadBricksFor(dir, defaultBricks)
+		if err != nil {
+			t.Fatalf("%s: %v", e.Name(), err)
+		}
+		r, err := Validate(dir, s, bricks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range r.Diagnostics {
+			t.Errorf("%s: %s", e.Name(), d)
+		}
+		if r.Blocks == 0 {
+			t.Errorf("%s: no blocks were validated", e.Name())
+		}
+		validated++
 	}
-	if r.Blocks == 0 {
-		t.Fatal("no blocks were validated")
+	if validated == 0 {
+		t.Fatal("no build directories were validated")
 	}
 }
 
-// copyTree makes an editable copy so a test can break one thing.
+// copyTree makes an editable copy of the 1.0 build so a test can break one
+// thing.
 func copyTree(t *testing.T) string {
 	t.Helper()
-	src := filepath.Join("..", "..", "runtime", "assets", "gamesettings")
+	src := filepath.Join("..", "..", "runtime", "assets", "gamesettings",
+		"gamesettings_C50049_D50041_S6155")
 	dst := t.TempDir()
 
 	entries, err := os.ReadDir(src)

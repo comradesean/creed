@@ -47,7 +47,8 @@ The object identifiers removed here were:
 
 ## Restoring one
 
-Copy its two documents back into `runtime/assets/gamesettings/`, re-add both entries to
+Copy its two documents into the 1.0 build tree,
+`runtime/assets/gamesettings/gamesettings_C50049_D50041_S6155/`, re-add both entries to
 `gamemodemanagermulti.xml` with the identifier above, and bump both `Array_Size` values. Add the name
 to `cleanModes` and `blockNames` in `cmd/tools/cxbgen` as well, which keeps its own list.
 

@@ -110,7 +110,8 @@ entry appear at all. The server answers protocol `0x79`, and the Venetian and Me
 through the game's own code path rather than by editing a save. See [facebook.md](facebook.md).
 
 The settings archive is authored here rather than borrowed: the server builds it from
-[`../runtime/assets/gamesettings/`](../runtime/assets/gamesettings) at startup, compresses it with the game's own
+the per-build source trees under [`../runtime/assets/gamesettings/`](../runtime/assets/gamesettings)
+at startup (one archive per client build, answered by requested name), compresses it with the game's own
 codec, and the whole format round-trips byte for byte against a PC 1.05 reference archive (not
 shipped at a fixed path in this repo; point `ACB_CXB_REFERENCE` at one to re-verify -- see
 [`internal/settings/reference_test.go`](../internal/settings/reference_test.go)).

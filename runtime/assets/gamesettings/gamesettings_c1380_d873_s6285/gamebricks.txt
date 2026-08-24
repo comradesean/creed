@@ -1,0 +1,92 @@
+Game bricks in the PS3 01.05 title update client (mp_scimitar_fin.elf,
+ChangeList 60257, MD5 45da115c8b9f8b2a88123a15f1577143), extracted as the
+distinct GBrick_ literals in the executable -- the same method that produced
+docs/client-gamebricks.txt for 1.0. This is the brick set the client this
+directory serves can actually build; the validator reads this file in place
+of the 1.0 list because it sits beside the sources.
+
+83 bricks:
+
+    GBrick_AbilityManager
+    GBrick_AbilitySetSelection
+    GBrick_ActivatePendingCatsMiceLoop
+    GBrick_ActivatePendingTeamLoop
+    GBrick_AssassinFeedback
+    GBrick_AttackFeedback
+    GBrick_BlendedScore
+    GBrick_BlockPlayer
+    GBrick_BloodBath
+    GBrick_CheckNumberOfPlayers
+    GBrick_ChooseAttackTeam
+    GBrick_ChooseVipSkins
+    GBrick_ClearKillerLoop
+    GBrick_ContractInitiator
+    GBrick_ContractOnMe
+    GBrick_Controls
+    GBrick_Delay
+    GBrick_DestroyTeams
+    GBrick_EndGameScores
+    GBrick_Escape
+    GBrick_ExtendedHud
+    GBrick_FlushSelections
+    GBrick_FreeRun
+    GBrick_GameStarter
+    GBrick_GameState
+    GBrick_GetRanking
+    GBrick_HudFeedback
+    GBrick_InteractionManager
+    GBrick_KillsCounter
+    GBrick_LessFrustratingTarget
+    GBrick_LockTargetSelection
+    GBrick_LogicAndOnEvent
+    GBrick_LoseContractFeedback
+    GBrick_MPMessages
+    GBrick_MapInfo
+    GBrick_Matchmaking
+    GBrick_MessageLog
+    GBrick_MidGameScores
+    GBrick_MidGameScoresNotifier
+    GBrick_PickupFeedback
+    GBrick_PickupObjectManager
+    GBrick_PlayerDetector
+    GBrick_PlayerInfo
+    GBrick_PlayerListExtended
+    GBrick_PlayerReady
+    GBrick_PoisonFeedback
+    GBrick_RequestRespawnWhileHumiliated
+    GBrick_Respawn
+    GBrick_Round
+    GBrick_Score
+    GBrick_ScoreChase
+    GBrick_ScoreCommon
+    GBrick_ScoreKill
+    GBrick_ScoreSession
+    GBrick_ScoreVIP
+    GBrick_SelectBestTargetCatsMice
+    GBrick_SelectBestTargetTeamWanted
+    GBrick_SelectTarget
+    GBrick_SelectTargetByMenu
+    GBrick_SelectTargetCatsMiceLoop
+    GBrick_SelectTargetSimpleLoop
+    GBrick_SelectTargetTeamLoop
+    GBrick_SelectTeams
+    GBrick_SelectVIPTarget
+    GBrick_SendRanking
+    GBrick_SetAttackingTeamLoop
+    GBrick_SimpleRadar
+    GBrick_SkinSelection
+    GBrick_SpawnVIPs
+    GBrick_TargetFeedback
+    GBrick_TargetInfo
+    GBrick_TeamSelection
+    GBrick_TeammateAssassinFeedback
+    GBrick_TeammateFeedback
+    GBrick_TeammateLockFeedback
+    GBrick_ThreatMeter
+    GBrick_Timer
+    GBrick_Tips
+    GBrick_VIPFeedback
+    GBrick_VIPReactionPackChanger
+    GBrick_VipAssassinFeedback
+    GBrick_VipWayFeedback
+    GBrick_VoiceChatRules

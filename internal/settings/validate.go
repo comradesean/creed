@@ -415,14 +415,12 @@ func validateModeList(r *Report, dir string, present map[string]bool) {
 	}
 }
 
-// LoadBricks reads the game brick names this build knows from
-// docs/client-gamebricks.txt (callers pass its path). It takes every GBrick_
-// word between the prose headings "Brick names present in 1.0" and "Brick
-// names the 1.05", so only the 1.0 set is loaded -- the retail 1.0 PS3 client
-// is what this server serves, and a brick only 1.05 knows is one its factory
-// cannot build. Those two heading strings are load-bearing: rewording them in
-// the notes breaks this parser, which fails loudly rather than returning an
-// empty set.
+// LoadBricks reads the game brick names a client build knows. Two file shapes
+// are accepted: docs/client-gamebricks.txt, whose prose headings "Brick names
+// present in 1.0" and "Brick names the 1.05" scope the read to the 1.0
+// client's own section, and a plain list of GBrick_ names -- the per-build
+// gamebricks.txt a source directory can carry for the client build it serves.
+// A brick outside the loaded set is one that client's factory cannot build.
 func LoadBricks(path string) (map[string]bool, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -430,10 +428,14 @@ func LoadBricks(path string) (map[string]bool, error) {
 	}
 	text := string(raw)
 
+	// The 1.0 notes file lists the client's bricks in one section and the
+	// bricks it lacks in another, so only its own section may be read. A file
+	// without the headings is a plain list -- the per-build layout's own
+	// gamebricks.txt -- and every name in it counts.
 	start := strings.Index(text, "Brick names present in 1.0")
 	end := strings.Index(text, "Brick names the 1.05")
 	if start < 0 || end < 0 || end < start {
-		return nil, fmt.Errorf("settings: %s does not have the expected brick sections", path)
+		start, end = 0, len(text)
 	}
 
 	out := map[string]bool{}
@@ -444,4 +446,20 @@ func LoadBricks(path string) (map[string]bool, error) {
 		return nil, fmt.Errorf("settings: no brick names found in %s", path)
 	}
 	return out, nil
+}
+
+// BricksName is the per-build brick list a source directory can carry.
+const BricksName = "gamebricks.txt"
+
+// LoadBricksFor loads the brick set for one source directory: the directory's
+// own gamebricks.txt when it has one, the default list otherwise. The brick
+// set belongs to the client build an archive is served to, which is exactly
+// what a per-build directory's name encodes, so the list rides in the
+// directory rather than in a lookup table somewhere else.
+func LoadBricksFor(dir, defaultPath string) (map[string]bool, error) {
+	own := filepath.Join(dir, BricksName)
+	if _, err := os.Stat(own); err == nil {
+		return LoadBricks(own)
+	}
+	return LoadBricks(defaultPath)
 }

@@ -1,83 +1,57 @@
-# PC 1.05 settings — held for version selection
+# PC 1.05 settings — now in service; the degraded variants remain here
 
-The 28 documents in `gamesettings/` are the settings archive from the **PC v1.05** build, decoded and
-untouched. They are kept here because `runtime/assets/gamesettings/` is about to be edited against the PS3
-`BLUS30537` v1.0 client, and this is the only copy of the 1.05 data anyone has.
+The 28-document settings tree that used to sit here — the **PC v1.05** archive decoded and
+untouched — moved into service on 2026-08-24 as
+`runtime/assets/gamesettings/gamesettings_c1380_d873_s6285/`, when the server learned to build one
+archive per client build and answer each request by the exact name it asks
+(`internal/services/persistentstore.go`; the layout is described in `.env.example` under
+`ACB_SETTINGS`). Two of its documents were dropped on the way in: `gamemode_free.xml` and
+`gamemodeparams_free.xml`, because the validator proved what the old copy of this README only
+suspected — `free` is absent from **1.05's own** `gamemodemanagermulti` mode list too, so those
+blocks are never requested by any known build. Git history holds them.
 
-Nothing here is served. Nothing here is built. It is a reference set, waiting for the day the server
-supports more than one build.
+What remains here is `degraded-modes/`: the four new-mode documents (`assassinate`, `catsmice`,
+`pacman`, `teamvip`) pre-stripped of the fifteen bricks the **1.0** client lacks, for the day
+someone decides to offer those modes to a 1.0 client. They are not needed for a 01.05 client — the
+PS3 01.05 executable has all fifteen bricks (`docs/findings-log.md`, 2026-08-24 entry), so the
+full-fat tree serves it undegraded.
 
-## Why a server would ever need both
+## How the two builds are answered now
 
-The client asks for its archive by exact name, and the name encodes its own network replication
-schema version:
-
-```
-PS3 BLUS30537 v1.0   gamesettings_C50049_D50041_S6155.cxb
-PC v1.05             gamesettings_c1380_d873_s6285.cxb
-```
-
-`internal/services/persistentstore.go` already matches on the exact name and falls back to the first
-`*.cxb` in the directory when it misses. Serving both builds properly means holding one archive per
-name and never falling back — the fallback is a convenience for development and would hand a PC
-client a PS3 archive.
-
-## What actually differs between the two builds
-
-Less than you would expect, and the difference is not in the schema.
-
-**The reflection schema is identical.** Every class, every member, same order. So the eighteen
-reflection blocks — the eight managers and the ten `gamemodeparams_*` — are portable between builds
-as they stand. That is established in `docs/game-data.md`.
-
-**The game-mode content is not.** Fifteen of the seventy-seven `GBrick_*` types the 1.05 modes
-reference are absent from the 1.0 executable:
+The client asks for its archive by exact name, and the name encodes its own build:
 
 ```
-GBrick_BlendedScore          GBrick_ChooseAttackTeam    GBrick_ChooseVipSkins
-GBrick_ContractInitiator     GBrick_PickupFeedback      GBrick_PlayerDetector
-GBrick_RequestRespawnWhileHumiliated                    GBrick_ScoreVIP
-GBrick_SetAttackingTeamLoop  GBrick_SimpleRadar         GBrick_SpawnVIPs
-GBrick_ThreatMeter           GBrick_VIPReactionPackChanger
-GBrick_VipAssassinFeedback   GBrick_VipWayFeedback
+PS3 BLUS30537 v1.0    gamesettings_C50049_D50041_S6155.cxb   → built from gamesettings_C50049_D50041_S6155/
+PC v1.05              gamesettings_c1380_d873_s6285.cxb      → built from gamesettings_c1380_d873_s6285/
+PS3 01.05 (expected)  gamesettings_C60257_D…_S….cxb          → not yet catalogued
 ```
 
-They affect four modes: `assassinate`, `catsmice`, `pacman`, `teamvip`. Six are clean:
-`advteamwanted`, `advwanted`, `free`, `teamwanted`, `vip`, `wanted_2`.
+Matching is case-insensitive. A `.cxb` file dropped beside the source folders answers requests for
+its own name when no folder was built for it, read at request time as-is — so a finished archive
+can be served under a new name without a restart or a decode. A request naming no catalogued build
+— the PS3 01.05 client's first contact — is served the build with the highest S number (today the s6285 tree, which is the right
+content for it) and logged with a warning carrying the requested name. Once that name is known,
+renaming the source directory to it (or adding a directory under it) makes the answer exact; that
+is the remaining step of version selection, plus the matchmaking-side filter that keeps the two
+populations from seeing each other's sessions.
 
-This is **not fatal**, which was only established recently. An unknown `GBrick_*` element is dropped
-silently by the factory lookup at `0x5231f4` and the mode still loads with fewer bricks. So the 1.05
-modes are serviceable on 1.0; they simply lose those behaviours. Whether the resulting modes are
-*playable* is untested.
+Each build directory may carry a `gamebricks.txt` naming the bricks its client's executable has;
+the s6285 tree carries the 83-brick 01.05 set extracted from the update executable, and a directory
+without one is validated against the 1.0 list in `docs/client-gamebricks.txt`.
 
-The 1.0 build also has twenty bricks the 1.05 content never uses, which is what a refactor between
-builds looks like — and which is the interesting direction: a 1.0-native mode could use them.
+## A caution on what "the 1.0 tree" contains
 
-**`free` is dead on 1.0.** `gamemodemanagermulti` names nine modes and `free` is not among them, so
-`gamemode_free.xml` and `gamemodeparams_free.xml` are never requested. They are retained here because
-they may well be live on 1.05, where the mode list could differ.
-
-## What version selection would need
-
-1. One archive per build name in the store, and the fallback in `persistentstore.go` removed or made
-   opt-in.
-2. A per-build source directory, so `runtime/assets/gamesettings/` becomes a 1.0 tree and this becomes the
-   1.05 tree, both buildable by the same tool.
-3. A per-build brick list. `docs/client-gamebricks.txt` is the 1.0 executable's set. The PS3 01.05
-   executable's set has now been checked (`docs/findings-log.md`, 2026-08-24 entry): all fifteen
-   bricks these modes need are present there, so on a 01.05 client these modes run **undegraded**.
-   Sixteen 1.0-only bricks were dropped in the same refactor, so degradation runs the other way too:
-   a 1.0-native mode leaning on those would lose behaviours on 01.05.
-4. A decision on the four affected modes **when served to a 1.0 client**: ship them degraded, repair
-   them against 1.0 bricks, or drop them from `gamemodemanagermulti` — bearing in mind that dropping
-   a mode from that list is the supported way, since a mode listed there **must** have its block or
-   the whole settings load fails. For a 01.05 client no decision is needed; the modes are whole.
+`gamesettings_C50049_D50041_S6155/` is edited against the 1.0 client, but its provenance is this
+same PC 1.05 archive (the server originally served that archive relabelled as the PS3 one). It
+therefore carries update-era content the retail 1.0-era service never offered — the observed case
+is `advteamwanted` (Advanced Alliance), a mode the Animus Project updates introduced, which our 1.0
+tree lists and our 1.0 client demonstrably plays. Whether to prune such modes from the 1.0 tree for
+fidelity, or keep them as a bonus, is an open editorial decision, not a correctness bug.
 
 ## Provenance
 
-Decoded from `gamesettings_c1380_d873_s6285.cxb`, the PC v1.05 archive. That specific file no longer
-sits anywhere in this repo -- it briefly lived under a since-removed `store/` directory, both under
-its own name and renamed to the PS3 name (`gamesettings_C50049_D50041_S6155.cxb`) to confirm the two
-were **byte-identical**, i.e. the server was once serving the PC archive relabelled as the PS3 one. A
-byte-identical copy still exists at `ref/acb-rdv/ACB RDV/bin/x86/Release/gamesettings_c1380_d873_s6285.cxb`,
-and `ACB_CXB_REFERENCE` (see `internal/settings/reference_test.go`) can point at it to re-verify.
+Decoded from `gamesettings_c1380_d873_s6285.cxb`, the PC v1.05 archive. A byte-identical copy
+exists at `ref/gamesettings_c1380_d873_s6285.cxb` (and another under
+`ref/acb-rdv/ACB RDV/bin/x86/Release/`), and `ACB_CXB_REFERENCE` (see
+`internal/settings/reference_test.go`) can point at it — with an absolute path; the tests run from
+the package directory — to re-verify format, codec and schema against the real file.

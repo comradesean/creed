@@ -787,49 +787,26 @@ func resolveSettingsArchive(settingsPath string, settingsIsDir bool, store *serv
 	case settingsIsDir:
 		dir := services.ResolveDir(settingsPath)
 
-		// Validate before building. Almost every way of breaking these
-		// documents is silent -- a misspelt field binds to a hash matching
-		// nothing, an unknown brick is dropped by the factory, a block named
-		// for no class is never requested -- so the archive would build and
-		// serve and the game would simply behave differently from the file.
-		// Resolve the notes the same way the settings and store directories are
-		// resolved. A relative path against the working directory alone means
-		// running the server from elsewhere silently drops validation, and the
-		// only symptom is a warning nobody reads.
-		docs := services.ResolveDir("docs")
-		if s, err := schema.Load(filepath.Join(docs, "client-schema.txt")); err == nil {
-			bricks, _ := settingsbuild.LoadBricks(filepath.Join(docs, "client-gamebricks.txt"))
-			report, err := settingsbuild.Validate(dir, s, bricks)
-			if err != nil {
-				return fmt.Errorf("validating %s: %w", dir, err)
-			}
-			for _, d := range report.Diagnostics {
-				if d.Severity == settingsbuild.Error {
-					log.Error("settings", "block", d.Block, "field", d.Field, "problem", d.Message, "why", d.Why)
-				} else {
-					log.Warn("settings", "block", d.Block, "field", d.Field, "problem", d.Message, "why", d.Why)
+		// A directory of per-build subdirectories, each named for the archive
+		// item its client requests (gamesettings_C<n>_D<n>_S<n>, extension
+		// optional), builds one archive per name. A directory of bare block
+		// documents remains the single anonymous build it always was.
+		if builds, err := settingsBuildDirs(dir); err != nil {
+			return err
+		} else if len(builds) > 0 {
+			for _, sub := range builds {
+				if err := buildSettingsDir(sub, store, log, filepath.Base(sub)); err != nil {
+					return err
 				}
 			}
-			if !report.OK() {
-				return fmt.Errorf("%s has %d error(s); refusing to serve settings the client would misread",
-					dir, report.Errors())
-			}
-			log.Info("settings validated", "dir", dir, "blocks", report.Blocks,
-				"warnings", len(report.Diagnostics))
-		} else {
-			log.Warn("settings not validated; the reflection schema could not be read",
-				"err", err, "consequence", "a misspelt field or a bad value will be served in silence")
+			log.Info("built settings archives per client build",
+				"from", dir, "archives", store.BuiltNames())
+			break
 		}
 
-		built, err := settingsbuild.BuildCompressed(dir)
-		if err != nil {
-			return fmt.Errorf("building the settings archive from %s: %w "+
-				"(set %s to a .cxb file to serve one directly instead)", dir, err, EnvSettings)
+		if err := buildSettingsDir(dir, store, log, ""); err != nil {
+			return err
 		}
-		store.SetBuilt(built.Data, dir)
-		log.Info("built the settings archive",
-			"from", dir, "blocks", len(built.Blocks),
-			"bytes", len(built.Data), "trailer", built.TrailerID)
 
 	default:
 		// A single file: it is already a finished archive, not something to
@@ -859,6 +836,85 @@ func resolveSettingsArchive(settingsPath string, settingsIsDir bool, store *serv
 			"fix", fmt.Sprintf("set %s to a directory of block documents or a .cxb file", EnvSettings))
 	}
 	return nil
+}
+
+// settingsBuildDirs lists the per-build source directories under dir: the
+// subdirectories named like a settings archive item. A directory with none is
+// a flat tree of block documents, the layout this server started with.
+func settingsBuildDirs(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("reading settings directory %s: %w", dir, err)
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() && services.IsSettingsArchiveName(e.Name()) {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	return out, nil
+}
+
+// buildSettingsDir validates and builds one source directory, installing the
+// result under name -- or as the anonymous catch-all build when name is empty.
+func buildSettingsDir(dir string, store *services.PersistentStore, log *slog.Logger, name string) error {
+	// Validate before building. Almost every way of breaking these
+	// documents is silent -- a misspelt field binds to a hash matching
+	// nothing, an unknown brick is dropped by the factory, a block named
+	// for no class is never requested -- so the archive would build and
+	// serve and the game would simply behave differently from the file.
+	// Resolve the notes the same way the settings and store directories are
+	// resolved. A relative path against the working directory alone means
+	// running the server from elsewhere silently drops validation, and the
+	// only symptom is a warning nobody reads.
+	docs := services.ResolveDir("docs")
+	if s, err := schema.Load(filepath.Join(docs, "client-schema.txt")); err == nil {
+		bricks, _ := settingsbuild.LoadBricksFor(dir, filepath.Join(docs, "client-gamebricks.txt"))
+		report, err := settingsbuild.Validate(dir, s, bricks)
+		if err != nil {
+			return fmt.Errorf("validating %s: %w", dir, err)
+		}
+		for _, d := range report.Diagnostics {
+			if d.Severity == settingsbuild.Error {
+				log.Error("settings", "block", d.Block, "field", d.Field, "problem", d.Message, "why", d.Why)
+			} else {
+				log.Warn("settings", "block", d.Block, "field", d.Field, "problem", d.Message, "why", d.Why)
+			}
+		}
+		if !report.OK() {
+			return fmt.Errorf("%s has %d error(s); refusing to serve settings the client would misread",
+				dir, report.Errors())
+		}
+		log.Info("settings validated", "dir", dir, "blocks", report.Blocks,
+			"warnings", len(report.Diagnostics))
+	} else {
+		log.Warn("settings not validated; the reflection schema could not be read",
+			"err", err, "consequence", "a misspelt field or a bad value will be served in silence")
+	}
+
+	built, err := settingsbuild.BuildCompressed(dir)
+	if err != nil {
+		return fmt.Errorf("building the settings archive from %s: %w "+
+			"(set %s to a .cxb file to serve one directly instead)", dir, err, EnvSettings)
+	}
+	if name == "" {
+		store.SetBuilt(built.Data, dir)
+	} else {
+		store.AddBuilt(name, built.Data, dir)
+	}
+	log.Info("built the settings archive",
+		"from", dir, "serves", nameOrAny(name), "blocks", len(built.Blocks),
+		"bytes", len(built.Data), "trailer", built.TrailerID)
+	return nil
+}
+
+// nameOrAny labels a build for the log: the item name it answers to, or the
+// catch-all.
+func nameOrAny(name string) string {
+	if name == "" {
+		return "any settings request"
+	}
+	return name
 }
 
 // startEndpoints runs the auth and rdv endpoints -- the two UDP ports the

@@ -53,7 +53,7 @@ them, which took listing all 38 plus a structural scan of every byte to establis
 
 `gamesettings_C50049_D50041_S6155.cxb`, delivered by the server, never present on the disc. Three
 layers: directory, per-block Scimitar/LZO2A container, XML. Format in
-[`game-data.md`](game-data.md); decoded documents in [`../runtime/assets/gamesettings/`](../runtime/assets/gamesettings).
+[`game-data.md`](game-data.md); decoded documents in the per-build trees under [`../runtime/assets/gamesettings/`](../runtime/assets/gamesettings).
 
 **Answers:** the multiplayer content vocabulary — game modes, abilities, maps, scoring — and, by
 cross-referencing its `propertyName` attributes against the client's reflection table, confirmation
@@ -191,8 +191,8 @@ finds none of them. Search case-insensitively first (`grep -i`), then narrow.
 nothing for `-c` and `-l`. This looks exactly like "no matches".
 
 ```
-grep -c  OasisLineID runtime/assets/gamesettings/scorebonusmanager.xml   # prints nothing
-grep -ac OasisLineID runtime/assets/gamesettings/scorebonusmanager.xml   # 82
+grep -c  OasisLineID runtime/assets/gamesettings/gamesettings_C50049_D50041_S6155/scorebonusmanager.xml   # prints nothing
+grep -ac OasisLineID runtime/assets/gamesettings/gamesettings_C50049_D50041_S6155/scorebonusmanager.xml   # 82
 ```
 
 **Always pass `-a`.** Treat a zero result from a `grep` without `-a` as no result at all.
@@ -629,7 +629,8 @@ route to the 28 statistic part identifiers recorded as *not established* in
 
 ### The corpus to resolve
 
-Five of the 28 decoded blocks in [`../runtime/assets/gamesettings/`](../runtime/assets/gamesettings) carry them —
+Five of the decoded blocks (in the per-build trees under
+[`../runtime/assets/gamesettings/`](../runtime/assets/gamesettings)) carry them —
 **1872 values in total**, all within `294822`–`321075`:
 
 | Block | `OasisLineID` values |
