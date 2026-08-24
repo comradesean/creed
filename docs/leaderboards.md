@@ -211,7 +211,16 @@ Its `B` values were 12, 4, 25, 13 and 17 — all five of which also appear under
 only under RANKED are `B` = 2 and 3, along with the four rewritten rows. So `B` names a column in a
 vocabulary the two menus share, and the ranked table carries a few the player table does not.
 
-TEMPLAR GRADE PYRAMID has not been opened yet.
+**TEMPLAR GRADE PYRAMID asks this server for nothing.** Its FREE FOR ALL and ALL MODES views were
+opened on 2026-08-24 and produced **no RMC traffic of any kind** — not on `0x6C`, not on `0x70`, not
+on anything: the last call of the session was the news poll that followed the previous menu, over a
+minute earlier. The screen is drawn from what the client already holds, so a server has nothing to
+implement for it. `TaskRDV_GetRankingMetasession` was the standing lead and is refuted for this
+screen.
+
+Two limits on that: only the unlocked views were opened, since the grades the player has not earned
+are locked, and this was one session on a client that had already submitted stats — a first-run
+client with nothing cached was not tried.
 
 ## What to do next
 
