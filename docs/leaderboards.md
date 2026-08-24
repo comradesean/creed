@@ -176,31 +176,36 @@ carrying the friend list inline:
 So the client resolves who your friends are and names them; the server ranks that set. The query
 element is two `u32`s, which confirms the `+4`/`+8` reading taken from the marshaller.
 
-**The boards, as observed.** `A` is 11 for the seven ordinary boards and `B` selects the column;
-four rows arrive rewritten, exactly as the queue function at update `0x255838` predicted — menu rows
-7 to 10 becoming `A` = 3, 13, 23, 33 with `B` reset to 1:
+**`(A, B)` is not a board identifier. It is `(statistic, part)`** — the same pair
+`ReadPlayerStats` already speaks, documented in [`field-semantics.md`](field-semantics.md). Each
+board ranks players by one statistic part, and the parts are ones this server already records:
 
-| Order clicked | A | B |
-|---|---|---|
-| 1 | 11 | 2 |
-| 2 | 11 | 3 |
-| 3 | 11 | 12 |
-| 4 | 11 | 4 |
-| 5 | 11 | 25 |
-| 6 | 11 | 13 |
-| 7 | 11 | 17 |
-| 8 | **3** | 1 |
-| 9 | **13** | 1 |
-| 10 | **23** | 1 |
-| 11 | **33** | 1 |
+| Board (RANKED, in menu order) | A | B | The part being ranked |
+|---|---|---|---|
+| ALL-TIME SCORE | 11 | 2 | All-Time Score |
+| AVERAGE SCORE PER SESSION | 11 | 3 | All-Time Score ÷ Sessions Played |
+| KILLS/DEATHS RATIO | 11 | 12 | Kills ÷ Deaths, lifetime |
+| BEST SESSION SCORE | 11 | 4 | Best Session Score |
+| CHASE AND ESCAPE | 11 | 25 | Chases Won ÷ Chases Triggered |
+| KILLS | 11 | 13 | All-Time Kills |
+| STUNS | 11 | 17 | All-Time Stuns |
+| TEMPLAR GRADE LEADERBOARD → FREE FOR ALL MODES | **3** | 1 | statistic 3, part 1 |
+| TEMPLAR GRADE LEADERBOARD → CO-OP MODES | **13** | 1 | statistic 13, part 1 |
+| TEMPLAR GRADE LEADERBOARD → TEAM MODES | **23** | 1 | statistic 23, part 1 |
+| TEMPLAR GRADE LEADERBOARD → ALL MODES | **33** | 1 | statistic 33, part 1 |
 
-Both scopes produced the same eleven pairs, so `(A, B)` names the board and nothing else.
+Read that way, the queue function's "rewrite" at update `0x255838` stops being a special case: the
+templar entry has four children of its own, and choosing one selects a different **statistic** —
+3, 13, 23, 33, spaced by ten, one per mode class — rather than a different part of the ranked one.
+Part 1 is that statistic's primary value, the way statistic 1 part 1 is Experience.
 
-**Which board is which is not yet recorded.** Eleven selections were made against eight menu entries,
-so the mapping from these pairs to ALL-TIME SCORE, AVERAGE SCORE PER SESSION, KILLS/DEATHS RATIO,
-BEST SESSION SCORE, CHASE AND ESCAPE, KILLS, STUNS and TEMPLAR GRADE LEADERBOARD cannot be assigned
-from click order alone — the four rewritten rows suggest the templar entry opens something with
-several rows of its own. One more pass, naming each board as it is opened, finishes the table.
+It also explains why PLAYER LEADERBOARDS offers fewer boards: its `B` values (12, 4, 25, 13, 17) are
+exactly the parts that exist under statistic 10 as well as 11, while parts 2 and 3 are carried only
+by the ranked statistic.
+
+**What this means for implementing it:** the server does not need a board table. It needs to rank the
+players it has by the `(statistic, part)` the request names, using the values `SendPlayerStats`
+already records, and to answer with the container it already writes for `ReadPlayerStats`.
 
 **PLAYER LEADERBOARDS sends `A` = 10**, observed the same session — the value the request path
 special-cases at update `0x265100`, so that inference is now confirmed. That menu offers **no
