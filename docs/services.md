@@ -185,6 +185,17 @@ when there is no file. Each item carries a title, a body, a link and a date of i
 feed is trimmed to what fits one packet — a fragmented reply that never completes is one of the two
 known ways to hang this client on a loading screen.
 
+**Several items work, and this was checked rather than assumed.** A three-item feed published on
+2026-08-24 appeared as three posts on the news screen, each drawing its own title and its own
+authored date (22/08, 23/08 and 24/08). A date written with a time (`2026-08-23 09:30`) is accepted
+and displayed as the day alone. Before this the server had only ever published one item and the
+screens' page sizes of 10 and 20 were the only reason to think more than one would be shown.
+
+Two things about that feed are **not** established. Whether the list follows file order or sorts by
+date is undetermined — the test feed was written in both orders at once, so its output cannot tell
+them apart; reordering the file settles it. And whether the ticker draws only the first item is
+inferred from its page size of 1, not observed.
+
 A **NewsHeader** is laid out as the client's decoder reads it -- the chain `0x7483C4` → `0x75DF44`,
 where each call to the primitive reader at `0x6E7F48` names its own width:
 
