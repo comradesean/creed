@@ -1152,3 +1152,20 @@ per build with the fallback in `persistentstore.go` retired (exactly the plan
 search results by the tag so the two populations never see each other's sessions. The opaque
 session attributes (`0x64`/`0x70`) are echo-only and cannot be relied on to differ per build,
 though whether they happen to differ is worth one look in live 01.05 traffic.
+
+## The PS3 01.05 client's archive name is `gamesettings_C60257_D50041_S6155.cxb` — 2026-08-24
+
+Observed on first contact, the same day the static diff predicted its shape: the 01.05 client
+requested exactly this name. `C` is the update's code changelist (60257, matching the build
+stamp), and `D50041`/`S6155` are **unchanged from 1.0** — the update shipped no new data
+changelist and no settings-schema bump, which independently corroborates the reflection diff's
+finding that the settings wire format is identical across the two PS3 builds. This settles the
+earlier entry's open guess: the speculation that `S` might follow the PC 1.05 archive's `s6285`
+was wrong — that number belongs to the PC branch's own counters, not to a shared schema
+generation.
+
+Operationally: the client made this request against the pre-restructure server still running from
+the morning, whose anonymous catch-all archive answered every settings name — so that session
+played on the **1.0** settings tree (18 blocks, five modes), which the schema identity made
+work. The 01.05 source tree is now catalogued under the announced name, so a restarted server
+answers 01.05 exactly, with the full ten-mode tree.
