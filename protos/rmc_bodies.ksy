@@ -712,17 +712,22 @@ types:
       runs the header chain (0x1417378, then 0x13e6bc0 for the third string)
       and adds the fourth string at +52 through the qString reader 0x1494370.
       The class is named NewsMessage in the DDL name pool, and the engine event
-      raised when the call completes is OnlineEventGetNewsBodiesFinished, so
-      the fourth string is the item's body by every available signal; no code
-      that draws it has been found.
+      raised when the call completes is OnlineEventGetNewsBodiesFinished. That
+      the fourth string is the item's body was inferred from those two signals
+      and is now **observed**: on 2026-08-24 a feed whose bodies were worded
+      differently from its titles put those bodies on the news screen. The code
+      that draws it has still not been located, so what is established is the
+      behaviour, not the drawing path.
     seq:
       - id: header
         type: news_header
       - id: body
         type: quazal_types::qstring
         doc: |
-          Sent as the same text as the header's, the only text this server
-          has. Must not be empty (the UbiAccountManagement method-5 crash).
+          The item's body, shown on the news screen. This server sends the
+          news file's `body` for the item, which falls back to the title when
+          the file leaves it out. Must not be empty (the UbiAccountManagement
+          method-5 crash).
 
   # ---------------------------------------------------------------- 0x21
   # UbiNews. GetNewsChannel takes no arguments and returns one channel, not a

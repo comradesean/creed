@@ -59,6 +59,12 @@ understood, the body believed to be understood (its purpose is inferred from the
 completion event; no drawing consumer found). `rmc_bodies.ksy` 144→147 rows, 121→123 fully
 understood, 15→16 believed.
 
+**Updated 2026-08-24.** `news_message.body` moves to fully understood: a multi-item feed whose
+bodies were worded differently from their titles put those bodies on the console's news screen, so
+the field's purpose is observed rather than inferred. No drawing code was located — this is a
+behavioural confirmation, which is what §5 asks for when static reading has run out.
+`rmc_bodies.ksy` 123→124 fully understood, 16→15 believed.
+
 Counts are of table rows, not of underlying wire fields — a row that groups several fields sharing
 one piece of evidence (`result_range.offset / size`, an enum's whole named-value set) counts once,
 the same way the punch list and the per-file tables already present them. This is a different, more
@@ -283,7 +289,7 @@ Cross-referenced against `docs/services.md`, `docs/field-semantics.md`, `docs/ac
 | `news_header` | `link` | Fully understood | Notification — opened by the `LinkNewsItem` event. | `.ksy`; `field-semantics.md`:97 |
 | `news_messages_request` | `ids` | Fully understood | Game logic — the identifiers `GetNewsHeaders` minted, echoed back to fetch the items' bodies; filled at the one call site `0x4c4f80`, written by the u32-list writer `0x1ad1fe8`. | `.ksy` inline; `services.md` News §Method 9 |
 | `news_message` | `header` | Fully understood | The same fields as `news_header`, decoded by the same inherited reader (`0x1417378` → `0x13e6bc0`) — the message re-describes the item the header announced. | `.ksy` inline; `services.md` News §Method 9 |
-| `news_message` | `body` | Believed to be understood | Notification — the item's body text, by the class name (`NewsMessage`) and the completion event (`OnlineEventGetNewsBodiesFinished`); decoded at `0x13e6c14`, but nothing that draws it has been found. | `.ksy` inline; `services.md` News §Method 9 |
+| `news_message` | `body` | Fully understood | Notification — the item's body text, shown on the news screen. Inferred from the class name (`NewsMessage`) and the completion event (`OnlineEventGetNewsBodiesFinished`); confirmed on console 2026-08-24 with bodies worded differently from their titles. The drawing code is still unlocated. | `.ksy` inline; `services.md` News §Method 9 |
 | `news_channel_response` | `channel` / `name` / `locale` / `subscribable` | Believed to be understood | Gathering identity/display for the news channel; sample values inferred from the PC reference server. | `services.md`:197-199 (explicitly "taken from the reference server") |
 | `news_channel_response` | `class_name` | Fully understood | Game logic — the client may construct the object from this string; must be exact. | `.ksy` inline; `services.md`:201 |
 | `lookup_np_ids_request` | `principals` | Fully understood | Authentication — list of principal IDs to resolve to PSN identities. | `field-semantics.md`:222-267 |
