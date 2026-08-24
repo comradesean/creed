@@ -1,0 +1,197 @@
+# The leaderboard reads: `HermesPlayerStats` methods 4, 5 and 6
+
+What PROGRESSION → RANKED LEADERBOARDS asks for and what it expects back. None of this is
+implemented yet — the server answers these three `UNIMPLEMENTED`, which is why the screen shows
+"The Assassin's Creed: Brotherhood server is not available at this time."
+
+Addresses are **runtime** (file offset + `0x10000`) unless marked otherwise. Disc addresses are from
+`mp_scimitar_fin.elf` MD5 `eef16992…`; update (01.05) addresses from MD5 `45da115c…`. Both builds
+were read and agree structurally everywhere they were compared; the load-bearing claims were verified
+in the **update** build, which is where the leaderboard menus exist.
+
+## The method names are Ubisoft's
+
+The update build keeps assert strings the disc build strips. `TaskRDV_Statistics.cpp` names five read
+tasks (update file offsets 30898656–30899728; the same tags sit at 30530464–30531528 in the disc
+build):
+
+| Line tag | Task |
+|---|---|
+| Ln 716 | `TaskRDV_ReadPlayerStats` |
+| Ln 728 | `TaskRDV_ReadStatsLeaderboardByRange` |
+| Ln 740 | `TaskRDV_ReadStatsLeaderboardByRangeForPlayer` |
+| Ln 752 | `TaskRDV_ReadStatsLeaderboardByPlayerNames` |
+| Ln 764 | `TaskRDV_ReadStatsLeaderboardFromSlidingTable` |
+
+Each number was pinned by walking allocation tag → constructor → vtable → issue slot → RDVInterface
+wrapper → the marshaller's method-id write (disc addresses):
+
+- **Method 4 = ReadStatsLeaderboardByRange** — alloc tagged Ln 728 at `0x13cff04`, vtable
+  `0x1ff9448`, issue `0x13cf9ec` → wrapper `0x14a8694` → marshaller `0x14b2320`, `li r4,4` at
+  `0x14b2460`.
+- **Method 5 = ReadStatsLeaderboardByRangeForPlayer** — alloc Ln 740 at `0x13cfd68`, ctor
+  `0x13cfb50`, vtable `0x1ff9428`, issue `0x13cf8d4` → wrapper `0x14a85c0` → marshaller `0x14b2078`,
+  `li r4,5` at `0x14b21b8`.
+- **Method 6 = ReadStatsLeaderboardByPlayerNames** — alloc Ln 752 at `0x13d66f4`, ctor `0x13d6100`
+  (vtable `0x1ff9408`), issue `0x13d170c` → wrapper `0x14a8518` → marshaller `0x14b1da0`, `li r4,6`
+  at `0x14b1ee0`.
+- `FromSlidingTable` has **no TOC slot pointing at its tag** in the disc build — no allocation site
+  reaches it. A method-7 response case exists but no caller was found, so method 7 = FromSlidingTable
+  is *inferred* and apparently dead.
+
+These belong to protocol `0x6C`, established rather than assumed: the client built at
+`RDVInterface.cpp` Ln 1024 (`PlayerStatisticsProtocolClient`) registers with `li r5,108` (disc
+`0x14a8d38`/`0x14a8d40`, update `0x14e7c68`); its base constructor (disc `0x14b1b18`, update
+`0x14f05f8`) stores vtable disc `0x1ffc640` / update `0x205cf50`, whose **slot 23 is the response
+dispatcher** (disc `0x14b2ac4`, update `0x14f15a4`).
+
+## Requests — established, read from the marshallers
+
+```
+method 4  ReadStatsLeaderboardByRange(u32 A, u32 B, u32 firstRank, u32 count, i32 x, i32 y)
+method 5  ReadStatsLeaderboardByRangeForPlayer(u32 A, u32 B, string name, u32 count, i32 x, i32 y)
+method 6  ReadStatsLeaderboardByPlayerNames(qlist<query>, qlist<string> names)
+```
+
+Write primitive disc `0x1432608`; qString writer disc `0x149463c`, update `0x14d3624`. These match
+the captured bodies exactly — method 4 `(11, 2, 1, 20, 0, 0)`, method 5
+`(11, 2, "comradesean", 1, 0, 0)`.
+
+- **firstRank / count** on method 4 are the page, established: the UI at disc `0x2589e4`–`0x258a18`
+  passes first = its stored page start and count = `last − first + 1`, and the page-stepping code at
+  `0x258b10`–`0x258b28` computes `((N−1)/pageSize)*pageSize + 1`. Paging arithmetic, base 1.
+- Method 5's **count** occupies the same task field (+528) as method 4's, and every traced UI path
+  passes literal **1** (disc `0x258864`, update `0x2654dc`) — "give me this player's row". The value
+  is established; reading the field as a count for method 5 is positional inference.
+- **x, y** are passed as zero on every path in both builds; the thin wrappers (disc `0x13cf1b8`,
+  `0x13cf3fc`) hard-zero them. What a non-zero value would mean is **not determined**.
+- Method 6's first list element is written by disc `0x14a2a60`: `u32` at +4, `u32` at +8 — the same
+  head as a `ReadPlayerStats` `StatQuery`. Reading it as StatQuery is inferred from shape. This is
+  **the ReadPlayerStats request plus a list of names**, which is what a FRIENDS board needs; that
+  FRIENDS uses method 6 is inferred and has never been observed on the wire.
+
+## Replies — established, read from the dispatcher and element readers
+
+The dispatcher switches on `methodID − 1` across 12 cases (disc `0x14b2ac4`, table `0x14b2b58`;
+update `0x14f15a4`, table `0x14f1638`):
+
+| Methods | Reply |
+|---|---|
+| 1, 2, 9, 10 | nothing |
+| 3, 7 | `qlist<PlayerStatisticInfo>` |
+| **4, 5, 6** | **`qlist<PlayerStatisticInfo>`, then one `u32`** |
+| 8 | a list of 28-byte elements (not pursued) |
+| 11, 12 | `qlist<(u32, string, u32, u32)>` then `u32` (element reader disc `0x14b36e0`) |
+
+**Methods 4, 5 and 6 share one case** (disc `0x14b2b88`, update `0x14f1668`). Out-param 0 goes
+through the list reader (disc `0x1b0c690`, update `0x1b61c98`) whose per-element reader is **the same
+container decoder `ReadPlayerStats` uses** — disc `0x14b377c`, update `0x14f225c` — and out-param 1
+is a single 4-byte read (disc `0x14b2be4`, update `0x14f16c4`). So methods 3, 4, 5, 6 (and 7) all
+return lists of the identical class, and 4/5/6 append one `u32`:
+
+```
+u32     count
+  per container:
+    u32     principal identifier
+    string  player name
+    u32     entry count
+      per entry:
+        u32  statistic identifier
+        u32  leaderboard ordinal -- the rank. Its accessor 0x13cd1ac has only
+             leaderboard-UI callers; for these methods it must be populated,
+             because zero collapses the paging maths
+        f32  decoded and never stored (disc lfs 0x13d316c)
+        u32  part count
+          per part:  u8 id, variant, u8 writePolicy, variant, variant
+        u64  packed DateTime
+u32     total rows on the board -- see below
+```
+
+Element widths were already pinned in [`field-semantics.md`](field-semantics.md) from the disc
+decoders `0x14b377c`/`0x14b3c30`/`0x14b44f8`/`0x14b459c`; the update chain `0x14f225c`/`0x14f2714`
+reads the same widths at the same member offsets.
+
+> **Correction to `field-semantics.md`.** Its caution that decoders `0x14b1408`/`0x14b36e0` "belong
+> to the leaderboard methods (4–6)" is wrong: those serve methods 13 and 11/12, via list readers
+> `0x1b0b3e0`/`0x1b0c2c0` from cases `0x14b0f78`/`0x14b2f1c`. Methods 4–6 reuse the ReadPlayerStats
+> container.
+
+### The name is in the element, so the server can answer from what it stores
+
+Each element carries **both** a principal and a name `qString`. On the leaderboard completions (disc
+`0x13d46c4` for method 4, `0x13d45f4` for method 5 — identical but for field offsets) the decoded
+list goes straight to the shared converter `0x13d2f40`, which builds the 236-byte per-player records.
+**No SonyNP/NpId retrieval pass was found on these task classes** — that pass
+(`0x13d4794`/`TaskRDV2_RetrieveNpIdForPS3`) belongs to the ReadPlayerStats task. A negative claim,
+search-limited per methodology §1. Principal 0 on heading containers remains the safe default; the
+non-zero test that triggers `0x53` was only ever established on the ReadPlayerStats path.
+
+### The trailing `u32`
+
+Established: it is decoded into a **caller-supplied integer slot**. The marshaller registers two
+out-destinations (`0x1418fc0` called at disc `0x14b2258`/`0x14b2270`) — the list into the task at
++540, the `u32` through a pointer the UI passed down (task +552, filled from the screen's per-board
+record). The same screen's page-stepping code computes the last page from a row count `N`
+(`lwz r9,160(r25)`; `((N−1)/page)+1` shape at disc `0x258ab4`, `0x258b10`–`0x258b28`).
+
+So it reads as **the total number of rows on the board** — wanted for "rank X of N" and for clamping
+page-forward. That the clamped count and the reply's `u32` are the same field is **inferred from
+proximity, not established**: the record bases were not fully resolved. `ref/acb-rdv` writes the same
+shape (container list + one `UnkInt`) and answers an empty list with 0, which corroborates the shape
+and nothing else.
+
+## An empty board is safe to ship
+
+- A **success reply with an empty list** is benign at every layer read: the list reader writes an
+  empty list, the dispatcher completes normally, the completion sees call state 2 and calls the
+  converter, and the converter's empty-list branch (disc `0x13d2f40` → `0x13d44a8`) destroys three
+  temporaries and returns. No error, no restart.
+- The **"server is not available" message follows the RMC error status, not the payload**. An errored
+  call puts the task's call object in state 3, and the state-3 branch (disc `0x13d4650`/`0x13d4720`)
+  logs the code from call object +44 and finishes as a failure. `UNIMPLEMENTED` lands here today.
+- **Not determined:** what the screen paints for a successful zero-row board. That needs one live
+  session — but since empty does not take the error path, it is safe to ship and observe.
+- **No distinguished "no data" code exists.** The completions log the error code and fail uniformly,
+  with no per-code branching. Success-with-empty-list *is* the no-data answer, and every error code
+  is worse than an empty success.
+
+## The leading pair `(A, B)` — partly established, partly open
+
+From the update build, since the menus are 01.05-era:
+
+- The values are **game-brick script arguments, not code constants**. The frontend brick handler at
+  update `0x42f600`–`0x42f848` parses decimal string arguments and calls the queue function
+  `0x255838` with `A = 11` if a flag argument is 1, else `10` (`0x42f6f0`–`0x42f6fc`), and `B` =
+  another parsed argument, verbatim.
+- The queue function **rewrites A for four special rows**: `B==7 → A=3`, `B==8 → A=13`, `B==9 →
+  A=23`, `B==10 → A=33`. Other values of B pass the caller's A through.
+- The request path special-cases `A==10` (update `0x265100`, disc `0x258494`).
+
+Inferred, and flagged as such: A lives in the same identifier space as ReadPlayerStats' statistic ids
+(1, 10, 11), which fits **RANKED LEADERBOARDS = 11, PLAYER LEADERBOARDS = 10**. `B=2` on ALL-TIME
+SCORE coincides with part 2 = All-Time Score, so "B is the column being ranked" is the strongest
+reading — but the four special rows produce A values outside the 1–28 part vocabulary, so the scheme
+is not uniform. **No table of the eight boards exists in either executable**: the per-row values are
+data in the frontend menu bricks, which were not decoded. WORLDWIDE/FRIENDS is **not** carried in
+these two words on any traced path; FRIENDS most plausibly switches to method 6.
+
+**TEMPLAR GRADE PYRAMID is probably not this protocol.** The leads are
+`TaskRDV_GetRankingMetasession` (MetaSession, `0x70`; update file offsets 30889760–30891272) and the
+01.05-only `OnlineEventUpdatedTemplarPyramidInfo`. Not pursued.
+
+## What to do next
+
+1. **Implement 4/5/6** as ReadPlayerStats containers plus the trailing `u32`, and instrument them the
+   way `-probe-stats` instruments the statistic parts: serve a distinctive trailing value (77) and
+   distinctive ranks, then read the screen. That settles the `u32` and the rank field in one session
+   (methodology §2.8).
+2. **Click all eight boards, WORLDWIDE and FRIENDS, with request logging on.** One session yields the
+   whole `(A, B)` table and confirms or refutes FRIENDS → method 6 — far cheaper than decoding the
+   menu bricks.
+3. Watch for **`0x70` GetRankingMetasession** when the pyramid is opened.
+4. Decide the principal-field policy. Zero suppresses lookups, and the leaderboard path shows no
+   lookup pass anyway.
+
+Touches: [`services.md`](services.md) (HermesPlayerStats section), [`field-semantics.md`](field-semantics.md)
+(the correction above), [`rmc.md`](rmc.md) (methods 4–6 now have established names),
+`internal/services/playerstats.go`.

@@ -16,6 +16,7 @@ called out.
 | [`authentication.md`](authentication.md) | Kerberos tickets, the two-port handover, PlayStation Network tickets |
 | [`services.md`](services.md) | Each service the client calls, with request and response layouts |
 | [`matchmaking.md`](matchmaking.md) | What the *client* does around `SearchSessions`: how it picks a mode, how it widens a search that finds nothing, and what it does with a session that comes back |
+| [`leaderboards.md`](leaderboards.md) | PROGRESSION → RANKED LEADERBOARDS: the three `HermesPlayerStats` reads behind it, their request and reply layouts, and what is still unknown. Not implemented yet |
 | [`adding-a-handler.md`](adding-a-handler.md) | Turning a documented protocol above into a working Go handler in this server |
 | [`uplay.md`](uplay.md) | The rewards economy: the browser overlay's REST API and the game's RMC view of it |
 | [`uplay-package.md`](uplay-package.md) | Every edit made to the overlay package, and how to rebuild it byte for byte |
