@@ -68,7 +68,7 @@ func TestNewsIsOnlyPublishedToItsOwnChannel(t *testing.T) {
 // zero is safe because nothing walks it, and an empty string is not.
 func TestNoNewsPublishesNoHeaderRatherThanAnEmptyOne(t *testing.T) {
 	n := NewNews()
-	n.Text = ""
+	n.Source = FixedNews(nil)
 
 	out := newsReply(t, n, MethodNewsGetHeaders, headersRequest(NewsChannelID, NewsRecipientGathering, 0, 20))
 	if !bytes.Equal(out, []byte{0, 0, 0, 0}) {
@@ -204,7 +204,7 @@ func TestUnknownMessageIDsAreOmittedNotInvented(t *testing.T) {
 	}
 
 	// No news published: the live request gets an empty list too.
-	n.Text = ""
+	n.Source = FixedNews(nil)
 	out = newsReply(t, n, MethodNewsGetMessages, qtypes.NewWriter().ListLen(1).U32(1).Bytes())
 	if !bytes.Equal(out, []byte{0, 0, 0, 0}) {
 		t.Errorf("no news is published, got %x, want an empty list", out)

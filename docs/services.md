@@ -172,6 +172,19 @@ This is the **title menu's** news, not only the multiplayer lobby's. `EBOOT.elf`
 `RequestNewsItem`, and the engine answers with `DisplayNewsItem`. Both binaries consume the same reply,
 so one correct header serves the title menu and the lobby's news page together.
 
+**One feed, three readers, and they cannot be told apart.** Every news request carries
+`recipient=2 recipientType=2` — the single channel `UbiNews.GetNewsChannel` publishes — and nothing
+in the request names which screen is asking. The only thing that varies is the page size: the ticker
+asks for 1, the news screens for 10 and 20 (observed across every session in `runtime/logs`). That is
+a proxy, not an identity, so the three cannot be served different items. The practical consequence
+for whoever writes the news: **the first item is the one the ticker shows**.
+
+What is published comes from `runtime/assets/news.json` (`ACB_NEWS_PATH`), re-read when its contents
+change so an operator can edit it without a restart; `ACB_NEWS_TEXT` still publishes a single item
+when there is no file. Each item carries a title, a body, a link and a date of its own, and the whole
+feed is trimmed to what fits one packet — a fragmented reply that never completes is one of the two
+known ways to hang this client on a loading screen.
+
 A **NewsHeader** is laid out as the client's decoder reads it -- the chain `0x7483C4` → `0x75DF44`,
 where each call to the primitive reader at `0x6E7F48` names its own width:
 

@@ -1,0 +1,28 @@
+{
+  "version": 1,
+
+  "_readme": [
+    "The news this server publishes. Edit and save -- the next request serves it, no restart.",
+    "",
+    "Order matters. The game asks for this list from three places and cannot tell them apart,",
+    "so the FIRST item is the one the scrolling ticker shows. The news list pages show the rest.",
+    "",
+    "Each item takes: title (required), body, link, date.",
+    "  title -- what the ticker and the list draw. Never leave it empty.",
+    "  body  -- what the item's own page shows. Defaults to the title when omitted.",
+    "  link  -- shown with the item. Defaults to a line saying this server publishes none.",
+    "  date  -- 2026-08-23, or 2026-08-23 14:30, or a full RFC 3339 timestamp. Defaults to",
+    "           a day ago, computed when it is sent. A future date is refused: the console",
+    "           hides items it thinks are not published yet, which looks like a broken feed.",
+    "",
+    "Everything published has to fit one packet -- about 900 bytes across all items, titles",
+    "and bodies together. Items past that point are dropped from the end and the log says so.",
+    "Keys starting with an underscore, like this one, are ignored."
+  ],
+
+  "items": [
+    {
+      "title": "Welcome to Ubisoft news channel"
+    }
+  ]
+}

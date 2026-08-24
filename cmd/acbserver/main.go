@@ -65,6 +65,13 @@ const DefaultSettingsPath = "runtime/assets/gamesettings"
 // DefaultPrivacyPath is what ACB_PRIVACY defaults to when unset.
 const DefaultPrivacyPath = "runtime/assets/privacy.txt"
 
+// DefaultNewsPath is what ACB_NEWS_PATH defaults to when unset.
+//
+// The file is authoritative when it exists: it can say everything ACB_NEWS_TEXT
+// could and several things it could not, so a server with both configured is
+// one where the file wins and the startup log says so.
+const DefaultNewsPath = "runtime/assets/news.json"
+
 // EnvAuthPort and EnvRdvPort name the settings that carry the two port
 // numbers, in .env or the environment. The command-line flags still exist and
 // still win -- unlike the settings below, a port is exactly the kind of thing
@@ -170,7 +177,11 @@ func run(ctx context.Context) error {
 	// The news item. No command-line flag on purpose -- see services.EnvPrivacy's
 	// comment for why. ResolveOptional because presence is what matters, not
 	// emptiness: an empty news item means "publish none" and is a choice.
-	newsText, newsSource := envflag.ResolveOptional(services.EnvNewsText, services.DefaultNewsText, envValues, *envPath)
+	newsText, newsTextFrom := envflag.ResolveOptional(services.EnvNewsText, services.DefaultNewsText, envValues, *envPath)
+
+	// Where the news file lives. A path, so no command-line flag, for the same
+	// reason ACB_SETTINGS has none.
+	newsPath, _ := envflag.ResolveOptional(services.EnvNewsPath, DefaultNewsPath, envValues, *envPath)
 
 	// What to serve as the game settings archive: a directory of block
 	// documents to build one from, or a single .cxb file to serve as-is. This
@@ -421,17 +432,8 @@ func run(ctx context.Context) error {
 	}
 	router.Register(privileges.Service())
 	news := services.NewNews()
-	news.Text = newsText
-	if len(news.Text) > services.MaxNewsText {
-		return fmt.Errorf("the news text is %d bytes and the limit is %d, so that the reply fits one packet",
-			len(news.Text), services.MaxNewsText)
-	}
-	if news.Text == "" {
-		log.Info("no news is published, because the text is empty",
-			"note", "an empty item is not the same as no item: a zero-length string is what crashed the console on 0x1D")
-	} else {
-		log.Info("news item published", "text", news.Text, "from", newsSource,
-			"note", "shown on the game's title menu")
+	if err := wireNews(log, news, newsPath, newsText, newsTextFrom); err != nil {
+		return err
 	}
 	router.Register(news.Service())
 	router.Register((&services.Messaging{}).Service())
@@ -1045,6 +1047,57 @@ func uplayActions(catalog *uplay.Catalog, completed map[string]bool) []services.
 // service falls back to one line saying so. A file that exists and cannot be
 // read is an error, because somebody put it there to be shown and quietly
 // showing the fallback instead would hide that.
+// wireNews decides where the published items come from and says so in the log.
+//
+// The file wins when it exists, because it can express everything the single
+// text setting could and several things it could not. When it does not exist,
+// ACB_NEWS_TEXT publishes one item exactly as it always has, so a server that
+// never adopts the file behaves as it did before there was one.
+//
+// A file that exists but cannot be read at startup is a hard error rather than
+// a quiet fallback: somebody wrote a news file and meant it, and starting up
+// publishing something else would hide that. Once running, the same file going
+// bad is *not* fatal -- see NewsFile.Items, which keeps serving the last good
+// copy, because by then the alternative is the news vanishing mid-session.
+func wireNews(log *slog.Logger, news *services.News, path, text, textFrom string) error {
+	if _, err := os.Stat(path); err == nil {
+		file := &services.NewsFile{Path: path}
+		items, notes := file.Items()
+		if len(items) == 0 {
+			return fmt.Errorf("the news file at %s published nothing: %s",
+				path, strings.Join(notes, "; "))
+		}
+		news.Source = file
+		for _, note := range notes {
+			log.Info("news file", "note", note)
+		}
+		log.Info("news published from a file", "path", path, "items", len(items),
+			"first", items[0].Title,
+			"note", "edit the file and the change is served without a restart; the first item is the one the ticker shows")
+		if text != "" && text != services.DefaultNewsText {
+			log.Warn("the news file overrides "+services.EnvNewsText,
+				"ignored", text, "from", textFrom, "path", path)
+		}
+		return nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("reading the news file at %s: %w", path, err)
+	}
+
+	if len(text) > services.MaxNewsText {
+		return fmt.Errorf("the news text is %d bytes and the limit is %d, so that the reply fits one packet",
+			len(text), services.MaxNewsText)
+	}
+	news.Source = services.FixedNews(services.NewsTextItem(text))
+	if text == "" {
+		log.Info("no news is published, because the text is empty",
+			"note", "an empty item is not the same as no item: a zero-length string is what crashed the console on 0x1D")
+		return nil
+	}
+	log.Info("news item published", "text", text, "from", textFrom,
+		"note", "one item, its own body; write "+path+" for several items with dates and bodies of their own")
+	return nil
+}
+
 func readPrivacy(path string) (string, error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {

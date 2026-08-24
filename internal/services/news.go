@@ -138,10 +138,18 @@ func (n *UbiNews) getNewsChannel(ctx *rmc.Context, _ *rmc.Message) ([]byte, erro
 // DefaultNewsText is the item published when nothing else is configured.
 const DefaultNewsText = "Welcome to Ubisoft news channel"
 
-// EnvNewsText names the setting that carries the news item, in .env or the
-// environment. There is no command-line flag for this; see cmd/acbserver's
+// EnvNewsText names the setting that carries a single news item, in .env or
+// the environment. There is no command-line flag for this; see cmd/acbserver's
 // EnvPrivacy-adjacent settings for why.
+//
+// It predates the news file and still works: one line, published as a title
+// that is also its own body. EnvNewsPath is where anything more goes.
 const EnvNewsText = "ACB_NEWS_TEXT"
+
+// EnvNewsPath names the setting that carries the path to the news file, which
+// is what publishes more than one item, or an item with a body and a date of
+// its own. The file wins over EnvNewsText when it exists.
+const EnvNewsPath = "ACB_NEWS_PATH"
 
 // MaxNewsText is the longest text that still leaves the reply inside a single
 // packet.
@@ -190,27 +198,48 @@ const newsPublisherName = "Ubisoft"
 // a container with an identifier and a description nothing has been seen to
 // draw; the only strings a header carries are its title and its link.
 type News struct {
-	// Text is the single item published to the channel.
+	// Source supplies the items published to the channel.
 	//
-	// Empty publishes nothing, and that is deliberate rather than incidental.
-	// Three zero-length strings on UbiAccountManagement method 5 crashed the
-	// console outright: something downstream cuts text into pieces and never
-	// terminates when there is nothing to consume. A count of zero is safe
-	// because nothing walks it; a string of zero length is read by something
-	// that expects to make progress. So "no news" is an empty list, never an
-	// empty title.
-	Text string
+	// An empty list publishes nothing, and that is deliberate rather than
+	// incidental. Three zero-length strings on UbiAccountManagement method 5
+	// crashed the console outright: something downstream cuts text into pieces
+	// and never terminates when there is nothing to consume. A count of zero is
+	// safe because nothing walks it; a string of zero length is read by
+	// something that expects to make progress. So "no news" is an empty list,
+	// never an empty title.
+	//
+	// It is an interface because the items may change while the server runs --
+	// see NewsFile, which re-reads its file when an operator edits it. Nothing
+	// here caches what it returns: a source that reloads has to be asked.
+	Source NewsSource
 
 	// Channel is the Gathering identifier UbiNews publishes, and therefore the
 	// recipient the client asks about here. Anything else is answered as no
 	// news, because we have nothing to say about a channel we did not publish.
 	Channel uint32
+
+	// noted remembers which source notes have already been logged, so that a
+	// reload's "loaded 3 items" is reported once rather than on every request.
+	noted map[string]bool
 }
 
 // NewNews builds the service publishing the default text on the channel UbiNews
 // publishes.
 func NewNews() *News {
-	return &News{Text: DefaultNewsText, Channel: NewsChannelID}
+	return &News{
+		Source:  FixedNews{{Title: DefaultNewsText, Body: DefaultNewsText, Link: newsLink}},
+		Channel: NewsChannelID,
+	}
+}
+
+// NewsTextItem is the one-item list an ACB_NEWS_TEXT setting publishes: a title
+// that is also its own body, which is what this server sent when the news was a
+// single string and there was nowhere to put anything else.
+func NewsTextItem(text string) []NewsItem {
+	if text == "" {
+		return nil
+	}
+	return []NewsItem{{Title: text, Body: text, Link: newsLink}}
 }
 
 // Service returns the RMC registration.
@@ -232,12 +261,33 @@ func (n *News) Service() *rmc.Service {
 	}
 }
 
-// published returns the items a recipient may see.
-func (n *News) published(recipient, recipientType uint32) []string {
-	if n.Text == "" || recipientType != NewsRecipientGathering || recipient != n.Channel {
+// published returns the items a recipient may see, asking the source afresh so
+// that a file edited while the server runs is picked up here.
+//
+// Anything the source has to say about how it got them is logged, once per
+// distinct message: a reload, a bad date, an item too long to send. That
+// reporting happens here rather than at startup because a hot-reloading source
+// has no startup -- the first anyone hears of a typo is the request that
+// re-read the file.
+func (n *News) published(ctx *rmc.Context, recipient, recipientType uint32) []NewsItem {
+	if n.Source == nil {
 		return nil
 	}
-	return []string{n.Text}
+	items, notes := n.Source.Items()
+	for _, note := range notes {
+		if n.noted == nil {
+			n.noted = map[string]bool{}
+		}
+		if !n.noted[note] {
+			n.noted[note] = true
+			ctx.Logger().Info("news source", "note", note)
+		}
+	}
+
+	if recipientType != NewsRecipientGathering || recipient != n.Channel {
+		return nil
+	}
+	return items
 }
 
 // getChannelsByTypes answers with no channels.
@@ -267,7 +317,7 @@ func (n *News) getNumberOfNews(ctx *rmc.Context, req *rmc.Message) ([]byte, erro
 	recipient, _ := r.U32()
 	recipientType, _ := r.U32()
 
-	count := len(n.published(recipient, recipientType))
+	count := len(n.published(ctx, recipient, recipientType))
 	ctx.Logger().Info("news count requested",
 		"peer", ctx.Peer, "recipient", recipient, "recipientType", recipientType, "count", count)
 	return qtypes.NewWriter().U32(uint32(count)).Bytes(), nil
@@ -314,7 +364,7 @@ func (n *News) getNewsHeaders(ctx *rmc.Context, req *rmc.Message) ([]byte, error
 	offset, _ := r.U32()
 	size, _ := r.U32()
 
-	items := page(n.published(recipient, recipientType), offset, size)
+	items := page(n.published(ctx, recipient, recipientType), offset, size)
 
 	// The publisher is the caller's own principal, for the reason the channel's
 	// owner is: it is a principal the client can certainly resolve if it tries,
@@ -322,21 +372,31 @@ func (n *News) getNewsHeaders(ctx *rmc.Context, req *rmc.Message) ([]byte, error
 	// The name beside it is ours and is a separate string.
 	publisher := callerPID(ctx)
 
-	// Backdated by a day. The console's clock and ours are not synchronised,
-	// and an item whose display time is in the future is exactly what a reader
-	// filters out; a day is far more than any plausible skew.
-	published := qtypes.PackDateTime(time.Now().UTC().Add(-24 * time.Hour))
-
 	ctx.Logger().Info("news headers requested",
 		"peer", ctx.Peer, "recipient", recipient, "recipientType", recipientType,
 		"offset", offset, "size", size, "sent", len(items))
 
 	w := qtypes.NewWriter()
 	w.ListLen(len(items))
-	for i, text := range items {
-		n.writeHeaderFields(w, uint32(i)+offset+1, recipient, recipientType, publisher, published, text)
+	for i, item := range items {
+		n.writeHeaderFields(w, uint32(i)+offset+1, recipient, recipientType, publisher, item)
 	}
 	return w.Bytes(), nil
+}
+
+// newsPublishedAt is the DateTime an item goes out with.
+//
+// An item that named no date is backdated by a day, which is what every item
+// did before dates could be authored: the console's clock and ours are not
+// synchronised, and an item whose display time is in the future is exactly what
+// a reader filters out; a day is far more than any plausible skew. An item that
+// named one is sent as written -- the file refuses a future date at load, so
+// what arrives here is already in the past.
+func newsPublishedAt(item NewsItem) uint64 {
+	if item.Date.IsZero() {
+		return qtypes.PackDateTime(time.Now().UTC().Add(-24 * time.Hour))
+	}
+	return qtypes.PackDateTime(item.Date.UTC())
 }
 
 // writeHeaderFields writes the NewsHeader layout getNewsHeaders documents. It
@@ -345,18 +405,18 @@ func (n *News) getNewsHeaders(ctx *rmc.Context, req *rmc.Message) ([]byte, error
 // same inherited reader (`0x1417378` in `mp_scimitar_fin.elf`), so the two
 // replies must agree about every field or the same item would describe itself
 // differently on the two calls.
-func (n *News) writeHeaderFields(w *qtypes.Writer, id, recipient, recipientType, publisher uint32, published uint64, text string) {
+func (n *News) writeHeaderFields(w *qtypes.Writer, id, recipient, recipientType, publisher uint32, item NewsItem) {
 	w.U32(id)
 	w.U32(recipient)
 	w.U32(recipientType)
 	w.U32(publisher)
 	w.U32(0)
-	w.U64(published)
+	w.U64(newsPublishedAt(item))
 	w.U32(0)
 	w.U32(0)
-	w.String(text)
+	w.String(item.Title)
 	w.String(newsPublisherName)
-	w.String(newsLink)
+	w.String(item.Link)
 }
 
 // getNewsMessages answers method 9: the bodies of named news items.
@@ -413,7 +473,7 @@ func (n *News) getNewsMessages(ctx *rmc.Context, req *rmc.Message) ([]byte, erro
 	// The request names items, not a recipient, so the published set is our
 	// own channel's: the identifiers getNewsHeaders mints are 1..len(items)
 	// on that channel, and those are the only ones a client can echo back.
-	items := n.published(n.Channel, NewsRecipientGathering)
+	items := n.published(ctx, n.Channel, NewsRecipientGathering)
 
 	var known []uint32
 	for _, id := range ids {
@@ -422,11 +482,10 @@ func (n *News) getNewsMessages(ctx *rmc.Context, req *rmc.Message) ([]byte, erro
 		}
 	}
 
-	// The same principal and date getNewsHeaders published for the item, for
-	// the reason writeHeaderFields gives: this is a re-description of the same
-	// item, not a new one.
+	// The same principal getNewsHeaders published for the item, for the reason
+	// writeHeaderFields gives: this is a re-description of the same item, not a
+	// new one. Its date comes from the item itself for that same reason.
 	publisher := callerPID(ctx)
-	published := qtypes.PackDateTime(time.Now().UTC().Add(-24 * time.Hour))
 
 	ctx.Logger().Info("news messages requested",
 		"peer", ctx.Peer, "ids", ids, "sent", len(known))
@@ -434,15 +493,15 @@ func (n *News) getNewsMessages(ctx *rmc.Context, req *rmc.Message) ([]byte, erro
 	w := qtypes.NewWriter()
 	w.ListLen(len(known))
 	for _, id := range known {
-		text := items[id-1]
-		n.writeHeaderFields(w, id, n.Channel, NewsRecipientGathering, publisher, published, text)
-		w.String(text) // the body, the string at +52 only this class carries
+		item := items[id-1]
+		n.writeHeaderFields(w, id, n.Channel, NewsRecipientGathering, publisher, item)
+		w.String(item.Body) // the string at +52 only this class carries
 	}
 	return w.Bytes(), nil
 }
 
 // page applies the result range the client asked for.
-func page(items []string, offset, size uint32) []string {
+func page(items []NewsItem, offset, size uint32) []NewsItem {
 	if offset >= uint32(len(items)) {
 		return nil
 	}
