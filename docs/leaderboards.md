@@ -66,9 +66,9 @@ the captured bodies exactly — method 4 `(11, 2, 1, 20, 0, 0)`, method 5
 - **x, y** are passed as zero on every path in both builds; the thin wrappers (disc `0x13cf1b8`,
   `0x13cf3fc`) hard-zero them. What a non-zero value would mean is **not determined**.
 - Method 6's first list element is written by disc `0x14a2a60`: `u32` at +4, `u32` at +8 — the same
-  head as a `ReadPlayerStats` `StatQuery`. Reading it as StatQuery is inferred from shape. This is
-  **the ReadPlayerStats request plus a list of names**, which is what a FRIENDS board needs; that
-  FRIENDS uses method 6 is inferred and has never been observed on the wire.
+  head as a `ReadPlayerStats` `StatQuery`. **Confirmed on the wire 2026-08-24**: the element is the
+  `(A, B)` pair, and the names list is the player plus their friends. FRIENDS scope uses this method;
+  see below.
 
 ## Replies — established, read from the dispatcher and element readers
 
@@ -155,29 +155,56 @@ and nothing else.
   with no per-code branching. Success-with-empty-list *is* the no-data answer, and every error code
   is worse than an empty success.
 
-## The leading pair `(A, B)` — partly established, partly open
+## The leading pair `(A, B)`, and how scope is chosen — observed 2026-08-24
 
-From the update build, since the menus are 01.05-era:
+Every board was opened under both filters with request logging on, which settles what the
+disassembly could only bound.
 
-- The values are **game-brick script arguments, not code constants**. The frontend brick handler at
-  update `0x42f600`–`0x42f848` parses decimal string arguments and calls the queue function
-  `0x255838` with `A = 11` if a flag argument is 1, else `10` (`0x42f6f0`–`0x42f6fc`), and `B` =
-  another parsed argument, verbatim.
-- The queue function **rewrites A for four special rows**: `B==7 → A=3`, `B==8 → A=13`, `B==9 →
-  A=23`, `B==10 → A=33`. Other values of B pass the caller's A through.
-- The request path special-cases `A==10` (update `0x265100`, disc `0x258494`).
+**Scope is not in the request words. It is the method.** WORLDWIDE sends method 5 (this player's row)
+then method 4 (a rank range). FRIENDS sends method 5 with identical arguments, then **method 6**,
+carrying the friend list inline:
 
-Inferred, and flagged as such: A lives in the same identifier space as ReadPlayerStats' statistic ids
-(1, 10, 11), which fits **RANKED LEADERBOARDS = 11, PLAYER LEADERBOARDS = 10**. `B=2` on ALL-TIME
-SCORE coincides with part 2 = All-Time Score, so "B is the column being ranked" is the strongest
-reading — but the four special rows produce A values outside the 1–28 part vocabulary, so the scheme
-is not uniform. **No table of the eight boards exists in either executable**: the per-row values are
-data in the frontend menu bricks, which were not decoded. WORLDWIDE/FRIENDS is **not** carried in
-these two words on any traced path; FRIENDS most plausibly switches to method 6.
+```
+01000000                     query list, count 1
+  0b000000 02000000            the same (A, B) pair
+03000000                     names list, count 3
+  0c00 "comradesean\0"          the player
+  0800 "gmnomad\0"              and their friends
+  0900 "mgnomad2\0"
+```
 
-**TEMPLAR GRADE PYRAMID is probably not this protocol.** The leads are
-`TaskRDV_GetRankingMetasession` (MetaSession, `0x70`; update file offsets 30889760–30891272) and the
-01.05-only `OnlineEventUpdatedTemplarPyramidInfo`. Not pursued.
+So the client resolves who your friends are and names them; the server ranks that set. The query
+element is two `u32`s, which confirms the `+4`/`+8` reading taken from the marshaller.
+
+**The boards, as observed.** `A` is 11 for the seven ordinary boards and `B` selects the column;
+four rows arrive rewritten, exactly as the queue function at update `0x255838` predicted — menu rows
+7 to 10 becoming `A` = 3, 13, 23, 33 with `B` reset to 1:
+
+| Order clicked | A | B |
+|---|---|---|
+| 1 | 11 | 2 |
+| 2 | 11 | 3 |
+| 3 | 11 | 12 |
+| 4 | 11 | 4 |
+| 5 | 11 | 25 |
+| 6 | 11 | 13 |
+| 7 | 11 | 17 |
+| 8 | **3** | 1 |
+| 9 | **13** | 1 |
+| 10 | **23** | 1 |
+| 11 | **33** | 1 |
+
+Both scopes produced the same eleven pairs, so `(A, B)` names the board and nothing else.
+
+**Which board is which is not yet recorded.** Eleven selections were made against eight menu entries,
+so the mapping from these pairs to ALL-TIME SCORE, AVERAGE SCORE PER SESSION, KILLS/DEATHS RATIO,
+BEST SESSION SCORE, CHASE AND ESCAPE, KILLS, STUNS and TEMPLAR GRADE LEADERBOARD cannot be assigned
+from click order alone — the four rewritten rows suggest the templar entry opens something with
+several rows of its own. One more pass, naming each board as it is opened, finishes the table.
+
+Still standing from the static read: `A` = 11 is the ranked table, and `A` = 10 is expected for
+PLAYER LEADERBOARDS (the request path special-cases `A==10` at update `0x265100`). Neither PLAYER
+LEADERBOARDS nor TEMPLAR GRADE PYRAMID has been opened yet.
 
 ## What to do next
 
