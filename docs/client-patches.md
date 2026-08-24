@@ -273,9 +273,21 @@ repeating on any future build:
   says. In the update build the same seven are present, shifted:
   35500536, 35503040, 35503408, 35519496, 35521576, 35531720, 35532944.
 
-**Decrypted executables are not kept in this repository and were never written
-into the game directories** — they are Ubisoft's, and `dev_bdvd` and
-`dev_hdd0/game/BLUS30537` are read-only as far as this project is concerned.
+**Decrypted executables are not kept in this repository** — they are Ubisoft's.
+`dev_bdvd` remains read-only as far as this project is concerned. On 2026-08-24
+the operator decrypted the 01.05 executables themselves and placed the results
+beside their `.self` originals in `dev_hdd0/game/BLUS30537/USRDIR/`:
+
+| File | MD5 |
+|---|---|
+| `mp_scimitar_fin.elf` | `45da115c8b9f8b2a88123a15f1577143` |
+| `scimitar_final.elf` | `d50b91e46a241354e9ed77a8dc5680be` |
+| `EBOOT.elf` (the decrypted launcher stub) | `a3470932fbf973b393217f0d227699cd` |
+
+The multiplayer one is byte-identical to an independent decryption made the day
+before, and passes both byte-correctness checks above. The static 1.0↔01.05
+diff read from these is the 2026-08-24 entry in
+[`findings-log.md`](findings-log.md).
 
 ### A note on `binaries.md`
 

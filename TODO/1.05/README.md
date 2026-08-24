@@ -63,11 +63,15 @@ they may well be live on 1.05, where the mode list could differ.
    opt-in.
 2. A per-build source directory, so `runtime/assets/gamesettings/` becomes a 1.0 tree and this becomes the
    1.05 tree, both buildable by the same tool.
-3. A per-build brick list. `docs/client-gamebricks.txt` is the 1.0 executable's set; validating 1.05
-   content needs the 1.05 executable's, which nobody has extracted.
-4. A decision on the four affected modes: ship them degraded, repair them against 1.0 bricks, or
-   drop them from `gamemodemanagermulti` — bearing in mind that dropping a mode from that list is the
-   supported way, since a mode listed there **must** have its block or the whole settings load fails.
+3. A per-build brick list. `docs/client-gamebricks.txt` is the 1.0 executable's set. The PS3 01.05
+   executable's set has now been checked (`docs/findings-log.md`, 2026-08-24 entry): all fifteen
+   bricks these modes need are present there, so on a 01.05 client these modes run **undegraded**.
+   Sixteen 1.0-only bricks were dropped in the same refactor, so degradation runs the other way too:
+   a 1.0-native mode leaning on those would lose behaviours on 01.05.
+4. A decision on the four affected modes **when served to a 1.0 client**: ship them degraded, repair
+   them against 1.0 bricks, or drop them from `gamemodemanagermulti` — bearing in mind that dropping
+   a mode from that list is the supported way, since a mode listed there **must** have its block or
+   the whole settings load fails. For a 01.05 client no decision is needed; the modes are whole.
 
 ## Provenance
 

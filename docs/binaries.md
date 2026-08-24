@@ -54,7 +54,11 @@ Everything recorded here was read from the **disc executable**, `APP_VER 01.00` 
 > offset carries an address in this document over to them**, and the update's executables need a
 > klicensee lifted out of the launcher stub before they will decrypt at all. Both, and the signature
 > method for porting an address across the two builds, are in
-> [`client-patches.md`](client-patches.md#2-decrypting-the-executables).
+> [`client-patches.md`](client-patches.md#2-decrypting-the-executables); decrypted 01.05 copies now
+> sit beside the `.self` originals in that USRDIR (MD5s in `client-patches.md` §2). The update is
+> `ChangeList:60257`, branch `ac2mp/code/teamvip`, Feb 2011, built with assert/path strings the disc
+> build strips; the full static diff against the disc build is the 2026-08-24 entry in
+> [`findings-log.md`](findings-log.md).
 
 RPCS3 boots an `EBOOT.BIN` from `dev_hdd0/game/<id>` in preference to the disc, so a title update
 replaces the binary every address in this document refers to. Check `APP_VER` before trusting an

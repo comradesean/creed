@@ -1058,3 +1058,97 @@ any handler as a result of this investigation. Naming `AttrGameMode` value 4 rem
 string table mapping mode integers to display names was found near the matchmaking code, and per the
 existing note in `docs/methodology.md` §5, that most likely needs the still-open `OasisLineID`/
 localisation-package work rather than another pass over the matchmaking code.
+
+## The 01.05 title update, statically diffed against the disc build — 2026-08-24
+
+The client under test moved from the disc build (`APP_VER 01.00`, the build every address in
+`binaries.md` refers to) to the installed title update (`APP_VER 01.05`). Before any live session,
+both update executables were decrypted and diffed against their disc counterparts, to answer two
+questions: does anything in the protocol surface change, and what would let the server tell the two
+builds apart. Everything below is read from the binaries; nothing here is from live traffic yet.
+
+**Materials.** The update executables were decrypted with the launcher-stub klicensee
+([`client-patches.md`](client-patches.md#2-decrypting-the-executables)) and placed, by hand, at
+`dev_hdd0/game/BLUS30537/USRDIR/`:
+
+| File | MD5 |
+|---|---|
+| `mp_scimitar_fin.elf` (update) | `45da115c8b9f8b2a88123a15f1577143` |
+| `scimitar_final.elf` (update single player) | `d50b91e46a241354e9ed77a8dc5680be` |
+| `EBOOT.elf` (decrypted 50 KB launcher stub) | `a3470932fbf973b393217f0d227699cd` |
+
+The multiplayer decryption is corroborated twice over: it is byte-identical to an independent
+decryption made a day earlier by a different pass, and it passes both checks `client-patches.md`
+prescribes (the two title literals present; all seven DDL trees exactly at the documented update
+offsets).
+
+**Established, from the binaries:**
+
+- **The identity constants are unchanged.** The update's default command line is byte-identical to
+  the disc's: same online config ID (`1ebebc7e…`), same access key (`HgBfd54p`), same
+  `/privatecode:250820101152`. A 01.05 client therefore reaches the same server, passes the same
+  checksum, and nothing at the config or transport layer distinguishes the builds.
+- **Every embedded DDL tree is unchanged.** The seven multiplayer trees differ only in the Quazal
+  library stamp (`1.2.4.38522` → `1.2.4.39431`); a structural diff of the parsed trees with offsets
+  stripped is empty. The eight single-player trees (`EBOOT.elf` vs. `scimitar_final.elf`) are
+  identical including their stamps. Every protocol with a tree — Tracking, UbiAuthentication,
+  AccountManagement, SonyNP, DOCore, SessionClock, DupSpace, ACBProxyGameProfile, the leaderboard
+  service, PlayerStatistics, TrackingExtension — has the same methods with the same signatures.
+- **The build stamp names the update's origin.** Disc:
+  `ChangeList:50049;User:ggarcia;Branch:[Projects:perforce_depot];Time:Sun Oct 10 2010`. Update:
+  `ChangeList:60257;User:yduchene;Branch:ac2mp/code/teamvip;Time:Tue Feb 08 2011`. The update also
+  retains assert strings with `c:/CurrentWork/ac2mp/code/tu4/…` paths that the disc build strips —
+  it is a TU4-branch relink with its diagnostics left in, which names many Hermes internals
+  (`MatchmakingServiceRDV2`-adjacent task and event names) the disc build never spells out.
+- **The reflection table grew by 39 classes and lost none** (10024 vs. 9985 records recovered by the
+  same scan on both). The additions are the DLC-era content: the `AdditionalWorldData` family
+  (`_Assassinate`, `_ChestCapture`, `_TeamVIP`), session type `ESPT_Chest`, `EVENT_VIPWAY`,
+  `TeamVIPNavflowPath`/`Node`, the `MPEMT_Chest_*` message types, `MPEMT_MAXDLC1`/`MAXDLC3`,
+  `UnlockConditionLevelAndDLC`, `GamePlaySpecialXPGain`, three new target-selection `Rule_*`
+  classes, roster events (`OnlineEventPlayerAdded`/`Removed`/`Updated`), PSN blocklist events, and
+  `OnlineEventUpdatedTemplarPyramidInfo`.
+- **The settings schema is wire-identical.** All 46 reflection classes referenced by any settings
+  document in this repo — the live `runtime/assets/gamesettings/` tree and both `TODO/1.05` trees,
+  the ten top-level managers/params classes included — have identical member CRC and member type
+  lists in both builds. The archive this server builds for the 1.0 client will deserialize on a
+  1.05 client as it stands.
+- **All fifteen `GBrick_*` types the 1.05 modes need are present in the PS3 01.05 executable.** The
+  `TODO/1.05` modes (`assassinate`, `catsmice`, `pacman`, `teamvip`) are therefore servable to a
+  01.05 client **undegraded** — the degraded-modes variants are only needed for 1.0. Sixteen
+  disc-only bricks were dropped in the same refactor (`GBrick_Counter`, `GBrick_PlayerList`,
+  `GBrick_SessionManager`, `GBrick_WhiteRoom`, the `GBrick_Select*` family, …), 83 brick literals
+  total vs. the disc's 84 — so a 1.0-native mode leaning on those sixteen would degrade in the
+  other direction on 1.05.
+- **A token-level diff of the string tables** (`Task*`, `OnlineEvent*`, `*Service`, `*Protocol`,
+  `*Request`, `*Response`) yields sixteen update-only names and zero disc-only ones. Most are
+  client-internal state machinery (`CheckMenuLoadedRequest`, `WaitForWhiteRoomSpawnRequest`,
+  `ActivateUpnpRequest`, …) or PSN-side blocklist plumbing (`UpdateBlockListRequest`,
+  `TaskPSN_AddBlock`). `OnlineEventUpdatedTemplarPyramidInfo` is the one that smells like a
+  server-fed feature, and it has **no** adjacent service or task strings — plausibly it rides an
+  existing channel (`CommunityInfo` being the natural suspect), unresolved. Caveat on this whole
+  bullet: the update keeps assert strings the disc strips, so a string's novelty is a lead, not
+  evidence the code is new.
+
+**Inferred, not established:**
+
+- The `C` in the settings-archive name should become **60257** on 01.05, since `C` was established
+  (disc, `0x1082d28`) to be the code changelist and the update's changelist is 60257. `D` and `S`
+  could not be recovered statically — neither appears as an identifiable immediate or data constant
+  — so the full name the 01.05 client requests (`gamesettings_C60257_D…_S….cxb`, presumably with
+  `s6285`'s generation given the PC 1.05 archive) is one live `store item requested` log line away.
+
+**What this diff cannot rule out:** the matchmaking, game session, PersistentStore/GameInfo and
+Hermes statistics protocols have no embedded DDL trees, so a method added or reshaped there would
+leave no static trace this pass would catch. The unhandled-packet logging added to the session logs
+is the detector for that; a full 01.05 session from boot to match end is the experiment.
+
+**Consequence for keeping the builds apart:** the two builds are indistinguishable at connect —
+same keys, same config, same login surface. The first per-connection version fingerprint is the
+settings-archive name in `PersistentStore.GetItem` (and the same name earlier in `GameInfo`'s file
+listing), which arrives before the lobby. Version segregation therefore looks like: tag the
+connection by the archive name it requests (`C50049…` = 1.0, `C60257…` = 1.05), serve one archive
+per build with the fallback in `persistentstore.go` retired (exactly the plan
+[`TODO/1.05/README.md`](../TODO/1.05/README.md) already sketches), and filter `GameSession`
+search results by the tag so the two populations never see each other's sessions. The opaque
+session attributes (`0x64`/`0x70`) are echo-only and cannot be relied on to differ per build,
+though whether they happen to differ is worth one look in live 01.05 traffic.
