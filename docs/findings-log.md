@@ -1323,3 +1323,46 @@ when the file that defines it was sitting in `runtime/assets/` all along.
   never 111, and no `li rX,111` exists in `0x14a000`–`0x15e000`. It is set deeper, consistent with
   `services.md`'s "a boolean owned by Hermes". Its observed 3/0/2 correlation with ranked/public/
   private on created sessions is real but its write site is unknown.
+
+## The leaderboard screens are `HermesPlayerStats` 5 and 4, and here is what opens them — 2026-08-24
+
+The entry above recorded these two methods from a August-12 log, noted they had not recurred, could
+name no trigger, and read `method5`'s tail as "13 trailing bytes that do not divide evenly into
+u32s". Two of those three points are now wrong, and the third is answered.
+
+**The trigger.** On the 01.05 client, PROGRESSION → RANKED LEADERBOARDS → WORLDWIDE → ALL-TIME
+SCORE. The client sends `method5` and then, about a second later, `method4`; both are answered
+`UNIMPLEMENTED`, and the screen shows "The Assassin's Creed: Brotherhood server is not available at
+this time. Please try again later." Two menu entries beside it, PLAYER LEADERBOARDS and TEMPLAR
+GRADE PYRAMID, have not been tried.
+
+**The bodies**, from `acbserver-20260824-152405.log` at 17:46:50 and 17:51:38, identical on both
+visits:
+
+```
+method5   0b000000 02000000 0c00 "comradesean\0" 01000000 00000000 00000000
+          u32 11, u32 2, qString(12), u32 1, u32 0, u32 0          -- 34 bytes
+method4   0b000000 02000000 01000000 14000000 00000000 00000000
+          u32 11, u32 2, u32 1, u32 20, u32 0, u32 0               -- 24 bytes
+```
+
+`method5`'s tail **does** divide evenly: the earlier reading mis-sliced the `qString`, whose `u16`
+length of 12 covers `comradesean` plus its NUL, leaving exactly three u32s after it. So both calls
+are `(11, 2)` followed by either a player name or a range.
+
+**Inferred, not established:** `11` and `2` are the board and its scope — the leading pair is shared
+by both calls, and a board plus a worldwide/friends scope is what the two menus above the score
+selection offer. `method4`'s `1, 20` is a page: rank 1, twenty rows, which is what a leaderboard
+screen asks for. `method5` naming the caller is "and where do I stand". None of this is read off a
+decoder; no address is cited here, and no reply shape is known at all — which is the part that
+blocks implementing them.
+
+**The cheap next experiment**, before any disassembly: open a *different* board from the same menu
+and compare. Whichever of the two leading words changes names the board, and whichever stays put
+belongs to the scope. Selecting FRIENDS rather than WORLDWIDE settles the other one. That is two
+minutes at the console and would turn the paragraph above from inference into observation.
+
+Also settled by this session: the calls are **not** single-player-only. The August entry saw them on
+a single-player connection and reasonably guessed an account-summary screen; they arrive here on the
+multiplayer connection (`vport=15`, principal 65536) right after a ranked match whose
+`SendPlayerStats` this server recorded normally.
