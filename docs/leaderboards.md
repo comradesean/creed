@@ -203,11 +203,15 @@ Part 1 is that statistic's primary value, the way statistic 1 part 1 is Experien
 RANKED WORLDWIDE does, and PLAYER LEADERBOARDS offers the same list without the TEMPLAR GRADE
 LEADERBOARD entry and its four children. Only the method changes with the filter.
 
-Five of the player table's boards were opened (`B` = 12, 4, 25, 13, 17) and its ALL-TIME SCORE and
-AVERAGE SCORE PER SESSION were not, so `(10, 2)` and `(10, 3)` are expected but unobserved. An
-earlier reading here took those five as the whole menu and concluded that parts 2 and 3 existed only
-under statistic 11 — that was a conclusion drawn from which rows happened to be clicked, not from
-what the menu offers.
+**Both tables are fully observed.** All seven player-table boards were opened in the same order and
+sent the same parts the ranked table uses — `(10, 2)`, `(10, 3)`, `(10, 12)`, `(10, 4)`, `(10, 25)`,
+`(10, 13)`, `(10, 17)` — with one board opened twice, which shows on the wire as an identical repeat.
+So the part is the board and the statistic is the menu, with nothing else varying between them.
+
+Two readings were published here before that and both were wrong, from the same cause: a log window
+that began after the first two selections. Five rows were read as the whole menu, first concluding
+that parts 2 and 3 existed only under statistic 11, then that `(10, 2)` and `(10, 3)` were merely
+expected. The evidence for both was an incomplete grep, not the client.
 
 **What this means for implementing it:** the server does not need a board table. It needs to rank the
 players it has by the `(statistic, part)` the request names, using the values `SendPlayerStats`
