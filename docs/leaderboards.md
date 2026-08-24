@@ -202,9 +202,16 @@ BEST SESSION SCORE, CHASE AND ESCAPE, KILLS, STUNS and TEMPLAR GRADE LEADERBOARD
 from click order alone — the four rewritten rows suggest the templar entry opens something with
 several rows of its own. One more pass, naming each board as it is opened, finishes the table.
 
-Still standing from the static read: `A` = 11 is the ranked table, and `A` = 10 is expected for
-PLAYER LEADERBOARDS (the request path special-cases `A==10` at update `0x265100`). Neither PLAYER
-LEADERBOARDS nor TEMPLAR GRADE PYRAMID has been opened yet.
+**PLAYER LEADERBOARDS sends `A` = 10**, observed the same session — the value the request path
+special-cases at update `0x265100`, so that inference is now confirmed. That menu offers **no
+WORLDWIDE filter**, and accordingly no method 4 was seen anywhere in it: every board sent method 5
+then method 6 with the friend list, the same shape FRIENDS takes under RANKED.
+
+Its `B` values were 12, 4, 25, 13 and 17 — all five of which also appear under RANKED. The two seen
+only under RANKED are `B` = 2 and 3, along with the four rewritten rows. So `B` names a column in a
+vocabulary the two menus share, and the ranked table carries a few the player table does not.
+
+TEMPLAR GRADE PYRAMID has not been opened yet.
 
 ## What to do next
 
