@@ -150,8 +150,13 @@ Its constructor is `0x78b208` — a 60-byte object whose `operator new` is tagge
 method**: it compares the method id against `0x8001` and errors on anything else. One method, which
 is what every one of the 23 observed calls uses.
 
-There is no embedded DDL tree for it, so the method's name and field names are not recovered. The
-body decodes far enough to say what it is for:
+There is no embedded DDL tree for it, so the method and field names are not recoverable from these
+binaries — a string search for them across all four comes back empty. The names now used
+(`SendVirginInformation` and its fields) come from an outside documentation set,
+`Phoenix-Assassins/acb-docs`, and were adopted only after the layout they describe was checked
+against this project's own captures: all 19 recorded bodies are 44 bytes and decode with nothing
+left over, and the fields agree with each other across the open/close pair and a finished match. See
+[`services.md`](services.md) for that check. The body:
 
 ```
 00000100  02000000  00000000  327032aa1f000000  0000000000000000  …

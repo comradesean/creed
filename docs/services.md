@@ -355,6 +355,53 @@ argument with `"%llu"`.
 **`mp_scimitar_fin.elf` never registers `0x6F`** either. `false` suppresses a category of telemetry
 tags and gates nothing the lobby needs.
 
+## Virgin, 0x76
+
+A per-session report the multiplayer game makes about itself. **Added by the 01.05 title update** —
+the disc build has no trace of it (see [`protocol-inventory.md`](protocol-inventory.md)).
+
+**SendVirginInformation(...)** — one method, returning nothing. Its dispatcher accepts exactly one
+method id and errors on anything else, matching every call observed.
+
+| Type | Name |
+|---|---|
+| `uint32` | pid |
+| `uint64` | sessionID |
+| `datetime` | begin |
+| `datetime` | end |
+| `bool` | host |
+| `bool` | hasQuit |
+| `int32` | uniquePlayerMax |
+| `int8` | gameMode |
+| `int8` | platform |
+| `int32` | score |
+| `int32` | killNumber |
+
+**The layout is confirmed against every captured body**: all 19 are exactly 44 bytes and decode with
+nothing left over, which is what a wrong field width would fail — it would still parse and would not
+land on the end. The values agree with each other too, and that is what identifies the fields rather
+than merely fitting them:
+
+- an **opening** report carries `begin` with `end` zero and no outcome;
+- a **closing** report repeats the same `pid` and `sessionID` with `end` filled and `hasQuit` set;
+- a finished match carries `score` 3450 and `killNumber` 2, on a report where `host` is true.
+
+The name and field names came from an outside documentation set (see below); the confirmation above
+is from this project's own captures.
+
+`virgin_sessions` holds one row per session, **upserted** on `(principal, session_id)` — the client
+sends the same session twice, and the closing report must land on the opening row rather than beside
+it. `begin` and `end` are stored as the packed datetime words that arrived rather than converted:
+nothing reads them back, and keeping the number that was sent makes the decode reversible if the
+packing is later read differently.
+
+The report carries an explicit `pid`, and it is filed under the session's principal regardless. A
+report naming another player is logged as worth seeing rather than obeyed — the same stance taken on
+the registration ticket and on the single-player stats.
+
+**This is telemetry in the plain sense.** There are no reading methods to pair with it, and nothing
+in the game consumes what is stored.
+
 ## SinglePlayerStats (PlayerStatistics), 0x65
 
 **`PlayerStatisticsProtocol` as the single-player build registers it**, and not the same interface as

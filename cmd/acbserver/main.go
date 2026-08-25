@@ -487,6 +487,7 @@ func run(ctx context.Context) error {
 	router.Register((&services.TrackingExt{}).Service())
 	router.Register(wireAC2RomeLeaderboard(db).Service())
 	router.Register(wireSinglePlayerStats(db).Service())
+	router.Register(wireVirgin(db).Service())
 
 	// The Project Legacy link. Reachable only from "Sync to AC: Project Legacy"
 	// on the Animus Facebook page, which title update 01.01 is what makes
@@ -838,6 +839,30 @@ func wireUbiAccounts(db *playerstore.Store, log *slog.Logger, privacyText string
 // boot, which comes from the same tables the Uplay browser writes to over
 // HTTP, on uplayserver. Without a database it stays empty, which is what a
 // player who has bought nothing would see anyway.
+// wireVirgin connects the per-session reports (0x76) to the database.
+func wireVirgin(db *playerstore.Store) *services.Virgin {
+	v := &services.Virgin{}
+	if db == nil {
+		return v
+	}
+	v.Record = func(ctx context.Context, s services.VirginSession) error {
+		return db.RecordVirginSession(ctx, playerstore.VirginSession{
+			Principal:       s.PID,
+			SessionID:       s.SessionID,
+			Begin:           s.Begin,
+			End:             s.End,
+			Host:            s.Host,
+			HasQuit:         s.HasQuit,
+			UniquePlayerMax: s.UniquePlayerMax,
+			GameMode:        s.GameMode,
+			Platform:        s.Platform,
+			Score:           s.Score,
+			KillNumber:      s.KillNumber,
+		}, time.Now().Unix())
+	}
+	return v
+}
+
 // wireSinglePlayerStats connects PlayerStatistics (0x65) to the database.
 //
 // Not to be folded into HermesPlayerStats: that answers 0x6C, the multiplayer

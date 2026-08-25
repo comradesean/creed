@@ -346,6 +346,34 @@ var schema = []string{
 		updated      INTEGER NOT NULL,
 		PRIMARY KEY (principal, board, property)
 	) WITHOUT ROWID`,
+
+	// What Virgin (0x76) SendVirginInformation reports: one multiplayer
+	// session per row, opened and then closed.
+	//
+	// The client sends the row twice. The opening call carries begin with end
+	// left zero; the closing call repeats the same principal and session_id
+	// with end filled in and the outcome attached, so the row is upserted
+	// rather than appended -- the pair describes one session, not two events.
+	//
+	// begin and end are kept as the packed Quazal datetime words the client
+	// sent rather than converted on the way in. Nothing reads these back yet,
+	// and storing the number that arrived keeps the decode reversible if the
+	// packing turns out to be read wrongly.
+	`CREATE TABLE IF NOT EXISTS virgin_sessions (
+		principal         INTEGER NOT NULL REFERENCES accounts(principal) ON DELETE CASCADE,
+		session_id        INTEGER NOT NULL,
+		begin_packed      INTEGER NOT NULL,
+		end_packed        INTEGER NOT NULL,
+		host              INTEGER NOT NULL,
+		has_quit          INTEGER NOT NULL,
+		unique_player_max INTEGER NOT NULL,
+		game_mode         INTEGER NOT NULL,
+		platform          INTEGER NOT NULL,
+		score             INTEGER NOT NULL,
+		kill_number       INTEGER NOT NULL,
+		updated           INTEGER NOT NULL,
+		PRIMARY KEY (principal, session_id)
+	) WITHOUT ROWID`,
 }
 
 // Named server keys. The number is what the row is keyed on, so a value here
