@@ -1036,7 +1036,7 @@ func (g *GameSessionService) getSession(ctx *rmc.Context, req *rmc.Message) ([]b
 // with every live session that matches -- see (*Session).matchesQuery for
 // what "matches" means here.
 func (g *GameSessionService) searchSessions(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
-	_, params, err := readQuery(qtypes.NewReader(req.Body))
+	queryMode, params, err := readQuery(qtypes.NewReader(req.Body))
 	if err != nil {
 		return nil, err
 	}
@@ -1061,7 +1061,15 @@ func (g *GameSessionService) searchSessions(ctx *rmc.Context, req *rmc.Message) 
 			paramsLog = append(paramsLog, key, name)
 		}
 	}
-	logArgs := append([]any{"peer", ctx.Peer, "principal", pid, "params", len(params), "matched", len(matched)}, paramsLog...)
+	// queryMode is logged because it was read and thrown away, and another
+	// implementation of this protocol branches on it -- treating one value as
+	// "the caller is not in a session yet" and another as "the caller already
+	// is", which is not a distinction anything here has ever recorded. What
+	// this build actually sends, and whether it differs between PLAY NOW and
+	// PLAYER MATCH, is unobserved: every value below is the first evidence.
+	logArgs := append([]any{"peer", ctx.Peer, "principal", pid,
+		"queryMode", queryMode,
+		"params", len(params), "matched", len(matched)}, paramsLog...)
 	ctx.Logger().Info("sessions searched", logArgs...)
 
 	w := qtypes.NewWriter()
