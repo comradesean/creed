@@ -113,6 +113,19 @@ func (g *GameInfo) getFileList(ctx *rmc.Context, req *rmc.Message) ([]byte, erro
 
 	size, known := g.sizeOf(name)
 
+	if !known {
+		// The listing is a promise: the client asks for these bytes next, over
+		// PersistentStore.GetItem, and that runs off the same loader this size
+		// came from. So a fallback here is not a smaller answer -- it is an
+		// advertisement for a file this server has already established it
+		// cannot produce, and the failure lands one call later where it is
+		// harder to read. Say so now.
+		ctx.Logger().Warn("game storage lookup fell back to a made-up size",
+			"peer", ctx.Peer, "name", name, "advertised", size,
+			"why", "the settings store does not have this item",
+			"note", "the follow-up GetItem for it will fail")
+	}
+
 	ctx.Logger().Info("game storage lookup",
 		"peer", ctx.Peer, "name", name,
 		"min", minElements, "max", maxElements,
