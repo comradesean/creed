@@ -510,8 +510,63 @@ func TestMatchesQueryCountsTheSessionsOwnPool(t *testing.T) {
 		// not by having no public capacity.
 		{"private hidden from a public search", private(8, 1), query(SessionTypePublic, 7), false},
 	} {
-		if got := tc.session.matchesQuery(seeker, tc.params); got != tc.want {
+		if got := tc.session.matchesQuery(seeker, tc.params, false); got != tc.want {
 			t.Errorf("%s: matchesQuery = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// Cross-mode matchmaking drops one rule and only that one. A player who drew a
+// different mode is the whole point; a full session, a private one, or the
+// caller's own must still be rejected, or the setting stops being a relaxation
+// and becomes a hole.
+func TestCrossModeDropsTheModeCheckAndNothingElse(t *testing.T) {
+	const seeker = 65536
+
+	session := &Session{
+		HostPID: 65537,
+		Attributes: []SessionAttribute{
+			{ID: AttrMaxPublicSlots, Value: 8},
+			{ID: AttrCurrentPublicSlots, Value: 1},
+			{ID: AttrGameMode, Value: 12},
+			{ID: AttrSessionType, Value: SessionTypePublic},
+		},
+	}
+	query := []SessionAttribute{
+		{ID: AttrGameMode, Value: 4}, // a mode this session is not running
+		{ID: AttrSessionType, Value: SessionTypePublic},
+		{ID: AttrMaxCurrentSlots, Value: 7},
+	}
+
+	if session.matchesQuery(seeker, query, false) {
+		t.Error("a different mode matched with cross-mode off, which is the default behaviour")
+	}
+	if !session.matchesQuery(seeker, query, true) {
+		t.Error("a different mode did not match with cross-mode on, which is the whole point")
+	}
+
+	// The session type is a different rule and stays.
+	ranked := append([]SessionAttribute{}, query...)
+	ranked[1] = SessionAttribute{ID: AttrSessionType, Value: SessionTypeRanked}
+	if session.matchesQuery(seeker, ranked, true) {
+		t.Error("a public session answered a ranked search; cross-mode must not touch the session type")
+	}
+
+	// A full session is still no use to anybody.
+	full := &Session{HostPID: 65537, Attributes: []SessionAttribute{
+		{ID: AttrMaxPublicSlots, Value: 8},
+		{ID: AttrCurrentPublicSlots, Value: 8},
+		{ID: AttrGameMode, Value: 12},
+		{ID: AttrSessionType, Value: SessionTypePublic},
+	}}
+	if full.matchesQuery(seeker, query, true) {
+		t.Error("a full session matched with cross-mode on")
+	}
+
+	// And the caller's own session never matches, whatever else is relaxed.
+	own := *session
+	own.HostPID = seeker
+	if own.matchesQuery(seeker, query, true) {
+		t.Error("the caller's own session matched with cross-mode on")
 	}
 }

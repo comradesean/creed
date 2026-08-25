@@ -555,6 +555,20 @@ func run(ctx context.Context) error {
 	sessions := services.NewSessions()
 	gameSession := services.NewGameSessionService(sessions, stations)
 	gameSession.FakeSessions = fakeSessions
+
+	// Cross-mode matchmaking: answer a search with sessions of any mode.
+	if raw := envLookup(services.EnvCrossMode); raw != "" {
+		on, err := strconv.ParseBool(raw)
+		if err != nil {
+			return fmt.Errorf("%s is %q, which is not true or false", services.EnvCrossMode, raw)
+		}
+		gameSession.CrossMode = on
+		if on {
+			log.Warn("searches will be answered with sessions of any game mode",
+				"setting", services.EnvCrossMode,
+				"note", "players who drew different modes will now meet, and a PLAYER MATCH player who chose a mode may be put into another -- nothing on the wire tells a chosen mode from a drawn one")
+		}
+	}
 	gameSession.PeerPort = peerPort
 	router.Register(gameSession.Service())
 

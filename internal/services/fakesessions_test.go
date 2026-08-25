@@ -20,7 +20,7 @@ func TestInventedSessionsMatchTheQueryThatAskedForThem(t *testing.T) {
 	for _, s := range sessions {
 		// The caller's own principal is never one of these, so any real
 		// principal passes the "not my own session" rule.
-		if !s.matchesQuery(65536, query) {
+		if !s.matchesQuery(65536, query, false) {
 			t.Errorf("session %d does not satisfy the query it was built for: %+v",
 				s.SessionID, s.Attributes)
 		}

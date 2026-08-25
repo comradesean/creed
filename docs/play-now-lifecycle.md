@@ -222,6 +222,14 @@ strips, has no string about a session-mode mismatch.
 > mode lock exists *only* in the query, and therefore only in whatever the server chooses to return.
 > This server's `matchesQuery` requires `AttrGameMode` to match exactly, following `ref/acb-rdv`.
 > That is a **server policy decision**, not a client requirement.
+>
+> It is also the only place the decision can be made. `ACB_CROSS_MODE_MATCHMAKING` (off by default,
+> `internal/services/gamesession.go`) drops the mode half of that rule and leaves every other rule
+> standing, so a search is answered with whatever is live. The cost is that **PLAYER MATCH is
+> relaxed too**: that menu's mode is the player's own choice, and no field carries a mode's
+> provenance, so a chosen mode and a drawn one are the same `0x6C`. Scoping it to PLAY NOW would
+> need a discriminator the client does not send — the only candidate is the pre-session query count
+> (four for PLAY NOW, one for PLAYER MATCH in the single run observed), which is unproven.
 
 ## 6. Nothing found: hosting
 

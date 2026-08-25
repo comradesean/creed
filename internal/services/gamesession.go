@@ -191,6 +191,29 @@ func attrLabel(id, value uint32) (key, name string, ok bool) {
 	return "", "", false
 }
 
+// EnvCrossMode names the setting that lets a search be answered with sessions
+// of any game mode, not only the one it asked for.
+//
+// The game does not work that way. A queue draws one mode when the player
+// presses PLAY NOW and asks for that mode until they leave the menu, so two
+// players who drew differently never see each other -- which on a server with
+// few players is most of the time. This makes the server answer the question
+// the player probably meant rather than the one their client asked.
+//
+// It is safe on the client's side and that is established, not hoped: a joiner
+// takes the returned session's mode and writes it over its own without ever
+// comparing them (0x162c28 on 01.05, 0x155604 on the disc build), and no
+// assert anywhere names a mode mismatch. What it costs is fidelity -- the
+// retail service answered the mode it was asked for -- and one thing worth
+// knowing before turning it on: **PLAYER MATCH is affected too**. That menu
+// lets the player choose their mode explicitly, and nothing on the wire
+// distinguishes a chosen mode from a drawn one, so a player who picked
+// Manhunt may be put into Alliance. There is no way to scope this to PLAY NOW
+// with what the client sends.
+//
+// Off unless set. See docs/play-now-lifecycle.md for the flow it changes.
+const EnvCrossMode = "ACB_CROSS_MODE_MATCHMAKING"
+
 // SessionAttribute is one property of a session, such as its map or game mode.
 type SessionAttribute struct {
 	ID    uint32
@@ -354,7 +377,8 @@ func (s *Session) setOccupancy() {
 //
 //   - a session never matches its own host
 //   - AttrGameMode and AttrSessionType must match exactly, when the query
-//     names them
+//     names them -- unless crossMode is set, which drops the game-mode half;
+//     see EnvCrossMode for what that changes and what it costs
 //   - AttrMaxCurrentSlots is a ceiling on the session's current occupancy, not
 //     a floor on its free slots: see its doc comment for why, and which pool
 //     that occupancy is counted in
@@ -375,7 +399,7 @@ func (s *Session) setOccupancy() {
 // own, but through AttrSessionType rather than through the slot arithmetic: a
 // private session carries session type 2 and no captured query has ever asked
 // for anything but 0 or 1, so the exact-match rule above rejects it.
-func (s *Session) matchesQuery(callerPID uint32, params []SessionAttribute) bool {
+func (s *Session) matchesQuery(callerPID uint32, params []SessionAttribute, crossMode bool) bool {
 	if s.HostPID == callerPID {
 		return false
 	}
@@ -397,6 +421,20 @@ func (s *Session) matchesQuery(callerPID uint32, params []SessionAttribute) bool
 		switch p.ID {
 		case AttrMaxCurrentSlots:
 			if curSlots > p.Value {
+				return false
+			}
+		case AttrGameMode:
+			// The client asks for one mode and this server answers with that
+			// mode, which is what makes a queue hold to what it drew. Dropping
+			// the check is safe on the client's side -- the joiner overwrites
+			// its own mode with the returned session's and never compares the
+			// two (0x162c28 on 01.05, 0x155604 on the disc build) -- but it is
+			// a deviation from what the caller asked for, so it happens only
+			// when an operator turns it on.
+			if crossMode {
+				continue
+			}
+			if value, ok := s.Attribute(p.ID); ok && value != p.Value {
 				return false
 			}
 		case AttrLevelBandMin, AttrLevelBandMax:
@@ -584,6 +622,11 @@ type GameSessionService struct {
 	// session, which are the ones a joining player actually sends to. See
 	// PeerPortRemap.
 	PeerPort PeerPortRemap
+
+	// CrossMode drops the game-mode equality from matchesQuery, so a search
+	// is answered with sessions of any mode rather than only the one it asked
+	// for. Off by default; see EnvCrossMode.
+	CrossMode bool
 
 	// FakeSessions makes every search answer with this many invented sessions
 	// on top of the real ones. Zero, the default, invents nothing.
@@ -1062,7 +1105,7 @@ func (g *GameSessionService) searchSessions(ctx *rmc.Context, req *rmc.Message) 
 		logFakeSessions(ctx, len(matched), params)
 	}
 	for _, session := range g.Sessions.All() {
-		if session.matchesQuery(pid, params) {
+		if session.matchesQuery(pid, params, g.CrossMode) {
 			matched = append(matched, session)
 		}
 	}
@@ -1087,6 +1130,21 @@ func (g *GameSessionService) searchSessions(ctx *rmc.Context, req *rmc.Message) 
 	logArgs := append([]any{"peer", ctx.Peer, "principal", pid,
 		"queryMode", queryMode,
 		"params", len(params), "matched", len(matched)}, paramsLog...)
+
+	// How many of those matched only because the mode check was dropped. It is
+	// the one number that says whether the setting is doing anything, and it
+	// distinguishes "cross-mode is on" from "cross-mode is working".
+	if g.CrossMode {
+		if want, ok := attrValue(params, AttrGameMode); ok {
+			crossed := 0
+			for _, s := range matched {
+				if mode, ok := s.Attribute(AttrGameMode); ok && mode != want {
+					crossed++
+				}
+			}
+			logArgs = append(logArgs, "crossMode", true, "otherModes", crossed)
+		}
+	}
 	ctx.Logger().Info("sessions searched", logArgs...)
 
 	w := qtypes.NewWriter()
