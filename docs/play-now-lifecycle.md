@@ -571,7 +571,7 @@ r4,r31,796` at `0x163004`), with an attempt stopwatch at task `+0xF8`. While tha
 **`SearchExpirationTime`** (descriptor `+0x58`, read `0x162f94`), it feeds the next record to the
 per-result processor `0x162404` — the join attempt.
 
-The chooser `0x1649a8` decides which record is next:
+The chooser `0x1649a4` decides which record is next:
 
 - skips the client's own session (`0x164ad4`)
 - skips the one that just failed (`0x164ae4`–`0x164aec`)
@@ -629,11 +629,21 @@ coordinator to a connect state. What happens next is a Quazal secure connection 
 to peer, so **this server never sees it**, and no amount of server-side logging will. Reading it
 needs a capture between two consoles. That is the boundary of PN-6.
 
-*Agent-reported, not independently verified here:* that the chooser `0x1649a8` is specifically the
-**merge** candidate selector, and that its behaviour splits on a `MergeSystem`-derived flag — append
-in wire order when zero (`0x160de34`), scored sorted insert when non-zero (`0x160def4`). If that
-holds it is the mechanism behind Appendix B's claim that `MergeSystem` 2 scores candidates rather
-than applying the directional rule.
+**The chooser and the merge scorer are two different functions**, and it is easy to conflate them
+because they sit next to each other. Resolved 2026-08-25:
+
+- The **chooser** is the function whose entry is **`0x1649a4`** — this document previously cited it
+  as `0x1649a8`, which is one instruction past the entry and therefore has no callers at all, an
+  easy way to conclude wrongly that it is unreachable. It is called from `0x168164` and `0x1686b8`,
+  in the same routine that drives the join (`0x162f18` from `0x168090`, `0x1686a8`), which is what
+  places it on the join path.
+- The **merge scorer** is the separate function reached at `0x1643c8`, which carries the bonus for a
+  country match (`0x16498c`) and for an `0x67` match (`0x164998`) and the sorted insert
+  (`0x164940`) — already described in Appendix B as what `MergeSystem` 2 selects. Its tail sits
+  immediately before the chooser's entry, four instructions earlier.
+
+A second static pass reported the chooser itself as the merge selector; that was the conflation
+above, and the caller check settles it.
 
 ### The mode is adopted, not checked
 

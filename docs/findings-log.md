@@ -2156,3 +2156,25 @@ immediates, only as the localiser's compare constants, so they originate outside
 localiser is wrapped by `0xcc4d3c` (118 call sites); its two matchmaking callers `0x16eed0` and
 `0x16f00c` fetch the ID from a registry object (`0x16ed98`, ID at `+0x08`, keyed at `+0x0C`). The UI
 state cell `[0x23B4748]` is touched only by menu controllers, never by matchmaking.
+
+### The chooser is `0x1649a4`, and it is not the merge scorer — 2026-08-25
+
+Folding in the second static pass left one contradiction: §6 called `0x1649a8` the join chooser,
+while the pass reported it as the *merge* candidate selector. Chasing it turned up an error of the
+kind worth recording, because it is a trap anyone can fall into.
+
+`0x1649a8` has no callers, no branch targets and no data pointers — searching the whole binary finds
+exactly one occurrence, its own disassembly line. That looks like unreachable code. It is not: the
+function's entry is **`0x1649a4`** (`lis r9,562`, then `mflr r0` at `0x1649a8`), and this document had
+been citing an address one instruction past the entry. **An address with no references at all is more
+often an off-by-one into a live function than genuinely dead code** — check the preceding
+instructions before concluding anything.
+
+With the real entry, the callers settle it: `0x1649a4` is called from `0x168164` and `0x1686b8`, in
+the same routine that drives the join — `0x162f18` from `0x168090` and `0x1686a8`, adjacent to both.
+So it is on the join path, as §6 always said.
+
+The merge scorer is a **different, adjacent function**, reached at `0x1643c8`, carrying the country
+bonus (`0x16498c`), the `0x67` bonus (`0x164998`) and the sorted insert (`0x164940`) that Appendix B
+already attributes to `MergeSystem` 2. Its tail ends four instructions before the chooser's entry,
+which is what made the two easy to merge into one claim.
