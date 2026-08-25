@@ -88,8 +88,9 @@ returning silently in any other state.
    carrying the drawn mode as an argument (`0x124bd8`–`0x124bec` → request `+0x40`ff at
    `0x124c90`–`0x124cb8`). The sequence is submitted at `0x124ccc` (`0x70d944`).
 
-If the player queues from a group whose field `+12` is 1, a **`MetaJoinSessionRequest`**
-(`0x1cb36a0`) is appended instead — the party path, not traced further here.
+When the object tested at `0x124bbc` (01.05) carries 1 at `+12`, a **`MetaJoinSessionRequest`**
+(`0x1cb36a0`) is appended instead of the `FindSessionRequest`. *Inferred:* that this is the
+party/group path — the tested object's identity was not pinned, and the path was not traced further.
 
 > **Decision 2 — which game mode?** Decided by the **client**, uniformly at random, once, before any
 > traffic. The **server** decides the *pool* it draws from, through the mode list and
@@ -143,17 +144,22 @@ implementation's "3 and 4" were **both right, for their own builds**.
 | `0x6C` game mode | The mode the player will be put in | **Never.** Emitted unconditionally at `0x15e0ec` (01.05); the in-session paths rejoin the same block (`b 0x15e0d0` at `0x15e660`) before that write |
 | `0x6E` session type | ranked 0, public 1, private 2 | never |
 | `0x6D` max current slots | Ceiling on how full a target may already be: mode capacity less the caller's party size (`0x14d4f8`–`0x14d51c`, disc) | in-session passes only |
-| `0x69`/`0x6A` level band | The skill window, as band indices (band table `0x20d1520`) | **widened** |
-| `0x68` country | ISO-3166 index (table `0x21aa12c`, loop `0x14d228`) | **dropped at the last pass** (`0x14d1fc`) |
-| `0x67` | A fourth quality axis, contents unidentified | dropped early (`0x14d288`) |
+| `0x69`/`0x6A` level band | The skill window, as band indices (band table `0x20d1520`, disc) | **widened** |
+| `0x68` country | ISO-3166 index (table `0x21aa12c`, loop `0x14d228`, disc) | dropped at the last pass (`0x14d1fc`, disc) — **and never sent at all by the 01.05 client** |
+| `0x67` | A fourth quality axis, contents unidentified | first two rungs only (`0x14d288`, disc); never seen in a 01.05 console query |
 | `0x64`, `0x6B`, `0x70` | Echoed / constant / unknown | never |
+| `0x72` | **01.05 only.** Constant 2 on every console query; absent from the disc build; purpose unidentified | never |
 | `0x65` map | **Never sent.** The map is not a search criterion | — |
+
+A fresh 01.05 query therefore carries exactly eight criteria — `0x6C`, `0x6B`, `0x6E`, `0x64`,
+`0x72`, `0x69`, `0x6A`, `0x70` — which is what every console query in this server's logs shows.
 
 ## 4. The expansion ladder — "EXPANDING SEARCH CRITERIA"
 
 **Established.** A pass counter starts at 5 (`0x1422ac`/`0x1422b8`, disc). Each **empty** reply
-(count 0, tested `0x15c96c`) decrements it (`0x15cab0`/`0x15cac4`) and rebuilds the query; at zero it
-takes `0x15c990` → `0x14e204`, the move-on path. **The rung advances on an empty reply, not a timer.**
+(count 0, tested `0x15c96c`, disc) decrements it (`0x15cab0`/`0x15cac4`, disc) and rebuilds the
+query; at zero it takes `0x15c990` → `0x14e204` (disc), the move-on path — on 01.05 the give-up
+lands in `0x163030` → `0x15d614`, §5. **The rung advances on an empty reply, not a timer.**
 
 Disc build, pass 5 → 0:
 
@@ -188,8 +194,10 @@ The chooser `0x1649a8` decides which record is next:
 - **stops once the number tried reaches `MaxSessionToTry`** (descriptor `+0x54`, `lhz` `0x164a94`,
   compare `0x164a98`; compiled default 5 at `0x164a84`)
 
-On exhaustion or expiry it falls to `0x163030`, which either re-issues the search (another rung) or
-tail-calls **`0x15d614`, the create-own-session builder** (`b` at `0x1630c4`).
+On exhaustion or expiry it falls to `0x163030`, which re-issues the search (another rung) or — the
+ladder spent — tail-calls **`0x15d614`, the create-own-session builder** (`b` at `0x1630c4`). The
+create outcome is read off the code; the reissue branch inside `0x163030` was not walked, and rests
+on the four rungs observed per burst on this build.
 
 **With an empty result list none of this runs**: the driver's first comparison, result index 0
 against count 0 (`0x162f44`–`0x162f50`), fails immediately. That is the whole explanation for the
@@ -220,8 +228,9 @@ strips, has no string about a session-mode mismatch.
 **Established.** The create builder writes the session attribute list (ids 3, 4, `0x6C`, `0x6B`,
 `0x72`, …) seen verbatim in this server's `CreateSession` log lines: capacity in the public pool,
 the drawn mode, the player's band and country. The player is now a host of a one-player session, and
-the screen shows the mode for the first time — which is why the mode appears to be "chosen" at that
-moment rather than at the press.
+the lobby screen is the first that names a mode — the searching screen never does (observed on
+video; which Flash state renders what is not determined) — which is why the mode *appears* to be
+chosen at that moment rather than at the press.
 
 ## 7. Merging — how two lone hosts become one lobby
 
@@ -243,7 +252,8 @@ TimeBeforeMergingSession="20"  BaseTimeBetweenSearch="10"
 PlayerDelayBetweenSearch="1"   RandomMaxTime="5"
 ```
 
-**Observed end to end, 2026-08-25**, two consoles pressed 15 ms apart on Advanced Wanted:
+**Observed end to end, 2026-08-25**, two consoles on Advanced Wanted, effectively simultaneous —
+first searches 14 ms apart, session creations 15 ms apart:
 
 ```
 01:32:24.974  .121 creates its own session   ┐ neither could see the other
@@ -265,9 +275,12 @@ client asks for.
 ## 8. The lobby counter
 
 **Established.** The client pushes `MATCHMAKING_STATE_UPDATE state|present|needed` to Flash
-(emitter `0x26091c`–`0x2609d4`, command string file offset `0x1cacc28`), where `present` is the
-session's `+1328` roster bitfield and `needed` the mode descriptor's minimum at `+0x12`. The
-rendered line is `present / max(minimum, present)` (`0x257ab0`–`0x257bb8`, disc).
+(emitter `0x26091c`–`0x2609d4` (01.05), command string file offset `0x1cacc28`), where `present`
+comes from the session's `+1328` roster bitfield (`0x26094c`) and `needed` from a mode-descriptor
+halfword read at `0x260964` with min/max clamping against those present. *Inferred:* that the
+halfword is `MinPlayers` — the served value 6 matches the rendered denominator, but the read was
+not tied back to the attribute parser. The rendered line is `present / max(minimum, present)`
+(`0x257ab0`–`0x257bb8`, disc).
 
 So "(6/6)" following "(7/7)" means a player **left** — it does not require the mode to have changed.
 
@@ -310,16 +323,21 @@ any of them.
 - **PLAYER MATCH** — the same search machinery, but the mode is **chosen by the player**
   (established by observation 2026-08-24: the operator chose it and the queue carried it). Its
   `0x6C` is a request, not a blank being filled, so a server ignoring it would be overriding a
-  choice. It also issues only one pre-session query before hosting, where PLAY NOW runs the ladder.
+  choice. In the one run observed it issued a single pre-session query before hosting where PLAY
+  NOW ran four rungs; whether the two public queues genuinely differ there is **not determined** —
+  on the wire they are otherwise indistinguishable, and the binary has one search builder.
 - **RANKED / WORLDWIDE / FRIENDS filters** on the leaderboards are unrelated to this flow; see
   [`leaderboards.md`](leaderboards.md).
 - **Join Friend** — `joinContactSequence`, built by `0x116a10` (01.05), reached only from the
   `JoinFriendSession` command (dispatcher `0x42fc0c`, call `0x42fc50`), gated on its own field
-  (`+144 == 4`). **Not part of PLAY NOW.** The `RetrieveGameSessionFromContact` call that precedes a
-  PLAY NOW search belongs to the friends-list refresh and carried **zero names** in every capture,
-  the RPCS3 friends roster being empty.
+  (`+144 == 4`). **Not part of PLAY NOW** — established from the dispatcher: the `PlayNow` command
+  path never constructs `joinContactSequence`, and the search/join path does not consume the reply.
+  The `RetrieveGameSessionFromContact` call that precedes a PLAY NOW search carried **zero names**
+  in every capture, the RPCS3 friends roster being empty; that it belongs to the friends-list
+  refresh (`updateFriendsSequence`, file offset `0x1ca3380`) is *inferred* — its call site was not
+  pinned.
 - **Private match** — session type 2, capacity in the private pool, never searched for; mode id 1 is
-  the private-match identifier (`0x246464`).
+  the private-match identifier (`0x246464`, disc).
 - **Other sequences** in the same family, none of which run in this flow (file offsets):
   `joinReservedSessionSequence` `0x1ca3548`, `transformSessionSequence` `0x1ca3648`,
   `startSessionSequence` `0x1ca36d0`, `createGroupSequence` builder `0x116714`.
@@ -424,7 +442,7 @@ space; conflating them caused an earlier misreading.)
 Display names are blank where nobody has read one off the screen; they are localised strings this
 server never sees. **They do not track the engine names** — Manhunt is `catsmice`, Alliance is
 `teamwanted`. Value **1** is not a mode: it is the private-match identifier the client branches on at
-`0x246464`. The draw at §2 rerolls whenever it lands on 5.
+`0x246464` (disc). The draw at §2 rerolls whenever it lands on 5.
 
 ## Appendix C — the archive values that govern this flow
 
@@ -455,7 +473,10 @@ Where they land in the mode descriptor, read by the attribute parser at `0x53e1e
 | `BlacklistSessionSize` | `+0x5E` | 100 |
 | fast / normal / long blacklist times | `+0x60` / `+0x62` / `+0x64` | — |
 | `IdMetaSession` | `+0x6C` | — |
-| `MinPlayers` (the lobby counter's denominator) | `+0x12` | — |
+
+`MinPlayers` reaches the client too — it is the lobby counter's denominator (§8) — but its parse
+site was not read; the descriptor halfword the counter consults (`+0x12`) is *inferred* to be it,
+not established the way the rows above are.
 
 `gamemode_vip.xml` omits `SearchStrategy`, so a vip queue would emit `queryMode` 1/2 rather than 3/4.
 **Not determined** — no vip queue has been captured.
@@ -514,6 +535,13 @@ about a second of each other so neither sees the other's session, then left alon
 - The 01.05 ladder's four-rung table: changed, or the same table read differently.
 - `0x67`, `0x6B`, `0x70`: emitted, purposes unidentified.
 - The merge timer field mapping (inferred from timing).
+- What a server is *supposed* to do differently with the queryMode values — this server reads the
+  word and ignores it; how Ubisoft's backend varied its matching by `SearchStrategy` (the 1/2
+  versus 3/4 offset) is unknowable from the client alone.
+- The identity of the object whose `+12 == 1` selects `MetaJoinSessionRequest` over
+  `FindSessionRequest` (§2), and that path's behaviour.
+- The exact call site issuing the pre-search `RetrieveGameSessionFromContact` (ruled out of PLAY
+  NOW's flow at the dispatcher level; not pinned to `updateFriendsSequence`).
 - `communityinfo.xml`'s `MergeSystem` field — still no located reader; the merge machinery keys off
   `GBrick_Matchmaking`, not this.
 - Whether a **successful** join out of the pre-session phase works. Every attempt observed so far
