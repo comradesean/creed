@@ -336,6 +336,28 @@ No assert and no null dereference. The mode is still finalised and appended. **A
 them loading. Unknown *attributes* are tolerated too: parsing is pull-based, and nothing enumerates
 the attribute set.
 
+## Looking inside an archive
+
+**Do not grep a `.cxb`.** Every block is compressed, so a plaintext search finds nothing whether the
+string is there or not — that mistake cost this project a full detour on 2026-08-25, twice in one
+session, once on the archive itself and once with a hand-rolled decompressor that silently returned a
+*truncated* block of perfectly valid-looking XML.
+
+Use `cmd/tools/internal/cxbpeek`, which decodes blocks the way the client does
+(`scimitar.ParseHeader` then `Container.Payload()`):
+
+```
+go run ./cmd/tools/internal/cxbpeek runtime/assets/gamesettings/gamesettings_C60257_D50041_S6155
+go run ./cmd/tools/internal/cxbpeek runtime/assets/gamesettings/gamesettings_c1380_d873_s6285.cxb
+go run ./cmd/tools/internal/cxbpeek <archive-or-dir> SearchParams     # only blocks containing it
+```
+
+Given a directory it assembles the archive exactly as the server does at startup, so "what is in this
+file" and "what will we actually serve" are the same command. It prints stored and decompressed sizes
+per block: **a decompressed length equal to the source document is the check that nothing was lost or
+truncated.** Also note that the block documents are CRLF, so plain `grep` treats them as binary —
+use `grep -a` on the XML tree.
+
 ## The archive and matchmaking
 
 `globalparams` carries `PlayerLevel_Step1..4` = 5, 10, 20, 50, which look like the matchmaking level

@@ -97,7 +97,17 @@ correct reply contains.
 
 Protocol identifiers can be read straight out of `mp_scimitar_fin.elf`: `0x1413914` is
 `SetProtocolID(u8)` — `stb r4,24(r3); blr` — and the constant appears in the `li r4,N` before each
-of its call sites. The table in [field-semantics.md](field-semantics.md) lists them.
+of its call sites. The table in [field-semantics.md](field-semantics.md) lists them. On the **01.05**
+build the same function is `0x1451740` (found by that signature, since no address carries across the
+relink), and a second entry point at `0x14458e4` takes the id as a *parameter* and forwards it.
+
+**Not every protocol the client speaks is registered this way.** Between them those two cover the ids
+`0, 1, 3, 10, 11, 14, 20, 24, 25, 29, 31, 33, 35, 36, 39, 42, 83` — 43 and 34 call sites
+respectively. **`0x72` (ContactsExtensions) is in neither**, and 114 is never stored as a byte into
+any object field, yet this server logs dozens of `RetrieveGameSessionFromContact` calls per session.
+So at least one protocol id reaches the client as *data* rather than as a compiled constant, and
+enumerating `SetProtocolID` call sites is not a complete census of what the client can call. See
+**PN-5** in [play-now-lifecycle.md](play-now-lifecycle.md).
 
 `ACBProxyGameProfile` is the Facebook link. The console never contacts Facebook; everything goes
 through Ubisoft's proxy.
