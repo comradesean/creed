@@ -381,6 +381,16 @@ consistent with.
 its own, so the session is the only thing that says whose score it is. A storage failure is logged
 and swallowed rather than returned: the client reads no reply, so an RMC error would reach nobody.
 
+Each row also carries the player's two outside identities as they stood when the score was set:
+`np_account`, the PlayStation Network or RPCN account identifier out of the login ticket, and
+`ubi_account`, the Ubisoft account the console was signed in to (via `ubi_links`). Neither is on the
+wire — the protocol refers to players only by principal, and that is still what the boards rank on —
+but a join cannot answer what they answer. `accounts` is keyed on the online ID, so a rename mints a
+fresh principal and strands the old rows; `np_account` is the identifier that does not change, and
+having it on the row is what lets those rows be reattached without re-keying `accounts`. And a
+Ubisoft account that is later re-linked cannot be recovered by a join at all. Both are zero when
+unknown, which is an ordinary state: no ticket seen yet, or nothing linked.
+
 Every submission is kept, in `leaderboard_submissions`, rather than reduced to a best-per-player on
 arrival. The reduction happens on read instead, and that split is deliberate: what `missionType`
 selects is not established, and neither is whether a lower figure is better on every board. The DDL
