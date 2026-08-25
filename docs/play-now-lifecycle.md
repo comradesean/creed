@@ -248,10 +248,29 @@ this binary; extracted at `0x163038` and `0x15ea1c`). Call it the **rung plan**.
 5, 4, 3 and was ignored. Four entries, four searches. A neighbouring debug tag in the same object
 reads `Vector(VT_MatchmakingSessionsList)`, confirming these are the task's vectors.
 
-**Where the task actually lives:** not at coordinator `+0xBF0`, as an earlier note here claimed. On
-that session the coordinator was at `0x50a6b910` and the task at `0x50a3d720` — a separate
-allocation `0x2E1F0` *below* it. Read the task pointer out of `r30` at `0x15f0d4` rather than
-computing it from the coordinator; hours were lost to that assumption.
+**Where the task actually lives:** on the 2026-08-25 session the coordinator was at `0x50a6b910`
+and the task at `0x50a3d720` — a separate allocation `0x2E1F0` *below* it, not the instance embedded
+at coordinator `+0xBF0`. Read the task pointer out of `r30` at `0x15f0d4` rather than computing it
+from the coordinator; hours were lost to that assumption.
+
+**But the embedded instance is a filled one too.** On a later boot, breaking at the sequence builder
+`0x1248d8` gave coordinator `r3 = 0x50a5ad30`, and the plan count word of the embedded task —
+`C + 0xBF0 + 0x24` = `0x50a5b944` — read **`0x0004000A`**: four entries, capacity 10, the same pair
+the separately-allocated task showed. So `+0xBF0` is not a dead embedding; either it *is* the task
+that runs and the earlier session caught a second one, or two instances exist and both are filled
+the same way. Either way there is no instance with an empty plan.
+
+**And the plan is already full before PLAY NOW does anything.** That read was taken at the entry to
+`0x1248d8` — the builder that assembles the sequence when the button is pressed, before the first
+search and before any network call. Four entries were already there. **The producer therefore runs
+earlier than this document previously assumed**: not between the press and the first search, but at
+or before the coordinator's own construction (`0x115654`). The window to search shrank from "the
+whole press-to-search path" to "boot and menu setup".
+
+*One check not done:* `r3` at that breakpoint was taken to be the coordinator on the strength of
+Appendix G's table rather than cross-checked against the global at `0x0236DF50` on that same boot.
+The read matching `0x0004000A` exactly — capacity literal included — makes a coincidental hit on
+unrelated memory implausible, but the confirming read is one line if anybody wants it.
 
 **The plan is reserved by the task's constructor** with a compiled-in capacity of **10**
 (`li r4,10` at `0x15d578`, through the 12-byte reserve specialisation `0x160a4e8`) — which is why the
@@ -803,11 +822,12 @@ numbers.
 
 One stop, four reads, if anybody wants to finish the producer hunt:
 
-1. At `0x1248d8`, take the coordinator from `r3` as **C**, then read **`C+0xC14`** *before continuing*.
-   Reading `0x0004000A` means the plan is already built at boot, and the producer runs alongside the
-   constructor's caller `0x115654`. Reading `0x0000000A` — capacity only — while the live task later
-   shows four means these are **different instances**, and the producer runs between the press and
-   the first search.
+1. ~~At `0x1248d8`, take the coordinator from `r3` as **C**, then read **`C+0xC14`**.~~ **Done,
+   and it answered.** `r3 = 0x50a5ad30`, `C+0xC14 = 0x50a5b944` read **`0x0004000A`** — four
+   entries, capacity 10, already present at the press. Per this step's own reading, that is the
+   first branch: **the plan is built at or before the coordinator's construction**, and the producer
+   runs alongside `0x115654` rather than between the press and the first search. Reads 2–4 below
+   still describe the entries themselves; the producer hunt now starts from `0x115654`.
 2. At `0x15f0d4`, take the task from `r30` as **T**; read `T+0x24` (expect `0x0004000A`) and `T+0x20`
    for the entry pointer **P**.
 3. **Dump 48 bytes at P** — the four entries verbatim. Byte `+3` of entries 3 and 4 should be zero
@@ -832,12 +852,13 @@ the task `0x50a3d720` — so an address beginning `0x50…` is normal here and n
   NOW's flow at the dispatcher level; not pinned to `updateFriendsSequence`).
 - **What fills the rung plan.** §5 establishes that the ladder's length is the number of entries in
   the task's rung-plan vector, and that four were present. The code that *appends* those entries was
-  not found: its constructor `0x15d2ac`
-  initialises the vector **empty** (`0x15d2ec`), and the destructor tears down 12-byte entries — so
-  they are appended at runtime between construction and the first search. The re-issue branch
-  (`0x163120`) and the request execute (`0x15f998`) were both walked and neither writes it. **Next
-  step:** breakpoint the ladder (Appendix G), take the task from `r30`, and work back from there —
-  the entries exist by the first search, so whatever appends them runs between the press and it.
+  not found: its constructor `0x15d2ac` initialises the vector **empty** (`0x15d2ec`), and the
+  destructor tears down 12-byte entries. The re-issue branch (`0x163120`) and the request execute
+  (`0x15f998`) were both walked and neither writes it. **The search window is now much smaller:**
+  the console read of 2026-08-25 (§5, Appendix G read 1) found four entries already in the embedded
+  task at the entry to the press handler `0x1248d8`, so the appending happens at or before the
+  coordinator's construction — **`0x115654` and what it calls is where to look**, not the
+  press-to-search path this bullet used to point at.
 - **What appends the plan's four entries.** Not found, after a whole-binary search: no 12-byte
   `mulli`, no other 12-byte reserve or resize touching the task, no 12-byte memcpy, and no inline
   append idiom writing a 12-byte stride. The task's constructor only zeroes the header and reserves
@@ -845,9 +866,10 @@ the task `0x50a3d720` — so an address beginning `0x50…` is normal here and n
   `task+0x318` (`0x15d460`), which read as a rung descriptor is exactly a first-rung shape — a
   template something may copy. Remaining hypotheses: the generic reflection machinery, or a helper
   taking the element size in a register, which constant-based searching cannot find.
-- **Which task instance is live.** `0x115654` constructs one at coordinator `+0xBF0`, so that
-  embedding is real; the task observed on the console was a separate allocation. Either a second
-  instance exists or the observed pair was not the embedded one — a single read settles it (below).
+- **Which task instance is live.** Still open, but narrowed: the embedded instance at coordinator
+  `+0xBF0` carries a filled plan (`0x0004000A`, read 2026-08-25), and so did the separately-allocated
+  task seen at `0x15f0d4` on the earlier boot. So both are filled; which one the ladder actually
+  steps through is undetermined, and it no longer matters for the plan's contents.
 - Whether **`MergeSystem` 2 or 3** is ever worth serving in a situation this project has not met.
   What they select is established (Appendix B); the judgement that 1 is right for a sparse server is
   *inferred* from the counts involved. (A trail through a keyed table at coordinator `+0x17C` was

@@ -1610,3 +1610,38 @@ A nuance worth keeping: `0x115654` *does* construct a task at coordinator `+0xBF
 is real — the task observed live was a separate allocation, meaning either a second instance exists or
 the observed pair was not the embedded one. Appendix G of the lifecycle document names the four reads
 that would settle both that and the producer in one console session.
+
+## The rung plan is already built when PLAY NOW is pressed — 2026-08-25
+
+The first of Appendix G's four reads was taken on the console, and it answered the timing question
+even though it did not name the producer.
+
+Breaking at the sequence builder `0x1248d8` — the routine that assembles the PLAY NOW sequence when
+the button is pressed, before the first search and before any network call — gave the coordinator in
+`r3` as `0x50a5ad30`. The plan count word of the task embedded at coordinator `+0xBF0`, that is
+`C + 0xBF0 + 0x24` = `0x50a5b944`, read **`00 04 00 0A`**.
+
+Four entries, capacity 10, **already present at the press**. Two things follow.
+
+**The producer runs earlier than assumed.** Every previous note here said the entries were appended
+"between construction and the first search", and the next step named was to work backwards from the
+ladder. That window is wrong: the plan is full before the press handler has done anything at all. The
+producer runs at or before the coordinator's own construction, so `0x115654` and what it calls is
+where the hunt resumes. This also explains why walking the re-issue branch and the request execute
+found nothing — both run long after the entries exist.
+
+**The embedded instance is a filled one.** The 2026-08-25 morning session found the live task at
+`0x50a3d720`, a separate allocation from the coordinator at `0x50a6b910`, and this log recorded the
+`+0xBF0` embedding as an unexplained nuance. It is now clear that the embedded instance carries the
+same `0x0004000A` the separate one did. So both are filled; which of them the ladder steps through is
+still undetermined, and no longer matters for the plan's contents — there is no instance whose plan
+is empty.
+
+Capacity 10 in the same word is the check that the read landed on the plan and not on unrelated
+memory: 10 is the constructor's own literal (`li r4,10` at `0x15d578`). One thing was not done —
+`r3` was taken as the coordinator on the strength of the breakpoint table rather than cross-checked
+against the global at `0x0236DF50` on that same boot. Given the exact match including the capacity
+literal, a coincidence is implausible, but the confirming read is one line.
+
+Reads 2 to 4 of Appendix G — the entry pointer, the 48 bytes of entries, and the `task+0x318`
+template — are still unrun, and still describe the entries rather than their producer.
