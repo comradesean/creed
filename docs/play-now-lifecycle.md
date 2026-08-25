@@ -1117,18 +1117,16 @@ whether it can be answered at all.
 - What the `MetaJoinSessionRequest` path actually does. The *selector* is now known — it is the drawn
   mode's `SessionType` attribute, §2 — and no served mode enables it, so the path is unreachable
   without changing the archive. Its behaviour was never traced.
-- The exact call site issuing the pre-search `RetrieveGameSessionFromContact` (ruled out of PLAY
-  NOW's flow at the dispatcher level; not pinned to `updateFriendsSequence`). Four approaches were
-  tried on 01.05 and all came up empty, recorded so they are not repeated: the request has **no class
-  name string** of its own (unlike `JoinContactRequest`/`MetaJoinContactRequest` at `0x1cb3510`ff);
-  the operation name `GetContactsSessionList` (`0x1d80150`) is referenced by no `lis`/`addi` pair and
-  by no pointer anywhere in the file; the failure format string (`0x1d802e0`) is reached only through
-  a pointer slot at `0x2126aec` that no resolvable code sequence loads, so it is indexed from a table
-  rather than addressed; and the known consumer `0x139f6f0` has no callers and no pointers to it,
-  meaning it is an address *inside* a handler rather than a function entry. The send is most likely
-  emitted by generated DDL glue that carries the protocol and method as data, which is exactly what
-  constant-hunting cannot find. **A live breakpoint would settle it in minutes** — the server sees the
-  call, so break on this server's own handler dispatch and read the client's return address.
+- The exact call site issuing the pre-search `RetrieveGameSessionFromContact`. **Now one breakpoint
+  away.** The reason every static hunt failed is that protocol `0x72`'s client does not use
+  `SetProtocolID` (`0x1451740` on 01.05, 43 call sites covering 17 protocols, none of them `0x72`) —
+  it writes the id **inline**, `stw` of 114 into the same `+24` field at `0x13f16cc`. The routine
+  that does so, `0x13f13b0`, is a *virtual* method: slot `[0]` of the vtable at `0x2059770`, reached
+  through its function descriptor at `0x211c870`, with siblings `0x13f11b0` and `0x13f10e0`. A
+  virtual call has no static caller to find, which is why the name strings, the operation name and
+  the failure string all led nowhere. **Break on `0x13f13b0` and read `LR`** — the call fires
+  frequently (44 times in one logged session), so it will hit within seconds of reaching the online
+  menus.
 - The join itself. It has been *observed* working twice — once same-mode, once cross-mode, Appendix
   E — but nothing of its internals has been read.
 

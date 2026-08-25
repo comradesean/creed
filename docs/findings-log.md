@@ -2007,3 +2007,27 @@ code. Flash never sees the archive and does not define modes — the C++ draws t
 archive's list after Flash has only reported a button press. So when this project says a question
 "lives in the Flash layer", it always means on-screen text or menu behaviour, never game data. The
 lifecycle document now says this in §1 rather than assuming it.
+
+### Why `RetrieveGameSessionFromContact` could not be found statically — 2026-08-25
+
+The call site is still unnamed, but the *reason* every approach failed is now understood, and it
+turns the hunt into a single breakpoint.
+
+Protocol identifiers in this client are normally set through `SetProtocolID`, which on 01.05 is
+`0x1451740` (`stb r4,24(r3); blr`, the relink of the disc's `0x1413914`). Enumerating its 43 call
+sites yields 17 protocol ids — `0, 1, 3, 10, 11, 14, 20, 24, 25, 29, 31, 33, 35, 36, 39, 42, 83` —
+and **`0x72` is not among them**, which briefly looked like evidence the 01.05 client never calls
+ContactsExtensions at all. It plainly does: the current session log has 44
+`ContactsExtensions.RetrieveGameSessionFromContact` calls.
+
+The client for `0x72` writes its protocol id **inline** instead: `li r0,114` / `stw r0,24(r29)` at
+`0x13f16c0`–`0x13f16cc`, into the same `+24` field, as a word rather than a byte. That is why a sweep
+of `SetProtocolID` callers misses it and why searching for `stb 114` misses it too.
+
+The enclosing routine `0x13f13b0` is a **virtual** method — slot `[0]` of the vtable at `0x2059770`,
+via its function descriptor at `0x211c870`, siblings `0x13f11b0` and `0x13f10e0`. A virtual call
+leaves no `bl` to grep for, which explains the earlier dead ends: no class-name string, no reference
+to the operation name `GetContactsSessionList`, no resolvable load of the failure format string, and
+a "consumer" address with no callers because it sits inside a handler.
+
+**The remaining step is live and small:** an execution breakpoint on `0x13f13b0`, then read `LR`.
