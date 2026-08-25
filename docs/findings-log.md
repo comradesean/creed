@@ -1972,3 +1972,38 @@ is an address inside a handler, not a function entry. The pattern says the send 
 DDL glue carrying protocol and method as data — precisely what constant-hunting cannot reach. The
 cheap route is live: this server receives the call, so a breakpoint at its dispatch and a look at the
 client's return address settles it.
+
+### How the three matchmaking messages are chosen — 2026-08-25
+
+Chasing the open question "which integer renders which of the three messages" got most of the way
+there, and clarified a layer split worth stating plainly.
+
+The three strings are **Oasis string IDs**, not indices into a list. The localiser at `0xcc4a5c`
+takes an ID in `r4` and dispatches on it with `xoris`/`cmpwi` pairs at `0xcc4a74`–`0xcc4a94`:
+
+| ID | Message |
+|---|---|
+| `0x00047F94` | SEARCHING FOR SESSIONS |
+| `0x0004B182` | ATTEMPTING TO JOIN SESSION |
+| `0x0004BA5A` | EXPANDING SEARCH CRITERIA |
+
+Each ID selects a **72-byte group of 18 language pointers** (`li r5,72` at `0xcc4b58`) in the table
+at `0x1fa09c0`ff, and the current language index — the global at `0x21B24E4`, behind the getter
+`0x10cfbdc` — picks one pointer out of the group. An earlier note here called `0x1fa09c0` "a table
+gathering the three messages"; it is really the localised string table, and the three sit in it as
+groups starting at slots 13, 31 and 49.
+
+**A free corroboration of the `0x67` result.** Within a group, slot 0 is the untranslated placeholder
+("OASIS ID NOT SET"), slot 1 is English and slot 2 is French — the PS3 system language numbering. The
+console experiment proved `0x67` uses that numbering from the wire; this table shows the same
+numbering in the binary's own data, by a completely separate route.
+
+What remains open is only the upstream choice of ID, which is a UI-layer decision.
+
+**And a layer split worth writing down, because it caused real confusion.** The settings archive owns
+the *game data*: which modes exist, their rules, their matchmaking parameters, and the search ladder.
+Flash owns the *menus*: it draws screens and sends UTF-16 command strings like `PlayNow` into the C++
+code. Flash never sees the archive and does not define modes — the C++ draws the mode from the
+archive's list after Flash has only reported a button press. So when this project says a question
+"lives in the Flash layer", it always means on-screen text or menu behaviour, never game data. The
+lifecycle document now says this in §1 rather than assuming it.

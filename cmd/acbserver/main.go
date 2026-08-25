@@ -479,7 +479,7 @@ func run(ctx context.Context) error {
 	router.Register(wireUplayWin(db, rewardCatalog, registrations, uplayM11).Service())
 	router.Register((&services.UbiNews{}).Service())
 	router.Register((&services.TrackingExt{}).Service())
-	router.Register(wireAC2RomeLeaderboard(db).Service())
+	router.Register(wireAC2RomeLeaderboard(db, log).Service())
 
 	// The Project Legacy link. Reachable only from "Sync to AC: Project Legacy"
 	// on the Animus Facebook page, which title update 01.01 is what makes
@@ -838,14 +838,46 @@ func wireUbiAccounts(db *playerstore.Store, log *slog.Logger, privacyText string
 // and every board reads back empty. That is the same state a server has before
 // anyone has played, and the screens render it -- which is what makes running
 // without a database a degraded mode rather than a broken one.
-func wireAC2RomeLeaderboard(db *playerstore.Store) *services.AC2RomeLeaderboard {
+func wireAC2RomeLeaderboard(db *playerstore.Store, log *slog.Logger) *services.AC2RomeLeaderboard {
 	board := &services.AC2RomeLeaderboard{}
 	if db == nil {
 		return board
 	}
 
+	// The service knows only who called; attaching the caller's two outside
+	// identities is wiring's job, which is why this resolution lives here and
+	// not in the handler.
+	//
+	// Two extra reads per submission, on a call that arrives a few dozen times
+	// per session. Caching them would trade that for a stale identity on the
+	// one call where it matters -- the score set immediately after a player
+	// links a Ubisoft account.
 	board.Record = func(ctx context.Context, principal, mission, timeMS, friends uint32) error {
-		return db.RecordLeaderboardScore(ctx, principal, mission, timeMS, friends, time.Now().Unix())
+		sub := playerstore.LeaderboardSubmission{
+			Principal: principal,
+			Mission:   mission,
+			TimeMS:    timeMS,
+			Friends:   friends,
+			At:        time.Now().Unix(),
+		}
+
+		// Neither identity failing is a reason to lose the score: the row is
+		// still ranked on the principal, and a zero here reads as "not known
+		// when this was set", which is the truth.
+		if account, ok, err := db.AccountByPrincipal(ctx, principal); err != nil {
+			log.Warn("could not read a player's network identity for a leaderboard score",
+				"principal", principal, "err", err)
+		} else if ok {
+			sub.NPAccount = account.NPAccount
+		}
+		if ubi, ok, err := db.UbiAccountForPrincipal(ctx, principal); err != nil {
+			log.Warn("could not read a player's Ubisoft account for a leaderboard score",
+				"principal", principal, "err", err)
+		} else if ok {
+			sub.UbiAccount = ubi.ID
+		}
+
+		return db.RecordLeaderboardScore(ctx, sub)
 	}
 	board.Count = func(ctx context.Context, mission uint32) (int, error) {
 		return db.LeaderboardCount(ctx, mission)

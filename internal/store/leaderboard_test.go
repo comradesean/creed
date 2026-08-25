@@ -31,7 +31,7 @@ func TestLeaderboardRanksBestRunPerPlayer(t *testing.T) {
 		{slow.Principal, 5000, 20},
 		{fast.Principal, 3000, 30},
 	} {
-		if err := s.RecordLeaderboardScore(ctx, sub.principal, 7, sub.timeMS, 0, sub.at); err != nil {
+		if err := s.RecordLeaderboardScore(ctx, LeaderboardSubmission{Principal: sub.principal, Mission: 7, TimeMS: sub.timeMS, Friends: 0, At: sub.at}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -68,10 +68,10 @@ func TestLeaderboardBreaksTiesByWhoGotThereFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordLeaderboardScore(ctx, first.Principal, 7, 4000, 0, 10); err != nil {
+	if err := s.RecordLeaderboardScore(ctx, LeaderboardSubmission{Principal: first.Principal, Mission: 7, TimeMS: 4000, Friends: 0, At: 10}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordLeaderboardScore(ctx, later.Principal, 7, 4000, 0, 99); err != nil {
+	if err := s.RecordLeaderboardScore(ctx, LeaderboardSubmission{Principal: later.Principal, Mission: 7, TimeMS: 4000, Friends: 0, At: 99}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -94,7 +94,7 @@ func TestLeaderboardsAreSeparatePerMission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordLeaderboardScore(ctx, a.Principal, 7, 1000, 0, 10); err != nil {
+	if err := s.RecordLeaderboardScore(ctx, LeaderboardSubmission{Principal: a.Principal, Mission: 7, TimeMS: 1000, Friends: 0, At: 10}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -134,7 +134,7 @@ func TestLeaderboardCountsPlayersNotAttempts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 5; i++ {
-		if err := s.RecordLeaderboardScore(ctx, a.Principal, 7, uint32(1000+i), 0, int64(i)); err != nil {
+		if err := s.RecordLeaderboardScore(ctx, LeaderboardSubmission{Principal: a.Principal, Mission: 7, TimeMS: uint32(1000 + i), Friends: 0, At: int64(i)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -145,5 +145,87 @@ func TestLeaderboardCountsPlayersNotAttempts(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("count = %d, want 1 player after five attempts", n)
+	}
+}
+
+// Both outside identities are written onto the row, so a score still says who
+// set it without depending on accounts still agreeing.
+func TestLeaderboardSubmissionCarriesBothIdentities(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	a, err := s.AccountFor(ctx, "comradesean", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordLeaderboardScore(ctx, LeaderboardSubmission{
+		Principal: a.Principal, Mission: 7, TimeMS: 7175,
+		NPAccount: 334697, UbiAccount: 42, At: 10,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var np uint64
+	var ubi int64
+	err = s.db.QueryRowContext(ctx,
+		`SELECT np_account, ubi_account FROM leaderboard_submissions WHERE principal = ?`,
+		a.Principal).Scan(&np, &ubi)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if np != 334697 {
+		t.Errorf("np_account = %d, want the PSN/RPCN account identifier 334697", np)
+	}
+	if ubi != 42 {
+		t.Errorf("ubi_account = %d, want the linked Ubisoft account 42", ubi)
+	}
+}
+
+// The point of storing np_account: an online-ID change mints a new principal,
+// which orphans the old rows behind an identifier nobody logs in as any more.
+// The network account identifier is what still joins the two together.
+func TestScoresSurviveAnOnlineIDChangeThroughNPAccount(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	before, err := s.AccountFor(ctx, "old-name", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.AccountFor(ctx, "new-name", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Principal == after.Principal {
+		t.Fatal("renaming reused the principal; this test no longer describes the schema")
+	}
+
+	// The same human, one score either side of the rename.
+	for _, sub := range []LeaderboardSubmission{
+		{Principal: before.Principal, Mission: 7, TimeMS: 9000, NPAccount: 334697, At: 10},
+		{Principal: after.Principal, Mission: 7, TimeMS: 4000, NPAccount: 334697, At: 20},
+	} {
+		if err := s.RecordLeaderboardScore(ctx, sub); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Ranked by principal they are two players; by network account, one.
+	board, err := s.Leaderboard(ctx, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(board) != 2 {
+		t.Errorf("board has %d rows; the rename is visible on the wire, as expected", len(board))
+	}
+
+	var players int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(DISTINCT np_account) FROM leaderboard_submissions WHERE mission = ?`,
+		7).Scan(&players); err != nil {
+		t.Fatal(err)
+	}
+	if players != 1 {
+		t.Errorf("np_account says %d players, want 1 -- the rows cannot be reattached", players)
 	}
 }

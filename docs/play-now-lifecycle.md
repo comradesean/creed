@@ -77,6 +77,15 @@ since the server authors the entire ladder the client walks.
 
 ## 1. The menu press
 
+**Which layer owns what**, because this trips people up: the **settings archive (`.cxb`) owns the
+game data** — which modes exist, their rules, their matchmaking parameters, and the search ladder
+itself (§5). **Flash owns the menus** — it draws the screens, and it drives the game by sending
+UTF-16 command strings like `PlayNow` into the C++ code. Flash does not define modes and never sees
+the archive; the C++ code draws the mode from the archive's list (Decision 2) after Flash has done
+nothing more than say "the player pressed PLAY NOW". Where this document says something is "not
+determined, it is in the Flash layer", that means an *on-screen text or menu behaviour* question, not
+a game-data one.
+
 **Established.** The multiplayer menus are Flash and drive the game through UTF-16 command strings,
 dispatched by string comparison at `0x15934d0` (01.05) in handlers built from `onlinemenucontroller.cpp`
 (source-path string at file offset `0x1ca3000`). The command vocabulary sits at file offset
@@ -666,6 +675,20 @@ offset `0x1d10f48`), "ATTEMPTING TO JOIN SESSION" (`0x1d10be8`), "EXPANDING SEAR
 (`0x1d108f8`), gathered in a table at `0x1fa09c0`ff. ("SEARCHING FOR ABSTERGO AGENTS" is Oasis-only,
 in neither build.)
 
+**How one of the three gets on screen.** They are not picked by index out of a list. Each is an
+Oasis string ID, and the localiser at `0xcc4a5c` dispatches on it — `0x00047F94` is "SEARCHING FOR
+SESSIONS", `0x0004B182` is "ATTEMPTING TO JOIN SESSION", `0x0004BA5A` is "EXPANDING SEARCH
+CRITERIA" (`0xcc4a74`–`0xcc4a94`). Each ID selects a 72-byte group of 18 language pointers
+(`li r5,72` at `0xcc4b58`), and the current language index — the global behind the getter `0x10cfbdc`
+— picks one pointer out of it (`0xcc4b68`–`0xcc4b7c`).
+
+*A useful corroboration falls out of that table's layout.* Within a group, slot 0 is an untranslated
+placeholder ("OASIS ID NOT SET"), slot 1 is English and slot 2 is French — which is the **PS3 system
+language numbering**, independently matching what the `0x67` experiment proved from the wire.
+
+What is still unknown is only which integer upstream chooses which ID, and that choice lives in the
+UI layer rather than in anything this server sends.
+
 All three are fed by **search results**. Against the retail service the cycle ran ~28 seconds;
 against this server it ran ~600 ms. That difference was long suspected to mean a missing phase. It
 does not:
@@ -1065,7 +1088,10 @@ whether it can be answered at all.
   disc-build client (0) and an 01.05 client (4) can never see each other's sessions. Testable with
   two builds on one server — the tell is searches that match nothing while both sessions are live.
 - Whether the Flash layer re-issues `PlayNow` during a long cycle, redrawing the mode.
-- Which integer in the UI state cell (`[0x23B4748]+24`) renders which of the three messages.
+- Which integer in the UI state cell (`[0x23B4748]+24`) renders which of the three messages. The
+  back half of this is now answered — each message is an Oasis string ID resolved by the localiser at
+  `0xcc4a5c` (see §"Why the screen is short here") — so what is left is the upstream choice of ID,
+  which is a UI-layer question and touches no server-supplied data.
 - What the `MetaJoinSessionRequest` path actually does. The *selector* is now known — it is the drawn
   mode's `SessionType` attribute, §2 — and no served mode enables it, so the path is unreachable
   without changing the archive. Its behaviour was never traced.

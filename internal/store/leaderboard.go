@@ -17,17 +17,43 @@ type LeaderboardEntry struct {
 	Score     uint32
 }
 
+// LeaderboardSubmission is one score as it was set, identity included.
+//
+// Principal is what the boards rank on, because it is what the protocol puts
+// on the wire. NPAccount and UbiAccount are carried alongside so the row still
+// says who set it after the principal stops being a useful name for them --
+// see the schema comment for the two ways that happens.
+type LeaderboardSubmission struct {
+	Principal uint32
+	Mission   uint32
+	TimeMS    uint32
+	Friends   uint32
+
+	// NPAccount is the PlayStation Network (or RPCN) account identifier, zero
+	// if no ticket has been seen for this player.
+	NPAccount uint64
+
+	// UbiAccount is ubi_accounts.id for the Ubisoft account the console was
+	// signed in to, zero if none is linked.
+	UbiAccount int64
+
+	// At is the Unix time the score arrived.
+	At int64
+}
+
 // RecordLeaderboardScore appends one submission.
 //
 // Nothing is overwritten and nothing is compared against a previous best. A
 // player who runs the same mission twice has two rows, and which of them counts
 // is the read path's decision -- see the schema comment for why that separation
 // is deliberate rather than lazy.
-func (s *Store) RecordLeaderboardScore(ctx context.Context, principal, mission, timeMS, friends uint32, now int64) error {
+func (s *Store) RecordLeaderboardScore(ctx context.Context, sub LeaderboardSubmission) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO leaderboard_submissions (principal, mission, time_ms, friends, submitted)
-		 VALUES (?, ?, ?, ?, ?)`,
-		principal, mission, timeMS, friends, now)
+		`INSERT INTO leaderboard_submissions
+		        (principal, mission, time_ms, friends, np_account, ubi_account, submitted)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		sub.Principal, sub.Mission, sub.TimeMS, sub.Friends,
+		sub.NPAccount, sub.UbiAccount, sub.At)
 	if err != nil {
 		return fmt.Errorf("store: recording a leaderboard score: %w", err)
 	}
