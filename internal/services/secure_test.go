@@ -1,11 +1,13 @@
 package services
 
 import (
+	"context"
 	"encoding/hex"
 	"net"
 	"strings"
 	"testing"
 
+	"github.com/comradesean/acb-server/internal/npticket"
 	"github.com/comradesean/acb-server/internal/qtypes"
 	"github.com/comradesean/acb-server/internal/rmc"
 )
@@ -331,5 +333,64 @@ func TestPublicStationURLAlwaysCarriesAStream(t *testing.T) {
 	}
 	if got.Get(qtypes.ParamType) != "3" {
 		t.Errorf("type %q; want 3, public plus behind-NAT", got.Get(qtypes.ParamType))
+	}
+}
+
+// The registration ticket is the only place the network account identifier is
+// ever offered, and until this was wired it was decoded for the log and then
+// dropped -- leaving every accounts row with a null np_account.
+func TestNetworkAccountIdentifierIsRecorded(t *testing.T) {
+	var got struct {
+		principal uint32
+		npAccount uint64
+		calls     int
+	}
+
+	s := NewSecure(NewStations())
+	s.LinkNPAccount = func(_ context.Context, principal uint32, npAccount uint64) error {
+		got.principal, got.npAccount = principal, npAccount
+		got.calls++
+		return nil
+	}
+
+	ctx := &rmc.Context{Account: &rmc.Account{PID: 0x10000, Name: "comradesean"}}
+	s.recordNPAccount(ctx, 0x10000, &npticket.Ticket{OnlineID: "comradesean", AccountID: 334697})
+
+	if got.calls != 1 {
+		t.Fatalf("LinkNPAccount called %d times, want once", got.calls)
+	}
+	if got.principal != 0x10000 || got.npAccount != 334697 {
+		t.Errorf("recorded %d/%d, want 0x10000/334697", got.principal, got.npAccount)
+	}
+}
+
+// A ticket naming someone else must not attach their stable identifier to this
+// account: everything keyed on it afterwards would follow the mistake.
+func TestAMismatchedTicketIsNotRecorded(t *testing.T) {
+	calls := 0
+	s := NewSecure(NewStations())
+	s.LinkNPAccount = func(context.Context, uint32, uint64) error { calls++; return nil }
+
+	ctx := &rmc.Context{Account: &rmc.Account{PID: 0x10000, Name: "comradesean"}}
+	s.recordNPAccount(ctx, 0x10000, &npticket.Ticket{OnlineID: "someone-else", AccountID: 999})
+
+	if calls != 0 {
+		t.Errorf("recorded a mismatched ticket %d times, want none", calls)
+	}
+}
+
+// A registration without a readable ticket -- the truncated one in the capture
+// above, or none at all -- must not blow up or record a zero.
+func TestNoTicketRecordsNothing(t *testing.T) {
+	calls := 0
+	s := NewSecure(NewStations())
+	s.LinkNPAccount = func(context.Context, uint32, uint64) error { calls++; return nil }
+
+	ctx := &rmc.Context{Account: &rmc.Account{PID: 0x10000, Name: "comradesean"}}
+	s.recordNPAccount(ctx, 0x10000, nil)
+	s.recordNPAccount(ctx, 0x10000, &npticket.Ticket{OnlineID: "comradesean"}) // no account id
+
+	if calls != 0 {
+		t.Errorf("recorded %d times, want none", calls)
 	}
 }

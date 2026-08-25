@@ -623,7 +623,8 @@ strips, has no string about a session-mode mismatch.
 `0x72`, …) seen verbatim in this server's `CreateSession` log lines: capacity in the public pool,
 the drawn mode, the player's band and country. The player is now a host of a one-player session, and
 the lobby screen is the first that names a mode — the searching screen never does (observed on
-video; which Flash state renders what is not determined) — which is why the mode *appears* to be
+video; which Flash state renders what is not determined — see "Why the screen is short here" for how
+far that was taken) — which is why the mode *appears* to be
 chosen at that moment rather than at the press.
 
 ## 8. Merging — how two lone hosts become one lobby
@@ -1097,6 +1098,13 @@ whether it can be answered at all.
   **Consequence, which holds regardless:** it is a search criterion that is never relaxed, so a
   disc-build client (0) and an 01.05 client (4) can never see each other's sessions. Testable with
   two builds on one server — the tell is searches that match nothing while both sessions are live.
+- **Whether the settings archive can move the band boundaries.** The band table is compiled-in data
+  at `0x2132DBC` (`0–5, 6–10, 11–20, 21–40, 41–50, 51–1000`), but `globalparams.xml`'s
+  `PlayerLevel_Step1..4` (5/10/20/50) mirror those numbers exactly, and whether the archive parser
+  overwrites the table was never checked (§5). If it does, this server controls what a "band" means
+  as well as how far the ladder widens — which would make it the last unexamined matchmaking lever.
+  **One experiment settles it:** change a `PlayerLevel_Step` value, restart, and watch whether the
+  `0x69`/`0x6A` bounds on the next search move with it.
 - Whether the Flash layer re-issues `PlayNow` during a long cycle, redrawing the mode.
 - Which integer in the UI state cell (`[0x23B4748]+24`) renders which of the three messages. The
   back half of this is now answered — each message is an Oasis string ID resolved by the localiser at

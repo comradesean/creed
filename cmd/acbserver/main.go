@@ -424,6 +424,12 @@ func run(ctx context.Context) error {
 
 	secure := services.NewSecure(stations)
 	secure.PeerPort = peerPort
+	if db != nil {
+		// The registration ticket is the only place the network account
+		// identifier is ever offered. Recording it is what gives a player an
+		// identity that outlives a change of online ID.
+		secure.LinkNPAccount = db.LinkNPAccount
+	}
 	router.Register(secure.Service())
 	store := services.NewPersistentStore(storeDir)
 	router.Register(store.Service())

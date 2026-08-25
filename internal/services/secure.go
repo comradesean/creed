@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"fmt"
 	"math/rand/v2"
 	"net"
@@ -28,6 +29,15 @@ const (
 // the client cannot know its own public address, but we can.
 type Secure struct {
 	Stations *Stations
+
+	// LinkNPAccount records the network account identifier carried by the
+	// registration ticket against the caller's principal.
+	//
+	// This is the only place that identifier is ever offered to us: it is in
+	// the ticket and nowhere else in the protocol. When nil it is decoded for
+	// the log and then lost, which is what this server did until the
+	// leaderboards needed an identity that survives an online-ID change.
+	LinkNPAccount func(ctx context.Context, principal uint32, npAccount uint64) error
 
 	// PeerPort corrects the port in every address the client publishes. See
 	// PeerPortRemap.
@@ -110,17 +120,45 @@ func (s *Secure) registerResponse(ctx *rmc.Context, urls []*qtypes.StationURL, l
 	for i, u := range urls {
 		attrs = append(attrs, fmt.Sprintf("url%d", i), u.String())
 	}
+	var ticket *npticket.Ticket
 	if login != nil {
+		var described []any
+		described, ticket = describeLogin(ctx, login)
 		attrs = append(attrs, "loginData", login.ClassName)
-		attrs = append(attrs, describeLogin(ctx, login)...)
+		attrs = append(attrs, described...)
 	}
 	ctx.Logger().Info("station registered", attrs...)
+
+	s.recordNPAccount(ctx, pid, ticket)
 
 	w := qtypes.NewWriter()
 	w.U32(rmc.ResultSuccess)
 	w.U32(station.ConnectionID)
 	w.StationURL(public)
 	return w.Bytes(), nil
+}
+
+// recordNPAccount stores the ticket's network account identifier against the
+// principal that presented it.
+//
+// A ticket naming a different player than the session is logged in as is not
+// recorded. The mismatch is already reported as suspicious, and writing it
+// would attach one player's stable identifier to another player's account --
+// the single worst thing this field could be wrong about, since everything
+// keyed on it afterwards would follow the mistake.
+func (s *Secure) recordNPAccount(ctx *rmc.Context, pid uint32, ticket *npticket.Ticket) {
+	if s.LinkNPAccount == nil || ticket == nil || ticket.AccountID == 0 || pid == 0 {
+		return
+	}
+	if ctx.Account != nil && ctx.Account.Name != "" && ctx.Account.Name != ticket.OnlineID {
+		ctx.Logger().Warn("not recording a network account identifier from a mismatched ticket",
+			"principal", pid, "sessionName", ctx.Account.Name, "ticketName", ticket.OnlineID)
+		return
+	}
+	if err := s.LinkNPAccount(ctx.Context(), pid, ticket.AccountID); err != nil {
+		ctx.Logger().Error("could not record a network account identifier",
+			"principal", pid, "npAccountID", ticket.AccountID, "err", err)
+	}
 }
 
 // describeLogin decodes the credentials attached to a registration.
@@ -130,16 +168,16 @@ func (s *Secure) registerResponse(ctx *rmc.Context, urls []*qtypes.StationURL, l
 // not treated as proof. Under RPCS3 the ticket is issued by RPCN rather than by
 // Sony, and anyone can mint one of those, so verifying the signature would
 // establish nothing even if we had the key.
-func describeLogin(ctx *rmc.Context, login *qtypes.AnyData) []any {
+func describeLogin(ctx *rmc.Context, login *qtypes.AnyData) ([]any, *npticket.Ticket) {
 	if login.ClassName != "SonyNPTicket" {
-		return []any{"loginBytes", len(login.Data)}
+		return []any{"loginBytes", len(login.Data)}, nil
 	}
 
 	ticket, err := npticket.ParseQuazalTicket(login.Data)
 	if err != nil {
 		ctx.Logger().Warn("could not decode the PlayStation Network ticket",
 			"err", err, "bytes", len(login.Data))
-		return []any{"loginBytes", len(login.Data)}
+		return []any{"loginBytes", len(login.Data)}, nil
 	}
 
 	attrs := []any{
@@ -159,7 +197,7 @@ func describeLogin(ctx *rmc.Context, login *qtypes.AnyData) []any {
 	if ticket.Expired(time.Now()) {
 		attrs = append(attrs, "npExpired", true)
 	}
-	return attrs
+	return attrs, ticket
 }
 
 // publicStationURL describes where we saw a client connect from.
