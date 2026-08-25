@@ -97,6 +97,12 @@ Working: bootstrap, transport with reliable delivery, authentication, the secure
 registration, the settings archive, network identity lookup, and the lobby services. Sessions can be
 created, joined by their host, updated and abandoned.
 
+**The leaderboards work.** PROGRESSION's boards draw in both menus, under both the WORLDWIDE and
+FRIENDS filters, including the ME jump, ranked from the statistics players actually submit. The
+templar grade pyramid beside them asks this server for nothing. See
+[leaderboards.md](leaderboards.md), which is worth reading before touching that code: the client
+validates nothing it is sent and stops dead rather than complaining when an assumption fails.
+
 **Accounts are real.** A player registers on the console, the password is stored as an argon2id hash,
 later sign-ins verify against it, and a wrong one is refused with the message the screen has for it.
 Everything earned hangs off the account rather than the console, so it survives a change of console

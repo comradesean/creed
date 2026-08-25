@@ -1243,6 +1243,13 @@ types:
       and the per-row element is the same container ReadPlayerStats returns,
       decoded by the same reader (disc 0x14b377c, update 0x14f225c).
 
+      This shape is confirmed on the console (2026-08-24): served as described
+      below, every board in both menus draws under both filters. Getting there
+      took three faults, and each is worth knowing before changing anything
+      here -- a missing part crashes the client outright, a reply that does not
+      cover the requested page deadlocks its own refetch, and the trailing u32
+      means a different thing on method 6 than on 4 and 5.
+
       Unlike ReadPlayerStats, the rank field of each row's entry and the
       trailing board_total are load-bearing here: the paging arithmetic runs
       on them. Each row must also carry every column part its board's screen

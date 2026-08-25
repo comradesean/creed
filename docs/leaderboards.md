@@ -5,6 +5,13 @@ serves for it. All three reads are implemented in `internal/services/playerstats
 this server does" below. Before that they were answered `UNIMPLEMENTED`, whose RMC error status is
 what made the screen show "The Assassin's Creed: Brotherhood server is not available at this time."
 
+**Confirmed working on the console, 2026-08-24.** Every board in both menus, under both filters,
+draws without spinning: WORLDWIDE pages, the ME jump, and FRIENDS. Getting there cost three
+separate faults, each of which took a client that gave no diagnostic of its own — a hard crash, a
+silent deadlock, and an endless re-ask. All three are written up below, because the shape of them
+is a warning about this client: it does not validate what it is given, it assumes, and where an
+assumption fails it stops rather than complains.
+
 Addresses are **runtime** (file offset + `0x10000`) unless marked otherwise. Disc addresses are from
 `mp_scimitar_fin.elf` MD5 `eef16992…`; update (01.05) addresses from MD5 `45da115c…`. Both builds
 were read and agree structurally everywhere they were compared; the load-bearing claims were verified
@@ -348,6 +355,9 @@ is the same broker check, so established). An empty set claims 0: the completion
 (`0x27722c` → `0x25ea24`) clears the list and fires the data-ready event without consulting
 coverage, so an empty friends board draws cleanly.
 
+**Confirmed on the console, 2026-08-24**: with the coverage claim served, every FRIENDS board in
+both menus draws immediately and none spins.
+
 ## An empty board is safe to ship
 
 - A **success reply with an empty list** is benign at every layer read: the list reader writes an
@@ -503,9 +513,14 @@ exactly; the choices the evidence did not force are these, each marked in the co
    accepts the padding's cosmetic cost, so the placeholder convention stands rather than being
    redesigned. Not examined closely in that session: exactly how the blank rows and any "of N"
    figure render — worth a look someday, load-bearing for nothing.
-2. What the screen paints for a successful **zero-row board** remains unobserved (the boards
+2. ~~The FRIENDS coverage claim~~ **Done, 2026-08-24, on the console**: every FRIENDS board in
+   both menus draws without spinning.
+3. What the screen paints for a successful **zero-row board** remains unobserved (the boards
    opened live all had rows).
-3. Watch for **`0x70` GetRankingMetasession** when the pyramid is opened.
+4. Watch for **`0x70` GetRankingMetasession** when the pyramid is opened.
+5. Whether the retail service carried each friend's **worldwide** rank on method 6 rather than a
+   rank dense within the friend set is unobserved. Both satisfy the client, which sorts by the
+   field and prints it, so this is a question about what a player saw in 2010, not correctness.
 
 Touched, all done: [`services.md`](services.md) (HermesPlayerStats section),
 [`field-semantics.md`](field-semantics.md) (the correction above), [`rmc.md`](rmc.md) (methods 4–6
