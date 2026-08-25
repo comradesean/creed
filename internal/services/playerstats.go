@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/comradesean/acb-server/internal/qtypes"
@@ -10,9 +11,20 @@ import (
 )
 
 // HermesPlayerStats method IDs.
+//
+// The leaderboard identifiers are established, not assumed: each was pinned by
+// walking its TaskRDV_ allocation tag to the marshaller's method-id write --
+// `li r4,4` at 0x14b2460, `li r4,5` at 0x14b21b8, `li r4,6` at 0x14b1ee0. See
+// docs/leaderboards.md. Method 7's identity is inferred from an unused
+// response case and it is apparently dead: no allocation site in either build
+// reaches its task class, so it is named here and deliberately not handled.
 const (
-	MethodPlayerStatsSend = 2
-	MethodPlayerStatsRead = 3
+	MethodPlayerStatsSend                      = 2
+	MethodPlayerStatsRead                      = 3
+	MethodPlayerStatsLeaderboardByRange        = 4
+	MethodPlayerStatsLeaderboardForPlayer      = 5
+	MethodPlayerStatsLeaderboardByPlayerNames  = 6
+	MethodPlayerStatsLeaderboardFromSlidingTbl = 7
 )
 
 // EnvStartingXP names the setting that credits a newly minted multiplayer
@@ -35,8 +47,11 @@ const noPrincipal uint32 = 0
 // HermesPlayerStats implements protocol 0x6C.
 //
 // The client reads a player's multiplayer statistics while bringing up the
-// lobby: level, experience, kills and so on. Nothing is stored yet, so every
-// statistic reads as zero, which is what a new account would look like anyway.
+// lobby -- level, experience, kills and so on -- submits its lifetime totals
+// when a match ends, and asks the PROGRESSION leaderboard screens to rank
+// players by one part of one statistic. All of it is served from what
+// SendPlayerStats has recorded; a server with nothing recorded answers with
+// zeroes and empty boards, which is what a fresh community genuinely is.
 type HermesPlayerStats struct {
 	// Principals resolves a player name to their principal identifier, so each
 	// container can be headed with the right one. When nil, containers are
@@ -50,6 +65,14 @@ type HermesPlayerStats struct {
 
 	// Record persists what the client submits at the end of a match.
 	Record func(ctx context.Context, principal uint32, stats []RecordedStat) error
+
+	// Standings reads everyone who has recorded any part of one statistic,
+	// with their names, so a leaderboard can rank them. All parts come back,
+	// not just the ranked one, because the derived boards divide one part by
+	// another. When nil every board is empty -- a server without a player
+	// database has nobody to rank, and an empty board is the safe answer (an
+	// RMC error here is what paints "server is not available").
+	Standings func(ctx context.Context, stat uint32) ([]PlayerStanding, error)
 
 	// Probe reports each part as its own identifier instead of the stored
 	// value, so that reading a number off a screen names the part that carries
@@ -95,17 +118,33 @@ func (h *HermesPlayerStats) principalFor(ctx *rmc.Context, name string) uint32 {
 	return noPrincipal
 }
 
+// PlayerStanding is one player as a leaderboard sees them before ranking: the
+// principal that heads their container, the name the screen prints, and every
+// part they have recorded of the board's statistic.
+type PlayerStanding struct {
+	Principal uint32
+	Name      string
+	Parts     map[uint8]uint32
+}
+
 // Service returns the RMC registration.
 func (h *HermesPlayerStats) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoHermesPlayerStats,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodPlayerStatsRead: h.readPlayerStats,
-			MethodPlayerStatsSend: h.sendPlayerStats,
+			MethodPlayerStatsRead:                     h.readPlayerStats,
+			MethodPlayerStatsSend:                     h.sendPlayerStats,
+			MethodPlayerStatsLeaderboardByRange:       h.readStatsLeaderboardByRange,
+			MethodPlayerStatsLeaderboardForPlayer:     h.readStatsLeaderboardByRangeForPlayer,
+			MethodPlayerStatsLeaderboardByPlayerNames: h.readStatsLeaderboardByPlayerNames,
 		},
 		Names: map[uint32]string{
-			MethodPlayerStatsRead: "ReadPlayerStats",
-			MethodPlayerStatsSend: "SendPlayerStats",
+			MethodPlayerStatsRead:                      "ReadPlayerStats",
+			MethodPlayerStatsSend:                      "SendPlayerStats",
+			MethodPlayerStatsLeaderboardByRange:        "ReadStatsLeaderboardByRange",
+			MethodPlayerStatsLeaderboardForPlayer:      "ReadStatsLeaderboardByRangeForPlayer",
+			MethodPlayerStatsLeaderboardByPlayerNames:  "ReadStatsLeaderboardByPlayerNames",
+			MethodPlayerStatsLeaderboardFromSlidingTbl: "ReadStatsLeaderboardFromSlidingTable", // named, never called; see the method-ID block
 		},
 	}
 }
@@ -281,6 +320,413 @@ func (h *HermesPlayerStats) readPlayerStats(ctx *rmc.Context, req *rmc.Message) 
 		}
 	}
 	return w.Bytes(), nil
+}
+
+// The leaderboard reads: methods 4, 5 and 6, behind the PROGRESSION ->
+// LEADERBOARDS screens. Their request layouts are established from the
+// marshallers and their replies reuse the container readPlayerStats already
+// writes; docs/leaderboards.md is the full account.
+//
+// `(statistic, part)` is the board: the statistic is the menu (11 ranked, 10
+// player, 3/13/23/33 for the four templar-grade children) and the part is the
+// column being ranked. The reply is a qlist of containers -- one per row, best
+// first -- and then one u32.
+//
+// Two readings here are inferred from proximity rather than established, and
+// one console session with these handlers live would settle both:
+//
+//   - The trailing u32 is decoded into a slot the screen's page-stepping code
+//     appears to clamp against, so it reads as the total number of rows on the
+//     board ("rank X of N", and where page-forward stops). That the clamped
+//     count and this field are the same slot was not fully resolved.
+//   - The per-entry ordinal is taken to be what the screen paginates and
+//     numbers rows by: its accessor (0x13cd1ac) has only leaderboard-UI
+//     callers, and zero there collapses the paging arithmetic. Whether the
+//     printed row number is this field or recomputed from the request's range
+//     was not observed.
+//
+// Under -probe-stats both are made distinctive -- ranks are offset by 40 and
+// the total reads 77 -- so one look at the screen names each field's consumer.
+
+// boardRow is one row of an assembled leaderboard: a player and the figure the
+// board ranks them by.
+type boardRow struct {
+	Principal uint32
+	Name      string
+	Value     uint32
+}
+
+// assembleBoard ranks everyone who has recorded the statistic by the part the
+// board displays, best first, dense from rank 1.
+//
+// A board that cannot be read is served empty rather than errored, the same
+// judgement sendPlayerStats makes about a submission it cannot read: the RMC
+// error path is exactly what paints "The Assassin's Creed: Brotherhood server
+// is not available at this time", and an empty board is the truthful shape of
+// what we could read.
+func (h *HermesPlayerStats) assembleBoard(ctx *rmc.Context, stat uint32, part uint8) []boardRow {
+	if h.Standings == nil {
+		return nil
+	}
+	standings, err := h.Standings(ctx.Context(), stat)
+	if err != nil {
+		ctx.Logger().Error("could not read the standings; serving an empty board",
+			"statistic", stat, "part", part, "err", err)
+		return nil
+	}
+
+	rows := make([]boardRow, 0, len(standings))
+	for _, p := range standings {
+		rows = append(rows, boardRow{p.Principal, p.Name, boardValue(part, p.Parts)})
+	}
+
+	// Best first. Ties break toward the longer-standing account, because the
+	// ranks must come out dense and deterministic and nothing observed says
+	// how the retail service ordered equals.
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].Value != rows[j].Value {
+			return rows[i].Value > rows[j].Value
+		}
+		return rows[i].Principal < rows[j].Principal
+	})
+	return rows
+}
+
+// boardValue is the figure a board ranks a player by -- the same number the
+// game displays for that part, so the order on screen and the order we rank in
+// cannot disagree.
+//
+// Most parts are ranked as stored. The derived parts are recomputed here from
+// the raw counters, by the client's own formulas (its recompute is at
+// 0x238608; see the derived-part block at the end of this file): each is
+// trunc(a*100/b + 0.5), a rounded ratio in hundredths, except part 22 which
+// has no *100 and is a plain average. Recomputing rather than trusting a
+// stored derived row keeps statistic 10 and 11 consistent and survives a
+// player whose derived parts were never submitted.
+//
+// A zero divisor -- a player with no deaths, no sessions, no chases -- ranks
+// as zero. What the client's own division does with a zero divisor was not
+// established, so the safe value is the one a player with nothing recorded
+// would have anyway.
+func boardValue(part uint8, parts map[uint8]uint32) uint32 {
+	switch part {
+	case 3: // score per session
+		return hundredths(parts[PartAllTimeScore], parts[PartSessionsPlayed])
+	case 10: // sessions won per played
+		return hundredths(parts[PartSessionsWon], parts[PartSessionsPlayed])
+	case 12: // kills per death, lifetime
+		return hundredths(parts[PartAllTimeKills], parts[PartAllTimeDeaths])
+	case 16: // kills per session
+		return hundredths(parts[PartAllTimeKills], parts[PartSessionsPlayed])
+	case 18: // stuns per session
+		return hundredths(parts[PartAllTimeStuns], parts[PartSessionsPlayed])
+	case 22: // score per kill, the one plain average
+		return average(parts[PartKillScore], parts[PartAllTimeKills])
+	case 25: // chases won per triggered
+		return hundredths(parts[PartChasesWon], parts[PartChasesTriggered])
+	case 28: // escapes won per triggered
+		return hundredths(parts[PartEscapesWon], parts[PartEscapesTriggered])
+	}
+	return parts[part]
+}
+
+// hundredths is trunc(a*100/b + 0.5): a rounded ratio in hundredths, the
+// client's convention for every derived part but one. Zero divisors read as
+// zero; see boardValue.
+func hundredths(a, b uint32) uint32 {
+	if b == 0 {
+		return 0
+	}
+	return uint32((uint64(a)*200 + uint64(b)) / (uint64(b) * 2))
+}
+
+// average is trunc(a/b + 0.5), the same rounding without the *100 -- part 22's
+// formula, and only its.
+func average(a, b uint32) uint32 {
+	if b == 0 {
+		return 0
+	}
+	return uint32((uint64(a)*2 + uint64(b)) / (uint64(b) * 2))
+}
+
+// writeLeaderboard encodes rows as the reply all three leaderboard methods
+// share: a qlist of the same container readPlayerStats writes -- one entry,
+// one part, carrying the board's statistic, the row's rank and the ranked
+// figure -- then the one u32 the leaderboard methods append.
+//
+// firstRank is the 1-based rank of rows[0]; the rows are contiguous, so each
+// subsequent row is one deeper. total is the number of rows on the whole
+// board, which is more than len(rows) whenever a page was cut from a longer
+// board.
+func (h *HermesPlayerStats) writeLeaderboard(rows []boardRow, firstRank int, stat uint32, part uint8, total int) []byte {
+	now := qtypes.PackDateTime(time.Now().UTC())
+
+	w := qtypes.NewWriter()
+	w.ListLen(len(rows))
+	for i, row := range rows {
+		// The container's principal is not looked up on this path -- the NpId
+		// retrieval pass belongs to the ReadPlayerStats task, and none was
+		// found on the leaderboard completions -- so zero and the real
+		// principal are equally safe. The real one is sent because it is what
+		// readPlayerStats would head this player's container with, and the two
+		// methods share a decoder.
+		w.U32(row.Principal)
+		w.String(row.Name)
+
+		w.ListLen(1)
+		w.U32(stat)
+
+		// The leaderboard ordinal: this row's 1-based rank on the board. It
+		// must be populated here -- zero collapses the client's paging
+		// arithmetic -- and under Probe it is offset so the screen can show
+		// whether the printed row numbers come from this field or are
+		// recomputed from the request's range.
+		rank := uint32(firstRank + i)
+		if h.Probe {
+			rank += 40
+		}
+		w.U32(rank)
+
+		// The float readPlayerStats documents: decoded and never stored.
+		w.Float(0)
+
+		w.ListLen(1)
+		w.I8(int8(part))
+		writeStatValue(w, statValue{Value: row.Value})
+		w.I8(writePolicy(stat))
+		writeStatValue(w, statValue{})
+		writeStatValue(w, statValue{})
+
+		w.U64(now)
+	}
+
+	// The u32 only the leaderboard methods carry: the total number of rows on
+	// the board, read as what "rank X of N" and the page-forward clamp
+	// consume. That consumer is inferred from proximity, not established --
+	// see the section comment -- so under Probe it reads a distinctive 77:
+	// wherever 77 appears on screen is what this field feeds.
+	if h.Probe {
+		total = 77
+	}
+	w.ListLen(total)
+	return w.Bytes()
+}
+
+// readStatsLeaderboardByRange handles
+// ReadStatsLeaderboardByRange(u32 statistic, u32 part, u32 firstRank,
+// u32 count, i32, i32): one page of a board, ranks firstRank through
+// firstRank+count-1, 1-based. This is WORLDWIDE's page fetch; the observed
+// call is (11, 2, 1, 20, 0, 0) -- the first twenty rows of All-Time Score.
+//
+// A range past the end of the board answers with an empty list and the true
+// total, never an error: the client's own page stepping computes page starts
+// from the total, so an overshoot is its arithmetic against a board that
+// shrank, not a fault.
+func (h *HermesPlayerStats) readStatsLeaderboardByRange(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	r := qtypes.NewReader(req.Body)
+	stat, part, err := readBoardID(r)
+	if err != nil {
+		return nil, err
+	}
+	firstRank, err := r.U32()
+	if err != nil {
+		return nil, fmt.Errorf("reading the first rank: %w", err)
+	}
+	count, err := r.U32()
+	if err != nil {
+		return nil, fmt.Errorf("reading the row count: %w", err)
+	}
+	if count > 256 {
+		return nil, fmt.Errorf("implausible row count %d", count)
+	}
+	if err := readTrailingPair(r); err != nil {
+		return nil, err
+	}
+
+	// The paging arithmetic is 1-based -- the UI computes page starts as
+	// ((N-1)/pageSize)*pageSize + 1 -- so 0 never arrives from a real client.
+	// Treat it as the first page rather than as one before it.
+	if firstRank < 1 {
+		firstRank = 1
+	}
+
+	board := h.assembleBoard(ctx, stat, part)
+	start := min(int(firstRank)-1, len(board))
+	rows := board[start:min(start+int(count), len(board))]
+
+	ctx.Logger().Info("leaderboard page served",
+		"peer", ctx.Peer, "statistic", stat, "part", part,
+		"firstRank", firstRank, "count", count,
+		"rows", len(rows), "total", len(board), "probe", h.Probe)
+
+	return h.writeLeaderboard(rows, int(firstRank), stat, part, len(board)), nil
+}
+
+// readStatsLeaderboardByRangeForPlayer handles
+// ReadStatsLeaderboardByRangeForPlayer(u32 statistic, u32 part, string name,
+// u32 count, i32, i32): the named player's own row -- their rank and figure on
+// the full board. Every filter sends it before fetching the board itself, and
+// every observed call passes count 1.
+//
+// count occupying the same task field as method 4's is positional inference,
+// so a larger value is read the way method 4 would: this player's row and the
+// count-1 rows below it.
+//
+// A player not on the board -- unknown, or with nothing recorded for this
+// statistic -- gets an empty list over the board's true total. That is the
+// truthful answer for a player who has not played, and the empty list is safe
+// at every layer read (docs/leaderboards.md).
+func (h *HermesPlayerStats) readStatsLeaderboardByRangeForPlayer(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	r := qtypes.NewReader(req.Body)
+	stat, part, err := readBoardID(r)
+	if err != nil {
+		return nil, err
+	}
+	name, err := r.String()
+	if err != nil {
+		return nil, fmt.Errorf("reading the player name: %w", err)
+	}
+	count, err := r.U32()
+	if err != nil {
+		return nil, fmt.Errorf("reading the row count: %w", err)
+	}
+	if count > 256 {
+		return nil, fmt.Errorf("implausible row count %d", count)
+	}
+	if err := readTrailingPair(r); err != nil {
+		return nil, err
+	}
+
+	board := h.assembleBoard(ctx, stat, part)
+	start := len(board)
+	for i, row := range board {
+		if row.Name == name {
+			start = i
+			break
+		}
+	}
+	rows := board[start:min(start+int(count), len(board))]
+
+	ctx.Logger().Info("leaderboard row served for a player",
+		"peer", ctx.Peer, "statistic", stat, "part", part,
+		"player", name, "rank", start+1, "onBoard", start < len(board),
+		"total", len(board), "probe", h.Probe)
+
+	return h.writeLeaderboard(rows, start+1, stat, part, len(board)), nil
+}
+
+// readStatsLeaderboardByPlayerNames handles
+// ReadStatsLeaderboardByPlayerNames(qlist<(u32 statistic, u32 part)>,
+// qlist<string> names): rank only the named players. This is the FRIENDS
+// filter -- the client resolves who the player's friends are and names them,
+// the player included, and the server ranks that set.
+//
+// Names with nothing recorded on the board get no row rather than an invented
+// one, the way getNewsMessages drops identifiers it never minted: the reply is
+// the subset that exists. Ranks are dense and 1-based within the named set,
+// which is what keeps the paging arithmetic sound on a screen that shows only
+// these rows; whether the retail service instead carried each friend's
+// worldwide rank was not observed.
+func (h *HermesPlayerStats) readStatsLeaderboardByPlayerNames(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	r := qtypes.NewReader(req.Body)
+
+	queryCount, err := r.ListLen()
+	if err != nil {
+		return nil, fmt.Errorf("reading the query count: %w", err)
+	}
+	if queryCount < 0 || queryCount > 256 {
+		return nil, fmt.Errorf("implausible query count %d", queryCount)
+	}
+	type board struct {
+		stat uint32
+		part uint8
+	}
+	boards := make([]board, 0, queryCount)
+	for i := 0; i < queryCount; i++ {
+		stat, part, err := readBoardID(r)
+		if err != nil {
+			return nil, fmt.Errorf("reading query %d: %w", i, err)
+		}
+		boards = append(boards, board{stat, part})
+	}
+
+	nameCount, err := r.ListLen()
+	if err != nil {
+		return nil, fmt.Errorf("reading the name count: %w", err)
+	}
+	if nameCount < 0 || nameCount > 256 {
+		return nil, fmt.Errorf("implausible name count %d", nameCount)
+	}
+	named := make(map[string]bool, nameCount)
+	names := make([]string, 0, nameCount)
+	for i := 0; i < nameCount; i++ {
+		name, err := r.String()
+		if err != nil {
+			return nil, fmt.Errorf("reading name %d: %w", i, err)
+		}
+		named[name] = true
+		names = append(names, name)
+	}
+
+	// Every observed request carries exactly one query; the container could
+	// hold an entry per query, but with the reply's ordering and its trailing
+	// total both per-board, what a multi-board request would even mean is not
+	// determined. Serve the first and say so if the client ever sends more.
+	if len(boards) == 0 {
+		ctx.Logger().Warn("leaderboard read named no board; serving an empty one",
+			"peer", ctx.Peer, "names", names)
+		return h.writeLeaderboard(nil, 1, 0, 0, 0), nil
+	}
+	if len(boards) > 1 {
+		ctx.Logger().Warn("leaderboard read named several boards; only the first is served",
+			"peer", ctx.Peer, "boards", len(boards))
+	}
+	stat, part := boards[0].stat, boards[0].part
+
+	var rows []boardRow
+	for _, row := range h.assembleBoard(ctx, stat, part) {
+		if named[row.Name] {
+			rows = append(rows, row)
+		}
+	}
+
+	ctx.Logger().Info("leaderboard served for named players",
+		"peer", ctx.Peer, "statistic", stat, "part", part,
+		"names", names, "rows", len(rows), "probe", h.Probe)
+
+	return h.writeLeaderboard(rows, 1, stat, part, len(rows)), nil
+}
+
+// readBoardID reads the (statistic, part) pair that opens every leaderboard
+// request and names the board being asked for.
+func readBoardID(r *qtypes.Reader) (uint32, uint8, error) {
+	stat, err := r.U32()
+	if err != nil {
+		return 0, 0, fmt.Errorf("reading the statistic: %w", err)
+	}
+	part, err := r.U32()
+	if err != nil {
+		return 0, 0, fmt.Errorf("reading the part: %w", err)
+	}
+	// The wire carries the part as a u32 but every real one fits the byte the
+	// reply encodes it in; a wider value never came from this client.
+	if part > 255 {
+		return 0, 0, fmt.Errorf("implausible part %d", part)
+	}
+	return stat, uint8(part), nil
+}
+
+// readTrailingPair reads past the two i32s that close methods 4 and 5. They
+// are zero on every path in both builds -- the thin wrappers hard-zero them --
+// and what a non-zero value would mean is not determined, so they are read to
+// keep our place in the body and never acted on.
+func readTrailingPair(r *qtypes.Reader) error {
+	for i := 0; i < 2; i++ {
+		if _, err := r.U32(); err != nil {
+			return fmt.Errorf("reading trailing value %d: %w", i, err)
+		}
+	}
+	return nil
 }
 
 // sendPlayerStats accepts statistics from the client and discards them.

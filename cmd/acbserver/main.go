@@ -471,6 +471,17 @@ func run(ctx context.Context) error {
 	}
 	if db != nil {
 		stats.Stats = db.Stats
+		stats.Standings = func(ctx context.Context, stat uint32) ([]services.PlayerStanding, error) {
+			rows, err := db.Standings(ctx, stat)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]services.PlayerStanding, len(rows))
+			for i, r := range rows {
+				out[i] = services.PlayerStanding{Principal: r.Principal, Name: r.Name, Parts: r.Parts}
+			}
+			return out, nil
+		}
 		stats.Record = func(ctx context.Context, principal uint32, recorded []services.RecordedStat) error {
 			// The client sends absolute lifetime totals for every statistic
 			// except experience, which it never keeps a lifetime block for --
