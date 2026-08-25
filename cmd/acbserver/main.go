@@ -562,10 +562,6 @@ func run(ctx context.Context) error {
 			return account.OnlineID, true
 		}
 	}
-	// The reverse direction, which is what lets a client ask about anyone but
-	// itself: its friend list is network identities, and every call that takes
-	// a list of players takes principals.
-	sonyNP.Principals = accounts.PrincipalFor
 	router.Register(sonyNP.Service())
 
 	sessions := services.NewSessions()

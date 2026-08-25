@@ -377,7 +377,12 @@ readers are in its Appendix B.
 - **The map.** Displayed from an id at singleton `+0x194`, writer not located, never in a query. Two
   sessions created during one map's queue carried *different* `0x65` values, so the name `AttrMapID`
   is not yet earned. How host and joiner agree on a map is unknown.
-- **`0x6B`, `0x70`** — emitted, purposes unidentified. (`0x67` is the language filter; see the attribute table above.)
+- **`0x6B`** — a compiled-in literal 1 at both emit sites; there is nothing behind it to identify.
+  An equality tag, never relaxed.
+- **`0x70`** — `task+0x50`, copied from the session-config record and then propagated by adoption
+  from any session joined. **0 on the disc build, 4 on 01.05**, so the two builds can never match each
+  other: it is a search criterion and is never relaxed. What writes the 4 was not found.
+- (`0x67` is the language filter; see the attribute table above.)
 - **`0x6F`** is *not* a client matchmaking field: the matchmaking attribute builders call
   `addAttribute` (`0x15bd208`) with ids {0,3,4,100,101,103,104,105,106,107,108,109,110,112} and never
   111, and no `li rX,111` exists in `0x14a000`–`0x15e000`. It is set deeper, consistent with

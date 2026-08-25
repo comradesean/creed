@@ -1871,3 +1871,40 @@ establish the axis but never the units; a single changed setting did both.
 
 `quazal_types.ksy` now names it `language` and states the id space, and `proto-coverage.md` moves it
 from "believed to be understood" to fully understood.
+
+### `0x6B` and `0x70`, and why the two builds cannot match — 2026-08-25
+
+The last two unidentified attributes in the PLAY NOW flow, taken as far as the binary allows.
+
+**`0x6B` is a literal, not a mystery.** Both emit sites build it from `li r4,1` — `0x15d7f0` ahead of
+the create writer at `0x15d800`, and `0x15eb74` ahead of every search at `0x15eb84`. There is no
+archive value, no runtime field and no registry behind it. `constant_one` is not a placeholder for
+something unidentified; a constant is genuinely all it is. Its role is an equality tag that is never
+relaxed, which makes it a compatibility gate: a client that stopped sending it would match nothing.
+
+**`0x70` is `task+0x50`**, and its mechanism is now established even though its origin is not. Both
+the create writer (`0x15d880`) and the query builder (`0x15e2d4`) read that field. It arrives there
+from the client's 0x24-byte session-config record, copied in a pair with `0x64` at `0x15f964`
+(record `+0x14` → task `+0x50`, record `+0x10` → task `+0x4c`), which matches the account of those two
+words already in `quazal_types.ksy`. It then **propagates**: on joining, the task walks the session's
+32-byte attribute records for key 112 and copies that value into its own `+0x50`
+(`0x15f7fc`–`0x15f82c`), so a lobby converges on a single value.
+
+The value reads **0 on the disc build and 4 on 01.05**, and that is invariant — 132 logged sessions
+across every game mode, and unchanged by the language switch that moved `0x67`. What writes the 4 was
+not found; the `<GameMode>` attribute parser at `0x53e1ec` fills descriptor offsets `+0x0c` through
+`+0x6c` and never touches `+0x50`, and the archive's `<GameMode>` attributes are byte-identical
+between the two builds, so it is not a served value.
+
+**The operational consequence is worth stating plainly:** `0x70` is a search criterion that is never
+relaxed, so a disc-build client (0) and an 01.05 client (4) can never see each other's sessions, no
+matter what this server does. Mixed-build play is impossible by construction.
+
+An earlier `.ksy` note said "a fresh host sends zero" for `0x70`. That was derived from the disc
+build and is false on 01.05; corrected.
+
+**A corroboration of the ladder finding.** `SearchParams`, `LevelRangeMinus` and `UseNat` appear
+nowhere in the disc executable in any encoding — they exist only in 01.05. So the "two clients, two
+ladders" difference this project chased for weeks is not a changed compiled table at all: the update
+*added the parser*. The 1.0 archive carries the block; the 1.0 client cannot read it, leaves its plan
+empty, and falls through to the six-rung counter ladder.

@@ -331,6 +331,13 @@ enums:
     # Always 1, on both the session and the search, and read back at 0x11b128.
     # The name understates it: this is a live equality filter that happens to
     # have one legal value, so a session missing it matches nothing.
+    # Nothing feeds it. Both emit sites build it from a compiled-in literal --
+    # `li r4,1` at 0x15d7f0 before the create writes it (0x15d800) and again at
+    # 0x15eb74 before every search writes it (0x15eb84). There is no archive
+    # value, no runtime state and no registry behind it, so the name is not a
+    # placeholder for something unidentified: a constant is all it is. Its ROLE
+    # is an equality tag that is never relaxed, which makes it a compatibility
+    # gate -- a client that stopped sending it would match nothing.
     0x6b: constant_one
 
     0x6c: game_mode
@@ -361,9 +368,26 @@ enums:
     # The twin of 0x64, and treated identically: a caller-chosen configuration
     # word that rides on the session and is filtered on exactly in every
     # search. It is the sixth word of the client's 0x24-byte session-config
-    # record (+0x14), beside 0x64 at +0x10; the constructor zeroes both
-    # together and nothing in this binary ever gives it a value except copying
-    # it back out of a session being joined. So a fresh host sends zero.
+    # record (+0x14), beside 0x64 at +0x10 -- the search task copies both across
+    # in one go at 0x15f964 (record +0x14 -> task +0x50, record +0x10 -> task
+    # +0x4c), and both the create writer (0x15d880) and the query builder
+    # (0x15e2d4) read task +0x50 for this attribute.
+    #
+    # It also PROPAGATES: on joining, the task walks the session's 32-byte
+    # attribute records for key 112 and copies the value into its own +0x50
+    # (0x15f7fc-0x15f82c). So everyone in a lobby ends up publishing the same
+    # value, which is consistent with it never being relaxed in a search.
+    #
+    # **It differs by client build**: 0 on the disc build, 4 on 01.05, and that
+    # is invariant -- across every game mode, every session and (checked
+    # 2026-08-25) the console's language. Because it is a search criterion that
+    # is never relaxed, a disc-build client and an 01.05 client can never match
+    # each other, whatever the server does.
+    #
+    # An earlier revision of this comment said "a fresh host sends zero",
+    # derived from the disc build where the constructor zeroes the pair and
+    # nothing writes it. That is false on 01.05, where a fresh host sends 4;
+    # what writes it there was not found.
     #
     # Echo it. Synthesising either this or 0x64 makes every search miss.
     0x70: opaque_caller_value_2

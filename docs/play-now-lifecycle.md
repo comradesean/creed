@@ -383,6 +383,12 @@ at `0x691114` that compares UTF-16 names via `0x39764` — and those names, read
 `0x1CEF7D8`ff, are `SearchParams`, `step`, `Language`, `Region`, `Level`, `LevelRangeMinus`,
 `LevelRangePlus`, `UseNat`, `value`.
 
+**The disc build cannot read any of this.** The strings `SearchParams`, `LevelRangeMinus` and
+`UseNat` appear nowhere in the disc executable, in any encoding — only in 01.05. So the disc client
+has no parser for the block, its plan stays empty, and it falls through to the compiled-in counter
+ladder. That is the whole of the "two clients, two ladders" difference: not a changed table, but a
+parser the update added. The 1.0 archive carries the block regardless, and the 1.0 client ignores it.
+
 **Only `gamemode_wanted_2.xml` carries a `SearchParams` block** — in both catalogued archives, which
 were decoded from captured retail archives, so this is Ubisoft's own authoring. All nine gamemode
 documents carry a `<GBrick_Matchmaking>` element; **eight of the nine are self-closing** and only
@@ -1009,7 +1015,19 @@ sends. §5, "Where the plan comes from", has it. What remains below is smaller.
 
 - Whether the Flash layer re-issues `PlayNow` during a long cycle, redrawing the mode.
 - Which integer in the UI state cell (`[0x23B4748]+24`) renders which of the three messages.
-- `0x6B`, `0x70`: emitted, purposes unidentified. (`0x67` **is identified**: it is the language
+- `0x70`: **mechanism established, initial source not.** It is `task+0x50`, written into both the
+  created session (`0x15d880`) and every search (`0x15e2d4`), copied in from the client's 0x24-byte
+  session-config record at `+0x14` (`0x15f964`, beside `0x64` at `+0x10`), and **propagated**: on
+  joining, the task copies the joined session's own `0x70` into its `+0x50` (`0x15f7fc`–`0x15f82c`),
+  so a whole lobby converges on one value. It reads **0 on the disc build and 4 on 01.05**, invariant
+  across mode, session and console language. What writes the 4 was not found. **Operational
+  consequence:** since it is a search criterion that is never relaxed, a disc-build client and an
+  01.05 client can never match each other on this server, whatever it serves.
+- `0x6B`: **not unidentified — it is a literal.** Both emit sites build it from `li r4,1`
+  (`0x15d7f0` before the create at `0x15d800`, `0x15eb74` before every search at `0x15eb84`). No
+  archive value, no runtime state, nothing behind it to find. Its role is an equality tag that is
+  never relaxed, so a client that stopped sending it would match nothing.
+- (`0x67` **is identified**: it is the language
   filter, and its value is the PS3 system language id — see §5. It has never been seen on a *search*
   because every served `<step>` sets `Language="false"`, but it is on every session a host creates.)
 - The merge timer field mapping (inferred from timing).
