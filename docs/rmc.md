@@ -152,7 +152,7 @@ Observed on the wire or taken from the PC community server, where no definition 
 | Privileges (0x23) | 1 `GetPrivileges` |
 | Localization (0x27) | 2 `SetLocaleCode` |
 | GameSession (0x2A) | 1 `CreateSession`, 2 `UpdateSession`, 4 `MigrateSession`, 5 `LeaveSession`, 6 `GetSession`, 7 `SearchSessions`, 8 `AddParticipants`, 9 `RemoveParticipants`, 12 `SendInvitation`, 14 `GetInvitationsReceived`, 17 `AcceptInvitation`, 18 `DeclineInvitation`, 19 `CancelInvitation`, 21 `RegisterURLs`, 23 `AbandonSession` |
-| HermesPlayerStats (0x6C) | 2 `SendPlayerStats`, 3 `ReadPlayerStats`, 4-6 leaderboard reads |
+| HermesPlayerStats (0x6C) | 2 `SendPlayerStats`, 3 `ReadPlayerStats`, 4 `ReadStatsLeaderboardByRange`, 5 `ReadStatsLeaderboardByRangeForPlayer`, 6 `ReadStatsLeaderboardByPlayerNames`. The three leaderboard names are Ubisoft's own, pinned from the update build's assert strings to the marshallers' method-id writes; see [leaderboards.md](leaderboards.md). Method 7 = `ReadStatsLeaderboardFromSlidingTable` is inferred and apparently dead — a response case exists, no caller does. |
 | GameInfo (0x71) | 5 `GetFileListOnGameStorage` |
 | UplayWin (0x78) | 5 `GetRewards`, 7, 9 (the actions list), 11. Names for 7, 9 and 11 are unrecovered; 9's layout is read from the decoder and its fields inferred from `GetRewards`. |
 

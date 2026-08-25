@@ -425,8 +425,11 @@ identifier and the byte between the first and second value are each **one** byte
 is 32 bytes (+8 to +40, +48 to +80).
 
 A neighbouring decoder, `0x14b1408`, reads `u32, u32, string, list` and `0x14b36e0` reads
-`u32, string, u32, u32`. Those belong to the leaderboard methods (4–6), not to `ReadPlayerStats`;
-do not mistake either for the container.
+`u32, string, u32, u32`. An earlier version of this note placed those with the leaderboard methods
+(4–6); that was wrong — they serve methods 13 and 11/12, via list readers `0x1b0b3e0`/`0x1b0c2c0`
+from dispatch cases `0x14b0f78`/`0x14b2f1c`. The leaderboard methods reuse the `ReadPlayerStats`
+container decoder `0x14b377c` itself, with one trailing `u32` appended; see
+[`leaderboards.md`](leaderboards.md). Do not mistake either neighbour for the container.
 
 ### A "value" is a variant, and its last byte is the type tag
 

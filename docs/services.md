@@ -423,6 +423,62 @@ the reference author's inference and are *not* corroborated by the PS3 binary.
 **SendPlayerStats** should be accepted even if discarded; refusing it makes the client treat the end
 of a match as a failure.
 
+### The leaderboard reads, methods 4–6
+
+The PROGRESSION → LEADERBOARDS screens. [leaderboards.md](leaderboards.md) is the full account —
+where the names and layouts come from, what one live session observed, and which two readings remain
+inferred; this is the shape reference.
+
+Every request opens with the board: a `(statistic, part)` pair, the same vocabulary
+`ReadPlayerStats` speaks. The statistic is the menu (11 ranked, 10 player, 3/13/23/33 for the
+templar-grade children) and the part is the column being ranked.
+
+**ReadStatsLeaderboardByRange(u32 statistic, u32 part, u32 firstRank, u32 count, i32, i32)** —
+method 4, WORLDWIDE's page fetch: ranks `firstRank` through `firstRank+count-1`, **1-based**. The
+observed call is `(11, 2, 1, 20, 0, 0)`, the first twenty rows of All-Time Score.
+
+**ReadStatsLeaderboardByRangeForPlayer(u32 statistic, u32 part, string name, u32 count, i32, i32)**
+— method 5, the named player's own row; every filter sends it before fetching the board, and every
+observed call passes count 1.
+
+**ReadStatsLeaderboardByPlayerNames(qlist&lt;(u32 statistic, u32 part)&gt;, qlist&lt;string&gt;
+names)** — method 6, the FRIENDS filter: the client resolves who the player's friends are and names
+them, the player included, and the server ranks only that set. Names with nothing on the board get
+no element rather than an invented one.
+
+The two trailing `i32`s on methods 4 and 5 are hard-zeroed by the client's wrappers on every path;
+what a non-zero value would mean is not determined, so they are read past and never acted on.
+
+All three reply with the **same container `ReadPlayerStats` returns** — the leaderboard methods
+share its element decoder — then one `u32` the other methods lack:
+
+```
+u32  container count
+     per container:
+       u32     principal identifier of this row's player
+       string  player name           -- what the row prints
+       u32     entry count           -- one: the board's statistic
+         u32   statistic identifier
+         u32   leaderboard ordinal   -- this row's 1-based rank; zero collapses the
+                                        client's paging arithmetic, so it must be populated
+         f32   decoded and never stored
+         u32   part count            -- one: the ranked part
+           u8      part identifier
+           value   the board figure  -- the same number the game displays for the part,
+                                        derived parts recomputed by the client's formulas
+           u8      write policy
+           value   dead, zero
+           value   dead, zero
+         u64   timestamp, packed
+u32  total rows on the board         -- what "rank X of N" and the page-forward clamp
+                                        consume; the consumer is inferred from proximity
+```
+
+An **empty list over a total is the no-data answer** and is benign at every layer read; every RMC
+error is worse, because the error status — not the payload — is what paints "The Assassin's Creed:
+Brotherhood server is not available at this time". A fresh server answers almost every board this
+way.
+
 ## SonyNP, 0x53
 
 Console-only, which is why the PC community server has no such protocol.

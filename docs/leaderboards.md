@@ -1,8 +1,9 @@
 # The leaderboard reads: `HermesPlayerStats` methods 4, 5 and 6
 
-What PROGRESSION → RANKED LEADERBOARDS asks for and what it expects back. None of this is
-implemented yet — the server answers these three `UNIMPLEMENTED`, which is why the screen shows
-"The Assassin's Creed: Brotherhood server is not available at this time."
+What PROGRESSION → RANKED LEADERBOARDS asks for, what it expects back, and what this server now
+serves for it. All three reads are implemented in `internal/services/playerstats.go` — see "What
+this server does" below. Before that they were answered `UNIMPLEMENTED`, whose RMC error status is
+what made the screen show "The Assassin's Creed: Brotherhood server is not available at this time."
 
 Addresses are **runtime** (file offset + `0x10000`) unless marked otherwise. Disc addresses are from
 `mp_scimitar_fin.elf` MD5 `eef16992…`; update (01.05) addresses from MD5 `45da115c…`. Both builds
@@ -237,19 +238,50 @@ Two limits on that: only the unlocked views were opened, since the grades the pl
 are locked, and this was one session on a client that had already submitted stats — a first-run
 client with nothing cached was not tried.
 
+## What this server does
+
+Implemented in `internal/services/playerstats.go` (the three handlers) and
+`internal/store/store.go` (`Standings`, the one query they needed). The layouts above are followed
+exactly; the choices the evidence did not force are these, each marked in the code:
+
+- **Boards are ranked at request time** from the statistics table: everyone who has recorded any
+  part of the requested statistic, ordered by the requested part's value, best first, ties broken
+  toward the older account (nothing observed says how the retail service ordered equals). No board
+  table exists, exactly as "the part is the board" implies — an unknown pair ranks whatever is
+  stored under it, which for a part nobody carries is an all-zero board, not an error.
+- **The derived parts are recomputed** from the raw counters by the client's own formulas (the
+  `0x238608` set: `trunc(a*100/b + 0.5)`, part 22 without the `*100`), so the order we rank in and
+  the figures the screen shows cannot disagree. A zero divisor — no deaths, no sessions, no chases —
+  ranks as zero; what the client's own division would do with one was not established, so the value
+  chosen is the one a player with nothing recorded has anyway.
+- **Ranks are dense, 1-based ordinals** — row position on the board — and method 6's are dense
+  within the named set, which is what keeps the paging arithmetic sound on a screen that shows only
+  those rows. Whether the retail service instead carried each friend's worldwide rank was not
+  observed.
+- **The trailing `u32` is served as the total number of rows on the board**, the reading argued
+  above and still inferred from proximity.
+- **An empty board is a success reply**, per "An empty board is safe to ship": no data, an unknown
+  player in method 5, unknown names in method 6, even a store read failure — all answer with an
+  empty (or partial) list over the true total, never an RMC error. Unknown names get no element
+  rather than an invented one.
+- **Containers are headed with the real principal.** No lookup pass exists on this path, so zero
+  and the real value are equally safe; the real one is what `ReadPlayerStats` would head the same
+  player's container with, and the two share a decoder.
+- **`-probe-stats` instruments the two inferred fields** (methodology §2.8): ranks are offset by 40
+  and the trailing total reads 77, so one look at the screen names each field's consumer — wherever
+  77 appears is the total's, and row numbers 41+ mean the screen prints the rank field rather than
+  recomputing from the request's range. The log lines (`leaderboard page served`, `leaderboard row
+  served for a player`, `leaderboard served for named players`) carry the board, range, row count
+  and total, so the screen can be matched against the server line by line.
+
 ## What to do next
 
-1. **Implement 4/5/6** as ReadPlayerStats containers plus the trailing `u32`, and instrument them the
-   way `-probe-stats` instruments the statistic parts: serve a distinctive trailing value (77) and
-   distinctive ranks, then read the screen. That settles the `u32` and the rank field in one session
-   (methodology §2.8).
-2. **Click all eight boards, WORLDWIDE and FRIENDS, with request logging on.** One session yields the
-   whole `(A, B)` table and confirms or refutes FRIENDS → method 6 — far cheaper than decoding the
-   menu bricks.
-3. Watch for **`0x70` GetRankingMetasession** when the pyramid is opened.
-4. Decide the principal-field policy. Zero suppresses lookups, and the leaderboard path shows no
-   lookup pass anyway.
+1. **One live session with the handlers up**, plain and then with `-probe-stats`: read the screen
+   against the log lines. That settles the trailing `u32`'s consumer and whether the printed row
+   numbers are the rank field — the two readings above that remain inferred — and shows what the
+   screen paints for a successful zero-row board, which no static read could.
+2. Watch for **`0x70` GetRankingMetasession** when the pyramid is opened.
 
-Touches: [`services.md`](services.md) (HermesPlayerStats section), [`field-semantics.md`](field-semantics.md)
-(the correction above), [`rmc.md`](rmc.md) (methods 4–6 now have established names),
-`internal/services/playerstats.go`.
+Touched, all done: [`services.md`](services.md) (HermesPlayerStats section),
+[`field-semantics.md`](field-semantics.md) (the correction above), [`rmc.md`](rmc.md) (methods 4–6
+now have established names), `internal/services/playerstats.go`.
