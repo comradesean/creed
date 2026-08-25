@@ -548,9 +548,17 @@ func TestLeaderboardMEWindowPadsThePartialLastPage(t *testing.T) {
 }
 
 // Method 6 ranks only the named set -- the player and their friends -- and a
-// name with nothing on the board gets no row, the way getNewsMessages drops
-// identifiers it never minted. The ranks are dense within the set, so the
-// friends screen's paging arithmetic holds.
+// name with nothing on the board gets no row: the client's friends completion
+// never revisits the request's names, so the reply is the subset that exists,
+// which is what a retail server must have answered constantly. Ranks are
+// non-zero (a zero-ranked row is silently dropped client-side) and dense
+// within the set; the client sorts by the field and derives positions itself.
+//
+// The trailing u32 is a coverage claim, not the row count: the client copies
+// it into its cache window's end and demands the visible page be covered
+// before serving, while replacing its own total with the rows it kept -- so
+// serving the row count hung every FRIENDS board, and the claim must reach
+// the page end.
 func TestLeaderboardByPlayerNamesDropsTheUnknown(t *testing.T) {
 	h := standingsOf(
 		scored(1, "somebody", 99), // on the board, not named: must not appear
@@ -561,8 +569,10 @@ func TestLeaderboardByPlayerNamesDropsTheUnknown(t *testing.T) {
 	rows, total := readLeaderboard(t, dispatchLeaderboard(t, h,
 		MethodPlayerStatsLeaderboardByPlayerNames,
 		byNames(11, 2, "comradesean", "gmnomad", "mgnomad2")))
-	if total != 2 {
-		t.Errorf("total is %d, want the 2 named players with data", total)
+	if total != 10 {
+		t.Errorf("trailing u32 is %d, want the page-covering claim 10: the client"+
+			" serves the visible page only if this reaches its end, and shows"+
+			" its own row count as the total regardless", total)
 	}
 	if len(rows) != 2 {
 		t.Fatalf("got %d rows, want gmnomad and comradesean: %+v", len(rows), rows)
@@ -572,6 +582,28 @@ func TestLeaderboardByPlayerNamesDropsTheUnknown(t *testing.T) {
 	}
 	if rows[1].name != "comradesean" || rows[1].rank != 2 {
 		t.Errorf("second row is %q at rank %d, want comradesean at the dense 2", rows[1].name, rows[1].rank)
+	}
+}
+
+// The friends coverage claim rounds to the end of the last page the set
+// occupies, so a set deeper than one page can be paged all the way down;
+// an empty set claims nothing, because the client's empty path draws
+// without consulting coverage.
+func TestLeaderboardByPlayerNamesClaimsThroughTheLastPage(t *testing.T) {
+	players := make([]PlayerStanding, 0, 15)
+	names := make([]string, 0, 15)
+	for i := 1; i <= 15; i++ {
+		name := fmt.Sprintf("friend%02d", i)
+		players = append(players, scored(uint32(i), name, uint32(100-i)))
+		names = append(names, name)
+	}
+	h := standingsOf(players...)
+
+	rows, total := readLeaderboard(t, dispatchLeaderboard(t, h,
+		MethodPlayerStatsLeaderboardByPlayerNames, byNames(11, 2, names...)))
+	if len(rows) != 15 || total != 20 {
+		t.Errorf("15 friends gave %d rows over claim %d, want 15 over 20 --"+
+			" the end of page 2, which ranks 11-15 sit on", len(rows), total)
 	}
 }
 

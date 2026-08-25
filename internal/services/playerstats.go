@@ -807,12 +807,43 @@ func (h *HermesPlayerStats) readStatsLeaderboardByRangeForPlayer(ctx *rmc.Contex
 // filter -- the client resolves who the player's friends are and names them,
 // the player included, and the server ranks that set.
 //
-// Names with nothing recorded on the board get no row rather than an invented
-// one, the way getNewsMessages drops identifiers it never minted: the reply is
-// the subset that exists. Ranks are dense and 1-based within the named set,
-// which is what keeps the paging arithmetic sound on a screen that shows only
-// these rows; whether the retail service instead carried each friend's
-// worldwide rank was not observed.
+// The client's handling of this reply is now read, not guessed (the friends
+// branch of the window completion, update 0x2772ac-0x277614;
+// docs/leaderboards.md "The FRIENDS reply"). What it establishes:
+//
+//   - Names with nothing recorded get no row, and that is safe: nothing in
+//     the completion revisits the request's name list. The rows are whatever
+//     arrived; the only name searched for is the local player's own, to find
+//     their position. A friend who never played simply does not appear --
+//     which is what a retail server must have answered constantly.
+//   - The client sorts the rows by their rank fields itself (ascending,
+//     insertion sort at 0x2773a0) and derives each row's position; a row
+//     whose rank is zero is silently dropped (0x277364). So ranks must be
+//     non-zero, and dense-within-the-set versus whole-board ranks are both
+//     structurally sound -- the field is the sort key and the number the
+//     screen prints. Dense is served; whether retail carried worldwide ranks
+//     is still not observed, but it is now established to be a display
+//     difference only.
+//   - The trailing u32 is NOT the row count on this method. The completion
+//     copies it straight into the cache window's end (+148, at 0x2774c8),
+//     hardcodes the window start to 1 (0x2774d4), and REPLACES the board
+//     total (+156) with its own count of the rows it kept (0x2774e0) -- so
+//     the u32's only function here is "how far down the board this reply
+//     covers", and the total the screen paginates on is client-computed and
+//     immune to what we claim. Serving the row count (2) is what hung every
+//     FRIENDS board: the broker re-entered by the completion demands
+//     pageStart+pageSize-1 <= +148 before serving (0x265238), the refetch on
+//     that miss is swallowed by the still-set in-flight flag (cleared after,
+//     0x277138), and the screen waits on a data-ready event that cannot
+//     fire. The same trap as the ME button, reached through a different
+//     field.
+//
+// So the trailing u32 is served as a coverage claim: the row count rounded
+// up to the end of its 10-row page (the one screen page of this build,
+// established for the ME shape and inferred to govern here too). An empty
+// set keeps 0 -- the completion's empty path (0x27722c -> 0x25ea24) fires
+// the data-ready event without consulting coverage, so an empty friends
+// board draws cleanly.
 func (h *HermesPlayerStats) readStatsLeaderboardByPlayerNames(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	r := qtypes.NewReader(req.Body)
 
@@ -876,11 +907,20 @@ func (h *HermesPlayerStats) readStatsLeaderboardByPlayerNames(ctx *rmc.Context, 
 		}
 	}
 
+	// The coverage claim, not the row count -- see the function comment. The
+	// client replaces its own notion of the total with the rows it keeps, so
+	// over-claiming costs nothing on screen; under-claiming is the hang.
+	claimedTotal := 0
+	if len(rows) > 0 {
+		claimedTotal = ((len(rows)-1)/10 + 1) * 10
+	}
+
 	ctx.Logger().Info("leaderboard served for named players",
 		"peer", ctx.Peer, "statistic", stat, "part", part,
-		"names", names, "rows", len(rows), "probe", h.Probe)
+		"names", names, "rows", len(rows), "claimedTotal", claimedTotal,
+		"probe", h.Probe)
 
-	return h.writeLeaderboard(rows, 1, stat, part, len(rows)), nil
+	return h.writeLeaderboard(rows, 1, stat, part, claimedTotal), nil
 }
 
 // readBoardID reads the (statistic, part) pair that opens every leaderboard
