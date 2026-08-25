@@ -133,6 +133,36 @@ take longer to give up on. *Inferred from the timing, not measured.*
 retail behaviour with no change to what this server sends. What a sparse server needs is the merge
 system below, not a relaxed filter.
 
+### Two hosts become one lobby: the merge system, observed working
+
+Joining and merging are different mechanisms and only the first is obvious. **Joining** happens
+before a player has a session: the pre-session search returns somebody else's session and the client
+attempts it. That window is narrow — a few seconds on an empty server — so two players pressing PLAY
+NOW at once will both find nothing and both become hosts. **Merging** is what recovers from that.
+
+The trigger is in the coordinator's Update (`0x6a6584`–`0x6a66f4`, 01.05): a stopwatch runs against
+`TimeBeforeMergingSession` plus jitter, and on expiry, if the session is **still short of the mode's
+minimum** and everyone in it is the host's own party, the client builds `mergeSequence`
+(`0x11f9b8`) — abandoning its own session and joining the other. The timings come from the
+`GBrick_Matchmaking` block this server serves in every gamemode document
+(`TimeBeforeMergingSession="20" BaseTimeBetweenSearch="10" PlayerDelayBetweenSearch="1"
+RandomMaxTime="5"`).
+
+**Observed end to end on 2026-08-25**, two consoles on Advanced Wanted, pressed together:
+
+```
+01:32:24.974  .121 creates its own session   ┐ 15 ms apart -- neither could see
+01:32:24.989  .100 creates its own session   ┘ the other during the join window
+01:32:45.340  .121 searches                    +20.4 s = TimeBeforeMergingSession + jitter
+01:32:50.622  .100 gains a participant         .121's player joins .100's session
+01:32:51.474  .121 ends its session            and abandons its own
+```
+
+Twenty-six seconds from two lone hosts to one shared lobby, with nothing deviating from what the
+client asks for. **This is the answer to a sparse population, and the game ships with it.** A server
+with few players does not need a relaxed mode filter; it needs the merge system left alone and its
+timings served intact.
+
 ### The criteria, field by field
 
 The request is `u32 A, u32 queryMode, u32 count, count × {u32 id, u32 value}`. `A` is hardcoded to 1

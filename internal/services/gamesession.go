@@ -1051,12 +1051,6 @@ func (g *GameSessionService) searchSessions(ctx *rmc.Context, req *rmc.Message) 
 	pid := callerPID(ctx)
 
 	var matched []*Session
-	if g.FakeSessions > 0 {
-		// Ahead of the real ones, so the client walks invented candidates
-		// first and its attempt machinery is what gets exercised.
-		matched = append(matched, fakeSessions(params, g.FakeSessions)...)
-		logFakeSessions(ctx, len(matched), params)
-	}
 	for _, session := range g.Sessions.All() {
 		if session.matchesQuery(pid, params) {
 			matched = append(matched, session)
@@ -1067,6 +1061,16 @@ func (g *GameSessionService) searchSessions(ctx *rmc.Context, req *rmc.Message) 
 	// the only way to tell, after the fact, whether a search that came back
 	// empty was actually filtering on something (e.g. AttrGameMode) or was
 	// genuinely open and just found nothing live.
+	// Invented sessions go *after* the real ones, never before. The client
+	// attempts only MaxSessionToTry candidates -- five, in the served archive --
+	// so phantoms in front of a genuine session would consume every attempt and
+	// the real player would never be reached. Behind it they pad the list
+	// without ever hiding anybody.
+	if g.FakeSessions > 0 {
+		matched = append(matched, fakeSessions(params, g.FakeSessions)...)
+		logFakeSessions(ctx, g.FakeSessions, params)
+	}
+
 	paramsLog := make([]any, 0, len(params)*2)
 	for _, p := range params {
 		paramsLog = append(paramsLog, fmt.Sprintf("param%#x", p.ID), p.Value)
