@@ -1315,7 +1315,9 @@ Three further negatives, all established:
 > appear in it. Treat `0x13f13b0` as unrelated.
 
 **Why it is hard.** The id reaches the wire as runtime data, which is invisible to every static
-cross-reference.
+cross-reference. **And it is not an 01.05 change:** the disc build's `SetProtocolID` (`0x1413914`)
+has the same 17 ids and no 114 either, so there is no earlier build in which the call was made
+conventionally and whose call site could be ported forward by signature.
 
 **How to attack it.** From the transport: catch an outgoing packet whose RMC body carries protocol
 `0x72` and walk back up the stack.
