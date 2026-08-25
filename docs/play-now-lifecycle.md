@@ -16,7 +16,13 @@ timings are in the appendices. Where a term is this game's own — a *rung*, a *
 the *coordinator* — it is defined where it first appears.
 
 If you only need the shape, the diagram below and the eight decision boxes are the whole story; the
-addresses are there so any of it can be checked rather than believed.
+addresses are there so any of it can be checked rather than believed. **Appendix F says how to run
+the flow yourself from a standing start**, and Appendix G how to read it live in an emulator.
+
+What is *not* known is stated as plainly as what is. "What is not known" at the end carries a
+numbered stub — **PN-1** to **PN-6** — for each open question, saying what is missing, what is
+already established, why it resisted, how it would be attacked and what closing it would buy. Claims
+reached by inference rather than by reading code are labelled as such there and wherever they appear.
 
 ## How to read the addresses
 
@@ -169,7 +175,7 @@ privacy.
 minutes, four pre-session rungs, its own session creation and every later search; a different mode
 appeared only after backing out and pressing again.
 
-*Not determined:* whether the Flash layer can re-issue `PlayNow` mid-cycle, which would redraw. The
+*Not determined* (**PN-2**): whether the menus can re-issue `PlayNow` mid-cycle, which would redraw. The
 C++ retry path provably cannot, and a 22.7-second populated cycle showed no change.
 
 ## 3. The search request
@@ -829,7 +835,7 @@ publishing the addresses peers will actually send to.
 | `0x6D` | max current slots | Search only: a ceiling on the target's occupancy |
 | `0x6E` | session type | 0 ranked, 1 public, 2 private |
 | `0x6B` | constant 1 | A compiled-in literal on both the session and the search, compared for equality. Nothing sets it; a client that omitted it would match nothing |
-| `0x70` | build-dependent constant | 0 on the disc build, 4 on 01.05, never relaxed — which is why the two builds can never match each other. Echo it; see "Still not determined" |
+| `0x70` | build-dependent constant | 0 on the disc build, 4 on 01.05, never relaxed — which is why the two builds can never match each other. Echo it; see **PN-1** |
 | `0x72` | 01.05 only | Constant 2 on every console query, absent from the disc build; purpose unidentified |
 | `0x6F` | session flags | A byte-wide flag word the host owns and republishes; never a search predicate |
 
@@ -992,6 +998,32 @@ not established the way the rows above are.
 
 ## Appendix F — reproducing this
 
+### Starting from nothing
+
+To watch this flow yourself you need the server running, a console pointed at it, and somewhere to
+read what happens. In short:
+
+1. **Run the two servers.** `make run-game` and `make run-uplay` in separate terminals (or `make run`
+   for both). They share one `.env` and one player database; `.env.example` documents every setting.
+   The game server is the one that matters here — Uplay is a separate surface for accounts and the
+   overlay. Full setup, including Docker, is in the repository [`README.md`](../README.md).
+2. **Point the console at it.** The client is told where to connect during boot; that path is
+   [`bootstrap.md`](bootstrap.md), and account setup is [`accounts.md`](accounts.md).
+3. **Watch `runtime/logs/acbserver-*.log`.** Every RMC call is logged with its peer and arguments.
+   The lines this document is about are `search` (one per rung, carrying the query-mode word, the
+   parameter count and every attribute) and `session created` (the full attribute set a host
+   publishes, which Appendix A decodes field by field). A burst of four `search` lines milliseconds
+   apart, followed by a `session created`, is one complete PLAY NOW that found nothing.
+4. **Read the archive if a value surprises you.** `cmd/tools/internal/cxbpeek` prints what is really
+   inside a settings archive, or what this server would build from a block directory. Do not grep the
+   files: the blocks are compressed, and a plaintext search finds nothing whether the string is there
+   or not.
+
+Two consoles are needed for anything involving a real join or a merge; one console plus the fixture
+below covers everything else.
+
+### The invented-sessions fixture
+
 The fixture that produced the middle timeline is `ACB_FAKE_SESSIONS` (see
 `internal/services/fakesessions.go`): every search is answered with that many invented sessions built
 to match what it asked for. They cannot be joined — the hosts do not exist — which is exactly what
@@ -1088,48 +1120,160 @@ each.
 beginning `0x50…` is normal here and not a sign of a bad read. Every one of them moves on each boot;
 always start from the global or a breakpoint, never from a previous session's number.
 
-## Still not determined
+## What is not known
 
 The largest question this document carried for weeks — what builds the expansion ladder — was
 **closed on 2026-08-25**: it is the `<SearchParams>` block of the gamemode document this server
 sends. §5, "Where the plan comes from", has it, and with it went the rung count, the band sequence,
-the disc-versus-update difference, and the identity of `0x67`. What is left is sorted below by
-whether it can be answered at all.
+the disc-versus-update difference, and the identity of `0x67`.
 
-### Open, and answerable
+What is left is sorted by whether it can be answered at all: six **open questions** with a stub each,
+then two conclusions this document reaches by inference rather than by reading code, then one thing
+that cannot be recovered from a client, and finally a table of what was answered and where — because
+earlier revisions listed those as unknown and someone may remember them that way.
 
-- **What writes `0x70`'s initial value.** The mechanism is established: it is `task+0x50`, written
-  into the created session (`0x15d880`) and every search (`0x15e2d4`), arriving there from the
-  client's 0x24-byte session-config record at `+0x14` (`0x15f964`, beside `0x64` at `+0x10`), and
-  **propagated** — on joining, the task copies the joined session's own `0x70` into its `+0x50`
-  (`0x15f7fc`–`0x15f82c`), so a lobby converges on one value. It reads 0 on the disc build and 4 on
-  01.05, invariant across mode, session and console language. What writes the 4 was not found; the
-  `<GameMode>` parser at `0x53e1ec` fills `+0x0c`–`+0x6c` and never touches `+0x50`, and the served
-  `<GameMode>` attributes are identical between builds, so it is not a served value.
-  **Consequence, which holds regardless:** it is a search criterion that is never relaxed, so a
-  disc-build client (0) and an 01.05 client (4) can never see each other's sessions. Testable with
-  two builds on one server — the tell is searches that match nothing while both sessions are live.
-- Whether the Flash layer re-issues `PlayNow` during a long cycle, redrawing the mode.
-- Which integer in the UI state cell (`[0x23B4748]+24`) renders which of the three messages. The
-  back half of this is now answered — each message is an Oasis string ID resolved by the localiser at
-  `0xcc4a5c` (see §"Why the screen is short here") — so what is left is the upstream choice of ID,
-  which is a UI-layer question and touches no server-supplied data.
-- What the `MetaJoinSessionRequest` path actually does. The *selector* is now known — it is the drawn
-  mode's `SessionType` attribute, §2 — and no served mode enables it, so the path is unreachable
-  without changing the archive. Its behaviour was never traced.
-- The exact call site issuing the pre-search `RetrieveGameSessionFromContact`. Ruled out of PLAY
-  NOW's flow at the dispatcher level; not pinned to `updateFriendsSequence`. **The protocol id is not
-  a literal anywhere in the binary**, which is the substantive finding here: `SetProtocolID`
-  (`0x1451740` on 01.05, the relink of the disc's `0x1413914`) has 43 call sites covering the ids
-  `0, 1, 3, 10, 11, 14, 20, 24, 25, 29, 31, 33, 35, 36, 39, 42, 83`, and the wrapper at `0x14458e4`
-  that takes the id as a parameter has 34 callers covering the same set — **`0x72` appears in
-  neither**, though the server logs 44 `RetrieveGameSessionFromContact` calls in a single session, so
-  the client plainly makes them. Nor is 114 written as a byte to any object field. The id therefore
-  reaches the client from data rather than from code, which is why name strings, the operation name
-  `GetContactsSessionList`, the failure format string and the consumer address have all led nowhere.
-  A live approach would need to start from the transport rather than from a named function.
-- The join itself. It has been *observed* working twice — once same-mode, once cross-mode, Appendix
-  E — but nothing of its internals has been read.
+### Open questions
+
+Each open question is a numbered stub so it can be cited from elsewhere and picked up cold. The
+identifiers are stable: **PN-1** … **PN-6**. Every one states what is missing, what is already
+established, why it is not simply looked up, how it would be attacked, and what closing it would buy
+— so nobody re-derives the ground already covered, and nobody spends a day on something worth an
+hour.
+
+*Priority is about consequence for players or for this server, not about how interesting the question
+is.* Five of the six are mechanism behind behaviour that is already fully characterised.
+
+---
+
+#### PN-1 — What writes `0x70`'s initial value · priority: low
+
+**Missing.** The instruction that puts `4` there on 01.05 and `0` on the disc build.
+
+**Established.** Everything else. It is `task+0x50`; the create writer (`0x15d880`) and the query
+builder (`0x15e2d4`) both read it; it arrives from the client's 0x24-byte session-config record at
+`+0x14`, copied in a pair with `0x64` at `0x15f964`; and it **propagates** — on joining, the task
+copies the joined session's own `0x70` into its `+0x50` (`0x15f7fc`–`0x15f82c`), so a lobby converges
+on one value. It is invariant across mode, session and console language.
+
+**Why it is hard.** The `<GameMode>` parser at `0x53e1ec` fills `+0x0c`–`+0x6c` and never touches
+`+0x50`; the served `<GameMode>` attributes are byte-identical between the two builds, so it is not a
+served value; and it is not an obvious compiled constant either.
+
+**How to attack it.** A write breakpoint on `task+0x50` early in a boot, using the constructor
+recipe in Appendix G to get the task address before anything fills it.
+
+**What closing it buys.** Little. The consequence that matters — that a disc-build client and an
+01.05 client can never match, since `0x70` is a search criterion that is never relaxed — holds
+whatever writes it. Worth confirming on two builds (see Appendix F), which is a test rather than a
+search.
+
+---
+
+#### PN-2 — Whether the menus re-issue `PlayNow` mid-cycle · priority: medium
+
+**Missing.** Whether a long search can silently redraw the game mode partway through.
+
+**Established.** The mode is drawn once, before any traffic (§2), by the C++ handler after Flash
+sends the `PlayNow` command string. Nothing observed has shown a redraw.
+
+**Why it is hard.** The answer is in ActionScript inside the UI package, not in either executable.
+
+**How to attack it.** Not by reverse engineering: run a long PLAY NOW against a populated server and
+watch whether the game mode in this server's own search logs changes within a single burst. If it
+never does, the question is closed for practical purposes.
+
+**What closing it buys.** Real if small. This is the only mechanism that could make the mode change
+under a player mid-queue, which would look like a server bug and would not be one.
+
+---
+
+#### PN-3 — Which integer selects which of the three status messages · priority: cosmetic
+
+**Missing.** Only the upstream choice of string ID.
+
+**Established.** The back half. Each message is an Oasis string ID — `0x00047F94` "SEARCHING FOR
+SESSIONS", `0x0004B182` "ATTEMPTING TO JOIN SESSION", `0x0004BA5A` "EXPANDING SEARCH CRITERIA" —
+resolved by the localiser at `0xcc4a5c`, which selects a 72-byte group of 18 language pointers and
+indexes it by the current language (getter `0x10cfbdc`). See "Why the screen is short here".
+
+**Why it is hard.** The chooser is UI-side.
+
+**How to attack it.** Break on `0xcc4a5c` and read `r4` while driving the queue through its states.
+That gives the ID per state without touching the UI package at all.
+
+**What closing it buys.** Nothing operational. It affects no data this server sends.
+
+---
+
+#### PN-4 — What the `MetaJoinSessionRequest` path does · priority: speculative
+
+**Missing.** The path's behaviour.
+
+**Established.** The selector, exactly: the drawn mode's `SessionType` attribute at descriptor `+12`,
+tested at `0x124bbc`. `SessionType="1"` takes the meta-session path (§2).
+
+**Why it is hard.** It is unreachable on this archive — every served mode is `SessionType="0"` — so
+it cannot be observed without editing the archive, and the path then presumably wants a real
+meta-session to join, which nothing here provides.
+
+**How to attack it.** Serve one mode with `SessionType="1"` on a throwaway archive and watch what the
+client does. Expect failure; the interest is in *how* it fails and what it asks for first.
+
+**What closing it buys.** An entire alternate matchmaking path nobody has seen. Speculative, and it
+is the only item here that changes what the server serves in order to answer it.
+
+---
+
+#### PN-5 — Which code issues `RetrieveGameSessionFromContact` · priority: low
+
+**Missing.** The call site.
+
+**Established, and this is the substance:** the protocol id `0x72` is **not a literal anywhere in the
+binary**. `SetProtocolID` (`0x1451740` on 01.05, the relink of the disc's `0x1413914`) has 43 call
+sites covering `0, 1, 3, 10, 11, 14, 20, 24, 25, 29, 31, 33, 35, 36, 39, 42, 83`; the wrapper at
+`0x14458e4` that takes the id as a parameter has 34 callers covering the same set; and no `stb` of
+114 into an object field exists. Yet this server logs 44 of these calls in a single session, so the
+client certainly makes them. The id therefore reaches the client **as data**.
+
+**Why it is hard.** That data-driven dispatch is exactly what constant-hunting cannot reach, and it
+explains every dead end: no class-name string of its own (unlike `JoinContactRequest` /
+`MetaJoinContactRequest` at `0x1cb3510`ff), no reference to the operation name
+`GetContactsSessionList` (`0x1d80150`), no resolvable load of the failure format string
+(`0x1d802e0`, reached only through a table slot at `0x2126aec`), and a known consumer (`0x139f6f0`)
+with neither callers nor pointers because it is an address inside a handler.
+
+> **A retracted lead, kept so it is not re-found and re-believed.** `li r0,114` / `stw r0,24(r29)` at
+> `0x13f16cc` looks like a protocol-id write and was briefly documented as one. It is not.
+> `stw <const>,24(rX)` occurs at hundreds of sites binary-wide, almost all with the values 0 and 1,
+> and the descriptor built there carries no method identifier — `RetrieveGameSessionFromContact` is
+> method **3**, which does not appear in it. Treat `0x13f13b0` as unrelated.
+
+**How to attack it.** From the transport, not from a named function: catch an outgoing packet whose
+RMC body begins with protocol `0x72` and walk back up the stack.
+
+**What closing it buys.** Little. It is already ruled out of PLAY NOW's flow at the dispatcher level,
+so it is a curiosity about the friends list.
+
+---
+
+#### PN-6 — How the join actually works · priority: **highest**
+
+**Missing.** Everything internal: how the client probes a candidate, what it exchanges peer to peer,
+how a failure is decided and how long it takes, and what distinguishes a refusal from a timeout.
+
+**Established.** Only that it works — observed twice on 2026-08-25, once same-mode and once
+cross-mode (Appendix E) — and the surrounding parameters that bound it (`SearchExpirationTime`,
+`MaxSessionToTry`, the blacklist times, `PingLimit`).
+
+**Why it is hard.** It is a whole subsystem, and it is peer to peer: **this server never sees it.**
+No amount of server-side logging can observe a join.
+
+**How to attack it.** Two consoles and a packet capture between them, plus the station URLs this
+server hands out as the starting point for what each side tries.
+
+**What closing it buys.** The most of any item here. Every join failure a player can hit lives in
+this gap, and today this project would have nothing to say about one. If any of these six is ever
+worth the cost, it is this one.
 
 ### Established by inference, not by reading the code
 
