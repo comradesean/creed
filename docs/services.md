@@ -438,8 +438,11 @@ method 4, WORLDWIDE's page fetch: ranks `firstRank` through `firstRank+count-1`,
 observed call is `(11, 2, 1, 20, 0, 0)`, the first twenty rows of All-Time Score.
 
 **ReadStatsLeaderboardByRangeForPlayer(u32 statistic, u32 part, string name, u32 count, i32, i32)**
-— method 5, the named player's own row; every filter sends it before fetching the board, and every
-observed call passes count 1.
+— method 5, in two shapes. With count 1 — every filter sends it before fetching the board — it is
+the named player's own row. With count > 1 it is the ME button: the window of the board around the
+player, which must cover their page to its end or the client hangs on "Update in progress...";
+this server pads short boards with blank placeholder rows to satisfy it. The whole account is in
+[leaderboards.md](leaderboards.md), "The ME button".
 
 **ReadStatsLeaderboardByPlayerNames(qlist&lt;(u32 statistic, u32 part)&gt;, qlist&lt;string&gt;
 names)** — method 6, the FRIENDS filter: the client resolves who the player's friends are and names
