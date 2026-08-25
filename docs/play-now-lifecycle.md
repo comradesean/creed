@@ -6,8 +6,17 @@ other people, in order, with every decision the client makes along the way and w
 This exists because the flow crosses four layers — Flash menus, a sequence machine, a search task,
 and a peer-to-peer join — and no single one of them explains the behaviour anybody actually
 observes. Reading it should make it clear why a queue locks to one game mode, why the searching
-screen lasts half a second on a quiet server and thirty on a busy one, and why two players who never
-see each other end up in the same lobby half a minute later anyway.
+screen lasts half a second on a quiet server and thirty on a busy one, why the other public menu
+searches once where this one searches four times, and why two players who never see each other end
+up in the same lobby half a minute later anyway.
+
+**No prior knowledge is assumed and nothing else needs to be open.** The wire formats, the attribute
+vocabulary, the game mode numbers, the settings values that govern all of this and the observed
+timings are in the appendices. Where a term is this game's own — a *rung*, a *burst*, the *flavour*,
+the *coordinator* — it is defined where it first appears.
+
+If you only need the shape, the diagram below and the eight decision boxes are the whole story; the
+addresses are there so any of it can be checked rather than believed.
 
 ## How to read the addresses
 
@@ -45,9 +54,25 @@ determined**. Nothing here is asserted from how matchmaking usually works.
 The two menu entries into all of this differ at exactly one point — step 4 — and everything
 downstream follows from it.
 
-Two entirely different mechanisms put a player in company: **joining** (steps 3–5, before you have a
-session) and **merging** (step 7, after you have one). A sparse server almost always lands in the
+Two entirely different mechanisms put a player in company: **joining** (steps 3–6, before you have a
+session) and **merging** (step 8, after you have one). A sparse server almost always lands in the
 second.
+
+### Every decision in the flow, and who makes it
+
+| # | The decision | Made by | Governed by |
+|---|---|---|---|
+| 1 | Is this press valid? | client | its own coordinator state |
+| 2 | Which game mode? | client, at random | **the server's mode list and `PlayNowMinimumLevel`** |
+| 3 | What state does the caller declare? | client | its own session state, offset by **the server's `SearchStrategy`** |
+| 4 | Search once, or exhaust the ladder? | client | **the server's `MergeSystem`** |
+| 5 | How hard to widen the search? | client | a compiled-in table, plus **the server's `LevelIncrease`** and two rung gates |
+| 6 | Which session to try, and when to give up? | client | **the server's `SearchExpirationTime`, `MaxSessionToTry`, blacklist times, `PingLimit`** |
+| 7 | May a different mode be joined? | **the server** | `matchesQuery`; the client accepts whatever it is given |
+| 8 | Give up my session and join yours? | client | its roster against the mode minimum, on **the server's merge schedule** |
+
+The pattern is worth noticing: the client decides almost everything, and the server decides what the
+client has to decide *with*. Only decision 7 is the server's outright.
 
 ## 1. The menu press
 

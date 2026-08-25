@@ -193,7 +193,7 @@ only the ten `gamemode_*` use the hand-authored dialect.
 
 | Block | Class | Contents |
 |---|---|---|
-| `communityinfo` | `CommunityInfo` | 7 scalars, and **every one of them has a reader** — see [`play-now-lifecycle.md`](play-now-lifecycle.md#communityinfo-the-seven-switches-that-shape-matchmaking). `MergeSystem` decides both whether lobbies merge and whether a chosen-game queue searches once or exhausts its ladder; `PingLimit` filters join candidates; `LevelIncrease` is the ladder's band radius; the region and language switches gate individual rungs. An earlier note here said no reader was found for any of them, which was a search failure rather than an absence |
+| `communityinfo` | `CommunityInfo` | 7 scalars, and **every one of them has a reader** — see [`play-now-lifecycle.md`](play-now-lifecycle.md), Appendix B. `MergeSystem` decides both whether lobbies merge and whether a chosen-game queue searches once or exhausts its ladder; `PingLimit` filters join candidates; `LevelIncrease` is the ladder's band radius; the region and language switches gate individual rungs. An earlier note here said no reader was found for any of them, which was a search failure rather than an absence |
 | `globalparams` | `GlobalParameters` | Global gameplay constants — targeting distances, line of sight, smoke bomb, score and time limits — plus four player-level milestones. Those milestones fire notification events at levels 5, 10, 20 and 50 and **do not** feed matchmaking; see below |
 | `levelxpmanager` | `LevelXPManager` | The 50-entry XP-to-level curve |
 | `gamemodemanagermulti` | `GameModeManagerMulti` | Nine `UnlockableGameMode` records and their level unlocks. **This block decides which `gamemode_*` blocks are required.** |
