@@ -479,7 +479,7 @@ func run(ctx context.Context) error {
 	router.Register(wireUplayWin(db, rewardCatalog, registrations, uplayM11).Service())
 	router.Register((&services.UbiNews{}).Service())
 	router.Register((&services.TrackingExt{}).Service())
-	router.Register((&services.AC2RomeLeaderboard{}).Service())
+	router.Register(wireAC2RomeLeaderboard(db).Service())
 
 	// The Project Legacy link. Reachable only from "Sync to AC: Project Legacy"
 	// on the Animus Facebook page, which title update 01.01 is what makes
@@ -831,6 +831,44 @@ func wireUbiAccounts(db *playerstore.Store, log *slog.Logger, privacyText string
 // boot, which comes from the same tables the Uplay browser writes to over
 // HTTP, on uplayserver. Without a database it stays empty, which is what a
 // player who has bought nothing would see anyway.
+// wireAC2RomeLeaderboard connects the single-player leaderboards to the player
+// database.
+//
+// Without one the service still answers: submissions are logged and dropped,
+// and every board reads back empty. That is the same state a server has before
+// anyone has played, and the screens render it -- which is what makes running
+// without a database a degraded mode rather than a broken one.
+func wireAC2RomeLeaderboard(db *playerstore.Store) *services.AC2RomeLeaderboard {
+	board := &services.AC2RomeLeaderboard{}
+	if db == nil {
+		return board
+	}
+
+	board.Record = func(ctx context.Context, principal, mission, timeMS, friends uint32) error {
+		return db.RecordLeaderboardScore(ctx, principal, mission, timeMS, friends, time.Now().Unix())
+	}
+	board.Count = func(ctx context.Context, mission uint32) (int, error) {
+		return db.LeaderboardCount(ctx, mission)
+	}
+	board.Board = func(ctx context.Context, mission uint32) ([]services.LeaderboardEntry, error) {
+		rows, err := db.Leaderboard(ctx, mission)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]services.LeaderboardEntry, len(rows))
+		for i, r := range rows {
+			out[i] = services.LeaderboardEntry{
+				Rank:      r.Rank,
+				Principal: r.Principal,
+				Name:      r.Name,
+				Score:     r.Score,
+			}
+		}
+		return out, nil
+	}
+	return board
+}
+
 func wireUplayWin(db *playerstore.Store, rewardCatalog *uplay.Catalog,
 	registrations *services.NewRegistrations, uplayM11 string) *services.UplayWin {
 	uplayWin := services.NewUplayWin()

@@ -306,6 +306,38 @@ plan.
 That last row is the observed `0/6 → 0/6`: the third and fourth entries carry byte `+3` zero, while
 the first two carry it set with small radii, giving `4/4` and `5/5`.
 
+**The four entries, read off the console on 2026-08-25.** The plan's data pointer (`C+0xC10`) held
+`0x50665590`, and the 48 bytes there were:
+
+```
+01 00 00 01  00 00 00 00  00 00 00 00
+01 00 00 01  ff ff ff ff  00 00 00 01
+01 00 00 00  00 00 00 00  00 00 00 00
+01 00 00 00  00 00 00 00  00 00 00 00
+```
+
+| # | `+0` | `+1` | `+2` | `+3` | `[+4]` | `[+8]` | Rung it produces, for a band-4 player |
+|---|---|---|---|---|---|---|---|
+| 1 | 1 | 0 | 0 | 1 | 0 | 0 | banded, zero radius → `0x69=4`, `0x6A=4` |
+| 2 | 1 | 0 | 0 | 1 | **−1** | +1 | banded, shifted up → `0x69=5`, `0x6A=5` |
+| 3 | 1 | 0 | 0 | 0 | — | — | unbanded → `0x69=0`, `0x6A=6` |
+| 4 | 1 | 0 | 0 | 0 | — | — | unbanded → `0x69=0`, `0x6A=6` |
+
+That is the observed `4/4 → 5/5 → 0/6 → 0/6`, reproduced from the bytes, and it settles what the
+second rung actually does: **it is not a widening at all**. `[+4] = −1` makes the lower bound
+`band − (−1)`, so rung 2 searches the single band *above* the player rather than a wider window
+around them. The widening happens in one step, at rung 3, which drops banding entirely.
+
+The wire agrees independently: bytes `+1` and `+2` are zero in all four entries, so the plan never
+emits `0x67` or the country attribute `0x68` — and no search this server has logged has ever carried
+either. Two records taken by completely different means, agreeing field for field.
+
+**The template theory is dead.** The constructor's 12-byte literal at `task+0x318` read
+`01 01 01 01 00 00 00 00 00 00 00 00` on the same console — the `{1,1,1,1,0,0}` it writes at
+`0x15d460` — and entry 1 is `01 00 00 01 …`. The template is not what gets copied in. Nor is any of
+it compiled-in data: the 48 bytes, the first 24, and entry 2 on its own appear **nowhere** in either
+executable, and nowhere in the game's data files either. The entries are computed at runtime.
+
 **The band table is compiled in, not served.** The player's band comes from thresholds at
 `0x2132DBC`ff — initialised data in the ELF holding `0–5, 6–10, 11–20, 21–40, 41–50, 51–1000`, six
 bands numbered 0–5, which is why the unbanded rung's upper bound of 6 is a one-past sentinel.
@@ -860,13 +892,12 @@ That also excludes the task's own constructor. Inside `0x15d2ac` the plan's base
 `0x15d2ec` and `reserve(10)` at `0x15d594`. Neither appends. Whatever fills the plan runs after the
 constructor returns and before the first menu is interactive, reaching the task through a stored
 pointer rather than through the coordinator (nothing in the binary addresses `+0xC10`/`+0xC14`).
-2. At `0x15f0d4`, take the task from `r30` as **T**; read `T+0x24` (expect `0x0004000A`) and `T+0x20`
-   for the entry pointer **P**.
-3. **Dump 48 bytes at P** — the four entries verbatim. Byte `+3` of entries 3 and 4 should be zero
-   (giving the `0/6` rungs), and entries 1 and 2 should reproduce `4/4` and `5/5` from the player's
-   band via `band − [+4]` and `band + [+8]`.
-4. **Dump 12 bytes at `T+0x318`.** If it equals entry 1, the constructor's `{1,1,1,1,0,0}` template
-   is being copied into the vector, which is the strongest lead the code offers. **Guest memory for this title sits high** — the observed coordinator was `0x50a6b910` and
+2. ~~At `0x15f0d4`, take the task from `r30`.~~ **Not needed** — the embedded instance is reachable
+   from the global, so `C+0xC10` gives the entry pointer **P** with no breakpoint at all.
+3. ~~Dump 48 bytes at P.~~ **Done.** The four entries are in §5, and they reproduce the observed
+   ladder exactly.
+4. ~~Dump 12 bytes at `T+0x318`.~~ **Done, and it refuted the theory.** The template reads
+   `01 01 01 01 …` where entry 1 reads `01 00 00 01 …`. Nothing copies it. **Guest memory for this title sits high** — the observed coordinator was `0x50a6b910` and
 the task `0x50a3d720` — so an address beginning `0x50…` is normal here and not a sign of a bad read.
 
 ## Still not determined
@@ -904,7 +935,8 @@ the task `0x50a3d720` — so an address beginning `0x50…` is normal here and n
   the count rather than incrementing it. That fits the reflection/serialisation machinery, already the
   leading hypothesis and the one constant-based searching cannot reach. **The cheap way forward is
   live, not static** — see Appendix G.
-- **What appends the plan's four entries.** Not found, after a whole-binary search: no 12-byte
+- **What appends the plan's four entries.** *(The entries themselves are now known verbatim — §5.
+  What is missing is only the code that writes them.)* Not found, after a whole-binary search: no 12-byte
   `mulli`, no other 12-byte reserve or resize touching the task, no 12-byte memcpy, and no inline
   append idiom writing a 12-byte stride. The task's constructor only zeroes the header and reserves
   capacity 10. One suggestive artefact: the constructor writes a 12-byte literal `{1,1,1,1,0,0}` to

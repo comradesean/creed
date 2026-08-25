@@ -284,6 +284,33 @@ var schema = []string{
 		updated INTEGER NOT NULL,
 		PRIMARY KEY (account, field)
 	) WITHOUT ROWID`,
+
+	// Every AC2RomeLeaderboard.SubmitStats call, kept in full rather than
+	// reduced to a best-per-player on arrival.
+	//
+	// The reduction is deliberately left to the read path. What missionType
+	// selects is not established -- the observed values fall into two disjoint
+	// bands (see docs/services.md) -- and neither is whether a lower figure is
+	// better on every board. The DDL calls the field timeInMilliseconds, which
+	// is why the reads rank it ascending, but if some band turns out to carry a
+	// score instead, only the ordering was wrong and every submission is still
+	// here to re-derive it from. Reducing on write would have thrown that away.
+	//
+	// friends is the length of the friendIDs list the client sent, not its
+	// contents: every captured call sends it empty, so there has never been an
+	// identifier in one to store, and a count is enough to notice the day one
+	// arrives.
+	`CREATE TABLE IF NOT EXISTS leaderboard_submissions (
+		id        INTEGER PRIMARY KEY,
+		principal INTEGER NOT NULL REFERENCES accounts(principal) ON DELETE CASCADE,
+		mission   INTEGER NOT NULL,
+		time_ms   INTEGER NOT NULL,
+		friends   INTEGER NOT NULL,
+		submitted INTEGER NOT NULL
+	)`,
+
+	`CREATE INDEX IF NOT EXISTS leaderboard_submissions_board
+		ON leaderboard_submissions(mission, time_ms)`,
 }
 
 // Named server keys. The number is what the row is keyed on, so a value here

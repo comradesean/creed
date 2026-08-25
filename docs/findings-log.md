@@ -1780,3 +1780,29 @@ binary.
 Next read: the plan's data pointer at `C+0xC10` and the 48 bytes it points at. Concrete entry bytes
 can be searched for directly in the ELF; if they were copied from a compiled-in table, whatever
 copies it is the producer.
+
+### The four entries, read verbatim — 2026-08-25
+
+`C+0xC10` held `0x50665590`; the 48 bytes there were `01 00 00 01 / 0 / 0`, `01 00 00 01 /
+0xFFFFFFFF / 1`, `01 00 00 00 / 0 / 0`, `01 00 00 00 / 0 / 0`. The decode in the lifecycle document
+reproduces the observed `4/4 → 5/5 → 0/6 → 0/6` from those bytes exactly, so the entry layout is now
+confirmed rather than inferred.
+
+Two things fall out. The second rung is **not a widening**: `[+4] = −1` makes the lower bound
+`band − (−1)`, so it searches the single band above the player, and the widening happens in one step
+at rung 3 when banding is dropped. And bytes `+1`/`+2` are zero throughout, so the plan never emits
+`0x67` or country `0x68` — which is exactly what every search this server has logged looks like. The
+memory read and the packet captures agree field for field, by completely independent means.
+
+**The template theory is refuted.** `task+0x318` read `01 01 01 01 00 00 00 00 00 00 00 00` on the
+same console — the constructor's literal — while entry 1 is `01 00 00 01 …`. Nothing copies it.
+
+**And the entries are not data.** The full 48 bytes, the first 24, and entry 2 alone appear nowhere
+in either executable, and nowhere in the game's installed data files (both USRDIR trees scanned,
+forges included). They are computed at runtime. Together with the earlier finding that the count is
+set wholesale rather than incremented, that leaves a small routine running during multiplayer startup
+that builds four descriptors and assigns them — not a table copy, not a deserialisation, and not
+anything a server can reach.
+
+The producer is still unnamed. Every question the Appendix G recipe was written to answer has now
+been answered; this is the one it could not.
