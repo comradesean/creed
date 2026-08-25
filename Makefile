@@ -37,3 +37,16 @@ docker-down:
 
 docker-logs:
 	docker compose logs -f
+
+# Compile every Kaitai description. The .ksy files are the specification and
+# nothing else validates them: Go builds and tests pass regardless of what is
+# in protos/, so a broken description ships silently. It has -- a rename pass
+# on 2026-08-25 left eleven duplicate `doc:` keys in rmc_bodies.ksy, which ksc
+# rejects and which a last-wins YAML parser resolves by discarding the new
+# text, and it was committed and reviewed before anyone ran the compiler.
+#
+# One warning on npticket.ksy is deliberate; see protos/README.md.
+protos:
+	ksc --target python --outdir /tmp/ks protos/*.ksy
+
+.PHONY: protos
