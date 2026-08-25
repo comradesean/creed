@@ -381,15 +381,18 @@ consistent with.
 its own, so the session is the only thing that says whose score it is. A storage failure is logged
 and swallowed rather than returned: the client reads no reply, so an RMC error would reach nobody.
 
-Each row also carries the player's two outside identities as they stood when the score was set:
-`np_account`, the PlayStation Network or RPCN account identifier out of the login ticket, and
-`ubi_account`, the Ubisoft account the console was signed in to (via `ubi_links`). Neither is on the
-wire — the protocol refers to players only by principal, and that is still what the boards rank on —
-but a join cannot answer what they answer. `accounts` is keyed on the online ID, so a rename mints a
-fresh principal and strands the old rows; `np_account` is the identifier that does not change, and
-having it on the row is what lets those rows be reattached without re-keying `accounts`. And a
-Ubisoft account that is later re-linked cannot be recovered by a join at all. Both are zero when
-unknown, which is an ordinary state: no ticket seen yet, or nothing linked.
+A score carries no identity of its own beyond the principal, and deliberately so. The principal is
+the join key to both of the player's outside identities — `accounts.np_account` for PlayStation
+Network or RPCN, `ubi_links` for the Ubisoft account — so copying either onto the row would
+duplicate what a join already answers. That holds across an online-ID change too: a rename mints a
+fresh principal, but the old `accounts` row survives carrying the same `np_account`, so both
+principals still resolve to one person. (An earlier version of this stored both on the row, on the
+mistaken belief that a rename stranded them.)
+
+That join only works because the network account identifier is now recorded at all: it arrives in
+the `Secure.RegisterEx` ticket and nowhere else in the protocol, and until 2026-08-25 it was decoded
+for the log and dropped, leaving `accounts.np_account` null on every row. A ticket naming a
+different player than the session is still not recorded.
 
 Every submission is kept, in `leaderboard_submissions`, rather than reduced to a best-per-player on
 arrival. The reduction happens on read instead, and that split is deliberate: what `missionType`

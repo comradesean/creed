@@ -300,33 +300,22 @@ var schema = []string{
 	// contents: every captured call sends it empty, so there has never been an
 	// identifier in one to store, and a count is enough to notice the day one
 	// arrives.
-	// np_account and ubi_account are the player's two outside identities as
-	// they stood when the score was set, copied onto the row rather than left
-	// to a join.
+	// There is deliberately no identity on this row beyond the principal.
 	//
-	// The join would answer a different question. accounts is keyed on the
-	// online ID, so renaming a PlayStation Network or RPCN account mints a
-	// fresh principal and leaves the old rows behind a principal nobody logs in
-	// as any more; np_account is the identifier that does not change, and
-	// having it here is what lets those rows be reattached without re-keying
-	// accounts. ubi_account is the Ubisoft account the console was signed in to
-	// at the time, which a join cannot recover once it has been re-linked.
-	//
-	// Both are zero when unknown -- no ticket seen yet, or no Ubisoft account
-	// linked -- which is an ordinary state and not a failure.
+	// The principal is the join key to both of the player's outside identities
+	// -- accounts.np_account for PlayStation Network or RPCN, ubi_links for the
+	// Ubisoft account -- so copying either one here would duplicate what a join
+	// already answers. That includes across an online-ID change: a rename mints
+	// a fresh principal, but the old accounts row survives carrying the same
+	// np_account, so both principals still resolve to one person.
 	`CREATE TABLE IF NOT EXISTS leaderboard_submissions (
-		id          INTEGER PRIMARY KEY,
-		principal   INTEGER NOT NULL REFERENCES accounts(principal) ON DELETE CASCADE,
-		mission     INTEGER NOT NULL,
-		time_ms     INTEGER NOT NULL,
-		friends     INTEGER NOT NULL,
-		np_account  INTEGER NOT NULL DEFAULT 0,
-		ubi_account INTEGER NOT NULL DEFAULT 0,
-		submitted   INTEGER NOT NULL
+		id        INTEGER PRIMARY KEY,
+		principal INTEGER NOT NULL REFERENCES accounts(principal) ON DELETE CASCADE,
+		mission   INTEGER NOT NULL,
+		time_ms   INTEGER NOT NULL,
+		friends   INTEGER NOT NULL,
+		submitted INTEGER NOT NULL
 	)`,
-
-	`CREATE INDEX IF NOT EXISTS leaderboard_submissions_np
-		ON leaderboard_submissions(np_account)`,
 
 	`CREATE INDEX IF NOT EXISTS leaderboard_submissions_board
 		ON leaderboard_submissions(mission, time_ms)`,
