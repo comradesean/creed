@@ -340,21 +340,27 @@ func (h *HermesPlayerStats) readPlayerStats(ctx *rmc.Context, req *rmc.Message) 
 // crashes the client the moment the board is drawn. boardParts is the column
 // table, read out of the client's own board-to-parts mapper.
 //
-// Two readings here are inferred from proximity rather than established, and
-// one console session with these handlers live would settle both:
+// Both fields that were inferred here are now established, read out of the
+// update build's ME-button machinery while running down the hang it caused
+// (see readStatsLeaderboardByRangeForPlayer and docs/leaderboards.md):
 //
-//   - The trailing u32 is decoded into a slot the screen's page-stepping code
-//     appears to clamp against, so it reads as the total number of rows on the
-//     board ("rank X of N", and where page-forward stops). That the clamped
-//     count and this field are the same slot was not fully resolved.
-//   - The per-entry ordinal is taken to be what the screen paginates and
-//     numbers rows by: its accessor (0x13cd1ac) has only leaderboard-UI
-//     callers, and zero there collapses the paging arithmetic. Whether the
-//     printed row number is this field or recomputed from the request's range
-//     was not observed.
+//   - The trailing u32 lands at +156 of the screen's per-board record -- the
+//     out-pointer both fetch sites pass is that slot (0x2658c8, 0x265988) --
+//     and its one found consumer is the scroll-to-me completion at 0x276e9c,
+//     which uses it as the ceiling when recording how far down the board the
+//     reply reached. It is the total number of rows on the board, and on the
+//     by-player read it must not be smaller than the last rank served, or the
+//     client clamps its own coverage below the page it wants and hangs.
+//   - The per-entry ordinal is the row's rank, consumed by the same
+//     completion: row 0's rank is read back (0x276e84) to place the received
+//     window, and the player's own row's rank (0x276f58) seeds the page
+//     arithmetic that scrolls to them. Zero, or a rank that does not match
+//     the row's position, derails that arithmetic.
 //
 // Under -probe-stats both are made distinctive -- ranks are offset by 40 and
-// the total reads 77 -- so one look at the screen names each field's consumer.
+// the total reads 77 -- so a screen can be matched to its fields. Note that
+// probing therefore derails the ME button by design: a rank of 41 puts the
+// player on page 5 of a board whose reply covers page 1.
 
 // boardRow is one row of an assembled leaderboard: a player, the figure the
 // board ranks them by, and everything they have recorded of the board's
@@ -651,18 +657,60 @@ func (h *HermesPlayerStats) readStatsLeaderboardByRange(ctx *rmc.Context, req *r
 
 // readStatsLeaderboardByRangeForPlayer handles
 // ReadStatsLeaderboardByRangeForPlayer(u32 statistic, u32 part, string name,
-// u32 count, i32, i32): the named player's own row -- their rank and figure on
-// the full board. Every filter sends it before fetching the board itself, and
-// every observed call passes count 1.
+// u32 count, i32, i32). The client sends it in two shapes, and they want
+// different answers:
 //
-// count occupying the same task field as method 4's is positional inference,
-// so a larger value is read the way method 4 would: this player's row and the
-// count-1 rows below it.
+//   - count 1, on every board opening: "give me this player's row" -- their
+//     rank and figure on the full board. The completion (update 0x26d750)
+//     copies the one row aside and stores its rank as the player's own, then
+//     re-drives the fetch of the visible page. A player not on the board gets
+//     an empty list over the true total; that path is read and safe.
 //
-// A player not on the board -- unknown, or with nothing recorded for this
-// statistic -- gets an empty list over the board's true total. That is the
-// truthful answer for a player who has not played, and the empty list is safe
-// at every layer read (docs/leaderboards.md).
+//   - count > 1, on the ME button: "give me the window of the board around
+//     this player", so the screen can scroll to them. This is not a
+//     positional guess any more; the whole flow was read out of the update
+//     build (docs/leaderboards.md, "The ME button"). The screen's request
+//     broker (0x2650f0) adds 20 to the screen's page size before sending --
+//     the observed 30 is a 10-row page -- and its completion (0x276ddc)
+//     records the received window as rank-of-row-0 through
+//     min(rank-of-row-0 + rows - 1, trailing u32), finds the player's own row
+//     to learn their rank, and re-enters the broker to serve the page
+//     containing that rank from what was just received.
+//
+// That last step is where a truthful short reply hangs the client forever:
+// the re-entered broker serves only if the recorded window covers the
+// player's page to its end (the check at 0x265238), otherwise it starts a
+// refetch -- which is swallowed, because the completion re-enters the broker
+// before clearing its own in-flight flag (cleared at 0x277138, after; checked
+// at 0x2651a8), and nothing retries after that. No further call is issued and
+// the data-ready event never fires: "Update in progress..." forever. A board
+// with fewer rows than one page can never cover the page with real rows, so
+// the reply must be padded.
+//
+// So for count > 1 this server answers with a window that provably satisfies
+// the completion:
+//
+//   - It starts 10 ranks above the player (floored at 1), the client's own
+//     window convention -- its by-range prefetch pads 10 up and 9 down
+//     (0x265898, 0x265228) -- which keeps the window's first rank at or above
+//     the player's page start, as the coverage walk requires (0x276f84).
+//   - It runs at least to the end of the player's page, padded past the real
+//     board with placeholder rows: empty name, principal 0, every column part
+//     at zero (the columns must still be present -- a missing part is the
+//     crash documented at boardParts). They draw as blank rows below the real
+//     board until the next real fetch replaces them, which is the cost of the
+//     client's requirement, not a choice.
+//   - The trailing u32 is raised to the window's last rank when the board is
+//     smaller, because the completion clamps its coverage to that u32
+//     (0x276e9c) and a truthful 2 would undo the padding.
+//
+// A player not on the board is seated at rank total+1, in a placeholder row
+// carrying their name: the completion must find the player's own row (or a
+// previously stored rank) to compute the page to scroll to, and its
+// no-rank fallback (0x277254) provably cannot terminate -- it wants coverage
+// through (last - pageSize/2) + pageSize - 1, past any recordable window.
+// The page size behind a count of 20 or less was never observed; 10, this
+// build's one screen page, is inferred for that shape.
 func (h *HermesPlayerStats) readStatsLeaderboardByRangeForPlayer(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	r := qtypes.NewReader(req.Body)
 	stat, part, err := readBoardID(r)
@@ -685,24 +733,72 @@ func (h *HermesPlayerStats) readStatsLeaderboardByRangeForPlayer(ctx *rmc.Contex
 	}
 
 	board := h.assembleBoard(ctx, stat, part)
-	start := len(board)
+	total := len(board)
+
+	// The player's 1-based rank; a player not on the board sits just below it.
+	rank := total + 1
+	onBoard := false
 	for i, row := range board {
 		if row.Name == name {
-			start = i
+			rank, onBoard = i+1, true
 			break
 		}
 	}
-	rows := board[start:min(start+int(count), len(board))]
 
-	// count and rows are logged, not just the rank: what the caller asked for
-	// and what went back are the two things that tell a screen still saying
-	// "Update in progress..." apart from one that got nothing to draw.
-	ctx.Logger().Info("leaderboard row served for a player",
+	if count <= 1 {
+		// The board-opening prefetch: the player's row alone, over the true
+		// total. Off the board means no row -- that reply is read and safe.
+		var rows []boardRow
+		if onBoard {
+			rows = board[rank-1 : rank]
+		}
+		ctx.Logger().Info("leaderboard row served for a player",
+			"peer", ctx.Peer, "statistic", stat, "part", part,
+			"player", name, "rank", rank, "onBoard", onBoard,
+			"count", count, "rows", len(rows), "total", total, "probe", h.Probe)
+		return h.writeLeaderboard(rows, rank, stat, part, total), nil
+	}
+
+	// The ME window. The page size is what the screen asked for before its
+	// broker added 20 (0x265508); a count of 20 or less never came from that
+	// path, so this build's 10-row page is inferred for it.
+	pageSize := int(count) - 20
+	if pageSize <= 0 {
+		pageSize = 10
+	}
+	pageEnd := ((rank-1)/pageSize)*pageSize + pageSize
+
+	winStart := max(rank-10, 1)
+	// As many real rows as asked for, and never short of the player's page
+	// end -- the coverage the client's completion demands.
+	winEnd := max(min(winStart+int(count)-1, total), pageEnd)
+
+	rows := make([]boardRow, 0, winEnd-winStart+1)
+	for at := winStart; at <= winEnd; at++ {
+		switch {
+		case at <= total:
+			rows = append(rows, board[at-1])
+		case at == rank:
+			// The off-board player's placeholder seat, named so the
+			// completion's own-row search can find it.
+			rows = append(rows, boardRow{Name: name})
+		default:
+			rows = append(rows, boardRow{})
+		}
+	}
+
+	// padded and claimedTotal are logged because both are lies the client
+	// requires, and a screen showing blank rows or a wrong "of N" should be
+	// traceable to the reply that carried them.
+	claimedTotal := max(total, winEnd)
+	ctx.Logger().Info("leaderboard window served around a player",
 		"peer", ctx.Peer, "statistic", stat, "part", part,
-		"player", name, "rank", start+1, "onBoard", start < len(board),
-		"count", count, "rows", len(rows), "total", len(board), "probe", h.Probe)
+		"player", name, "rank", rank, "onBoard", onBoard,
+		"count", count, "window", fmt.Sprintf("%d-%d", winStart, winEnd),
+		"rows", len(rows), "padded", winEnd-min(winEnd, total),
+		"total", total, "claimedTotal", claimedTotal, "probe", h.Probe)
 
-	return h.writeLeaderboard(rows, start+1, stat, part, len(board)), nil
+	return h.writeLeaderboard(rows, winStart, stat, part, claimedTotal), nil
 }
 
 // readStatsLeaderboardByPlayerNames handles

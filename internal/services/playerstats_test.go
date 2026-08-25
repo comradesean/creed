@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -199,7 +200,9 @@ func byRange(stat, part, firstRank, count uint32) []byte {
 	return w.Bytes()
 }
 
-// forPlayer builds a method 5 request; every observed call passes count 1.
+// forPlayer builds a method 5 request. Two counts are observed on the wire:
+// 1 on every board opening, and 30 -- the 10-row page plus the broker's 20 --
+// from the ME button.
 func forPlayer(stat, part uint32, name string, count uint32) []byte {
 	w := qtypes.NewWriter()
 	w.U32(stat).U32(part)
@@ -416,6 +419,131 @@ func TestLeaderboardRowForPlayer(t *testing.T) {
 		MethodPlayerStatsLeaderboardForPlayer, forPlayer(11, 2, "stranger", 1)))
 	if len(rows) != 0 || total != 3 {
 		t.Errorf("an unknown player got %d rows over total %d, want none over 3", len(rows), total)
+	}
+}
+
+// The ME button's method 5 -- count > 1 -- must cover the player's page to
+// its end or the client hangs on "Update in progress..." forever: its
+// completion records how far the reply reached (rank of row 0 through
+// min(rank + rows - 1, trailing u32)) and serves the player's page only from
+// inside that window; a refetch on a miss is swallowed by the screen's own
+// in-flight flag, and nothing retries. On a two-player board that means
+// padding: placeholder rows through rank 10, and the trailing u32 raised to
+// match, because the client clamps its coverage to it.
+func TestLeaderboardMEWindowCoversThePlayersPage(t *testing.T) {
+	h := standingsOf(scored(1, "comradesean", 90), scored(2, "gmnomad", 10))
+
+	rows, total := readLeaderboard(t, dispatchLeaderboard(t, h,
+		MethodPlayerStatsLeaderboardForPlayer, forPlayer(11, 2, "comradesean", 30)))
+	if len(rows) != 10 {
+		t.Fatalf("got %d rows, want the full 10-row page the client demands", len(rows))
+	}
+	if total != 10 {
+		t.Errorf("trailing total is %d, want it raised to the padded 10: the client"+
+			" clamps its coverage to this value and a truthful 2 undoes the padding", total)
+	}
+	for i, row := range rows {
+		if row.rank != uint32(i+1) {
+			t.Errorf("row %d has rank %d, want the contiguous %d", i, row.rank, i+1)
+		}
+		if want := []uint8{2, 1, 3}; len(row.parts) != 3 ||
+			row.parts[0] != want[0] || row.parts[1] != want[1] || row.parts[2] != want[2] {
+			t.Errorf("row %d carries parts %v, want the board's full column set %v"+
+				" -- a padded row with a column missing is the same client crash"+
+				" as a real one", i, row.parts, want)
+		}
+	}
+	if rows[0].name != "comradesean" || rows[1].name != "gmnomad" {
+		t.Errorf("real rows are %q, %q, want comradesean then gmnomad", rows[0].name, rows[1].name)
+	}
+	for i := 2; i < 10; i++ {
+		if rows[i].name != "" || rows[i].value != 0 {
+			t.Errorf("padding row %d is %q with %d, want a blank zero row", i, rows[i].name, rows[i].value)
+		}
+	}
+}
+
+// A player with nothing recorded still presses ME. The client can only leave
+// the wait by finding the player's own row in the reply -- its no-rank
+// fallback provably never satisfies its own coverage check -- so they are
+// seated in a placeholder row bearing their name, just below the real board.
+func TestLeaderboardMEWindowSeatsTheOffBoardPlayer(t *testing.T) {
+	h := standingsOf(scored(1, "ahead", 90), scored(2, "also", 50))
+
+	rows, total := readLeaderboard(t, dispatchLeaderboard(t, h,
+		MethodPlayerStatsLeaderboardForPlayer, forPlayer(11, 2, "stranger", 30)))
+	if len(rows) != 10 || total != 10 {
+		t.Fatalf("got %d rows over total %d, want the 10-row page over 10", len(rows), total)
+	}
+	if rows[2].name != "stranger" || rows[2].rank != 3 {
+		t.Errorf("row 2 is %q at rank %d, want stranger seated at rank 3,"+
+			" one below the two-player board", rows[2].name, rows[2].rank)
+	}
+	for _, i := range []int{3, 9} {
+		if rows[i].name != "" {
+			t.Errorf("padding row %d is %q, want blank", i, rows[i].name)
+		}
+	}
+}
+
+// On a board deeper than the request, the ME window is real rows alone: it
+// starts 10 ranks above the player -- the client's own padding convention,
+// and what keeps the window's first rank at or above their page start -- and
+// runs the requested count, no placeholders, over the true total.
+func TestLeaderboardMEWindowOnADeepBoard(t *testing.T) {
+	players := make([]PlayerStanding, 0, 45)
+	for i := 1; i <= 45; i++ {
+		name := fmt.Sprintf("player%02d", i)
+		players = append(players, scored(uint32(i), name, uint32(1000-i)))
+	}
+	h := standingsOf(players...)
+
+	// player27 sits at rank 27, page 21-30.
+	rows, total := readLeaderboard(t, dispatchLeaderboard(t, h,
+		MethodPlayerStatsLeaderboardForPlayer, forPlayer(11, 2, "player27", 30)))
+	if total != 45 {
+		t.Errorf("trailing total is %d, want the true 45: nothing needed raising", total)
+	}
+	if len(rows) != 29 || rows[0].rank != 17 || rows[len(rows)-1].rank != 45 {
+		t.Fatalf("window is %d rows, ranks %d-%d; want ranks 17-45 -- ten above the"+
+			" player, then the board to its true end",
+			len(rows), rows[0].rank, rows[len(rows)-1].rank)
+	}
+	for _, row := range rows {
+		if row.name == "" {
+			t.Errorf("rank %d is blank; a board this deep needs no padding", row.rank)
+		}
+	}
+}
+
+// A player on a partial last page is the deep-board case that still needs
+// padding: the client wants coverage to their page's end, which is past the
+// board's true bottom whenever the total is not a multiple of the page.
+func TestLeaderboardMEWindowPadsThePartialLastPage(t *testing.T) {
+	players := make([]PlayerStanding, 0, 12)
+	for i := 1; i <= 12; i++ {
+		players = append(players, scored(uint32(i), fmt.Sprintf("player%02d", i), uint32(100-i)))
+	}
+	h := standingsOf(players...)
+
+	// player12 is rank 12, on page 11-20; ranks 13-20 do not exist.
+	rows, total := readLeaderboard(t, dispatchLeaderboard(t, h,
+		MethodPlayerStatsLeaderboardForPlayer, forPlayer(11, 2, "player12", 30)))
+	if total != 20 {
+		t.Errorf("trailing total is %d, want 20, the padded page end", total)
+	}
+	if len(rows) != 19 || rows[0].rank != 2 || rows[len(rows)-1].rank != 20 {
+		t.Fatalf("window is %d rows, ranks %d-%d; want ranks 2-20",
+			len(rows), rows[0].rank, rows[len(rows)-1].rank)
+	}
+	if rows[10].name != "player12" {
+		t.Errorf("rank 12 is %q, want player12", rows[10].name)
+	}
+	for i := 11; i < 19; i++ {
+		if rows[i].name != "" {
+			t.Errorf("rank %d is %q, want the blank padding below the real board",
+				rows[i].rank, rows[i].name)
+		}
 	}
 }
 
