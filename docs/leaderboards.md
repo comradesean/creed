@@ -58,12 +58,19 @@ Write primitive disc `0x1432608`; qString writer disc `0x149463c`, update `0x14d
 the captured bodies exactly — method 4 `(11, 2, 1, 20, 0, 0)`, method 5
 `(11, 2, "comradesean", 1, 0, 0)`.
 
-- **firstRank / count** on method 4 are the page, established: the UI at disc `0x2589e4`–`0x258a18`
-  passes first = its stored page start and count = `last − first + 1`, and the page-stepping code at
-  `0x258b10`–`0x258b28` computes `((N−1)/pageSize)*pageSize + 1`. Paging arithmetic, base 1.
-- Method 5's **count** occupies the same task field (+528) as method 4's, and every traced UI path
-  passes literal **1** (disc `0x258864`, update `0x2654dc`) — "give me this player's row". The value
-  is established; reading the field as a count for method 5 is positional inference.
+- **firstRank / count** on method 4 are a 1-based rank range, established: the UI at disc
+  `0x2589e4`–`0x258a18` passes first = its stored window start and count = `last − first + 1`, and
+  the page-stepping code at `0x258b10`–`0x258b28` computes `((N−1)/pageSize)*pageSize + 1`. The
+  range is the broker's **fetch window**, not the screen's page: the page is 10 rows and the
+  window pads it — `[start−10, start+count+9]` floored at 1 — which is why the observed call asks
+  for 20 (see "The ME button").
+- Method 5's **count** occupies the same task field (+528) as method 4's. Two shapes leave the
+  client, both now established. Every board opening passes literal **1** (disc `0x258864`, update
+  `0x2654dc`) — "give me this player's row". The ME button passes **the screen's page size plus
+  20** (the add at update `0x265508`, the issue at `0x2658e8`; the observed 30 is the 10-row page)
+  — "give me the window of the board around this player", whose required coverage is specified
+  under "The ME button" below. The earlier note here that count > 1 was positional inference is
+  superseded.
 - **x, y** are passed as zero on every path in both builds; the thin wrappers (disc `0x13cf1b8`,
   `0x13cf3fc`) hard-zero them. What a non-zero value would mean is **not determined**.
 - Method 6's first list element is written by disc `0x14a2a60`: `u32` at +4, `u32` at +8 — the same
@@ -135,17 +142,19 @@ list goes straight to the shared converter `0x13d2f40`, which builds the 236-byt
 
 ### The trailing `u32`
 
-Established: it is decoded into a **caller-supplied integer slot**. The marshaller registers two
-out-destinations (`0x1418fc0` called at disc `0x14b2258`/`0x14b2270`) — the list into the task at
-+540, the `u32` through a pointer the UI passed down (task +552, filled from the screen's per-board
-record). The same screen's page-stepping code computes the last page from a row count `N`
-(`lwz r9,160(r25)`; `((N−1)/page)+1` shape at disc `0x258ab4`, `0x258b10`–`0x258b28`).
-
-So it reads as **the total number of rows on the board** — wanted for "rank X of N" and for clamping
-page-forward. That the clamped count and the reply's `u32` are the same field is **inferred from
-proximity, not established**: the record bases were not fully resolved. `ref/acb-rdv` writes the same
-shape (container list + one `UnkInt`) and answers an empty list with 0, which corroborates the shape
-and nothing else.
+Established, upgraded from the earlier proximity inference while running down the ME hang: it is
+decoded into a **caller-supplied integer slot**. The marshaller registers two out-destinations
+(`0x1418fc0` called at disc `0x14b2258`/`0x14b2270`) — the list into the task at +540, the `u32`
+through a pointer the UI passed down (task +552). For the window fetches — method 4 and the ME
+shape of method 5 — that pointer is **+156 of the screen's per-board cache record** (`addi
+r10,r20,156` at update `0x2658c8` and `0x265988`), and its one found consumer is the scroll-to-me
+completion at update `0x276e9c`, which uses it as the **ceiling when recording how far down the
+board the reply reached** (see "The ME button"). So it is the total number of rows on the board,
+and on the ME read it is load-bearing: a value smaller than the last rank served clamps the
+client's recorded coverage below the page it wants, which is the hang. What was earlier read
+nearby as a page-stepping consumer (`lwz r9,160(r25)` at update `0x265918`) is a different field:
++160 is the **player's own rank**, cached per board (see below). `ref/acb-rdv` writes the same
+shape and answers an empty list with 0, which corroborates the shape and nothing else.
 
 ### The screen fetches three parts per row, and a missing part crashes the client
 
@@ -201,6 +210,92 @@ sites in the token formatter at `0x13da678` were taken for the crash site. The f
 stack (LR `0x436614`) names the real caller, and the formatter's search loops bail out safely on a
 missing id. Read the call stack out of the crash log before inferring a caller from candidate
 instruction patterns.
+
+## The ME button: what the by-player window must cover
+
+Read out of the update build after the ME button hung the client on "Update in progress..."
+forever — one method 5 with `count=30`, answered with the whole two-row board, then **no further
+RMC call of any kind** while the client kept allocating call identifiers it never sent (the server
+log shows the connection jump from callID 40 to 50 across the hang). All addresses in this section
+are **update-build runtime** addresses.
+
+The screen never talks to the tasks directly. Every request goes through a queue function
+(`0x255838`) that saves it — start, count, a scroll-to-player flag, statistic, filter, board index
+— into a pending block at screen +14752 and sets a pending byte (+14789). A per-frame poll
+(`0x265b30`) dispatches the pending request into the **request broker** (`0x2650f0`) once the
+screen's in-flight byte (+14788) is clear. The broker owns, per board, a cache record at +296 of
+the per-board block, whose fields are the ones every claim below hangs off:
+
+| Offset | Field |
+|---|---|
+| +0/+8 | the row store: converted 236-byte records, and their count |
+| +144 | first rank the cache covers |
+| +148 | last rank the cache covers |
+| +152 | when it was fetched (stale after 599 time units) |
+| +156 | the board total, from the reply's trailing `u32` |
+| +160 | the player's own rank, 0 until learned |
+
+The broker serves a request from cache only if the store is non-empty, `start >= +144`,
+`start+count-1 <= +148` (the check at `0x265238`–`0x265248`) and the fetch is fresh; a serve
+copies the rows into the screen's list and fires the data-ready event (id 37, `0x265afc`), which
+is what ends "Update in progress...". Anything else is a miss: the broker records the window it
+intends to fetch (`+144/+148` = `[start−10, start+count+9]` floored at 1, `0x265898`/`0x26522c`),
+clears the row store, sets the in-flight byte and issues the fetch — method 5 `count=1` on a
+board's first request (completion `0x26d750`, which stores the returned row's rank into +160 and
+re-drives the broker), then method 4 for `[+144..+148]` on WORLDWIDE (which is why the observed
+method 4 asks for 20 rows: the 10-row page plus the 10-rank pad), method 6 on FRIENDS, and — when
+the scroll-to-player flag is up on WORLDWIDE — **method 5 with the page size plus 20** (`0x2658e8`).
+That last is the ME button: the queue passes the flag, the broker cannot serve a flagged request
+from cache (`0x265264`), and the by-player window goes out.
+
+Its completion (`0x276ddc`, found through the callback table at `0x207D058`) is where the reply's
+shape becomes load-bearing:
+
+1. It records the received window: `+144` = the **rank read from row 0** (`0x276e84`/`0x276e94`),
+   `+148` = `min(rank0 + rows − 1, trailing u32)` (`0x276e9c`/`0x276ea8`). Only row 0's rank and
+   the row **count** enter this; the reply must therefore be a contiguous run of ranks.
+2. It searches the rows for the player's own — by name, against the local profile
+   (`0x276ec8`–`0x276ef4`) — and stores that row's rank as +160 (`0x276f58`).
+3. It computes the player's page start from +160 and the request's count (`0x276f6c`), walks it
+   down toward +144 if the window sits high (`0x276fa4`–`0x276fd8`), and **re-enters the broker**
+   to serve that page (`0x277274` → `0x2650f0`).
+4. Only after the broker returns does it clear the in-flight byte (`0x277138`).
+
+Step 4 is the trap, and it is the client's own: if the re-entered broker misses the cache, it
+starts a refetch — and the in-flight check at `0x2651a8` swallows it, because the completion has
+not cleared the byte yet. The row store is left cleared, no request is issued, the data-ready
+event never fires, the pending byte is spent, and nothing retries. The screen waits forever and
+the RMC layer goes silent, which is exactly the observed hang.
+
+So the serve after step 3 must hit the cache, which pins what the reply had to be:
+
+- **Row 0's rank must be at or above the player's page start.** The client's own convention —
+  its by-range window pads 10 up — keeps `rank − 10` safe, since a page start is never more than
+  `pageSize − 1` below the rank.
+- **The window must reach the player's page end**: `+148 >= pageStart + pageSize − 1`, and +148
+  can never exceed `rank0 + rows − 1` nor the trailing `u32`. On a board with fewer rows than one
+  page — or a player on a partial last page — **no truthful reply satisfies this**. The retail
+  service presumably never met a board smaller than a page; a player among the bottom few ranks of
+  a partial last page would, by this code, have hung retail too (inferred — the code path is
+  established, retail behaviour was never observed).
+- **The player's own row must be present** (or +160 already known from the count=1 prefetch): the
+  no-rank fallback (`0x277254`) sets `start = +148 − pageSize/2` and then demands coverage through
+  `start + pageSize − 1 = +148 + pageSize/2 − 1`, past any recordable window — it provably cannot
+  terminate.
+
+What this server therefore serves for method 5 with `count > 1`: a contiguous window from
+`max(1, rank−10)`, real rows to the board's end, then **blank placeholder rows** (empty name,
+principal 0, every column part present and zero) through the player's page end when the board
+falls short, under a trailing `u32` raised to the window's last rank. A player not on the board is
+seated in a named placeholder at rank total+1. The placeholders draw as blank rows below the real
+board until the next real fetch replaces them; that is the client's requirement, not a choice. The
+page size behind the count is `count − 20` (established for the observed 30); a count of 2–20
+never leaves this build, and 10 is inferred for that shape.
+
+Two things here corrected earlier readings: the trailing `u32` and the rank consumers are now
+established (see "The trailing `u32`"), and the earlier reading of method 4's `firstRank/count` as
+"the page" was the broker's fetch window, not the screen's — the screen's page is 10 rows and the
+wire asks for the window `[start−10, start+count+9]`.
 
 ## An empty board is safe to ship
 
@@ -319,8 +414,13 @@ exactly; the choices the evidence did not force are these, each marked in the co
   within the named set, which is what keeps the paging arithmetic sound on a screen that shows only
   those rows. Whether the retail service instead carried each friend's worldwide rank was not
   observed.
-- **The trailing `u32` is served as the total number of rows on the board**, the reading argued
-  above and still inferred from proximity.
+- **The trailing `u32` is served as the total number of rows on the board** — now established,
+  see "The trailing `u32`" — except on the ME window, where it is raised to the window's last rank
+  when the board is smaller, because the client clamps its recorded coverage to it and a truthful
+  smaller value re-creates the hang.
+- **Method 5 with `count > 1` is served as the padded scroll-to-me window** specified under "The
+  ME button": from ten ranks above the player, through their page's end, blank placeholder rows
+  past the board's true bottom, and a named placeholder seat for a player not on the board.
 - **An empty board is a success reply**, per "An empty board is safe to ship": no data, an unknown
   player in method 5, unknown names in method 6, even a store read failure — all answer with an
   empty (or partial) list over the true total, never an RMC error. Unknown names get no element
@@ -333,22 +433,24 @@ exactly; the choices the evidence did not force are these, each marked in the co
 - **Containers are headed with principal 0.** They first carried the real principal, on the
   refuted negative claim above; zero suppresses a `LookupSceNpIds` round trip per page that buys
   nothing, because the name the row draws is already in the container.
-- **`-probe-stats` instruments the two inferred fields** (methodology §2.8): ranks are offset by 40
-  and the trailing total reads 77, so one look at the screen names each field's consumer — wherever
-  77 appears is the total's, and row numbers 41+ mean the screen prints the rank field rather than
-  recomputing from the request's range. The log lines (`leaderboard page served`, `leaderboard row
-  served for a player`, `leaderboard served for named players`) carry the board, range, row count
-  and total, so the screen can be matched against the server line by line.
+- **`-probe-stats` instruments the rank and total fields** (methodology §2.8): ranks are offset by
+  40 and the trailing total reads 77, so a screen can be matched to its fields. Both consumers are
+  now established from the binary, and note that probing **derails the ME button by design** — a
+  rank of 41 puts the player on page 5 of a board whose reply covers page 1. The log lines
+  (`leaderboard page served`, `leaderboard row served for a player`, `leaderboard window served
+  around a player`, `leaderboard served for named players`) carry the board, range, row count,
+  padding and totals, so the screen can be matched against the server line by line.
 
 ## What to do next
 
-1. **One live session with the handlers up**, plain and then with `-probe-stats`: read the screen
-   against the log lines. That settles the trailing `u32`'s consumer and whether the printed row
-   numbers are the rank field — the two readings above that remain inferred — and shows what the
-   screen paints for a successful zero-row board, which no static read could. Two sessions have
-   been tried so far and both ended at the missing-part crash before the screen painted; with the
-   column parts now served, this is open again.
-2. Watch for **`0x70` GetRankingMetasession** when the pyramid is opened.
+1. **One live ME press with the padded window served**: the reply now provably satisfies the
+   completion's coverage checks, but the padded rows' on-screen look — blank rows below the real
+   board until the next fetch — has not been seen, and neither has the screen's "of N" (if any)
+   under a raised total. The `leaderboard window served around a player` log line carries the
+   window, the padding count and both totals for matching against the screen.
+2. What the screen paints for a successful **zero-row board** remains unobserved (the boards
+   opened live all had rows).
+3. Watch for **`0x70` GetRankingMetasession** when the pyramid is opened.
 
 Touched, all done: [`services.md`](services.md) (HermesPlayerStats section),
 [`field-semantics.md`](field-semantics.md) (the correction above), [`rmc.md`](rmc.md) (methods 4–6
