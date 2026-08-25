@@ -238,6 +238,16 @@ A search that finds nothing is re-issued with something given up, until the clie
 patience and hosts instead. **There are two ladders in this client, and the one that runs on 01.05
 is not the one the disc build documented.**
 
+**The short version: this server writes the ladder.** It is a `<SearchParams>` block in the gamemode
+document the settings archive carries — one `<step>` element per rung, each saying whether that rung
+filters on level, country and language, and how wide its level window is. The client parses those
+steps at startup into an array it walks one entry per search. Change the steps and you change how
+many searches a burst makes and how quickly it gives up on matching a player's skill level.
+
+The rest of this section works through it in the order it can be checked: what the array looks like
+in memory, what one entry means, the four entries a real console had in it, and then the XML they
+came from. If you only want the lever, skip to "Where the plan comes from".
+
 ### The rung plan: what actually decides the length
 
 The task carries a **vector of 12-byte rung descriptors** — pointer at task `+0x20`, packed
@@ -412,14 +422,15 @@ numbers* and for a compiled-in table, and never looked for an XML element — an
 would have caught it failed silently because these archive files are CRLF and `grep` treated them as
 binary without `-a`.
 
-**The template theory is dead.** The constructor's 12-byte literal at `task+0x318` read
-`01 01 01 01 00 00 00 00 00 00 00 00` on the same console — the `{1,1,1,1,0,0}` it writes at
-`0x15d460` — and entry 1 is `01 00 00 01 …`. The template is not what gets copied in. Nor is any of
-it compiled-in data: the 48 bytes, the first 24, and entry 2 on its own appear **nowhere** in either
-executable, and nowhere in the game's data files either. The entries are computed at runtime.
+*Two dead ends recorded so nobody follows them again.* The constructor writes a 12-byte literal
+`{1,1,1,1,0,0}` to `task+0x318` (`0x15d460`), which read as a rung descriptor looks exactly like a
+first rung; it is not what gets copied in, since entry 1 is `01 00 00 01 …`. And the entries are not
+compiled-in data anywhere: the 48 bytes, their first 24, and entry 2 alone appear in neither
+executable and in none of the installed game files. They are built at runtime, from the XML above.
 
-**The band table is compiled in, not served.** The player's band comes from thresholds at
-`0x2132DBC`ff — initialised data in the ELF holding `0–5, 6–10, 11–20, 21–40, 41–50, 51–1000`, six
+**The *band table* is compiled in, though — a different thing from the ladder.** Where the ladder
+says how far to widen, this table says what a "band" *is*. The player's band comes from thresholds
+at `0x2132DBC`ff — initialised data in the ELF holding `0–5, 6–10, 11–20, 21–40, 41–50, 51–1000`, six
 bands numbered 0–5, which is why the unbanded rung's upper bound of 6 is a one-past sentinel.
 `globalparams.xml`'s `PlayerLevel_Step1..4` (5/10/20/50) mirror those numbers exactly; whether the
 archive parser overwrites that table is **not determined**, and is the one remaining route by which a

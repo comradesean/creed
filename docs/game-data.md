@@ -477,6 +477,13 @@ member, same order. So the reflection blocks are portable between those builds.
 
 ## Game bricks
 
+**One brick is not just parameters: `GBrick_Matchmaking` in `gamemode_wanted_2` has a child element,
+`<SearchParams>`, and it is the client's entire matchmaking expansion ladder** — one `<step>` per
+search a client makes before it gives up and hosts its own session. Every other mode's
+`GBrick_Matchmaking` is self-closing, and one block sets the ladder globally. This is the largest
+behavioural lever in the whole archive; it is described in
+[`play-now-lifecycle.md`](play-now-lifecycle.md) §5.
+
 The `gamemode_*` blocks reference game bricks by name, and **15 of the 77 bricks the 1.05 modes use
 are absent from the 1.0 executable**:
 
