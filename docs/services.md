@@ -574,6 +574,31 @@ so a shorter buffer is read past.
 
 Omitting a principal is not an error; the client inserts a zeroed identity on a miss.
 
+**LookupPrincipalIds(std_list&lt;qBuffer&gt; npids)** is the reverse, and returns a map of identity to
+principal:
+
+```
+u32  count
+     per entry: qBuffer identity, u32 principal
+```
+
+**This is the bridge that makes any "my friends" screen possible.** A console knows its friends as
+PlayStation Network identities; every call that takes a list of players — `AC2RomeLeaderboard`'s
+`GetFriendScores` and `GetPlayerRanks`, `HermesPlayerStats`' name queries — takes principals. Nothing
+else converts one into the other, so a friend board could not be requested at all while this method
+went unregistered, however much score data was stored.
+
+The key is echoed back byte for byte rather than rebuilt from the name. The client looks the reply up
+in its own map by the identity it sent, so a key differing in any byte — one of the padding bytes
+whose meaning is still unconfirmed, say — never matches and the lookup silently finds nothing.
+
+An identity this server has never seen is left out, for the same reason an unresolvable principal is
+left out above: a friend who has not played here is an ordinary thing for a friend list to contain,
+and a zero principal would name a player who does not exist. The caller's own identity resolves from
+the session even with no account registry wired.
+
+**Never observed on the wire.** Implemented from the DDL, and unverified until something calls it.
+
 ## ContactsExtensions, 0x72
 
 **RetrieveGameSessionFromContact(u32 sessionType, qlist&lt;string&gt; names)** reports which contacts are
