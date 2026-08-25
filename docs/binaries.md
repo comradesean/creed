@@ -30,6 +30,22 @@ by file type and recorded here by MD5 so this is checkable without re-deriving a
 | `mp_scimitar_fin.elf` | `eef169923c5734543d2efafe15a2084b` |
 | `UPlayBrowser.ppu.elf` | `5fbccd019733bde6eb3c63b7d702e5c8` |
 
+**The 01.05 build lives in the same install's other tree**, which the sentence above does not cover
+and which cost this project a second wasted sweep on 2026-08-25:
+
+```
+/mnt/f/rpcs3_testing/rpcs3-v0.0.41-19598-357b7d44_win64_msvc/dev_hdd0/game/BLUS30537/USRDIR/
+```
+
+| File | MD5 |
+|---|---|
+| `mp_scimitar_fin.elf` | `45da115c8b9f8b2a88123a15f1577143` |
+| `scimitar_final.elf` | `d50b91e46a241354e9ed77a8dc5680be` |
+| `EBOOT.elf` (decrypted launcher stub) | `a3470932fbf973b393217f0d227699cd` |
+
+Both trees are under `rpcs3_testing`, not `/mnt/f/rpcs3`. Searching the latter finds `.self`
+originals only and looks exactly like the files being absent.
+
 The `.self` originals are also present, in the same directory and as RPCS3's own cache copies under
 `rpcs3/cache/BLUS30537/` — those are SELF copies, not decrypted ones, and are not what the addresses
 below were read from. `objdump` for this work is installed at

@@ -784,7 +784,68 @@ the slot arithmetic.
 **"Follows `ref/acb-rdv`" was in the doc comment, and the code did the opposite.** The citation was
 to the right function; nobody had re-read the comparison in it.
 
-## Protocol `0x73`: single-player, shaped like a stat submission, not pinned down
+## Protocol `0x73` is `AC2RomeLeaderboardProtocol` — resolved 2026-08-25
+
+**The structural coincidence recorded below was the answer, and the protocol id in `protocol.go` was
+the thing that was wrong.** `EBOOT.elf` registers `AC2RomeLeaderboardProtocol` as **115 (`0x73`)**,
+not the 119 (`0x77`) this project had taken from `ref/acb-rdv`'s `RMCP.cs`. Method 1 is
+`SubmitStats`, and the 12-byte bodies are exactly its DDL request — `uint32 missionType`,
+`qlist<uint32> friendIDs` (empty, so a lone zero count), `uint32 timeInMilliseconds`.
+
+**How it was read, and why it is not another inference.** All five of `EBOOT.elf`'s protocol
+registrations go through one helper, `0x7410a8`, called as `(connection, protocolObject,
+protocolID)` with the id in `r5` as a literal immediately before the call:
+
+| Call site | `li r5` | Protocol | Constructor | Wire id confirmed elsewhere? |
+|---|---:|---|---|---|
+| `0x3717cc` | 101 | `PlayerStatisticsProtocol` | `0x346af0` | — |
+| `0x45f63c` | 111 | `TrackingExtensionProtocol` | `0x442c28` | yes, `0x6F` |
+| `0x275abc` | **115** | **`AC2RomeLeaderboardProtocol`** | `0x70408` | **this finding** |
+| `0x45481c` | 120 | `UplayWinProtocol` | — | yes, `0x78` |
+| `0x1d78b4` | 121 | `ACBProxyGameProfileProtocol` | `0x6eec4` | yes, `0x79` |
+
+Each constructor is identified by the `__FILE__` pointer it hands `operator new`: `0x70408` passes
+`AC2RomeLeaderboardProtocolDDL.h` line 119, `0x6eec4` passes `ACBProxyGameProfileProtocolDDL.h`
+line 134, `0x442c28` passes `TrackingExtensionProtocolDDL.h`, `0x346af0` passes
+`PlayerStatisticsProtocolDDL.h`. Each class's method dispatcher independently corroborates the
+identification by bounds-checking the method id against the count its DDL declares —
+`0x705f0` admits 0..5 (six methods, matching `AC2RomeLeaderboardProtocol`), `0x704e0` admits 0..8
+(nine, matching `ACBProxyGameProfile`).
+
+**Three of those five ids are ones this server already answers correctly on the wire** (`0x6F`,
+`0x78`, `0x79`). That is what makes the remaining two readable off the same pattern rather than
+guessed: the method is validated against known-good answers in the same table, in the same binary,
+from the same instruction sequence. **No registration site anywhere in `EBOOT.elf` passes 119.**
+
+**A caution this finding earns.** `ref/acb-rdv`'s `RMCP.cs` was the *only* source the Hermes-range
+ids in `protocol.go` ever had, and it is now known to be wrong about one of them for this build.
+The rest of that range should be treated as unverified until each is read out of a binary the same
+way. The gap at `0x73` in that enum was never evidence of a missing protocol — it was the hole left
+by an id assigned somewhere else.
+
+**What is still open: what `missionType` indexes.** The 23 captured calls fall into two disjoint
+bands — 7–31 with times of 2265–9210 ms, and 103–107 with times of 35–792 ms — and nothing has been
+found that maps those numbers onto named content. It is not in the executable: `VRMissionLeaderboard`
+is a replication class (name hash `0xF192ABA2`, registry entry at `0x222c7a0`, beside
+`VRMissionGroupInfo`, `VRMissionInfo` and `VRMissionMissionInfo`), so its instances are authored in
+the game's own data — `dataps3_acr_vr_room.forge` is the obvious place — not in `EBOOT.elf`. The two
+bands are consistent with mission-versus-group boards, but that is a reading of the numbers, not a
+finding.
+
+**Why the client never minded being refused.** `SubmitStats` is declared as returning nothing at
+all, which is exactly the behaviour the round-two notes below recorded as "consistent with
+fire-and-forget telemetry" without being able to prove it: there was no reply to capture because
+there is no reply.
+
+`internal/services/ac2romeleaderboard.go` now answers method 1, logging the decoded fields and
+storing nothing — the five reading methods (`GetFriendScores`, `GetPlayerRanks`, `GetRanksCount`,
+`GetRanks`, `GetRanksNearPlayer`) have never been observed, so there is no reader that stored scores
+would serve.
+
+**Everything below this line is the investigation as it stood before the id was read, kept because
+its dead ends are still worth not re-walking.**
+
+## Protocol `0x73`: single-player, shaped like a stat submission, not pinned down (superseded)
 
 `0x73` is the one gap in `ProtocolID`'s Hermes range: it falls between `ContactsExtensions` (`0x72`)
 and `HermesAchievements` (`0x74`), and `ref/acb-rdv`'s own `RMCP.cs` has the identical gap — that
