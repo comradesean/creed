@@ -455,16 +455,21 @@ share its element decoder — then one `u32` the other methods lack:
 ```
 u32  container count
      per container:
-       u32     principal identifier of this row's player
+       u32     principal identifier of this row's player -- this server sends 0: a non-zero
+                                        value makes the client answer with LookupSceNpIds
        string  player name           -- what the row prints
        u32     entry count           -- one: the board's statistic
          u32   statistic identifier
          u32   leaderboard ordinal   -- this row's 1-based rank; zero collapses the
                                         client's paging arithmetic, so it must be populated
          f32   decoded and never stored
-         u32   part count            -- one: the ranked part
+         u32   part count            -- every column the board's screen fetches from the
+                                        row, ranked part included: the screen looks each
+                                        column up by part id and dereferences a miss, so a
+                                        row with only the ranked part crashes the client
+                                        (leaderboards.md, "The screen fetches three parts")
            u8      part identifier
-           value   the board figure  -- the same number the game displays for the part,
+           value   the column figure -- the same number the game displays for the part,
                                         derived parts recomputed by the client's formulas
            u8      write policy
            value   dead, zero

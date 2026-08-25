@@ -122,10 +122,16 @@ reads the same widths at the same member offsets.
 Each element carries **both** a principal and a name `qString`. On the leaderboard completions (disc
 `0x13d46c4` for method 4, `0x13d45f4` for method 5 — identical but for field offsets) the decoded
 list goes straight to the shared converter `0x13d2f40`, which builds the 236-byte per-player records.
-**No SonyNP/NpId retrieval pass was found on these task classes** — that pass
-(`0x13d4794`/`TaskRDV2_RetrieveNpIdForPS3`) belongs to the ReadPlayerStats task. A negative claim,
-search-limited per methodology §1. Principal 0 on heading containers remains the safe default; the
-non-zero test that triggers `0x53` was only ever established on the ReadPlayerStats path.
+
+> **A negative claim here was wrong.** This section used to say no SonyNP/NpId retrieval pass was
+> found on these task classes, and conclude that principal 0 and the real value were equally safe.
+> The search was honest and the conclusion was not: served real principals, the client answered
+> **every leaderboard reply** with `SonyNP.LookupSceNpIds` naming exactly those players (observed
+> live, 2026-08-24). The pass exists; the static read just never found the path to it. Principal 0
+> remains what this server sends — the container already carries the name the row draws, so the
+> lookup buys nothing — but as a choice, not as the only safe value: with the resolver wired
+> (cmd/acbserver), real principals resolve too. The crash that prompted the re-examination was not
+> this lookup either way; it was the missing column parts, below.
 
 ### The trailing `u32`
 
@@ -140,6 +146,61 @@ page-forward. That the clamped count and the reply's `u32` are the same field is
 proximity, not established**: the record bases were not fully resolved. `ref/acb-rdv` writes the same
 shape (container list + one `UnkInt`) and answers an empty list with 0, which corroborates the shape
 and nothing else.
+
+### The screen fetches three parts per row, and a missing part crashes the client
+
+Established from the update build after serving rows that carried only the ranked part crashed the
+client on every board opening — `VM: Access violation reading location 0x8` at the variant getter
+`0x13d55b4`, twice, identically. All addresses in this section are **update-build runtime**
+addresses (for this ELF, objdump's vaddr).
+
+The screen-fill routine at `0x4362c0` walks the converter's 236-byte row records and, for **every
+row**, fetches the rank and then three part values by identifier:
+
+- **Rank**: `0x140a9d4(record, statistic)` finds the statistic's entry in the record's entry vector
+  (record `+88`; 152-byte entries, statistic id at `+0`) and returns the leaderboard ordinal at
+  entry `+148`. A missing entry returns 0 — safe, wrong rank.
+- **Columns**: `0x140aab8(record, statistic, part)` finds the same entry, then searches its part
+  vector (entry `+4` base / `+8` count, 64-byte part records, id at `+0`) and returns the part
+  record. **A miss at either level logs a compiled-in warning (`0x13d0fe4`) and returns null** —
+  and every caller in the screen-fill routine does `addi r3,r3,8; bl 0x13d55b4` on the result
+  **without a null check** (the three call sites end at `0x4365e0`, `0x436614`, `0x436648`). Null
+  `+8` is address 8; the getter's first instruction reads the type tag there and faults. The crash
+  registers match exactly: CIA `0x13d55b4`, LR `0x436614`, r3 = 8 — the **second** column of the
+  first board, part 1, which the server had not sent.
+
+Which three parts, per board, comes from the board-to-parts mapper at `0x246ab8` (jump table
+`0x246ae0`), keyed by the **board's menu index**, plus one override in the screen-fill routine: for
+the four templar-grade boards (index 7–10) the first column is replaced with part 6
+(`0x436358`–`0x436364`). The full table, first column = the ranked part except where overridden:
+
+| Board index | Ranked part | Columns fetched |
+|---|---|---|
+| 0 ALL-TIME SCORE | 2 | 2, 1, 3 |
+| 1 AVERAGE SCORE PER SESSION | 3 | 3, 1, 4 |
+| 2 KILLS/DEATHS RATIO | 12 | 12, 1, 15 |
+| 3 BEST SESSION SCORE | 4 | 4, 5, 13 |
+| 4 CHASE AND ESCAPE | 25 | 25, 24, 28 |
+| 5 KILLS | 13 | 13, 16, 22 |
+| 6 STUNS | 17 | 17, 18, 19 |
+| 7–10 TEMPLAR GRADE | 1 | **6**, 2, 7 |
+
+Two consequences for a server:
+
+- **Every row must carry every column its board fetches**, not just the ranked part. The ranked
+  part is one of the columns everywhere except the templar boards, which rank by part 1 and fetch
+  6, 2 and 7 — parts 6 and 7 are never submitted by any client, so they must be served as zero,
+  not omitted. "Send what the player has recorded" is not enough.
+- The mapper is keyed by board index, which the request does not carry — but every board's ranked
+  part is distinct, and both menus use the same parts (only the statistic differs), so a server
+  can key the column set on the requested part. `boardParts` in
+  `internal/services/playerstats.go` is that table.
+
+One earlier reading of this crash was wrong twice over: the two `addi r3,r29,8; bl 0x13d55b4` call
+sites in the token formatter at `0x13da678` were taken for the crash site. The fault's own call
+stack (LR `0x436614`) names the real caller, and the formatter's search loops bail out safely on a
+missing id. Read the call stack out of the crash log before inferring a caller from candidate
+instruction patterns.
 
 ## An empty board is safe to ship
 
@@ -264,9 +325,14 @@ exactly; the choices the evidence did not force are these, each marked in the co
   player in method 5, unknown names in method 6, even a store read failure — all answer with an
   empty (or partial) list over the true total, never an RMC error. Unknown names get no element
   rather than an invented one.
-- **Containers are headed with the real principal.** No lookup pass exists on this path, so zero
-  and the real value are equally safe; the real one is what `ReadPlayerStats` would head the same
-  player's container with, and the two share a decoder.
+- **Each row carries every part its board's screen fetches** — the `boardParts` table, read out of
+  the client's own mapper (see "The screen fetches three parts per row") — with unrecorded parts
+  served as zero and derived parts recomputed like the ranked ones. A part outside the table names
+  a board this client does not have; it is served with the ranked part alone, and what an unseen
+  screen would fetch is not determined.
+- **Containers are headed with principal 0.** They first carried the real principal, on the
+  refuted negative claim above; zero suppresses a `LookupSceNpIds` round trip per page that buys
+  nothing, because the name the row draws is already in the container.
 - **`-probe-stats` instruments the two inferred fields** (methodology §2.8): ranks are offset by 40
   and the trailing total reads 77, so one look at the screen names each field's consumer — wherever
   77 appears is the total's, and row numbers 41+ mean the screen prints the rank field rather than
@@ -279,7 +345,9 @@ exactly; the choices the evidence did not force are these, each marked in the co
 1. **One live session with the handlers up**, plain and then with `-probe-stats`: read the screen
    against the log lines. That settles the trailing `u32`'s consumer and whether the printed row
    numbers are the rank field — the two readings above that remain inferred — and shows what the
-   screen paints for a successful zero-row board, which no static read could.
+   screen paints for a successful zero-row board, which no static read could. Two sessions have
+   been tried so far and both ended at the missing-part crash before the screen painted; with the
+   column parts now served, this is open again.
 2. Watch for **`0x70` GetRankingMetasession** when the pyramid is opened.
 
 Touched, all done: [`services.md`](services.md) (HermesPlayerStats section),
