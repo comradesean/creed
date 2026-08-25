@@ -223,13 +223,18 @@ strips, has no string about a session-mode mismatch.
 > This server's `matchesQuery` requires `AttrGameMode` to match exactly, following `ref/acb-rdv`.
 > That is a **server policy decision**, not a client requirement.
 >
-> It is also the only place the decision can be made. `ACB_CROSS_MODE_MATCHMAKING` (off by default,
-> `internal/services/gamesession.go`) drops the mode half of that rule and leaves every other rule
-> standing, so a search is answered with whatever is live. The cost is that **PLAYER MATCH is
-> relaxed too**: that menu's mode is the player's own choice, and no field carries a mode's
-> provenance, so a chosen mode and a drawn one are the same `0x6C`. Scoping it to PLAY NOW would
-> need a discriminator the client does not send — the only candidate is the pre-session query count
-> (four for PLAY NOW, one for PLAYER MATCH in the single run observed), which is unproven.
+> It is also the only place the decision can be made. `ACB_CROSS_MODE_MATCHMAKING` (off by default)
+> widens it, and **only for a queue that has run past the first rung of its ladder** — the first
+> search of every burst is answered exactly, so a mode a PLAYER MATCH player chose is never
+> substituted, that menu making one search before it hosts. The verdict latches for the session the
+> burst goes on to create, so a PLAY NOW host's merge searches are widened too and two hosts who drew
+> differently can find each other.
+>
+> The asymmetry it rests on — four pre-session searches for PLAY NOW against one for PLAYER MATCH —
+> is **observed, not explained**: 27 of 27 PLAY NOW queues ran four, and exactly one PLAYER MATCH
+> queue has ever been captured. `internal/services/crossmode.go` says so in its own comment, and if a
+> PLAYER MATCH queue is ever seen running a full ladder the right response is to delete the file
+> rather than tune it.
 
 ## 6. Nothing found: hosting
 

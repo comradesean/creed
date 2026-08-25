@@ -203,13 +203,18 @@ func attrLabel(id, value uint32) (key, name string, ok bool) {
 // It is safe on the client's side and that is established, not hoped: a joiner
 // takes the returned session's mode and writes it over its own without ever
 // comparing them (0x162c28 on 01.05, 0x155604 on the disc build), and no
-// assert anywhere names a mode mismatch. What it costs is fidelity -- the
-// retail service answered the mode it was asked for -- and one thing worth
-// knowing before turning it on: **PLAYER MATCH is affected too**. That menu
-// lets the player choose their mode explicitly, and nothing on the wire
-// distinguishes a chosen mode from a drawn one, so a player who picked
-// Manhunt may be put into Alliance. There is no way to scope this to PLAY NOW
-// with what the client sends.
+// assert anywhere names a mode mismatch.
+//
+// **A mode a player chose is never substituted.** PLAYER MATCH lets the player
+// pick, and nothing in a single query distinguishes a chosen mode from a drawn
+// one -- so the scoping is done on the shape of the burst instead: the first
+// search of any burst is answered exactly, and only the second and later ones
+// are widened. A PLAYER MATCH queue makes one search and then hosts, so it
+// never reaches a widened rung. See crossmode.go, which is candid about how
+// thin the evidence for that asymmetry is.
+//
+// What it costs is fidelity: the retail service answered the mode it was asked
+// for, every time.
 //
 // Off unless set. See docs/play-now-lifecycle.md for the flow it changes.
 const EnvCrossMode = "ACB_CROSS_MODE_MATCHMAKING"
@@ -623,10 +628,14 @@ type GameSessionService struct {
 	// PeerPortRemap.
 	PeerPort PeerPortRemap
 
-	// CrossMode drops the game-mode equality from matchesQuery, so a search
-	// is answered with sessions of any mode rather than only the one it asked
-	// for. Off by default; see EnvCrossMode.
+	// CrossMode widens a PLAY NOW queue past the mode it drew, from the second
+	// search of its burst onward. Off by default; see EnvCrossMode, and
+	// crossmode.go for how a PLAY NOW burst is told from a PLAYER MATCH one.
 	CrossMode bool
+
+	// streaks is how that telling-apart is done. Always allocated, and inert
+	// unless CrossMode is set.
+	streaks *searchStreaks
 
 	// FakeSessions makes every search answer with this many invented sessions
 	// on top of the real ones. Zero, the default, invents nothing.
@@ -646,8 +655,21 @@ func NewGameSessionService(sessions *Sessions, stations *Stations) *GameSessionS
 		Sessions:    sessions,
 		Stations:    stations,
 		Invitations: NewInvitations(),
+		streaks:     newSearchStreaks(),
 	}
 }
+
+// queryModeInSession reads the client's own account of whether it already has a
+// session out of the query-mode word.
+//
+// That word is `base + 2 × SearchStrategy` on the 01.05 client, where the base
+// is 1 before the caller has a session and 2 after, and SearchStrategy is an
+// attribute this server serves in the mode's settings document. So the value is
+// 1 or 3 for a caller without a session and 2 or 4 for one with, and its
+// **parity** carries the meaning whatever strategy is served -- which is why
+// this tests the low bit rather than comparing against 3 and 4. The disc build,
+// which has no strategy term at all, sends a bare 1 or 2 and reads the same way.
+func queryModeInSession(queryMode uint32) bool { return queryMode%2 == 0 }
 
 // Service returns the RMC registration.
 func (g *GameSessionService) Service() *rmc.Service {
@@ -1093,6 +1115,15 @@ func (g *GameSessionService) searchSessions(ctx *rmc.Context, req *rmc.Message) 
 
 	pid := callerPID(ctx)
 
+	// Whether this particular search may be answered with other modes. Only a
+	// burst that has run past its first rung qualifies, which is what keeps a
+	// chosen PLAYER MATCH mode exact -- see crossmode.go.
+	widen := false
+	if g.CrossMode {
+		mode, _ := attrValue(params, AttrGameMode)
+		widen = g.streaks.observe(pid, mode, queryModeInSession(queryMode), time.Now())
+	}
+
 	var matched []*Session
 	if g.FakeSessions > 0 {
 		// Ahead of the real ones, so the client walks invented candidates
@@ -1105,7 +1136,7 @@ func (g *GameSessionService) searchSessions(ctx *rmc.Context, req *rmc.Message) 
 		logFakeSessions(ctx, len(matched), params)
 	}
 	for _, session := range g.Sessions.All() {
-		if session.matchesQuery(pid, params, g.CrossMode) {
+		if session.matchesQuery(pid, params, widen) {
 			matched = append(matched, session)
 		}
 	}
@@ -1135,15 +1166,18 @@ func (g *GameSessionService) searchSessions(ctx *rmc.Context, req *rmc.Message) 
 	// the one number that says whether the setting is doing anything, and it
 	// distinguishes "cross-mode is on" from "cross-mode is working".
 	if g.CrossMode {
+		crossed := 0
 		if want, ok := attrValue(params, AttrGameMode); ok {
-			crossed := 0
 			for _, s := range matched {
 				if mode, ok := s.Attribute(AttrGameMode); ok && mode != want {
 					crossed++
 				}
 			}
-			logArgs = append(logArgs, "crossMode", true, "otherModes", crossed)
 		}
+		// widened says whether this search was allowed other modes at all --
+		// the answer to "is it treating me as PLAY NOW?" -- and otherModes says
+		// whether that made any difference to what went back.
+		logArgs = append(logArgs, "widened", widen, "otherModes", crossed)
 	}
 	ctx.Logger().Info("sessions searched", logArgs...)
 
