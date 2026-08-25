@@ -680,10 +680,13 @@ func (h *HermesPlayerStats) readStatsLeaderboardByRangeForPlayer(ctx *rmc.Contex
 	}
 	rows := board[start:min(start+int(count), len(board))]
 
+	// count and rows are logged, not just the rank: what the caller asked for
+	// and what went back are the two things that tell a screen still saying
+	// "Update in progress..." apart from one that got nothing to draw.
 	ctx.Logger().Info("leaderboard row served for a player",
 		"peer", ctx.Peer, "statistic", stat, "part", part,
 		"player", name, "rank", start+1, "onBoard", start < len(board),
-		"total", len(board), "probe", h.Probe)
+		"count", count, "rows", len(rows), "total", len(board), "probe", h.Probe)
 
 	return h.writeLeaderboard(rows, start+1, stat, part, len(board)), nil
 }
