@@ -1563,3 +1563,50 @@ evidence when you know you are looking at the field.
 
 Still open: what appends the plan's four entries. The task's constructor initialises the vector empty,
 so they are added between construction and the first search.
+
+## What a rung entry means, and where the producer hunt stopped — 2026-08-25
+
+Following the confirmation that the ladder's length is the rung plan's entry count, three things were
+established and one lead was killed.
+
+**The plan is reserved, not grown.** The task's constructor `0x15d2ac` zeroes the vector header at
+`task+0x20` and reserves capacity **10** (`li r4,10` at `0x15d578`, through the 12-byte reserve
+specialisation `0x160a4e8`). That is why the live count word reads `0x0004000A` — capacity 10 in bits
+0–15, count 4 in bits 16–29. The capacity matching the constructor's own literal is independent
+confirmation that the field read on the console was the plan and not a neighbour, which matters given
+that an earlier round of this work read the wrong object entirely.
+
+**A 12-byte entry decodes** (from the query builder `0x15dfe4`): byte `+0` selects the `0x72` variant,
+byte `+1` emits `0x67`, byte `+2` emits country `0x68`, and byte `+3` chooses between a banded query
+(`0x69 = band − [+4]`, `0x6A = band + [+8]`) and a hardcoded span of `0`–`6`. The observed sequence
+`4/4 → 5/5 → 0/6 → 0/6` is therefore two banded entries with small radii followed by two unbanded
+ones. The band thresholds themselves are compiled-in data at `0x2132DBC` (`0–5, 6–10, 11–20, 21–40,
+41–50, 51–1000`), which is why 6 appears as a one-past sentinel.
+
+**`LevelIncrease`, `RegionActivate` and `LanguageActivate` are inert on this build.** All three are
+read only by the inline criteria builder inside `0x15e9a4`, on the branch taken when the plan count is
+zero. The plan is never empty here, so the query builder `0x15dfe4` runs instead and takes its radii
+from the entries. An earlier entry in this log, and the lifecycle document, presented `LevelIncrease`
+as the ladder's band radius; that is true only of a fallback this build does not use, and both have
+been corrected.
+
+**The lead from the previous round was wrong.** The struct copy at `0x15fc5c`–`0x15fc68` belongs to
+the `Vector(VT_MatchmakingSessionsList)` at `task+0x54`, whose elements are **84 bytes** — it is
+session-record[0] being copied into a newly appended session record, and its `+0x20`/`+0x24` are that
+record's own vector header. Nothing to do with the plan. Recorded so it is not followed a third time.
+
+**The producer was not found**, after a whole-binary search: no 12-byte `mulli` in the matchmaking
+range, no other 12-byte reserve or resize touching the task, no 12-byte memcpy, no inline append
+idiom writing a 12-byte stride, and every candidate store to `+0x24` accounted for as something else.
+One artefact stands out: the constructor writes the 12-byte literal `{1,1,1,1, 0, 0}` to `task+0x318`
+(`0x15d460`), which read as a rung descriptor is exactly a first-rung shape — a template something may
+copy.
+
+**No served value reaches the plan.** Both catalogued archives were scanned for anything ladder-shaped
+and the only matches were values already accounted for elsewhere. The ladder's shape is not a lever
+this server holds, which was the outcome most worth testing and is now answered.
+
+A nuance worth keeping: `0x115654` *does* construct a task at coordinator `+0xBF0`, so that embedding
+is real — the task observed live was a separate allocation, meaning either a second instance exists or
+the observed pair was not the embedded one. Appendix G of the lifecycle document names the four reads
+that would settle both that and the producer in one console session.

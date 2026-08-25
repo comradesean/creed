@@ -797,7 +797,24 @@ With the task address in hand:
 | task `+0x160` | the pass index, starting at −1 |
 
 Both objects move on every boot, so start from the breakpoints rather than from last session's
-numbers. **Guest memory for this title sits high** — the observed coordinator was `0x50a6b910` and
+numbers.
+
+### The four reads that would close the last open question
+
+One stop, four reads, if anybody wants to finish the producer hunt:
+
+1. At `0x1248d8`, take the coordinator from `r3` as **C**, then read **`C+0xC14`** *before continuing*.
+   Reading `0x0004000A` means the plan is already built at boot, and the producer runs alongside the
+   constructor's caller `0x115654`. Reading `0x0000000A` — capacity only — while the live task later
+   shows four means these are **different instances**, and the producer runs between the press and
+   the first search.
+2. At `0x15f0d4`, take the task from `r30` as **T**; read `T+0x24` (expect `0x0004000A`) and `T+0x20`
+   for the entry pointer **P**.
+3. **Dump 48 bytes at P** — the four entries verbatim. Byte `+3` of entries 3 and 4 should be zero
+   (giving the `0/6` rungs), and entries 1 and 2 should reproduce `4/4` and `5/5` from the player's
+   band via `band − [+4]` and `band + [+8]`.
+4. **Dump 12 bytes at `T+0x318`.** If it equals entry 1, the constructor's `{1,1,1,1,0,0}` template
+   is being copied into the vector, which is the strongest lead the code offers. **Guest memory for this title sits high** — the observed coordinator was `0x50a6b910` and
 the task `0x50a3d720` — so an address beginning `0x50…` is normal here and not a sign of a bad read.
 
 ## Still not determined
