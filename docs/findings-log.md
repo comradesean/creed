@@ -1536,3 +1536,28 @@ serving 1.
 A lead recorded from an earlier cut-short run — a keyed table at coordinator `+0x17C` — was followed
 and is a wrong turn: it is the current sequence's step registry, drained by `0x11fb08` into the
 description stacks.
+
+## The rung plan holds four entries, read off the machine — 2026-08-25
+
+The static reading that 01.05 runs a table-driven ladder is **confirmed**: the plan's count word
+reads `0x0004000A` — four entries in bits 16–29 — and stays that way through every rung, while the
+counter beside it decrements 5, 4, 3 and is ignored. Four entries, four searches, which answers why
+the ladder is four rungs rather than the five the counter would give.
+
+Getting there took a wrong turn worth recording, because the failure was procedural rather than
+analytical. The task was assumed to sit at coordinator `+0xBF0`; it does not. On the observed session
+the coordinator was `0x50a6b910` and the task `0x50a3d720`, a separate allocation below it. Reading
+the plan count at the computed address returned zeros, and those zeros were taken as evidence that
+the plan is never built — a conclusion written into this log and the lifecycle document before the
+address was checked. It has been reverted.
+
+The right way to obtain the task is to read `r30` at a breakpoint on `0x15f0d4`, the decrement inside
+the lazy-init path, which is where the ladder actually passes on this build — `0x15e9f4`, the
+decrement on the normal path, is never reached.
+
+Two lessons, both about the same thing. A value read from a computed address proves nothing until the
+address is confirmed against something the machine hands you. And "the field is zero" is only
+evidence when you know you are looking at the field.
+
+Still open: what appends the plan's four entries. The task's constructor initialises the vector empty,
+so they are added between construction and the first search.

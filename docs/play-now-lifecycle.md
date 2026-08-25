@@ -243,6 +243,16 @@ The task carries a **vector of 12-byte rung descriptors** — pointer at task `+
 capacity/count at `+0x24`, the count in bits 16–29 of that word (the vector idiom used throughout
 this binary; extracted at `0x163038` and `0x15ea1c`). Call it the **rung plan**.
 
+**Confirmed live, 2026-08-25.** On the operator's console the plan's count word read `0x0004000A`
+— four entries — unchanged through every rung of a burst, while the counter alongside it decremented
+5, 4, 3 and was ignored. Four entries, four searches. A neighbouring debug tag in the same object
+reads `Vector(VT_MatchmakingSessionsList)`, confirming these are the task's vectors.
+
+**Where the task actually lives:** not at coordinator `+0xBF0`, as an earlier note here claimed. On
+that session the coordinator was at `0x50a6b910` and the task at `0x50a3d720` — a separate
+allocation `0x2E1F0` *below* it. Read the task pointer out of `r30` at `0x15f0d4` rather than
+computing it from the coordinator; hours were lost to that assumption.
+
 **When the plan is non-empty it replaces the counter entirely.** The issue routine checks the count
 (`0x15ea1c`–`0x15ea34`); if non-zero it bypasses the inline criteria construction and calls the
 query builder `0x15dfe4`, which indexes the plan by the pass index at task `+0x160`
