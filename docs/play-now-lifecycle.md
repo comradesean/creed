@@ -692,7 +692,12 @@ candidate, and the merge found it.
   counter 1 (`0x15f0e8`) and `LanguageActivate` at counter 4 (`0x15f348`), both served as 1 — and
   there is a 14-bit per-task search cap in task `+0x20` bits 16–29 (`0x163038`, `0x1630c8`) whose
   writer was not found. Which of these yields four is unresolved.
-- What `MergeSystem` values **2 and 3** mean (`0x168530`, `0x15b620`).
+- What `MergeSystem` values **2 and 3** mean (`0x168530`, `0x15b620`). The client tests specific
+  values, so the field is a small enum rather than a boolean, and this server serves 1 without
+  knowing what the alternatives select. **Partial trail, from an investigation that was cut short:**
+  the chain runs back to a keyed table at coordinator `+0x17C` with 68-byte entries, drained by
+  `0x11fb08` into the description stacks; the next step is to find that table's writer. Recorded
+  here so it is not lost — it has not been verified.
 - Whether a **successful** join out of the pre-session phase works. Every attempt observed so far
   failed by design (invented hosts). Merging has been observed working; joining has not.
 
