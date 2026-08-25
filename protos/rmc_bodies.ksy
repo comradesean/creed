@@ -880,6 +880,95 @@ types:
           that is the limit of what is established. Nothing in this game's
           own binary reads it.
 
+  # ---------------------------------------------------------------- 0x65
+  # SinglePlayerStats -- PlayerStatisticsProtocol as the SINGLE-PLAYER build
+  # registers it (EBOOT.elf, id 101, at 0x3717cc).
+  #
+  # Same class name as 0x6C, different interface, and they must not be wired to
+  # each other: EBOOT.elf's embedded DDL declares exactly one method here, and
+  # its dispatcher agrees, comparing the method id against 0x8001 and erroring
+  # on anything else (0x333e54). HermesPlayerStats has six.
+  #
+  # Method and field names are recovered from that DDL
+  # (docs/ddl/EBOOT.ddl.md, PlayerStatisticsProtocol), not adopted. The method
+  # returns nothing, so the client reads no reply.
+
+  write_player_stats_request:
+    doc: |
+      WritePlayerStats(int32 boardId, uint32 pid, std_list<Statistic>).
+
+      The layout is confirmed against one captured body of 1020 bytes
+      (internal/services/testdata/writeplayerstats.hex): a 12-byte header and
+      72 entries of 14, accounting for every byte with none left over, and the
+      property ids run 1..72 contiguously.
+
+      The client sends its whole set on every call, as current totals rather
+      than as events, which is why this server replaces rather than appends.
+    seq:
+      - id: board_id
+        type: s4
+        doc: |
+          Which board. Observed as 1 and never anything else; what other values
+          exist, or select, is not established.
+      - id: pid
+        type: u4
+        doc: |
+          The player the report is about -- observed as the session's own
+          principal (65536). It is not what the row is filed under: the
+          connection says who is calling, and a request naming someone else is
+          logged rather than obeyed.
+      - id: num_stats
+        type: u4
+      - id: stats
+        type: sp_statistic
+        repeat: expr
+        repeat-expr: num_stats
+
+  sp_statistic:
+    doc: |
+      The DDL's PlayerStatistics::Statistic: fourteen bytes, flat, with no
+      structure header -- the same shape every other body on this build uses.
+
+      This is the same declaration stat_part's write_policy cites, and it is
+      FLATTER than the Hermes structure the multiplayer binary actually calls:
+      one field per value type here, against stat_value's variant repeated three
+      times there. A decoder must not share code between the two.
+    seq:
+      - id: property_id
+        type: s1
+      - id: value_int
+        type: s4
+      - id: value_string
+        type: quazal_types::qstring
+        doc: |
+          Never seen filled: every one of the 72 entries in the captured body
+          sends an empty string.
+      - id: value_float
+        type: f4
+      - id: type_value
+        type: s1
+        doc: |
+          Constant per property across the whole body: 27 of the 72 properties
+          carry 1 and the other 45 carry 0, and no property carries both.
+
+          Which value field it selects is NOT established, but the candidate is
+          worth recording. The only two entries of the captured body carrying
+          data at all are property 3, whose figure sits in value_float
+          (0.1111111, one ninth) under type_value 1, and property 30, whose
+          figure sits in value_int (2) under type_value 0. That is consistent
+          with 1 meaning "this property is a float" and 0 "this property is an
+          integer" -- and it is the OPPOSITE of stat_value.type_tag on 0x6C,
+          where 1 is confirmed to mean int32. Two data-bearing samples is not
+          enough to settle it, and this server therefore keeps all three value
+          fields rather than picking one. See docs/proto-open-questions.md.
+      - id: write_policy
+        type: s1
+        doc: |
+          2 on every entry of the captured body. On 0x6C's stat_part the same
+          DDL field is read as a merge rule -- 2 replace, 0 add a delta -- and
+          that reading is itself an inference. Nothing shows it holds here, so
+          this server records the byte and does not act on it.
+
   # ---------------------------------------------------------------- 0x6C
   # HermesPlayerStats
 
@@ -1457,6 +1546,261 @@ types:
         type: quazal_types::session_property
         repeat: expr
         repeat-expr: num_properties
+
+  # ---------------------------------------------------------------- 0x73
+  # AC2RomeLeaderboard -- the single-player leaderboard behind Virtual Training
+  # and the other timed challenges.
+  #
+  # The identifier is read out of EBOOT.elf's own registration site: 0x275abc
+  # passes a literal li r5,115 to the registration helper at 0x7410a8, and the
+  # constructor it registers (0x70408) tags its operator new with
+  # AC2RomeLeaderboardProtocolDDL.h line 119. The dispatcher at 0x705f0 bounds
+  # the method id at 0..5 -- six methods, matching the DDL.
+  #
+  # ref/acb-rdv's RMCP.cs puts this protocol at 0x77. That is wrong for this
+  # build: nothing in either binary registers 119, and 0x77 is not a protocol
+  # here at all. Method and field names below are recovered from EBOOT.elf's
+  # embedded DDL (docs/ddl/EBOOT.ddl.md), not adopted from anywhere.
+  #
+  # ONLY METHOD 1 HAS EVER BEEN SEEN ON THE WIRE -- a burst of 23 calls just
+  # after the Project Legacy sync, on the single-player connection. The five
+  # reading methods below are the DDL's declarations laid out under this
+  # build's flat convention (a DDL structure is just its fields, a list is a u4
+  # count followed by that many elements), which is established on 0x79 and
+  # 0x6C but has never been exercised here in either direction. Treat every
+  # type below except ac2_rome_submit_stats_request as believed, not confirmed.
+
+  ac2_rome_submit_stats_request:
+    doc: |
+      Method 1, SubmitStats. Declared as returning nothing, and the client
+      behaves that way -- it fires and never looks, with an identical cadence
+      whether the call errored or not.
+
+      Every captured call sends an empty friend list, so the observed body is a
+      flat 12 bytes and no identifier has ever appeared in one.
+    seq:
+      - id: mission_type
+        type: u4
+        doc: |
+          Which board. What the values select is not established: there is no
+          table of them in the binary and no name for one anywhere.
+      - id: friend_ids
+        type: quazal_types::u4_list
+        doc: |
+          Empty in every captured call. What the client would do with a
+          non-empty one is unknown -- the reading methods that would care take
+          their own list.
+      - id: time_in_milliseconds
+        type: u4
+        doc: |
+          The figure being submitted. The DDL's own name for it is the only
+          reason this server ranks ascending; whether every mission_type carries
+          a time rather than a score has not been checked.
+
+  ac2_rome_statboard_entry:
+    doc: |
+      The DDL's StatboardEntry -- a player, their name and their figure, flat,
+      with no structure header.
+    seq:
+      - id: player_id
+        type: u4
+      - id: player_name
+        type: quazal_types::qstring
+        doc: |
+          Must not be empty. The client resolves a row's principal through
+          SonyNP (0x53) and formats the row around what comes back; a principal
+          it cannot resolve is the crash already recorded against the
+          HermesPlayerStats leaderboards, so this server drops nameless rows
+          rather than sending them.
+      - id: score
+        type: u4
+
+  ac2_rome_leaderboard_entry:
+    doc: The DDL's LeaderboardEntry -- a rank wrapped around a StatboardEntry.
+    seq:
+      - id: rank
+        type: u4
+      - id: entry
+        type: ac2_rome_statboard_entry
+
+  ac2_rome_player_list_request:
+    doc: |
+      Methods 2 (GetFriendScores) and 3 (GetPlayerRanks). The same request,
+      answered differently: 2 replies with statboard entries and no ranks, 3
+      with ranked ones.
+    seq:
+      - id: mission_type
+        type: u4
+      - id: player_ids
+        type: quazal_types::u4_list
+
+  ac2_rome_statboard_response:
+    doc: Method 2's reply.
+    seq:
+      - id: num_entries
+        type: u4
+      - id: entries
+        type: ac2_rome_statboard_entry
+        repeat: expr
+        repeat-expr: num_entries
+
+  ac2_rome_leaderboard_response:
+    doc: The reply methods 3, 5 and 6 share.
+    seq:
+      - id: num_entries
+        type: u4
+      - id: entries
+        type: ac2_rome_leaderboard_entry
+        repeat: expr
+        repeat-expr: num_entries
+
+  ac2_rome_ranks_count_request:
+    doc: Method 4, GetRanksCount.
+    seq:
+      - id: mission_type
+        type: u4
+
+  ac2_rome_ranks_count_response:
+    doc: How many players hold a score on the board.
+    seq:
+      - id: count
+        type: u4
+
+  ac2_rome_get_ranks_request:
+    doc: |
+      Method 5, GetRanks -- one page of a board. The DDL declares the window as
+      a ResultRange, which is the {offset, size} pair the News calls already
+      use, so result_range above is reused rather than redeclared.
+    seq:
+      - id: mission_type
+        type: u4
+      - id: range
+        type: result_range
+
+  ac2_rome_ranks_near_player_request:
+    doc: |
+      Method 6, GetRanksNearPlayer -- a window of the board centred on one
+      player. A player with no score on the board gets the head of it from this
+      server rather than an empty reply, which is a serving convention, not
+      protocol: an empty reply is a blank screen.
+    seq:
+      - id: mission_type
+        type: u4
+      - id: player_id
+        type: u4
+      - id: count
+        type: u4
+
+  # ---------------------------------------------------------------- 0x76
+  # Virgin -- a per-session report the multiplayer game makes about itself.
+  #
+  # PRESENT ONLY IN THE 01.05 TITLE UPDATE. The disc build has no trace of it:
+  # the update's mp_scimitar_fin.elf carries the source path
+  # d:/assassin/147/tu4/.../online/virgin/VirginProtocolDDL.h, "tu4" being the
+  # title update, and the disc build does not. The identifier is read the same
+  # way as every other: the update's registration helper 0x1445bd4 takes the id
+  # in r5 and a thunk at 0x35b3a0 calls it with a literal li r5,118, from its
+  # own site outside the sequence that registers the eight stock Hermes
+  # protocols. Constructor 0x78b208; dispatcher vtable[23] at 0x78aec0, which
+  # compares the method id against 0x8001 and errors on anything else -- one
+  # method, matching every call observed.
+  #
+  # There is NO embedded DDL tree for it, so the method and field names are not
+  # recoverable from these binaries; a string search for them across all four
+  # comes back empty. The names are adopted from acb-docs. The LAYOUT is this
+  # project's own: all 19 captured bodies
+  # (internal/services/testdata/virgin_bodies.hex) are exactly 44 bytes and
+  # decode under it with nothing left over.
+  #
+  # There are no reading methods anywhere to pair with it. This is telemetry in
+  # the plain sense: nothing in the game consumes what is stored.
+
+  virgin_information_request:
+    doc: |
+      SendVirginInformation, the protocol's one method. Returns nothing.
+
+      The client sends two of these per session: an OPENING report with `end`
+      zero and no outcome, and a CLOSING report repeating the same pid and
+      session_id with `end` filled in. That pairing, rather than the field
+      widths alone, is what identifies the fields -- a wrong width would still
+      parse 44 bytes and would not produce values that agree with each other
+      across the pair.
+    seq:
+      - id: pid
+        type: u4
+        doc: |
+          The caller's own principal -- 65536 from one console and 65537 from
+          the other, matching the session each arrived on. Filed under the
+          session regardless; a report naming another player is logged as worth
+          seeing rather than obeyed.
+      - id: session_id
+        type: u8
+        doc: |
+          Which session. Observed as 2, 3, 10 and 20 -- small, sequential
+          values, and the same value from both consoles for the same match,
+          which is what makes it a server-side session identifier rather than
+          anything client-local. Not unique across a server restart: 3 was
+          reused hours apart. This server upserts on (principal, session_id) so
+          the closing report lands on the opening row.
+      - id: begin
+        type: quazal_types::datetime
+        doc: |
+          When the session started. **Confirmed as a packed Quazal datetime**,
+          not merely named one: decoding all 19 captured values under
+          quazal_types::datetime gives 2026-08-24 21:23 through 2026-08-25
+          07:10, which are the capture's own dates and times, and each
+          open/close pair is minutes apart in the right direction.
+
+          This server stores the packed word as it arrived rather than a
+          converted time: nothing reads it back, and keeping the number that
+          was sent leaves the decode reversible.
+      - id: end
+        type: quazal_types::datetime
+        doc: |
+          Zero on the opening report, filled on the closing one -- which is how
+          this server tells the two apart.
+      - id: host
+        type: u1
+        doc: |
+          Whether this console hosted. Observed true for exactly one of the two
+          consoles per session, which is the agreement that identifies it.
+      - id: has_quit
+        type: u1
+        doc: |
+          Set on a closing report from a player who left early. Observed only on
+          closes, never on an open.
+      - id: unique_player_max
+        type: s4
+        doc: |
+          How many distinct players the session saw. Observed as 2 on every
+          report except the three closes that carry has_quit, where it is 0 --
+          see game_mode.
+      - id: game_mode
+        type: s1
+        doc: |
+          Which mode. Observed as 2, 7, 8 and 13, preserved between a session's
+          opening and closing reports -- EXCEPT on the three closes that carry
+          has_quit, where the value becomes 4 and unique_player_max drops to 0
+          at the same time. So a quit report either describes a different thing
+          in these two fields or blanks them; which is not established, and it
+          is the one place the captured bodies do not simply agree with
+          themselves. See docs/proto-open-questions.md.
+      - id: platform
+        type: s1
+        doc: |
+          Zero on all 19 bodies. The name is adopted and nothing has ever varied
+          it, so nothing about it is established beyond the byte being there.
+      - id: score
+        type: s4
+        doc: |
+          The player's score for the match. Zero on every opening report and on
+          every close that carries has_quit; 3450, 500 and 100 on the finished
+          ones.
+      - id: kill_number
+        type: s4
+        doc: |
+          Kills for the match, on the same reports that carry a score. Observed
+          as 2 and 10.
 
   # ---------------------------------------------------------------- 0x2A
   # GameSession

@@ -101,6 +101,24 @@ types:
         type: u4
 
 enums:
+  # Every identifier this build has a name for. They are NOT all callable:
+  # docs/protocol-inventory.md sorts them into 29 that the client actually
+  # registers, 8 whose class and DDL header are compiled in but which no site
+  # ever registers (Health, Monitoring, MatchMaking, Messaging, MessageDelivery,
+  # NewsAdmin, LocalizationAdmin, GameSessionAdmin -- implementing one is dead
+  # code, not a gap), and 2 that are absent from all four binaries entirely
+  # (MatchMakingExt 0x32, ShopRenting 0x7A, both inherited from ref/acb-rdv's
+  # enum, which described a different title's build).
+  #
+  # 0x77 is not in this list. ref/acb-rdv puts AC2RomeLeaderboard there; this
+  # build registers it at 0x73, read off EBOOT.elf's own registration site, and
+  # nothing anywhere registers 119. That enum was the only source the whole
+  # Hermes range ever had, so treat the rest of it as unverified until each one
+  # is read out of a binary the same way.
+  #
+  # 0x76 exists only in the 01.05 title update, and 0x65, 0x6F, 0x73, 0x78 and
+  # 0x79 are registered by the single-player executable rather than the
+  # multiplayer one.
   protocol:
     0x01: remote_log_device
     0x03: nat_traversal_relay
@@ -135,10 +153,10 @@ enums:
     0x70: meta_session
     0x71: game_info
     0x72: contacts_extensions
+    0x73: ac2_rome_leaderboard
     0x74: hermes_achievements
     0x75: social_networks
     0x76: virgin
-    0x77: ac2_rome_leaderboard
     0x78: uplay_win
     0x79: acb_proxy_game_profile
     0x7a: shop_renting

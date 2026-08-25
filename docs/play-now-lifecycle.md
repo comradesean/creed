@@ -10,7 +10,9 @@ screen lasts half a second on a quiet server and thirty on a busy one, why the o
 searches once where this one searches four times, and why two players who never see each other end
 up in the same lobby half a minute later anyway.
 
-**No prior knowledge is assumed and nothing else needs to be open.** The wire formats, the attribute
+**No prior knowledge is assumed, and nothing else needs to be open to follow the flow.** (To
+*reproduce* it you additionally need the things Appendix F lists — a dumped copy of the game with
+update 01.05, a console or RPCS3, and this server running.) The wire formats, the attribute
 vocabulary, the game mode numbers, the settings values that govern all of this and the observed
 timings are in the appendices. Where a term is this game's own — a *rung*, a *burst*, the *flavour*,
 the *coordinator* — it is defined where it first appears.
@@ -40,7 +42,7 @@ disc build is what most of this project's earlier documentation was read from an
 the operator runs.
 
 Two notations recur. **`[0x236DF50]`** in square brackets means *the value stored at* that address,
-not the address itself — so "`[0x236DF50]+0xBF0`" is a field of the object the global points at.
+not the address itself — so "`[0x0236DF50]+0xBF0`" is a field of the object the global points at.
 **`0x1cc0548`ff** means "that address and what follows it", used for tables and string blocks.
 
 Claims are marked **established** (read from code or observed on the wire), *inferred*, or **not
@@ -137,12 +139,13 @@ dispatched by string comparison at `0x15934d0` (01.05) in handlers built from `o
 
 Entering the queue screen runs `0x1231b8` (01.05), which reads the menu selection (values 0–3) and
 sets the **online-flow coordinator's state word to 3** (`li r0,3; stw r0,21604(r31)` at `0x12324c`/
-`0x123254`). The coordinator is the object behind `0x102b7c` (global pointer `[0x236DF50]`); its
+`0x123254`). The coordinator is the object behind `0x102b7c` (global pointer `[0x0236DF50]`); its
 state lives at `+0x5464` (01.05) and `+0x3B64` (disc). It is the same object this project's earlier
 notes called "the singleton at `0x230a850`".
 
 Pressing PLAY NOW sends the `PlayNow` command, whose handler is `0x42f1b8` (01.05, comparing against
-the UTF-16 string at `0x1cd0548`). It calls the sequence builder at **`0x1248d8`** (01.05) — the
+the UTF-16 string at `0x1cd0548` — the same bytes as the file offset `0x1cc0548` above, since a
+runtime address is the file offset plus `0x10000`). It calls the sequence builder at **`0x1248d8`** (01.05) — the
 relink of the disc's `0x11e054` — and is **gated on coordinator state == 3** (`0x1248e4`–`0x1248f4`),
 returning silently in any other state.
 
@@ -528,7 +531,7 @@ executable and in none of the installed game files. They are built at runtime, f
 
 **The *band table* is compiled in, though — a different thing from the ladder.** Where the ladder
 says how far to widen, this table says what a "band" *is*. The player's band comes from thresholds
-at `0x2132DBC`ff — initialised data in the ELF holding `0–5, 6–10, 11–20, 21–40, 41–50, 51–1000`, six
+at `0x2132DBC` (01.05; the disc build's is `0x20d1520`, as §3 cites) — initialised data holding `0–5, 6–10, 11–20, 21–40, 41–50, 51–1000`, six
 bands numbered 0–5, which is why the unbanded rung's upper bound of 6 is a one-past sentinel.
 `globalparams.xml`'s `PlayerLevel_Step1..4` (5/10/20/50) look like those boundaries, and this
 document previously listed the resemblance as an open question. **It is answered, and the answer is
@@ -1104,8 +1107,9 @@ not established the way the rows above are.
 
 ### Starting from nothing
 
-To watch this flow yourself you need the server running, a console pointed at it, and somewhere to
-read what happens. In short:
+To watch this flow yourself you need a dumped copy of the game with **update 01.05** installed,
+either a PS3 or RPCS3 to run it on, this server running, and somewhere to read what happens. In
+short:
 
 1. **Run the two servers.** `make run-game` and `make run-uplay` in separate terminals (or `make run`
    for both). They share one `.env` and one player database; `.env.example` documents every setting.

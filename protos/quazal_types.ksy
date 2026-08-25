@@ -241,8 +241,19 @@ enums:
   # emits 0x67 and pins the band to the searcher's own; level 3 widens the band
   # by a delta; levels 1-2 open it to 0-6; level 0 also drops the country.
   session_attribute:
-    # Values 1 or 2 rather than anything arbitrary. 2 is the private/group
-    # path and is the only mode that also emits 0x6d.
+    # It is COMPUTED, not a fixed enum, and the values differ by build.
+    #
+    # 01.05 (the build that runs): `base + 2 * SearchStrategy`, where base is 1
+    # before the client has a session and 2 once it does, and SearchStrategy is
+    # a `<GameMode>` attribute THIS SERVER SERVES. Serving 1 on every mode but
+    # vip, the wire reads 3 before a session and 4 after. The disc build has no
+    # SearchStrategy term and sends a bare 1 or 2.
+    #
+    # An earlier revision of this comment read "Values 1 or 2 rather than
+    # anything arbitrary. 2 is the private/group path and is the only mode that
+    # also emits 0x6d." All three claims are wrong: the values are 3 and 4 on
+    # this build, 2 marks in-session rather than private/group, and a private
+    # session never searches at all. See docs/play-now-lifecycle.md section 3.
     0: query_mode
     3: max_public_slots
     4: max_private_slots
