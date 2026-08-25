@@ -1010,8 +1010,19 @@ sends. §5, "Where the plan comes from", has it. What remains below is smaller.
 - Whether the Flash layer re-issues `PlayNow` during a long cycle, redrawing the mode.
 - Which integer in the UI state cell (`[0x23B4748]+24`) renders which of the three messages.
 - `0x6B`, `0x70`: emitted, purposes unidentified. (`0x67` **is identified**: it is the language
-  filter, emitted when a rung's `Language` attribute is true — see §5. It has never been seen on the
-  wire because every served `<step>` sets `Language="false"`.)
+  filter, emitted when a rung's `Language` attribute is true — see §5. It has never been seen on a
+  *search* because every served `<step>` sets `Language="false"`, but it is on every session a host
+  creates.)
+- **What `0x67`'s value encodes.** Every one of the 131 `CreateSession` calls this server has logged
+  carried `attr0x67=1`, and every console that has ever connected was set to English. Statically the
+  trail ends at an untagged class: the value is field `+0xc` of the first live entry in a registry
+  hung off the manager singleton at `0x23AAEB0`, reached by `0xcc14ec` (a sibling, `0xcc1428`, reads
+  the second handle of the same 0x38-byte pair), and that class has no allocation tag and no vtable
+  type name. **The experiment that settles it takes one session:** set RPCS3 → System → Language to
+  French, boot, create any session, and read `attr0x67` out of the server log. If it reads **2**, the
+  value is the PS3 system language id (`0` Japanese, `1` English US, `2` French, `3` Spanish, `4`
+  German, `5` Italian, …) and this is closed. If it stays `1`, it is a game-internal language index
+  and the registry needs chasing properly.
 - The merge timer field mapping (inferred from timing).
 - What a server is *supposed* to do differently with the queryMode values — this server reads the
   word and ignores it; how Ubisoft's backend varied its matching by `SearchStrategy` (the 1/2

@@ -280,7 +280,11 @@ enums:
     # would have something to match against.
     #
     # What the value encodes is still open: only the value 1 has ever been
-    # seen. The registry behind it -- 0x2346b30, walked by 0xc875c0 -- has no
+    # seen, across 131 logged CreateSession calls from consoles that were all
+    # set to English. One session settles it -- set the emulator's system
+    # language to French and see whether this reads 2, which is the PS3 system
+    # language id for French. See docs/play-now-lifecycle.md, "Still not
+    # determined". The registry behind it -- 0x2346b30, walked by 0xc875c0 -- has no
     # allocation tag and its vtable at 0x1fc5ec0 carries no type name, so the
     # concrete language table could not be read out statically.
     #
