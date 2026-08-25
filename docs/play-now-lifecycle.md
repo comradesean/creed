@@ -485,9 +485,19 @@ executable and in none of the installed game files. They are built at runtime, f
 says how far to widen, this table says what a "band" *is*. The player's band comes from thresholds
 at `0x2132DBC`ff — initialised data in the ELF holding `0–5, 6–10, 11–20, 21–40, 41–50, 51–1000`, six
 bands numbered 0–5, which is why the unbanded rung's upper bound of 6 is a one-past sentinel.
-`globalparams.xml`'s `PlayerLevel_Step1..4` (5/10/20/50) mirror those numbers exactly; whether the
-archive parser overwrites that table is **not determined**, and is the one remaining route by which a
-served value could reach the band arithmetic.
+`globalparams.xml`'s `PlayerLevel_Step1..4` (5/10/20/50) look like those boundaries, and this
+document previously listed the resemblance as an open question. **It is answered, and the answer is
+no** — see [`game-data.md`](game-data.md), "The archive and matchmaking". The table is compile-time,
+reached through an anchor rather than a direct reference (which is why cross-referencing it finds
+nothing), and of the 102 callers of the `GameParameters` getter exactly one reads the milestone
+fields, purely to fire level-up notifications. A server serving different steps cannot move a band
+boundary.
+
+**The archive can still move a player between bands, by a different route.** The band is computed
+from the player's *level*, and the level comes from the XP curve in `levelxpmanager` via
+`GetLevelFromXP`. Serving a different curve changes what level a given XP maps to, and therefore
+which band that player advertises. That is the real matchmaking-relevant knob, and
+[`game-data.md`](game-data.md) documents how it degrades if the curve is malformed.
 
 **When the plan is non-empty it replaces the counter entirely.** The issue routine checks the count
 (`0x15ea1c`–`0x15ea34`); if non-zero it bypasses the inline criteria construction and calls the
@@ -726,6 +736,7 @@ unroutable range fail faster than real addresses.
 | `SearchExpirationTime`, `MaxSessionToTry`, blacklist times | `<GameMode>` attributes | How long the join phase lasts and how many candidates it tries |
 | `TimeBeforeMergingSession`, `BaseTimeBetweenSearch`, `PlayerDelayBetweenSearch`, `RandomMaxTime` | `GBrick_Matchmaking` | The merge cadence |
 | **The whole expansion ladder** | `<SearchParams>` inside `GBrick_Matchmaking`, in `gamemode_wanted_2.xml` | One `<step>` per rung. Sets how many searches a burst makes, how wide each one's level window is, and whether country and language are filtered at all (§5). **The single largest lever here, and the last one found** |
+| Which **band** a player searches in | `levelxpmanager.xml`, the XP-to-level curve | Not the band boundaries, which are compiled in — but the level a given XP maps to, and so the band that player advertises in `0x66`/`0x69`/`0x6A`. See [`game-data.md`](game-data.md) |
 | Which sessions a search returns | `matchesQuery`, `internal/services/gamesession.go` | The only lever that is code rather than content |
 
 All of the archive values above are served **as Ubisoft authored them**; this server has not altered
@@ -1098,13 +1109,6 @@ whether it can be answered at all.
   **Consequence, which holds regardless:** it is a search criterion that is never relaxed, so a
   disc-build client (0) and an 01.05 client (4) can never see each other's sessions. Testable with
   two builds on one server — the tell is searches that match nothing while both sessions are live.
-- **Whether the settings archive can move the band boundaries.** The band table is compiled-in data
-  at `0x2132DBC` (`0–5, 6–10, 11–20, 21–40, 41–50, 51–1000`), but `globalparams.xml`'s
-  `PlayerLevel_Step1..4` (5/10/20/50) mirror those numbers exactly, and whether the archive parser
-  overwrites the table was never checked (§5). If it does, this server controls what a "band" means
-  as well as how far the ladder widens — which would make it the last unexamined matchmaking lever.
-  **One experiment settles it:** change a `PlayerLevel_Step` value, restart, and watch whether the
-  `0x69`/`0x6A` bounds on the next search move with it.
 - Whether the Flash layer re-issues `PlayNow` during a long cycle, redrawing the mode.
 - Which integer in the UI state cell (`[0x23B4748]+24`) renders which of the three messages. The
   back half of this is now answered — each message is an Oasis string ID resolved by the localiser at
