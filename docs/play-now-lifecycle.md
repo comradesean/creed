@@ -86,6 +86,16 @@ nothing more than say "the player pressed PLAY NOW". Where this document says so
 determined, it is in the Flash layer", that means an *on-screen text or menu behaviour* question, not
 a game-data one.
 
+*The evidence that the menus really are Flash, since this document long asserted it without any:*
+both game executables carry an in-process ActionScript runtime — the strings `actionscript bridge`,
+`getactionscripttime` and the profiling categories `GFX_Animus` / `GFX_Misc` are in
+`mp_scimitar_fin.elf` and `scimitar_final.elf` alike, and the single-player binary additionally has
+`EndFlashMovieEvent`. No product name ("Scaleform", "GFx") appears, so the exact middleware is not
+established — only that a Flash/ActionScript layer exists in the game process and that the menus talk
+to the engine through it. (`playerbufferstream.swf`, also in both, is Sony's system video player and
+is unrelated.) The **gameplay engine itself is native C++** — Ubisoft's Scimitar, whose source paths
+survive in the 01.05 build, e.g. `/source/scimitar/assassin2/ui/menu/onlinemenucontroller.cpp`.
+
 **Established.** The multiplayer menus are Flash and drive the game through UTF-16 command strings,
 dispatched by string comparison at `0x15934d0` (01.05) in handlers built from `onlinemenucontroller.cpp`
 (source-path string at file offset `0x1ca3000`). The command vocabulary sits at file offset
