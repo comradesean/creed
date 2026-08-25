@@ -758,11 +758,16 @@ publishing the addresses peers will actually send to.
 | `0x64` | opaque caller value | Chosen by whoever created the session; the server echoes it |
 | `0x65` | map | Never a search criterion |
 | `0x66` | level band | The session's own band |
-| `0x68` | country index | ISO-3166 index against the client's 111-entry table |
+| `0x67` | language | The PS3 system language id (`1` English US, `2` French, …). On every session; on a search only if that rung's `Language` is set, which no served rung does |
+| `0x68` | country index | ISO-3166 index against the client's 111-entry table. Emitted on a search only if the rung's `Region` is set — likewise never, on this archive |
 | `0x69` / `0x6A` | level band min / max | Search bounds only, never on a session |
 | `0x6C` | game mode | See Appendix C |
 | `0x6D` | max current slots | Search only: a ceiling on the target's occupancy |
 | `0x6E` | session type | 0 ranked, 1 public, 2 private |
+| `0x6B` | constant 1 | A compiled-in literal on both the session and the search, compared for equality. Nothing sets it; a client that omitted it would match nothing |
+| `0x70` | build-dependent constant | 0 on the disc build, 4 on 01.05, never relaxed — which is why the two builds can never match each other. Echo it; see "Still not determined" |
+| `0x72` | 01.05 only | Constant 2 on every console query, absent from the disc build; purpose unidentified |
+| `0x6F` | session flags | A byte-wide flag word the host owns and republishes; never a search predicate |
 
 ### What this server returns
 
@@ -774,8 +779,11 @@ publishing the addresses peers will actually send to.
    type names — not a floor on free slots (reading it the other way once capped every session at two
    players);
 4. a session with no room left in that pool never matches;
-5. `AttrLevelBandMin`/`Max` are **not** filtered on — the client sends its own band, widened per
-   rung, and how a server should compare that is unconfirmed;
+5. `AttrLevelBandMin`/`Max` are **not** filtered on. What the client *means* by them is no longer in
+   doubt — they are the inclusive band window that rung asked for, and the obvious reading is that a
+   session matches when its own `0x66` falls inside it. This server does not enforce that, on
+   purpose: with a handful of players, banding by skill would keep them apart for no benefit. Turning
+   it on is a two-line change in `matchesQuery` if a populated server ever wants it;
 6. any other parameter is ignored when the session does not carry that attribute, rather than
    treated as a mismatch.
 
@@ -1020,40 +1028,62 @@ always start from the global or a breakpoint, never from a previous session's nu
 
 The largest question this document carried for weeks — what builds the expansion ladder — was
 **closed on 2026-08-25**: it is the `<SearchParams>` block of the gamemode document this server
-sends. §5, "Where the plan comes from", has it. What remains below is smaller.
+sends. §5, "Where the plan comes from", has it, and with it went the rung count, the band sequence,
+the disc-versus-update difference, and the identity of `0x67`. What is left is sorted below by
+whether it can be answered at all.
 
+### Open, and answerable
+
+- **What writes `0x70`'s initial value.** The mechanism is established: it is `task+0x50`, written
+  into the created session (`0x15d880`) and every search (`0x15e2d4`), arriving there from the
+  client's 0x24-byte session-config record at `+0x14` (`0x15f964`, beside `0x64` at `+0x10`), and
+  **propagated** — on joining, the task copies the joined session's own `0x70` into its `+0x50`
+  (`0x15f7fc`–`0x15f82c`), so a lobby converges on one value. It reads 0 on the disc build and 4 on
+  01.05, invariant across mode, session and console language. What writes the 4 was not found; the
+  `<GameMode>` parser at `0x53e1ec` fills `+0x0c`–`+0x6c` and never touches `+0x50`, and the served
+  `<GameMode>` attributes are identical between builds, so it is not a served value.
+  **Consequence, which holds regardless:** it is a search criterion that is never relaxed, so a
+  disc-build client (0) and an 01.05 client (4) can never see each other's sessions. Testable with
+  two builds on one server — the tell is searches that match nothing while both sessions are live.
 - Whether the Flash layer re-issues `PlayNow` during a long cycle, redrawing the mode.
 - Which integer in the UI state cell (`[0x23B4748]+24`) renders which of the three messages.
-- `0x70`: **mechanism established, initial source not.** It is `task+0x50`, written into both the
-  created session (`0x15d880`) and every search (`0x15e2d4`), copied in from the client's 0x24-byte
-  session-config record at `+0x14` (`0x15f964`, beside `0x64` at `+0x10`), and **propagated**: on
-  joining, the task copies the joined session's own `0x70` into its `+0x50` (`0x15f7fc`–`0x15f82c`),
-  so a whole lobby converges on one value. It reads **0 on the disc build and 4 on 01.05**, invariant
-  across mode, session and console language. What writes the 4 was not found. **Operational
-  consequence:** since it is a search criterion that is never relaxed, a disc-build client and an
-  01.05 client can never match each other on this server, whatever it serves.
-- `0x6B`: **not unidentified — it is a literal.** Both emit sites build it from `li r4,1`
-  (`0x15d7f0` before the create at `0x15d800`, `0x15eb74` before every search at `0x15eb84`). No
-  archive value, no runtime state, nothing behind it to find. Its role is an equality tag that is
-  never relaxed, so a client that stopped sending it would match nothing.
-- (`0x67` **is identified**: it is the language
-  filter, and its value is the PS3 system language id — see §5. It has never been seen on a *search*
-  because every served `<step>` sets `Language="false"`, but it is on every session a host creates.)
-- The merge timer field mapping (inferred from timing).
-- What a server is *supposed* to do differently with the queryMode values — this server reads the
-  word and ignores it; how Ubisoft's backend varied its matching by `SearchStrategy` (the 1/2
-  versus 3/4 offset) is unknowable from the client alone.
 - The identity of the object whose `+12 == 1` selects `MetaJoinSessionRequest` over
   `FindSessionRequest` (§2), and that path's behaviour.
 - The exact call site issuing the pre-search `RetrieveGameSessionFromContact` (ruled out of PLAY
   NOW's flow at the dispatcher level; not pinned to `updateFriendsSequence`).
-- Whether **`MergeSystem` 2 or 3** is ever worth serving in a situation this project has not met.
-  What they select is established (Appendix B); the judgement that 1 is right for a sparse server is
-  *inferred* from the counts involved. (A trail through a keyed table at coordinator `+0x17C` was
-  followed and abandoned while chasing this: that table is the current sequence's step registry,
-  drained by `0x11fb08` into the description stacks, and has nothing to do with the field.)
-- Nothing about the join itself: it was observed working twice on 2026-08-25, once same-mode and
-  once cross-mode (see Appendix E).
+- The join itself. It has been *observed* working twice — once same-mode, once cross-mode, Appendix
+  E — but nothing of its internals has been read.
+
+### Established by inference, not by reading the code
+
+These have answers this document commits to, and the reasoning is in the appendices. They are listed
+so nobody mistakes an inference for a citation.
+
+- The merge timer field mapping, inferred from observed timing rather than from the parser.
+- That `MergeSystem` **1** is the right value for a sparse server. What 1, 2 and 3 select is
+  established (Appendix B); that 1 is *preferable* is inferred from the roster comparisons involved.
+  (A trail through a keyed table at coordinator `+0x17C` was followed and abandoned while chasing
+  this: that table is the current sequence's step registry, drained by `0x11fb08` into the
+  description stacks, and has nothing to do with the field.)
+
+### Not answerable from the client
+
+- What a server is *supposed* to do differently with the queryMode values. This server reads the word
+  and ignores it; how Ubisoft's backend varied its matching by `SearchStrategy` (the 1/2 versus 3/4
+  offset) cannot be recovered from a client that only sends it.
+
+### Answered, and where the answer is
+
+Kept as pointers because earlier revisions of this document listed them as unknown.
+
+| Was open | Answer | Where |
+|---|---|---|
+| What fills the rung plan | The served `<SearchParams>` block | §5 |
+| Why 01.05 runs four rungs and the disc build six | Only 01.05 has the parser; the disc plan stays empty and falls back to the counter ladder | §5 |
+| Why rung 2 searches a different band, not a wider one | `LevelRangeMinus="-1"` | §5 |
+| `0x67` | The language filter; the value is the PS3 system language id | §5, Appendix A |
+| `0x6B` | Not a mystery: a compiled-in literal 1 at both emit sites, an equality tag with nothing behind it | Appendix A |
+| Which task instance is live | There is only one, at coordinator `+0xBF0`; the constructor has a single call site | §5 |
 
 ## How this was established, and what it replaced
 

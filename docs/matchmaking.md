@@ -313,7 +313,9 @@ a mode the player chose and a mode the LCG drew are the same `0x6C` on the wire.
 
 ## Two clients, two ladders
 
-Queries split into two families that never mix, and the split is by client build, not by menu:
+Queries split into two families that never mix, and the split is by client build, not by menu.
+**They cannot mix**: `0x70` reads 0 on the disc build and 4 on 01.05, and it is a search criterion
+that is never relaxed, so neither build can ever see the other's sessions whatever the server does.
 
 | | 1.0 (disc) | 01.05 (update) |
 |---|---|---|
@@ -322,11 +324,19 @@ Queries split into two families that never mix, and the split is by client build
 | Rungs per burst | 6 | 4 |
 | Level band sequence | own → own ± 1 → full → full | own (`4/4`) → **`5/5`** → full (`0/6`) → full |
 
-The 01.05 second rung searches a *different* band exactly, not a widened one. **That is now
-explained**: step 2 of the served `<SearchParams>` carries `LevelRangeMinus="-1"` and
-`LevelRangePlus="+1"`, so its bounds are `band − (−1)` and `band + 1` — the band above, exactly, not
-a widening. Nothing about the client changed between builds; the ladder is data. `CreateSession` on 01.05 still
-carries `attr0x68`.
+**Both ladder rows are now explained, and the explanation is the same one.** The update added a
+parser the disc build does not have: the strings `SearchParams`, `LevelRangeMinus` and `UseNat`
+appear nowhere in the disc executable in any encoding. So 01.05 reads the `<SearchParams>` block out
+of the settings archive and walks one rung per `<step>` — four of them — while the disc build cannot
+read it, leaves its rung plan empty, and falls back to the compiled-in six-pass counter ladder. Both
+builds are served the same archive; only one can use it.
+
+That also explains the band sequence. Step 2 carries `LevelRangeMinus="-1"` and
+`LevelRangePlus="+1"`, so its bounds are `band − (−1)` and `band + 1`: the band *above*, exactly, not
+a widening. The disc build's `own ± 1` is the counter ladder's own compiled radius, an unrelated
+mechanism that happens to sit in the same position.
+
+`CreateSession` on 01.05 still carries `attr0x68`.
 
 ## What this means for this server
 

@@ -33,6 +33,12 @@ every file — not just the column that was known to be wrong — so a stale "fu
 column was already right: it summed to 18 at the time, matching the independently-maintained punch list later in
 this document, which is the cross-check that this recount is the trustworthy one.
 
+**Re-verified 2026-08-25** and still correct. That day moved two `quazal_types.ksy` rows in
+opposite directions — `0x67` from believed to fully understood (its value proven to be the PS3
+system language id), `0x70` from fully to believed (what sets its initial value turns out not to be
+known) — so the counts below are unchanged: a direct recount of the per-file table still gives 49
+rows, 36 / 10 / 3.
+
 | File | Total rows | Fully understood | Believed to be understood | Completely unknown |
 |---|---:|---:|---:|---:|
 | `prudp_packet.ksy` | 25 | 23 | 2 | 0 |
@@ -201,12 +207,12 @@ here; see the note at the top of this document about not re-litigating usage sit
 | enum `session_attribute` `0x68 country_index` | — | Fully understood | Game logic — ISO-3166 country index into the 111-pointer table at `0x21aa12c` ([0] is the empty string; 110 countries). | `.ksy` comment; `0x21aa12c`, `0x14d238` |
 | enum `session_attribute` `0x69 level_band_minimum` | — | Fully understood | Game logic — search bound on `0x66`. | `.ksy` comment |
 | enum `session_attribute` `0x6a level_band_maximum` | — | Fully understood | Game logic — search bound on `0x66`. | `.ksy` comment |
-| enum `session_attribute` `0x6b constant_one` | — | Fully understood | Game logic — a live equality filter that happens to have exactly one legal value; a session missing it matches nothing. | `.ksy` comment; `0x11b128` |
+| enum `session_attribute` `0x6b constant_one` | — | Fully understood | Game logic — a live equality filter with exactly one legal value; a session missing it matches nothing. Both emit sites build it from a compiled-in `li r4,1`, so there is no source behind it to identify. | `.ksy` comment; `0x11b128`; `0x15d7f0`, `0x15eb74` |
 | enum `session_attribute` `0x6c game_mode` | — | Believed to be understood | Game logic — plausible name; appears in both the create-session and search-criteria sets, no dedicated consumer citation. | `.ksy` comment |
 | enum `session_attribute` `0x6d required_free_slots` | — | Believed to be understood | Game logic — computed as `maxPlayers - N` and compared against free slots; the `.ksy` itself flags the name as possibly inverted and asks that the sense be re-derived before a matcher relies on it. | `.ksy` comment (explicit caveat); `0x14d4f8`, `0x14d63c` |
 | enum `session_attribute` `0x6e session_type` | — | Fully understood | Game logic — 0 ranked / 1 public / 2 private; independently confirms privacy is the slot split, not a flag. | `.ksy` comment; `0x14b7c8` |
 | enum `session_attribute` `0x6f session_flags` | — | Believed to be understood | Game logic — a host-owned, byte-wide flag word republished to participants when bit 0 changes; the mechanism is established but what bit 0 *means* in game terms is not. | `.ksy` comment; `0x13aa0f4`, `0x13a3b68` |
-| enum `session_attribute` `0x70 opaque_caller_value_2` | — | Fully understood | Game logic — twin of `0x64`; a caller-chosen word the constructor zeroes and nothing in the binary ever sets except by copying it back out of a joined session. Echo it; synthesising it makes every search miss. | `.ksy` comment (explicit) |
+| enum `session_attribute` `0x70 opaque_caller_value_2` | — | Believed to be understood | Game logic — twin of `0x64`; a caller-chosen word that rides on the session, is filtered on exactly, and propagates by being copied out of any session joined. **Echo it; synthesising it makes every search miss** — that much is certain. What is *not* known is what sets it initially: it reads 0 on the disc build and 4 on 01.05, and the writer of the 4 was not found, so a client of each build can never match the other. | `.ksy` comment; `0x15d880`, `0x15e2d4`, `0x15f964`, `0x15f7fc`–`0x15f82c` |
 
 ## `rmc_bodies.ksy`
 
@@ -523,6 +529,7 @@ list is in the per-file tables above.
 |---|---|---|
 | `quazal_types.ksy` | `gathering.participation_policy` | Names are the PC reference server's; only two of six values (1, 9) are confirmed as what the client itself writes |
 | `quazal_types.ksy` | `session_attribute 0x6d required_free_slots` | The `.ksy` itself flags the name as possibly inverted |
+| `quazal_types.ksy` | `session_attribute 0x70 opaque_caller_value_2` | What the server must do is certain (echo it); what sets its initial value in the client is not — 0 on the disc build, 4 on 01.05, writer unfound |
 | `rmc_bodies.ksy` | `get_rewards_request.offset/count/kind` | Purpose inferred from the one observed value each (0, 100, `"Code"`); never varied to confirm |
 | `rmc_bodies.ksy` | `news_channel_response.channel/name/locale/subscribable` | Values explicitly "taken from the reference server," not from this game's binary or a capture |
 | `rmc_bodies.ksy` | `sce_np_id.padding/unknown_opt/reserved` | Byte layout and Sony-assigned field roles confirmed against RPCS3's own `SceNpId` reconstruction, not this game's binary — nothing in this game's own client was found reading any of the three individually |
