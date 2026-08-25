@@ -1230,7 +1230,11 @@ types:
         type: quazal_types::string_list
         doc: |
           The player and their friends, by name. A name with nothing on the
-          board gets no row in the reply rather than an invented one.
+          board gets no row in the reply rather than an invented one, and
+          that is established as safe, not assumed: the client's friends
+          completion (0x2772ac) never revisits this list -- the rows are
+          whatever arrived, and the only name it searches for is the local
+          player's own, to learn their position.
 
   read_stats_leaderboard_response:
     doc: |
@@ -1255,25 +1259,44 @@ types:
         doc: |
           One container per row, best first, one entry (the board's
           statistic) per container. The entry's rank field is the row's own
-          1-based leaderboard ordinal, and the run of rows must be contiguous
-          in rank: the ME completion places the received window from row 0's
-          rank plus the row COUNT alone (0x276e84-0x276ea8), never reading
-          the other rows' rank fields, while the screen numbers each row by
-          its own field. A gap between those two makes the screen and the
-          paging disagree.
+          1-based leaderboard ordinal.
+
+          On methods 4 and 5 the run of rows must be contiguous in rank: the
+          ME completion places the received window from row 0's rank plus
+          the row COUNT alone (0x276e84-0x276ea8), never reading the other
+          rows' rank fields, while the screen numbers each row by its own
+          field. A gap between those two makes the screen and the paging
+          disagree.
+
+          On method 6 the ranks need not be contiguous but must be non-zero:
+          the friends completion sorts the rows by the field itself
+          (ascending insertion sort, 0x2773a0) and derives each row's
+          position, silently dropping any zero-ranked row (0x277364). Dense
+          within the named set and whole-board ranks are therefore both
+          structurally sound; the field is the sort key and the number the
+          screen prints.
       - id: board_total
         type: u4
         doc: |
-          The total number of rows on the board. Established, upgraded from
-          the earlier proximity inference: it is decoded through a pointer
-          into the screen's per-board cache record at +156, and its one found
-          consumer is the ME completion at 0x276e9c, which clamps the
-          recorded coverage of a by-player reply against it -- so on that
-          reply it must be at least the last rank served, or the clamp
-          re-creates the hang described on the method 5 request. For method 6
-          this server counts only the named set's rows; whether the retail
-          service sent the set's size or the worldwide total was never
-          observed.
+          The total number of rows on the board -- on methods 4 and 5.
+          Established, upgraded from the earlier proximity inference: it is
+          decoded through a pointer into the screen's per-board cache record
+          at +156, and the ME completion at 0x276e9c clamps the recorded
+          coverage of a by-player reply against it -- so on that reply it
+          must be at least the last rank served, or the clamp re-creates the
+          hang described on the method 5 request.
+
+          On method 6 it is NOT a total to the client at all: the friends
+          completion copies it straight into the cache window's end
+          (0x2774c8, the value the broker's serve check at 0x265238 tests
+          the visible page against) and then overwrites the +156 total with
+          its own count of the rows it kept (0x2774e0). So on that method
+          the field is purely a coverage claim -- it must reach the end of
+          the deepest 10-row page the rows occupy, or every FRIENDS board
+          hangs on the swallowed-refetch trap -- and what the screen shows
+          as the total is client-computed and immune to it. Zero is safe
+          only alongside zero rows, whose empty path never consults
+          coverage.
 
   # ---------------------------------------------------------------- 0x72
   # ContactsExtensions

@@ -151,10 +151,13 @@ r10,r20,156` at update `0x2658c8` and `0x265988`), and its one found consumer is
 completion at update `0x276e9c`, which uses it as the **ceiling when recording how far down the
 board the reply reached** (see "The ME button"). So it is the total number of rows on the board,
 and on the ME read it is load-bearing: a value smaller than the last rank served clamps the
-client's recorded coverage below the page it wants, which is the hang. What was earlier read
-nearby as a page-stepping consumer (`lwz r9,160(r25)` at update `0x265918`) is a different field:
-+160 is the **player's own rank**, cached per board (see below). `ref/acb-rdv` writes the same
-shape and answers an empty list with 0, which corroborates the shape and nothing else.
+client's recorded coverage below the page it wants, which is the hang. On **method 6** the same
+slot is consumed differently again: the friends branch of that completion copies it straight into
+the window end (`0x2774c8`) and overwrites the total with its own row count (`0x2774e0`), so
+there it is purely a coverage claim — see "The FRIENDS reply". What was earlier read nearby as a
+page-stepping consumer (`lwz r9,160(r25)` at update `0x265918`) is a different field: +160 is the
+**player's own rank**, cached per board (see below). `ref/acb-rdv` writes the same shape and
+answers an empty list with 0, which corroborates the shape and nothing else.
 
 ### The screen fetches three parts per row, and a missing part crashes the client
 
@@ -305,6 +308,46 @@ established (see "The trailing `u32`"), and the earlier reading of method 4's `f
 "the page" was the broker's fetch window, not the screen's — the screen's page is 10 rows and the
 wire asks for the window `[start−10, start+count+9]`.
 
+### The FRIENDS reply: the same trap through a different field
+
+Read after every FRIENDS board hung the same way ME had — one method 5, one method 6, answer
+delivered, screen stuck — while WORLDWIDE and the fixed ME worked. The method 6 fetch shares the
+window completion (`0x276ddc`); the filter byte saved from the request (`+14744` = 1) routes it to
+a friends branch at `0x2772ac`–`0x277614`, which does something different with the reply:
+
+1. **It sorts the rows itself**, ascending by each row's rank field (insertion sort,
+   `0x2773a0`–`0x277498`), and **silently drops any row whose rank is zero** (`0x277364`). So the
+   reply's ranks must be non-zero, but their order and their basis — dense within the named set or
+   each friend's whole-board rank — are structurally interchangeable: the field is the sort key
+   and the number the screen prints, and positions are derived client-side. Dense versus worldwide
+   is a display difference only (which one retail sent is still not observed).
+2. **It never revisits the request's name list.** The rows are whatever arrived; the only name it
+   searches for is the local player's own (profile name via `0x13f5380`, compared at `0x277544`)
+   to store their position as the own-rank field (+160). A friend with no standing is correctly
+   absent — no placeholder seat is needed or looked for, which is what a retail server must have
+   answered constantly and why the seat-every-name idea was rightly rejected.
+3. **The trailing `u32` is not a total to this branch.** It is copied straight into the cache
+   window's end — `+148 = u32`, at `0x2774c8` — with `+144` hardcoded to 1 (`0x2774d4`), and the
+   board-total slot `+156` is then **overwritten with the client's own count of the rows it
+   kept** (`0x2774e0`). So on method 6 the `u32`'s only function is "how far down the board this
+   reply covers", and the total the screen paginates on is client-computed and immune to the
+   claim.
+
+Then the branch rejoins the common path: freshness stamped, broker re-entered with the saved
+request, in-flight cleared only afterwards (`0x277138`). Which is the hang: this server answered
+with `u32` = row count (2), the re-entered broker demanded `1+10−1 ≤ +148` before serving
+(`0x265238`), missed, and its refetch was swallowed by the still-set in-flight flag — the ME trap
+again, reached through the coverage field instead of the row count. The later re-asks the log
+shows (the screen re-queues after ~30–40 s) fail identically, which is why FRIENDS never draws
+rather than deadlocking silently.
+
+What this server therefore serves for method 6: the named subset that exists, dense non-zero
+ranks, and the trailing `u32` as a **coverage claim** — the row count rounded up to the end of its
+10-row page (established page size for this build's screens; that it governs the friends serve too
+is the same broker check, so established). An empty set claims 0: the completion's empty path
+(`0x27722c` → `0x25ea24`) clears the list and fires the data-ready event without consulting
+coverage, so an empty friends board draws cleanly.
+
 ## An empty board is safe to ship
 
 - A **success reply with an empty list** is benign at every layer read: the list reader writes an
@@ -419,13 +462,17 @@ exactly; the choices the evidence did not force are these, each marked in the co
   ranks as zero; what the client's own division would do with one was not established, so the value
   chosen is the one a player with nothing recorded has anyway.
 - **Ranks are dense, 1-based ordinals** — row position on the board — and method 6's are dense
-  within the named set, which is what keeps the paging arithmetic sound on a screen that shows only
-  those rows. Whether the retail service instead carried each friend's worldwide rank was not
-  observed.
+  within the named set. For method 6 that is now established to be a safe choice rather than a
+  load-bearing one: the client sorts the rows by the field and derives positions itself, so dense
+  and whole-board ranks differ only in what the screen prints (see "The FRIENDS reply"). Whether
+  the retail service carried each friend's worldwide rank was not observed. A zero rank is never
+  served: method 6's completion silently drops such a row.
 - **The trailing `u32` is served as the total number of rows on the board** — now established,
-  see "The trailing `u32`" — except on the ME window, where it is raised to the window's last rank
-  when the board is smaller, because the client clamps its recorded coverage to it and a truthful
-  smaller value re-creates the hang.
+  see "The trailing `u32`" — except where the client reads it as coverage rather than a total: on
+  the ME window it is raised to the window's last rank when the board is smaller (the completion
+  clamps recorded coverage to it), and on method 6 it is the coverage claim outright — the row
+  count rounded up to its page's end — because the friends completion copies it straight into the
+  window end and replaces the total with its own row count (see "The FRIENDS reply").
 - **Method 5 with `count > 1` is served as the padded scroll-to-me window** specified under "The
   ME button": from ten ranks above the player, through their page's end, blank placeholder rows
   past the board's true bottom, and a named placeholder seat for a player not on the board.
