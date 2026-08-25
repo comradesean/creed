@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/comradesean/acb-server/internal/qtypes"
@@ -218,13 +219,18 @@ func byNames(stat, part uint32, names ...string) []byte {
 }
 
 // lbRow is one decoded leaderboard container, reduced to what the tests
-// assert on.
+// assert on. part and value are the row's first part -- the ranked one, which
+// leads every column set -- and parts is everything the row carries, in the
+// order written, because the client's screen fetches its columns from the row
+// by part identifier and a missing one is a client crash, not a blank cell.
 type lbRow struct {
 	principal uint32
 	name      string
 	rank      uint32
 	part      uint8
 	value     uint32
+	parts     []uint8
+	values    map[uint8]uint32
 }
 
 // readLeaderboard decodes a reply the way the client's container reader does
@@ -265,14 +271,11 @@ func readLeaderboard(t *testing.T, body []byte) ([]lbRow, uint32) {
 
 		parts, err := r.ListLen()
 		fatal("a part count", err)
-		if parts != 1 {
-			t.Fatalf("container %d holds %d parts, want the ranked one", i, parts)
+		if parts < 1 {
+			t.Fatalf("container %d holds no parts; the screen has nothing to fetch", i)
 		}
-		row.part, err = r.U8()
-		fatal("a part identifier", err)
-		row.value, err = r.U32()
-		fatal("a value", err)
-		// The rest of the first variant, the policy byte, then the two
+		row.values = make(map[uint8]uint32, parts)
+		// The rest of a variant after its i32, the policy byte, then the two
 		// variants nothing consumes.
 		skipValueTail := func() {
 			_, err = r.U64()
@@ -284,14 +287,23 @@ func readLeaderboard(t *testing.T, body []byte) ([]lbRow, uint32) {
 			_, err = r.U8()
 			fatal("a type tag", err)
 		}
-		skipValueTail()
-		_, err = r.U8()
-		fatal("the policy byte", err)
-		for skip := 0; skip < 2; skip++ {
-			_, err = r.U32()
-			fatal("a variant integer", err)
+		for p := 0; p < parts; p++ {
+			id, err := r.U8()
+			fatal("a part identifier", err)
+			value, err := r.U32()
+			fatal("a value", err)
 			skipValueTail()
+			_, err = r.U8()
+			fatal("the policy byte", err)
+			for skip := 0; skip < 2; skip++ {
+				_, err = r.U32()
+				fatal("a variant integer", err)
+				skipValueTail()
+			}
+			row.parts = append(row.parts, id)
+			row.values[id] = value
 		}
+		row.part, row.value = row.parts[0], row.values[row.parts[0]]
 		_, err = r.U64()
 		fatal("the timestamp", err)
 		rows = append(rows, row)
@@ -465,5 +477,78 @@ func TestDerivedBoardWithAZeroDivisor(t *testing.T) {
 			t.Errorf("row %d is %q with %d, want %q with %d",
 				i, rows[i].name, rows[i].value, w.name, w.value)
 		}
+	}
+}
+
+// Every row must carry every part the board's screen fetches -- the client
+// looks each column up by part identifier and dereferences the result without
+// a null check (update 0x436610), so a row served with only the ranked part
+// crashes it. The column sets are the client's own board-to-parts table
+// (update 0x246ab8, templar override at 0x436360); the ranked part leads each
+// set. A part the player never recorded still gets a row, as zero -- the
+// templar boards fetch parts 6 and 7, which no submission ever carries.
+func TestLeaderboardRowsCarryEveryColumnTheScreenFetches(t *testing.T) {
+	boards := []struct {
+		stat, part uint32
+		columns    []uint8
+	}{
+		{11, 2, []uint8{2, 1, 3}},     // ALL-TIME SCORE
+		{11, 3, []uint8{3, 1, 4}},     // AVERAGE SCORE PER SESSION
+		{11, 12, []uint8{12, 1, 15}},  // KILLS/DEATHS RATIO
+		{11, 4, []uint8{4, 5, 13}},    // BEST SESSION SCORE
+		{11, 25, []uint8{25, 24, 28}}, // CHASE AND ESCAPE
+		{11, 13, []uint8{13, 16, 22}}, // KILLS
+		{11, 17, []uint8{17, 18, 19}}, // STUNS
+		{3, 1, []uint8{1, 6, 2, 7}},   // TEMPLAR GRADE, FREE FOR ALL MODES
+	}
+
+	// One player with a few raw counters; most columns have no recorded row
+	// and must still be served, as zero.
+	h := standingsOf(PlayerStanding{Principal: 1, Name: "comradesean",
+		Parts: map[uint8]uint32{
+			PartAllTimeScore:   1200,
+			PartSessionsPlayed: 4,
+		}})
+
+	for _, b := range boards {
+		rows, _ := readLeaderboard(t, dispatchLeaderboard(t, h,
+			MethodPlayerStatsLeaderboardByRange, byRange(b.stat, b.part, 1, 20)))
+		if len(rows) != 1 {
+			t.Fatalf("board (%d, %d): got %d rows, want the one player", b.stat, b.part, len(rows))
+		}
+		row := rows[0]
+		if !slices.Equal(row.parts, b.columns) {
+			t.Errorf("board (%d, %d) carries parts %v, want the screen's columns %v",
+				b.stat, b.part, row.parts, b.columns)
+		}
+	}
+
+	// A derived column is computed from the raw counters, not read as stored:
+	// board (11, 2)'s third column is part 3, score per session, and this
+	// player's is 1200/4 in the client's hundredths.
+	rows, _ := readLeaderboard(t, dispatchLeaderboard(t, h,
+		MethodPlayerStatsLeaderboardByRange, byRange(11, 2, 1, 20)))
+	if got := rows[0].values[3]; got != 30000 {
+		t.Errorf("part 3 is %d, want 1200/4 in hundredths = 30000", got)
+	}
+	if got := rows[0].values[1]; got != 0 {
+		t.Errorf("part 1 is %d, want the unrecorded part served as zero", got)
+	}
+}
+
+// A part outside the client's board table names a screen we have never seen,
+// so there is no column set to invent: the reply carries the ranked part
+// alone, exactly as before.
+func TestUnknownBoardCarriesTheRankedPartAlone(t *testing.T) {
+	h := standingsOf(PlayerStanding{Principal: 1, Name: "comradesean",
+		Parts: map[uint8]uint32{9: 7}})
+
+	rows, _ := readLeaderboard(t, dispatchLeaderboard(t, h,
+		MethodPlayerStatsLeaderboardByRange, byRange(11, 9, 1, 20)))
+	if len(rows) != 1 {
+		t.Fatalf("got %d rows, want 1", len(rows))
+	}
+	if !slices.Equal(rows[0].parts, []uint8{9}) || rows[0].value != 7 {
+		t.Errorf("row carries %v with value %d, want just part 9 with 7", rows[0].parts, rows[0].value)
 	}
 }

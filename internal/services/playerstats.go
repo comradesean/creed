@@ -264,9 +264,8 @@ func (h *HermesPlayerStats) readPlayerStats(ctx *rmc.Context, req *rmc.Message) 
 			// the row numbering and the paging arithmetic.
 			//
 			// ReadPlayerStats itself never calls that accessor, so zero is
-			// correct here -- there is no page and no rank. It would be wrong
-			// for the leaderboard methods, which we do not implement: zero
-			// there collapses the paging maths.
+			// correct here -- there is no page and no rank. The leaderboard
+			// methods populate it; zero there collapses the paging maths.
 			w.U32(0)
 
 			// A float, not an integer: the client loads it with lfs at
@@ -332,6 +331,15 @@ func (h *HermesPlayerStats) readPlayerStats(ctx *rmc.Context, req *rmc.Message) 
 // column being ranked. The reply is a qlist of containers -- one per row, best
 // first -- and then one u32.
 //
+// Each row must carry more than the ranked part. The screen prints three
+// columns per row, and it fetches each column's part from the row's decoded
+// record by identifier, through a lookup (update 0x140aab8) that returns null
+// for a part the record does not hold -- and its caller dereferences the
+// result without checking (the getter call at update 0x436610, faulting at
+// 0x13d55b4 on address 0x8). A row served with only the ranked part therefore
+// crashes the client the moment the board is drawn. boardParts is the column
+// table, read out of the client's own board-to-parts mapper.
+//
 // Two readings here are inferred from proximity rather than established, and
 // one console session with these handlers live would settle both:
 //
@@ -348,12 +356,15 @@ func (h *HermesPlayerStats) readPlayerStats(ctx *rmc.Context, req *rmc.Message) 
 // Under -probe-stats both are made distinctive -- ranks are offset by 40 and
 // the total reads 77 -- so one look at the screen names each field's consumer.
 
-// boardRow is one row of an assembled leaderboard: a player and the figure the
-// board ranks them by.
+// boardRow is one row of an assembled leaderboard: a player, the figure the
+// board ranks them by, and everything they have recorded of the board's
+// statistic -- kept because the reply must carry each column the screen will
+// fetch from the row, not just the ranked figure.
 type boardRow struct {
 	Principal uint32
 	Name      string
 	Value     uint32
+	Parts     map[uint8]uint32
 }
 
 // assembleBoard ranks everyone who has recorded the statistic by the part the
@@ -377,7 +388,7 @@ func (h *HermesPlayerStats) assembleBoard(ctx *rmc.Context, stat uint32, part ui
 
 	rows := make([]boardRow, 0, len(standings))
 	for _, p := range standings {
-		rows = append(rows, boardRow{p.Principal, p.Name, boardValue(part, p.Parts)})
+		rows = append(rows, boardRow{p.Principal, p.Name, boardValue(part, p.Parts), p.Parts})
 	}
 
 	// Best first. Ties break toward the longer-standing account, because the
@@ -449,10 +460,56 @@ func average(a, b uint32) uint32 {
 	return uint32((uint64(a)*2 + uint64(b)) / (uint64(b) * 2))
 }
 
+// boardParts is every part the client will fetch from a row of the board
+// ranked by the given part: the columns its screen prints. Serving fewer is
+// not a cosmetic gap -- a fetch that misses returns null and the screen
+// dereferences it, which kills the client (see the section comment).
+//
+// The table is the client's own, read from the update build. The board-to-
+// parts mapper at 0x246ab8 (jump table 0x246ae0) maps each board index to
+// three part identifiers -- the ranked part and its two companion columns --
+// and the screen-fill routine at 0x4362c0 overrides the first to part 6 for
+// the four templar-grade boards (the stores at 0x436360-0x436364, taken when
+// the selected board index is 7 through 10). The mapper is keyed by board
+// index, which the server never sees; keying this table by the ranked part
+// instead is sound because every board's ranked part is distinct, and the
+// same parts serve both menus -- only the statistic differs between them
+// (observed on the wire 2026-08-24, docs/leaderboards.md).
+//
+// The ranked part leads each set so the row remains self-describing even
+// where the screen does not fetch it -- the templar boards rank by part 1 and
+// print parts 6, 2 and 7.
+//
+// A part outside this table names a board this client does not have, so
+// there is no column set to serve; the ranked part alone is the honest
+// answer, and what an unknown screen would fetch is not determined.
+func boardParts(part uint8) []uint8 {
+	switch part {
+	case 2: // ALL-TIME SCORE
+		return []uint8{2, 1, 3}
+	case 3: // AVERAGE SCORE PER SESSION
+		return []uint8{3, 1, 4}
+	case 12: // KILLS/DEATHS RATIO
+		return []uint8{12, 1, 15}
+	case 4: // BEST SESSION SCORE
+		return []uint8{4, 5, 13}
+	case 25: // CHASE AND ESCAPE
+		return []uint8{25, 24, 28}
+	case 13: // KILLS
+		return []uint8{13, 16, 22}
+	case 17: // STUNS
+		return []uint8{17, 18, 19}
+	case 1: // the four TEMPLAR GRADE boards, statistics 3/13/23/33
+		return []uint8{1, 6, 2, 7}
+	}
+	return []uint8{part}
+}
+
 // writeLeaderboard encodes rows as the reply all three leaderboard methods
-// share: a qlist of the same container readPlayerStats writes -- one entry,
-// one part, carrying the board's statistic, the row's rank and the ranked
-// figure -- then the one u32 the leaderboard methods append.
+// share: a qlist of the same container readPlayerStats writes -- one entry
+// carrying the board's statistic, the row's rank and every part the screen
+// will fetch from it (boardParts) -- then the one u32 the leaderboard methods
+// append.
 //
 // firstRank is the 1-based rank of rows[0]; the rows are contiguous, so each
 // subsequent row is one deeper. total is the number of rows on the whole
@@ -460,26 +517,26 @@ func average(a, b uint32) uint32 {
 // board.
 func (h *HermesPlayerStats) writeLeaderboard(rows []boardRow, firstRank int, stat uint32, part uint8, total int) []byte {
 	now := qtypes.PackDateTime(time.Now().UTC())
+	parts := boardParts(part)
 
 	w := qtypes.NewWriter()
 	w.ListLen(len(rows))
 	for i, row := range rows {
-		// Zero, not the player's real principal, and this is load-bearing.
+		// Zero, not the player's real principal.
 		//
-		// It was first written the other way, on a static reading that found
-		// no NpId retrieval pass on the leaderboard completions and concluded
-		// the two were equally safe. The client disagreed: served real
-		// principals it answered every leaderboard reply with
-		// SonyNP.LookupSceNpIds naming exactly those players, and then died
-		// formatting a row -- a null read at 0x8, the variant getter at
-		// 0x13d55b4 called with the record it wanted missing. A negative from
-		// a search is not the same as an absence.
+		// The rows first carried real principals, on a static reading that
+		// found no NpId retrieval pass on the leaderboard completions and
+		// concluded the two were equally safe. The client disagreed: it
+		// answered every such reply with SonyNP.LookupSceNpIds naming exactly
+		// those players. A negative from a search is not the same as an
+		// absence. (That lookup was not what crashed the screen -- the
+		// missing column parts were, see boardParts -- but it is a round trip
+		// per page that buys nothing: the container already carries the name
+		// the row draws.)
 		//
-		// The lookup is answerable now (see cmd/acbserver's resolver), so this
-		// could carry the real principal again. It does not, because the
-		// container already carries the name the row draws, so a principal
-		// buys nothing here and costs a round trip per page whose failure mode
-		// is a crash.
+		// The lookup is answerable now (see cmd/acbserver's resolver), so
+		// this could carry the real principal again. Zero stays because the
+		// principal has no consumer here beyond triggering that lookup.
 		w.U32(0)
 		w.String(row.Name)
 
@@ -500,12 +557,18 @@ func (h *HermesPlayerStats) writeLeaderboard(rows []boardRow, firstRank int, sta
 		// The float readPlayerStats documents: decoded and never stored.
 		w.Float(0)
 
-		w.ListLen(1)
-		w.I8(int8(part))
-		writeStatValue(w, statValue{Value: row.Value})
-		w.I8(writePolicy(stat))
-		writeStatValue(w, statValue{})
-		writeStatValue(w, statValue{})
+		// Every column the screen will fetch from this row, the ranked part
+		// included. Column values go through boardValue so a derived column
+		// -- a ratio or an average -- shows the same figure the client's own
+		// recompute would produce from the raw counters.
+		w.ListLen(len(parts))
+		for _, p := range parts {
+			w.I8(int8(p))
+			writeStatValue(w, statValue{Value: boardValue(p, row.Parts)})
+			w.I8(writePolicy(stat))
+			writeStatValue(w, statValue{})
+			writeStatValue(w, statValue{})
+		}
 
 		w.U64(now)
 	}
