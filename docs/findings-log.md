@@ -1536,3 +1536,29 @@ serving 1.
 A lead recorded from an earlier cut-short run — a keyed table at coordinator `+0x17C` — was followed
 and is a wrong turn: it is the current sequence's step registry, drained by `0x11fb08` into the
 description stacks.
+
+## The rung plan is never built: a static reading overturned by four memory reads — 2026-08-25
+
+A detailed static analysis concluded that 01.05 runs a **table-driven ladder** — a vector of 12-byte
+rung descriptors at task `+0x20` — and that the older counter machinery survived only as
+dead-in-practice fallback. The give-up block does branch on that vector's count
+(`0x163030`/`0x163038`, `bne 0x1630c8` at `0x163040`), and the table path it selects is real code.
+
+**It never runs.** Read live in RPCS3 at the coordinator's `+0xC14` (the count word), on the
+operator's console: zero at the multiplayer menu, zero on first entry to the issue routine
+`0x15e9a4`, and still zero during "SEARCHING FOR ABSTERGO AGENTS". The branch is never taken and the
+plan is never populated, so the **counter** path is what produces the observed four searches — the
+opposite of the conclusion.
+
+The reading was internally consistent and wrong for one reason: it inferred which branch ran from
+the shape of the code rather than from the value that selects it. Nothing in the disassembly says
+the vector is empty; only the machine does. Four memory reads settled what a long trace could not.
+
+Two consequences. The open question "what fills the rung plan" was chasing something that does not
+happen and is withdrawn. And the rung count is **open again**: the counter is initialised to 5 and
+decremented before each search, continuing while positive, which is five searches, not four. Two
+byte-flag guards before the decrement (`0x15e9e0`, `0x15e9f0`) are the untraced candidates.
+
+Method note, worth generalising: where a static reading turns on a runtime value — a count, a flag,
+a mode — the value is worth reading off the machine before building on the branch it selects. RPCS3
+exposes memory directly, and this project's own `uplay-live-read.md` documents the technique.

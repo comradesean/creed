@@ -237,32 +237,30 @@ A search that finds nothing is re-issued with something given up, until the clie
 patience and hosts instead. **There are two ladders in this client, and the one that runs on 01.05
 is not the one the disc build documented.**
 
-### The rung plan: what actually decides the length
+### Which ladder actually runs — settled at the console, against a static reading
 
-The task carries a **vector of 12-byte rung descriptors** — pointer at task `+0x20`, packed
-capacity/count at `+0x24`, the count in bits 16–29 of that word (the vector idiom used throughout
-this binary; extracted at `0x163038` and `0x15ea1c`). Call it the **rung plan**.
+The task carries **two** ways to run a ladder, and a static read of this code concluded the wrong one
+was live. **Observed on the console, 2026-08-25:** the alternative is never used.
 
-**When the plan is non-empty it replaces the counter entirely.** The issue routine checks the count
-(`0x15ea1c`–`0x15ea34`); if non-zero it bypasses the inline criteria construction and calls the
-query builder `0x15dfe4`, which indexes the plan by the pass index at task `+0x160`
-(`entry = [+0x20] + index × 12`, the multiply at `0x15e194`–`0x15e1a4`) and shapes that pass's level
-criteria from the entry: byte `+3` chooses exact band or radius, words `+4`/`+8` are the down and up
-radii (emitted as `0x69` at `0x15e27c` and `0x6A` at `0x15e298`), bytes `+1`/`+2` select alternate
-band policies.
+The task holds a vector of 12-byte rung descriptors — pointer at task `+0x20`, packed
+capacity/count at `+0x24`, count in bits 16–29 (`ld r0,32(r30); rldicl r9,r0,48,50` at
+`0x163030`/`0x163038`). When that count is non-zero the give-up block branches to a table-driven
+path (`bne 0x1630c8` at `0x163040`) that indexes the plan by the pass index at `+0x160` and shapes
+each pass's level criteria from the entry.
 
-And the give-up block continues **only while the pass index is below `count − 1`**
-(`0x1630c8`–`0x1630d8`). The index starts at −1 (`0x15f8b0`) and is pre-incremented per search, so a
-burst runs **exactly as many searches as the plan has entries**. Four observed searches means a plan
-of four entries — which is also what produces the observed band sequence `4/4 → 5/5 → 0/6 → 0/6`, a
-shape the disc build's compiled table cannot make.
+**That count is zero at every point in a live queue.** Read directly in RPCS3 at the operator's
+coordinator `+0xC14`: zero at the multiplayer menu, zero when the issue routine `0x15e9a4` is first
+entered, and still zero during "SEARCHING FOR ABSTERGO AGENTS". So the branch at `0x163040` is never
+taken, the plan is never built, and **the counter path below is what produces the observed
+searches** — the opposite of what a static reading of this code concluded.
 
-> **Decision 5 — how hard to widen the search?** Entirely the client's, from a plan built in memory.
-> **This server does not control the rung count**, and no served value changes it.
+Worth keeping as a caution: that reading was detailed, internally consistent, and wrong, because it
+inferred which branch ran from the shape of the code rather than from the value that selects it. One
+memory read settled it.
 
-### The counter ladder, which survives as a fallback
+### The counter ladder — the one that runs
 
-When the plan is empty, the older machinery runs: a counter initialised to 5 (`0x15f8c8`, task
+A counter initialised to 5 (`0x15f8c8`, task
 `+0x110`), **decremented before each search** (`0x15e9f4`–`0x15ea00`) — so it budgets **five**
 searches, at counter values 4, 3, 2, 1, 0, not six. Along that path two `communityinfo` fields gate
 individual rungs, and they run **value 1 = run the rung, value 0 = skip it**:
@@ -740,14 +738,12 @@ candidate, and the merge found it.
   `FindSessionRequest` (§2), and that path's behaviour.
 - The exact call site issuing the pre-search `RetrieveGameSessionFromContact` (ruled out of PLAY
   NOW's flow at the dispatcher level; not pinned to `updateFriendsSequence`).
-- **What fills the rung plan.** §5 establishes that the ladder's length is the number of entries in
-  the task's rung-plan vector, and that four were present. The code that *appends* those entries was
-  not found: the task is embedded at coordinator `+0xBF0` (`0x124c68`), its constructor `0x15d2ac`
-  initialises the vector **empty** (`0x15d2ec`), and the destructor tears down 12-byte entries — so
-  they are appended at runtime between construction and the first search. The re-issue branch
-  (`0x163120`) and the request execute (`0x15f998`) were both walked and neither writes it. **Next
-  step:** a watchpoint on coordinator `+0xC14` (task `+0x24`, the vector's count word) in RPCS3
-  during boot-to-menu would close it in one session.
+- **Why four searches and not five.** The ladder runs on the counter (above), which is initialised
+  to 5 (`0x15f8c8`) and decremented before each search (`0x15e9f8`), continuing while it is positive
+  (`0x163048`–`0x163058`) — arithmetic that yields five searches, where four are consistently
+  observed. Two byte-flag guards sit before the decrement (`0x15e9e0` and `0x15e9f0`, diverting to
+  `0x15f0a0`/`0x15f0c0`) and are the obvious place for the missing pass to go; neither was traced.
+  The rung plan is **not** the answer — it is never built (see §5).
 - Whether **`MergeSystem` 2 or 3** is ever worth serving in a situation this project has not met.
   What they select is established (Appendix B); the judgement that 1 is right for a sparse server is
   *inferred* from the counts involved. (A trail through a keyed table at coordinator `+0x17C` was
