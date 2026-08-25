@@ -369,8 +369,10 @@ types:
     seq:
       - id: code
         type: u4
-      - id: token
+      - id: description
         type: quazal_types::qstring
+        doc: |
+          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. A human-readable reason. Decoded and dropped by this client, which reads the numeric code instead.
         doc: Read by nothing. Carried because the structure has the field.
 
   ubi_account_result:
@@ -424,8 +426,10 @@ types:
         type: quazal_types::qstring
       - id: language
         type: quazal_types::qstring
-      - id: flag
+      - id: html_version
         type: u1
+        doc: |
+          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. Selects whether the text comes back as HTML rather than plain. Observed as 0, so this server answers with plain text.
         doc: |
           Observed as 0. What it selects is not established. Checked again
           2026-08-22: no "Privacy" or "TermsOfUse" string exists anywhere in
@@ -443,8 +447,10 @@ types:
       wording them distinctly and seeing which appeared. What the other two are
       for is unknown, so all three carry the same document.
     seq:
-      - id: first
+      - id: locale_code
         type: quazal_types::qstring
+        doc: |
+          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. The locale the text is in. Must be non-empty, which is why it was noticed before it was understood.
         doc: |
           Checked again 2026-08-22: no "Privacy" string exists in EBOOT.elf to
           anchor a decoder search from (see ubi_privacy_request.flag), and a
@@ -455,11 +461,15 @@ types:
           per-class readers reused across several reply shapes, and telling
           them apart needs either RTTI/vtable recovery or a live capture, not
           more static grepping. Still unknown; live-capture candidate.
-      - id: second
+      - id: content
         type: quazal_types::qstring
+        doc: |
+          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. The text itself -- the string this project had already established is the one rendered on screen, which is the check that the mapping is the right way round.
         doc: The one that is displayed.
-      - id: third
+      - id: storing_info_question
         type: quazal_types::qstring
+        doc: |
+          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. The consent question shown beside the text. Must be non-empty.
         doc: Same status as `first`; see that field's note.
 
   ubi_name_request:
@@ -623,13 +633,17 @@ types:
         doc: Quoted back from the request; the client matches on it.
       - id: recipient_type
         type: u4
-      - id: publisher
+      - id: parent_id
         type: u4
+        doc: |
+          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. This slot is the message's parent identifier, not a principal -- the sender is the next field. Sent as zero: a news item has no parent.
         doc: |
           A principal identifier. Ours sends the caller's own, because that is
           one the client can certainly resolve if it ever tries.
-      - id: unknown_5
+      - id: sender_principal
         type: u4
+        doc: |
+          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. The publishing principal. Was recorded here as unknown and sent as zero while the caller's own principal went into the parent slot above; the two are now the right way round.
         doc: |
           Not understood. Sent as zero, which works. If it turns out to be a
           time, zero dates it to 1970. Checked again 2026-08-22: read by the
@@ -653,11 +667,15 @@ types:
           the server's news file authors; those are refused at load if they
           are in the future. Confirmed on console 2026-08-24: three items
           dated 22/08, 23/08 and 24/08 drew those three dates.
-      - id: unknown_7
+      - id: life_time
         type: u4
+        doc: |
+          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. A lifetime. Sent as zero, which the title menu accepts; nothing here reads it.
         doc: Not understood; see unknown_5, including the 2026-08-22 recheck.
-      - id: unknown_8
+      - id: flags
         type: u4
+        doc: |
+          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. A flag word. Sent as zero; no consumer found in this build.
         doc: Not understood; see unknown_5, including the 2026-08-22 recheck.
       - id: text
         type: quazal_types::qstring
@@ -1479,11 +1497,15 @@ types:
       - id: count
         type: u4
         doc: Observed as 100.
-      - id: kind
+      - id: sort_expression
         type: quazal_types::qstring
+        doc: |
+          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. How the server should order the reply. The literal 'Code' this client always sends is a sort key, which is what makes the observed value make sense.
         doc: Observed as the literal "Code".
-      - id: identifier
+      - id: culture_name
         type: quazal_types::qstring
+        doc: |
+          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. The culture to localise the reply into. This project never characterised its value; the name is adopted on the structure match alone.
         doc: |
           No purpose established. Checked again 2026-08-22: there is no DDL
           tree for UplayWin in any binary (confirmed in binaries.md), so the

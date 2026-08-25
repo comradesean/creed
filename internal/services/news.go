@@ -393,12 +393,17 @@ func newsPublishedAt(item NewsItem) uint64 {
 // same inherited reader (`0x1417378` in `mp_scimitar_fin.elf`), so the two
 // replies must agree about every field or the same item would describe itself
 // differently on the two calls.
-func (n *News) writeHeaderFields(w *qtypes.Writer, id, recipient, recipientType, publisher uint32, item NewsItem) {
+func (n *News) writeHeaderFields(w *qtypes.Writer, id, recipient, recipientType, sender uint32, item NewsItem) {
 	w.U32(id)
 	w.U32(recipient)
 	w.U32(recipientType)
-	w.U32(publisher)
+	// Parent identifier, then the sending principal. These were the other way
+	// round until the two slots were named -- see news_header in
+	// protos/rmc_bodies.ksy. Neither is read by this build (the title-menu fill
+	// loop touches only the text and the link), so the swap is a correctness
+	// change rather than a fix for anything observed.
 	w.U32(0)
+	w.U32(sender)
 	w.U64(newsPublishedAt(item))
 	w.U32(0)
 	w.U32(0)

@@ -485,9 +485,18 @@ implemented and given `.ksy` bodies (with method 6) on 2026-08-24 and now have r
 
 ## The completely-unknown punch list
 
+**Updated 2026-08-25.** Seven entries resolved in one pass, by cross-checking against an outside
+documentation set, `Phoenix-Assassins/acb-docs`, which declares these structures. Names were adopted
+only where that set's field **types and order match a layout decoded here independently, one for
+one** -- `GetTOS`/`TOS` against `ubi_privacy_request`/`_response`, `ValidationFailureReason` against
+`ubi_account_problem`, `GetRewards` against `get_rewards_request`, and `UserMessage` against
+`news_header`, whose eight fields match down to the `DateTime` sitting in the sixth slot. Where that
+set carries only `unkUint1..6` -- its leaderboard requests, its `GameSessionByPlayerInfo` -- this
+project is further ahead and nothing was taken. Five entries remain.
+
+
 Every field across all seven files with no purpose documented anywhere — the existing docs either
-say nothing, or say outright that the field is unresolved. Fourteen entries: twelve remain of the
-original eighteen (the six struck through below were resolved or moved to
+say nothing, or say outright that the field is unresolved. Five remain of the original eighteen (the six struck through below were resolved or moved to
 believed-to-be-understood in the 2026-08-22 binary-reading pass, see `field-semantics.md`), plus
 two added 2026-08-24 with the leaderboard bodies — new fields arriving already-unknown, not old
 ones regressing.
@@ -500,16 +509,16 @@ ones regressing.
 | ~~4~~ | ~~`rmc_bodies.ksy`~~ | ~~`get_item_request.unknown`~~ | Resolved: always a constant zero by construction, traced to its one writer and one reader — see `field-semantics.md`. |
 | ~~5~~ | ~~`rmc_bodies.ksy`~~ | ~~`get_file_list_request.min_elements`~~ | Resolved: literal `0` at the request's one call site. |
 | ~~6~~ | ~~`rmc_bodies.ksy`~~ | ~~`get_file_list_request.max_elements`~~ | Resolved: literal `50`, and client-enforced as a hard cap on itself. |
-| 4 | `rmc_bodies.ksy` | `ubi_privacy_request.flag` | Observed value only (0); selector meaning unknown. **Live-capture candidate**: no string tag exists in `EBOOT.elf` to anchor a decoder search (checked 2026-08-22), so this needs the byte varied against a live client per methodology.md §2.8, not more static reading. |
-| 5 | `rmc_bodies.ksy` | `ubi_privacy_response.first` | Must be non-empty; purpose undetermined. **Live-capture candidate**: a 2026-08-22 search for the decoder found several structurally similar shared/templated reply readers in the UbiAccountManagement family but none conclusively matches "exactly three strings"; telling them apart needs RTTI/vtable recovery or a live capture. |
-| 6 | `rmc_bodies.ksy` | `ubi_privacy_response.third` | Same as `first`. |
-| 7 | `rmc_bodies.ksy` | `news_header.unknown_5` | Decoded, sent as zero, not placed. Re-checked 2026-08-22: read by the same generic primitive as the header's other (understood) fields, which confirms nothing new about its specific purpose; the only confirmed consumer of this object (the title-menu fill loop) touches `text` and `link` only. A full-binary sweep for any other reader was not attempted. |
-| 8 | `rmc_bodies.ksy` | `news_header.unknown_7` | Same as `unknown_5`. |
-| 9 | `rmc_bodies.ksy` | `news_header.unknown_8` | Same as `unknown_5`. |
+| ~~4~~ | ~~`rmc_bodies.ksy`~~ | ~~`ubi_privacy_request.flag`~~ | Resolved 2026-08-25: `html_version`, a bool selecting HTML over plain text. |
+| ~~5~~ | ~~`rmc_bodies.ksy`~~ | ~~`ubi_privacy_response.first`~~ | Resolved 2026-08-25: `locale_code`. |
+| ~~6~~ | ~~`rmc_bodies.ksy`~~ | ~~`ubi_privacy_response.third`~~ | Resolved 2026-08-25: `storing_info_question`. |
+| ~~7~~ | ~~`rmc_bodies.ksy`~~ | ~~`news_header.unknown_5`~~ | Resolved 2026-08-25: `sender_principal`. |
+| ~~8~~ | ~~`rmc_bodies.ksy`~~ | ~~`news_header.unknown_7`~~ | Resolved 2026-08-25: `life_time`. |
+| ~~9~~ | ~~`rmc_bodies.ksy`~~ | ~~`news_header.unknown_8`~~ | Resolved 2026-08-25: `flags`. |
 | ~~13~~ | ~~`rmc_bodies.ksy`~~ | ~~`sce_np_id.padding`~~ | Moved to believed to be understood: matches Sony's own `SceNpOnlineId::dummy[3]`, per RPCS3's reconstruction of the struct. |
 | ~~14~~ | ~~`rmc_bodies.ksy`~~ | ~~`sce_np_id.unknown_opt`~~ | Moved to believed to be understood, partially: matches Sony's `SceNpId::opt[8]`; RPCS3's own comment attributes the second half to a platform-type tag. |
 | ~~15~~ | ~~`rmc_bodies.ksy`~~ | ~~`sce_np_id.reserved`~~ | Moved to believed to be understood: matches Sony's `SceNpId::reserved[8]`, confirmed as Sony's reserved-for-future-use convention. |
-| 10 | `rmc_bodies.ksy` | `get_rewards_request.identifier` | No purpose, no characterized value at all. **Live-capture candidate**: no DDL tree for `UplayWin` exists anywhere (confirmed), no distinct allocation-tag string for the request builder was found, and a 2026-08-22 address hunt for it turned up only a coincidental false positive in unrelated floating-point code. Needs the string varied against a live client. |
+| ~~10~~ | ~~`rmc_bodies.ksy`~~ | ~~`get_rewards_request.identifier`~~ | Resolved 2026-08-25: `culture_name`. |
 | 11 | `rmc_bodies.ksy` | `contact_session.unknown_flag` | The `.ksy`'s own comment calls this unrecoverable from this build. Re-checked 2026-08-22 (the cited `push_back` copy site, `0x1b0eb14`, is confirmed to be a plain generic element copy and nothing more specific) — the existing "unrecoverable" assessment holds. Not a live-capture candidate: the byte is never inspected by any code, so no observable client behaviour could ever depend on its value. |
 | 12 | `npticket.ksy` | `field 7 (domain)` | Example value only (`"un"`), no explanation — checked against RPCN's own ticket issuer too, which hardcodes the identical value with no comment beyond the field name. Both static avenues (this game's own DDL tree, RPCN) are exhausted; not re-attempted this pass per the brief. |
 | 13 | `rmc_bodies.ksy` | `read_stats_leaderboard_by_range_request.unknown_a/unknown_b` | Hard-zeroed by the client's thin wrappers on every path (disc `0x13cf1b8`/`0x13cf3fc`); the wrappers prove the slots exist and prove nothing can vary them from this build, so no observable behaviour can ever depend on them. Not a live-capture candidate for the same reason `contact_session.unknown_flag` is not. |
