@@ -200,10 +200,18 @@ Two ways, and the server treats them as one path with two triggers:
   disconnected`, or `... with unfinished business` when something went unacknowledged), the entry
   removed.
 - **Silence** — nothing at all for 60 seconds (`ACB_REAP_AFTER`; `off` disables). The connection is
-  removed and logged as `connection reaped after silence with no DISCONNECT`, at warn, with how long
-  it had been idle. This is the crash path: a client that is killed, or an emulator that is closed,
-  sends nothing, and before the reaper existed its entry — and the sessions its player held — stayed
+  removed, and the log level follows what the removal cost: `connection reaped after silence with
+  sessions still registered` at **warn** when the principal-gone cleanup removed something, or
+  `connection reaped after silence with no DISCONNECT` at **info** when the connection owned
+  nothing. The crash path is the warn: a client that is killed, or an emulator that is closed, sends
+  nothing, and before the reaper existed its entry — and the sessions its player held — stayed
   registered until the server restarted.
+
+  The info case is not rare, which is why it is not a warning: the client re-runs its **Tracking
+  telemetry login on a cycle** — observed every 40 to 100 seconds per console
+  (`runtime/logs/acbserver-20260825-025418.log`, 02:55–03:00) — and each cycle is a few packets on
+  the auth endpoint that never say DISCONNECT, recreated under the same peer key the next time
+  around. One routine reap per console per minute at warn would bury the one that matters.
 
 The threshold is a measurement, not a guess. The client keepalives with a PING every **10.03 s** at
 the median, across every capture in `ref/captures` (`cmd/tools/pinggap` reads them back), and the

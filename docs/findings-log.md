@@ -1429,3 +1429,15 @@ The known cost: a client alive but silent past the threshold — under an emulat
 is reaped, and on resume presents like the server-restart symptom (a session the server no longer
 has), healing the same way. Against that, every crash used to leak one permanent phantom until the
 server restarted.
+
+**Confirmed on live traffic the same night**, including the case it was built for (`sessions reaped
+for a vanished player principal=65537 ended=[1]` at 02:58:40) — and the first hour also showed the
+log level was wrong. The Tracking pseudo-user (principal 105) was reaped at warn roughly once a
+minute, forever, because the client re-runs its telemetry login on a cycle: every 40 to 100 seconds
+per console (`acbserver-20260825-025418.log`, 02:55–03:00) it logs in as Tracking on the auth
+endpoint, sends about four packets, never says DISCONNECT, and the next cycle recreates the entry
+under the same peer key. Reaping it is correct; warning about it teaches an operator to skim past
+the warning that matters. The reap line's level now follows what the removal cost — warn only when
+the principal-gone cleanup reports it removed sessions, info when the connection owned nothing —
+rather than judging on identity (which would hardcode principal 105) or on transport health (a
+healthy connection can still strand a session).

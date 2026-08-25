@@ -1,8 +1,11 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,7 +34,7 @@ func TestReapSilentDropsAVanishedClient(t *testing.T) {
 	h, _ := newTestHandshake()
 
 	var gone []uint32
-	h.OnPrincipalGone = func(pid uint32) { gone = append(gone, pid) }
+	h.OnPrincipalGone = func(pid uint32) bool { gone = append(gone, pid); return true }
 
 	now := time.Now()
 	connectAs(h, peerAt(40001), 65536, "ghost", now.Add(-2*time.Minute))
@@ -53,7 +56,7 @@ func TestReapSilentKeepsAQuietConnection(t *testing.T) {
 	h, _ := newTestHandshake()
 
 	var gone []uint32
-	h.OnPrincipalGone = func(pid uint32) { gone = append(gone, pid) }
+	h.OnPrincipalGone = func(pid uint32) bool { gone = append(gone, pid); return true }
 
 	now := time.Now()
 	connectAs(h, peerAt(40002), 65536, "quiet", now.Add(-20*time.Second))
@@ -76,7 +79,7 @@ func TestReapSilentSparesAReconnectedPrincipal(t *testing.T) {
 	h, _ := newTestHandshake()
 
 	var gone []uint32
-	h.OnPrincipalGone = func(pid uint32) { gone = append(gone, pid) }
+	h.OnPrincipalGone = func(pid uint32) bool { gone = append(gone, pid); return true }
 
 	now := time.Now()
 	connectAs(h, peerAt(40003), 65536, "orphan", now.Add(-2*time.Minute))
@@ -99,7 +102,7 @@ func TestReapDisabledByNegativeThreshold(t *testing.T) {
 	h.ReapAfter = -1
 
 	var gone []uint32
-	h.OnPrincipalGone = func(pid uint32) { gone = append(gone, pid) }
+	h.OnPrincipalGone = func(pid uint32) bool { gone = append(gone, pid); return true }
 
 	now := time.Now()
 	connectAs(h, peerAt(40005), 65536, "kept", now.Add(-time.Hour))
@@ -127,7 +130,7 @@ func TestGracefulDisconnectReportsThePrincipalGone(t *testing.T) {
 	h, _ := newTestHandshake()
 
 	var gone []uint32
-	h.OnPrincipalGone = func(pid uint32) { gone = append(gone, pid) }
+	h.OnPrincipalGone = func(pid uint32) bool { gone = append(gone, pid); return true }
 
 	peer := peerAt(40006)
 	connectAs(h, peer, 65536, "leaver", time.Now())
@@ -151,5 +154,45 @@ func TestGracefulDisconnectReportsThePrincipalGone(t *testing.T) {
 	}
 	if len(gone) != 1 || gone[0] != 65536 {
 		t.Fatalf("OnPrincipalGone reported %v, want [65536]", gone)
+	}
+}
+
+// TestReapLogLevelFollowsTheCost: the client re-runs its Tracking telemetry
+// login on a cycle, each a few packets that never say DISCONNECT, so reaps of
+// connections that owned nothing recur forever and must not be warnings -- an
+// operator taught to skim past them will skim past the reap that stranded a
+// session. Warn is reserved for a reap the principal-gone cleanup reports as
+// having removed something.
+func TestReapLogLevelFollowsTheCost(t *testing.T) {
+	reapLine := func(t *testing.T, costly bool) string {
+		t.Helper()
+
+		var buf bytes.Buffer
+		log := slog.New(slog.NewTextHandler(&buf, nil))
+		codec := prudp.NewCodec("HgBfd54p", []byte("CD&ML"))
+		h := NewHandshake(codec, log)
+		h.OnPrincipalGone = func(pid uint32) bool { return costly }
+
+		now := time.Now()
+		connectAs(h, peerAt(40007), 105, "Tracking", now.Add(-2*time.Minute))
+		h.reapSilent(context.Background(), now)
+
+		for _, line := range strings.Split(buf.String(), "\n") {
+			if strings.Contains(line, "reaped") {
+				return line
+			}
+		}
+		t.Fatal("no reap line was logged at all")
+		return ""
+	}
+
+	routine := reapLine(t, false)
+	if !strings.Contains(routine, "level=INFO") {
+		t.Errorf("a reap that removed nothing logged as %q, want level=INFO", routine)
+	}
+
+	costly := reapLine(t, true)
+	if !strings.Contains(costly, "level=WARN") || !strings.Contains(costly, "sessions still registered") {
+		t.Errorf("a reap that removed sessions logged as %q, want a WARN naming the registered sessions", costly)
 	}
 }

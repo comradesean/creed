@@ -609,15 +609,19 @@ func run(ctx context.Context) error {
 	// connection is gone; the sessions they hosted or joined are this layer's
 	// to clean up, and the log line is the operator's evidence that a phantom
 	// was removed rather than a player having said goodbye.
-	principalGone := func(pid uint32) {
+	// The report back to the gateway -- did this cost the player anything --
+	// is what keeps its own reap line quiet for the routine case; see
+	// reapSilent in internal/gateway.
+	principalGone := func(pid uint32) bool {
 		gone := sessions.DropPrincipal(pid)
 		if len(gone.Ended) == 0 && len(gone.Left) == 0 {
-			return
+			return false
 		}
 		log.Warn("sessions reaped for a vanished player",
 			"principal", pid,
 			"ended", gone.Ended, "leftAsParticipant", gone.Left,
 			"note", "the player's connection is gone but their sessions were still registered; an ordinary departure abandons them first")
+		return true
 	}
 
 	// Set once the rdv endpoint is built, below; read by NATTraversalRelay's
@@ -1045,7 +1049,7 @@ func nameOrAny(name string) string {
 func startEndpoints(ctx context.Context, log *slog.Logger, addr, rc4Key string,
 	authPortNum, rdvPortNum uint, fragDelay time.Duration, sealer *auth.Sealer, router *rmc.Router,
 	capAuth, capRDV *gateway.Capture, rdvHandshake **gateway.Handshake, rdvResponder *gateway.Responder,
-	reapAfter time.Duration, principalGone func(pid uint32)) error {
+	reapAfter time.Duration, principalGone func(pid uint32) bool) error {
 	newCodec := func() *prudp.Codec {
 		c := prudp.NewCodec(accessKey, []byte(rc4Key))
 		return c

@@ -95,44 +95,60 @@ func (h *Handshake) reapSilent(ctx context.Context, now time.Time) {
 			continue
 		}
 
-		// Warn rather than info, and a different line from "client
-		// disconnected": an ordinary goodbye is the client's own doing, where
-		// this is the server deciding a client is dead -- an operator reading
-		// the log needs to tell the two apart, and the summary says what the
-		// connection had been doing when it went quiet.
+		h.Registry.Remove(conn.Peer)
+		costly := h.principalGone(conn)
+
+		// The level is decided by what the reap removed, not by the reap
+		// happening. Most reaps are routine: the client re-runs its Tracking
+		// telemetry login on a cycle -- observed every 40 to 100 seconds per
+		// console in runtime/logs/acbserver-20260825-025418.log, each a
+		// four-packet login on the auth endpoint that never says DISCONNECT,
+		// recreated under the same peer key on the next cycle -- so warning
+		// on each would put one false alarm in the log per console per
+		// minute, forever, and teach an operator to skim past the reap that
+		// matters. The dividing line is whether the principal-gone cleanup
+		// removed anything, because that is the cost itself: a connection
+		// that owned nothing was going to be forgotten anyway, DISCONNECT or
+		// no, where a player's sessions dying with their connection is the
+		// fault this reaper exists to catch. Judging on identity instead
+		// (this is the Tracking pseudo-user) would hardcode a principal
+		// number, and judging on health would miss that a healthy connection
+		// can still strand a session.
 		attrs := append([]any{
 			"idle", idle.Round(time.Second),
 			"threshold", threshold,
 			"healthy", conn.Healthy(),
 		}, conn.Summary()...)
-		conn.logger().WarnContext(ctx, "connection reaped after silence with no DISCONNECT", attrs...)
-
-		h.Registry.Remove(conn.Peer)
-		h.principalGone(conn)
+		if costly {
+			conn.logger().WarnContext(ctx, "connection reaped after silence with sessions still registered", attrs...)
+		} else {
+			conn.logger().InfoContext(ctx, "connection reaped after silence with no DISCONNECT", attrs...)
+		}
 	}
 }
 
 // principalGone reports that a principal's connection was removed, if that
-// removal left them with no connection at all. Both removal paths -- the
-// graceful DISCONNECT and the silence reap -- come through here, so sessions
-// are cleaned up the same way however the connection ended.
+// removal left them with no connection at all, and returns whether the
+// cleanup actually removed anything. Both removal paths -- the graceful
+// DISCONNECT and the silence reap -- come through here, so sessions are
+// cleaned up the same way however the connection ended.
 //
 // The same-principal check is what makes a reconnect safe: a client that
 // restarted holds a fresh connection under the same principal while its old
 // entry goes silent (see ByPID for the log establishing that), and reaping the
 // old entry must not tear the sessions out from under the new one.
-func (h *Handshake) principalGone(conn *Connection) {
+func (h *Handshake) principalGone(conn *Connection) bool {
 	if h.OnPrincipalGone == nil {
-		return
+		return false
 	}
 	pid := conn.principal()
 	if pid == 0 {
-		return
+		return false
 	}
 	if _, stillConnected := h.Registry.ByPID(pid); stillConnected {
-		return
+		return false
 	}
-	h.OnPrincipalGone(pid)
+	return h.OnPrincipalGone(pid)
 }
 
 // principal returns who this connection is acting as, or zero before the

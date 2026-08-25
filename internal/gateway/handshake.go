@@ -438,7 +438,12 @@ type Handshake struct {
 	// wires it to the GameSession registry, and only on the secure endpoint,
 	// since the auth endpoint's connections come and go while the game plays
 	// on. Nil means nobody is interested, which is every test's case.
-	OnPrincipalGone func(pid uint32)
+	//
+	// It reports whether the departure removed anything. That answer is what
+	// the reaper's log level hangs off: a reap that cost the player something
+	// is a warning, a reap of a connection that owned nothing is routine --
+	// see reapSilent for why that is the dividing line.
+	OnPrincipalGone func(pid uint32) (removedSomething bool)
 
 	// ReapAfter is how long a connection may be silent before the reaper
 	// treats its client as gone. Zero selects the measured default (see
