@@ -604,6 +604,37 @@ the next PLAY NOW). Closed by the reaper: a player silent past `ACB_REAP_AFTER` 
 see [services.md](services.md)'s "Reaping" section and [transport.md](transport.md)'s "How a
 connection ends".
 
+### What a candidate record is, and how far the join can be read
+
+**Established.** A candidate is **not a flat struct**. `0x162404` loads a vtable from the record's
+`+0x00` and calls the method at vtable `+0x10` to obtain an attribute iterator
+(`0x162410`–`0x16243c`), so the attributes — mode `0x6C`, map `0x65`, the slot counts — are read
+through that iterator rather than at fixed offsets. Two scalar fields are at fixed offsets and are
+the ones the filters use: **`+0x08` the session id** and **`+0x14` the ping** compared against
+`PingLimit` (`communityinfo+0x18`, read at `0x164a50`).
+
+**The blacklist** is an array at task `+0x178` with its packed count at `+0x180` (`ld` then
+`rldicl …,48,50` at `0x164af8`–`0x164b04`), **48-byte entries**, each keyed at entry `+0x24` and
+compared against the candidate's session id at record `+0x08` (`0x164b38`). A hit counter sits at
+task `+0x1B0`.
+
+**Ordering.** In the pre-session path there is no re-sort: the driver walks the vector at task
+`+0x54` by the index at task `+0xEC` and attempts the first record that passes every filter, so
+**the order the client tries candidates in is the order this server returned them**. The merge path
+differs — see below.
+
+**Where the readable trail ends.** Having chosen a record, `0x162404` adopts its mode into
+coordinator `+0xB4`, extracts the host's station URLs (`0x162ac0`, `0x162ae0`) and advances the
+coordinator to a connect state. What happens next is a Quazal secure connection to those URLs — peer
+to peer, so **this server never sees it**, and no amount of server-side logging will. Reading it
+needs a capture between two consoles. That is the boundary of PN-6.
+
+*Agent-reported, not independently verified here:* that the chooser `0x1649a8` is specifically the
+**merge** candidate selector, and that its behaviour splits on a `MergeSystem`-derived flag — append
+in wire order when zero (`0x160de34`), scored sorted insert when non-zero (`0x160def4`). If that
+holds it is the mechanism behind Appendix B's claim that `MergeSystem` 2 scores candidates rather
+than applying the directional rule.
+
 ### The mode is adopted, not checked
 
 **Established.** The per-result processor walks the result's attributes and, on id 108 (`0x6C`),
@@ -1147,27 +1178,29 @@ is.* Five of the six are mechanism behind behaviour that is already fully charac
 
 #### PN-1 — What writes `0x70`'s initial value · priority: low
 
-**Missing.** The instruction that puts `4` there on 01.05 and `0` on the disc build.
+**Missing.** The origin of the constant — no site anywhere writes the literal `4`.
 
-**Established.** Everything else. It is `task+0x50`; the create writer (`0x15d880`) and the query
-builder (`0x15e2d4`) both read it; it arrives from the client's 0x24-byte session-config record at
-`+0x14`, copied in a pair with `0x64` at `0x15f964`; and it **propagates** — on joining, the task
-copies the joined session's own `0x70` into its `+0x50` (`0x15f7fc`–`0x15f82c`), so a lobby converges
-on one value. It is invariant across mode, session and console language.
+**Established**, and the chain is now complete back to a named field. Attribute `0x70` is read from
+`task+0x50` by the create writer (`0x15d880`) and the query builder (`0x15e2d4`). Search-init
+`0x15f8b0` fills `task+0x50` from the request at `+0x58` (`0x15f964`/`0x15f96c`). The
+`FindSessionRequest` builder writes request `+0x58` (`0x124cb0`) from a value it loaded at
+`0x124b08` — **`lwz r21,21648(r31)`, the coordinator's `+0x5490`**. That is the master field:
+zero-initialised in the coordinator's constructor (`0x115708`, alongside `+0x548C`), with a setter
+`0x102db8` (`stw r4,21648(r3); blr`) and getter `0x102dc0`.
 
-**Why it is hard.** The `<GameMode>` parser at `0x53e1ec` fills `+0x0c`–`+0x6c` and never touches
-`+0x50`; the served `<GameMode>` attributes are byte-identical between the two builds, so it is not a
-served value; and it is not an obvious compiled constant either.
+The setter has **five callers**: `0x407814` writes literal `0`, `0x407824` writes literal `1`,
+`0x407838` and `0x4d1824` forward a value from elsewhere, and `0x20a77c` **copies it in from another
+object's `+0x64`** — a session-config object reached from the global `[0x2371D14]`. So on 01.05 the
+`4` arrives by propagation from that config object, and its ultimate origin was not located.
 
-**How to attack it.** A write breakpoint on `task+0x50` early in a boot, using the constructor
-recipe in Appendix G to get the task address before anything fills it.
+**Why it is hard.** No literal, no served value, and the `<GameMode>` parser never touches the field.
+It also differs by build, so it is something the update changed.
+
+**How to attack it.** A write breakpoint on **coordinator `+0x5490`** during startup — a far better
+target than the old suggestion of `task+0x50`, since this is the field everything else copies from.
 
 **What closing it buys.** Little. The consequence that matters — that a disc-build client and an
-01.05 client can never match, since `0x70` is a search criterion that is never relaxed — holds
-whatever writes it. Worth confirming on two builds (see Appendix F), which is a test rather than a
-search.
-
----
+01.05 client can never match, because `0x70` is never relaxed — holds regardless.
 
 #### PN-2 — Whether the menus re-issue `PlayNow` mid-cycle · priority: medium
 
@@ -1189,21 +1222,24 @@ under a player mid-queue, which would look like a server bug and would not be on
 
 #### PN-3 — Which integer selects which of the three status messages · priority: cosmetic
 
-**Missing.** Only the upstream choice of string ID.
+**Missing.** What populates the string ID upstream.
 
-**Established.** The back half. Each message is an Oasis string ID — `0x00047F94` "SEARCHING FOR
-SESSIONS", `0x0004B182` "ATTEMPTING TO JOIN SESSION", `0x0004BA5A` "EXPANDING SEARCH CRITERIA" —
-resolved by the localiser at `0xcc4a5c`, which selects a 72-byte group of 18 language pointers and
-indexes it by the current language (getter `0x10cfbdc`). See "Why the screen is short here".
+**Established.** The localiser `0xcc4a5c` dispatches on an Oasis string ID in `r4` — `0x00047F94`
+"SEARCHING FOR SESSIONS", `0x0004B182` "ATTEMPTING TO JOIN SESSION", `0x0004BA5A` "EXPANDING SEARCH
+CRITERIA" — selecting a 72-byte group of 18 language pointers indexed by the current language
+(getter `0x10cfbdc`). It is wrapped by `0xcc4d3c` (118 call sites); the two matchmaking callers,
+`0x16eed0` and `0x16f00c`, **fetch the ID from a registry object** (`0x16ed98`, ID at object `+0x08`,
+keyed at `+0x0C`). The three IDs appear **nowhere else in either executable** — not as data, not as
+code immediates — so the value genuinely originates outside the binary. The UI state cell
+`[0x23B4748]` is referenced only at `0x3255d8` and `0x62961c`, both menu controllers, never from
+matchmaking.
 
-**Why it is hard.** The chooser is UI-side.
+**Why it is hard.** Confirmed unanswerable from these binaries: whatever fills that registry is
+UI-side.
 
-**How to attack it.** Break on `0xcc4a5c` and read `r4` while driving the queue through its states.
-That gives the ID per state without touching the UI package at all.
+**How to attack it.** Break on `0xcc4a5c`, read `r4` while driving the queue through its states.
 
 **What closing it buys.** Nothing operational. It affects no data this server sends.
-
----
 
 #### PN-4 — What the `MetaJoinSessionRequest` path does · priority: speculative
 
@@ -1258,22 +1294,24 @@ so it is a curiosity about the friends list.
 
 #### PN-6 — How the join actually works · priority: **highest**
 
-**Missing.** Everything internal: how the client probes a candidate, what it exchanges peer to peer,
-how a failure is decided and how long it takes, and what distinguishes a refusal from a timeout.
+**Missing.** Only the peer-to-peer exchange itself: what the joiner sends the host, what the host
+replies, how a refusal differs from a timeout on the wire.
 
-**Established.** Only that it works — observed twice on 2026-08-25, once same-mode and once
-cross-mode (Appendix E) — and the surrounding parameters that bound it (`SearchExpirationTime`,
-`MaxSessionToTry`, the blacklist times, `PingLimit`).
+**Established.** Everything up to the packet, decoded 2026-08-25 — see §6. The completion driver
+`0x162f18`, the per-result processor `0x162404`, candidate records of **796 bytes** at task `+0x54`
+indexed by task `+0xEC`, the polymorphic attribute iterator at vtable `+0x10`, session id at record
+`+0x08`, ping at `+0x14`, the 48-byte blacklist at task `+0x178`/`+0x180` keyed at entry `+0x24`, the
+`MaxSessionToTry` stop, and the hand-off point where the station URLs are extracted and the
+coordinator moves to a connect state.
 
-**Why it is hard.** It is a whole subsystem, and it is peer to peer: **this server never sees it.**
-No amount of server-side logging can observe a join.
+**Why the rest is hard.** It is peer to peer. This server is not a party to it and cannot log it.
 
-**How to attack it.** Two consoles and a packet capture between them, plus the station URLs this
-server hands out as the starting point for what each side tries.
+**How to attack it.** Two consoles and a packet capture between them, starting from the station URLs
+this server hands out.
 
-**What closing it buys.** The most of any item here. Every join failure a player can hit lives in
-this gap, and today this project would have nothing to say about one. If any of these six is ever
-worth the cost, it is this one.
+**What closing it buys.** Still the most of any item here: every join failure a player can hit lives
+in that last gap. But the gap is now much smaller than it was — the selection, filtering, blacklist
+and give-up machinery are all read.
 
 ### Established by inference, not by reading the code
 

@@ -9,8 +9,27 @@ type ProtocolID uint16
 // The services Assassin's Creed Brotherhood uses. The 0x01-0x32 range is
 // stock Quazal Rendez-Vous; 0x65 and above are Ubisoft's own additions, built
 // on top of Rendez-Vous as the "Hermes" layer and as per-title extensions.
+//
+// **Not every identifier here is a protocol this build can speak.** They fall
+// into three groups, and docs/protocol-inventory.md holds the derivation, the
+// registration call site for each, and the evidence:
+//
+//   - Registered (29). The client constructs the protocol and hands its
+//     identifier to a registration helper. These are the only ones that can
+//     ever appear on the wire.
+//   - Compiled in but never registered (8, marked "inert" below). The class
+//     and its DDL header are in mp_scimitar_fin.elf and no site passes the
+//     identifier, so the client cannot call it. Implementing one is dead code.
+//   - Not present at all (2, marked "phantom"). No class, no DDL header, no
+//     registration, in either binary. They come from ref/acb-rdv's RMCP.cs,
+//     which described a different title's build, and are kept only so the
+//     identifier is not silently reused.
+//
+// That enum was the only source these identifiers ever had, and it was wrong
+// about AC2RomeLeaderboard -- it says 0x77, this build registers 0x73. The
+// groups above were re-read out of the binaries rather than trusted.
 const (
-	ProtoRemoteLogDevice ProtocolID = 0x01
+	ProtoRemoteLogDevice ProtocolID = 0x01 // mp 0x13f1048; registered, never seen calling
 
 	// ProtoNATTraversalRelay introduces two peers so they can reach each other
 	// directly; see docs/services.md for what is and is not known about it.
@@ -20,28 +39,28 @@ const (
 	// __FILE__ argument from src/Common/NATTraversalRelayProtocol.cpp.
 	ProtoNATTraversalRelay ProtocolID = 0x03
 
-	ProtoAuthentication          ProtocolID = 0x0A
-	ProtoSecure                  ProtocolID = 0x0B
-	ProtoGlobalNotificationEvent ProtocolID = 0x0E
-	ProtoHealth                  ProtocolID = 0x12
-	ProtoMonitoring              ProtocolID = 0x13
-	ProtoFriends                 ProtocolID = 0x14
-	ProtoMatchMaking             ProtocolID = 0x15
-	ProtoMessaging               ProtocolID = 0x17
-	ProtoPersistentStore         ProtocolID = 0x18
-	ProtoAccountManagement       ProtocolID = 0x19
-	ProtoMessageDelivery         ProtocolID = 0x1B
-	ProtoUbiAccountManagement    ProtocolID = 0x1D
-	ProtoNews                    ProtocolID = 0x1F
-	ProtoNewsAdmin               ProtocolID = 0x20
-	ProtoUbiNews                 ProtocolID = 0x21
-	ProtoPrivileges              ProtocolID = 0x23
-	ProtoTracking                ProtocolID = 0x24
-	ProtoLocalization            ProtocolID = 0x27
-	ProtoLocalizationAdmin       ProtocolID = 0x28
-	ProtoGameSession             ProtocolID = 0x2A
-	ProtoGameSessionAdmin        ProtocolID = 0x2B
-	ProtoMatchMakingExt          ProtocolID = 0x32
+	ProtoAuthentication          ProtocolID = 0x0A // TicketGranting; mp 0x14092c0
+	ProtoSecure                  ProtocolID = 0x0B // mp 0x1409164
+	ProtoGlobalNotificationEvent ProtocolID = 0x0E // Notification; mp 0x1409fb8
+	ProtoHealth                  ProtocolID = 0x12 // inert: class present, never registered
+	ProtoMonitoring              ProtocolID = 0x13 // inert
+	ProtoFriends                 ProtocolID = 0x14 // mp 0x14bb9f0
+	ProtoMatchMaking             ProtocolID = 0x15 // inert
+	ProtoMessaging               ProtocolID = 0x17 // inert -- which is why the stub is never called
+	ProtoPersistentStore         ProtocolID = 0x18 // mp 0x13d9fd4
+	ProtoAccountManagement       ProtocolID = 0x19 // mp 0x1408b00
+	ProtoMessageDelivery         ProtocolID = 0x1B // inert
+	ProtoUbiAccountManagement    ProtocolID = 0x1D // mp 0x13ebc0c
+	ProtoNews                    ProtocolID = 0x1F // mp 0x13e8284
+	ProtoNewsAdmin               ProtocolID = 0x20 // inert
+	ProtoUbiNews                 ProtocolID = 0x21 // mp 0x13e6814
+	ProtoPrivileges              ProtocolID = 0x23 // mp 0x14c0574
+	ProtoTracking                ProtocolID = 0x24 // mp 0x13e0d24; registered, never seen calling
+	ProtoLocalization            ProtocolID = 0x27 // mp 0x13e9a84
+	ProtoLocalizationAdmin       ProtocolID = 0x28 // inert
+	ProtoGameSession             ProtocolID = 0x2A // mp 0x14a3470
+	ProtoGameSessionAdmin        ProtocolID = 0x2B // inert
+	ProtoMatchMakingExt          ProtocolID = 0x32 // phantom: absent from both binaries
 
 	// ProtoSonyNP translates between Quazal principals and PlayStation Network
 	// identities. It exists only on the console build, which is why the PC
@@ -51,14 +70,20 @@ const (
 	// at 0x1408f14.
 	ProtoSonyNP ProtocolID = 0x53
 
-	ProtoSinglePlayerStats  ProtocolID = 0x65
-	ProtoHermesPlayerStats  ProtocolID = 0x6C
-	ProtoRichPresence       ProtocolID = 0x6D
-	ProtoClans              ProtocolID = 0x6E
-	ProtoTrackingExt        ProtocolID = 0x6F
-	ProtoMetaSession        ProtocolID = 0x70
-	ProtoGameInfo           ProtocolID = 0x71
-	ProtoContactsExtensions ProtocolID = 0x72
+	// ProtoSinglePlayerStats and ProtoHermesPlayerStats are the same class,
+	// PlayerStatisticsProtocol, registered under two identifiers: EBOOT.elf
+	// gives it 101 (0x65) at 0x3717cc, mp_scimitar_fin.elf gives it 108 (0x6C)
+	// at 0x14a8d40. One DDL, two builds, two numbers -- so they are not
+	// separate services, and whatever answers 0x6C should answer 0x65.
+	ProtoSinglePlayerStats ProtocolID = 0x65
+
+	ProtoHermesPlayerStats  ProtocolID = 0x6C // mp 0x14a8d40
+	ProtoRichPresence       ProtocolID = 0x6D // mp 0x14a8cc4
+	ProtoClans              ProtocolID = 0x6E // mp 0x14a8c48
+	ProtoTrackingExt        ProtocolID = 0x6F // EBOOT 0x45f63c
+	ProtoMetaSession        ProtocolID = 0x70 // mp 0x14a8bcc
+	ProtoGameInfo           ProtocolID = 0x71 // mp 0x14a8b50
+	ProtoContactsExtensions ProtocolID = 0x72 // mp 0x14a8ad4
 
 	// ProtoAC2RomeLeaderboard is the single-player leaderboard service:
 	// Virtual Training and the other timed challenges submit and read scores
@@ -90,12 +115,41 @@ const (
 	// the same way.
 	ProtoAC2RomeLeaderboard ProtocolID = 0x73
 
-	ProtoHermesAchievements  ProtocolID = 0x74
-	ProtoSocialNetworks      ProtocolID = 0x75
-	ProtoVirgin              ProtocolID = 0x76
-	ProtoUplayWin            ProtocolID = 0x78
-	ProtoACBProxyGameProfile ProtocolID = 0x79 // the Facebook link
-	ProtoShopRenting         ProtocolID = 0x7A
+	ProtoHermesAchievements ProtocolID = 0x74 // mp 0x14a8a58
+	ProtoSocialNetworks     ProtocolID = 0x75 // mp 0x14a89c4
+
+	// ProtoVirgin exists only in the 01.05 title update, which is why the disc
+	// build has no trace of it and why this server started seeing it only once
+	// the update was installed.
+	//
+	// The name is the reference enum's and it turns out to be right, confirmed
+	// from the update's own source path:
+	//
+	//	d:/assassin/147/tu4/ac2mp/code/teamvip/source/scimitar/assassin2/
+	//	    online/virgin/VirginProtocolDDL.h
+	//
+	// "tu4" is the title update. The identifier is read the same way as the
+	// rest: the update's registration helper 0x1445bd4 takes the id in r5, and
+	// a thunk at 0x35b3a0 calls it with a literal li r5,118 -- the same helper
+	// that registers the eight stock Hermes protocols (108, 109, 110, 112, 113,
+	// 114, 116, 117) from RDVInterface's init sequence at 0x14e7xxx. Virgin is
+	// registered from its own site outside that sequence, which is what being
+	// bolted on by an update looks like.
+	//
+	// Its constructor is 0x78b208 (60-byte object, operator new tagged
+	// VirginProtocolDDL.h line 57) and its dispatcher, vtable[23] at 0x78aec0,
+	// accepts exactly one method id -- it compares against 0x8001 and errors on
+	// anything else. One method, matching every call ever observed.
+	//
+	// The body is an interval report: the caller's own principal, a type word, a
+	// start timestamp, and an end timestamp left zero on the opening call and
+	// filled in on the matching close. There are no reading methods to pair with
+	// it, so this one is telemetry in the plain sense.
+	ProtoVirgin ProtocolID = 0x76
+
+	ProtoUplayWin            ProtocolID = 0x78 // EBOOT 0x45481c
+	ProtoACBProxyGameProfile ProtocolID = 0x79 // EBOOT 0x1d78b4; the Facebook link
+	ProtoShopRenting         ProtocolID = 0x7A // phantom: absent from both binaries
 )
 
 var protocolNames = map[ProtocolID]string{

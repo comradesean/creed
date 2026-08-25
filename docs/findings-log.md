@@ -784,6 +784,58 @@ the slot arithmetic.
 **"Follows `ref/acb-rdv`" was in the doc comment, and the code did the opposite.** The citation was
 to the right function; nobody had re-read the comparison in it.
 
+## The protocol space, read out of the binaries — 2026-08-25
+
+Every protocol either build registers is now enumerated in
+[`protocol-inventory.md`](protocol-inventory.md): 29 registered, 8 compiled in but never registered,
+2 that are not in any binary at all. The identifiers came out of the registration call sites rather
+than out of `ref/acb-rdv`'s `RMCP.cs`, which is the enum that had been wrong about `0x73`.
+
+Two results are worth keeping here rather than only in the table.
+
+**A protocol can be compiled in and still be unreachable.** `Health`, `Monitoring`, `MatchMaking`,
+`Messaging`, `MessageDelivery`, `NewsAdmin`, `LocalizationAdmin` and `GameSessionAdmin` all have
+classes and DDL headers in `mp_scimitar_fin.elf`, and no site anywhere passes their identifiers. The
+client cannot call them. `Messaging` (`0x17`) is the one that matters in practice: this server
+implements it as a stub and has never seen a call, which is now explained rather than curious.
+
+**`PlayerStatisticsProtocol` is registered under two identifiers.** `EBOOT.elf` gives it 101
+(`0x65`), `mp_scimitar_fin.elf` gives it 108 (`0x6C`). One class, one DDL, two builds, two numbers —
+which is where the reference enum's "SinglePlayerStats" name came from, and it means `0x65` is not a
+separate service to design for. Whatever answers `0x6C` should answer `0x65`.
+
+### The disc build is not the build that runs — and `0x76` is the proof
+
+`0x76` was written up in the first pass of this trace as a phantom: real traffic, 23 calls, but no
+class, no DDL header and no registration site anywhere, with all 23 `li rN,118` instructions
+accounted for as `__LINE__` values, ASCII conversion specifiers in a format parser, and an array
+index. The conclusion drawn was that the name "Virgin" was invented by the reference enum.
+
+**That was wrong, and the error was searching the disc build.** `dev_hdd0/game/BLUS30537` is `APP_VER
+01.05`, and it is what every capture in `runtime/logs` was recorded against. The update's own
+`mp_scimitar_fin.elf` carries a path the disc build has nowhere:
+
+```
+d:/assassin/147/tu4/ac2mp/code/teamvip/source/scimitar/assassin2/online/virgin/VirginProtocolDDL.h
+```
+
+So `VirginProtocol` is real, the enum's name for it was right all along, and it was **added by title
+update 4**. Its identifier reads out the same way as everything else: the update's registration
+helper `0x1445bd4` takes the id in `r5`, and a thunk at `0x35b3a0` calls it with a literal
+`li r5,118` — the same helper that registers the eight stock Hermes protocols from RDVInterface's
+init sequence at `0x14e7xxx`. Virgin is registered from its own site outside that sequence.
+Constructor `0x78b208`, `operator new` tagged `VirginProtocolDDL.h` line 57; dispatcher vtable[23] at
+`0x78aec0` compares the method id against `0x8001` and errors on anything else — **exactly one
+method**, which is what all 23 observed calls use.
+
+**The lesson is the one this project keeps having to relearn about evidence.** "Absent from the
+binary" is only ever a statement about *the binary that was searched*, and `docs/binaries.md` has
+said since 2026-08-24 that no address from the disc build carries over to the update. Every protocol
+address in this repository was read from the disc executables; that is fine for the protocols both
+builds share, and silently wrong for anything the update introduced. `0x76` is the first case where
+the difference produced a false negative, and it will not be the last — the update is where the
+live sessions actually live.
+
 ## Protocol `0x73` is `AC2RomeLeaderboardProtocol` — resolved 2026-08-25
 
 **The structural coincidence recorded below was the answer, and the protocol id in `protocol.go` was
@@ -1654,10 +1706,16 @@ from the entries. An earlier entry in this log, and the lifecycle document, pres
 as the ladder's band radius; that is true only of a fallback this build does not use, and both have
 been corrected.
 
-**The lead from the previous round was wrong.** The struct copy at `0x15fc5c`–`0x15fc68` belongs to
-the `Vector(VT_MatchmakingSessionsList)` at `task+0x54`, whose elements are **84 bytes** — it is
-session-record[0] being copied into a newly appended session record, and its `+0x20`/`+0x24` are that
-record's own vector header. Nothing to do with the plan. Recorded so it is not followed a third time.
+**The lead from the previous round was wrong.** The struct copy at `0x15fc5c`–`0x15fc68` is not the
+rung plan's `+0x20`/`+0x24`; it is a field-by-field copy of a different record, and following it a
+third time is wasted effort.
+
+> **Corrected 2026-08-25.** This entry originally said that copy belonged to the
+> `Vector(VT_MatchmakingSessionsList)` at `task+0x54`, "whose elements are **84 bytes**". Both halves
+> are wrong. The copy is a plain field-by-field struct copy spanning `+0x10`–`+0x24` and continuing
+> at `+0x3C`, `+0x40`, `+0x44`, `+0x45`, `+0x50`, with no stride at all. And the candidate records at
+> `task+0x54` are **796 bytes**, not 84 — see the 2026-08-25 join entry. The 84 was an inference from
+> a copy that never had a stride, and it propagated into the lifecycle document; both are fixed.
 
 **The producer was not found**, after a whole-binary search: no 12-byte `mulli` in the matchmaking
 range, no other 12-byte reserve or resize touching the task, no 12-byte memcpy, no inline append

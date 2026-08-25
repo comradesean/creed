@@ -124,6 +124,10 @@ Recovered from the binaries:
 4 `GetACPLCollections`, 5 `GetACPLContracts`, 6 `GetACPLLandmarks`, 7 `UpdateAssassins`,
 8 `UpdateContracts`, 9 `UpdateSaveGame`
 
+> **Which protocols this build can actually speak** is enumerated, with the registration call site
+> for each, in [`protocol-inventory.md`](protocol-inventory.md). Several identifiers listed in this
+> document's table are compiled into the client but never registered, and so can never be called.
+
 **AC2RomeLeaderboard (0x73)** — 1 `SubmitStats`, 2 `GetFriendScores`, 3 `GetPlayerRanks`,
 4 `GetRanksCount`, 5 `GetRanks`, 6 `GetRanksNearPlayer`. The id is `0x73` on this build, read from
 the registration site at `0x275abc` in `EBOOT.elf`; `ref/acb-rdv`'s `RMCP.cs` says `0x77`, and
