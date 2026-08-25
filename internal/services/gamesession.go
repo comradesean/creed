@@ -542,6 +542,72 @@ func (s *Sessions) Remove(id uint32) {
 	delete(s.byID, id)
 }
 
+// PrincipalDeparture says what removing a vanished player changed: which
+// sessions ended with them, and which they were merely taken out of. The two
+// lists are what the caller logs, so an operator can see what a reap removed.
+type PrincipalDeparture struct {
+	// Ended are the sessions destroyed outright: the ones this player hosted,
+	// plus any migrating session their departure left with nobody to adopt it.
+	Ended []uint32
+
+	// Left are the sessions the player was removed from as a participant. The
+	// session survives with its occupancy corrected -- which matters because
+	// matchesQuery refuses a session with no room, so a ghost participant can
+	// make a live session unjoinable, not merely overstate it.
+	Left []uint32
+}
+
+// DropPrincipal removes a vanished player from every session: the ones they
+// hosted are destroyed, and the ones they had joined have them removed so the
+// occupancy is truthful again. It is the cleanup behind the gateway's
+// OnPrincipalGone callback, run when a player's last connection is gone --
+// whether by DISCONNECT or by the silence reap -- and it exists because a
+// session whose host no longer exists stays live and joinable otherwise,
+// consuming the joining client's limited MaxSessionToTry attempts on a host
+// that will never answer a probe.
+//
+// A migrating session is the one shape that must survive its host's departure:
+// MigrateSession sets the flag exactly so the session outlives the host while
+// a new one is settled on, and leaveSession honours it. This honours it the
+// same way -- the departed host is removed from the slot pools and the session
+// kept for whoever publishes addresses for it next -- with one addition: if
+// the departure leaves a migrating session with nobody in either pool and no
+// host but the vanished player, no surviving participant can ever adopt it
+// (registerURLs adopts via ByMigratingParticipant, which requires membership),
+// so it is ended rather than left as exactly the phantom this cleanup exists
+// to remove.
+func (s *Sessions) DropPrincipal(pid uint32) PrincipalDeparture {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var gone PrincipalDeparture
+	for id, session := range s.byID {
+		if !session.HasParticipant(pid) {
+			continue
+		}
+
+		if session.HostPID == pid && !session.Migrating {
+			delete(s.byID, id)
+			gone.Ended = append(gone.Ended, id)
+			continue
+		}
+
+		leaving := []uint32{pid}
+		session.Public = removeAll(session.Public, leaving)
+		session.Private = removeAll(session.Private, leaving)
+		session.setOccupancy()
+
+		if session.Migrating && session.HostPID == pid &&
+			len(session.Public)+len(session.Private) == 0 {
+			delete(s.byID, id)
+			gone.Ended = append(gone.Ended, id)
+			continue
+		}
+		gone.Left = append(gone.Left, id)
+	}
+	return gone
+}
+
 // All returns every live session.
 func (s *Sessions) All() []*Session {
 	s.mu.Lock()

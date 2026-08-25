@@ -71,6 +71,17 @@ const DefaultPrivacyPath = "runtime/assets/privacy.txt"
 // is a legitimate thing to want and distinct from an empty item.
 const DefaultNewsPath = "runtime/assets/news.json"
 
+// EnvReapAfter names the setting that says how long a client may fall silent
+// before its connection, and the sessions its player hosted or joined, are
+// reaped. The client keepalives every ten seconds, so silence is meaningful;
+// the default of 60s is three times the longest silence any live connection
+// has ever shown in a capture (20.02 s -- see reap.go in internal/gateway for
+// the measurement). A Go duration ("90s", "2m") changes the threshold; "off"
+// or "0" disables reaping, leaving vanished players' sessions in the registry
+// until the server restarts, which is the pre-reaper behaviour and poisons
+// matchmaking -- see docs/play-now-lifecycle.md.
+const EnvReapAfter = "ACB_REAP_AFTER"
+
 // EnvAuthPort and EnvRdvPort name the settings that carry the two port
 // numbers, in .env or the environment. The command-line flags still exist and
 // still win -- unlike the settings below, a port is exactly the kind of thing
@@ -572,6 +583,43 @@ func run(ctx context.Context) error {
 	gameSession.PeerPort = peerPort
 	router.Register(gameSession.Service())
 
+	// How long a client may be silent before it is treated as gone and its
+	// sessions are cleaned up. Zero here means "the measured default" (see
+	// internal/gateway/reap.go); negative disables the sweep, and only an
+	// operator saying "off" or "0" produces that.
+	var reapAfter time.Duration
+	if raw := envLookup(EnvReapAfter); raw != "" {
+		switch raw {
+		case "off", "0":
+			reapAfter = -1
+			log.Warn("session reaping is disabled",
+				"setting", EnvReapAfter,
+				"note", "a client that vanishes without a DISCONNECT will leave its sessions in the registry until the server restarts, and searches will keep serving them")
+		default:
+			d, err := time.ParseDuration(raw)
+			if err != nil || d <= 0 {
+				return fmt.Errorf("%s is %q, which is not a duration like 90s or 2m (or off)", EnvReapAfter, raw)
+			}
+			reapAfter = d
+			log.Info("session reap threshold changed", "setting", EnvReapAfter, "after", d)
+		}
+	}
+
+	// What a reap actually removes. The gateway only knows a principal's last
+	// connection is gone; the sessions they hosted or joined are this layer's
+	// to clean up, and the log line is the operator's evidence that a phantom
+	// was removed rather than a player having said goodbye.
+	principalGone := func(pid uint32) {
+		gone := sessions.DropPrincipal(pid)
+		if len(gone.Ended) == 0 && len(gone.Left) == 0 {
+			return
+		}
+		log.Warn("sessions reaped for a vanished player",
+			"principal", pid,
+			"ended", gone.Ended, "leftAsParticipant", gone.Left,
+			"note", "the player's connection is gone but their sessions were still registered; an ordinary departure abandons them first")
+	}
+
 	// Set once the rdv endpoint is built, below; read by NATTraversalRelay's
 	// Introduce closure, registered further down but not invoked until real
 	// traffic flows, long after both are assigned.
@@ -633,7 +681,7 @@ func run(ctx context.Context) error {
 	}
 
 	return startEndpoints(ctx, log, addr, rc4Key, authPortNum, rdvPortNum, *fragDelay,
-		sealer, router, capAuth, capRDV, &rdvHandshake, &rdvResponder)
+		sealer, router, capAuth, capRDV, &rdvHandshake, &rdvResponder, reapAfter, principalGone)
 }
 
 // wireUbiAccounts builds the UbiAccountManagement service: the Ubisoft
@@ -996,7 +1044,8 @@ func nameOrAny(name string) string {
 // reads them once real traffic flows.
 func startEndpoints(ctx context.Context, log *slog.Logger, addr, rc4Key string,
 	authPortNum, rdvPortNum uint, fragDelay time.Duration, sealer *auth.Sealer, router *rmc.Router,
-	capAuth, capRDV *gateway.Capture, rdvHandshake **gateway.Handshake, rdvResponder *gateway.Responder) error {
+	capAuth, capRDV *gateway.Capture, rdvHandshake **gateway.Handshake, rdvResponder *gateway.Responder,
+	reapAfter time.Duration, principalGone func(pid uint32)) error {
 	newCodec := func() *prudp.Codec {
 		c := prudp.NewCodec(accessKey, []byte(rc4Key))
 		return c
@@ -1018,6 +1067,7 @@ func startEndpoints(ctx context.Context, log *slog.Logger, addr, rc4Key string,
 		h.Router = router
 		h.Config = svcCfg
 		h.LocalPort = localPort
+		h.ReapAfter = reapAfter
 		return h
 	}
 
@@ -1039,6 +1089,15 @@ func startEndpoints(ctx context.Context, log *slog.Logger, addr, rc4Key string,
 
 	rdvCodec := newCodec()
 	*rdvHandshake = newHandshake(rdvCodec, uint16(rdvPortNum))
+
+	// Session cleanup hangs off the secure endpoint only. Sessions are created
+	// and lived on this endpoint; the auth endpoint's connections are used for
+	// a login and then abandoned as a matter of course, so a principal
+	// vanishing from *that* registry says nothing about whether their game --
+	// and the session it hosts -- is still alive on this one. Both endpoints
+	// still sweep their own silent connections; only this one tells the
+	// session layer about it.
+	(*rdvHandshake).OnPrincipalGone = principalGone
 	rdvSrv := &gateway.Server{
 		Name:    "rdv",
 		Codec:   rdvCodec,

@@ -111,8 +111,13 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 
 	// Reliable packets are resent until acknowledged. Without this a single
 	// dropped fragment stalls a large transfer permanently.
+	//
+	// The reaper runs beside it: a client that vanishes without a DISCONNECT
+	// otherwise leaves its connection -- and the sessions hanging off its
+	// principal -- behind for the life of the process. See reap.go.
 	if h, ok := s.Handler.(*Handshake); ok {
 		go h.RunRetransmit(ctx, s)
+		go h.RunReaper(ctx)
 	}
 
 	buf := make([]byte, prudp.MaxDatagram)

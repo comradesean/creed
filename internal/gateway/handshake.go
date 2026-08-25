@@ -431,6 +431,20 @@ type Handshake struct {
 	// Zero disables the derivation and falls back to what the handshake stored.
 	LocalPort uint16
 
+	// OnPrincipalGone is told when a principal's last connection here is gone,
+	// on both paths -- the graceful DISCONNECT and the silence reap (see
+	// reap.go). It is how the sessions a vanished player hosted or joined get
+	// cleaned up without this layer knowing what a session is: cmd/acbserver
+	// wires it to the GameSession registry, and only on the secure endpoint,
+	// since the auth endpoint's connections come and go while the game plays
+	// on. Nil means nobody is interested, which is every test's case.
+	OnPrincipalGone func(pid uint32)
+
+	// ReapAfter is how long a connection may be silent before the reaper
+	// treats its client as gone. Zero selects the measured default (see
+	// reapAfterDefault); negative disables reaping entirely.
+	ReapAfter time.Duration
+
 	// stale remembers which (peer, virtual port) pairs have already been
 	// reported as belonging to a session this process never established, so a
 	// client retransmitting twenty times is logged once.
@@ -608,7 +622,15 @@ func (h *Handshake) HandlePacket(ctx context.Context, r Responder, peer net.Addr
 			// as an ordinary goodbye.
 			conn.logger().WarnContext(ctx, "client disconnected with unfinished business", attrs...)
 		}
-		defer h.Registry.Remove(peer)
+		// Removal and the principal-gone cleanup are deferred so the goodbye is
+		// acknowledged first. principalGone is the same call the silence reap
+		// makes (see reap.go), which is what keeps the two paths one path: a
+		// player's sessions are cleaned up identically whether their client
+		// said goodbye or simply stopped existing.
+		defer func() {
+			h.Registry.Remove(peer)
+			h.principalGone(conn)
+		}()
 		return h.reply(r, peer, h.ack(peer, p))
 	default:
 		// USER, ROUTE and RAW: the client neither sends nor expects them (see

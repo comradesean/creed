@@ -570,3 +570,115 @@ func TestCrossModeDropsTheModeCheckAndNothingElse(t *testing.T) {
 		t.Error("the caller's own session matched with cross-mode on")
 	}
 }
+
+// TestDropPrincipalEndsAHostedSession is the observed leak: a host's client
+// restarts without AbandonSession, and the session must not stay in the
+// registry as live and joinable -- a joiner would spend one of its five
+// MaxSessionToTry attempts probing a host that no longer exists.
+func TestDropPrincipalEndsAHostedSession(t *testing.T) {
+	const host = 65536
+
+	sessions := NewSessions()
+	created := sessions.Create(&Session{TypeID: 1, HostPID: host,
+		Public: []uint32{host}})
+
+	gone := sessions.DropPrincipal(host)
+
+	if len(gone.Ended) != 1 || gone.Ended[0] != created.SessionID {
+		t.Fatalf("Ended = %v, want [%d]", gone.Ended, created.SessionID)
+	}
+	if len(gone.Left) != 0 {
+		t.Fatalf("Left = %v, want none", gone.Left)
+	}
+	if _, ok := sessions.Get(created.SessionID); ok {
+		t.Fatal("the hosted session is still registered after its host vanished")
+	}
+}
+
+// TestDropPrincipalCorrectsOccupancy covers the participant leak: a joiner who
+// vanishes leaves the occupancy inflated, and matchesQuery refuses a session
+// with no room -- so a ghost can make a live session unjoinable outright.
+func TestDropPrincipalCorrectsOccupancy(t *testing.T) {
+	const (
+		host   = 65536
+		ghost  = 65537
+		seeker = 65538
+	)
+
+	sessions := NewSessions()
+	session := sessions.Create(&Session{TypeID: 1, HostPID: host,
+		Public: []uint32{host, ghost},
+		Attributes: []SessionAttribute{
+			{ID: AttrMaxPublicSlots, Value: 2},
+			{ID: AttrSessionType, Value: SessionTypePublic},
+		}})
+	session.setOccupancy()
+
+	if session.matchesQuery(seeker, nil, false) {
+		t.Fatal("the session matched while full; the premise of this test is wrong")
+	}
+
+	gone := sessions.DropPrincipal(ghost)
+
+	if len(gone.Left) != 1 || gone.Left[0] != session.SessionID {
+		t.Fatalf("Left = %v, want [%d]", gone.Left, session.SessionID)
+	}
+	if len(gone.Ended) != 0 {
+		t.Fatalf("Ended = %v, want none -- the ghost was not the host", gone.Ended)
+	}
+	if cur, _ := session.Attribute(AttrCurrentPublicSlots); cur != 1 {
+		t.Fatalf("occupancy = %d after the ghost left, want 1", cur)
+	}
+	if !session.matchesQuery(seeker, nil, false) {
+		t.Fatal("the session still cannot be joined after the ghost was removed")
+	}
+}
+
+// TestDropPrincipalHonoursMigration: MigrateSession's flag exists so a session
+// survives its host leaving while a new host is settled on, and the reaper
+// must honour it the way leaveSession does -- the vanished host is removed
+// from the slot pools but the session is kept for whoever publishes addresses
+// for it next.
+func TestDropPrincipalHonoursMigration(t *testing.T) {
+	const (
+		host     = 65536
+		survivor = 65537
+	)
+
+	sessions := NewSessions()
+	session := sessions.Create(&Session{TypeID: 1, HostPID: host,
+		Public:    []uint32{host, survivor},
+		Migrating: true})
+	session.setOccupancy()
+
+	gone := sessions.DropPrincipal(host)
+
+	if len(gone.Ended) != 0 {
+		t.Fatalf("Ended = %v; a migrating session with a survivor must not be destroyed", gone.Ended)
+	}
+	if _, ok := sessions.Get(session.SessionID); !ok {
+		t.Fatal("the migrating session is gone; the survivor it was migrated for is stranded")
+	}
+	if _, ok := sessions.ByMigratingParticipant(survivor); !ok {
+		t.Fatal("the survivor can no longer adopt the session through RegisterURLs")
+	}
+	if cur, _ := session.Attribute(AttrCurrentPublicSlots); cur != 1 {
+		t.Fatalf("occupancy = %d after the host was removed from the pools, want 1", cur)
+	}
+
+	// Once the survivor vanishes too, nobody is left who could ever adopt it
+	// (registerURLs adopts via ByMigratingParticipant, which requires
+	// membership), so keeping it would recreate exactly the phantom this
+	// cleanup exists to remove... except the recorded host is still the first
+	// vanished player, so the session ends only when *their* claim lapses.
+	if gone := sessions.DropPrincipal(survivor); len(gone.Left) != 1 {
+		t.Fatalf("Left = %v for the vanishing survivor, want [%d]", gone.Left, session.SessionID)
+	}
+	if gone := sessions.DropPrincipal(host); len(gone.Ended) != 1 {
+		t.Fatalf("Ended = %v when the migrating session's last claim lapsed, want [%d]",
+			gone.Ended, session.SessionID)
+	}
+	if _, ok := sessions.Get(session.SessionID); ok {
+		t.Fatal("an unadoptable migrating session was kept; that is the phantom the reaper exists to remove")
+	}
+}
