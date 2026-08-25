@@ -72,10 +72,30 @@ paths:
 | `0x14fa64` (in `0x14f6e4`) | refresh | Rescans the *previous* query's parameter list for ids 110, 108, 101, 112, 100 (`0x14f7bc`, `0x14f80c`, `0x14f854`, `0x14f8a0`, `0x14f914`), rebuilds the selection struct from what it already sent, and hardcodes query-mode 2 (`0x14f958`). Honours the cached-flag fast path at task+252+36 (`0x14f758`) |
 | `0x15cac8` | retry | The expansion ladder; see below |
 
-**Consequence: the query-mode header word (1 vs 2) and the presence of `0x6D` are phase markers, not
-menu markers.** Both values appear inside a single menu entry's own burst — the first query of a
-queue is query-mode 1 without `0x6D`, every later one is query-mode 2 with it. Anything reading them
-as a distinction between menu entries is reading a build-then-refresh cycle.
+**Consequence: the query-mode header word and the presence of `0x6D` are phase markers, not menu
+markers.** Both values appear inside a single menu entry's own burst. Anything reading them as a
+distinction between menu entries is reading one queue's own progression.
+
+**The word's values are 3 and 4, not 1 and 2, and it means session state.** Observed 2026-08-24 with
+the server logging it for the first time — it had been read out of the request and discarded since
+this protocol was implemented:
+
+```
+23:37:42  four queries   queryMode=3
+23:37:42  session created
+23:38:04  four queries   queryMode=4
+```
+
+**3 = the caller is not in a session yet; 4 = the caller already is.** PLAYER MATCH shows the same
+transition, so it is session state and not a menu signature. An independent PC-facing implementation
+of this protocol branches on exactly these two values with exactly this meaning, which agrees with
+the observation.
+
+The 1-and-2 reading above came from the constants at `0x14d130` and `0x14d4e8`/`0x14f958` in the
+**disc** build. Those sites are real; what they write is evidently not the word that reaches this
+header on the 01.05 client. Whether the two builds differ or the constants belong to a neighbouring
+field is **not determined** — but no reasoning should rest on 1 and 2, because the wire says 3 and
+4.
 
 ### The criteria, field by field
 
@@ -256,10 +276,13 @@ carries `attr0x68`.
   `0x230b9e0`, vtable slot `+140`, then `selectionObj+92` into task+68 (`0x150dd0`/`0x150dd8`). No
   static reader of `+0xB4` was found by pointer-pattern scan. The copy site between draw and query is
   untraced.
-- **Does PLAYER MATCH let the player pick the mode?** Not determined. The read side is
-  `selectionObj+92` above; the write side was not found. It does not change the server-facing answer
-  (provenance is not on the wire) but it decides whether a relaxation would be overriding a player's
-  choice.
+- ~~**Does PLAYER MATCH let the player pick the mode?**~~ **Established 2026-08-24: it does.** The
+  operator chose the mode on that menu and the queue went out carrying it (`0x6C=4`, `wanted_2`,
+  where the PLAY NOW queue minutes earlier had drawn `0x6C=6`). So a PLAYER MATCH mode is a player's
+  request, and a server that ignored it would be overriding a choice rather than filling in a blank.
+  That is the constraint any cross-mode matchmaking has to respect, and it is why the field's
+  provenance not being on the wire (above) is a real obstacle rather than a technicality. The write
+  side of `selectionObj+92` is still untraced; the behaviour no longer depends on finding it.
 - **What the joiner actually loads.** The adopted mode reaches the display and the state machine, but
   the hop to the mode-descriptor lookup (`0x55e0c4`) at match start was not traced. Session content
   is plausibly host-fed over the duplicated-objects layer regardless — *inferred, not read*.
