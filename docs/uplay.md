@@ -1360,3 +1360,35 @@ two values happen to agree.
 Shop and Share differ in `config.xml` — Shop has two sub-items, Share has none — but not in anything
 that reaches the screen: `CarouselItem.addMenuItem` returns immediately when the item is deactivated,
 so both take the identical caption branch.
+
+## How a Uplay action completion would reach the server — still unobserved
+
+Nothing in any capture has ever told this server that an action was completed. That is worth stating
+precisely, because it is the gap between the game tracking an action locally and the player being
+paid for it.
+
+**Over RMC, the game only ever reads.** Every `UplayWin` call in every log is one of four methods:
+`GetRewards` (5), 7, 9 and `GetUserToken` (11). None of them reports anything: 7 and 9 both return a
+list of actions with their completed flags, 11 returns a token, and 5 returns rewards. The flags come
+*from the server*, so on the real service something else must have set them.
+
+**Over REST, the overlay only ever reads too.** `SetAchievementCompleted` is the one handler in this
+repository that records a completion, and it has fired **zero** times.
+
+An outside documentation set (`Phoenix-Assassins/acb-docs`) shows this service family does have
+completion-reporting methods — a `SetActionCompleted` taking a code and a culture, and list and
+encrypted variants beside it. **No call of that shape has ever been seen from this client.** Its
+numbering for the service also does not transfer: that set names method 9 `SetActionsCompleted`,
+and this client calls method 9 on every boot, in the same place in the sequence, on a save where
+nothing new completed, always with the same code — which is a read, whatever it is called elsewhere.
+The code it sends, `"1"`, is not an action code in the catalogue this server serves.
+
+So the mechanism is not that no report exists; it is that **no report has ever been provoked**. The
+experiment is to complete a first-time Uplay action on the console and watch both logs. Every
+protocol the client is known to speak is now implemented, so an unfamiliar call will announce itself
+as `UNIMPLEMENTED` rather than being swallowed — and the most likely candidates are a `UplayWin`
+method id that has never appeared, or the overlay finally POSTing `SetAchievementCompleted`.
+
+The other channel worth watching at the same time is [`SinglePlayerStats`](services.md), `0x65`
+`WritePlayerStats`: it is the only call on which the single-player game reports its own progress, and
+if completion is derived server-side rather than reported, that is what it would be derived from.

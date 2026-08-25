@@ -12,12 +12,17 @@ import (
 const (
 	MethodUplayWinGetRewards = 5
 
-	// MethodUplayWinUnknown11 is called at startup, before anything else on
-	// this protocol, with an empty request body -- so it takes no arguments.
+	// MethodUplayWinGetUserToken is called at startup, before anything else on
+	// this protocol, with an empty request body -- so it takes no arguments --
+	// and its reply type is **exactly one string, and nothing else**.
 	//
-	// Its name is not recovered -- UplayWin has no DDL tree in any binary and
-	// the PC reference server never implements it -- but its reply type is:
-	// **exactly one string, and nothing else**. The overlay's decoder makes a
+	// The name is adopted from an outside documentation set, which describes a
+	// method of this service taking no parameters and returning a single
+	// string token. That is precisely the shape recovered here independently,
+	// from the client's own decoder, which is why it is used: no DDL tree for
+	// UplayWin exists in any of the four binaries and no method-name string for
+	// it does either, so the shape is all this project can confirm -- and the
+	// shape matches exactly. The overlay's decoder makes a
 	// single string read with a loop bound of one, and the string reader
 	// validates nothing beyond having enough bytes left, so any well-formed
 	// string is accepted, including an empty one. The value is kept on the
@@ -29,7 +34,7 @@ const (
 	// call of its own, so quiet after a reply says nothing about whether the
 	// reply was liked. Two of the shapes that were doubted are ones the decoder
 	// demonstrably accepts.
-	MethodUplayWinUnknown11 = 11
+	MethodUplayWinGetUserToken = 11
 
 	// MethodUplayWinUnknown7 is asked by the overlay. Its request stub at
 	// 0x13fb84 writes the method id and then one string and nothing else, and
@@ -80,8 +85,25 @@ const (
 	// Its reply shape is no longer a guess. The arm at 0x13f638 reaches
 	// 0x3f898c, the same list reader method 7 uses, so it returns the same list
 	// of actions -- which is why it is now answered with the same list rather
-	// than the empty one it used to get. It is a read, not a report: nothing
-	// about it tells the server anything.
+	// than the empty one it used to get.
+	//
+	// **It is read as a read, and an outside documentation set disagrees.**
+	// That set names method 9 of this service SetActionsCompleted, taking a
+	// list of completed action codes and a culture name -- which is the shape
+	// on the wire here, and would make this the completion report that nothing
+	// else in the capture ever sends. It was not adopted, because this
+	// client's own behaviour contradicts it: the call is made on every boot,
+	// in the same place in the sequence, on a save where nothing new has been
+	// completed, always with the same code. A completion report that fires
+	// unprompted every session and reports the same thing is not a completion
+	// report. The observed code "1" also matches no action code in the
+	// catalogue this server serves.
+	//
+	// What that set does establish is that this service family has
+	// completion-reporting methods at all, in the SetActionCompleted shape --
+	// a code, a culture, and nothing else -- and that **no such call has ever
+	// been observed from this client**. That is the thing to watch for the
+	// first time an action genuinely completes; see docs/uplay.md.
 	//
 	// The codes it asks with remain unexplained. The one observed was "1",
 	// which matches neither the content game code nor the catalog's, so they
@@ -93,7 +115,7 @@ const (
 // type was unknown and had to be varied against a live client.
 //
 // The question is settled -- the method returns exactly one string (see
-// MethodUplayWinUnknown11) -- so the constants below no longer select an
+// MethodUplayWinGetUserToken) -- so the constants below no longer select an
 // encoding: unknown11 answers with a string whichever one is set. The type is
 // retained only so an old command line still runs.
 type Unknown11Reply string
@@ -230,10 +252,10 @@ func (u *UplayWin) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoUplayWin,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodUplayWinGetRewards: u.getRewards,
-			MethodUplayWinUnknown7:   u.unknown7,
-			MethodUplayWinUnknown9:   u.unknown9,
-			MethodUplayWinUnknown11:  u.unknown11,
+			MethodUplayWinGetRewards:   u.getRewards,
+			MethodUplayWinUnknown7:     u.unknown7,
+			MethodUplayWinUnknown9:     u.unknown9,
+			MethodUplayWinGetUserToken: u.unknown11,
 		},
 		Names: map[uint32]string{
 			MethodUplayWinGetRewards: "GetRewards",
@@ -242,7 +264,7 @@ func (u *UplayWin) Service() *rmc.Service {
 			// Named for what it is rather than what it might do. Calling it
 			// something plausible would make the logs read as though the
 			// method were understood.
-			MethodUplayWinUnknown11: "Unknown11",
+			MethodUplayWinGetUserToken: "GetUserToken",
 		},
 	}
 }

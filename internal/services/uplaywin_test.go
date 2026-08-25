@@ -90,7 +90,7 @@ func TestUnknown11AnswersOneString(t *testing.T) {
 		router.Register(u.Service())
 		out, err := router.Dispatch(&rmc.Context{}, &rmc.Message{
 			Protocol:  rmc.ProtoUplayWin,
-			MethodID:  MethodUplayWinUnknown11,
+			MethodID:  MethodUplayWinGetUserToken,
 			IsRequest: true,
 			CallID:    27,
 		})
