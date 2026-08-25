@@ -1489,3 +1489,50 @@ Still open: why four rungs and not the six a counter of 5 budgets. Two rung-skip
 14-bit per-task search cap in task `+0x20` bits 16–29 (`0x163038`) whose writer was not found.
 `MergeSystem` values 2 and 3 are tested by the client (`0x168530`, `0x15b620`) and their meanings are
 not determined.
+
+## The 01.05 ladder is table-driven, and `MergeSystem` is a merge-direction enum — 2026-08-25
+
+Two things had been left open and both were closable from the binary. Addresses are 01.05 runtime.
+
+**Why four searches and not the counter's worth.** The premise was wrong twice over. The counter at
+task `+0x110` is decremented *before* each search (`0x15e9f4`–`0x15ea00`), so a counter of 5 budgets
+**five** searches, not six. And the counter does not decide the observed ladder at all: the task
+carries a **rung plan** — a vector of 12-byte descriptors, pointer at `+0x20`, count in bits 16–29
+of `+0x24`. When that plan is non-empty the issue routine bypasses the inline criteria construction
+for the builder at `0x15dfe4`, which indexes the plan by the pass index at `+0x160` and shapes each
+pass's level criteria from the entry; the give-up block then continues only while that index is below
+`count − 1` (`0x1630c8`). **A burst runs exactly as many searches as the plan has entries**, and four
+were present — which is also what produces the observed `4/4 → 5/5 → 0/6 → 0/6` band sequence that
+the disc build's compiled relaxation cannot make.
+
+So the disc/01.05 difference is a change of mechanism: the update added a table-driven ladder in
+front of the counter ladder, and the counter machinery survives as a fallback that does not run here.
+
+**The rung count is not server-controlled** — no served file carries a pass table. The two
+`communityinfo` gates (`RegionActivate` at counter 1, `LanguageActivate` at counter 4) act only on
+the fallback path, and they run **1 = run the rung, 0 = skip**: a zero falls into `0x15f358`, which
+decrements again and issues anyway, merging two rungs into one. Serving them as 1, as this server
+does, skips nothing. An earlier note here proposed those gates as the explanation for four rungs;
+they are not.
+
+Still open: what appends the plan's entries. The task is embedded at coordinator `+0xBF0`, its
+constructor initialises the vector empty (`0x15d2ec`), and neither the re-issue branch (`0x163120`)
+nor the request execute (`0x15f998`) writes it. A watchpoint on task `+0x24` during boot-to-menu
+would settle it.
+
+**What `MergeSystem` 2 and 3 select.** Not a boolean and not about level bands: it is a
+merge-direction policy. Any non-zero value enables merging and gives PLAYER MATCH its single-search
+flavour. **1** applies a directional rule at both the chooser (`0x16475c` → `0x164960`) and the
+execution stage (`0x15b620`), keeping a candidate only when the local roster is no larger than
+theirs — small lobbies abandon into big ones. **3** applies the chooser's rule only. **2** applies
+neither, scoring every candidate by a step table with bonuses for country and `0x67` matches. The
+instructions are established; reading them as directionality is inferred.
+
+For a sparse server the enum changes nothing — two lone hosts are 1 against 1, so every value passes
+the directional rules, which is why the observed merge worked under 1. Value 2 would remove the
+asymmetry that stops two part-filled lobbies abandoning into each other, inviting churn. Keep
+serving 1.
+
+A lead recorded from an earlier cut-short run — a keyed table at coordinator `+0x17C` — was followed
+and is a wrong turn: it is the current sequence's step registry, drained by `0x11fb08` into the
+description stacks.

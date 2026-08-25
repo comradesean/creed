@@ -233,26 +233,63 @@ generally did. The mechanism above is established; the motive is a reading.
 
 ## 5. The expansion ladder — "EXPANDING SEARCH CRITERIA"
 
-**Established.** A pass counter starts at 5 (`0x1422ac`/`0x1422b8`, disc). Each **empty** reply
-(count 0, tested `0x15c96c`, disc) decrements it (`0x15cab0`/`0x15cac4`, disc) and rebuilds the
-query; at zero it takes `0x15c990` → `0x14e204` (disc), the move-on path — on 01.05 the give-up
-lands in `0x163030` → `0x15d614`, §6. **The rung advances on an empty reply, not a timer.**
+A search that finds nothing is re-issued with something given up, until the client runs out of
+patience and hosts instead. **There are two ladders in this client, and the one that runs on 01.05
+is not the one the disc build documented.**
 
-Disc build, pass 5 → 0:
+### The rung plan: what actually decides the length
+
+The task carries a **vector of 12-byte rung descriptors** — pointer at task `+0x20`, packed
+capacity/count at `+0x24`, the count in bits 16–29 of that word (the vector idiom used throughout
+this binary; extracted at `0x163038` and `0x15ea1c`). Call it the **rung plan**.
+
+**When the plan is non-empty it replaces the counter entirely.** The issue routine checks the count
+(`0x15ea1c`–`0x15ea34`); if non-zero it bypasses the inline criteria construction and calls the
+query builder `0x15dfe4`, which indexes the plan by the pass index at task `+0x160`
+(`entry = [+0x20] + index × 12`, the multiply at `0x15e194`–`0x15e1a4`) and shapes that pass's level
+criteria from the entry: byte `+3` chooses exact band or radius, words `+4`/`+8` are the down and up
+radii (emitted as `0x69` at `0x15e27c` and `0x6A` at `0x15e298`), bytes `+1`/`+2` select alternate
+band policies.
+
+And the give-up block continues **only while the pass index is below `count − 1`**
+(`0x1630c8`–`0x1630d8`). The index starts at −1 (`0x15f8b0`) and is pre-incremented per search, so a
+burst runs **exactly as many searches as the plan has entries**. Four observed searches means a plan
+of four entries — which is also what produces the observed band sequence `4/4 → 5/5 → 0/6 → 0/6`, a
+shape the disc build's compiled table cannot make.
+
+> **Decision 5 — how hard to widen the search?** Entirely the client's, from a plan built in memory.
+> **This server does not control the rung count**, and no served value changes it.
+
+### The counter ladder, which survives as a fallback
+
+When the plan is empty, the older machinery runs: a counter initialised to 5 (`0x15f8c8`, task
+`+0x110`), **decremented before each search** (`0x15e9f4`–`0x15ea00`) — so it budgets **five**
+searches, at counter values 4, 3, 2, 1, 0, not six. Along that path two `communityinfo` fields gate
+individual rungs, and they run **value 1 = run the rung, value 0 = skip it**:
+
+| Field | Tested at | Rung |
+|---|---|---|
+| `LanguageActivate` | `0x15f34c` | counter 4 |
+| `RegionActivate` | `0x15f0ec` | counter 1 |
+
+A zero falls into `0x15f358`, which decrements a second time and issues anyway — merging two rungs
+into one. This server serves both as **1**, so neither skips anything. An earlier reading here had
+these gates explaining the four-rung count; they do not, and they only act on this fallback path in
+any case.
+
+On the disc build, pass 5 down to 0 relaxed the criteria in this order — the level band widened by a
+configured radius, then fully, and the country requirement dropped last:
 
 | Pass | Level band | Country | `0x67` |
 |---|---|---|---|
 | 5, 4 | own band exactly (`0x14d590`) | yes | yes |
-| 3 | own band ± configured radius (`0x14d7a0`) | yes | no |
+| 3 | own band ± radius (`0x14d7a0`) | yes | no |
 | 2, 1 | full span 0–6 (`0x14d730`/`0x14d760`) | yes | no |
 | 0 | full span | **no** | no |
 
-The 01.05 client runs **four** rungs and steps to a *different* band rather than widening
-(`4/4 → 5/5 → 0/6 → 0/6`, observed). Whether the compiled table changed or is read differently is
-**not determined**.
-
-> **Decision 5 — how hard to look?** Entirely the client's, from a compiled-in table. The mode is
-> never among what it gives up.
+**The rung advances on an empty reply, not a timer**, on both ladders. Exhaustion lands in
+`0x163030` → `0x15d614`, §7. Both paths also require the search flavour at `+0x168` to be non-zero
+(`0x163060`) — see §4, which is why a PLAYER MATCH queue never reaches a second rung at all.
 
 ## 6. Results, and the join attempts — "ATTEMPTING TO JOIN SESSION"
 
@@ -548,9 +585,26 @@ offset `0x1cd6e88`) onto a 24-byte singleton at `[0x23852b0]`, reached through t
 Both archives this server catalogues carry `MergeSystem value="1"`, so on this server merging is on
 and PLAYER MATCH searches once.
 
-**Values 2 and 3 of `MergeSystem` are tested by the client** (`0x168530` checks `== 1 || == 3`;
-`0x15b620` checks `== 1` to select a level comparison inside the merge logic) and what they mean is
-**not determined**.
+### `MergeSystem` is an enum, not a boolean
+
+Any non-zero value enables merging (the gate at `0x6a6554` is a plain `cmpwi 0`), and any non-zero
+value gives PLAYER MATCH its single-search flavour (§4 tests `== 0`). What the specific values select
+is a **merge-direction policy** — which of two lobbies gives way when they combine:
+
+| Value | What it selects |
+|---|---|
+| **1** (served here) | Full directional merging. The chooser keeps a candidate only when the local roster is no larger than the candidate's (`0x16475c` → `0x164960`–`0x164978`), and the execution stage applies a second, stricter comparison (`0x15b620`). Small lobbies abandon into big ones |
+| **3** | The chooser's directional rule only; the execution-stage comparison is absent |
+| **2** | No directional rule at all. Every candidate goes straight to scoring — a step table at task `+0x2C`, plus a bonus for a country match (`0x16498c`) and for an `0x67` match (`0x164998`), inserted sorted at `0x164940` |
+
+The instructions are established; reading them as *directionality* is **inferred**.
+
+**None of it touches level banding**, which is worth stating because that was the hope: the level
+levers remain `LevelIncrease` and the rung plan (§5). And for a sparse server the enum makes no
+practical difference — with two lone hosts the rosters are 1 against 1, so the directional rules pass
+under every value, which is why the observed merge happened under 1. Value 2 would additionally
+remove the asymmetry that stops two part-filled lobbies abandoning into each other, which invites
+churn. **Keep serving 1** — *inferred from the comparisons, not stated by the code.*
 
 ## Appendix C — game mode identifiers
 
@@ -677,7 +731,6 @@ candidate, and the merge found it.
 
 - Whether the Flash layer re-issues `PlayNow` during a long cycle, redrawing the mode.
 - Which integer in the UI state cell (`[0x23B4748]+24`) renders which of the three messages.
-- The 01.05 ladder's four-rung table: changed, or the same table read differently.
 - `0x67`, `0x6B`, `0x70`: emitted, purposes unidentified.
 - The merge timer field mapping (inferred from timing).
 - What a server is *supposed* to do differently with the queryMode values — this server reads the
@@ -687,19 +740,21 @@ candidate, and the merge found it.
   `FindSessionRequest` (§2), and that path's behaviour.
 - The exact call site issuing the pre-search `RetrieveGameSessionFromContact` (ruled out of PLAY
   NOW's flow at the dispatcher level; not pinned to `updateFriendsSequence`).
-- **Why four rungs and not six.** The pass counter is a constant 5 for both menus (`0x15f8c8`), so
-  six searches are budgeted and four are observed. Two rung-skip gates exist — `RegionActivate` at
-  counter 1 (`0x15f0e8`) and `LanguageActivate` at counter 4 (`0x15f348`), both served as 1 — and
-  there is a 14-bit per-task search cap in task `+0x20` bits 16–29 (`0x163038`, `0x1630c8`) whose
-  writer was not found. Which of these yields four is unresolved.
-- What `MergeSystem` values **2 and 3** mean (`0x168530`, `0x15b620`). The client tests specific
-  values, so the field is a small enum rather than a boolean, and this server serves 1 without
-  knowing what the alternatives select. **Partial trail, from an investigation that was cut short:**
-  the chain runs back to a keyed table at coordinator `+0x17C` with 68-byte entries, drained by
-  `0x11fb08` into the description stacks; the next step is to find that table's writer. Recorded
-  here so it is not lost — it has not been verified.
-- Whether a **successful** join out of the pre-session phase works. Every attempt observed so far
-  failed by design (invented hosts). Merging has been observed working; joining has not.
+- **What fills the rung plan.** §5 establishes that the ladder's length is the number of entries in
+  the task's rung-plan vector, and that four were present. The code that *appends* those entries was
+  not found: the task is embedded at coordinator `+0xBF0` (`0x124c68`), its constructor `0x15d2ac`
+  initialises the vector **empty** (`0x15d2ec`), and the destructor tears down 12-byte entries — so
+  they are appended at runtime between construction and the first search. The re-issue branch
+  (`0x163120`) and the request execute (`0x15f998`) were both walked and neither writes it. **Next
+  step:** a watchpoint on coordinator `+0xC14` (task `+0x24`, the vector's count word) in RPCS3
+  during boot-to-menu would close it in one session.
+- Whether **`MergeSystem` 2 or 3** is ever worth serving in a situation this project has not met.
+  What they select is established (Appendix B); the judgement that 1 is right for a sparse server is
+  *inferred* from the counts involved. (A trail through a keyed table at coordinator `+0x17C` was
+  followed and abandoned while chasing this: that table is the current sequence's step registry,
+  drained by `0x11fb08` into the description stacks, and has nothing to do with the field.)
+- Nothing about the join itself: it was observed working twice on 2026-08-25, once same-mode and
+  once cross-mode (see Appendix E).
 
 ## How this was established, and what it replaced
 
