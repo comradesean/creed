@@ -206,10 +206,17 @@ Passes 5/4 and 2/1 produce byte-identical queries, which is why a burst looks li
 order: the `0x67` axis, then the level band, then country. **Never relaxed: game mode, session type,
 `0x64`, `0x6B`, `0x6D`, `0x70`.**
 
-The rung shape is compiled in. The constructor at `0x16b0334` fills the config object (global
-`0x2321b40`, getter `0x5ae188`) with `li` immediates: radius `+20` = 1, rung-enable bytes `+21` =
-`+22` = 1, `+16` = `0xFFFF`, `+18` = 400. It takes no external input — nothing in the settings
-archive or any server reply feeds it.
+**The rung shape is served, not compiled in.** It comes from the `<SearchParams>` block inside
+`<GBrick_Matchmaking>` in `gamemode_wanted_2.xml` — one `<step>` element per rung, carrying
+`Language`, `Region`, `Level`, `LevelRangeMinus`, `LevelRangePlus` and `UseNat`. The client parses
+those into a vector of 12-byte descriptors and walks one per search. See
+[`play-now-lifecycle.md`](play-now-lifecycle.md) §5, "Where the plan comes from".
+
+*An earlier version of this passage said the shape was compiled in* — from the constructor at
+`0x16b0334`, which fills a config object (global `0x2321b40`, getter `0x5ae188`) with `li`
+immediates: radius `+20` = 1, rung-enable bytes `+21` = `+22` = 1, `+16` = `0xFFFF`, `+18` = 400.
+That object is real, but it feeds the **fallback** ladder the client uses only when the served plan
+is empty, which on this server it never is.
 
 The on-screen strings "EXPANDING SEARCH CRITERIA" and "SEARCHING FOR ABSTERGO AGENTS" are **not in
 the binary** in any encoding (`strings -a -n 4`, ASCII and UTF-16BE, both cases). They are Oasis
@@ -315,8 +322,10 @@ Queries split into two families that never mix, and the split is by client build
 | Rungs per burst | 6 | 4 |
 | Level band sequence | own → own ± 1 → full → full | own (`4/4`) → **`5/5`** → full (`0/6`) → full |
 
-The 01.05 second rung searches a *different* band exactly, not a widened one. Whether the compiled
-rung table changed or is being read differently was not chased. `CreateSession` on 01.05 still
+The 01.05 second rung searches a *different* band exactly, not a widened one. **That is now
+explained**: step 2 of the served `<SearchParams>` carries `LevelRangeMinus="-1"` and
+`LevelRangePlus="+1"`, so its bounds are `band − (−1)` and `band + 1` — the band above, exactly, not
+a widening. Nothing about the client changed between builds; the ladder is data. `CreateSession` on 01.05 still
 carries `attr0x68`.
 
 ## What this means for this server

@@ -25,6 +25,12 @@ import (
 // expansion ladder before hosting -- four pre-session searches on this build --
 // where a PLAYER MATCH queue searches once and hosts immediately.
 //
+// **Four because this server says four.** The ladder is the <SearchParams> block
+// of gamemode_wanted_2.xml in the served settings archive: one <step> element per
+// rung. Cutting that block to a single step would leave a PLAY NOW queue with one
+// search too, and crossModeFromRung below would then never be reached -- so cross
+// mode matchmaking would quietly stop working. Keep at least two steps.
+//
 // **That asymmetry has a mechanism, and it is one this server controls.** The
 // menu handler writes a search-flavour flag into its request (field +0x60):
 // PLAY NOW writes a constant 1 (0x124bd0), PLAYER MATCH writes
