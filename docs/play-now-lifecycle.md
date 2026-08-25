@@ -1213,10 +1213,22 @@ The setter has **five callers**: `0x407814` writes literal `0`, `0x407824` write
 object's `+0x64`** — a session-config object reached from the global `[0x2371D14]`. So on 01.05 the
 `4` arrives by propagation from that config object, and its ultimate origin was not located.
 
-**Why it is hard.** No literal, no served value, and the `<GameMode>` parser never touches the field.
-It also differs by build, so it is something the update changed.
+**It is a selected bit, not a constant — established 2026-08-25.** The fifth writer, `0x407838`,
+forwards a value produced by a **bit-scan loop** at `0x407778`–`0x4077c4`: `r11` starts at 1 and
+doubles (`slwi r11,r11,1`), and the loop stops at the first bit that is **set in the mask at
+coordinator `+0x548C`** (`lwz r10,21644(r3)`) and **not set in a reference mask** read at another
+object's `+0x660`. That bit is then written to coordinator `+0x5490`. So attribute `0x70` carries a
+**single bit out of a bitmask**, and the observed value **4 is bit 2** — which is why it is a small
+power of two, why it never varies with mode or session, and why the disc build (with different mask
+contents) yields a different value. `+0x548C` is zero-initialised beside `+0x5490` in the coordinator
+constructor (`0x115704`/`0x115708`), consistent with a mask.
 
-**Tested and refuted: it does not come from the settings archive.** A second pass proposed that the
+**Why the rest is hard.** What the two masks *mean* — what populates coordinator `+0x548C`, and what
+the reference at `+0x660` excludes — is not established, and no literal `4` exists anywhere.
+
+**Refuted: it is not archive data.**
+
+A second pass proposed that the
 `4` is archive data, on the grounds that the value differs by build and no code writes the literal.
 The archives settle it — the 1.0 and 01.05 trees are **identical except for one file**,
 `gamemodemanagermulti.xml` (4 unlock conditions against 9), and it contains no scalar that could be
@@ -1231,23 +1243,24 @@ target than the old suggestion of `task+0x50`, since this is the field everythin
 **What closing it buys.** Little. The consequence that matters — that a disc-build client and an
 01.05 client can never match, because `0x70` is never relaxed — holds regardless.
 
-#### PN-2 — Whether the menus re-issue `PlayNow` mid-cycle · priority: medium
+#### PN-2 — Whether the menus re-issue `PlayNow` mid-cycle · priority: **answered empirically**
 
-**Missing.** Whether a long search can silently redraw the game mode partway through.
+**Answer: no — not once in 254 bursts.** This needed no reverse engineering, because this server
+already logs the drawn game mode on **every** search. Grouping all 1,024 logged searches into bursts
+by principal (splitting on a gap over 10 s or a change in the query-mode word, which distinguishes a
+pre-session queue from an in-session merge search) gives 254 bursts of more than one rung, and **the
+game mode changes within a burst exactly zero times**. Every apparent mid-burst change turns out to
+sit across a query-mode flip from 4 to 3 — that is, a player leaving a session and starting a fresh
+queue — or across a gap of more than ten seconds.
 
-**Established.** The mode is drawn once, before any traffic (§2), by the C++ handler after Flash
-sends the `PlayNow` command string. Nothing observed has shown a redraw.
+*A free corroboration came with it:* **244 of those 254 bursts are exactly four rungs long**, which
+is the four `<step>` elements of the served `<SearchParams>` block counted from the server side,
+entirely independently of the binary and the memory reads that established them in §5.
 
-**Why it is hard.** The answer is in ActionScript inside the UI package, not in either executable.
-
-**How to attack it.** Not by reverse engineering: run a long PLAY NOW against a populated server and
-watch whether the game mode in this server's own search logs changes within a single burst. If it
-never does, the question is closed for practical purposes.
-
-**What closing it buys.** Real if small. This is the only mechanism that could make the mode change
-under a player mid-queue, which would look like a server bug and would not be one.
-
----
+**The caveat.** This is an absence over 254 observations, not a reading of the menu code, and the
+longest bursts here are four or five rungs. A genuinely long cycle against a populated server has
+never been observed, so a redraw during one cannot be ruled out — only shown not to happen in the
+regime this project has seen. Re-run the same grouping if logs from a busy server ever exist.
 
 #### PN-3 — Which integer selects which of the three status messages · priority: cosmetic
 

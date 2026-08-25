@@ -2215,3 +2215,39 @@ label attached to an address without a second corroborating fact — exactly the
 about. The first pass's five spot-checks all held; this one's did not. **Spot-check every claim before
 it enters a document, and prefer a cheap decisive test over a long chain of inference** — the archive
 diff took one command and settled a question the whole report was built around.
+
+### Two more closed without a debugger — 2026-08-25
+
+**PN-2 answered from our own logs.** The question was whether the menus can re-issue `PlayNow`
+mid-cycle and silently redraw the game mode. No reverse engineering was needed: this server logs the
+drawn mode on every search. Grouping all 1,024 logged searches into bursts by principal — splitting
+on a gap over 10 s or a change in the query-mode word, which separates a pre-session queue from an
+in-session merge search — gives 254 multi-rung bursts, and the mode changes within a burst **zero
+times**. The six candidates a naive 15-second grouping produced all sit across a query-mode flip from
+4 to 3 (a player leaving a session and re-queueing) or across a gap over ten seconds.
+
+The burst-length distribution is a bonus: **244 of 254 bursts are exactly four rungs**. That is the
+four `<step>` elements of the served `<SearchParams>` counted from the server side, independent of
+both the binary reading and the console memory dumps that established them. Three independent routes
+to the same number.
+
+Caveat recorded in the stub: this is an absence over 254 observations, not a reading of the menu
+code, and no genuinely long cycle against a populated server has ever been observed.
+
+**PN-1 advanced materially: `0x70` is a selected bit.** The fifth writer of coordinator `+0x5490`,
+`0x407838`, forwards a value computed by a bit-scan loop at `0x407778`–`0x4077c4`. `r11` starts at 1
+and doubles (`slwi r11,r11,1`); the loop halts at the first bit **set in the mask at coordinator
+`+0x548C`** (`lwz r10,21644(r3)`) and **not set in a reference mask** read at another object's
+`+0x660` (`lwz r9,1632(r9)`), and that bit is stored. So attribute `0x70` is **one bit out of a
+bitmask** — which explains everything observed about it: why the value is a small power of two, why
+`4` is simply bit 2, why it never varies with game mode, session or language, and why the disc build
+produces a different value from different mask contents. `+0x548C` is zero-initialised alongside
+`+0x5490` in the coordinator constructor (`0x115704`/`0x115708`), as a mask field would be.
+
+That also retires the search for a literal `4`: there is no such literal, and there never was one to
+find. What remains is the meaning of the two masks.
+
+**Both of these were reachable all along.** One needed a grep over logs this project had already
+written, the other four instructions of context above a call site that had been listed as a "forwarded
+value" and never followed. Worth remembering before commissioning another sweep: check what is
+already on disk, and read the instructions immediately around an address before calling it opaque.
