@@ -1117,16 +1117,17 @@ whether it can be answered at all.
 - What the `MetaJoinSessionRequest` path actually does. The *selector* is now known — it is the drawn
   mode's `SessionType` attribute, §2 — and no served mode enables it, so the path is unreachable
   without changing the archive. Its behaviour was never traced.
-- The exact call site issuing the pre-search `RetrieveGameSessionFromContact`. **Now one breakpoint
-  away.** The reason every static hunt failed is that protocol `0x72`'s client does not use
-  `SetProtocolID` (`0x1451740` on 01.05, 43 call sites covering 17 protocols, none of them `0x72`) —
-  it writes the id **inline**, `stw` of 114 into the same `+24` field at `0x13f16cc`. The routine
-  that does so, `0x13f13b0`, is a *virtual* method: slot `[0]` of the vtable at `0x2059770`, reached
-  through its function descriptor at `0x211c870`, with siblings `0x13f11b0` and `0x13f10e0`. A
-  virtual call has no static caller to find, which is why the name strings, the operation name and
-  the failure string all led nowhere. **Break on `0x13f13b0` and read `LR`** — the call fires
-  frequently (44 times in one logged session), so it will hit within seconds of reaching the online
-  menus.
+- The exact call site issuing the pre-search `RetrieveGameSessionFromContact`. Ruled out of PLAY
+  NOW's flow at the dispatcher level; not pinned to `updateFriendsSequence`. **The protocol id is not
+  a literal anywhere in the binary**, which is the substantive finding here: `SetProtocolID`
+  (`0x1451740` on 01.05, the relink of the disc's `0x1413914`) has 43 call sites covering the ids
+  `0, 1, 3, 10, 11, 14, 20, 24, 25, 29, 31, 33, 35, 36, 39, 42, 83`, and the wrapper at `0x14458e4`
+  that takes the id as a parameter has 34 callers covering the same set — **`0x72` appears in
+  neither**, though the server logs 44 `RetrieveGameSessionFromContact` calls in a single session, so
+  the client plainly makes them. Nor is 114 written as a byte to any object field. The id therefore
+  reaches the client from data rather than from code, which is why name strings, the operation name
+  `GetContactsSessionList`, the failure format string and the consumer address have all led nowhere.
+  A live approach would need to start from the transport rather than from a named function.
 - The join itself. It has been *observed* working twice — once same-mode, once cross-mode, Appendix
   E — but nothing of its internals has been read.
 

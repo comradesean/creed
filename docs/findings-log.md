@@ -2024,10 +2024,17 @@ The client for `0x72` writes its protocol id **inline** instead: `li r0,114` / `
 `0x13f16c0`–`0x13f16cc`, into the same `+24` field, as a word rather than a byte. That is why a sweep
 of `SetProtocolID` callers misses it and why searching for `stb 114` misses it too.
 
-The enclosing routine `0x13f13b0` is a **virtual** method — slot `[0]` of the vtable at `0x2059770`,
-via its function descriptor at `0x211c870`, siblings `0x13f11b0` and `0x13f10e0`. A virtual call
-leaves no `bl` to grep for, which explains the earlier dead ends: no class-name string, no reference
-to the operation name `GetContactsSessionList`, no resolvable load of the failure format string, and
-a "consumer" address with no callers because it sits inside a handler.
+**A false lead, recorded because it was briefly written up as a result.** A search for `114` stored
+into a `+24` field turned up `li r0,114` / `stw r0,24(r29)` at `0x13f16c0`–`0x13f16cc`, and the
+enclosing virtual method `0x13f13b0` was reported as the sender. It is not established. `+24` is not
+a protocol field in that pattern: `stw <const>,24(rX)` occurs at hundreds of sites across the binary,
+overwhelmingly with the values 0 and 1, so matching on it proves nothing. The descriptor built there
+carries no method identifier either — `RetrieveGameSessionFromContact` is method **3**, and 3 does
+not appear in it. Treat `0x13f13b0` as unrelated until something else implicates it.
 
-**The remaining step is live and small:** an execution breakpoint on `0x13f13b0`, then read `LR`.
+**What is established** is the negative, and it is worth having: the id `0x72` is not a literal
+anywhere. Neither `SetProtocolID`'s 43 call sites nor the 34 callers of the parameter-taking wrapper
+at `0x14458e4` ever pass 114, and no `stb` of 114 into an object field exists. The id reaches the
+client as data — a DDL descriptor or similar — which is consistent with every other dead end here and
+means constant-hunting cannot close this. Any live approach has to start from the transport, not from
+a named function.
