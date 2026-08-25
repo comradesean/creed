@@ -623,6 +623,16 @@ task `+0x1B0`.
 **the order the client tries candidates in is the order this server returned them**. The merge path
 differs — see below.
 
+> **A wrong reading, recorded so it is not acted on.** A static pass reported that attribute
+> **`0x65` carries the host's station URLs** and that **`0x6C` is a station URL copied to coordinator
+> `+0xB4`**, and concluded that this server's search reply must carry both as URL-bearing fields.
+> **Both are false.** The handler that tests for 108 is at `0x162c20` and copies the returned
+> session's **game mode** into coordinator `+0xB4` — the mode adoption described below. `0x162bcc`,
+> cited as the `0x6C` handler, is simply the attribute-iterator call at vtable `+0x10`. Host
+> addresses do not travel as attributes at all: they are the session's own URL list (`urls=2` in
+> Appendix A's `CreateSession`), which is what this server already sends and what the observed joins
+> used. Changing the reply to follow that advice would break a working path.
+
 **Where the readable trail ends.** Having chosen a record, `0x162404` adopts its mode into
 coordinator `+0xB4`, extracts the host's station URLs (`0x162ac0`, `0x162ae0`) and advances the
 coordinator to a connect state. What happens next is a Quazal secure connection to those URLs — peer
@@ -1206,6 +1216,15 @@ object's `+0x64`** — a session-config object reached from the global `[0x2371D
 **Why it is hard.** No literal, no served value, and the `<GameMode>` parser never touches the field.
 It also differs by build, so it is something the update changed.
 
+**Tested and refuted: it does not come from the settings archive.** A second pass proposed that the
+`4` is archive data, on the grounds that the value differs by build and no code writes the literal.
+The archives settle it — the 1.0 and 01.05 trees are **identical except for one file**,
+`gamemodemanagermulti.xml` (4 unlock conditions against 9), and it contains no scalar that could be
+`0` on one build and `4` on the other. That pass also argued the field is zero-constructed at
+`0x323448`; that instruction is `stwu r9,100(r29)`, a pointer-walking store of an unestablished
+`r9`, not a zero-init, and several other stores to `+100` exist in the same region. The hypothesis
+had a further internal problem: if nothing writes `+0x64`, archive data cannot reach it either.
+
 **How to attack it.** A write breakpoint on **coordinator `+0x5490`** during startup — a far better
 target than the old suggestion of `task+0x50`, since this is the field everything else copies from.
 
@@ -1253,8 +1272,16 @@ UI-side.
 
 #### PN-4 — What the `MetaJoinSessionRequest` path does · priority: speculative
 
-**Missing.** The protocol and method it finally emits — the tail of `0x580050` past `0x580220` was
-not walked, the path being unreachable here.
+**Missing.** The protocol and method it finally emits — and, on the evidence below, **not
+recoverable statically**.
+
+`0x580050` has since been walked to its end. It builds a 36-byte request object, registers a
+completion-callback node (`0x16eb484`, node vtable `0x1FDDE78`) and posts it, and **emits no protocol
+or method literal anywhere** — no `SetProtocolID` call site lies in the `0x58xxxx`/`0x597xxx` region
+at all. That is the same data-driven dispatch that defeats **PN-5**, so the ids are not present as
+constants on this path either. *(Agent-reported; the walk itself was not re-verified here, but it is
+consistent with the independently established fact that protocol ids in this client are not
+literals.)*
 
 **Established**, read statically 2026-08-25. The selector is the drawn mode's `SessionType` at
 descriptor `+12`, tested at `0x124bbc` (§2). When it is 1, `0x124d3c` allocates a **72-byte** request

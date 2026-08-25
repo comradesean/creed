@@ -2178,3 +2178,40 @@ The merge scorer is a **different, adjacent function**, reached at `0x1643c8`, c
 bonus (`0x16498c`), the `0x67` bonus (`0x164998`) and the sorted insert (`0x164940`) that Appendix B
 already attributes to `MergeSystem` 2. Its tail ends four instructions before the chooser's entry,
 which is what made the two easy to merge into one claim.
+
+### A third pass, mostly refuted — 2026-08-25
+
+A follow-up agent was set on the two remaining static leads. Its findings were checked the same way
+as the previous pass's, and this time most did not survive. Recorded in full, because the errors are
+more instructive than the results.
+
+**Refuted: that attribute `0x70`'s `4` comes from the settings archive.** The argument was that the
+value differs by build, that no code writes the literal, and that the field is zero-constructed and
+untouched by the DDL deserializer. Three problems. The claimed zero-init at `0x323448` is
+`stwu r9,100(r29)` — a pointer-walking store of an unestablished `r9`, not a zero-init — and other
+stores to `+100` exist in the same region. The argument is also self-defeating: if nothing writes
+`+0x64`, archive data cannot reach it either. And the decisive test is cheap, because this project
+holds both archives: **the 1.0 and 01.05 trees are identical except for `gamemodemanagermulti.xml`**
+(4 unlock conditions against 9), which contains no scalar that could be `0` on one build and `4` on
+the other. PN-1 stays open.
+
+**Refuted, and it would have been harmful: that `0x65` carries host station URLs and `0x6C` is a URL
+copied to coordinator `+0xB4`.** The pass recommended this server's search reply carry both as
+URL-bearing attributes. The handler testing for 108 is at `0x162c20` and copies the returned
+session's **game mode** into coordinator `+0xB4` — the mode adoption this document has described for
+weeks. `0x162bcc`, cited as the `0x6C` handler, is the attribute-iterator call at vtable `+0x10`.
+Host addresses are not attributes: they are the session's own URL list, which this server already
+sends and which the observed joins used. Acting on that advice would have broken a working path.
+
+**Survives, and narrows PN-4 usefully.** `0x580050` was walked to its end: it builds a 36-byte
+request, registers a completion-callback node (`0x16eb484`, vtable `0x1FDDE78`) and posts it, with
+**no protocol or method literal anywhere** — and no `SetProtocolID` call site exists in the
+`0x58xxxx`/`0x597xxx` region. So the meta-session path is defeated by the same data-driven dispatch
+as PN-5, and its ids are not statically recoverable either. This is consistent with independently
+established facts, though the walk itself was not re-verified.
+
+**The lesson for future passes.** Two of three leads came back wrong in the same shape: a plausible
+label attached to an address without a second corroborating fact — exactly the trap the brief warned
+about. The first pass's five spot-checks all held; this one's did not. **Spot-check every claim before
+it enters a document, and prefer a cheap decisive test over a long chain of inference** — the archive
+diff took one command and settled a question the whole report was built around.
