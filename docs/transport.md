@@ -192,6 +192,41 @@ timer, fills its outstanding-packet window at eight, and can issue no further ca
 [implementation-notes.md](implementation-notes.md); this is easily mistaken for the application
 layer looping.
 
+### How a connection ends
+
+Two ways, and the server treats them as one path with two triggers:
+
+- **DISCONNECT** — the client's own goodbye. Acknowledged, the connection summary logged (`client
+  disconnected`, or `... with unfinished business` when something went unacknowledged), the entry
+  removed.
+- **Silence** — nothing at all for 60 seconds (`ACB_REAP_AFTER`; `off` disables). The connection is
+  removed and logged as `connection reaped after silence with no DISCONNECT`, at warn, with how long
+  it had been idle. This is the crash path: a client that is killed, or an emulator that is closed,
+  sends nothing, and before the reaper existed its entry — and the sessions its player held — stayed
+  registered until the server restarted.
+
+The threshold is a measurement, not a guess. The client keepalives with a PING every **10.03 s** at
+the median, across every capture in `ref/captures` (`cmd/tools/pinggap` reads them back), and the
+longest silence any connection *survived* is **20.02 s** — one missed ping slot. Every longer gap on
+record, 31 s and up, was ended by a SYN or a DISCONNECT: a client restart or a goodbye, not a live
+connection. Sixty seconds is three times the worst observed live silence.
+
+Note the disagreement with the binary: the settings table at `0x146ba30` says the ping interval is
+1000 ms (see the reliability table below), and the wire says ten seconds. Which layer multiplies it —
+or whether that field is something else — has not been traced; the measurement is what the reaper is
+built on.
+
+Both endings converge on the same cleanup: the gateway reports the principal gone — only when this
+was their **last** connection, so a reconnect's fresh entry keeps a silent orphan from tearing
+sessions out from under it — and `cmd/acbserver` wires that (on the secure endpoint only) to the
+GameSession registry, which drops the sessions they hosted and corrects the occupancy of any they had
+joined. See [services.md](services.md)'s "Reaping" section for what that removes and why.
+
+The one way the reaper can be wrong is a client alive but unreachable for over a minute. Under an
+emulator that is a *paused* emulator; on resume the game believes it is in a session the server has
+dropped, which presents exactly like the server-restart symptom above and heals the same way, by the
+client re-bootstrapping.
+
 ### The connection signature is our own address
 
 There is no secret in it, and nothing per-session. The client computes the value it will accept from
@@ -288,7 +323,7 @@ are built at `0x1422788` and are per stream type:
 | First retransmission | **250 ms**, as a round-trip *seed* | `0x1422d7c` sets `srtt = 250 × 8` |
 | Later retransmissions | `((srtt >> 3) + (rttvar & ~3)) × attempts × 1.25` | `0x146b3c0` |
 | Attempts before the connection is declared dead | **20** | `0x146bb90` |
-| Ping interval | **1000 ms** | `0x146ba30` |
+| Ping interval | **1000 ms** — but the wire shows **10.03 s**; see "How a connection ends" | `0x146ba30` |
 | Silence before disconnect | **5000 ms** | `0x146b9e0` |
 
 So our window of 8 is right. Our 300 ms resend is close enough to the client's own 250 ms seed, and

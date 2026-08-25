@@ -207,6 +207,18 @@ half-second screen — see [Why the screen is short here](#why-the-screen-is-sho
 > **this server serves**: `SearchExpirationTime`, `MaxSessionToTry`, `BlacklistSessionSize`, and the
 > blacklist durations.
 
+**A dead session is therefore expensive**, and the server is the only party that can keep them out
+of the list. Every candidate whose host no longer exists costs the joiner one of its five attempts
+and up to ten seconds of probing before the blacklist takes it — the `ACB_FAKE_SESSIONS` fixture in
+Appendix E demonstrates the arithmetic deliberately, and five phantoms mean a real player is never
+reached. That used to happen by accident, not only by fixture: a host whose client crashed or
+restarted sent no `AbandonSession`, nothing ever removed the session, and each such loss leaked one
+permanent phantom into every later search (observed 2026-08-25, a restarted host's session served to
+the next PLAY NOW). Closed by the reaper: a player silent past `ACB_REAP_AFTER` (60 s against a
+10 s keepalive) has their sessions removed, so a phantom now outlives its host by at most a minute —
+see [services.md](services.md)'s "Reaping" section and [transport.md](transport.md)'s "How a
+connection ends".
+
 ### The mode is adopted, not checked
 
 **Established.** The per-result processor walks the result's attributes and, on id 108 (`0x6C`),

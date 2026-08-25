@@ -1391,3 +1391,41 @@ determined**, and cannot be settled by page size either.
 The lesson is the one the `0x6D` reversal taught in a different key: a field whose observed values
 never varied was read as a constant with meaning, when what it really recorded was that our own data
 had never varied.
+
+## A crashed host's session outlived it and poisoned the search — 2026-08-25
+
+A player created session 1 and their client was restarted — no `AbandonSession`, no DISCONNECT.
+Nothing in this server ever removed a session except those two calls, so session 1 stayed registered
+as live and joinable. The next PLAY NOW search returned it beside a real session; the joiner probed
+the dead host (`NATTraversalRelay.RequestProbeInitiation`), timed out, blacklisted it, and spent one
+of its five `MaxSessionToTry` attempts on a host that did not exist. Five such phantoms and a real
+player is never reached — the `ACB_FAKE_SESSIONS` fixture had already demonstrated exactly that
+arithmetic on purpose, which is what made the accidental version recognisable.
+
+Participants leaked the same way with a different symptom: a joiner who vanished stayed in the slot
+pools, the occupancy stayed inflated, and `matchesQuery` refuses a session with no room — so a ghost
+could make a *live* session unjoinable rather than merely waste attempts.
+
+**Fixed by reaping on both departure paths.** The gateway already stamped every inbound datagram
+with a last-heard time (`Connection.lastIn`, used by `ByPID` to rank a principal's connections); a
+sweeper now removes any connection silent past a threshold and runs the same principal-gone cleanup
+a graceful DISCONNECT does, and `cmd/acbserver` wires that — secure endpoint only, since auth
+connections are abandoned after login as a matter of course — to `Sessions.DropPrincipal`, which
+destroys the sessions the vanished player hosted and removes them from any they had joined. A
+`Migrating` session is treated the way `LeaveSession` treats it: kept for its adopter, ended only
+when nobody who could adopt it remains.
+
+**The threshold is a measurement.** The client's PING interval was undocumented; the binary's
+settings table says 1000 ms (`0x146ba30`) and the wire disagrees. `cmd/tools/pinggap`, written for
+this, reads every capture in `ref/captures` back and reports the inbound PING interval per peer and
+every long silence with the packet that ended it: pings arrive every **10.03 s** at the median
+(464 intervals across three multi-hour captures, and every smaller capture agrees), the longest
+silence any connection survived is **20.02 s**, and every longer gap — 31 s and up — ended in a SYN
+or a DISCONNECT, a restart or a goodbye rather than a live connection. The threshold is **60 s**,
+three times the worst observed live silence; `ACB_REAP_AFTER` tunes it and `off` disables it. The
+1000 ms table entry stands as an open discrepancy, recorded in transport.md rather than resolved.
+
+The known cost: a client alive but silent past the threshold — under an emulator, a *paused* one —
+is reaped, and on resume presents like the server-restart symptom (a session the server no longer
+has), healing the same way. Against that, every crash used to leak one permanent phantom until the
+server restarted.

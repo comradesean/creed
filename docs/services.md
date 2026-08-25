@@ -635,6 +635,45 @@ this, and no disassembly of it has been done. The key is sent rather than an emp
 two failure modes are not symmetric: a decoder that reads nothing ignores a trailing eight bytes,
 where a decoder that reads a key from an empty body reads past the end.
 
+### Reaping — a session whose player vanished
+
+Nothing in the protocol removes a session whose host's client simply stopped existing. A crash or a
+client restart sends no `AbandonSession` and no DISCONNECT, so the session stayed in the registry as
+live and joinable, and a later search served it. Observed 2026-08-25: a host's client was restarted
+mid-session, session 1 outlived it, and the next PLAY NOW search returned it beside a real one — the
+joiner probed the dead host (`NATTraversalRelay.RequestProbeInitiation`), timed out, blacklisted it
+and moved on. The client attempts only `MaxSessionToTry` candidates — **five**, in the served
+archive — so a handful of phantoms consumes every attempt a joiner makes, and each crash leaked one
+permanently until the server restarted.
+
+The server now reaps them. The transport notices the player is gone — their DISCONNECT, or sixty
+seconds of silence against a keepalive that arrives every ten (see
+[transport.md](transport.md)'s "How a connection ends" for the measurement and `ACB_REAP_AFTER`) —
+and reports the principal's *last* connection gone, and the session registry then:
+
+- **destroys the sessions they hosted** — the phantom-host case above
+- **removes them as a participant** from any session they had joined, correcting its occupancy.
+  This half matters as much as the first: a search never returns a session with no room, so a ghost
+  participant makes a *live* session unjoinable, not merely overstated.
+
+The log line is `sessions reaped for a vanished player`, at warn, naming the sessions ended and
+left — distinct from the `session ended` of an ordinary `AbandonSession`, because a reap firing at
+all means the player did not say goodbye.
+
+**A migrating session is the exception, honoured the same way `LeaveSession` honours it.** The
+`Migrating` flag exists precisely so a session survives its host's departure while a new host is
+settled on (see the MigrateSession section above), and a reaped host is a departure like any other:
+they are removed from the slot pools and the session is kept for whoever publishes addresses for it
+next. It is destroyed only when the departure leaves nobody who could ever adopt it —
+`RegisterURLs` adopts through membership, so a migrating session with empty pools whose recorded
+host was the vanishing player is unadoptable, and keeping it would recreate exactly the phantom the
+reaper exists to remove.
+
+A player who *reconnected* is never reaped out of their sessions: the old entry going silent while a
+fresh connection carries the same principal is the normal shape of a client restart (see the
+gateway's `ByPID` comment for the log establishing that), and the cleanup runs only when a
+principal's last connection is gone.
+
 ### Invitations — SendInvitation, GetInvitationsReceived, AcceptInvitation
 
 Shapes are `ref/acb-rdv`'s `GameSessionService.cs` alone — *inferred, not fact*, with no PS3-binary
