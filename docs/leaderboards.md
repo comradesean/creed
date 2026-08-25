@@ -292,6 +292,14 @@ board until the next real fetch replaces them; that is the client's requirement,
 page size behind the count is `count − 20` (established for the observed 30); a count of 2–20
 never leaves this build, and 10 is inferred for that shape.
 
+**Confirmed end to end on the console, 2026-08-24**: with the padded window served, the ME press
+ends "Update in progress..." and the screen draws and scrolls. Everything above the padding rule
+was already established from the binary; this session establishes that the whole chain — reply →
+completion → broker re-entry → cache serve → data-ready event → screen — behaves as read, not
+merely that the reply passes the checks. The requests are described machine-readably in
+`protos/rmc_bodies.ksy` (`read_stats_leaderboard_*`), the padding convention deliberately not:
+it is this server's serving choice, not protocol.
+
 Two things here corrected earlier readings: the trailing `u32` and the rank consumers are now
 established (see "The trailing `u32`"), and the earlier reading of method 4's `firstRank/count` as
 "the page" was the broker's fetch window, not the screen's — the screen's page is 10 rows and the
@@ -443,11 +451,11 @@ exactly; the choices the evidence did not force are these, each marked in the co
 
 ## What to do next
 
-1. **One live ME press with the padded window served**: the reply now provably satisfies the
-   completion's coverage checks, but the padded rows' on-screen look — blank rows below the real
-   board until the next fetch — has not been seen, and neither has the screen's "of N" (if any)
-   under a raised total. The `leaderboard window served around a player` log line carries the
-   window, the padding count and both totals for matching against the screen.
+1. ~~One live ME press with the padded window served~~ **Done, 2026-08-24, on the console**: the
+   padded reply ends "Update in progress..." and the screen draws and scrolls. The operator
+   accepts the padding's cosmetic cost, so the placeholder convention stands rather than being
+   redesigned. Not examined closely in that session: exactly how the blank rows and any "of N"
+   figure render — worth a look someday, load-bearing for nothing.
 2. What the screen paints for a successful **zero-row board** remains unobserved (the boards
    opened live all had rows).
 3. Watch for **`0x70` GetRankingMetasession** when the pyramid is opened.
