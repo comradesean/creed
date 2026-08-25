@@ -67,9 +67,8 @@ const DefaultPrivacyPath = "runtime/assets/privacy.txt"
 
 // DefaultNewsPath is what ACB_NEWS_PATH defaults to when unset.
 //
-// The file is authoritative when it exists: it can say everything ACB_NEWS_TEXT
-// could and several things it could not, so a server with both configured is
-// one where the file wins and the startup log says so.
+// The file is the only place news is configured. No file means no news, which
+// is a legitimate thing to want and distinct from an empty item.
 const DefaultNewsPath = "runtime/assets/news.json"
 
 // EnvAuthPort and EnvRdvPort name the settings that carry the two port
@@ -174,13 +173,18 @@ func run(ctx context.Context) error {
 	}
 	uplayM11 := envLookup(EnvUplayMethod11)
 
-	// The news item. No command-line flag on purpose -- see services.EnvPrivacy's
-	// comment for why. ResolveOptional because presence is what matters, not
-	// emptiness: an empty news item means "publish none" and is a choice.
-	newsText, newsTextFrom := envflag.ResolveOptional(services.EnvNewsText, services.DefaultNewsText, envValues, *envPath)
-
 	// Where the news file lives. A path, so no command-line flag, for the same
 	// reason ACB_SETTINGS has none.
+
+	// A retired setting. ACB_NEWS_TEXT published a single item whose title was
+	// also its body; the file does that and everything it could not, so it was
+	// removed rather than kept as a second way of saying less. Anyone whose
+	// .env still carries it should hear that it stopped meaning anything,
+	// rather than watch their news quietly not change.
+	if v := envLookup("ACB_NEWS_TEXT"); v != "" {
+		log.Warn("ACB_NEWS_TEXT is no longer read and was ignored",
+			"value", v, "note", "put the item in the news file instead; see "+services.EnvNewsPath)
+	}
 	newsPath, _ := envflag.ResolveOptional(services.EnvNewsPath, DefaultNewsPath, envValues, *envPath)
 
 	// What to serve as the game settings archive: a directory of block
@@ -449,7 +453,7 @@ func run(ctx context.Context) error {
 	}
 
 	news := services.NewNews()
-	if err := wireNews(log, news, newsPath, newsText, newsTextFrom); err != nil {
+	if err := wireNews(log, news, newsPath); err != nil {
 		return err
 	}
 	router.Register(news.Service())
@@ -1094,52 +1098,39 @@ func uplayActions(catalog *uplay.Catalog, completed map[string]bool) []services.
 // showing the fallback instead would hide that.
 // wireNews decides where the published items come from and says so in the log.
 //
-// The file wins when it exists, because it can express everything the single
-// text setting could and several things it could not. When it does not exist,
-// ACB_NEWS_TEXT publishes one item exactly as it always has, so a server that
-// never adopts the file behaves as it did before there was one.
-//
-// A file that exists but cannot be read at startup is a hard error rather than
-// a quiet fallback: somebody wrote a news file and meant it, and starting up
-// publishing something else would hide that. Once running, the same file going
-// bad is *not* fatal -- see NewsFile.Items, which keeps serving the last good
-// copy, because by then the alternative is the news vanishing mid-session.
-func wireNews(log *slog.Logger, news *services.News, path, text, textFrom string) error {
-	if _, err := os.Stat(path); err == nil {
-		file := &services.NewsFile{Path: path}
-		items, notes := file.Items()
-		if len(items) == 0 {
-			return fmt.Errorf("the news file at %s published nothing: %s",
-				path, strings.Join(notes, "; "))
-		}
-		news.Source = file
-		for _, note := range notes {
-			log.Info("news file", "note", note)
-		}
-		log.Info("news published from a file", "path", path, "items", len(items),
-			"first", items[0].Title,
-			"note", "edit the file and the change is served without a restart; every screen shows every item, in this order")
-		if text != "" && text != services.DefaultNewsText {
-			log.Warn("the news file overrides "+services.EnvNewsText,
-				"ignored", text, "from", textFrom, "path", path)
-		}
+// A missing file publishes nothing and says so. A file that exists but cannot
+// be read at startup is a hard error rather than a quiet fallback: somebody
+// wrote a news file and meant it, and starting up publishing something else
+// would hide that. Once running, the same file going bad is *not* fatal -- see
+// NewsFile.Items, which keeps serving the last good copy, because by then the
+// alternative is the news vanishing mid-session.
+func wireNews(log *slog.Logger, news *services.News, path string) error {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		// No file is a legitimate answer -- it publishes nothing -- and it is
+		// not the same as an empty item. A count of zero is safe because
+		// nothing walks it; a zero-length title is read by something that
+		// expects to make progress, which is what crashed the console on 0x1D.
+		news.Source = services.FixedNews(nil)
+		log.Info("no news is published, because there is no news file",
+			"path", path, "note", "write that file to publish some; it is re-read without a restart")
 		return nil
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	} else if err != nil {
 		return fmt.Errorf("reading the news file at %s: %w", path, err)
 	}
 
-	if len(text) > services.MaxNewsText {
-		return fmt.Errorf("the news text is %d bytes and the limit is %d, so that the reply fits one packet",
-			len(text), services.MaxNewsText)
+	file := &services.NewsFile{Path: path}
+	items, notes := file.Items()
+	if len(items) == 0 {
+		return fmt.Errorf("the news file at %s published nothing: %s",
+			path, strings.Join(notes, "; "))
 	}
-	news.Source = services.FixedNews(services.NewsTextItem(text))
-	if text == "" {
-		log.Info("no news is published, because the text is empty",
-			"note", "an empty item is not the same as no item: a zero-length string is what crashed the console on 0x1D")
-		return nil
+	news.Source = file
+	for _, note := range notes {
+		log.Info("news file", "note", note)
 	}
-	log.Info("news item published", "text", text, "from", textFrom,
-		"note", "one item, its own body; write "+path+" for several items with dates and bodies of their own")
+	log.Info("news published from a file", "path", path, "items", len(items),
+		"first", items[0].Title,
+		"note", "edit the file and the change is served without a restart; every screen shows every item, in this order")
 	return nil
 }
 

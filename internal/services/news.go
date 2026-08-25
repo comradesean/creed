@@ -138,17 +138,15 @@ func (n *UbiNews) getNewsChannel(ctx *rmc.Context, _ *rmc.Message) ([]byte, erro
 // DefaultNewsText is the item published when nothing else is configured.
 const DefaultNewsText = "Welcome to Ubisoft news channel"
 
-// EnvNewsText names the setting that carries a single news item, in .env or
-// the environment. There is no command-line flag for this; see cmd/acbserver's
-// EnvPrivacy-adjacent settings for why.
+// EnvNewsPath names the setting that carries the path to the news file: the
+// one place news is configured. There is no command-line flag for this; see
+// cmd/acbserver's EnvPrivacy-adjacent settings for why.
 //
-// It predates the news file and still works: one line, published as a title
-// that is also its own body. EnvNewsPath is where anything more goes.
-const EnvNewsText = "ACB_NEWS_TEXT"
-
-// EnvNewsPath names the setting that carries the path to the news file, which
-// is what publishes more than one item, or an item with a body and a date of
-// its own. The file wins over EnvNewsText when it exists.
+// A single-line setting, ACB_NEWS_TEXT, used to stand beside it and publish one
+// item whose title was also its own body. The file says that and everything it
+// could not, so the two were a choice between a worse way and a better way of
+// doing the same thing, and the worse one is gone. A server that wants one item
+// writes a file with one item in it.
 const EnvNewsPath = "ACB_NEWS_PATH"
 
 // MaxNewsText is the longest text that still leaves the reply inside a single
@@ -230,16 +228,6 @@ func NewNews() *News {
 		Source:  FixedNews{{Title: DefaultNewsText, Body: DefaultNewsText, Link: newsLink}},
 		Channel: NewsChannelID,
 	}
-}
-
-// NewsTextItem is the one-item list an ACB_NEWS_TEXT setting publishes: a title
-// that is also its own body, which is what this server sent when the news was a
-// single string and there was nowhere to put anything else.
-func NewsTextItem(text string) []NewsItem {
-	if text == "" {
-		return nil
-	}
-	return []NewsItem{{Title: text, Body: text, Link: newsLink}}
 }
 
 // Service returns the RMC registration.

@@ -191,8 +191,8 @@ first item — and both were wrong. Every `size=1` before 2026-08-24 simply mean
 item to publish.
 
 What is published comes from `runtime/assets/news.json` (`ACB_NEWS_PATH`), re-read when its contents
-change so an operator can edit it without a restart; `ACB_NEWS_TEXT` still publishes a single item
-when there is no file. Each item carries a title, a body, a link and a date of its own, and the whole
+change so an operator can edit it without a restart. There is no second, single-line setting: one
+existed, said less, and was removed. Each item carries a title, a body, a link and a date of its own, and the whole
 feed is trimmed to what fits one packet — a fragmented reply that never completes is one of the two
 known ways to hang this client on a loading screen.
 
