@@ -1441,3 +1441,51 @@ the warning that matters. The reap line's level now follows what the removal cos
 the principal-gone cleanup reports it removed sessions, info when the connection owned nothing —
 rather than judging on identity (which would hardcode principal 105) or on transport health (a
 healthy connection can still strand a session).
+
+## `MergeSystem` decides whether a chosen-game queue searches at all — 2026-08-25
+
+PLAY NOW runs four pre-session searches before it hosts; PLAYER MATCH runs one. That asymmetry was
+observed 27 times against 4 and used to scope a server feature, while the mechanism behind it stayed
+unknown — which is a bad place to leave something load-bearing. It is now read out of the binary.
+
+**PLAYER MATCH is the Flash command `PlayCustomGame`** (file offset `0x1cc0558`), handled beside
+`PlayNow` in the same dispatcher (`0x42f204`, 01.05), building `playCustomGameSequence` and — for a
+public or ranked session — the same 104-byte `FindSessionRequest` PLAY NOW uses. A private session
+takes a different request (`0x122f64`) and never searches.
+
+The discriminator is **field `+0x60` of that request**: PLAY NOW writes a constant 1 (`li r28,1` at
+`0x124bd0`); PLAYER MATCH writes `(MergeSystem == 0) ? 1 : 0` (getter `0x5c5d20` at `0x122d18`,
+stored `0x122e20`). It travels through the request's execute (`0x15f998`) into the search init
+(`0x15f8b0`) — which sets the pass counter to a constant **5 for both menus** (`0x15f8c8`), killing
+the "different counter" theory — and lands at task `+0x168` (`0x15ea30`). The give-up block
+re-searches only while that word is nonzero (`0x163060`–`0x163068`); **flavour 0 falls straight
+through to the create-own-session builder** (`0x15d614`) with four passes unspent, unconditional on
+results or timing. The operator's timing/limit hypothesis is refuted.
+
+**The value comes from this server.** `MergeSystem` is a field of `communityinfo.xml`, parsed at
+`0x5f9314` into a 24-byte singleton at `[0x23852b0]`, and both archives catalogued here serve 1.
+
+This closes a long-standing "no reader found" note against that whole block — a search failure, not
+an absence. Five of its seven fields shape matchmaking: `MergeSystem` (the flavour above, and the
+merge gate at `0x6a6554`), `PingLimit` (join-candidate latency ceiling, `0x164a50`), `LevelIncrease`
+(the ladder's band radius, `0x15f428`), and `RegionActivate`/`LanguageActivate` (rung gates at
+`0x15f0e8` and `0x15f348`).
+
+**Inferred, not established — the motive.** The compiled logic reads as a deliberate pair of
+policies: with merging on, a player who chose their game may host after one look because merging
+will combine the half-empty lobbies later; with merging off, even a chosen-game queue must search
+hard, because hosting alone would be terminal. A quick-match player, who will take anything,
+exhausts the ladder either way. That is a reading of why the code is shaped this way, not something
+the code states.
+
+**Consequence for `internal/services/crossmode.go`**, which scopes cross-mode matchmaking to PLAY
+NOW by answering the first search of a burst strictly: the guarantee is now mechanism-backed rather
+than pattern-backed, **conditional on `MergeSystem` being served nonzero**. At 0 a PLAYER MATCH
+queue would run a full ladder, reach a widened rung, and have its chosen mode substituted. Noted in
+that file, in `.env.example`, and in `play-now-lifecycle.md`.
+
+Still open: why four rungs and not the six a counter of 5 budgets. Two rung-skip gates exist
+(`RegionActivate` at counter 1, `LanguageActivate` at counter 4, both served as 1) and there is a
+14-bit per-task search cap in task `+0x20` bits 16–29 (`0x163038`) whose writer was not found.
+`MergeSystem` values 2 and 3 are tested by the client (`0x168530`, `0x15b620`) and their meanings are
+not determined.

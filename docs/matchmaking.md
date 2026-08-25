@@ -334,6 +334,19 @@ carries `attr0x68`.
   (`0x66`). This server does not filter on them today, and changing that is a behaviour change that
   has not been made or tested.
 
+## Why PLAY NOW searches four times and PLAYER MATCH once
+
+Both menus feed one search task whose pass counter is a constant 5. The difference is a
+**search-flavour flag** the menu handler writes into its request at field `+0x60`: PLAY NOW writes a
+constant 1, PLAYER MATCH writes `MergeSystem == 0`. The flag becomes task `+0x168`, and the give-up
+block re-searches only while it is nonzero — flavour 0 hosts after one search with passes still
+unspent.
+
+`MergeSystem` is a field of `communityinfo.xml`, **served by this server**, and set to 1 in every
+archive catalogued here. The full chain, with addresses, is in
+[`play-now-lifecycle.md`](play-now-lifecycle.md) §4; the other six `communityinfo` fields and their
+readers are in its Appendix B.
+
 ## Open questions
 
 - **The singleton→query bridge.** The drawn mode lands at `0x230a850+0xB4`, but the query builder's

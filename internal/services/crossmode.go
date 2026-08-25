@@ -21,18 +21,26 @@ import (
 // public one. The separation an operator wants between them exists in the
 // menus, not in the protocol.
 //
-// What does differ is the *shape of the burst*. A PLAY NOW queue runs its whole
-// expansion ladder before giving up and hosting -- four pre-session searches on
-// this build, observed on 27 of 27 queues. The one PLAYER MATCH queue ever
-// captured sent a single search and created its session immediately.
+// What does differ is the *shape of the burst*: a PLAY NOW queue runs its whole
+// expansion ladder before hosting -- four pre-session searches on this build --
+// where a PLAYER MATCH queue searches once and hosts immediately.
 //
-// **That asymmetry is the whole basis of this file, and it is weak evidence.**
-// It rests on one PLAYER MATCH observation, and no mechanism is known for why
-// that menu stops after one rung when both feed the same search task with a
-// counter that starts at five. It is a pattern, not a reason. If a PLAYER MATCH
-// queue is ever seen running a full ladder, everything here is wrong and the
-// honest response is to delete it rather than tune it. See
-// docs/play-now-lifecycle.md.
+// **That asymmetry has a mechanism, and it is one this server controls.** The
+// menu handler writes a search-flavour flag into its request (field +0x60):
+// PLAY NOW writes a constant 1 (0x124bd0), PLAYER MATCH writes
+// `MergeSystem == 0` (0x122d18). The flag reaches the search task at +0x168,
+// and the give-up block re-searches only while it is nonzero (0x163060 on
+// 01.05); flavour 0 falls straight through to hosting with passes still on the
+// counter. MergeSystem is a field of communityinfo.xml -- which this server
+// serves, and both catalogued archives carry 1. See
+// docs/play-now-lifecycle.md §4.
+//
+// **So the guarantee holds while, and only while, MergeSystem is served
+// nonzero.** Serve 0 and a PLAYER MATCH queue would exhaust its ladder like
+// PLAY NOW, reach a widened rung, and have a chosen mode substituted -- the one
+// thing this file exists to prevent. That value also switches merging itself
+// off (0x6a6554), so changing it breaks more than this; but if it is ever
+// changed, this file has to go with it.
 //
 // The rule this implements: the mode is answered exactly on the first
 // pre-session search of a burst, and only widened from the second onward. A

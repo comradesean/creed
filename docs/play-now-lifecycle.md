@@ -31,15 +31,19 @@ determined**. Nothing here is asserted from how matchmaking usually works.
 ```
   press                                                                        lobby
     │                                                                            │
-    ├─ 1. menu command ─┬─ 2. mode draw ─┬─ 3. search ─┬─ 4. ladder ─┬─ 5. join ──┤
-    │                   │                │             │  (widen)    │  attempts  │
-    │              coordinator      one random     four rungs    walk results,    │
-    │               state 3         eligible mode  ~165 ms each  10 s each,       │
-    │                                              when empty    5 candidates     │
+    ├─ 1. menu command ─ 2. mode draw ─ 3. search ─ 4. flavour ─ 5. ladder ─┬─────┤
+    │      coordinator    one random     the query   how many    widen band │     │
+    │       state 3       eligible mode  criteria    rungs?      + country  │     │
+    │                                                                     6. join
+    │                                                                     attempts
     │                                                                            │
-    └─ 6. nothing found ─→ create own session ─→ 7. merge search every ~13 s ─────┘
-                                                    (20 s after creating)
+    └─ 7. nothing found ─→ host your own ─→ 8. merge search every ~13 s ─────────┘
+                                              (20 s after creating)
+                                           9. lobby counter shows present/needed
 ```
+
+The two menu entries into all of this differ at exactly one point — step 4 — and everything
+downstream follows from it.
 
 Two entirely different mechanisms put a player in company: **joining** (steps 3–5, before you have a
 session) and **merging** (step 7, after you have one). A sparse server almost always lands in the
@@ -154,12 +158,60 @@ implementation's "3 and 4" were **both right, for their own builds**.
 A fresh 01.05 query therefore carries exactly eight criteria — `0x6C`, `0x6B`, `0x6E`, `0x64`,
 `0x72`, `0x69`, `0x6A`, `0x70` — which is what every console query in this server's logs shows.
 
-## 4. The expansion ladder — "EXPANDING SEARCH CRITERIA"
+## 4. One search task, two policies: the search flavour
+
+PLAY NOW searches four times before it gives up and hosts. PLAYER MATCH searches **once**. Both feed
+the same task, whose pass counter is a constant 5 for either. The difference is a flag, and it comes
+from a value this server serves.
+
+**PLAYER MATCH is the Flash command `PlayCustomGame`** (UTF-16 at file offset `0x1cc0558`), handled
+in the same dispatcher as `PlayNow` — the compare sits immediately after it at `0x42f204` (01.05).
+It parses three decimal arguments — mode, map, session type — and calls the builder at `0x122940`,
+which is gated on coordinator state 3 exactly as PLAY NOW is, writes the **chosen** mode to
+coordinator `+0xB4` (`0x122a14`, the same slot the PLAY NOW draw writes at `0x1249e8`), builds
+`playCustomGameSequence`, and for a public or ranked session appends **the same 104-byte
+`FindSessionRequest`** PLAY NOW uses. A private session takes a different 96-byte request
+(`0x122f64`) and never searches at all.
+
+**The discriminator is field `+0x60` of that request:**
+
+| Menu | Value written | Where |
+|---|---|---|
+| PLAY NOW | constant **1** | `li r28,1` at `0x124bd0`, stored `0x124cb8` |
+| PLAYER MATCH | **`(MergeSystem == 0) ? 1 : 0`** | getter `0x5c5d20` called at `0x122d18`, `lwz r28,12(r3)` at `0x122d20`, stored `0x122e20` |
+
+The request's execute (`0x15f998`) passes `+0x60` into the search init `0x15f8b0`, which sets the
+pass counter to a constant 5 for both menus (`li r0,5` at `0x15f8c8`, task `+0x110`) and hands the
+flag to the issue routine `0x15e9a4`, where it lands at task **`+0x168`** (`0x15ea30`/`0x15ea78`) —
+the task's *search flavour*.
+
+**And the flavour decides whether the ladder runs at all.** In the give-up block (`0x163030`), when
+a search comes back with nothing and the counter still has passes left, the task re-searches **only
+if `+0x168` is nonzero** (`lwz r0,360(r30); cmpwi 0; bne` at `0x163060`–`0x163068`). Flavour 0 falls
+straight through and tail-calls the create-own-session builder `0x15d614`. One search, then host,
+with four passes still on the counter — unconditional on results and on timing.
+
+> **Decision 4 — search once, or exhaust the ladder?** Decided by the client from
+> `MergeSystem`, which **this server serves** in `communityinfo.xml`. PLAY NOW always exhausts;
+> PLAYER MATCH exhausts only when merging is switched off.
+
+### Why it is built this way
+
+The compiled logic reads as a deliberate pair of policies, and the reasoning is legible: *if the
+merge system is enabled, a player who chose their game may host after one look, because merging will
+combine the half-empty lobbies later; if merging is disabled, even a chosen-game queue must search
+hard, because hosting alone would then be terminal.* A quick-match player, who will take anything,
+exhausts the ladder either way — hosting is the worst outcome for them.
+
+That rationale is *inferred* from the shape of the code and from what matchmaking of this period
+generally did. The mechanism above is established; the motive is a reading.
+
+## 5. The expansion ladder — "EXPANDING SEARCH CRITERIA"
 
 **Established.** A pass counter starts at 5 (`0x1422ac`/`0x1422b8`, disc). Each **empty** reply
 (count 0, tested `0x15c96c`, disc) decrements it (`0x15cab0`/`0x15cac4`, disc) and rebuilds the
 query; at zero it takes `0x15c990` → `0x14e204` (disc), the move-on path — on 01.05 the give-up
-lands in `0x163030` → `0x15d614`, §5. **The rung advances on an empty reply, not a timer.**
+lands in `0x163030` → `0x15d614`, §6. **The rung advances on an empty reply, not a timer.**
 
 Disc build, pass 5 → 0:
 
@@ -174,10 +226,10 @@ The 01.05 client runs **four** rungs and steps to a *different* band rather than
 (`4/4 → 5/5 → 0/6 → 0/6`, observed). Whether the compiled table changed or is read differently is
 **not determined**.
 
-> **Decision 4 — how hard to look?** Entirely the client's, from a compiled-in table. The mode is
+> **Decision 5 — how hard to look?** Entirely the client's, from a compiled-in table. The mode is
 > never among what it gives up.
 
-## 5. Results, and the join attempts — "ATTEMPTING TO JOIN SESSION"
+## 6. Results, and the join attempts — "ATTEMPTING TO JOIN SESSION"
 
 **Established.** This is the part that explains the screen everybody notices.
 
@@ -203,14 +255,14 @@ on the four rungs observed per burst on this build.
 against count 0 (`0x162f44`–`0x162f50`), fails immediately. That is the whole explanation for the
 half-second screen — see [Why the screen is short here](#why-the-screen-is-short-here).
 
-> **Decision 5 — which session to try, and when to give up?** The client's, governed by four numbers
+> **Decision 6 — which session to try, and when to give up?** The client's, governed by four numbers
 > **this server serves**: `SearchExpirationTime`, `MaxSessionToTry`, `BlacklistSessionSize`, and the
 > blacklist durations.
 
 **A dead session is therefore expensive**, and the server is the only party that can keep them out
 of the list. Every candidate whose host no longer exists costs the joiner one of its five attempts
 and up to ten seconds of probing before the blacklist takes it — the `ACB_FAKE_SESSIONS` fixture in
-Appendix E demonstrates the arithmetic deliberately, and five phantoms mean a real player is never
+Appendix F demonstrates the arithmetic deliberately, and five phantoms mean a real player is never
 reached. That used to happen by accident, not only by fixture: a host whose client crashed or
 restarted sent no `AbandonSession`, nothing ever removed the session, and each such loss leaked one
 permanent phantom into every later search (observed 2026-08-25, a restarted host's session served to
@@ -230,7 +282,7 @@ the draw wrote — with **no comparison against the previous value** anywhere in
 There is no mismatch assert either: the 01.05 build, which keeps assert strings the disc build
 strips, has no string about a session-mode mismatch.
 
-> **Decision 6 — may a player join a session running a different mode?** **The client would.** The
+> **Decision 7 — may a player join a session running a different mode?** **The client would.** The
 > mode lock exists *only* in the query, and therefore only in whatever the server chooses to return.
 > This server's `matchesQuery` requires `AttrGameMode` to match exactly, following `ref/acb-rdv`.
 > That is a **server policy decision**, not a client requirement.
@@ -248,7 +300,7 @@ strips, has no string about a session-mode mismatch.
 > PLAYER MATCH queue is ever seen running a full ladder the right response is to delete the file
 > rather than tune it.
 
-## 6. Nothing found: hosting
+## 7. Nothing found: hosting
 
 **Established.** The create builder writes the session attribute list (ids 3, 4, `0x6C`, `0x6B`,
 `0x72`, …) seen verbatim in this server's `CreateSession` log lines: capacity in the public pool,
@@ -257,7 +309,7 @@ the lobby screen is the first that names a mode — the searching screen never d
 video; which Flash state renders what is not determined) — which is why the mode *appears* to be
 chosen at that moment rather than at the press.
 
-## 7. Merging — how two lone hosts become one lobby
+## 8. Merging — how two lone hosts become one lobby
 
 **Established.** In the coordinator's Update (`0x6a6584`–`0x6a66f4`, 01.05): a stopwatch at `+96`
 runs against a deadline of *base + LCG jitter* (`0x6a65ec`–`0x6a6654`). On expiry (`0x698d58` at
@@ -291,13 +343,13 @@ first searches 14 ms apart, session creations 15 ms apart:
 Twenty-six seconds from two lone hosts to one shared lobby, with nothing deviating from what the
 client asks for.
 
-> **Decision 7 — should I give up my session and join yours?** The client's, from its own roster
+> **Decision 8 — should I give up my session and join yours?** The client's, from its own roster
 > against the mode minimum, on a schedule **this server sets**.
 
 *Inferred:* the exact mapping of the merge timer bases (`+68`/`+72`/`+80`) onto the three XML numbers
 — from the observed 21.4 s / ~13 s fit, not from the parse site.
 
-## 8. The lobby counter
+## 9. The lobby counter
 
 **Established.** The client pushes `MATCHMAKING_STATE_UPDATE state|present|needed` to Flash
 (emitter `0x26091c`–`0x2609d4` (01.05), command string file offset `0x1cacc28`), where `present`
@@ -335,6 +387,8 @@ unroutable range fail faster than real addresses.
 | Lever | Where | Effect |
 |---|---|---|
 | Which modes can be drawn | `gamemodemanagermulti.xml` mode list, `PlayNowMinimumLevel` | The pool decision 2 draws from |
+| **`MergeSystem`** | `communityinfo.xml` | Whether lobbies merge at all, **and** whether a PLAYER MATCH queue searches once or exhausts its ladder (§4) |
+| `PingLimit`, `LevelIncrease`, `RegionActivate`, `LanguageActivate` | `communityinfo.xml` | Latency ceiling on join candidates; the ladder's band radius; two rung gates. See Appendix B |
 | `SearchStrategy` | `<GameMode>` attribute | Shifts the `queryMode` word the client sends |
 | `SearchExpirationTime`, `MaxSessionToTry`, blacklist times | `<GameMode>` attributes | How long the join phase lasts and how many candidates it tries |
 | `TimeBeforeMergingSession`, `BaseTimeBetweenSearch`, `PlayerDelayBetweenSearch`, `RandomMaxTime` | `GBrick_Matchmaking` | The merge cadence |
@@ -345,12 +399,13 @@ any of them.
 
 ## Related flows, and how they differ
 
-- **PLAYER MATCH** — the same search machinery, but the mode is **chosen by the player**
-  (established by observation 2026-08-24: the operator chose it and the queue carried it). Its
-  `0x6C` is a request, not a blank being filled, so a server ignoring it would be overriding a
-  choice. In the one run observed it issued a single pre-session query before hosting where PLAY
-  NOW ran four rungs; whether the two public queues genuinely differ there is **not determined** —
-  on the wire they are otherwise indistinguishable, and the binary has one search builder.
+- **PLAYER MATCH** — the Flash command `PlayCustomGame`, builder `0x122940`, building
+  `playCustomGameSequence` and the same `FindSessionRequest` PLAY NOW uses. The mode is **chosen by
+  the player** (observed 2026-08-24), so its `0x6C` is a request rather than a blank being filled,
+  and a server ignoring it would be overriding a choice. It searches **once** before hosting where
+  PLAY NOW exhausts the ladder — that is the search flavour of §4, decided by `MergeSystem` rather
+  than by the menu. On the wire the two remain indistinguishable: one search builder, byte-identical
+  queries.
 - **RANKED / WORLDWIDE / FRIENDS filters** on the leaderboards are unrelated to this flow; see
   [`leaderboards.md`](leaderboards.md).
 - **Join Friend** — `joinContactSequence`, built by `0x116a10` (01.05), reached only from the
@@ -424,7 +479,7 @@ publishing the addresses peers will actually send to.
 | `0x66` | level band | The session's own band |
 | `0x68` | country index | ISO-3166 index against the client's 111-entry table |
 | `0x69` / `0x6A` | level band min / max | Search bounds only, never on a session |
-| `0x6C` | game mode | See Appendix B |
+| `0x6C` | game mode | See Appendix C |
 | `0x6D` | max current slots | Search only: a ceiling on the target's occupancy |
 | `0x6E` | session type | 0 ranked, 1 public, 2 private |
 
@@ -444,9 +499,35 @@ publishing the addresses peers will actually send to.
    treated as a mismatch.
 
 Rule 2 is the mode lock. It follows `ref/acb-rdv` and is policy, not a client requirement — see
-decision 6.
+decision 7.
 
-## Appendix B — game mode identifiers
+## Appendix B — `communityinfo`: the seven switches that shape matchmaking
+
+This block was long recorded as having **no reader for any of its fields**. That was a search
+failure. Every one of the seven is read, and five of them shape this flow.
+
+The parser is `0x5f9314` (01.05), mapping the XML attribute names (adjacent UTF-16 strings from file
+offset `0x1cd6e88`) onto a 24-byte singleton at `[0x23852b0]`, reached through the getter
+`0x5c5d20`:
+
+| Field | Offset | What it is for | Read at |
+|---|---|---|---|
+| `Version` | `+8` | not identified | — |
+| **`MergeSystem`** | `+12` | Two jobs: it gates **merging** itself, and it sets **PLAYER MATCH's search flavour** (§4) | merge gate `0x6a6554`–`0x6a6560`; flavour `0x122d18` |
+| `TrackingActivation` | `+16` | not identified | — |
+| **`PingLimit`** | `+18` | A ceiling on latency when choosing which returned session to attempt | join chooser `0x164a50` |
+| **`LevelIncrease`** | `+20` | The **radius** the expansion ladder widens the level band by | `0x15f428`/`0x15f464` |
+| **`RegionActivate`** | `+21` | Gates a specific rung of the ladder | `0x15f0e8` (at counter 1) |
+| **`LanguageActivate`** | `+22` | Gates another rung | `0x15f348` (at counter 4) |
+
+Both archives this server catalogues carry `MergeSystem value="1"`, so on this server merging is on
+and PLAYER MATCH searches once.
+
+**Values 2 and 3 of `MergeSystem` are tested by the client** (`0x168530` checks `== 1 || == 3`;
+`0x15b620` checks `== 1` to select a level comparison inside the merge logic) and what they mean is
+**not determined**.
+
+## Appendix C — game mode identifiers
 
 `AttrGameMode` **is** the `idGameMode` attribute of the `gamemode_*` document that defines the mode,
 so the archive names every value. (The manager block's `Index` and `objID` are a different, unrelated
@@ -469,7 +550,7 @@ server never sees. **They do not track the engine names** — Manhunt is `catsmi
 `teamwanted`. Value **1** is not a mode: it is the private-match identifier the client branches on at
 `0x246464` (disc). The draw at §2 rerolls whenever it lands on 5.
 
-## Appendix C — the archive values that govern this flow
+## Appendix D — the archive values that govern this flow
 
 Served verbatim as Ubisoft authored them, from the `<GameMode>` element and the `GBrick_Matchmaking`
 block of each `gamemode_*.xml`:
@@ -499,14 +580,14 @@ Where they land in the mode descriptor, read by the attribute parser at `0x53e1e
 | fast / normal / long blacklist times | `+0x60` / `+0x62` / `+0x64` | — |
 | `IdMetaSession` | `+0x6C` | — |
 
-`MinPlayers` reaches the client too — it is the lobby counter's denominator (§8) — but its parse
+`MinPlayers` reaches the client too — it is the lobby counter's denominator (§9) — but its parse
 site was not read; the descriptor halfword the counter consults (`+0x12`) is *inferred* to be it,
 not established the way the rows above are.
 
 `gamemode_vip.xml` omits `SearchStrategy`, so a vip queue would emit `queryMode` 1/2 rather than 3/4.
 **Not determined** — no vip queue has been captured.
 
-## Appendix D — the three observed timelines
+## Appendix E — the three observed timelines
 
 **Empty server** (2026-08-24 23:37, one console, nothing to find):
 
@@ -539,7 +620,7 @@ not established the way the rows above are.
 01:32:51.474  .121 AbandonSession    and abandons its own
 ```
 
-## Appendix E — reproducing this
+## Appendix F — reproducing this
 
 The fixture that produced the middle timeline is `ACB_FAKE_SESSIONS` (see
 `internal/services/fakesessions.go`): every search is answered with that many invented sessions built
@@ -564,7 +645,7 @@ play.
 
 To watch a merge: two consoles on the **same** mode (re-enter until the draws agree), pressed within
 about a second of each other so neither sees the other's session, then left alone for ~30 seconds.
-The merge timeline in Appendix D was recorded with the fixture at 4; the real session was the fifth
+The merge timeline in Appendix E was recorded with the fixture at 4; the real session was the fifth
 candidate, and the merge found it.
 
 ## Still not determined
@@ -581,8 +662,12 @@ candidate, and the merge found it.
   `FindSessionRequest` (§2), and that path's behaviour.
 - The exact call site issuing the pre-search `RetrieveGameSessionFromContact` (ruled out of PLAY
   NOW's flow at the dispatcher level; not pinned to `updateFriendsSequence`).
-- `communityinfo.xml`'s `MergeSystem` field — still no located reader; the merge machinery keys off
-  `GBrick_Matchmaking`, not this.
+- **Why four rungs and not six.** The pass counter is a constant 5 for both menus (`0x15f8c8`), so
+  six searches are budgeted and four are observed. Two rung-skip gates exist — `RegionActivate` at
+  counter 1 (`0x15f0e8`) and `LanguageActivate` at counter 4 (`0x15f348`), both served as 1 — and
+  there is a 14-bit per-task search cap in task `+0x20` bits 16–29 (`0x163038`, `0x1630c8`) whose
+  writer was not found. Which of these yields four is unresolved.
+- What `MergeSystem` values **2 and 3** mean (`0x168530`, `0x15b620`).
 - Whether a **successful** join out of the pre-session phase works. Every attempt observed so far
   failed by design (invented hosts). Merging has been observed working; joining has not.
 
