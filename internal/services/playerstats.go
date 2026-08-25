@@ -464,13 +464,23 @@ func (h *HermesPlayerStats) writeLeaderboard(rows []boardRow, firstRank int, sta
 	w := qtypes.NewWriter()
 	w.ListLen(len(rows))
 	for i, row := range rows {
-		// The container's principal is not looked up on this path -- the NpId
-		// retrieval pass belongs to the ReadPlayerStats task, and none was
-		// found on the leaderboard completions -- so zero and the real
-		// principal are equally safe. The real one is sent because it is what
-		// readPlayerStats would head this player's container with, and the two
-		// methods share a decoder.
-		w.U32(row.Principal)
+		// Zero, not the player's real principal, and this is load-bearing.
+		//
+		// It was first written the other way, on a static reading that found
+		// no NpId retrieval pass on the leaderboard completions and concluded
+		// the two were equally safe. The client disagreed: served real
+		// principals it answered every leaderboard reply with
+		// SonyNP.LookupSceNpIds naming exactly those players, and then died
+		// formatting a row -- a null read at 0x8, the variant getter at
+		// 0x13d55b4 called with the record it wanted missing. A negative from
+		// a search is not the same as an absence.
+		//
+		// The lookup is answerable now (see cmd/acbserver's resolver), so this
+		// could carry the real principal again. It does not, because the
+		// container already carries the name the row draws, so a principal
+		// buys nothing here and costs a round trip per page whose failure mode
+		// is a crash.
+		w.U32(0)
 		w.String(row.Name)
 
 		w.ListLen(1)

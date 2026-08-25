@@ -507,7 +507,23 @@ func run(ctx context.Context) error {
 		}
 	}
 	router.Register(stats.Service())
-	router.Register((&services.SonyNP{}).Service())
+	// The network identity lookup needs a resolver, or every principal the
+	// client asks about comes back unresolved. It went unnoticed while nothing
+	// asked: the leaderboard reads are the first replies to name principals
+	// other than the caller, and the client answered them by asking 0x53 who
+	// those players are -- then crashed formatting a row around the identity
+	// it did not get.
+	sonyNP := &services.SonyNP{}
+	if db != nil {
+		sonyNP.Names = func(pid uint32) (string, bool) {
+			account, ok, err := db.AccountByPrincipal(context.Background(), pid)
+			if err != nil || !ok || account.OnlineID == "" {
+				return "", false
+			}
+			return account.OnlineID, true
+		}
+	}
+	router.Register(sonyNP.Service())
 
 	sessions := services.NewSessions()
 	gameSession := services.NewGameSessionService(sessions, stations)
