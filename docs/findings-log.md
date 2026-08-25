@@ -2096,3 +2096,63 @@ at `0x14458e4` ever pass 114, and no `stb` of 114 into an object field exists. T
 client as data — a DDL descriptor or similar — which is consistent with every other dead end here and
 means constant-hunting cannot close this. Any live approach has to start from the transport, not from
 a named function.
+
+## A second static pass at the open questions — 2026-08-25
+
+An agent was set on the five statically-tractable open questions (PN-1, PN-3, PN-4, PN-5, PN-6). None
+closed outright, but four advanced materially and one long-standing claim in this log turned out to
+be wrong. Five of its address claims were spot-checked instruction by instruction before any of this
+was written down; all five held.
+
+**The correction first.** This log said the struct copy at `0x15fc5c`–`0x15fc68` belonged to the
+`Vector(VT_MatchmakingSessionsList)` at `task+0x54`, "whose elements are 84 bytes". Both halves are
+wrong, and the entry above is now marked. The copy has no stride at all — it is a field-by-field
+copy spanning `+0x10`–`+0x24` and continuing at `+0x3C`, `+0x40`, `+0x44`, `+0x45`, `+0x50`. And the
+candidate records really are **796 bytes**: the driver at `0x162f18` takes `addi r27,r3,84` for the
+vector header and then `mulli r4,r31,796` at `0x163004` for the element, with the count at header
+`+0x08` and the index at task `+0xEC`. Verified directly. The 84 was inferred from a copy that never
+had a stride, and it had propagated for weeks.
+
+*(796 is also the `<GameMode>` descriptor stride, which is worth knowing so the two are not confused
+the way 84 was: the mode array is indexed by `mulli …,796` at `0x15d5f0` and `0x15e798`, from a
+different base entirely.)*
+
+**PN-6, the join — the gap is now much smaller.** Decoded: candidate records are polymorphic objects,
+vtable at `+0x00`, attribute iterator at vtable `+0x10`, with session id at `+0x08` and ping at
+`+0x14` as the only fixed scalars the filters use. The blacklist is a 48-byte-entry array at task
+`+0x178` with packed count at `+0x180`, keyed at entry `+0x24` against the candidate's session id,
+hit counter at `+0x1B0`. The pre-session path does not re-sort: it walks the vector in order and
+attempts the first record passing every filter, so **candidate order is the server's response order**.
+The readable trail ends where the station URLs are extracted (`0x162ac0`, `0x162ae0`) and the
+coordinator moves to a connect state; the rest is a peer-to-peer Quazal connection this server is not
+party to.
+
+**PN-1 — the `0x70` chain is complete back to a named field.** `task+0x50` ← request `+0x58`
+(`0x15f964`) ← **coordinator `+0x5490`** (`lwz r21,21648(r31)` at `0x124b08`). That master field is
+zeroed in the coordinator's constructor at `0x115708` and has a setter/getter pair, `0x102db8` /
+`0x102dc0`. The setter's five callers write literal `0` (`0x407814`), literal `1` (`0x407824`),
+forwarded values (`0x407838`, `0x4d1824`), and — the interesting one — a copy from another object's
+`+0x64` at `0x20a77c`, from a config object reached via the global `[0x2371D14]`. **No site writes
+`4`**, so on 01.05 it arrives by propagation and its origin is upstream of that config object. The
+right breakpoint is now coordinator `+0x5490`, not `task+0x50`.
+
+**PN-4 — the meta-session path, read statically.** A 72-byte request (against `FindSessionRequest`'s
+104), vtable `0x1FDCAC0`, execute at vtable `+0x08` = `0x5975d4` → `0x580050`, submitted through the
+same `0x70d944`, advancing the coordinator with argument 2 where the ordinary path passes 1. It
+**bypasses the search task entirely** — no rung plan, none of the `0x162xxx` machinery — building a
+direct meta-session join from the mode template at coordinator `+0xB4`. The protocol and method it
+finally emits are past `0x580220` and were not walked.
+
+**PN-5 — richer negatives, same conclusion.** New and useful: **the string
+`RetrieveGameSessionFromContact` does not exist in either build**, so the call is issued purely by
+number and no name-based route exists. The DDL proxy strings `ContactsExtensionsProtocolClient` and
+`ContactsExtensionsProtocolDDL.h` are present but have zero code references and zero data pointers.
+No `0x00000072` word followed by a code pointer exists in the data segment. And every `li r4,114` in
+the binary is the session *attribute* id being handed to the attribute registrar — all red herrings.
+The id reaches the wire as runtime data; only a transport capture will find the caller.
+
+**PN-3 — confirmed unanswerable from the binaries.** The three Oasis IDs appear nowhere as data or
+immediates, only as the localiser's compare constants, so they originate outside the executable. The
+localiser is wrapped by `0xcc4d3c` (118 call sites); its two matchmaking callers `0x16eed0` and
+`0x16f00c` fetch the ID from a registry object (`0x16ed98`, ID at `+0x08`, keyed at `+0x0C`). The UI
+state cell `[0x23B4748]` is touched only by menu controllers, never by matchmaking.

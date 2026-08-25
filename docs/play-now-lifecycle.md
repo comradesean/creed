@@ -1243,54 +1243,74 @@ UI-side.
 
 #### PN-4 — What the `MetaJoinSessionRequest` path does · priority: speculative
 
-**Missing.** The path's behaviour.
+**Missing.** The protocol and method it finally emits — the tail of `0x580050` past `0x580220` was
+not walked, the path being unreachable here.
 
-**Established.** The selector, exactly: the drawn mode's `SessionType` attribute at descriptor `+12`,
-tested at `0x124bbc`. `SessionType="1"` takes the meta-session path (§2).
+**Established**, read statically 2026-08-25. The selector is the drawn mode's `SessionType` at
+descriptor `+12`, tested at `0x124bbc` (§2). When it is 1, `0x124d3c` allocates a **72-byte** request
+(`li r3,72` at `0x124d44`) — against `FindSessionRequest`'s 104 — named `MetaJoinSessionRequest`
+(`0x1cb36a0`), **vtable `0x1FDCAC0`**. It stores a pointer to coordinator `+0xB4`, the drawn mode
+template, at request `+0x44`, and submits through the **same** sequence-submit `0x70d944` as the
+ordinary path.
 
-**Why it is hard.** It is unreachable on this archive — every served mode is `SessionType="0"` — so
-it cannot be observed without editing the archive, and the path then presumably wants a real
-meta-session to join, which nothing here provides.
+Its execute is vtable `+0x08` → **`0x5975d4`** (the slot confirmed by finding `FindSessionRequest`'s
+own execute `0x15f998` at the same slot of its vtable). That registers attributes 12 and 13 only,
+calls **`0x580050`**, and advances the coordinator with argument **2** where `FindSessionRequest`
+passes 1. `0x580050` builds the payload from the mode template, pulls the local principal
+(`0x102bc8`), and fills a request object at `+0x34`–`+0x58`.
+
+**The headline:** this path **bypasses the search task entirely** — no `FindSessionRequest`, no rung
+plan, none of the `0x162xxx` join machinery. It is a direct meta-session join built from the mode's
+template.
+
+**Why it is hard.** Unreachable on this archive; every served mode is `SessionType="0"`. Reaching it
+means serving `SessionType="1"`, and the path then wants `IdMetaSession` (descriptor `+0x6C`, always
+`-1` here) to name a real meta-session.
 
 **How to attack it.** Serve one mode with `SessionType="1"` on a throwaway archive and watch what the
-client does. Expect failure; the interest is in *how* it fails and what it asks for first.
+client asks for first. Expect failure; the interest is in the shape of it.
 
-**What closing it buys.** An entire alternate matchmaking path nobody has seen. Speculative, and it
-is the only item here that changes what the server serves in order to answer it.
-
----
+**What closing it buys.** An entire alternate matchmaking path nobody has seen. Speculative, and the
+only item here that requires changing what the server serves in order to answer it.
 
 #### PN-5 — Which code issues `RetrieveGameSessionFromContact` · priority: low
 
-**Missing.** The call site.
+**Missing.** The call site. Two independent passes have now failed to find it, and the second
+established *why*.
 
-**Established, and this is the substance:** the protocol id `0x72` is **not a literal anywhere in the
-binary**. `SetProtocolID` (`0x1451740` on 01.05, the relink of the disc's `0x1413914`) has 43 call
-sites covering `0, 1, 3, 10, 11, 14, 20, 24, 25, 29, 31, 33, 35, 36, 39, 42, 83`; the wrapper at
-`0x14458e4` that takes the id as a parameter has 34 callers covering the same set; and no `stb` of
-114 into an object field exists. Yet this server logs 44 of these calls in a single session, so the
-client certainly makes them. The id therefore reaches the client **as data**.
+**Established — the protocol id is not a constant anywhere.** `SetProtocolID` (`0x1451740` on 01.05,
+the relink of the disc's `0x1413914`) has 43 call sites, and the wrapper `0x14458e4` that takes the
+id as a parameter has 34; between them they cover
+`0, 1, 3, 10, 11, 14, 20, 24, 25, 29, 31, 33, 35, 36, 39, 42, 83` and **never 114**. No `stb` of 114
+into an object field exists. No `0x00000072` word followed by a code pointer exists anywhere in the
+data segment. Yet this server logs dozens of these calls per session.
 
-**Why it is hard.** That data-driven dispatch is exactly what constant-hunting cannot reach, and it
-explains every dead end: no class-name string of its own (unlike `JoinContactRequest` /
-`MetaJoinContactRequest` at `0x1cb3510`ff), no reference to the operation name
-`GetContactsSessionList` (`0x1d80150`), no resolvable load of the failure format string
-(`0x1d802e0`, reached only through a table slot at `0x2126aec`), and a known consumer (`0x139f6f0`)
-with neither callers nor pointers because it is an address inside a handler.
+Three further negatives, all established:
+
+- **The method name does not exist as a string in either build.** `RetrieveGameSessionFromContact`
+  is absent from 01.05 and from the disc build alike, so the call is issued **purely by number** and
+  there is no name-based route to it.
+- The DDL proxy strings `ContactsExtensionsProtocolClient` (`0x1d910cb`) and
+  `ContactsExtensionsProtocolDDL.h` (`0x1d9225a`) exist but have **zero code references and zero data
+  pointers**, as does the operation name `GetContactsSessionList` (`0x1d80150`).
+- The pointer slot `0x2126aec` is one entry of a **log/format-string pointer table**
+  (`0x1d80210`, `…228`, `…248`, `0x1d802e0`), not a protocol descriptor.
+- Every `li r4,114` in the binary is the **session attribute id `0x72`** being handed to the
+  attribute registrar in matchmaking code, not a protocol id. All are red herrings.
 
 > **A retracted lead, kept so it is not re-found and re-believed.** `li r0,114` / `stw r0,24(r29)` at
 > `0x13f16cc` looks like a protocol-id write and was briefly documented as one. It is not.
-> `stw <const>,24(rX)` occurs at hundreds of sites binary-wide, almost all with the values 0 and 1,
-> and the descriptor built there carries no method identifier — `RetrieveGameSessionFromContact` is
-> method **3**, which does not appear in it. Treat `0x13f13b0` as unrelated.
+> `stw <const>,24(rX)` occurs at hundreds of sites binary-wide, almost all with values 0 and 1, and
+> the descriptor built there carries no method identifier — this call is method **3**, which does not
+> appear in it. Treat `0x13f13b0` as unrelated.
 
-**How to attack it.** From the transport, not from a named function: catch an outgoing packet whose
-RMC body begins with protocol `0x72` and walk back up the stack.
+**Why it is hard.** The id reaches the wire as runtime data, which is invisible to every static
+cross-reference.
 
-**What closing it buys.** Little. It is already ruled out of PLAY NOW's flow at the dispatcher level,
-so it is a curiosity about the friends list.
+**How to attack it.** From the transport: catch an outgoing packet whose RMC body carries protocol
+`0x72` and walk back up the stack.
 
----
+**What closing it buys.** Little. It is already ruled out of PLAY NOW's flow at the dispatcher level.
 
 #### PN-6 — How the join actually works · priority: **highest**
 
