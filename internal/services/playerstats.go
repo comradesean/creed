@@ -516,7 +516,22 @@ func boardParts(part uint8) []uint8 {
 // board, which is more than len(rows) whenever a page was cut from a longer
 // board.
 func (h *HermesPlayerStats) writeLeaderboard(rows []boardRow, firstRank int, stat uint32, part uint8, total int) []byte {
-	now := qtypes.PackDateTime(time.Now().UTC())
+	// Backdated a day, and this is not cosmetic. Sent the exact current time,
+	// the client walks months forward from the row's date and never arrives:
+	// pressing ME on a board left it spinning in cellRtcGetDaysInMonth, 18,497
+	// calls with the year pinned at 2026 and the month cycling, no crash and no
+	// further traffic. Our clock and the console's are not synchronised, so a
+	// timestamp of "now" lands in its future often enough, and a walk toward a
+	// date that has not happened yet has nowhere to stop.
+	//
+	// The news items carry the same day's backdate for a neighbouring reason --
+	// there a future date makes an item vanish rather than hang; see the News
+	// section of docs/services.md. A day is far more than any plausible skew.
+	//
+	// The honest value would be when the statistic was actually recorded, which
+	// the store knows and Standings does not yet return. That is worth doing:
+	// this backdate makes every row claim the same age.
+	now := qtypes.PackDateTime(time.Now().UTC().Add(-24 * time.Hour))
 	parts := boardParts(part)
 
 	w := qtypes.NewWriter()
