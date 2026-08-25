@@ -279,14 +279,21 @@ enums:
     # session a host creates (value 1 observed), so a language-filtering rung
     # would have something to match against.
     #
-    # What the value encodes is still open: only the value 1 has ever been
-    # seen, across 131 logged CreateSession calls from consoles that were all
-    # set to English. One session settles it -- set the emulator's system
-    # language to French and see whether this reads 2, which is the PS3 system
-    # language id for French. See docs/play-now-lifecycle.md, "Still not
-    # determined". The registry behind it -- 0x2346b30, walked by 0xc875c0 -- has no
-    # allocation tag and its vtable at 0x1fc5ec0 carries no type name, so the
-    # concrete language table could not be read out statically.
+    # **The value is the PS3 system language id** -- the `CELL_SYSUTIL_LANG_*`
+    # space: 0 Japanese, 1 English (US), 2 French, 3 Spanish, 4 German,
+    # 5 Italian, and so on. Proven on 2026-08-25 by changing the emulator's
+    # system language from English to French and creating a session: the
+    # attribute went from 1 to 2, while country (0x68) stayed 17 = "us", so
+    # nothing else moved with it. 131 earlier CreateSession calls, all from
+    # English consoles, had all read 1.
+    #
+    # Note that this is a plain id, not a table index like 0x68 -- there is no
+    # language table in the executable to read it against, which is why it
+    # resisted static identification. It comes from field +0xc of the first
+    # live entry in a registry hung off the manager singleton at 0x23AAEB0,
+    # reached by 0xcc14ec; a sibling, 0xcc1428, reads the second handle of the
+    # same 0x38-byte pair. That class has no allocation tag and no vtable type
+    # name, so the id space could only be established by experiment.
     #
     # Its ROLE was established earlier and still holds: a quality-of-match axis
     # beside country and level band, emitted only on the strictest search pass

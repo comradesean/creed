@@ -178,7 +178,7 @@ refuses to search while it is zero (`0x13b49b8`).
 | `0x70` | From selection struct `+0x14`. Purpose unknown; observed 0 on 1.0, 4 on 01.05 | never relaxed |
 | `0x6D` max current slots | A ceiling on how full the target may already be: the mode's capacity less the caller's own party size (`0x14d4f8`–`0x14d51c`). Read backwards once; see `services.md` | query-mode-2 (refresh) passes only |
 | `0x68` country | ISO-3166 index, resolved against the 111-pointer table at `0x21aa12c` by the loop at `0x14d228`. Prefer countrymen | dropped at pass 0 (`pass > 0` gate at `0x14d1fc`) |
-| `0x67` language | The language filter, fed from `0xc875c0(0xc81010())`. Identified from the served rung descriptors, whose `Language` attribute gates it (`0x15e7bc`); what the value encodes is still open, only 1 has been seen | emitted only while pass > 3 (`0x14d288`→`0x14d68c`) |
+| `0x67` language | The language filter — the **PS3 system language id** (`0` Japanese, `1` English US, `2` French, …), confirmed by switching a console to French and watching it go 1 → 2. A rung emits it exactly when its `Language` attribute is set (`0x15e7bc`) | emitted only while pass > 3 (`0x14d288`→`0x14d68c`) |
 | `0x69`/`0x6A` level band min/max | The skill window, as band indices rather than raw levels (band table at `0x20d1520`) | widened; see below |
 | `0x65` map | **Never emitted.** The map is not a search criterion at all | — |
 

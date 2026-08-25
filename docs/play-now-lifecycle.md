@@ -176,7 +176,7 @@ implementation's "3 and 4" were **both right, for their own builds**.
 | `0x6D` max current slots | Ceiling on how full a target may already be: mode capacity less the caller's party size (`0x14d4f8`–`0x14d51c`, disc) | in-session passes only |
 | `0x69`/`0x6A` level band | The skill window, as band indices (band table `0x20d1520`, disc) | **widened** |
 | `0x68` country | ISO-3166 index (table `0x21aa12c`, loop `0x14d228`, disc) | dropped at the last pass (`0x14d1fc`, disc) — **and never sent at all by the 01.05 client** |
-| `0x67` language | Emitted when the rung's `Language` flag is set (`0x15e7bc`); the flag is the `Language` attribute of a served `<step>` (§5) | first two rungs only (`0x14d288`, disc); never seen in a 01.05 console query, because every served step sets `Language="false"` |
+| `0x67` language | The PS3 system language id, emitted when the rung's `Language` flag is set (`0x15e7bc`); the flag is the `Language` attribute of a served `<step>` (§5) | first two rungs only (`0x14d288`, disc); never seen in a 01.05 console query, because every served step sets `Language="false"` |
 | `0x64`, `0x6B`, `0x70` | Echoed / constant / unknown | never |
 | `0x72` | **01.05 only.** Constant 2 on every console query; absent from the disc build; purpose unidentified | never |
 | `0x65` map | **Never sent.** The map is not a search criterion | — |
@@ -363,7 +363,7 @@ descriptor:
 | XML attribute | Entry field | Effect on the rung's query |
 |---|---|---|
 | `UseNat` | byte `+0` | selects the `0x72` variant |
-| `Language` | byte `+1` | emits `0x67` — **this is what `0x67` is** |
+| `Language` | byte `+1` | emits `0x67`, the **PS3 system language id** (`1` English US, `2` French, …) — this is what `0x67` is |
 | `Region` | byte `+2` | emits the country attribute `0x68` |
 | `Level` | byte `+3` | true → banded with the two ranges; false → `0x69=0`, `0x6A=6` |
 | `LevelRangeMinus` | word `+4` | lower bound is `band − this` |
@@ -724,9 +724,9 @@ The attribute list a PLAY NOW client writes when it gives up and hosts, verbatim
 ```
 attr0x7=0   attr0x3=8   attr0x4=0    privacy flag, then capacity: 8 public, 0 private
 attr0x6c=6  attr0x6b=1  attr0x6e=1   mode, unknown constant, session type (public)
-attr0x67=1  attr0x70=4               unidentified
+attr0x67=1  attr0x70=4               language (1 = English US); 0x70 unidentified
 attr0x65=2479111139                  map
-attr0x66=4  attr0x68=17              level band, country index
+attr0x66=4  attr0x68=17              level band, country index (17 = "us")
 attr0x64=2885267121                  opaque, echoed back by the server
 attr0x72=2  attr0x6f=0               unidentified; 0x6f is set deeper, in Hermes
 ```
@@ -1010,19 +1010,8 @@ sends. §5, "Where the plan comes from", has it. What remains below is smaller.
 - Whether the Flash layer re-issues `PlayNow` during a long cycle, redrawing the mode.
 - Which integer in the UI state cell (`[0x23B4748]+24`) renders which of the three messages.
 - `0x6B`, `0x70`: emitted, purposes unidentified. (`0x67` **is identified**: it is the language
-  filter, emitted when a rung's `Language` attribute is true — see §5. It has never been seen on a
-  *search* because every served `<step>` sets `Language="false"`, but it is on every session a host
-  creates.)
-- **What `0x67`'s value encodes.** Every one of the 131 `CreateSession` calls this server has logged
-  carried `attr0x67=1`, and every console that has ever connected was set to English. Statically the
-  trail ends at an untagged class: the value is field `+0xc` of the first live entry in a registry
-  hung off the manager singleton at `0x23AAEB0`, reached by `0xcc14ec` (a sibling, `0xcc1428`, reads
-  the second handle of the same 0x38-byte pair), and that class has no allocation tag and no vtable
-  type name. **The experiment that settles it takes one session:** set RPCS3 → System → Language to
-  French, boot, create any session, and read `attr0x67` out of the server log. If it reads **2**, the
-  value is the PS3 system language id (`0` Japanese, `1` English US, `2` French, `3` Spanish, `4`
-  German, `5` Italian, …) and this is closed. If it stays `1`, it is a game-internal language index
-  and the registry needs chasing properly.
+  filter, and its value is the PS3 system language id — see §5. It has never been seen on a *search*
+  because every served `<step>` sets `Language="false"`, but it is on every session a host creates.)
 - The merge timer field mapping (inferred from timing).
 - What a server is *supposed* to do differently with the queryMode values — this server reads the
   word and ignores it; how Ubisoft's backend varied its matching by `SearchStrategy` (the 1/2

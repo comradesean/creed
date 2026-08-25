@@ -1849,3 +1849,25 @@ failed silently, because these archive files are CRLF and `grep` treats them as 
 **language** filter, emitted when a rung's `Language` attribute is true. It has never appeared on the
 wire because every served step sets `Language="false"` — and `Region="false"` likewise explains the
 absent country attribute `0x68`.
+
+### `0x67` is the PS3 system language id — 2026-08-25
+
+One session settled it. The console's system language was changed from English to French and a
+session created; the server logged **`attr0x67=2`**, where all 131 previously logged `CreateSession`
+calls — every one from an English console — had read `1`. That is the `CELL_SYSUTIL_LANG_*` space:
+`0` Japanese, `1` English (US), `2` French, `3` Spanish, `4` German, `5` Italian, and so on.
+
+The result is clean because nothing else moved: `attr0x68` stayed `17`, which is `"us"` in the
+111-entry country table at `0x220C208`. Country held while language changed, in the same session
+record.
+
+Worth noting *why* this needed an experiment when country did not. `0x68` is resolved by building a
+string and walking that ISO-code table (`0x15e7f8`ff), so the table itself documents the value space.
+`0x67` is returned as a bare id — field `+0xc` of the first live entry in a registry hung off the
+manager singleton at `0x23AAEB0`, via `0xcc14ec`, with a sibling `0xcc1428` reading the second handle
+of the same 0x38-byte pair. That class carries no allocation tag and no vtable type name, and there
+is no language table anywhere in the executable to read the id against. Static analysis could
+establish the axis but never the units; a single changed setting did both.
+
+`quazal_types.ksy` now names it `language` and states the id space, and `proto-coverage.md` moves it
+from "believed to be understood" to fully understood.
