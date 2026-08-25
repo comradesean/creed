@@ -217,10 +217,23 @@ func (u *UbiAccountManagement) Service() *rmc.Service {
 		},
 		// Only the three that were recovered are named. The rest fall through
 		// to the router's methodN, which is honest about what we know.
+		// Every method of this service is named, not just the three answered,
+		// so an unexpected call identifies itself in the log instead of
+		// appearing as a bare number. The names are the ones an outside
+		// documentation set declares for this service; those for methods 5, 6
+		// and 7 are corroborated here by their request shapes matching field
+		// for field (see protos/rmc_bodies.ksy).
 		Names: map[uint32]string{
-			MethodUbiCreateAccount: "CreateUbiAccount",
+			MethodUbiCreateAccount: "CreateAccount",
+			MethodUbiUnknown2:      "UpdateAccount",
 			MethodUbiGetAccount:    "GetAccount",
-			MethodUbiSignin:        "UbiSignin",
+			MethodUbiSignin:        "LinkAccount",
+			MethodUbiUnknown5:      "GetTOS",
+			MethodUbiUnknown6:      "ValidateUsername",
+			MethodUbiUnknown7:      "ValidatePassword",
+			MethodUbiUnknown8:      "ValidateEmail",
+			MethodUbiUnknown9:      "GetCountryList",
+			10:                     "ForgetPassword",
 		},
 	}
 }

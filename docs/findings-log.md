@@ -784,6 +784,66 @@ the slot arithmetic.
 **"Follows `ref/acb-rdv`" was in the doc comment, and the code did the opposite.** The citation was
 to the right function; nobody had re-read the comparison in it.
 
+## A full sweep against an outside documentation set — 2026-08-25
+
+Every file of `Phoenix-Assassins/acb-docs` was read against this project's own record: all 25 RMC
+service documents, the Duplicated-Objects pair, and the four Misc pages. That set documents the
+**PC and MacOS** builds, so nothing in it was taken on its word. The rule applied throughout was
+that a name is adopted only where its declared **structure matches a layout decoded here
+independently -- field types and order, one for one**; where the two disagree, this project's own
+binaries win; and where that set carries only `unkUint1..6`, nothing was taken.
+
+### Adopted, each on a type-for-type match
+
+| Ours | Theirs | The match |
+|---|---|---|
+| `ubi_privacy_request.flag` | `GetTOS.htmlVersion` | qstring, qstring, u1 |
+| `ubi_privacy_response.first/second/third` | `TOS.m_localeCode/m_content/m_storingInfoQuestion` | three qstrings, and the middle one being the rendered string was already established here |
+| `ubi_account_problem.token` | `ValidationFailureReason.m_description` | u4 then qstring |
+| `get_rewards_request.kind/identifier` | `GetRewards.sortExpression/cultureName` | u4, u4, qstring, qstring -- and the literal `"Code"` reads as a sort key |
+| `news_header` fields 4,5,7,8 | `UserMessage.m_uiParentID/m_pidSender/m_uiLifeTime/m_uiFlags` | eight fields: five u32, a DateTime, two u32, matching down to the DateTime's slot |
+
+Method names were taken the same way for `UbiAccountManagement`, `HermesPlayerStats`, `GameInfo` and
+`ContactsExtensions`, so that an unobserved call now names itself in the log. `AC2RomeLeaderboard`,
+`ACBProxyGameProfile` and `SonyNP` already carried names identical to theirs.
+
+### Rejected, and where this project is further ahead
+
+- **`TrackingExtension` method 1.** They call it `IsTrackingSessionActive` and say the name was
+  assumed from the packet shape. `EBOOT.elf`'s own embedded DDL declares `GetTagConfiguration(string
+  pid)` returning `bool isVIP`. The declared name wins, and the code -- which had been carrying
+  their name while this project's own docs carried the right one -- was corrected.
+- **Privileges.** Their table lists six identifiers. `internal/services/privileges.go` carries nine,
+  read out of the enum at `0x2234b08`: `PLAY_ONLINE` 1, `LGS01`–`LGS04` 1000–1003, `SKIN01`–`SKIN04`
+  1004–1007, `UPLAY` 1008. Nothing taken.
+- **The leaderboard requests and `GameSessionByPlayerInfo`.** Theirs are `unkUint1..6` and
+  `unkString`/`unkBool1`/`unkBool2`; ours are named from consumer addresses. Nothing taken, and the
+  two hard-zeroed `unknown_a`/`unknown_b` pairs stay unresolved.
+- **Protocol identifiers.** Their table puts `AC2RomeLeaderboard` at `0x77` and has no `0x73` at all,
+  which is the same PC-derived numbering `ref/acb-rdv` carries and which this build refutes. Their
+  `UplayWin` method numbering does not transfer either -- their own note says that schema came from a
+  different game's binary and is missing two of ACB's methods.
+
+### Corroborated without changing anything
+
+`news_channel_response`'s field order (`gathering, name, class, locale, subscribable`) matches their
+declaration and their example bytes exactly. `get_file_list_request`'s hardcoded `0` and `50` are
+independently stated there. `ValidatePassword` carries password before username in their declaration
+too, which had been recorded here as a curiosity of the wire order.
+
+### Left open, to check against a capture
+
+Their `ACBProxyGameProfile` has `GetACPLCash`, `GetACPLCollections` and `GetACPLLandmarks` taking no
+parameters where this server reads an `sgid`, and its `UpdateContracts` takes a list of
+`{contract_unlock, contract_success}` where this server reads one flat pair. Those definitions are
+from the MacOS build and this server's Project Legacy path works against the console, so the
+difference is most likely per-platform -- but it has not been checked against a capture.
+
+Also recorded for later rather than acted on: their notification type/subtype table for the
+server-initiated `0x0E`, the ACB tracking tag list for `0x24`, the `UPlayResult` code range
+(`0xB0001`–`0xB0103`), and the Duplicated-Objects RMC method list -- 105 peer-to-peer methods that
+this server never sees, being between consoles.
+
 ## The protocol space, read out of the binaries — 2026-08-25
 
 Every protocol either build registers is now enumerated in

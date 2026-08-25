@@ -143,8 +143,17 @@ func (h *HermesPlayerStats) Service() *rmc.Service {
 			MethodPlayerStatsSend:                      "SendPlayerStats",
 			MethodPlayerStatsLeaderboardByRange:        "ReadStatsLeaderboardByRange",
 			MethodPlayerStatsLeaderboardForPlayer:      "ReadStatsLeaderboardByRangeForPlayer",
-			MethodPlayerStatsLeaderboardByPlayerNames:  "ReadStatsLeaderboardByPlayerNames",
+			MethodPlayerStatsLeaderboardByPlayerNames:  "ReadStatsLeaderboardForPlayers",
 			MethodPlayerStatsLeaderboardFromSlidingTbl: "ReadStatsLeaderboardFromSlidingTable", // named, never called; see the method-ID block
+			// The rest of the service, named so an unexpected call says what
+			// it is rather than arriving as a bare number. None has ever been
+			// observed.
+			1:  "SendArbitratedPlayerStats",
+			8:  "GetFilter",
+			9:  "ActivateFilter",
+			10: "DeactivateFilter",
+			11: "ReadScoreByIds",
+			12: "ReadScoreByRank",
 		},
 	}
 }

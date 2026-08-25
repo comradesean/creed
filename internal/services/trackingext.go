@@ -6,7 +6,13 @@ import (
 )
 
 // TrackingExt method IDs.
-const MethodTrackingExtIsSessionActive = 1
+//
+// The name is this game's own: EBOOT.elf's embedded DDL declares method 1 as
+// GetTagConfiguration(string pid) returning bool isVIP (see
+// docs/ddl/EBOOT.ddl.md). An outside documentation set calls it
+// IsTrackingSessionActive and says outright that the name was assumed from the
+// packet shape, so the declared one is kept.
+const MethodTrackingExtGetTagConfiguration = 1
 
 // TrackingExt implements protocol 0x6F.
 type TrackingExt struct{}
@@ -16,10 +22,10 @@ func (t *TrackingExt) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoTrackingExt,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodTrackingExtIsSessionActive: t.isTrackingSessionActive,
+			MethodTrackingExtGetTagConfiguration: t.isTrackingSessionActive,
 		},
 		Names: map[uint32]string{
-			MethodTrackingExtIsSessionActive: "IsTrackingSessionActive",
+			MethodTrackingExtGetTagConfiguration: "GetTagConfiguration",
 		},
 	}
 }

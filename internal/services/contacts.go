@@ -44,6 +44,11 @@ func (c *ContactsExtensions) Service() *rmc.Service {
 			MethodContactsRetrieveGameSessionFromContact: c.retrieveGameSessionFromContact,
 		},
 		Names: map[uint32]string{
+			// Only method 3 is answered. The two PS3-specific lookups above it
+			// are named so an unexpected call says what it is; neither has been
+			// observed.
+			1: "RetrieveContactSessionPS3",
+			2: "RetrieveContactsSessionListPS3",
 			MethodContactsRetrieveGameSessionFromContact: "RetrieveGameSessionFromContact",
 		},
 	}

@@ -66,6 +66,12 @@ func (g *GameInfo) Service() *rmc.Service {
 			MethodGameInfoGetFileListOnGameStorage: g.getFileList,
 		},
 		Names: map[uint32]string{
+			// Only method 5 is answered; the rest are named so an unexpected
+			// call identifies itself. None has been observed.
+			1:                                      "SetSessionMember",
+			2:                                      "RemoveSessionMember",
+			3:                                      "GetSessionMembersCount",
+			4:                                      "GetParticipantsFromParameter",
 			MethodGameInfoGetFileListOnGameStorage: "GetFileListOnGameStorage",
 		},
 	}
