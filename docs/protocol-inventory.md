@@ -85,9 +85,14 @@ is discussed at the end and is the single thing this trace did not resolve.
 | `0x79` | 121 | ACBProxyGameProfile | **SP** | `0x1d78b4` |
 
 **`PlayerStatistics` is registered twice, under two identifiers.** `EBOOT.elf` gives it `0x65` and
-`mp_scimitar_fin.elf` gives it `0x6C` — one class, one DDL, two builds, two numbers. That is where
-the reference enum's "SinglePlayerStats" name for `0x65` comes from, and it means the two are not
-separate services: whatever answers `0x6C` should answer `0x65`.
+`mp_scimitar_fin.elf` gives it `0x6C` — one class name, two builds, two numbers. That is where the
+reference enum's "SinglePlayerStats" name for `0x65` comes from.
+
+**They are not the same interface, though**, and an earlier version of this document said they were.
+The single-player one declares exactly one method: its embedded DDL lists only `WritePlayerStats`,
+and its dispatcher agrees, comparing the method id against `0x8001` and erroring on anything else
+(`0x333e54`). The multiplayer one has six. Same class name, different DDL per build — so `0x65` needs
+its own handler rather than being pointed at `0x6C`'s. See [`services.md`](services.md).
 
 ## Compiled in but never registered — 8
 

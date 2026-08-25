@@ -355,6 +355,55 @@ argument with `"%llu"`.
 **`mp_scimitar_fin.elf` never registers `0x6F`** either. `false` suppresses a category of telemetry
 tags and gates nothing the lobby needs.
 
+## SinglePlayerStats (PlayerStatistics), 0x65
+
+**`PlayerStatisticsProtocol` as the single-player build registers it**, and not the same interface as
+[HermesPlayerStats](#hermesplayerstats-0x6c) despite the shared class name. `EBOOT.elf` registers it
+as 101 (`0x65`) at `0x3717cc`; `mp_scimitar_fin.elf` registers a protocol of the same name as 108
+(`0x6C`). The single-player one declares **exactly one method** — its embedded DDL says so and its
+dispatcher agrees, comparing the method id against `0x8001` and erroring on anything else
+(`0x333e54`). The multiplayer one has six. They must not be wired to each other.
+
+**WritePlayerStats(int32 boardId, uint32 pid, std_list&lt;Statistic&gt;)** — declared as returning
+nothing, so the client reads no reply.
+
+Each `Statistic` is fourteen bytes, flat, with no structure header:
+
+| Type | Name |
+|---|---|
+| `int8` | propertyId |
+| `int32` | valueInt |
+| `string` | valueString |
+| `float` | valueFloat |
+| `int8` | typeValue |
+| `int8` | writePolicy |
+
+The captured request is 1020 bytes and the layout accounts for every one of them: a 12-byte header
+plus 72 entries of 14. Properties are numbered 1 to 72, contiguous.
+
+**All three value fields are kept, not just the integer.** Property 3 carries a float (about
+`0.1113`) while property 30 carries an integer (`2`), in the same call on the same board, and
+`typeValue` varies in a way that has not been shown to select between them. The string field has
+never been seen filled. Until which field a property uses is established, discarding two of the three
+would be discarding the evidence needed to work it out.
+
+**The request names a player and the server does not take its word for it.** Unlike the leaderboard
+submissions, this body carries an explicit `pid` — `65536` in the capture, matching the session on
+the same connection. The row is filed under the session's principal regardless; a request naming
+someone else is logged as worth seeing rather than obeyed.
+
+`sp_statistics` holds one row per property, **replaced** on each write rather than appended. That is
+the opposite of `leaderboard_submissions` and for the opposite reason: the client sends its whole set
+every time, as its own current totals, so each call is a complete picture rather than an event.
+`writePolicy` is recorded and deliberately not applied — the multiplayer meaning (2 replaces, 0 adds
+a delta) has not been shown to hold here, and nothing reads these back.
+
+**Why this one is interesting beyond itself.** It is the only channel on which the single-player game
+reports its own progress, and it is the most plausible input from which Uplay action completion would
+have been derived server-side: `UplayWin`'s `Unknown7` and `Unknown9` both return per-platform
+`completed` flags *from the server*, and no call in any capture has ever reported a completion to us.
+See [`uplay.md`](uplay.md).
+
 ## AC2RomeLeaderboard, 0x73
 
 The single-player leaderboard service. **The id is `0x73`, not the `0x77` `ref/acb-rdv`'s `RMCP.cs`

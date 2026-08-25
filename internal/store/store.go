@@ -319,6 +319,33 @@ var schema = []string{
 
 	`CREATE INDEX IF NOT EXISTS leaderboard_submissions_board
 		ON leaderboard_submissions(mission, time_ms)`,
+
+	// What the single-player build reports through PlayerStatistics
+	// (0x65) WritePlayerStats. Every field of the DDL's Statistic is kept,
+	// not just the integer: the client sends a float on at least one property
+	// and a string field exists that nothing has been seen to fill, and which
+	// of the three a property actually uses is not established.
+	//
+	// One row per property, replaced on each write rather than appended. This
+	// is the opposite of leaderboard_submissions and for the opposite reason:
+	// the client sends its whole set of 72 properties every time, as its own
+	// current totals, so each call is a complete picture rather than an event.
+	// write_policy is recorded and deliberately not applied -- the multiplayer
+	// meaning (2 replaces, 0 adds a delta) has not been shown to hold here, and
+	// nothing reads these back, so mirroring what arrived is the honest thing
+	// to store.
+	`CREATE TABLE IF NOT EXISTS sp_statistics (
+		principal    INTEGER NOT NULL REFERENCES accounts(principal) ON DELETE CASCADE,
+		board        INTEGER NOT NULL,
+		property     INTEGER NOT NULL,
+		value_int    INTEGER NOT NULL,
+		value_text   TEXT    NOT NULL,
+		value_real   REAL    NOT NULL,
+		type_value   INTEGER NOT NULL,
+		write_policy INTEGER NOT NULL,
+		updated      INTEGER NOT NULL,
+		PRIMARY KEY (principal, board, property)
+	) WITHOUT ROWID`,
 }
 
 // Named server keys. The number is what the row is keyed on, so a value here

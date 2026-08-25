@@ -199,6 +199,12 @@ func (r *Reader) U64() (uint64, error) {
 }
 
 // Double reads an IEEE 754 double.
+// Float reads a 32-bit IEEE-754 value, the counterpart of Writer.Float.
+func (r *Reader) Float() (float32, error) {
+	v, err := r.U32()
+	return math.Float32frombits(v), err
+}
+
 func (r *Reader) Double() (float64, error) {
 	v, err := r.U64()
 	return math.Float64frombits(v), err

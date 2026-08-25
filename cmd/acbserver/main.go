@@ -486,6 +486,7 @@ func run(ctx context.Context) error {
 	router.Register((&services.UbiNews{}).Service())
 	router.Register((&services.TrackingExt{}).Service())
 	router.Register(wireAC2RomeLeaderboard(db).Service())
+	router.Register(wireSinglePlayerStats(db).Service())
 
 	// The Project Legacy link. Reachable only from "Sync to AC: Project Legacy"
 	// on the Animus Facebook page, which title update 01.01 is what makes
@@ -837,6 +838,35 @@ func wireUbiAccounts(db *playerstore.Store, log *slog.Logger, privacyText string
 // boot, which comes from the same tables the Uplay browser writes to over
 // HTTP, on uplayserver. Without a database it stays empty, which is what a
 // player who has bought nothing would see anyway.
+// wireSinglePlayerStats connects PlayerStatistics (0x65) to the database.
+//
+// Not to be folded into HermesPlayerStats: that answers 0x6C, the multiplayer
+// build's protocol of the same class name, which declares six methods. This
+// one declares a single WritePlayerStats, and its whole job is to record what
+// the single-player build reports about its own progress.
+func wireSinglePlayerStats(db *playerstore.Store) *services.SinglePlayerStats {
+	stats := &services.SinglePlayerStats{}
+	if db == nil {
+		return stats
+	}
+
+	stats.Record = func(ctx context.Context, principal uint32, board int32, in []services.SPStat) error {
+		out := make([]playerstore.SPStatistic, len(in))
+		for i, st := range in {
+			out[i] = playerstore.SPStatistic{
+				Property:    st.Property,
+				ValueInt:    st.ValueInt,
+				ValueString: st.ValueString,
+				ValueFloat:  st.ValueFloat,
+				TypeValue:   st.TypeValue,
+				WritePolicy: st.WritePolicy,
+			}
+		}
+		return db.RecordSinglePlayerStats(ctx, principal, board, out, time.Now().Unix())
+	}
+	return stats
+}
+
 // wireAC2RomeLeaderboard connects the single-player leaderboards to the player
 // database.
 //
