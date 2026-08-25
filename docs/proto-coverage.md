@@ -39,16 +39,34 @@ system language id), `0x70` from fully to believed (what sets its initial value 
 known) — so the counts below are unchanged: a direct recount of the per-file table still gives 49
 rows, 36 / 10 / 3.
 
+**Recounted 2026-08-25, later the same day**, and the table below had drifted again: it still
+carried `rmc_bodies.ksy` at 147 rows when the narrative above it had already recorded 147 → 157.
+The figures below are a fresh mechanical count of every per-file table row in this document, so
+they supersede the running arithmetic in the notes above rather than continuing it. Three things
+moved rows this pass:
+
+- **Eleven `rmc_bodies.ksy` fields were renamed** on the `acb-docs` cross-check (see the punch
+  list). Seven of them moved from completely unknown to believed to be understood — an adopted
+  name on a structure match is an inference, not a citation, so none of them reaches fully
+  understood. `rmc_bodies.ksy` completely unknown 10 → 3.
+- **Three protocols got Kaitai bodies for the first time** — `0x65` SinglePlayerStats, `0x73`
+  AC2RomeLeaderboard and `0x76` Virgin — adding 27 rows in their own section: 3 fully understood,
+  20 believed, 4 completely unknown. `rmc_bodies.ksy` 157 → 184.
+- Nothing in the other six files changed.
+
 | File | Total rows | Fully understood | Believed to be understood | Completely unknown |
 |---|---:|---:|---:|---:|
 | `prudp_packet.ksy` | 25 | 23 | 2 | 0 |
 | `rmc_message.ksy` | 16 | 16 | 0 | 0 |
 | `quazal_types.ksy` | 49 | 36 | 10 | 3 |
-| `rmc_bodies.ksy` | 147 | 123 | 16 | 8 |
+| `rmc_bodies.ksy` | 184 | 138 | 39 | 7 |
 | `npticket.ksy` | 22 | 16 | 5 | 1 |
 | `cxb_archive.ksy` | 17 | 16 | 1 | 0 |
 | `scimitar_container.ksy` | 10 | 9 | 1 | 0 |
-| **Total** | **286** | **239** | **35** | **12** |
+| **Total** | **323** | **254** | **58** | **11** |
+
+The completely-unknown column sums to 11, which reconciles against the eleven un-struck rows of
+the punch list below — the same cross-check that made the 2026-08-22 recount trustworthy.
 
 **Updated same day, after the recount above.** A binary-reading pass against the completely-unknown
 punch list (below) resolved three `rmc_bodies.ksy` fields to fully understood
@@ -216,8 +234,10 @@ here; see the note at the top of this document about not re-litigating usage sit
 
 ## `rmc_bodies.ksy`
 
-Request and result layouts for every call the server answers. Confirmed against captures per
-`protos/README.md`; the largest file, and where most of the "completely unknown" fields live.
+Request and result layouts for the calls the server answers. The largest file, and where most of
+the "completely unknown" fields live. Most of it is confirmed against captures; the exceptions are
+flagged on the row — chiefly `0x73`'s five reading methods, which are the client's own DDL
+declaration laid out under this build's flat convention and have never been seen on the wire.
 Cross-referenced against `docs/services.md`, `docs/field-semantics.md`, `docs/accounts.md`,
 `docs/authentication.md`, `docs/facebook.md`, `docs/uplay.md`, `docs/game-data.md` and `docs/ddl/`.
 
@@ -272,16 +292,16 @@ Cross-referenced against `docs/services.md`, `docs/field-semantics.md`, `docs/ac
 | `account_status` | `basic` | Fully understood | Decoded, never compared. | `field-semantics.md`:899-902 |
 | `account_status` | `missing_required_information` / `recovering_password` / `pending_deactivation` | Fully understood | Decoded, never tested. | `field-semantics.md`:909-910 |
 | `ubi_account_problem` | `code` | Fully understood | Notification — the number *is* the message, indexing a 9-entry local string table. | `.ksy` inline |
-| `ubi_account_problem` | `token` | Fully understood | Dead — read by nothing, but must be present. | `.ksy` inline |
+| `ubi_account_problem` | `description` | Fully understood | Dead — read by nothing (the accessor at `0x2FAF7C` returns the numeric code and nothing else), but must be present. Renamed from `token` 2026-08-25; the name is adopted from `acb-docs`' `ValidationFailureReason`. | `.ksy` inline; `0x2FAF7C` |
 | `ubi_account_result` | `account` | Fully understood | Zeroed account object; must be present or the decode fails fatally. | `.ksy` inline |
 | `ubi_account_result` | `num_problems` / `problems` | Fully understood | Notification — what the player is shown; does not fail the operation. | `.ksy` inline |
 | `ubi_signin_request` | `login` | Fully understood | Authentication — username-or-email, ambiguous by the client's own field label. | `.ksy` inline |
 | `ubi_signin_request` | `password` | Fully understood | Authentication — sign-in credential. | `.ksy` inline |
 | `ubi_privacy_request` | `country_code` / `language` | Fully understood | Game logic — selects which privacy statement/localization to send back. | `.ksy` inline |
-| `ubi_privacy_request` | `flag` | **Completely unknown** | Observed as 0. What it selects is not established. | `.ksy` inline (explicit) |
-| `ubi_privacy_response` | `first` | **Completely unknown** | Must be non-empty; purpose undetermined. | `.ksy` inline |
-| `ubi_privacy_response` | `second` | Fully understood | Notification — the string actually rendered on screen. | `.ksy` inline |
-| `ubi_privacy_response` | `third` | **Completely unknown** | Must be non-empty; purpose undetermined. | `.ksy` inline |
+| `ubi_privacy_request` | `html_version` | Believed to be understood | Asks for the text as HTML rather than plain. Name adopted 2026-08-25 from `acb-docs`' `GetTOS` on a field-for-field structure match; observed only as 0, and no consumer exists in this build. | `.ksy` inline; `findings-log.md` (acb-docs cross-check) |
+| `ubi_privacy_response` | `locale_code` | Believed to be understood | The locale the text is in. Must be non-empty. Name adopted from `acb-docs`' `TOS` on the same structure match; no consumer found. | `.ksy` inline |
+| `ubi_privacy_response` | `content` | Fully understood | Notification — the string actually rendered on screen, established here by experiment before the name was adopted. | `.ksy` inline |
+| `ubi_privacy_response` | `storing_info_question` | Believed to be understood | The consent question shown beside the text. Must be non-empty. Name adopted on the same `TOS` match; no consumer found. | `.ksy` inline |
 | `ubi_name_request` | `value` | Fully understood | Game logic — username or e-mail being checked for availability. | `.ksy` inline |
 | `ubi_availability_response` | `num_suggestions` / `suggestions` | Fully understood | Notification — alternatives, rendered only when problem code is 8. | `.ksy` inline |
 | `ubi_availability_response` | `num_problems` / `problems` | Fully understood | Notification. | `.ksy` inline |
@@ -298,11 +318,11 @@ Cross-referenced against `docs/services.md`, `docs/field-semantics.md`, `docs/ac
 | `news_headers_request` | `range` | Believed to be understood | Wraps `result_range`. | — |
 | `news_header` | `id` | Fully understood | Game logic — identifies the item within the channel. | `field-semantics.md`:100 |
 | `news_header` | `recipient_id` / `recipient_type` | Fully understood | Game logic — the client matches the header against the recipient it asked about. | `.ksy` inline; `field-semantics.md`:99 |
-| `news_header` | `publisher` | Believed to be understood | Authentication-adjacent — a principal identifier; nothing has been seen to resolve it. | `field-semantics.md`:101 |
-| `news_header` | `unknown_5` | **Completely unknown** | Sent as zero; decoder reads it, purpose not placed. | `.ksy`; `field-semantics.md`:102 |
+| `news_header` | `parent_id` | Believed to be understood | The message's parent identifier, not a principal. Name adopted 2026-08-25 from `acb-docs`' `UserMessage`, whose eight fields match this header including the `DateTime` in the sixth slot; sent as zero, no consumer found. Was `publisher`, and carried the caller's principal. | `.ksy` inline |
+| `news_header` | `sender_principal` | Believed to be understood | The publishing principal. Name adopted on the same `UserMessage` match; sent as zero, no consumer found (the title-menu fill loop at `0x2E3628` reads only `text` and `link`). Was `unknown_5`. | `.ksy`; `0x2E3628` |
 | `news_header` | `published` | Fully understood | Notification — the date the screen draws; authored per item, or backdated a day when the item names none. Confirmed on console. | `.ksy` |
-| `news_header` | `unknown_7` | **Completely unknown** | Same as `unknown_5`. | `.ksy`; `field-semantics.md`:102 |
-| `news_header` | `unknown_8` | **Completely unknown** | Same as `unknown_5`. | `.ksy`; `field-semantics.md`:102 |
+| `news_header` | `life_time` | Believed to be understood | How long the item should live. Name adopted on the same match; sent as zero, no consumer found. Was `unknown_7`. | `.ksy` |
+| `news_header` | `flags` | Believed to be understood | A flag word. Name adopted on the same match; sent as zero, no consumer found. Was `unknown_8`. | `.ksy` |
 | `news_header` | `text` | Fully understood | Notification — text shown on the title menu; confirmed on console. | `.ksy` inline; `field-semantics.md`:96 |
 | `news_header` | `publisher_name` | Fully understood | None on this screen — decoded, never read, but must not be empty. | `.ksy`; `field-semantics.md`:98 |
 | `news_header` | `link` | Fully understood | Notification — opened by the `LinkNewsItem` event. | `.ksy`; `field-semantics.md`:97 |
@@ -319,6 +339,43 @@ Cross-referenced against `docs/services.md`, `docs/field-semantics.md`, `docs/ac
 | `sce_np_id` | `padding` | Believed to be understood | Structural — matches Sony's own `SceNpOnlineId::dummy[3]` byte-for-byte, per RPCS3's reconstruction of the struct; alignment padding, not a separate semantic field. | `field-semantics.md` "SceNpId tail"; RPCS3 `sceNp.h` |
 | `sce_np_id` | `unknown_opt` | Believed to be understood | Game logic, partially — matches Sony's `SceNpId::opt[8]`; RPCS3's own comment on that field says the second half is used by `sceNpUtilSetPlatformType`/`GetPlatformType` (a platform-type tag), the first half unresolved even there. Nothing in this game's binary reads either half. | `field-semantics.md` "SceNpId tail"; RPCS3 `sceNp.h` |
 | `sce_np_id` | `reserved` | Believed to be understood | Structural — matches Sony's `SceNpId::reserved[8]`; confirmed to be Sony's own reserved-for-future-use convention rather than this project's guess, though RPCS3 itself carries no further meaning for it either. | `field-semantics.md` "SceNpId tail"; RPCS3 `sceNp.h` |
+
+### Single-player stats, single-player leaderboard, session telemetry (`0x65`, `0x73`, `0x76`)
+
+Added 2026-08-25, when all three protocols got Kaitai bodies for the first time. They are the
+newest and thinnest part of this file, and the tiers below say so: `0x65`'s body has exactly one
+capture behind it, `0x73`'s five reading methods have never been seen on the wire at all, and
+`0x76`'s field *names* are adopted rather than recovered even though its layout is confirmed.
+
+| Type | Field | Category | Purpose | Citation |
+|---|---|---|---|---|
+| `write_player_stats_request` | `board_id` | Believed to be understood | Which board the report is for. Name recovered from `EBOOT.elf`'s own DDL; observed as `1` and never anything else, so what other values select is not established. | `ddl/EBOOT.ddl.md` PlayerStatisticsProtocol; `testdata/writeplayerstats.hex` |
+| `write_player_stats_request` | `pid` | Fully understood | Authentication — the player the report is about; observed carrying the session's own principal (`65536`). Not what the row is filed under: the connection says who is calling. | `services.md` SinglePlayerStats; `testdata/writeplayerstats.hex` |
+| `write_player_stats_request` | `num_stats` / `stats` | Fully understood | Structural — the whole property set, sent every call as current totals rather than as events. The captured body accounts for all 1020 bytes: 12-byte header plus 72 entries of 14. | `services.md` SinglePlayerStats |
+| `sp_statistic` | `property_id` | Believed to be understood | Which property this entry reports. DDL name; the ids run `1..72` contiguously in the capture, and what any individual id means is unmapped — the same field-understood/values-unmapped case as the ACPL bit tables below. | `ddl/EBOOT.ddl.md`; `testdata/writeplayerstats.hex` |
+| `sp_statistic` | `value_int` / `value_string` / `value_float` | Believed to be understood | The reported figure, in one of three typed slots. Only two entries of the one capture carry data at all (property 3 a float of 1/9, property 30 the integer 2); the string slot has never been seen filled. All three are kept because which one a property uses is not settled. | `services.md` SinglePlayerStats |
+| `sp_statistic` | `type_value` | **Completely unknown** | Constant per property (27 of 72 carry `1`, the rest `0`). A candidate reading exists — `1` = float, `0` = integer, which fits both data-bearing entries — but it is the *opposite* of `stat_value.type_tag` on `0x6C`, and two samples cannot settle it. | `.ksy` inline; `proto-open-questions.md` |
+| `sp_statistic` | `write_policy` | **Completely unknown** | `2` on all 72 entries. `0x6C`'s `stat_part` reads the same DDL field as a merge rule, itself an inference, and nothing shows that meaning holds here; this server records the byte without acting on it. | `.ksy` inline; `services.md` |
+| `ac2_rome_submit_stats_request` | `mission_type` | Believed to be understood | Which board. DDL name; no table of values exists in the binary and none has been mapped. | `ddl/EBOOT.ddl.md` AC2RomeLeaderboardProtocol |
+| `ac2_rome_submit_stats_request` | `friend_ids` | Believed to be understood | A list of players to score against. Empty in all 23 captured calls, so the non-empty case has never been exercised in either direction. | `services.md` AC2RomeLeaderboard |
+| `ac2_rome_submit_stats_request` | `time_in_milliseconds` | Believed to be understood | The submitted figure. The DDL's own name is the only reason this server ranks ascending; whether every `mission_type` carries a time rather than a score is unchecked. | `ddl/EBOOT.ddl.md`; `services.md` |
+| `ac2_rome_statboard_entry` | `player_id` / `player_name` / `score` | Believed to be understood | One unranked row. Declared by the DDL and laid out under this build's flat-structure convention; **never observed on the wire** — no client has been seen decoding one. `player_name` must be non-empty (the `SonyNP` resolve crash). | `ddl/EBOOT.ddl.md`; `services.md` AC2RomeLeaderboard |
+| `ac2_rome_leaderboard_entry` | `rank` / `entry` | Believed to be understood | One ranked row. Same status as the statboard entry: DDL-declared, never observed. | `ddl/EBOOT.ddl.md` |
+| `ac2_rome_player_list_request` | `mission_type` / `player_ids` | Believed to be understood | Methods 2 and 3 — which board, and which players to answer for. DDL-declared, never observed. | `ddl/EBOOT.ddl.md` |
+| `ac2_rome_statboard_response` / `ac2_rome_leaderboard_response` | `num_entries` / `entries` | Believed to be understood | The two reply shapes. DDL-declared, never observed; the flat list encoding is this build's convention, established on `0x79` and `0x6C`, not here. | `ddl/EBOOT.ddl.md`; `.ksy` `0x79` section comment |
+| `ac2_rome_ranks_count_request` / `_response` | `mission_type` / `count` | Believed to be understood | Method 4 — how many players hold a score on the board. DDL-declared, never observed. | `ddl/EBOOT.ddl.md` |
+| `ac2_rome_get_ranks_request` | `range` | Believed to be understood | Method 5's window, declared as a `ResultRange` and reusing `result_range` above. DDL-declared, never observed. | `ddl/EBOOT.ddl.md` |
+| `ac2_rome_ranks_near_player_request` | `player_id` / `count` | Believed to be understood | Method 6 — a window centred on one player. DDL-declared, never observed; what this server does for a player with no score is a serving convention, not protocol. | `ddl/EBOOT.ddl.md`; `services.md` |
+| `virgin_information_request` | `pid` | Fully understood | Authentication — the caller's own principal; observed as `65536` from one console and `65537` from the other, matching the session each arrived on. | `testdata/virgin_bodies.hex`; `services.md` Virgin |
+| `virgin_information_request` | `session_id` | Believed to be understood | Which session. Observed as small sequential values (2, 3, 10, 20), the same value from both consoles for the same match — which is what makes it server-side rather than client-local — and reused across a restart. No consumer; the name is adopted. | `testdata/virgin_bodies.hex` |
+| `virgin_information_request` | `begin` / `end` | Fully understood | Game logic — the session interval, as packed `quazal_types::datetime` words. Confirmed rather than assumed: all 19 captured values decode to 2026-08-24 21:23 through 2026-08-25 07:10, the capture's own dates, and each open/close pair is minutes apart in the right direction. `end` is zero on the opening report, which is how the two are told apart. | `testdata/virgin_bodies.hex` (decoded 2026-08-25) |
+| `virgin_information_request` | `host` | Fully understood | Game logic — whether this console hosted. Observed true for exactly one of the two consoles on every session in the capture, which is the agreement that identifies it rather than merely fitting it. | `testdata/virgin_bodies.hex` |
+| `virgin_information_request` | `has_quit` | Believed to be understood | Set on a closing report from a player who left early; observed only on closes, never on an open. Name adopted; no independent confirmation of what the client counts as quitting. | `testdata/virgin_bodies.hex` |
+| `virgin_information_request` | `unique_player_max` | Believed to be understood | How many distinct players the session saw. `2` on every report except the three `has_quit` closes, where it is `0` — see `game_mode`. | `testdata/virgin_bodies.hex` |
+| `virgin_information_request` | `game_mode` | **Completely unknown** | Observed as 2, 7, 8 and 13, preserved between a session's open and close — except on the three `has_quit` closes, where it becomes `4` while `unique_player_max` drops to `0`. No value has been mapped to a mode, and that divergence is unexplained. | `testdata/virgin_bodies.hex`; `proto-open-questions.md` |
+| `virgin_information_request` | `platform` | **Completely unknown** | Zero on all 19 bodies. The name is adopted and nothing has ever varied it, so nothing is established beyond the byte being there. | `testdata/virgin_bodies.hex` |
+| `virgin_information_request` | `score` | Believed to be understood | The player's match score. Zero on every open and every `has_quit` close; 3450, 500 and 100 on the finished ones. Never checked against a figure seen in game. | `testdata/virgin_bodies.hex` |
+| `virgin_information_request` | `kill_number` | Believed to be understood | Kills for the match, on the same reports that carry a score. Observed as 2 and 10; never checked against a figure seen in game. | `testdata/virgin_bodies.hex` |
 
 ### Player statistics, sessions, Uplay rewards, save game / ACPL
 
@@ -365,8 +422,8 @@ Cross-referenced against `docs/services.md`, `docs/field-semantics.md`, `docs/ac
 | `leave_session_request` | `key` | Fully understood | Which session to leave. | `services.md` |
 | `get_rewards_request` | `offset` | Believed to be understood | Presumably a paging window start; only ever observed as 0. | `.ksy` ("observed as 0") |
 | `get_rewards_request` | `count` | Believed to be understood | Presumably a page size; only ever observed as 100. | `.ksy` ("observed as 100") |
-| `get_rewards_request` | `kind` | Believed to be understood | Presumably a category filter; only ever observed as the literal string `"Code"`. | `.ksy` ("observed as literal Code") |
-| `get_rewards_request` | `identifier` | **Completely unknown** | No purpose documented, no observed value characterized. | no evidence found |
+| `get_rewards_request` | `sort_expression` | Believed to be understood | How the server should order the reply; the literal `"Code"` this client always sends reads as a sort key. Name adopted 2026-08-25 from `acb-docs`' `GetRewards`. Never varied, so no server-side effect has been observed. | `.ksy` inline |
+| `get_rewards_request` | `culture_name` | Believed to be understood | The culture to localise the reply into. Name adopted on the same `GetRewards` match and the name is all that is adopted — this project never characterised the value the field carries. Was `identifier`. | `.ksy` inline |
 | `uplay_reward` | `code` | Fully understood | Matched against `ACBREWARD02`–`06` to set the corresponding unlock flags. | `uplay.md` "the game reads three fields" |
 | `uplay_reward` | `name` / `description` / `value` / `reward_type_name` / `game_code` | Fully understood | Decoded, confirmed never read by the client — a complete "consumed but unused" finding. | `uplay.md` |
 | `uplay_reward_platform` | `platform_code` | Fully understood | Compared against `"PS3"`. | `uplay.md` |
@@ -473,15 +530,23 @@ checksum confirmed against all 37 chunks. This is the same shape as the containe
 
 ---
 
-**Out of this document's scope: calls with no `.ksy` body at all.** `Protocol(0x73)` method 1 was
-listed here as observed-but-undecoded. It was identified on 2026-08-25 as
-`AC2RomeLeaderboardProtocol.SubmitStats` — the protocol's id on this build is `0x73`, not the `0x77`
-taken from the PC community server — and its request is the DDL's `uint32 missionType`,
-`qlist<uint32> friendIDs`, `uint32 timeInMilliseconds`. It still has no `.ksy` body written for it,
-so it has no row below; what is now missing is the Kaitai definition, not the identification. See
-`findings-log.md`'s "Protocol `0x73` is `AC2RomeLeaderboardProtocol`" section, and note the caution
-it raises about every other Hermes-range id in `protocol.go` coming from that same PC enum. `HermesPlayerStats` methods 4 and 5 used to sit in this note; they were identified,
-implemented and given `.ksy` bodies (with method 6) on 2026-08-24 and now have rows above.
+**Calls with no `.ksy` body at all — now empty, and worth keeping as a record.** This note used to
+list what was observed on the wire but undecoded. Everything that was in it has since been written
+down:
+
+- `HermesPlayerStats` methods 4, 5 and 6 were identified, implemented and given bodies on
+  2026-08-24.
+- `Protocol(0x73)` method 1 was identified on 2026-08-25 as
+  `AC2RomeLeaderboardProtocol.SubmitStats` — the protocol's id on this build is `0x73`, not the
+  `0x77` taken from the PC community server — and it, its five sibling methods, `0x65`
+  `WritePlayerStats` and `0x76` `SendVirginInformation` all have `.ksy` bodies and rows above as of
+  the same day.
+
+See `findings-log.md`'s "Protocol `0x73` is `AC2RomeLeaderboardProtocol`" section, and note the
+caution it raises about every other Hermes-range id in `protocol.go` coming from that same PC enum.
+What is still missing is not a body but a *capture*: five of `0x73`'s six methods have never been
+seen on the wire, so their bodies are the DDL's declaration and nothing more. The successor to this
+note is [`proto-open-questions.md`](proto-open-questions.md), which tracks that and the rest.
 
 ## The completely-unknown punch list
 
@@ -492,14 +557,25 @@ one** -- `GetTOS`/`TOS` against `ubi_privacy_request`/`_response`, `ValidationFa
 `ubi_account_problem`, `GetRewards` against `get_rewards_request`, and `UserMessage` against
 `news_header`, whose eight fields match down to the `DateTime` sitting in the sixth slot. Where that
 set carries only `unkUint1..6` -- its leaderboard requests, its `GameSessionByPlayerInfo` -- this
-project is further ahead and nothing was taken. Five entries remain.
+project is further ahead and nothing was taken.
+
+An adopted name is not a resolution to full understanding. All eleven renamed fields sit at
+"believed to be understood": the match says what the field was *called* on another build, not that
+anything in this one reads it, and for nine of the eleven no consumer has ever been found. Seven of
+them had been completely unknown before, which is what moved; `ubi_privacy_response.content` was
+already fully understood by experiment and stayed there, and `ubi_account_problem.description` was
+already a cited negative finding.
 
 
 Every field across all seven files with no purpose documented anywhere — the existing docs either
-say nothing, or say outright that the field is unresolved. Five remain of the original eighteen (the six struck through below were resolved or moved to
-believed-to-be-understood in the 2026-08-22 binary-reading pass, see `field-semantics.md`), plus
-two added 2026-08-24 with the leaderboard bodies — new fields arriving already-unknown, not old
-ones regressing.
+say nothing, or say outright that the field is unresolved.
+
+**Eleven rows are live.** The numbering is historical and deliberately non-contiguous: struck-through
+rows keep the number they were resolved under so that a note elsewhere citing "punch list #7" still
+lands on the right thing, and two numbers were reused by accident on 2026-08-25 (there are two #4s,
+#5s and #6s). Count the un-struck rows, not the highest number. Of the eleven, five are original,
+two arrived 2026-08-24 with the leaderboard bodies and four arrived 2026-08-25 with the `0x65` and
+`0x76` bodies — new fields arriving already-unknown, not old ones regressing.
 
 | # | File | Type.Field | What's missing |
 |---|---|---|---|
@@ -523,6 +599,10 @@ ones regressing.
 | 12 | `npticket.ksy` | `field 7 (domain)` | Example value only (`"un"`), no explanation — checked against RPCN's own ticket issuer too, which hardcodes the identical value with no comment beyond the field name. Both static avenues (this game's own DDL tree, RPCN) are exhausted; not re-attempted this pass per the brief. |
 | 13 | `rmc_bodies.ksy` | `read_stats_leaderboard_by_range_request.unknown_a/unknown_b` | Hard-zeroed by the client's thin wrappers on every path (disc `0x13cf1b8`/`0x13cf3fc`); the wrappers prove the slots exist and prove nothing can vary them from this build, so no observable behaviour can ever depend on them. Not a live-capture candidate for the same reason `contact_session.unknown_flag` is not. |
 | 14 | `rmc_bodies.ksy` | `read_stats_leaderboard_by_range_for_player_request.unknown_a/unknown_b` | Same pair, same wrappers, same assessment as #13. |
+| 15 | `rmc_bodies.ksy` | `sp_statistic.type_value` | Added 2026-08-25 with the `0x65` body. Constant per property, `1` on 27 of 72 and `0` on the rest. A candidate reading (`1` float, `0` integer) fits both data-bearing entries of the one capture and contradicts `stat_value.type_tag` on `0x6C`, where `1` is a cited int32. **Live-capture candidate**, and a cheap one: more captures with more properties non-zero would settle it outright. |
+| 16 | `rmc_bodies.ksy` | `sp_statistic.write_policy` | Added 2026-08-25. `2` on all 72 entries of the one capture. `0x6C`'s reading of the same DDL field as a merge rule is itself an inference and has not been shown to hold here. Settled by a capture in which the byte ever differs, or by a client-side reader — none has been looked for. |
+| 17 | `rmc_bodies.ksy` | `virgin_information_request.game_mode` | Added 2026-08-25 with the `0x76` body. Values 2, 7, 8, 13 unmapped to any mode, and the value changes to `4` on exactly the three closing reports that carry `has_quit`, alongside `unique_player_max` dropping to `0`. **Static reading is available and untried**: the field is written by the 01.05 `mp_scimitar_fin.elf`'s own report builder, which has not been located. |
+| 18 | `rmc_bodies.ksy` | `virgin_information_request.platform` | Added 2026-08-25. Zero on all 19 captured bodies; the name is adopted from `acb-docs` and nothing in this project has ever seen it vary. Only a second platform, or the builder in the update binary, could say more. |
 
 Nothing in `prudp_packet.ksy`, `rmc_message.ksy`, `cxb_archive.ksy` or `scimitar_container.ksy` is
 completely unknown — the transport and framing layers were nailed down early and hard, per
@@ -539,11 +619,14 @@ list is in the per-file tables above.
 | `quazal_types.ksy` | `gathering.participation_policy` | Names are the PC reference server's; only two of six values (1, 9) are confirmed as what the client itself writes |
 | `quazal_types.ksy` | `session_attribute 0x6d required_free_slots` | The `.ksy` itself flags the name as possibly inverted |
 | `quazal_types.ksy` | `session_attribute 0x70 opaque_caller_value_2` | What the server must do is certain (echo it); what sets its initial value in the client is not — 0 on the disc build, 4 on 01.05, writer unfound |
-| `rmc_bodies.ksy` | `get_rewards_request.offset/count/kind` | Purpose inferred from the one observed value each (0, 100, `"Code"`); never varied to confirm |
+| `rmc_bodies.ksy` | `get_rewards_request.offset/count/sort_expression` | Purpose inferred from the one observed value each (0, 100, `"Code"`); never varied to confirm |
 | `rmc_bodies.ksy` | `news_channel_response.channel/name/locale/subscribable` | Values explicitly "taken from the reference server," not from this game's binary or a capture |
 | `rmc_bodies.ksy` | `sce_np_id.padding/unknown_opt/reserved` | Byte layout and Sony-assigned field roles confirmed against RPCS3's own `SceNpId` reconstruction, not this game's binary — nothing in this game's own client was found reading any of the three individually |
 | `npticket.ksy` | body fields 0, 1, 2, 6, 8 (serial, issuer, issued-at, region, service ID) | Now backed by RPCN's own ticket issuer (`RipleyTom/rpcn`, `src/server/client/ticket.rs` @ `f45612b4`) — an outside, independent implementation of this same 2.1 ticket format that fills each field with real content, one of which (field 1) refutes this project's prior "`np` vs. RPCN" guess outright. Still capped at "believed," per this project's inferred-evidence convention, because it is external evidence rather than this game's own binary or a capture of it — confirmed via the client's own DDL tree for `SonyNPTicket` that this game's client never decodes its own ticket body at all, so no client consumer can exist to find here regardless |
 | `cxb_archive.ksy` / `scimitar_container.ksy` | `version` | Read, presumably gates parsing; unlike `compression` (cited dispatch table) or `flag` (cited branch), no citation ties a version mismatch to any client behavior |
+| `rmc_bodies.ksy` | every `ac2_rome_*` type except `submit_stats_request` | Declared by `EBOOT.elf`'s own DDL, which is strong on *names and types* — but the encoding is this build's flat-structure convention carried over from `0x79` and `0x6C`, and not one of these methods has ever been observed. A single capture of any read would settle the whole family |
+| `rmc_bodies.ksy` | `virgin_information_request` field names | The layout is confirmed (19 captures, 44 bytes, nothing left over, and `begin`/`end` decode to the capture's own dates); every *name* is adopted from `acb-docs`, because there is no DDL tree for `0x76` in any binary and no string mentioning Virgin outside the update's source path |
+| `rmc_bodies.ksy` | the eleven fields renamed on the `acb-docs` cross-check | Names adopted on a field-for-field structure match against a documentation set describing the PC and MacOS builds. Nine of the eleven have no consumer in this build at all |
 
 ---
 

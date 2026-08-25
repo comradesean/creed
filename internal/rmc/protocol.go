@@ -70,11 +70,17 @@ const (
 	// at 0x1408f14.
 	ProtoSonyNP ProtocolID = 0x53
 
-	// ProtoSinglePlayerStats and ProtoHermesPlayerStats are the same class,
-	// PlayerStatisticsProtocol, registered under two identifiers: EBOOT.elf
-	// gives it 101 (0x65) at 0x3717cc, mp_scimitar_fin.elf gives it 108 (0x6C)
-	// at 0x14a8d40. One DDL, two builds, two numbers -- so they are not
-	// separate services, and whatever answers 0x6C should answer 0x65.
+	// ProtoSinglePlayerStats and ProtoHermesPlayerStats share a class name,
+	// PlayerStatisticsProtocol, and are registered under two identifiers:
+	// EBOOT.elf gives it 101 (0x65) at 0x3717cc, mp_scimitar_fin.elf gives it
+	// 108 (0x6C) at 0x14a8d40.
+	//
+	// **They are not the same interface**, and this comment said they were.
+	// The single-player one declares exactly one method: its embedded DDL
+	// lists only WritePlayerStats, and its dispatcher agrees, comparing the
+	// method id against 0x8001 and erroring on anything else (0x333e54). The
+	// multiplayer one has six. So each needs its own handler -- see
+	// internal/services/singleplayerstats.go.
 	ProtoSinglePlayerStats ProtocolID = 0x65
 
 	ProtoHermesPlayerStats  ProtocolID = 0x6C // mp 0x14a8d40

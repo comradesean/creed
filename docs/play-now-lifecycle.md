@@ -232,11 +232,21 @@ u32  count, then count × { u32 id, u32 value }
 | Already in a session (`[0x236F0E0]+12 == 4`, tested `0x15e050`) | `2 + 2 × SearchStrategy` | `0x15e718`–`0x15e730` |
 | Refresh flavour (task `+0x168 == 2`, tested `0x15e060`) | `2 + 2 × SearchStrategy` | `0x15e5dc`–`0x15e5f4` |
 
-*The third row is not fully reconciled.* §4 derives that same field, `task+0x168`, from request
-`+0x60`, which is only ever written 0 or 1 — so nothing this document has read explains when it holds
-**2**. Either the field is overloaded beyond §4's account or one of the two readings is incomplete.
-It has never mattered in practice: no capture has shown a query-mode word that requires it, since the
-observed values are accounted for by the first two rows.
+*Why that field can hold 2, when §4 says it is 0 or 1.* **`task+0x168` is the kind of the search
+being issued, and every search sets it.** It is the third argument of the issue routine `0x15e9a4`,
+stored on entry to each search (`mr r22,r5` at `0x15e9d8`, `stw r22,360(r30)` at `0x15ea30`), and its
+five call sites pass three different things:
+
+| Caller | Passes | Which search |
+|---|---|---|
+| `0x15f994` | the request's `+0x60` | the **first** search of a burst — this is §4's search flavour, 1 for PLAY NOW and `MergeSystem == 0` for PLAYER MATCH |
+| `0x163174`, `0x1680d8` | literal **1** | an ordinary re-issue, the next rung |
+| `0x15f7ac`, `0x168420` | literal **2** | the **refresh** kind, which is what this row tests |
+
+So both readings are right about their own call: §4 describes what the *initial* search seeds the
+field with, and later searches overwrite it with a kind constant. The give-up gate at `0x163060`
+tests it for non-zero, so a PLAYER MATCH queue seeded with 0 stops after one search, exactly as §4
+says, while 1 and 2 both keep the ladder running.
 
 `SearchStrategy` is the mode descriptor's `+0x5C`, **served by this server** as an XML attribute. We
 serve `SearchStrategy="1"` on every mode but `vip`, so the wire reads **3 before the client has a
@@ -293,7 +303,8 @@ coordinator `+0xB4` (`0x122a14`, the same slot the PLAY NOW draw writes at `0x12
 
 The request's execute (`0x15f998`) passes `+0x60` into the search init `0x15f8b0`, which sets the
 pass counter to a constant 5 for both menus (`li r0,5` at `0x15f8c8`, task `+0x110`) and hands the
-flag to the issue routine `0x15e9a4`, where it lands at task **`+0x168`** (`0x15ea30`/`0x15ea78`) —
+flag to the issue routine `0x15e9a4`, where it lands at task **`+0x168`** (`0x15ea30`/`0x15ea78`) as
+the *first* search's kind — later searches overwrite it with 1 or 2, see §3 —
 the task's *search flavour*.
 
 **And the flavour decides whether the ladder runs at all.** In the give-up block (`0x163030`), when
@@ -1198,7 +1209,7 @@ With the task address in hand:
 |---|---|
 | task `+0x24` | the rung plan's packed word — **count in the high halfword**, capacity in the low, so `0x0004000A` is four entries with room for ten |
 | task `+0x110` | the pass counter (5 at the first decrement, then 4, 3, …) |
-| task `+0x168` | the search flavour (§4) — non-zero for PLAY NOW |
+| task `+0x168` | the **kind** of the current search: the flavour on the first (§4), then 1 for a re-issue or 2 for a refresh. Non-zero keeps the ladder running |
 | task `+0x160` | the pass index, starting at −1 |
 
 Both objects move on every boot, so start from the breakpoints rather than from last session's

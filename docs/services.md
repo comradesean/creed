@@ -1310,3 +1310,11 @@ resolves to either id (see field-semantics.md), and neither class name is wired 
 this binary — `MessageDelivery`'s source strings are present but never loaded through any TOC slot,
 and no string mentioning `Virgin` exists in the binary at all. Confidence **medium** that both are
 PC-only, on the same footing as `MatchMaking`/`MatchMakingExt` above.
+
+**`Virgin` is no longer one of these — corrected 2026-08-25.** The check above was run against the
+*disc* `mp_scimitar_fin.elf` and its result holds for that binary, but the **01.05 title update's**
+copy registers `0x76` from its own site and this server now answers it; see
+[Virgin, 0x76](#virgin-0x76) above and [`protocol-inventory.md`](protocol-inventory.md). The
+paragraph is kept rather than deleted because the reasoning was sound and the mistake was one of
+scope — a negative in one binary stated as a fact about the title. `MessageDelivery` (0x1B) is
+unaffected and still stands as written.

@@ -133,6 +133,15 @@ and the literal-`li r4,N` one above. Two further observations, both consistent w
 - No string containing `virgin` (case-insensitive) exists anywhere in the binary. `Virgin` is not
   merely unregistered here — nothing suggests it was compiled into `mp_scimitar_fin.elf` at all.
 
+**Corrected 2026-08-25, for `0x76` only.** Everything above remains true *of the disc build*, and the
+reading of it was right: Virgin is absent from that binary. It is not absent from the game. The
+**01.05 title update's** `mp_scimitar_fin.elf` carries
+`d:/assassin/147/tu4/.../online/virgin/VirginProtocolDDL.h`, registers the protocol as `118` from a
+thunk at `0x35b3a0` through the update's registration helper `0x1445bd4`, and this server has since
+answered 23 real calls to it. The lesson is about the method, not the conclusion: a negative result
+in one binary was reported as a fact about the title. `0x1B` MessageDelivery is untouched by this and
+still stands as written. See [`protocol-inventory.md`](protocol-inventory.md).
+
 ## The same, for `EBOOT.elf`
 
 The single-player executable is a *different* binary with different addresses, and it is far easier to
@@ -184,6 +193,16 @@ What the fields *do*:
 | `id` | **Game logic.** Identifies the item within the channel. | medium |
 | `publisher` | **Authentication-adjacent.** A principal identifier. Nothing has been seen to resolve it. | low |
 | `unknown_5`, `unknown_7`, `unknown_8` | **Not understood.** Three `u32`s the decoder reads and this document cannot place. Sent as zero, and the menu draws the item, so zero is at least not fatal. If they are display and expiration times, zero dates them to 1970. | **unknown** |
+
+**Renamed 2026-08-25; the confidence rows above are what still stands.** `Phoenix-Assassins/acb-docs`
+declares a `UserMessage` whose eight fields match this header one for one, including the `DateTime`
+in the sixth slot, so the four slots have names: `publisher` → `parent_id`, `unknown_5` →
+`sender_principal`, `unknown_7` → `life_time`, `unknown_8` → `flags`. That also puts the parent and
+the sender the right way round — this server used to send the caller's own principal in the parent
+slot. **The names are adopted on a structure match, not recovered from this binary**, and no consumer
+for any of the four has been found here: the title-menu fill loop at `0x2E3628` reads `text` and
+`link` and nothing else. So the confidence column is unchanged in substance — these went from
+"unknown" to "believed", not to "understood". The layout itself is untouched.
 
 The count from `GetNumberOfNews` gates all of it: the news manager's state machine (`0x2E2A64`) goes
 straight to idle when it is zero and never asks for headers.
