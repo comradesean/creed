@@ -837,10 +837,13 @@ all, which is exactly the behaviour the round-two notes below recorded as "consi
 fire-and-forget telemetry" without being able to prove it: there was no reply to capture because
 there is no reply.
 
-`internal/services/ac2romeleaderboard.go` now answers method 1, logging the decoded fields and
-storing nothing — the five reading methods (`GetFriendScores`, `GetPlayerRanks`, `GetRanksCount`,
-`GetRanks`, `GetRanksNearPlayer`) have never been observed, so there is no reader that stored scores
-would serve.
+`internal/services/ac2romeleaderboard.go` answers all six methods, and submissions are persisted to
+`leaderboard_submissions` — every one of them, rather than a best-per-player reduced on arrival,
+because the ranking rule is the part that rests on `timeInMilliseconds` being a time. The five
+reading methods (`GetFriendScores`, `GetPlayerRanks`, `GetRanksCount`, `GetRanks`,
+`GetRanksNearPlayer`) are written from the DDL and have still never been observed from this build,
+so their wire shapes are unverified — they use the flat, no-structure-header encoding that the
+`HermesPlayerStats` replies are confirmed to use on console. See [`services.md`](services.md).
 
 **Everything below this line is the investigation as it stood before the id was read, kept because
 its dead ends are still worth not re-walking.**

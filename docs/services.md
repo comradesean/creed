@@ -375,11 +375,47 @@ UNIMPLEMENTED`. It arrives just after the Project Legacy sync (`UpdateSaveGame` 
 identical whether the call errored or not — which the DDL now explains, rather than merely being
 consistent with.
 
-`internal/services/ac2romeleaderboard.go` logs the decoded fields and stores nothing. Scores would
-only ever be read back by the five reading methods — `GetFriendScores`, `GetPlayerRanks`,
-`GetRanksCount`, `GetRanks`, `GetRanksNearPlayer` — and none of them has ever been observed from
-this build, so a stored score would have no reader. They are named in the service's method table
-anyway, so an unexpected call identifies itself in the log instead of appearing as a bare number.
+**All six methods are implemented**, and submissions are persisted.
+
+`SubmitStats` records against the caller's principal — the request carries no player identifier of
+its own, so the session is the only thing that says whose score it is. A storage failure is logged
+and swallowed rather than returned: the client reads no reply, so an RMC error would reach nobody.
+
+Every submission is kept, in `leaderboard_submissions`, rather than reduced to a best-per-player on
+arrival. The reduction happens on read instead, and that split is deliberate: what `missionType`
+selects is not established, and neither is whether a lower figure is better on every board. The DDL
+calls the field `timeInMilliseconds`, which is why the reads rank ascending — but if one of the two
+bands turns out to carry a score rather than a time, only the ordering was wrong, and every
+submission is still there to re-derive it from.
+
+The five reading methods answer off that table:
+
+| Method | Answers with |
+|---|---|
+| `GetFriendScores` | the named players' rows as `StatboardEntry` — no rank |
+| `GetPlayerRanks` | the named players' rows as `LeaderboardEntry` — with rank |
+| `GetRanksCount` | how many players hold a score on the board |
+| `GetRanks` | one page, by the request's `ResultRange` |
+| `GetRanksNearPlayer` | a window centred on one player, slid to stay inside the board |
+
+One row per player, their best run, ties broken by who got there first so that an existing rank
+never moves because someone else matched it later. A player with no score who asks
+`GetRanksNearPlayer` gets the top of the board: the request is the screen asking "show me where I
+am", and an empty reply is a blank screen.
+
+**Rows without a name are dropped from every reply.** The client resolves each row's principal
+through `SonyNP` (`0x53`) and formats the row around what comes back; a principal it cannot resolve
+is the crash already recorded against the `HermesPlayerStats` leaderboards. A nameless row cannot
+resolve. The ranks around a dropped row are left as they were — that player really does hold the
+place, and renumbering would misreport everyone below.
+
+Without a player database the service still answers: submissions are logged and dropped, and every
+board reads back empty. An RMC error here is what paints "server is not available"; an empty board
+is what every board genuinely looks like before anyone has played.
+
+**None of the five reading methods has ever been observed from this build.** They are implemented
+from the DDL, against the flat no-header structure encoding that the `HermesPlayerStats` replies are
+confirmed to use on console, but their wire shapes stay unverified until something calls them.
 
 **What `missionType` selects is still unknown.** The 23 observed values fall into two disjoint
 bands: 7–31, with times of 2265–9210 ms, and 103–107, with times of 35–792 ms. The mapping to named
