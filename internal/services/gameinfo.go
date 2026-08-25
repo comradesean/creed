@@ -10,11 +10,27 @@ import (
 // GameInfo method IDs.
 const MethodGameInfoGetFileListOnGameStorage = 5
 
-// defaultGameFileSize is the size reported for a stored file.
+// defaultGameFileSize is the fallback size for an item the store does not know.
 //
-// The value is taken from a recorded session of the retail service. Whether the
-// client treats it as a byte count or as an opaque identifier is not known, and
-// it has not so far needed to match anything we actually serve.
+// It is the size of the PC 1.05 reference settings archive -- 28 blocks,
+// 57324 bytes of content in a 58484-byte file (see game-data.md) -- which is
+// also what a recorded session of the retail service advertised.
+//
+// **It is a fallback and not normally reached.** sizeOf answers from Files,
+// then from Sizes, which cmd/acbserver wires to the settings store, so a
+// listing carries the real length of the archive this server will actually
+// serve. The remaining case is an item the store has never heard of, which
+// this server could not deliver whatever size it claimed.
+//
+// That makes the question this constant used to raise -- whether the client
+// sizes a buffer from the advertised length, so that a wrong value is a latent
+// overflow -- one this server cannot reach rather than one that is open. The
+// archive's own trailing CRC is what the client actually rejects on
+// (0x46e7fc); three archives of 58484, 1160 and 40 bytes were served to the
+// retail client with three distinct outcomes, so the transfer is exercised
+// end to end. What has never been tried is deliberately advertising a length
+// that disagrees with the bytes, and doing so would be an experiment rather
+// than a fix.
 const defaultGameFileSize = 58484
 
 // GameFile is an entry in the game storage listing.
