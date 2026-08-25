@@ -16,6 +16,17 @@ doc: |
 
   Where a call returns nothing the type is omitted rather than declared empty.
 
+  Some field NAMES here are adopted rather than recovered. Where an outside
+  documentation set (Phoenix-Assassins/acb-docs, which describes the PC and
+  MacOS builds of this title) declares a structure whose field types and order
+  match a layout decoded here field for field, its name is taken and the field
+  says so. That is a structure match, not a citation: it records what the field
+  was called, not that anything in THIS build reads it, and it does not by
+  itself lift a field out of "believed to be understood". Where that set and
+  these binaries disagree, the binaries win. Names recovered from a binary's own
+  embedded DDL tree (docs/ddl/) are a different and stronger thing, and say so
+  too.
+
 doc-ref: |
   Layouts confirmed against captured traffic from the retail PlayStation 3
   client. Field *meanings*, and which fields the client actually reads, are in
@@ -372,8 +383,12 @@ types:
       - id: description
         type: quazal_types::qstring
         doc: |
-          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. A human-readable reason. Decoded and dropped by this client, which reads the numeric code instead.
-        doc: Read by nothing. Carried because the structure has the field.
+          A human-readable reason. Read by nothing on this client, which takes
+          the numeric code instead; carried because the structure has the field
+          and the decoder reads it whether or not anything consumes it.
+
+          Name adopted 2026-08-25 from acb-docs' ValidationFailureReason, whose
+          {u32, string} matches this layout. It was called `token` here before.
 
   ubi_account_result:
     doc: |
@@ -429,48 +444,62 @@ types:
       - id: html_version
         type: u1
         doc: |
-          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. Selects whether the text comes back as HTML rather than plain. Observed as 0, so this server answers with plain text.
-        doc: |
-          Observed as 0. What it selects is not established. Checked again
-          2026-08-22: no "Privacy" or "TermsOfUse" string exists anywhere in
-          EBOOT.elf to search from (the screen heading is Flash-side text, not
-          a game-binary literal), so there is no static handle to pull a
-          decoder thread from the way news_header's was found. This is a
-          client-sent value whose meaning would need a live capture with the
-          byte varied and the resulting screen observed, per methodology.md
-          §2.8 -- static reading is exhausted for now.
+          Name adopted 2026-08-25 from acb-docs' GetTOS, whose
+          {string, string, u1} matches this request field for field: the byte
+          asks for the text as HTML rather than plain. Observed as 0 on every
+          call, which is why this server answers with plain text.
+
+          The name is all that is adopted. Nothing in this build has been shown
+          to read or vary the byte, and the 2026-08-22 search for a consumer is
+          kept so it is not re-walked: no "Privacy" or "TermsOfUse" string
+          exists anywhere in EBOOT.elf to search from (the screen heading is
+          Flash-side text, not a game-binary literal), so there is no static
+          handle to pull a decoder thread from the way news_header's was found.
+          Settling what a 1 actually does still needs a live capture with the
+          byte varied and the resulting screen watched, per methodology.md
+          §2.8.
 
   ubi_privacy_response:
     doc: |
       Three strings, **none of which may be empty**; see the note above the
-      problem type. The second is the one the screen renders, established by
-      wording them distinctly and seeing which appeared. What the other two are
-      for is unknown, so all three carry the same document.
+      problem type. The middle one is the one the screen renders, established
+      here by wording the three distinctly and seeing which appeared. The other
+      two now have names (adopted, see the fields) but still no observed effect,
+      so this server puts the same document in all three.
     seq:
       - id: locale_code
         type: quazal_types::qstring
         doc: |
-          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. The locale the text is in. Must be non-empty, which is why it was noticed before it was understood.
-        doc: |
-          Checked again 2026-08-22: no "Privacy" string exists in EBOOT.elf to
-          anchor a decoder search from (see ubi_privacy_request.flag), and a
-          search for clusters of three consecutive qString-reader calls
-          (0x750670) turned up several candidates in the UbiAccountManagement
-          reply family, none of which cleanly matches "exactly three strings,
-          nothing else" with confidence -- the candidates are shared/templated
-          per-class readers reused across several reply shapes, and telling
-          them apart needs either RTTI/vtable recovery or a live capture, not
-          more static grepping. Still unknown; live-capture candidate.
+          The locale the text is in. Must be non-empty -- an empty string in any
+          of these three slots crashed a console outright.
+
+          Name adopted 2026-08-25 from acb-docs' TOS
+          (m_localeCode / m_content / m_storingInfoQuestion), whose three
+          strings match this reply and whose middle one is the string this
+          project had already established as the rendered one. That agreement is
+          the check that the mapping is the right way round; it is not a
+          consumer for this slot, and none has been found.
+
+          The 2026-08-22 search that failed to find one is kept: no "Privacy"
+          string exists in EBOOT.elf to anchor a decoder hunt from (see
+          html_version), and a sweep for clusters of three consecutive
+          qString-reader calls (0x750670) turned up several candidates in the
+          UbiAccountManagement reply family, none of which cleanly matches
+          "exactly three strings, nothing else" -- they are shared templated
+          per-class readers reused across several reply shapes, and telling them
+          apart needs RTTI or vtable recovery, not more static grepping.
       - id: content
         type: quazal_types::qstring
         doc: |
-          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. The text itself -- the string this project had already established is the one rendered on screen, which is the check that the mapping is the right way round.
-        doc: The one that is displayed.
+          The text itself, and the one string of the three that is displayed --
+          established here by experiment before the name arrived. acb-docs calls
+          it TOS.m_content, which is what makes the other two names credible.
       - id: storing_info_question
         type: quazal_types::qstring
         doc: |
-          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. The consent question shown beside the text. Must be non-empty.
-        doc: Same status as `first`; see that field's note.
+          The consent question shown beside the text. Must be non-empty, and no
+          consumer has been found for it -- same status as locale_code, and the
+          name is adopted on the same TOS structure match.
 
   ubi_name_request:
     doc: |
@@ -636,27 +665,32 @@ types:
       - id: parent_id
         type: u4
         doc: |
-          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. This slot is the message's parent identifier, not a principal -- the sender is the next field. Sent as zero: a news item has no parent.
-        doc: |
-          A principal identifier. Ours sends the caller's own, because that is
-          one the client can certainly resolve if it ever tries.
+          The message's parent identifier, not a principal -- the sender is the
+          next field. Sent as zero: a news item has no parent.
+
+          Name adopted 2026-08-25 from acb-docs' UserMessage, whose eight fields
+          match this header one for one, down to the DateTime sitting in the
+          sixth slot. Until then this slot was called `publisher` and carried
+          the caller's own principal while the sender slot went out as zero;
+          the two are now the right way round. No consumer for either has been
+          found in this build.
       - id: sender_principal
         type: u4
         doc: |
-          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. The publishing principal. Was recorded here as unknown and sent as zero while the caller's own principal went into the parent slot above; the two are now the right way round.
-        doc: |
-          Not understood. Sent as zero, which works. If it turns out to be a
-          time, zero dates it to 1970. Checked again 2026-08-22: read by the
-          same generic width-4 primitive as id/recipient_id/recipient_type/
-          publisher at 0x748434-0x748448 (offset +20 of the decoded object),
-          which confirms nothing beyond the layout already on record -- every
-          field looks identical at that level. The only consumer found for
-          this object at all is the title-menu fill loop at 0x2E3628, which
-          touches exactly `text` (0x178d2c8) and `link` (0x15d07ec) and
-          nothing else; offsets +20/+28/+32 are not among what it reads. A
-          full-binary sweep for any other reader of those offsets was not
-          attempted -- too broad to be conclusive without a symbol or a
-          narrower entry point.
+          The publishing principal. Sent as zero, which the title menu accepts.
+
+          Name adopted on the same UserMessage match; recorded here as
+          `unknown_5` before that. The static search that failed to place it is
+          kept, because it covers life_time and flags too and is not worth
+          repeating: all three are read by the same generic width-4 primitive as
+          id/recipient_id/recipient_type at 0x748434-0x748448 (offsets +20, +28
+          and +32 of the decoded object), which distinguishes nothing -- every
+          field looks identical at that level. The only consumer found for this
+          object at all is the title-menu fill loop at 0x2E3628, which touches
+          exactly `text` (0x178d2c8) and `link` (0x15d07ec) and nothing else;
+          none of the three offsets is among what it reads. A full-binary sweep
+          for another reader of them was never attempted -- too broad to
+          conclude anything from without a symbol or a narrower entry point.
       - id: published
         type: quazal_types::datetime
         doc: |
@@ -670,13 +704,16 @@ types:
       - id: life_time
         type: u4
         doc: |
-          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. A lifetime. Sent as zero, which the title menu accepts; nothing here reads it.
-        doc: Not understood; see unknown_5, including the 2026-08-22 recheck.
+          How long the item is meant to live. Sent as zero, which the title menu
+          accepts; no consumer found in this build. Name adopted on the same
+          UserMessage match -- it was `unknown_7` -- and the search recorded
+          under sender_principal covers this field too.
       - id: flags
         type: u4
         doc: |
-          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. A flag word. Sent as zero; no consumer found in this build.
-        doc: Not understood; see unknown_5, including the 2026-08-22 recheck.
+          A flag word. Sent as zero; no consumer found in this build. Name
+          adopted on the same UserMessage match -- it was `unknown_8` -- and the
+          search recorded under sender_principal covers this field too.
       - id: text
         type: quazal_types::qstring
         doc: |
@@ -1488,8 +1525,10 @@ types:
       off an empty capture of method 11 and attributed to the wrong method.
       GetRewards sends a paging window and two strings.
 
-      There is no DDL tree for UplayWin in any binary, so the field names below
-      are descriptive rather than recovered.
+      There is no DDL tree for UplayWin in any binary, so none of the names
+      below is recovered from this game: offset and count are descriptive, and
+      the two strings carry names adopted from acb-docs' GetRewards, whose
+      {u32, u32, string, string} matches this request.
     seq:
       - id: offset
         type: u4
@@ -1500,27 +1539,29 @@ types:
       - id: sort_expression
         type: quazal_types::qstring
         doc: |
-          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. How the server should order the reply. The literal 'Code' this client always sends is a sort key, which is what makes the observed value make sense.
-        doc: Observed as the literal "Code".
+          How the server should order the reply. Observed as the literal "Code"
+          on every call, which is what a sort key would look like and is the
+          only reason the observed value makes sense. Name adopted from
+          GetRewards; it was `kind` here. Never varied, so no server-side
+          effect has been observed.
       - id: culture_name
         type: quazal_types::qstring
         doc: |
-          Resolved 2026-08-25 by cross-check: an outside documentation set (Phoenix-Assassins/acb-docs) declares this structure, and its field types and order match the layout decoded here independently, one for one. The culture to localise the reply into. This project never characterised its value; the name is adopted on the structure match alone.
-        doc: |
-          No purpose established. Checked again 2026-08-22: there is no DDL
-          tree for UplayWin in any binary (confirmed in binaries.md), so the
-          request shape and field names here are already descriptive rather
-          than recovered, and there is no distinct allocation-tag string for
-          a GetRewards request builder the way GameInfo's TaskRDV_GetFileList
-          had one. A search for the literal "Code" string's address (the
-          `kind` field's known constant) cross-referenced to exactly one
-          `lis`/`addi` site, but that site sits inside unrelated
-          floating-point constant-table code, not a string load -- almost
-          certainly a coincidental match rather than a real xref, given how
-          common those two opcodes are. This is a client-sent string whose
-          meaning depends on correlating an observed value with an observed
-          server-side effect; static reading is exhausted, live capture with
-          the value varied is the next step per methodology.md §2.8.
+          The culture to localise the reply into. Name adopted on the same
+          GetRewards match -- it was `identifier` -- and the name is all that is
+          adopted: this project never characterised the value the field
+          actually carries.
+
+          The 2026-08-22 search is kept so it is not re-walked. There is no DDL
+          tree for UplayWin in any binary (binaries.md), so there was nothing to
+          recover a name from, and no distinct allocation-tag string for a
+          GetRewards request builder the way GameInfo's TaskRDV_GetFileList had
+          one. A search for the address of the literal "Code" (sort_expression's
+          constant) cross-referenced to exactly one lis/addi site, and that site
+          sits inside unrelated floating-point constant-table code rather than a
+          string load -- almost certainly a coincidental opcode match. Static
+          reading is exhausted; a live capture with the value varied is the next
+          step, per methodology.md §2.8.
 
   get_rewards_response:
     seq:

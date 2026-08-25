@@ -20,7 +20,8 @@ addresses are there so any of it can be checked rather than believed. **Appendix
 the flow yourself from a standing start**, and Appendix G how to read it live in an emulator.
 
 What is *not* known is stated as plainly as what is. "What is not known" at the end carries a
-numbered stub — **PN-1** to **PN-6** — for each open question, saying what is missing, what is
+numbered stub — **PN-1** to **PN-6** — for each question that was open when the stubs were written
+(PN-2 has since been answered), saying what is missing, what is
 already established, why it resisted, how it would be attacked and what closing it would buy. Claims
 reached by inference rather than by reading code are labelled as such there and wherever they appear.
 
@@ -38,8 +39,34 @@ Addresses are labelled **(01.05)** or **(disc)**. Where both are known, both are
 disc build is what most of this project's earlier documentation was read from and the update is what
 the operator runs.
 
+Two notations recur. **`[0x236DF50]`** in square brackets means *the value stored at* that address,
+not the address itself — so "`[0x236DF50]+0xBF0`" is a field of the object the global points at.
+**`0x1cc0548`ff** means "that address and what follows it", used for tables and string blocks.
+
 Claims are marked **established** (read from code or observed on the wire), *inferred*, or **not
 determined**. Nothing here is asserted from how matchmaking usually works.
+
+### The vocabulary this document needs
+
+Defined here because they are used from the first section onward:
+
+| Term | What it means |
+|---|---|
+| **Quazal** | The networking middleware this game's online layer is built on: the transport, the sessions, and the RMC call format all come from it. Its terms of art appear throughout |
+| **RMC** | Quazal's remote-call format — a protocol id, a method id and a body. Every line this server logs is one RMC call |
+| **principal** | Quazal's identifier for a logged-in player, a `u32`. The number in this server's logs beside `principal=` |
+| **station URL** | Quazal's address format for reaching a peer, e.g. `prudp:/address=…;port=…`. A host publishes these on its session; a joiner connects to them |
+| **rung** | One search of the expansion ladder. A queue that finds nothing re-searches with something given up; each of those attempts is a rung (§5) |
+| **burst** | The whole run of rungs from one press until the client either joins or hosts. Four rungs on this build |
+| **band** | A level bracket for matchmaking, not a level. Six of them, 0–5, from compiled-in thresholds (§5). Sessions publish theirs as `0x66`; searches ask for a window as `0x69`/`0x6A` |
+| **the coordinator** | The long-lived object that owns the online flow's state, reachable through the global at `0x0236DF50` (§1) |
+| **the task** | The search object the coordinator owns, which runs one burst. Embedded at coordinator `+0xBF0` |
+| **flavour** | A flag on the task that decides whether a queue re-searches at all — the difference between PLAY NOW and PLAYER MATCH (§4) |
+| **Oasis** | Ubisoft's localisation system. On-screen text is an Oasis string id resolved against a language table, not a literal in the binary |
+| **Hermes** | The engine subsystem behind player statistics and leaderboards, protocol `0x6C`. Named here only because one session attribute is set from it |
+| **DDL** | The interface-definition language Quazal protocols are declared in. The client carries generated stubs from it, which is why some protocol identifiers are data rather than compiled constants |
+| **`ref/acb-rdv`** | A third-party reference server for this game, vendored under `ref/` in this repository. Cited where this server follows its behaviour rather than deriving one |
+| **LCG** | Linear congruential generator — the standard `x = a·x + c` pseudo-random formula, used for the mode draw (§2) |
 
 ## The shape of it
 
@@ -159,7 +186,8 @@ which is the field tested here. So the branch reads:
 four in the 1.0 tree carry `SessionType="0"`, alongside `IdMetaSession="-1"`. That is why the path
 has never been seen: not chance, but data. It is also therefore **another lever this server holds** —
 serving `SessionType="1"` for a mode would route PLAY NOW into that path for it. What the path then
-does is still untraced, and `IdMetaSession` would presumably have to name a real meta-session.
+does was later read statically — a 72-byte request that **bypasses the search task entirely**; see
+**PN-4**. `IdMetaSession` would presumably have to name a real meta-session.
 
 **Do not confuse this `SessionType` with the wire attribute `0x6E`.** They are different enums with
 the same name: `wanted_2` is `SessionType="0"` in the archive, yet the sessions it creates publish
@@ -175,13 +203,15 @@ privacy.
 minutes, four pre-session rungs, its own session creation and every later search; a different mode
 appeared only after backing out and pressing again.
 
-*Not determined* (**PN-2**): whether the menus can re-issue `PlayNow` mid-cycle, which would redraw. The
-C++ retry path provably cannot, and a 22.7-second populated cycle showed no change.
+**The mode is drawn once and does not change mid-queue** (**PN-2**). The C++ retry path provably
+cannot redraw it, and the menus were never shown to either — across 254 multi-rung bursts in this
+server's own logs the mode changes within a burst zero times. See PN-2 for the method and its
+caveat.
 
 ## 3. The search request
 
 **Established.** `GameSession.SearchSessions` — protocol `0x2A`, method 7. Request encoder
-`0x14a4f58` (disc), attribute builder `0x15dfe8` (01.05) / `0x14cfb8` (disc). Wire shape:
+`0x14a4f58` (disc), attribute builder `0x15dfe4` (01.05) / `0x14cfb8` (disc). Wire shape:
 
 ```
 u32  A            hardcoded 1 (0x13b6020, disc)
@@ -199,14 +229,22 @@ u32  count, then count × { u32 id, u32 value }
 | Already in a session (`[0x236F0E0]+12 == 4`, tested `0x15e050`) | `2 + 2 × SearchStrategy` | `0x15e718`–`0x15e730` |
 | Refresh flavour (task `+0x168 == 2`, tested `0x15e060`) | `2 + 2 × SearchStrategy` | `0x15e5dc`–`0x15e5f4` |
 
+*The third row is not fully reconciled.* §4 derives that same field, `task+0x168`, from request
+`+0x60`, which is only ever written 0 or 1 — so nothing this document has read explains when it holds
+**2**. Either the field is overloaded beyond §4's account or one of the two readings is incomplete.
+It has never mattered in practice: no capture has shown a query-mode word that requires it, since the
+observed values are accounted for by the first two rows.
+
 `SearchStrategy` is the mode descriptor's `+0x5C`, **served by this server** as an XML attribute. We
 serve `SearchStrategy="1"` on every mode but `vip`, so the wire reads **3 before the client has a
 session and 4 after** — confirmed on our own wire, and matching an independent PC-facing
 implementation that branches on exactly those values with exactly that meaning.
 
 The **disc** build has no `SearchStrategy` term at all: a bare 1 (`0x14d10c`) or a bare 2
-(`0x14d608`). So the older "1 and 2" reading in [`matchmaking.md`](matchmaking.md) and the other
-implementation's "3 and 4" were **both right, for their own builds**.
+(`0x14d608`). So this project's original "1 and 2" reading and the other implementation's "3 and 4"
+were **both right, for their own builds**. ([`matchmaking.md`](matchmaking.md) has since been
+corrected to 3 and 4 and no longer states the disc-build nuance, so this section is the fuller
+account of the two.)
 
 > **Decision 3 — what does the caller tell the server about its state?** Decided by the client from
 > its own session state, offset by a number the **server** chose in the archive.
@@ -442,7 +480,8 @@ has no parser for the block, its plan stays empty, and it falls through to the c
 ladder. That is the whole of the "two clients, two ladders" difference: not a changed table, but a
 parser the update added. The 1.0 archive carries the block regardless, and the 1.0 client ignores it.
 
-**Only `gamemode_wanted_2.xml` carries a `SearchParams` block** — in both catalogued archives, which
+**Only `gamemode_wanted_2.xml` carries a `SearchParams` block** — in both PS3 trees (and it is the
+same document in the PC archive), which
 were decoded from captured retail archives, so this is Ubisoft's own authoring. All nine gamemode
 documents carry a `<GBrick_Matchmaking>` element; **eight of the nine are self-closing** and only
 `wanted_2`'s has children.
@@ -521,14 +560,24 @@ shape the disc build's compiled table cannot make.
 
 > **Decision 5 — how hard to widen the search?** **This server's, entirely.** The plan is built by
 > parsing a `<SearchParams>` block out of the gamemode document this server sends; the rung count is
-> the number of `<step>` elements in it. See "Where the plan comes from" below.
+> the number of `<step>` elements in it. See "Where the plan comes from", earlier in this section.
 
 ### The counter ladder, which survives as a fallback
 
 When the plan is empty, the older machinery runs: a counter initialised to 5 (`0x15f8c8`, task
-`+0x110`), **decremented before each search** — so it budgets **five** searches, at counter values
-4, 3, 2, 1, 0, not six. The counter is decremented even when the plan governs; it simply is not
+`+0x110`), **decremented before each search** — so on this build it budgets **five** searches, at
+counter values 4, 3, 2, 1, 0. The counter is decremented even when the plan governs; it simply is not
 consulted.
+
+> **Five here, six on the disc build — both are right, and the difference is where the decrement
+> sits.** On 01.05 it is *inside* the criteria builder (`0x15e9f4`, and a second copy at `0x15f0d4`),
+> so the first search already runs at 4 and the counter yields five passes. On the disc build
+> [`matchmaking.md`](matchmaking.md) places it in the *response handler*, on an empty reply
+> (`0x15cab0`/`0x15cac4`, reached from `0x15c94c`) — after a search rather than before one — so the
+> first search runs at the initial 5 and the counter yields **six**, which is what captures of that
+> build show. Wherever this document or `matchmaking.md` says "six rungs", it is describing the disc
+> build's counter ladder; "five" is the 01.05 fallback, which never actually runs because the plan is
+> never empty.
 
 **The decrement exists in two places, and on this build only one of them runs.** The normal path
 decrements at `0x15e9f4`. Ahead of it sit two byte flags (`0x15e9e0`, `0x15e9f0`) which are **lazy
@@ -540,8 +589,8 @@ individual rungs, and they run **value 1 = run the rung, value 0 = skip it**:
 
 | Field | Tested at | Rung |
 |---|---|---|
-| `LanguageActivate` | `0x15f34c` | counter 4 |
-| `RegionActivate` | `0x15f0ec` | counter 1 |
+| `LanguageActivate` | `0x15f348` | counter 4 |
+| `RegionActivate` | `0x15f0e8` | counter 1 |
 
 A zero falls into `0x15f358`, which decrements a second time and issues anyway — merging two rungs
 into one. This server serves both as **1**, so neither skips anything. An earlier reading here had
@@ -611,7 +660,7 @@ connection ends".
 (`0x162410`–`0x16243c`), so the attributes — mode `0x6C`, map `0x65`, the slot counts — are read
 through that iterator rather than at fixed offsets. Two scalar fields are at fixed offsets and are
 the ones the filters use: **`+0x08` the session id** and **`+0x14` the ping** compared against
-`PingLimit` (`communityinfo+0x18`, read at `0x164a50`).
+`PingLimit` (`communityinfo+0x12`, read at `0x164a50` as `lhz r23,18(r3)` — Appendix B lists the same field in decimal as `+18`).
 
 **The blacklist** is an array at task `+0x178` with its packed count at `+0x180` (`ld` then
 `rldicl …,48,50` at `0x164af8`–`0x164b04`), **48-byte entries**, each keyed at entry `+0x24` and
@@ -678,11 +727,13 @@ strips, has no string about a session-mode mismatch.
 > burst goes on to create, so a PLAY NOW host's merge searches are widened too and two hosts who drew
 > differently can find each other.
 >
-> The asymmetry it rests on — four pre-session searches for PLAY NOW against one for PLAYER MATCH —
-> is **observed, not explained**: 27 of 27 PLAY NOW queues ran four, and exactly one PLAYER MATCH
-> queue has ever been captured. `internal/services/crossmode.go` says so in its own comment, and if a
-> PLAYER MATCH queue is ever seen running a full ladder the right response is to delete the file
-> rather than tune it.
+> The asymmetry it rests on — several pre-session searches for PLAY NOW against one for PLAYER MATCH
+> — **is explained**, in §4: the menu handler writes a search-flavour flag into its request, PLAY NOW
+> a constant 1 and PLAYER MATCH `MergeSystem == 0`, and the give-up block re-searches only while that
+> flag is non-zero. `internal/services/crossmode.go` carries the same account, and notes the
+> consequence that matters: **the guarantee holds only while `MergeSystem` is served non-zero.** Serve
+> 0 and a PLAYER MATCH queue would exhaust its ladder like PLAY NOW and have a chosen mode
+> substituted — so if that value is ever changed, this file has to change with it.
 
 ## 7. Nothing found: hosting
 
@@ -900,9 +951,11 @@ publishing the addresses peers will actually send to.
    type names — not a floor on free slots (reading it the other way once capped every session at two
    players);
 4. a session with no room left in that pool never matches;
-5. `AttrLevelBandMin`/`Max` are **not** filtered on. What the client *means* by them is no longer in
-   doubt — they are the inclusive band window that rung asked for, and the obvious reading is that a
-   session matches when its own `0x66` falls inside it. This server does not enforce that, on
+5. `AttrLevelBandMin`/`Max` are **not** filtered on. What the client *sends* is no longer in doubt —
+   they are the inclusive band window that rung asked for (§5) — but how a **server** was meant to
+   compare them is still an inference, which is why `gamesession.go` calls the semantics unconfirmed
+   at that branch. The obvious reading is that a session matches when its own `0x66` falls inside the
+   window. This server does not enforce that, on
    purpose: with a handful of players, banding by skill would keep them apart for no benefit. Turning
    it on is a two-line change in `matchesQuery` if a populated server ever wants it;
 6. any other parameter is ignored when the session does not carry that attribute, rather than
@@ -1178,7 +1231,7 @@ The largest question this document carried for weeks — what builds the expansi
 sends. §5, "Where the plan comes from", has it, and with it went the rung count, the band sequence,
 the disc-versus-update difference, and the identity of `0x67`.
 
-What is left is sorted by whether it can be answered at all: six **open questions** with a stub each,
+What is left is sorted by whether it can be answered at all: six numbered **stubs** — five still open, PN-2 since answered —
 then two conclusions this document reaches by inference rather than by reading code, then one thing
 that cannot be recovered from a client, and finally a table of what was answered and where — because
 earlier revisions listed those as unknown and someone may remember them that way.
@@ -1246,7 +1299,9 @@ target than the old suggestion of `task+0x50`, since this is the field everythin
 #### PN-2 — Whether the menus re-issue `PlayNow` mid-cycle · priority: **answered empirically**
 
 **Answer: no — not once in 254 bursts.** This needed no reverse engineering, because this server
-already logs the drawn game mode on **every** search. Grouping all 1,024 logged searches into bursts
+already logs the drawn game mode on **every** search. Grouping the 1,024 searches that carry both a
+principal and a mode — a subset of the 4,154 counted in §6, which spans logs written before the mode
+was recorded on the search line — into bursts
 by principal (splitting on a gap over 10 s or a change in the query-mode word, which distinguishes a
 pre-session queue from an in-session merge search) gives 254 bursts of more than one rung, and **the
 game mode changes within a burst exactly zero times**. Every apparent mid-burst change turns out to
