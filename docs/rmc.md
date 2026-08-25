@@ -77,10 +77,10 @@ layer and per-title extensions.
 | 0x15 | MatchMaking | | 0x70 | MetaSession |
 | 0x17 | Messaging | | 0x71 | GameInfo |
 | 0x18 | PersistentStore | | 0x72 | ContactsExtensions |
-| 0x19 | AccountManagement | | 0x74 | HermesAchievements |
-| 0x1B | MessageDelivery | | 0x75 | SocialNetworks |
-| 0x1D | UbiAccountManagement | | 0x76 | Virgin |
-| 0x1F | News | | 0x77 | AC2RomeLeaderboard |
+| 0x19 | AccountManagement | | 0x73 | AC2RomeLeaderboard |
+| 0x1B | MessageDelivery | | 0x74 | HermesAchievements |
+| 0x1D | UbiAccountManagement | | 0x75 | SocialNetworks |
+| 0x1F | News | | 0x76 | Virgin |
 | 0x20 | NewsAdmin | | 0x78 | UplayWin |
 | 0x21 | UbiNews | | 0x79 | ACBProxyGameProfile |
 | 0x23 | Privileges | | 0x7A | ShopRenting |
@@ -114,8 +114,11 @@ Recovered from the binaries:
 4 `GetACPLCollections`, 5 `GetACPLContracts`, 6 `GetACPLLandmarks`, 7 `UpdateAssassins`,
 8 `UpdateContracts`, 9 `UpdateSaveGame`
 
-**AC2RomeLeaderboard (0x77)** — 1 `SubmitStats`, 2 `GetFriendScores`, 3 `GetPlayerRanks`,
-4 `GetRanksCount`, 5 `GetRanks`, 6 `GetRanksNearPlayer`
+**AC2RomeLeaderboard (0x73)** — 1 `SubmitStats`, 2 `GetFriendScores`, 3 `GetPlayerRanks`,
+4 `GetRanksCount`, 5 `GetRanks`, 6 `GetRanksNearPlayer`. The id is `0x73` on this build, read from
+the registration site at `0x275abc` in `EBOOT.elf`; `ref/acb-rdv`'s `RMCP.cs` says `0x77`, and
+nothing in this game's binaries registers 119. See `findings-log.md` — the same caution applies to
+every other id in this range, all of which came from that enum.
 
 **SonyNP (0x53)** — 1 `LookupSceNpIds`, 2 `LookupPrincipalIds`
 

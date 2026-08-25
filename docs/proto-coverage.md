@@ -467,11 +467,14 @@ checksum confirmed against all 37 chunks. This is the same shape as the containe
 
 ---
 
-**Out of this document's scope: calls with no `.ksy` body at all.** `Protocol(0x73)` method 1 is
-observed on the wire but has never had a request or response structure decoded for it, so there is
-no row to place it in below — this file only sorts *parsed* fields. See `findings-log.md`'s
-"Protocol `0x73`" section for what was captured and why it is still unresolved at the method
-level. `HermesPlayerStats` methods 4 and 5 used to sit in this note; they were identified,
+**Out of this document's scope: calls with no `.ksy` body at all.** `Protocol(0x73)` method 1 was
+listed here as observed-but-undecoded. It was identified on 2026-08-25 as
+`AC2RomeLeaderboardProtocol.SubmitStats` — the protocol's id on this build is `0x73`, not the `0x77`
+taken from the PC community server — and its request is the DDL's `uint32 missionType`,
+`qlist<uint32> friendIDs`, `uint32 timeInMilliseconds`. It still has no `.ksy` body written for it,
+so it has no row below; what is now missing is the Kaitai definition, not the identification. See
+`findings-log.md`'s "Protocol `0x73` is `AC2RomeLeaderboardProtocol`" section, and note the caution
+it raises about every other Hermes-range id in `protocol.go` coming from that same PC enum. `HermesPlayerStats` methods 4 and 5 used to sit in this note; they were identified,
 implemented and given `.ksy` bodies (with method 6) on 2026-08-24 and now have rows above.
 
 ## The completely-unknown punch list

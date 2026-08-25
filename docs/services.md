@@ -355,6 +355,40 @@ argument with `"%llu"`.
 **`mp_scimitar_fin.elf` never registers `0x6F`** either. `false` suppresses a category of telemetry
 tags and gates nothing the lobby needs.
 
+## AC2RomeLeaderboard, 0x73
+
+The single-player leaderboard service. **The id is `0x73`, not the `0x77` `ref/acb-rdv`'s `RMCP.cs`
+assigns** — `EBOOT.elf` registers this protocol at `0x275abc` with a literal `li r5,115`, through
+the same helper (`0x7410a8`) and the same instruction sequence that registers `TrackingExtension`
+as 111, `UplayWin` as 120 and `ACBProxyGameProfile` as 121, all three of which this server already
+answers correctly on the wire. Nothing in the binary registers 119. The full derivation, and the
+caution it raises about the rest of the Hermes range, is in
+[`findings-log.md`](findings-log.md).
+
+**SubmitStats(uint32 missionType, qlist<uint32> friendIDs, uint32 timeInMilliseconds)** — declared
+as returning **nothing**, and the client behaves accordingly: it fires and never looks. Every
+captured call sends an empty friend list, so the body is a flat 12 bytes.
+
+This is the burst of 23 calls that used to appear in the logs as `Protocol(0x73).method1
+UNIMPLEMENTED`. It arrives just after the Project Legacy sync (`UpdateSaveGame` /
+`UpdateAssassins` / `UpdateContracts`), on the single-player connection, and the client's cadence is
+identical whether the call errored or not — which the DDL now explains, rather than merely being
+consistent with.
+
+`internal/services/ac2romeleaderboard.go` logs the decoded fields and stores nothing. Scores would
+only ever be read back by the five reading methods — `GetFriendScores`, `GetPlayerRanks`,
+`GetRanksCount`, `GetRanks`, `GetRanksNearPlayer` — and none of them has ever been observed from
+this build, so a stored score would have no reader. They are named in the service's method table
+anyway, so an unexpected call identifies itself in the log instead of appearing as a bare number.
+
+**What `missionType` selects is still unknown.** The 23 observed values fall into two disjoint
+bands: 7–31, with times of 2265–9210 ms, and 103–107, with times of 35–792 ms. The mapping to named
+content is not in the executable — `VRMissionLeaderboard` is a replication class (registry entry at
+`0x222c7a0`, name hash `0xF192ABA2`, alongside `VRMissionGroupInfo`, `VRMissionInfo` and
+`VRMissionMissionInfo`), so the boards are authored in the game's data, with
+`dataps3_acr_vr_room.forge` the obvious place to look. The two bands are consistent with
+mission-level and group-level boards, but nothing has been read that confirms it.
+
 ## HermesPlayerStats, 0x6C
 
 **ReadPlayerStats(list&lt;StatQuery&gt; queries, list&lt;string&gt; players)**
