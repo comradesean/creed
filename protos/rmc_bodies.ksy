@@ -883,10 +883,14 @@ types:
       - id: rank
         type: u4
         doc: |
-          A leaderboard ordinal: the 1-based rank of the first row in the page
-          being returned. Read by the accessor at 0x13cd1ac, whose callers are
-          all in the leaderboard UI, where it is the base for row numbering and
-          the paging arithmetic.
+          A leaderboard ordinal: this row's own 1-based rank on its board.
+          (This doc used to say "the rank of the first row in the page"; the
+          ME machinery settled it -- every row carries its own.) Read by the
+          accessor at 0x13cd1ac / update 0x140a9d4, whose callers are all in
+          the leaderboard UI: the screen numbers each row by it, and the ME
+          completion reads row 0's to place the received window (0x276e94)
+          and the player's own row's to compute the page to scroll to
+          (0x276f58).
 
           ReadPlayerStats itself never calls that accessor, so zero is correct
           in this reply. It would be wrong for the leaderboard methods, where
@@ -1096,6 +1100,180 @@ types:
           compares against 1 and, on anything else, leaves the destination
           untouched and returns 0 -- so a wrong tag silently keeps whatever was
           already in the slot rather than reporting an error.
+
+  leaderboard_board:
+    doc: |
+      The (statistic, part) pair every leaderboard call leads with. It IS the
+      board: the statistic is the menu the player is in and the part is the
+      column being ranked. Observed across every board of both menus,
+      2026-08-24 (docs/leaderboards.md, "The leading pair").
+
+      There is no separate board identifier anywhere in these calls -- a
+      server ranks whatever it stores under the pair, using the same part
+      identifiers ReadPlayerStats speaks.
+    seq:
+      - id: statistic
+        type: u4
+        doc: |
+          Which menu's boards: 11 for RANKED, 10 for PLAYER LEADERBOARDS, and
+          3/13/23/33 for the four TEMPLAR GRADE children (free-for-all, co-op,
+          team, all modes -- one statistic per mode class, part 1 of each
+          being that grade's primary value).
+      - id: part
+        type: u4
+        doc: |
+          The column being ranked, from the same identifier set as
+          ReadPlayerStats: 2 all-time score, 3 score per session, 12
+          kills/deaths, 4 best session score, 25 chase and escape, 13 kills,
+          17 stuns, 1 for the templar boards. Wider than stat_part's s1 on the
+          wire; the values never exceed it.
+
+  read_stats_leaderboard_by_range_request:
+    doc: |
+      Method 4, WORLDWIDE's window fetch: ranks first_rank through
+      first_rank+count-1 of one board, best first, 1-based. The observed call
+      is (11, 2, 1, 20, 0, 0).
+    seq:
+      - id: board
+        type: leaderboard_board
+      - id: first_rank
+        type: u4
+        doc: |
+          1-based first rank wanted. This is the screen broker's fetch window,
+          not the visible page: the page is 10 rows and the broker pads it --
+          [start-10, start+count+9] floored at 1 (0x265898, 0x26522c) -- which
+          is why the observed call asks for 20 rows. Zero never arrives from a
+          real client; the paging arithmetic is 1-based throughout.
+      - id: count
+        type: u4
+        doc: |
+          Rows wanted. A shorter reply is safe on this method: the broker
+          records the window it ASKED for as covered and its copy loop stops
+          at the rows it actually has, so a partial page and an overshot page
+          both draw correctly.
+      - id: unknown_a
+        type: s4
+        doc: |
+          Always zero: the client's wrappers hard-zero it on every path (disc
+          0x13cf1b8, 0x13cf3fc). What a non-zero value would mean is not
+          determined.
+      - id: unknown_b
+        type: s4
+        doc: Always zero, same wrappers. Meaning not determined.
+
+  read_stats_leaderboard_by_range_for_player_request:
+    doc: |
+      Method 5, sent in two shapes that want different answers, both
+      established (docs/leaderboards.md, "The ME button"):
+
+      count = 1, on every board opening: "give me this player's row" -- their
+      rank and figure on the full board. An empty reply for a player not on
+      the board is read and safe.
+
+      count > 1, from the ME button: "give me the window of the board around
+      this player". The count is the screen's page size plus 20 (the add at
+      0x265508; the observed 30 is the 10-row page). This is NOT a count the
+      server may satisfy loosely: the client's completion (0x276ddc) records
+      the reply as covering rank-of-row-0 through min(rank-of-row-0 + rows-1,
+      trailing board_total), then re-enters its request broker (0x2650f0)
+      before clearing its own in-flight flag (cleared after, 0x277138) -- so
+      if the recorded window does not reach the end of the player's page, the
+      broker's refetch is swallowed and the screen hangs on "Update in
+      progress..." forever, issuing nothing. The reply must start at or above
+      the player's page and cover the page to its end, and the player's own
+      row must be present (or their rank already known) for the scroll target
+      to exist.
+
+      A board with fewer rows than one page cannot cover the page with real
+      rows. What THIS SERVER does about that -- blank placeholder rows through
+      the page end, a raised board_total, a named placeholder seat for an
+      off-board player -- is a serving convention forced by the client's
+      checks, not protocol; it is documented in docs/leaderboards.md and in
+      internal/services/playerstats.go, not here.
+    seq:
+      - id: board
+        type: leaderboard_board
+      - id: player_name
+        type: quazal_types::qstring
+        doc: |
+          Whose window: the requesting player's own name on every observed
+          call. The client scrolls to this player, so the reply is anchored on
+          their rank, not on a rank range.
+      - id: count
+        type: u4
+        doc: See the type doc; 1 and 30 are the two observed values.
+      - id: unknown_a
+        type: s4
+        doc: Always zero, hard-zeroed by the client's wrappers. Not determined.
+      - id: unknown_b
+        type: s4
+        doc: Always zero, same wrappers. Meaning not determined.
+
+  read_stats_leaderboard_by_player_names_request:
+    doc: |
+      Method 6, the FRIENDS filter (and every PLAYER LEADERBOARDS board, which
+      has no worldwide view): the client resolves who the player's friends
+      are and names them, the player included, and the server ranks only that
+      set. Observed 2026-08-24 with one query and three names.
+    seq:
+      - id: num_queries
+        type: u4
+        doc: |
+          Every observed request carries exactly one. What a multi-board
+          request would mean for the single trailing board_total is not
+          determined; this server answers the first and logs the rest.
+      - id: queries
+        type: leaderboard_board
+        repeat: expr
+        repeat-expr: num_queries
+      - id: names
+        type: quazal_types::string_list
+        doc: |
+          The player and their friends, by name. A name with nothing on the
+          board gets no row in the reply rather than an invented one.
+
+  read_stats_leaderboard_response:
+    doc: |
+      The one reply shape all three leaderboard reads share -- their response
+      cases are a single dispatcher case (disc 0x14b2b88, update 0x14f1668),
+      and the per-row element is the same container ReadPlayerStats returns,
+      decoded by the same reader (disc 0x14b377c, update 0x14f225c).
+
+      Unlike ReadPlayerStats, the rank field of each row's entry and the
+      trailing board_total are load-bearing here: the paging arithmetic runs
+      on them. Each row must also carry every column part its board's screen
+      fetches, not just the ranked one -- a missing part is a null
+      dereference and a client crash (docs/leaderboards.md, "The screen
+      fetches three parts per row").
+    seq:
+      - id: num_rows
+        type: u4
+      - id: rows
+        type: stat_container
+        repeat: expr
+        repeat-expr: num_rows
+        doc: |
+          One container per row, best first, one entry (the board's
+          statistic) per container. The entry's rank field is the row's own
+          1-based leaderboard ordinal, and the run of rows must be contiguous
+          in rank: the ME completion places the received window from row 0's
+          rank plus the row COUNT alone (0x276e84-0x276ea8), never reading
+          the other rows' rank fields, while the screen numbers each row by
+          its own field. A gap between those two makes the screen and the
+          paging disagree.
+      - id: board_total
+        type: u4
+        doc: |
+          The total number of rows on the board. Established, upgraded from
+          the earlier proximity inference: it is decoded through a pointer
+          into the screen's per-board cache record at +156, and its one found
+          consumer is the ME completion at 0x276e9c, which clamps the
+          recorded coverage of a by-player reply against it -- so on that
+          reply it must be at least the last rank served, or the clamp
+          re-creates the hang described on the method 5 request. For method 6
+          this server counts only the named set's rows; whether the retail
+          service sent the set's size or the worldwide total was never
+          observed.
 
   # ---------------------------------------------------------------- 0x72
   # ContactsExtensions

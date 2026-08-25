@@ -10,7 +10,7 @@ them, so the two are kept in step deliberately: a change to one should be reflec
 | `prudp_packet.ksy` | The transport: packet header, virtual ports, flags, checksum, the CONNECT payload | Confirmed against captures |
 | `rmc_message.ksy` | The call layer: framing, protocol registry, result codes | Confirmed against captures |
 | `quazal_types.ksy` | The primitives every message is built from, plus station URLs, gatherings and session properties | Confirmed against captures |
-| `rmc_bodies.ksy` | Request and result layouts for every call the server answers, including the `0x1D` registration cascade and the `0x79` Project Legacy link | Confirmed against captures |
+| `rmc_bodies.ksy` | Request and result layouts for every call the server answers, including the `0x1D` registration cascade, the `0x79` Project Legacy link and the `0x6C` leaderboard reads | Confirmed against captures |
 | `npticket.ksy` | The PlayStation Network ticket presented at registration | Confirmed against a captured ticket |
 | `cxb_archive.ksy` | The game settings archive | Confirmed by rebuilding a PC 1.05 reference archive byte for byte (not shipped at a fixed path; see ACB_CXB_REFERENCE) |
 | `scimitar_container.ksy` | The compressed container wrapping each settings block | Both directions implemented; codec and checksum confirmed against all 37 chunks |
