@@ -540,11 +540,25 @@ Every wrong conclusion on this project was one of:
   while the fault was delivery;
 - **a single observation given a mechanism**;
 - **a source asked a question it cannot answer** — the reference server about a console protocol, a
-  capture about a server decision, a test about behaviour it did not exercise.
+  capture about a server decision, a test about behaviour it did not exercise;
+- **a value read from an address that was computed rather than confirmed.** The matchmaking ladder
+  cost two reversals to this: a pointer dismissed as invalid because it sat higher in memory than
+  expected (this title's guest memory lives around `0x50000000`, and half the registers in the same
+  dump proved it), and a structure read at `coordinator + 0xBF0` on a report's say-so when it is a
+  separate allocation elsewhere. Both produced clean, plausible readings of unrelated memory, and one
+  reached a commit. **"The field is zero" is only evidence once you know you are looking at the
+  field** — take the address from something the machine hands you, such as a register at a
+  breakpoint, rather than from arithmetic on an assumption.
 
 Correspondingly, before recording something as established, ask: which source settled this, can that
 source settle this class of question, was it observed more than once, and — for anything about
 meaning rather than behaviour — what address reads it?
+
+And where a static reading turns on a **runtime value** — a count, a flag, which branch a test
+selects — read that value off the machine before building on the branch it chooses. Nothing in a
+disassembly says which side of a comparison the console takes. RPCS3 exposes memory and registers
+directly; [`uplay-live-read.md`](uplay-live-read.md) documents the technique for the overlay, and
+[`play-now-lifecycle.md`](play-now-lifecycle.md)'s Appendix G does for matchmaking.
 
 ---
 

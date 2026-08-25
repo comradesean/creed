@@ -1515,7 +1515,9 @@ decrements again and issues anyway, merging two rungs into one. Serving them as 
 does, skips nothing. An earlier note here proposed those gates as the explanation for four rungs;
 they are not.
 
-Still open: what appends the plan's entries. The task is embedded at coordinator `+0xBF0`, its
+Still open: what appends the plan's entries. (The claim in this paragraph that the task is embedded
+at coordinator `+0xBF0` is **wrong** — see the 2026-08-25 entry below, which reads it off the
+machine. The task is a separate allocation.) Its
 constructor initialises the vector empty (`0x15d2ec`), and neither the re-issue branch (`0x163120`)
 nor the request execute (`0x15f998`) writes it. A watchpoint on task `+0x24` during boot-to-menu
 would settle it.

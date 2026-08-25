@@ -273,8 +273,16 @@ shape the disc build's compiled table cannot make.
 ### The counter ladder, which survives as a fallback
 
 When the plan is empty, the older machinery runs: a counter initialised to 5 (`0x15f8c8`, task
-`+0x110`), **decremented before each search** (`0x15e9f4`–`0x15ea00`) — so it budgets **five**
-searches, at counter values 4, 3, 2, 1, 0, not six. Along that path two `communityinfo` fields gate
+`+0x110`), **decremented before each search** — so it budgets **five** searches, at counter values
+4, 3, 2, 1, 0, not six. The counter is decremented even when the plan governs; it simply is not
+consulted.
+
+**The decrement exists in two places, and on this build only one of them runs.** The normal path
+decrements at `0x15e9f4`. Ahead of it sit two byte flags (`0x15e9e0`, `0x15e9f0`) which are **lazy
+initialisation** guards, not rung gates: when clear they divert to `0x15f0a0`/`0x15f0c0`, which
+create the object the flag protects, set the flag, and carry a **second copy of the decrement** at
+`0x15f0d4`. Observed on the console: `0x15e9f4` is **never reached**, and every rung passes through
+`0x15f0d4`. Anyone setting a breakpoint on the ladder wants `0x15f0d4`, not the obvious one. Along that path two `communityinfo` fields gate
 individual rungs, and they run **value 1 = run the rung, value 0 = skip it**:
 
 | Field | Tested at | Rung |
@@ -737,6 +745,34 @@ about a second of each other so neither sees the other's session, then left alon
 The merge timeline in Appendix E was recorded with the fixture at 4; the real session was the fifth
 candidate, and the merge found it.
 
+## Appendix G — reading this flow live in RPCS3
+
+Everything in §4 and §5 turns on values that only exist at runtime, and two conclusions in this
+document's history were wrong because an address was computed rather than observed. This is how to
+observe them.
+
+RPCS3's own debugger takes **execution breakpoints on addresses** — no data watchpoints — and shows
+one PPU thread at a time. The matchmaking code runs on **TaskThread2**; if `CIA` does not read the
+address you set, you are looking at the wrong thread.
+
+| Break here | Then read | To get |
+|---|---|---|
+| `0x1248d8` | `r3` | the **coordinator** (also held in the global at `0x0236DF50`) |
+| `0x15f0d4` | `r30` | the **task** — a separate allocation, *not* coordinator `+0xBF0` |
+
+With the task address in hand:
+
+| Address | Field |
+|---|---|
+| task `+0x24` | the rung plan's packed count — entries in **bits 16–29**, so `0x0004000A` means four |
+| task `+0x110` | the pass counter (5 at the first decrement, then 4, 3, …) |
+| task `+0x168` | the search flavour (§4) — non-zero for PLAY NOW |
+| task `+0x160` | the pass index, starting at −1 |
+
+Both objects move on every boot, so start from the breakpoints rather than from last session's
+numbers. **Guest memory for this title sits high** — the observed coordinator was `0x50a6b910` and
+the task `0x50a3d720` — so an address beginning `0x50…` is normal here and not a sign of a bad read.
+
 ## Still not determined
 
 - Whether the Flash layer re-issues `PlayNow` during a long cycle, redrawing the mode.
@@ -752,12 +788,12 @@ candidate, and the merge found it.
   NOW's flow at the dispatcher level; not pinned to `updateFriendsSequence`).
 - **What fills the rung plan.** §5 establishes that the ladder's length is the number of entries in
   the task's rung-plan vector, and that four were present. The code that *appends* those entries was
-  not found: the task is embedded at coordinator `+0xBF0` (`0x124c68`), its constructor `0x15d2ac`
+  not found: its constructor `0x15d2ac`
   initialises the vector **empty** (`0x15d2ec`), and the destructor tears down 12-byte entries — so
   they are appended at runtime between construction and the first search. The re-issue branch
   (`0x163120`) and the request execute (`0x15f998`) were both walked and neither writes it. **Next
-  step:** a watchpoint on coordinator `+0xC14` (task `+0x24`, the vector's count word) in RPCS3
-  during boot-to-menu would close it in one session.
+  step:** breakpoint the ladder (Appendix G), take the task from `r30`, and work back from there —
+  the entries exist by the first search, so whatever appends them runs between the press and it.
 - Whether **`MergeSystem` 2 or 3** is ever worth serving in a situation this project has not met.
   What they select is established (Appendix B); the judgement that 1 is right for a sparse server is
   *inferred* from the counts involved. (A trail through a keyed table at coordinator `+0x17C` was
