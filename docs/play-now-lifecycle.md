@@ -385,9 +385,24 @@ at `0x691114` that compares UTF-16 names via `0x39764` — and those names, read
 `0x1CEF7D8`ff, are `SearchParams`, `step`, `Language`, `Region`, `Level`, `LevelRangeMinus`,
 `LevelRangePlus`, `UseNat`, `value`.
 
-**Only `gamemode_wanted_2.xml` carries a `SearchParams` block** — in both catalogued archives. One
-ladder therefore governs every mode, which is why the same four rungs appear whatever the player
-picked.
+**Only `gamemode_wanted_2.xml` carries a `SearchParams` block** — in both catalogued archives, which
+were decoded from captured retail archives, so this is Ubisoft's own authoring. All nine gamemode
+documents carry a `<GBrick_Matchmaking>` element; **eight of the nine are self-closing** and only
+`wanted_2`'s has children.
+
+That is enough, because the parser is gated on the element name and the plan is a single object. At
+`0x691114` the routine compares the node against `"SearchParams"` (`0x691138`) and returns at once if
+it does not match, then checks for children and returns if there are none. Only past both does it
+fetch the matchmaking object (`0x13cc50`), **clear** the plan (`0x69117c`), and parse the steps in.
+So a mode without the block does not touch the plan — and the plan is one vector on the coordinator's
+single matchmaking task, not a per-mode object. **One block sets one global ladder for every mode**,
+which is what the console shows: the same four rungs whichever mode the player picked. Were it
+per-mode, the other eight would run the compiled-in fallback ladder instead — six rungs, a different
+band sequence — and that has never been observed.
+
+A consequence for anyone editing the archive: because each block *clears* before it fills, adding a
+second `SearchParams` to another mode would not give that mode its own ladder. The last document
+parsed would win, globally. *(Inferred from the clear's placement, not observed.)*
 
 **This is a lever this server holds**, and the levers are direct:
 
