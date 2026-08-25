@@ -267,23 +267,53 @@ enums:
     # sibling accessor 0xc87500 reads the handle at +0x1c instead, so entries
     # reference a pair.
     #
-    # What the registry HOLDS could not be established: the class has no
-    # allocation tag and its vtable at 0x1fc5ec0 carries no type name. Three
-    # names in this enum were once guesses that had to be deleted; this one
-    # stays blank until it is known.
+    # **This is the language filter.** Established 2026-08-25 from the rung
+    # descriptors the client builds out of the settings archive: each rung
+    # carries a `Language` flag at byte +1, and that flag is exactly what gates
+    # emitting this attribute (0x15e7bc). The archive's own attribute name is
+    # the identification -- see docs/play-now-lifecycle.md, "Where the plan
+    # comes from".
     #
-    # What is established about its ROLE: it is the fourth quality-of-match
-    # axis beside country and level band, emitted only on the strictest search
-    # pass and the first criterion dropped as the search relaxes. The reader at
+    # It has never been seen on a search this project captured, because every
+    # <step> in the served archive sets Language="false". It IS emitted on the
+    # session a host creates (value 1 observed), so a language-filtering rung
+    # would have something to match against.
+    #
+    # What the value encodes is still open: only the value 1 has ever been
+    # seen. The registry behind it -- 0x2346b30, walked by 0xc875c0 -- has no
+    # allocation tag and its vtable at 0x1fc5ec0 carries no type name, so the
+    # concrete language table could not be read out statically.
+    #
+    # Its ROLE was established earlier and still holds: a quality-of-match axis
+    # beside country and level band, emitted only on the strictest search pass
+    # and the first criterion dropped as the search relaxes. The reader at
     # 0x11b490 keeps it on the session summary at +0xb8, so it is retained for
     # match setup rather than merely displayed.
-    0x67: match_quality_axis_4
+    0x67: language
 
     # An index into the 111-pointer table at 0x21aa12c ([0] is the empty string;
     # 110 countries): entries [1..110] are ISO-3166 codes, matched by string
     # compare at 0x14d238. Index 0 means no match was found.
     0x68: country_index
 
+    # The level window this search will accept, in bands (six bands, 0-5, from
+    # the thresholds at 0x2132DBC: 0-5, 6-10, 11-20, 21-40, 41-50, 51-1000).
+    #
+    # Both bounds come from the rung the search is on. Each rung is a <step>
+    # element of the <SearchParams> block the settings archive carries, and a
+    # step either bands or does not:
+    #
+    #   Level="true"   -> minimum = own band - LevelRangeMinus
+    #                     maximum = own band + LevelRangePlus
+    #   Level="false"  -> minimum = 0, maximum = 6, both hardcoded
+    #
+    # A maximum of 6 is therefore "no upper limit" rather than a real band --
+    # it is one past the last. The served archive's four steps produce, for a
+    # band-4 player, 4/4 then 5/5 (LevelRangeMinus="-1", LevelRangePlus="+1",
+    # so the band ABOVE, exactly) then 0/6 twice.
+    #
+    # These are the SEARCHER's bands, not the session's; a host publishes its
+    # own band as 0x66. See docs/play-now-lifecycle.md.
     0x69: level_band_minimum
     0x6a: level_band_maximum
 

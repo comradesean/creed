@@ -632,7 +632,7 @@ helper at `0x15bd208` and reading back the identifier each passes.
 | 0x64 | opaque caller value; not a checksum despite the old name -- echoed back unexamined | id only |
 | 0x65 | map | id only |
 | 0x66 | the local player's level **band** | established |
-| 0x67 | the fourth match-quality axis, beside country and level band; the data it carries is unidentified | id only |
+| 0x67 | the language filter, beside country and level band. Emitted only when a search rung sets its `Language` flag, which no served rung does, so it appears on created sessions and never on searches; what the value encodes is unidentified, only 1 has been seen | id only |
 | 0x68 | ISO-3166 country index, into the 111-pointer table at `0x21aa12c` ([0] is the empty string; 110 countries) | established |
 | 0x69, 0x6A | minimum and maximum level **band** | established |
 | 0x6B | constant 1 | value only |

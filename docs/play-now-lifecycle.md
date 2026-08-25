@@ -66,13 +66,14 @@ second.
 | 2 | Which game mode? | client, at random | **the server's mode list and `PlayNowMinimumLevel`** |
 | 3 | What state does the caller declare? | client | its own session state, offset by **the server's `SearchStrategy`** |
 | 4 | Search once, or exhaust the ladder? | client | **the server's `MergeSystem`** |
-| 5 | How hard to widen the search? | client | a compiled-in table, plus **the server's `LevelIncrease`** and two rung gates |
+| 5 | How hard to widen the search? | client | **the server's `<SearchParams>` block** — one `<step>` per rung |
 | 6 | Which session to try, and when to give up? | client | **the server's `SearchExpirationTime`, `MaxSessionToTry`, blacklist times, `PingLimit`** |
 | 7 | May a different mode be joined? | **the server** | `matchesQuery`; the client accepts whatever it is given |
 | 8 | Give up my session and join yours? | client | its roster against the mode minimum, on **the server's merge schedule** |
 
 The pattern is worth noticing: the client decides almost everything, and the server decides what the
-client has to decide *with*. Only decision 7 is the server's outright.
+client has to decide *with*. Only decision 7 is the server's outright — though decision 5 comes close,
+since the server authors the entire ladder the client walks.
 
 ## 1. The menu press
 
@@ -175,7 +176,7 @@ implementation's "3 and 4" were **both right, for their own builds**.
 | `0x6D` max current slots | Ceiling on how full a target may already be: mode capacity less the caller's party size (`0x14d4f8`–`0x14d51c`, disc) | in-session passes only |
 | `0x69`/`0x6A` level band | The skill window, as band indices (band table `0x20d1520`, disc) | **widened** |
 | `0x68` country | ISO-3166 index (table `0x21aa12c`, loop `0x14d228`, disc) | dropped at the last pass (`0x14d1fc`, disc) — **and never sent at all by the 01.05 client** |
-| `0x67` | A fourth quality axis, contents unidentified | first two rungs only (`0x14d288`, disc); never seen in a 01.05 console query |
+| `0x67` language | Emitted when the rung's `Language` flag is set (`0x15e7bc`); the flag is the `Language` attribute of a served `<step>` (§5) | first two rungs only (`0x14d288`, disc); never seen in a 01.05 console query, because every served step sets `Language="false"` |
 | `0x64`, `0x6B`, `0x70` | Echoed / constant / unknown | never |
 | `0x72` | **01.05 only.** Constant 2 on every console query; absent from the disc build; purpose unidentified | never |
 | `0x65` map | **Never sent.** The map is not a search criterion | — |
@@ -263,29 +264,16 @@ empty.
 5, 4, 3 and was ignored. Four entries, four searches. A neighbouring debug tag in the same object
 reads `Vector(VT_MatchmakingSessionsList)`, confirming these are the task's vectors.
 
-**Where the task actually lives:** on the 2026-08-25 session the coordinator was at `0x50a6b910`
-and the task at `0x50a3d720` — a separate allocation `0x2E1F0` *below* it, not the instance embedded
-at coordinator `+0xBF0`. Read the task pointer out of `r30` at `0x15f0d4` rather than computing it
-from the coordinator; hours were lost to that assumption.
+**Where the task lives: at coordinator `+0xBF0`, and there is only one of it.** The constructor
+`0x15d2ac` has exactly one caller in the whole binary — `0x115654`, which passes `r31 + 0xBF0`. That
+was confirmed live on 2026-08-25 by breaking on the constructor: `r31` (the coordinator) read
+`0x50A768E0` and `r3` (the task) read `0x50A774D0`, which is `C + 0xBF0` exactly.
 
-**But the embedded instance is a filled one too.** On a later boot, breaking at the sequence builder
-`0x1248d8` gave coordinator `r3 = 0x50a5ad30`, and the plan count word of the embedded task —
-`C + 0xBF0 + 0x24` = `0x50a5b944` — read **`0x0004000A`**: four entries, capacity 10, the same pair
-the separately-allocated task showed. So `+0xBF0` is not a dead embedding; either it *is* the task
-that runs and the earlier session caught a second one, or two instances exist and both are filled
-the same way. Either way there is no instance with an empty plan.
-
-**And the plan is already full before PLAY NOW does anything.** That read was taken at the entry to
-`0x1248d8` — the builder that assembles the sequence when the button is pressed, before the first
-search and before any network call. Four entries were already there. **The producer therefore runs
-earlier than this document previously assumed**: not between the press and the first search, but at
-or before the coordinator's own construction (`0x115654`). The window to search shrank from "the
-whole press-to-search path" to "boot and menu setup".
-
-*One check not done:* `r3` at that breakpoint was taken to be the coordinator on the strength of
-Appendix G's table rather than cross-checked against the global at `0x0236DF50` on that same boot.
-The read matching `0x0004000A` exactly — capacity literal included — makes a coincidental hit on
-unrelated memory implausible, but the confirming read is one line if anybody wants it.
+*An earlier session recorded a coordinator at `0x50a6b910` and a task at `0x50a3d720` — a "separate
+allocation" `0x2E1F0` below it — and this document carried that as evidence of a second instance. It
+was a misidentification: with a single constructor call site there can only be one task, so one of
+those two reads was of something else.* The reliable way to the task is the constructor breakpoint
+above, or `[0x0236DF50] + 0xBF0`.
 
 **The plan is reserved by the task's constructor** with a compiled-in capacity of **10**
 (`li r4,10` at `0x15d578`, through the 12-byte reserve specialisation `0x160a4e8`) — which is why the
@@ -658,6 +646,7 @@ unroutable range fail faster than real addresses.
 | `SearchStrategy` | `<GameMode>` attribute | Shifts the `queryMode` word the client sends |
 | `SearchExpirationTime`, `MaxSessionToTry`, blacklist times | `<GameMode>` attributes | How long the join phase lasts and how many candidates it tries |
 | `TimeBeforeMergingSession`, `BaseTimeBetweenSearch`, `PlayerDelayBetweenSearch`, `RandomMaxTime` | `GBrick_Matchmaking` | The merge cadence |
+| **The whole expansion ladder** | `<SearchParams>` inside `GBrick_Matchmaking`, in `gamemode_wanted_2.xml` | One `<step>` per rung. Sets how many searches a burst makes, how wide each one's level window is, and whether country and language are filtered at all (§5). **The single largest lever here, and the last one found** |
 | Which sessions a search returns | `matchesQuery`, `internal/services/gamesession.go` | The only lever that is code rather than content |
 
 All of the archive values above are served **as Ubisoft authored them**; this server has not altered
@@ -937,14 +926,33 @@ Everything in §4 and §5 turns on values that only exist at runtime, and two co
 document's history were wrong because an address was computed rather than observed. This is how to
 observe them.
 
-RPCS3's own debugger takes **execution breakpoints on addresses** — no data watchpoints — and shows
-one PPU thread at a time. The matchmaking code runs on **TaskThread2**; if `CIA` does not read the
+RPCS3's debugger takes **execution breakpoints** on any mapped code address, and — in builds where
+the feature is present and enabled — **memory read/write breakpoints** on a data address. It shows one
+PPU thread at a time; the matchmaking code runs on **TaskThread2**, so if `CIA` does not read the
 address you set, you are looking at the wrong thread.
+
+Four setup facts, each of which cost this project a wasted run on 2026-08-25:
+
+- **Memory breakpoints need an interpreter.** With `PPU Decoder: Recompiler (LLVM)` they silently do
+  nothing — no error, no hit. Execution breakpoints still work under LLVM, which makes the failure
+  look like "that code never runs". Set `PPU Decoder: Interpreter (static)`.
+- **Memory breakpoints may need enabling separately** in the debugger before they arm at all.
+- **Startup code cannot be caught in a normal boot.** The game `exitspawn`s from its launcher into
+  `mp_scimitar_fin`, and breakpoints armed against the earlier program do not carry into the new one.
+  Anything that runs during multiplayer init — the whole archive parse included — is already done by
+  the time the front-end appears. To catch it, boot the multiplayer executable *directly*.
+- **Boot the decrypted `.elf`, not the `.self`.** The 01.05 `.self` needs a klicensee from the
+  launcher stub and fails with "Digital content could not be decrypted". The decrypted
+  `mp_scimitar_fin.elf` beside it boots straight from **File → Boot SELF/ELF**. Pair that with
+  Emulator → *uncheck* "Automatically start games after boot" so you are paused at the entry point
+  with all of startup still ahead of you. Note that a raw-ELF boot may not resolve to the
+  `BLUS30537` serial, in which case the **global** config applies rather than the per-game override —
+  check the decoder actually in effect before trusting a memory breakpoint that does not fire.
 
 | Break here | Then read | To get |
 |---|---|---|
 | `0x1248d8` | `r3` | the **coordinator** (also held in the global at `0x0236DF50`) |
-| `0x15f0d4` | `r30` | the **task** — a separate allocation, *not* coordinator `+0xBF0` |
+| `0x15f0d4` | `r30` | the **task** — the same object as coordinator `+0xBF0`; there is only one |
 
 With the task address in hand:
 
@@ -958,42 +966,35 @@ With the task address in hand:
 Both objects move on every boot, so start from the breakpoints rather than from last session's
 numbers.
 
-### The four reads that would close the last open question
+### Watching the ladder get built
 
-One stop, four reads, if anybody wants to finish the producer hunt:
+This is the procedure that found the producer, and it is the one to repeat if the plan ever looks
+wrong. It needs the direct-ELF boot described above.
 
-1. ~~At `0x1248d8`, take the coordinator from `r3` as **C**, then read **`C+0xC14`**.~~ **Done,
-   and it answered.** `r3 = 0x50a5ad30`, `C+0xC14 = 0x50a5b944` read **`0x0004000A`** — four
-   entries, capacity 10, already present at the press. Per this step's own reading, that is the
-   first branch: **the plan is built at or before the coordinator's construction**, and the producer
-   runs alongside `0x115654` rather than between the press and the first search. Reads 2–4 below
-   still describe the entries themselves; the producer hunt now starts from `0x115654`.
+1. **Execution breakpoint on `0x15d2ac`** — the task's constructor, the only one in the binary. On
+   the hit, `r3` is the task **T** and `r31` is the coordinator (`T − 0xBF0`).
+2. **Execution breakpoint on `0x15d598`** and continue. `reserve(10)` has now run, so `T+0x20` holds
+   the entry buffer **P** and `T+0x24` reads `0000000A` — reserved, empty.
+3. **Write breakpoints** on `T+0x20` (catches an 8-byte store of pointer and count together),
+   `T+0x24` and **P**. Clear the execution breakpoints and run.
+4. The first stop is in the plan's **clear**, `0x1713d64`, which masks the packed word with
+   `0xC000FFFF`. Its caller is the `<SearchParams>` parser at `0x691114`; the appends that follow run
+   through `0x1713dc8`, once per `<step>`.
 
-### Narrowing the producer without a watchpoint
+To read the finished plan at any later moment, no breakpoints are needed at all: take
+`C = [0x0236DF50]`, then `C+0xC14` is the packed count and `C+0xC10` points at the entries, 12 bytes
+each.
 
-RPCS3 offers no data breakpoints, but the fill can still be bracketed in time, because the
-coordinator is reachable from a fixed global. Read `[0x0236DF50]` in the memory viewer to get **C**,
-then read **`C+0xC14`** at successive moments and watch for the word to change:
-
-**Run, and answered: the plan is filled during multiplayer startup.** On 2026-08-25 the global read
-`0x50A80690`, and `C+0xC14` = `0x50A812A4` already read `0x0004000A` at the first opportunity — the
-online main menu, immediately after multiplayer finished loading, with no menu navigated and nothing
-pressed. So no menu builds the plan; it is full before the player can interact at all.
-
-That also excludes the task's own constructor. Inside `0x15d2ac` the plan's base pointer
-(`task+0x20`) is formed once at `0x15d2c4`, kept in `r18`, and used exactly twice: an init call at
-`0x15d2ec` and `reserve(10)` at `0x15d594`. Neither appends. Whatever fills the plan runs after the
-constructor returns and before the first menu is interactive, reaching the task through a stored
-pointer rather than through the coordinator (nothing in the binary addresses `+0xC10`/`+0xC14`).
-2. ~~At `0x15f0d4`, take the task from `r30`.~~ **Not needed** — the embedded instance is reachable
-   from the global, so `C+0xC10` gives the entry pointer **P** with no breakpoint at all.
-3. ~~Dump 48 bytes at P.~~ **Done.** The four entries are in §5, and they reproduce the observed
-   ladder exactly.
-4. ~~Dump 12 bytes at `T+0x318`.~~ **Done, and it refuted the theory.** The template reads
-   `01 01 01 01 …` where entry 1 reads `01 00 00 01 …`. Nothing copies it. **Guest memory for this title sits high** — the observed coordinator was `0x50a6b910` and
-the task `0x50a3d720` — so an address beginning `0x50…` is normal here and not a sign of a bad read.
+**Guest memory for this title sits high** — observed coordinators have been `0x50A768E0`,
+`0x50A71260`, `0x50A80690`, and the entry buffers `0x505640E0`, `0x506C9D20` — so an address
+beginning `0x50…` is normal here and not a sign of a bad read. Every one of them moves on each boot;
+always start from the global or a breakpoint, never from a previous session's number.
 
 ## Still not determined
+
+The largest question this document carried for weeks — what builds the expansion ladder — was
+**closed on 2026-08-25**: it is the `<SearchParams>` block of the gamemode document this server
+sends. §5, "Where the plan comes from", has it. What remains below is smaller.
 
 - Whether the Flash layer re-issues `PlayNow` during a long cycle, redrawing the mode.
 - Which integer in the UI state cell (`[0x23B4748]+24`) renders which of the three messages.
@@ -1008,12 +1009,6 @@ the task `0x50a3d720` — so an address beginning `0x50…` is normal here and n
   `FindSessionRequest` (§2), and that path's behaviour.
 - The exact call site issuing the pre-search `RetrieveGameSessionFromContact` (ruled out of PLAY
   NOW's flow at the dispatcher level; not pinned to `updateFriendsSequence`).
-- ~~**What fills the rung plan.**~~ **Answered 2026-08-25**: the `<SearchParams>` block of the
-  gamemode document this server sends. See §5, "Where the plan comes from".
-- **Which task instance is live.** Still open, but narrowed: the embedded instance at coordinator
-  `+0xBF0` carries a filled plan (`0x0004000A`, read 2026-08-25), and so did the separately-allocated
-  task seen at `0x15f0d4` on the earlier boot. So both are filled; which one the ladder actually
-  steps through is undetermined, and it no longer matters for the plan's contents.
 - Whether **`MergeSystem` 2 or 3** is ever worth serving in a situation this project has not met.
   What they select is established (Appendix B); the judgement that 1 is right for a sparse server is
   *inferred* from the counts involved. (A trail through a keyed table at coordinator `+0x17C` was
@@ -1042,6 +1037,14 @@ Three readings here replaced earlier ones that were wrong, and each is worth kno
   was found.
 - **The in-session search bursts.** Recorded as a roster-threshold gate keeping a search alive. They
   are the merge system, timed by values in the settings archive.
+- **The expansion ladder's origin.** Recorded — at length, and twice in this document's history — as
+  compiled into the client, with "no served value reaches the plan" and "the ladder's shape is not a
+  lever this server holds" stated as findings. Both were wrong. It is `<SearchParams>` in the
+  gamemode document this server sends, and it is the largest lever described here. Two things caused
+  the error and both are worth avoiding: the searches looked for ladder-shaped *numbers* and for a
+  compiled-in table, never for an XML element; and a `grep` that would have caught it returned
+  nothing because the archive documents are CRLF and `grep` treats them as binary without `-a`.
+  **Always `grep -a` under `runtime/assets/gamesettings/`.**
 
 A fourth caution has no address: for a long time the half-second searching screen was taken as
 evidence that something here was unimplemented. It was evidence that 4,154 searches had found 8

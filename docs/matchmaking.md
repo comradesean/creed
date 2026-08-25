@@ -178,7 +178,7 @@ refuses to search while it is zero (`0x13b49b8`).
 | `0x70` | From selection struct `+0x14`. Purpose unknown; observed 0 on 1.0, 4 on 01.05 | never relaxed |
 | `0x6D` max current slots | A ceiling on how full the target may already be: the mode's capacity less the caller's own party size (`0x14d4f8`–`0x14d51c`). Read backwards once; see `services.md` | query-mode-2 (refresh) passes only |
 | `0x68` country | ISO-3166 index, resolved against the 111-pointer table at `0x21aa12c` by the loop at `0x14d228`. Prefer countrymen | dropped at pass 0 (`pass > 0` gate at `0x14d1fc`) |
-| `0x67` | A fourth match-quality axis, fed from `0xc875c0(0xc81010())`. Contents unidentified | emitted only while pass > 3 (`0x14d288`→`0x14d68c`) |
+| `0x67` language | The language filter, fed from `0xc875c0(0xc81010())`. Identified from the served rung descriptors, whose `Language` attribute gates it (`0x15e7bc`); what the value encodes is still open, only 1 has been seen | emitted only while pass > 3 (`0x14d288`→`0x14d68c`) |
 | `0x69`/`0x6A` level band min/max | The skill window, as band indices rather than raw levels (band table at `0x20d1520`) | widened; see below |
 | `0x65` map | **Never emitted.** The map is not a search criterion at all | — |
 
@@ -377,7 +377,7 @@ readers are in its Appendix B.
 - **The map.** Displayed from an id at singleton `+0x194`, writer not located, never in a query. Two
   sessions created during one map's queue carried *different* `0x65` values, so the name `AttrMapID`
   is not yet earned. How host and joiner agree on a map is unknown.
-- **`0x67`, `0x6B`, `0x70`** — emitted, purposes unidentified.
+- **`0x6B`, `0x70`** — emitted, purposes unidentified. (`0x67` is the language filter; see the attribute table above.)
 - **`0x6F`** is *not* a client matchmaking field: the matchmaking attribute builders call
   `addAttribute` (`0x15bd208`) with ids {0,3,4,100,101,103,104,105,106,107,108,109,110,112} and never
   111, and no `li rX,111` exists in `0x14a000`–`0x15e000`. It is set deeper, consistent with
