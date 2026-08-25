@@ -240,8 +240,23 @@ is not the one the disc build documented.**
 ### The rung plan: what actually decides the length
 
 The task carries a **vector of 12-byte rung descriptors** — pointer at task `+0x20`, packed
-capacity/count at `+0x24`, the count in bits 16–29 of that word (the vector idiom used throughout
-this binary; extracted at `0x163038` and `0x15ea1c`). Call it the **rung plan**.
+capacity/count at `+0x24` (the vector idiom used throughout this binary; extracted at `0x163038`
+and `0x15ea1c`). Call it the **rung plan**.
+
+**The packed word is count in the high halfword, capacity in the low one** — `0x0004000A` is four
+entries with room for ten. Read off the reserve helper `0x160a4e8`, which compares `clrlwi(word,18)`
+— the low 14 bits — against the capacity it was asked for, and takes `lhz` of the same field, the
+*high* halfword, as the element count it must copy forward (`count × 12` at `0x160a52c`ff). The
+merge-timer method confirms it from the other side: `ld r0,32; rlwinm r0,r0,0,2,15` at `0x15cd4c`
+masks bits 2–15 to test "plan is non-empty". An earlier revision of this document had the two halves
+the wrong way round; the values it quoted were right.
+
+**The vector header's base is `task+0x20` itself**, not the task — `{data pointer at +0, packed word
+at +4}`. The constructor forms it once (`addi r0,r3,32` at `0x15d2c4`) and carries it in `r18`. This
+matters for anybody hunting the producer: a generic vector helper is handed *that* pointer and writes
+the count at **`+4` of it**, so a search for stores to `+0x24` of the task cannot find the append.
+The sweep recorded in the findings log searched exactly that way, which is one reason it came up
+empty.
 
 **Confirmed live, 2026-08-25.** On the operator's console the plan's count word read `0x0004000A`
 — four entries — unchanged through every rung of a burst, while the counter alongside it decremented
@@ -274,7 +289,7 @@ unrelated memory implausible, but the confirming read is one line if anybody wan
 
 **The plan is reserved by the task's constructor** with a compiled-in capacity of **10**
 (`li r4,10` at `0x15d578`, through the 12-byte reserve specialisation `0x160a4e8`) — which is why the
-live count word reads `0x0004000A`: capacity 10 in bits 0–15, count 4 in bits 16–29. The capacity
+live count word reads `0x0004000A`: count 4 in the high halfword, capacity 10 in the low. The capacity
 matching the constructor's own literal is independent confirmation that the observed field is the
 plan.
 
@@ -810,7 +825,7 @@ With the task address in hand:
 
 | Address | Field |
 |---|---|
-| task `+0x24` | the rung plan's packed count — entries in **bits 16–29**, so `0x0004000A` means four |
+| task `+0x24` | the rung plan's packed word — **count in the high halfword**, capacity in the low, so `0x0004000A` is four entries with room for ten |
 | task `+0x110` | the pass counter (5 at the first decrement, then 4, 3, …) |
 | task `+0x168` | the search flavour (§4) — non-zero for PLAY NOW |
 | task `+0x160` | the pass index, starting at −1 |
@@ -828,6 +843,23 @@ One stop, four reads, if anybody wants to finish the producer hunt:
    first branch: **the plan is built at or before the coordinator's construction**, and the producer
    runs alongside `0x115654` rather than between the press and the first search. Reads 2–4 below
    still describe the entries themselves; the producer hunt now starts from `0x115654`.
+
+### Narrowing the producer without a watchpoint
+
+RPCS3 offers no data breakpoints, but the fill can still be bracketed in time, because the
+coordinator is reachable from a fixed global. Read `[0x0236DF50]` in the memory viewer to get **C**,
+then read **`C+0xC14`** at successive moments and watch for the word to change:
+
+| Moment | reads `0x0000000A` (reserved, empty) | reads `0x0004000A` (filled) |
+|---|---|---|
+| first moment the global is non-zero | producer runs later — keep reading | producer is inside the coordinator's construction; walk what runs after `0x15d2ac` returns to `0x115654` |
+| entering the online menu | keep reading | producer runs in the online-menu setup |
+| mode select drawn | keep reading | producer runs as that menu is built |
+| PLAY NOW pressed | cannot happen | already known to read filled here |
+
+Whichever step it flips at names the code, and no breakpoints are needed — just the viewer refreshed
+at a few menu states. `0x0000000A` means the constructor's `reserve(10)` has run and nothing has
+appended yet, so the two values are easy to tell apart.
 2. At `0x15f0d4`, take the task from `r30` as **T**; read `T+0x24` (expect `0x0004000A`) and `T+0x20`
    for the entry pointer **P**.
 3. **Dump 48 bytes at P** — the four entries verbatim. Byte `+3` of entries 3 and 4 should be zero
@@ -858,7 +890,20 @@ the task `0x50a3d720` — so an address beginning `0x50…` is normal here and n
   the console read of 2026-08-25 (§5, Appendix G read 1) found four entries already in the embedded
   task at the entry to the press handler `0x1248d8`, so the appending happens at or before the
   coordinator's construction — **`0x115654` and what it calls is where to look**, not the
-  press-to-search path this bullet used to point at.
+  press-to-search path this bullet used to point at. A second static pass over the 01.05 build with
+  that narrower window ruled out more ground without finding it: the plan is never addressed
+  coordinator-relative (no reference anywhere to `+0xC10`/`+0xC14`), so the producer holds a task
+  pointer and is either one of the task's own methods or a generic helper; every `addi rX,rY,32`
+  inside the task's code (`0x15f5a0`–`0x15f808`, `0x161e74`–`0x162c18`, `0x164554`–`0x164e00`) is a
+  32-byte stride walking the session attribute list for keys `0x6E`/`0x6C`/`0x65`/`0x70`, not the
+  plan; the 12-byte reserve `0x160a4e8` has only three callers in the whole binary (`0x15d594`,
+  `0x6914ec`, `0x1713db0`); and the coordinator-relative sites at `0x1168c4`, `0x116a04` and
+  `0x116b74` build delegate objects that store the task pointer at their `+0x40`. The count is also
+  never bumped in place — the `addis rX,rY,1` that adding one to a high-halfword count would produce
+  appears nowhere in the matchmaking range — so the plan is filled wholesale by something that *sets*
+  the count rather than incrementing it. That fits the reflection/serialisation machinery, already the
+  leading hypothesis and the one constant-based searching cannot reach. **The cheap way forward is
+  live, not static** — see Appendix G.
 - **What appends the plan's four entries.** Not found, after a whole-binary search: no 12-byte
   `mulli`, no other 12-byte reserve or resize touching the task, no 12-byte memcpy, and no inline
   append idiom writing a 12-byte stride. The task's constructor only zeroes the header and reserves

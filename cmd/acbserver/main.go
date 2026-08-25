@@ -479,7 +479,7 @@ func run(ctx context.Context) error {
 	router.Register(wireUplayWin(db, rewardCatalog, registrations, uplayM11).Service())
 	router.Register((&services.UbiNews{}).Service())
 	router.Register((&services.TrackingExt{}).Service())
-	router.Register((&services.Unknown73{}).Service())
+	router.Register((&services.AC2RomeLeaderboard{}).Service())
 
 	// The Project Legacy link. Reachable only from "Sync to AC: Project Legacy"
 	// on the Animus Facebook page, which title update 01.01 is what makes

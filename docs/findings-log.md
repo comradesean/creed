@@ -1645,3 +1645,60 @@ literal, a coincidence is implausible, but the confirming read is one line.
 
 Reads 2 to 4 of Appendix G — the entry pointer, the 48 bytes of entries, and the `task+0x318`
 template — are still unrun, and still describe the entries rather than their producer.
+
+## The packed vector word, and why the producer sweep could not have found the append — 2026-08-25
+
+With the search window narrowed to "before the press", the 01.05 build was walked again. The
+producer is still not named, but two of the assumptions the previous sweep rested on turned out to be
+wrong, which is worth more than another negative.
+
+**The packed word is the other way round.** Every earlier entry here, and the lifecycle document,
+said the count lived in bits 16–29 of the word at `+0x24`. It is the **high** halfword that holds the
+count and the low halfword that holds the capacity. The reserve helper `0x160a4e8` settles it twice
+over: it compares `clrlwi(word,18)` — the low 14 bits — against the capacity it was asked for and
+grows when that is smaller, and it takes `lhz` of the same field, the *high* halfword, as the number
+of elements to copy forward (`count × 12`, `0x160a52c`ff). The merge-timer method agrees from the
+other side, masking bits 2–15 with `rlwinm r0,r0,0,2,15` at `0x15cd4c` to test "plan is non-empty".
+Nothing downstream changes: `0x0004000A` was always read as four entries with room for ten, and that
+reading was right.
+
+**The vector's base is `task+0x20`, not the task.** The header is `{data pointer at +0, packed word
+at +4}`, and the constructor forms that address once — `addi r0,r3,32` at `0x15d2c4` — then carries
+it in `r18` and hands it to `reserve(10)` at `0x15d594`. So a generic vector helper receives *that*
+pointer and writes the count at `+4` of it. **The previous sweep searched for stores to `+0x24` of
+the task**, which is an address the append never forms. That is why it found nothing, and it is the
+correction that matters most for anyone picking this up.
+
+Ground genuinely ruled out this round, with the corrected shape in hand:
+
+- The plan is never addressed coordinator-relative. Nothing in the binary references `+0xC10` or
+  `+0xC14`, so the producer works from a task pointer.
+- Every `addi rX,rY,32` inside the task's own code — `0x15f5a0`–`0x15f808`, `0x161e74`–`0x162c18`,
+  `0x164554`–`0x164e00` — is a 32-byte stride walking the session attribute list looking for keys
+  110, 108, 101 and 112 (`0x6E`, `0x6C`, `0x65`, `0x70`). None of them is the plan.
+- The 12-byte reserve `0x160a4e8` has exactly three callers in the whole binary: the task constructor
+  `0x15d594`, plus `0x6914ec` and `0x1713db0`, neither in matchmaking.
+- The coordinator-relative sites at `0x1168c4`, `0x116a04` and `0x116b74` build delegate objects that
+  store the task pointer at their own `+0x40`. Not appends.
+- The count is never incremented in place: `addis rX,rY,1`, which is what adding one to a
+  high-halfword count compiles to, does not occur anywhere in the matchmaking range. The plan is
+  filled wholesale by something that *sets* the count.
+
+That last point is the useful one. A wholesale set with the element size in a register is exactly
+what the reflection and serialisation machinery does, which was already the leading hypothesis and is
+the one thing constant-based searching cannot reach. Rather than sweep again, the lifecycle document
+now carries a live bracketing procedure (Appendix G) that needs no breakpoints at all: read the
+coordinator out of the global at `0x0236DF50`, then read `C+0xC14` at successive menu states and see
+which step flips it from `0x0000000A` to `0x0004000A`.
+
+One incidental confirmation: `0x115654` is `bl 0x15d2ac` with `r3 = r31 + 3056`, so the coordinator
+constructor really does construct the task in place at `+0xBF0`, and the reserve inside it takes its
+allocator from the global at `0x23B5B98`.
+
+**A note on where the executables are.** `binaries.md` already warns that a filesystem sweep once
+concluded the decrypted `.elf` files were absent when they were not. That warning was earned twice:
+this session repeated the same mistake, searching under `/mnt/f/rpcs3` when both builds live under
+`/mnt/f/rpcs3_testing/rpcs3-v0.0.41-19598-357b7d44_win64_msvc/`. The disc build is in that install's
+`games/AC Brotherhood [BLUS30537]/PS3_GAME/USRDIR/`, as `binaries.md` says; the **01.05 build is in
+the same install's `dev_hdd0/game/BLUS30537/USRDIR/`**, which no document stated in full. All six
+files there match the MD5s recorded in `binaries.md` and `client-patches.md`.

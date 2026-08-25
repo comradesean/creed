@@ -51,34 +51,48 @@ const (
 	// at 0x1408f14.
 	ProtoSonyNP ProtocolID = 0x53
 
-	ProtoSinglePlayerStats   ProtocolID = 0x65
-	ProtoHermesPlayerStats   ProtocolID = 0x6C
-	ProtoRichPresence        ProtocolID = 0x6D
-	ProtoClans               ProtocolID = 0x6E
-	ProtoTrackingExt         ProtocolID = 0x6F
-	ProtoMetaSession         ProtocolID = 0x70
-	ProtoGameInfo            ProtocolID = 0x71
-	ProtoContactsExtensions  ProtocolID = 0x72
+	ProtoSinglePlayerStats  ProtocolID = 0x65
+	ProtoHermesPlayerStats  ProtocolID = 0x6C
+	ProtoRichPresence       ProtocolID = 0x6D
+	ProtoClans              ProtocolID = 0x6E
+	ProtoTrackingExt        ProtocolID = 0x6F
+	ProtoMetaSession        ProtocolID = 0x70
+	ProtoGameInfo           ProtocolID = 0x71
+	ProtoContactsExtensions ProtocolID = 0x72
 
-	// ProtoUnknown73 is an unnamed protocol observed 23 times during
-	// single-player, always method 1, always 12 bytes shaped exactly like
-	// AC2RomeLeaderboardProtocol.SubmitStats: u32 missionType, empty qlist,
-	// u32 timeInMilliseconds. It arrives in a burst after
-	// ACBProxyGameProfile.UpdateSaveGame/UpdateAssassins/UpdateContracts —
-	// clearly part of the post-login single-player sync. The client ignores
-	// errors (fire-and-forget telemetry).
+	// ProtoAC2RomeLeaderboard is the single-player leaderboard service:
+	// Virtual Training and the other timed challenges submit and read scores
+	// through it. Method 1 is SubmitStats.
 	//
-	// No SetProtocolID(0x73) address was found in EBOOT.elf; no DDL tree
-	// covers it; the ref/acb-rdv server has the same gap. Kept as "Unknown73"
-	// until a binary address or protocol name is recovered.
+	// The identifier is not inferred. EBOOT.elf registers exactly five
+	// protocols, all through the same helper at 0x7410a8, called as
+	// (connection, protocolObject, protocolID) with the id in r5 as a literal:
 	//
-	// See docs/findings-log.md "Protocol 0x73" for the full investigation.
-	ProtoUnknown73 ProtocolID = 0x73
+	//	0x3717cc  li r5,101  PlayerStatisticsProtocol      (ctor 0x346af0)
+	//	0x45f63c  li r5,111  TrackingExtensionProtocol     (ctor 0x442c28)
+	//	0x275abc  li r5,115  AC2RomeLeaderboardProtocol    (ctor 0x70408)
+	//	0x45481c  li r5,120  UplayWinProtocol
+	//	0x1d78b4  li r5,121  ACBProxyGameProfileProtocol   (ctor 0x6eec4)
+	//
+	// Each constructor is identified by the __FILE__ argument it passes to
+	// operator new -- 0x70408 passes AC2RomeLeaderboardProtocolDDL.h line 119
+	// -- and its method dispatcher bounds-checks the method id against the
+	// method count the DDL declares (0x705f0 allows 0..5, six methods; the
+	// ACBProxyGameProfile dispatcher at 0x704e0 allows 0..8, nine). Three of
+	// the five ids above (0x6F, 0x78, 0x79) are independently confirmed on the
+	// wire by this server already, which is what makes the other two readable
+	// off the same pattern rather than guessed.
+	//
+	// **0x77 is what the PC community server (ref/acb-rdv's RMCP.cs) assigns,
+	// and it is wrong for this build.** No registration site in EBOOT.elf
+	// passes 119. That enum was the only source the Hermes-range ids here ever
+	// had, so treat the rest of them as unverified until read out of a binary
+	// the same way.
+	ProtoAC2RomeLeaderboard ProtocolID = 0x73
 
 	ProtoHermesAchievements  ProtocolID = 0x74
 	ProtoSocialNetworks      ProtocolID = 0x75
 	ProtoVirgin              ProtocolID = 0x76
-	ProtoAC2RomeLeaderboard  ProtocolID = 0x77
 	ProtoUplayWin            ProtocolID = 0x78
 	ProtoACBProxyGameProfile ProtocolID = 0x79 // the Facebook link
 	ProtoShopRenting         ProtocolID = 0x7A
@@ -118,11 +132,10 @@ var protocolNames = map[ProtocolID]string{
 	ProtoMetaSession:             "MetaSession",
 	ProtoGameInfo:                "GameInfo",
 	ProtoContactsExtensions:      "ContactsExtensions",
-	ProtoUnknown73:               "Unknown73",
+	ProtoAC2RomeLeaderboard:      "AC2RomeLeaderboard",
 	ProtoHermesAchievements:      "HermesAchievements",
 	ProtoSocialNetworks:          "SocialNetworks",
 	ProtoVirgin:                  "Virgin",
-	ProtoAC2RomeLeaderboard:      "AC2RomeLeaderboard",
 	ProtoUplayWin:                "UplayWin",
 	ProtoACBProxyGameProfile:     "ACBProxyGameProfile",
 	ProtoShopRenting:             "ShopRenting",
