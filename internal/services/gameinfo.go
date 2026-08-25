@@ -10,28 +10,19 @@ import (
 // GameInfo method IDs.
 const MethodGameInfoGetFileListOnGameStorage = 5
 
-// defaultGameFileSize is the fallback size for an item the store does not know.
+// An item the store does not know is advertised as zero bytes, because zero is
+// what the client is about to be given.
 //
-// It is the size of the PC 1.05 reference settings archive -- 28 blocks,
-// 57324 bytes of content in a 58484-byte file (see game-data.md) -- which is
-// also what a recorded session of the retail service advertised.
+// This used to advertise 58484 -- the size of the PC 1.05 reference archive,
+// and of what a recorded session of the retail service listed. That was a lie
+// in both of the cases that reach it. PersistentStore.GetItem answers an
+// uncatalogued settings archive with an error, so the client receives nothing
+// at all; any other unknown name it answers with an empty buffer, so the client
+// receives exactly zero bytes. Advertising a plausible five-figure length for
+// either one promises a file that does not exist and moves the failure to the
+// next call, where it reads as a truncated download rather than a missing item.
 //
-// **It is a fallback and not normally reached.** sizeOf answers from Files,
-// then from Sizes, which cmd/acbserver wires to the settings store, so a
-// listing carries the real length of the archive this server will actually
-// serve. The remaining case is an item the store has never heard of, which
-// this server could not deliver whatever size it claimed.
-//
-// That makes the question this constant used to raise -- whether the client
-// sizes a buffer from the advertised length, so that a wrong value is a latent
-// overflow -- one this server cannot reach rather than one that is open. The
-// archive's own trailing CRC is what the client actually rejects on
-// (0x46e7fc); three archives of 58484, 1160 and 40 bytes were served to the
-// retail client with three distinct outcomes, so the transfer is exercised
-// end to end. What has never been tried is deliberately advertising a length
-// that disagrees with the bytes, and doing so would be an experiment rather
-// than a fix.
-const defaultGameFileSize = 58484
+// The listing must agree with what the store will actually serve. Zero agrees.
 
 // GameFile is an entry in the game storage listing.
 type GameFile struct {
@@ -71,7 +62,7 @@ func (g *GameInfo) sizeOf(name string) (uint32, bool) {
 			return size, true
 		}
 	}
-	return defaultGameFileSize, false
+	return 0, false
 }
 
 // Service returns the RMC registration.
@@ -120,10 +111,11 @@ func (g *GameInfo) getFileList(ctx *rmc.Context, req *rmc.Message) ([]byte, erro
 		// advertisement for a file this server has already established it
 		// cannot produce, and the failure lands one call later where it is
 		// harder to read. Say so now.
-		ctx.Logger().Warn("game storage lookup fell back to a made-up size",
+		ctx.Logger().Warn("game storage lookup found nothing to advertise",
 			"peer", ctx.Peer, "name", name, "advertised", size,
 			"why", "the settings store does not have this item",
-			"note", "the follow-up GetItem for it will fail")
+			"note", "listed as zero bytes because that is what GetItem will deliver -- "+
+				"an uncatalogued settings archive fails outright, anything else returns an empty buffer")
 	}
 
 	ctx.Logger().Info("game storage lookup",
