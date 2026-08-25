@@ -123,6 +123,72 @@ func TestUnknownPrincipalHasNoStatistics(t *testing.T) {
 	}
 }
 
+// A leaderboard needs every player's parts of one statistic in one read, with
+// the names the screen will print -- and only players who have recorded that
+// statistic. Serving a player who never played would put a phantom row on the
+// board.
+func TestStandingsCarryEveryPlayersParts(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	a, err := s.AccountFor(ctx, "comradesean", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.AccountFor(ctx, "gmnomad", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A third player who has recorded nothing must not appear.
+	if _, err := s.AccountFor(ctx, "lurker", 3); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.RecordStats(ctx, a.Principal, []Stat{
+		{Stat: 11, Part: 2, Value: 9990},
+		{Stat: 11, Part: 5, Value: 42},
+		{Stat: 1, Part: 1, Value: 650000}, // a different statistic, must not leak in
+	}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordStats(ctx, b.Principal, []Stat{{Stat: 11, Part: 2, Value: 400}}, 2); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.Standings(ctx, 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d players, want the two who recorded statistic 11: %v", len(got), got)
+	}
+	if got[0].Principal != a.Principal || got[0].Name != "comradesean" {
+		t.Errorf("first player is %d %q, want the oldest account first", got[0].Principal, got[0].Name)
+	}
+	if got[0].Parts[2] != 9990 || got[0].Parts[5] != 42 {
+		t.Errorf("parts came back wrong: %v", got[0].Parts)
+	}
+	if _, leaked := got[0].Parts[1]; leaked {
+		t.Error("a part of statistic 1 leaked into statistic 11's standings")
+	}
+	if got[1].Name != "gmnomad" || got[1].Parts[2] != 400 {
+		t.Errorf("second player came back wrong: %+v", got[1])
+	}
+}
+
+// A board nobody has recorded is the normal state of a fresh server, so it has
+// to read as empty rather than as a failure.
+func TestStandingsForAnUnrecordedStatisticAreEmpty(t *testing.T) {
+	s := open(t)
+	got, err := s.Standings(context.Background(), 33)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Errorf("expected nothing, got %v", got)
+	}
+}
+
 // The sealer's key has to outlive the process, or a restart invalidates every
 // ticket already issued.
 func TestServerKeyIsStableAcrossOpens(t *testing.T) {

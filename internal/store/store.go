@@ -546,6 +546,53 @@ func (s *Store) Stats(ctx context.Context, principal uint32) (map[uint32]map[uin
 	return out, rows.Err()
 }
 
+// PlayerStats is one player's recorded parts of a single statistic, together
+// with who they are. A leaderboard row is built from exactly these three
+// things: the principal that heads the container, the name the screen prints,
+// and the parts the board's figure is computed from.
+type PlayerStats struct {
+	Principal uint32
+	Name      string
+	Parts     map[uint8]uint32
+}
+
+// Standings returns everyone who has recorded any part of one statistic, with
+// all of that statistic's parts, so a leaderboard can rank them by whichever
+// part it displays -- including the derived figures, which divide one part by
+// another and therefore need more than the ranked part itself.
+//
+// A statistic nobody has recorded returns an empty slice, not an error: on a
+// fresh server that is the normal state of every board, and the templar-grade
+// statistics (3, 13, 23, 33) are never submitted at all today.
+//
+// The order is by principal -- oldest account first -- which gives callers a
+// deterministic input before they sort by value.
+func (s *Store) Standings(ctx context.Context, stat uint32) ([]PlayerStats, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT s.principal, a.online_id, s.part, s.value
+		 FROM statistics s JOIN accounts a ON a.principal = s.principal
+		 WHERE s.stat = ? ORDER BY s.principal`, stat)
+	if err != nil {
+		return nil, fmt.Errorf("store: reading the standings for statistic %d: %w", stat, err)
+	}
+	defer rows.Close()
+
+	var out []PlayerStats
+	for rows.Next() {
+		var principal uint32
+		var name string
+		var st Stat
+		if err := rows.Scan(&principal, &name, &st.Part, &st.Value); err != nil {
+			return nil, fmt.Errorf("store: reading a standings row: %w", err)
+		}
+		if len(out) == 0 || out[len(out)-1].Principal != principal {
+			out = append(out, PlayerStats{Principal: principal, Name: name, Parts: map[uint8]uint32{}})
+		}
+		out[len(out)-1].Parts[st.Part] = st.Value
+	}
+	return out, rows.Err()
+}
+
 // RecordStats stores measurements, replacing any already held for the same
 // statistic and part.
 func (s *Store) RecordStats(ctx context.Context, principal uint32, stats []Stat, now int64) error {
