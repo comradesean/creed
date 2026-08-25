@@ -446,6 +446,12 @@ func run(ctx context.Context) error {
 		}
 		fakeSessions = n
 	}
+	if fakeSessions > services.MaxFakeSessions {
+		log.Warn("that many invented sessions would bury the transport, so fewer will be sent",
+			"asked", fakeSessions, "sending", services.MaxFakeSessions,
+			"why", "each session is about 220 bytes of a 963-byte packet, and the client stops after MaxSessionToTry candidates -- 5 in the served archive")
+		fakeSessions = services.MaxFakeSessions
+	}
 	if fakeSessions > 0 {
 		log.Warn("every session search will be answered with invented sessions",
 			"count", fakeSessions, "setting", services.EnvFakeSessions,

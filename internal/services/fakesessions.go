@@ -39,6 +39,20 @@ import (
 // sessions to invent per search. Unset or zero disables it entirely.
 const EnvFakeSessions = "ACB_FAKE_SESSIONS"
 
+// MaxFakeSessions is the most this fixture will invent, whatever it is asked
+// for.
+//
+// The cap is not tidiness. Each session costs roughly 220 bytes in the reply
+// and MaxRMCPayload is 963, so a hundred of them is already a 20 KB answer
+// fragmented across two dozen packets, four times per burst. Asked for 8000
+// once, this built a 1.7 MB reply -- some 1,800 fragments for one search -- and
+// buried the transport.
+//
+// Nothing is lost by capping: the client stops after MaxSessionToTry
+// candidates, which the settings archive serves as 5. Anything past a handful
+// is never looked at.
+const MaxFakeSessions = 32
+
 // fakeHostPIDBase is where invented host principals start.
 //
 // Far above anything the allocator hands out, so an invented host can never
@@ -72,6 +86,10 @@ func fakeSessions(params []SessionAttribute, count int) []*Session {
 	}
 	if !hasType {
 		sessionType = SessionTypePublic
+	}
+
+	if count > MaxFakeSessions {
+		count = MaxFakeSessions
 	}
 
 	out := make([]*Session, 0, count)
