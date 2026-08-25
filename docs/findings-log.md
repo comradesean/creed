@@ -1763,3 +1763,20 @@ this session repeated the same mistake, searching under `/mnt/f/rpcs3` when both
 `games/AC Brotherhood [BLUS30537]/PS3_GAME/USRDIR/`, as `binaries.md` says; the **01.05 build is in
 the same install's `dev_hdd0/game/BLUS30537/USRDIR/`**, which no document stated in full. All six
 files there match the MD5s recorded in `binaries.md` and `client-patches.md`.
+
+### The bracketing read, run — 2026-08-25
+
+The coordinator global `0x0236DF50` read `0x50A80690`, so the embedded task's plan count sat at
+`0x50A812A4`. It read **`0x0004000A` at the online main menu**, immediately after multiplayer
+finished loading, before any menu was navigated or any button pressed.
+
+So the fill happens during multiplayer startup. Every menu-driven hypothesis is dead, and so is the
+task's own constructor: inside `0x15d2ac` the plan base `task+0x20` is formed once (`0x15d2c4`), kept
+in `r18`, and used only for an init call at `0x15d2ec` and `reserve(10)` at `0x15d594`. The producer
+runs after that constructor returns, before the front-end is interactive, and reaches the task
+through a stored pointer — the coordinator-relative addresses `+0xC10`/`+0xC14` appear nowhere in the
+binary.
+
+Next read: the plan's data pointer at `C+0xC10` and the 48 bytes it points at. Concrete entry bytes
+can be searched for directly in the ELF; if they were copied from a compiled-in table, whatever
+copies it is the producer.

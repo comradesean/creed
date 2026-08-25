@@ -850,16 +850,16 @@ RPCS3 offers no data breakpoints, but the fill can still be bracketed in time, b
 coordinator is reachable from a fixed global. Read `[0x0236DF50]` in the memory viewer to get **C**,
 then read **`C+0xC14`** at successive moments and watch for the word to change:
 
-| Moment | reads `0x0000000A` (reserved, empty) | reads `0x0004000A` (filled) |
-|---|---|---|
-| first moment the global is non-zero | producer runs later — keep reading | producer is inside the coordinator's construction; walk what runs after `0x15d2ac` returns to `0x115654` |
-| entering the online menu | keep reading | producer runs in the online-menu setup |
-| mode select drawn | keep reading | producer runs as that menu is built |
-| PLAY NOW pressed | cannot happen | already known to read filled here |
+**Run, and answered: the plan is filled during multiplayer startup.** On 2026-08-25 the global read
+`0x50A80690`, and `C+0xC14` = `0x50A812A4` already read `0x0004000A` at the first opportunity — the
+online main menu, immediately after multiplayer finished loading, with no menu navigated and nothing
+pressed. So no menu builds the plan; it is full before the player can interact at all.
 
-Whichever step it flips at names the code, and no breakpoints are needed — just the viewer refreshed
-at a few menu states. `0x0000000A` means the constructor's `reserve(10)` has run and nothing has
-appended yet, so the two values are easy to tell apart.
+That also excludes the task's own constructor. Inside `0x15d2ac` the plan's base pointer
+(`task+0x20`) is formed once at `0x15d2c4`, kept in `r18`, and used exactly twice: an init call at
+`0x15d2ec` and `reserve(10)` at `0x15d594`. Neither appends. Whatever fills the plan runs after the
+constructor returns and before the first menu is interactive, reaching the task through a stored
+pointer rather than through the coordinator (nothing in the binary addresses `+0xC10`/`+0xC14`).
 2. At `0x15f0d4`, take the task from `r30` as **T**; read `T+0x24` (expect `0x0004000A`) and `T+0x20`
    for the entry pointer **P**.
 3. **Dump 48 bytes at P** — the four entries verbatim. Byte `+3` of entries 3 and 4 should be zero
