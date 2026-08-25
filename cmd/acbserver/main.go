@@ -431,6 +431,23 @@ func run(ctx context.Context) error {
 		privileges.Lookup = db.Privileges
 	}
 	router.Register(privileges.Service())
+	// The invented-sessions fixture. Off unless asked for; see
+	// internal/services/fakesessions.go for what it answers and why nothing it
+	// reports can be joined.
+	fakeSessions := 0
+	if v := envLookup(services.EnvFakeSessions); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return fmt.Errorf("%s is %q, which is not a session count", services.EnvFakeSessions, v)
+		}
+		fakeSessions = n
+	}
+	if fakeSessions > 0 {
+		log.Warn("every session search will be answered with invented sessions",
+			"count", fakeSessions, "setting", services.EnvFakeSessions,
+			"note", "a diagnostic fixture: these sessions do not exist, no join against them can succeed, and no player should meet this server in this state")
+	}
+
 	news := services.NewNews()
 	if err := wireNews(log, news, newsPath, newsText, newsTextFrom); err != nil {
 		return err
@@ -527,6 +544,7 @@ func run(ctx context.Context) error {
 
 	sessions := services.NewSessions()
 	gameSession := services.NewGameSessionService(sessions, stations)
+	gameSession.FakeSessions = fakeSessions
 	gameSession.PeerPort = peerPort
 	router.Register(gameSession.Service())
 

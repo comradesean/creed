@@ -584,6 +584,13 @@ type GameSessionService struct {
 	// session, which are the ones a joining player actually sends to. See
 	// PeerPortRemap.
 	PeerPort PeerPortRemap
+
+	// FakeSessions makes every search answer with this many invented sessions
+	// on top of the real ones. Zero, the default, invents nothing.
+	//
+	// A diagnostic fixture, not a feature -- see fakesessions.go for what it is
+	// for and why the sessions it reports can never be joined.
+	FakeSessions int
 }
 
 // NewGameSessionService builds the service.
@@ -1044,6 +1051,12 @@ func (g *GameSessionService) searchSessions(ctx *rmc.Context, req *rmc.Message) 
 	pid := callerPID(ctx)
 
 	var matched []*Session
+	if g.FakeSessions > 0 {
+		// Ahead of the real ones, so the client walks invented candidates
+		// first and its attempt machinery is what gets exercised.
+		matched = append(matched, fakeSessions(params, g.FakeSessions)...)
+		logFakeSessions(ctx, len(matched), params)
+	}
 	for _, session := range g.Sessions.All() {
 		if session.matchesQuery(pid, params) {
 			matched = append(matched, session)
