@@ -65,6 +65,19 @@ the field's purpose is observed rather than inferred. No drawing code was locate
 behavioural confirmation, which is what §5 asks for when static reading has run out.
 `rmc_bodies.ksy` 123→124 fully understood, 16→15 believed.
 
+**Updated 2026-08-24, later the same day**, when the three leaderboard calls (`HermesPlayerStats`
+methods 4, 5 and 6) got their Kaitai bodies after the ME-button hang was run down in the update
+binary (see [leaderboards.md](leaderboards.md)). Ten rows added: eight fully understood
+(`leaderboard_board`, both requests' ranged fields, method 6's queries and names, and the shared
+response's rows and `board_total` — the trailing u32's consumer is now an established address, not
+a proximity inference), two completely unknown (each request's hard-zeroed trailing `i32` pair,
+punch list #13/#14). One existing row upgraded from believed to fully understood on a consumer
+found in the same pass: `stat_container.player_name`, which the ME completion's own-row search
+compares against the local profile (`0x276ec8`). `stat_entry.rank`, already fully understood, had
+its purpose corrected to the row's *own* ordinal — the old text said "the first row of the page".
+`rmc_bodies.ksy` 147→157 rows, 124→133 fully understood, 15→14 believed, 8→10 completely
+unknown; 133+14+10 reconciles against a direct row count of the section.
+
 Counts are of table rows, not of underlying wire fields — a row that groups several fields sharing
 one piece of evidence (`result_range.offset / size`, an enum's whole named-value set) counts once,
 the same way the punch list and the per-file tables already present them. This is a different, more
@@ -308,9 +321,9 @@ Cross-referenced against `docs/services.md`, `docs/field-semantics.md`, `docs/ac
 | `read_player_stats_request` | `queries` / `players` | Fully understood | Game logic — which statistic boards/parts, and which players' containers, to fetch. | `field-semantics.md` "HermesPlayerStats"; `services.md` |
 | `stat_query` | `statistic` / `parts` | Fully understood | Game logic — board identifier and the requested part ids (the client requests 27 at `0x23d064`). | `field-semantics.md` part-identifier table |
 | `stat_container` | `principal` | Fully understood | Authentication — subject's principal id; feeds the `SonyNP` lookup, zero suppresses that call entirely. | `field-semantics.md` "container `u32` is a principal identifier" (high confidence) |
-| `stat_container` | `player_name` | Believed to be understood | Plausibly the player's display name in the container; no address citation found. | no address citation found |
+| `stat_container` | `player_name` | Fully understood | Game logic — the player's name, printed on the row; also the key the ME completion compares against the local profile to find the player's own row in a leaderboard reply. Upgraded from believed: that search is a compiled-in consumer. | `leaderboards.md` "The ME button"; `0x276ec8`–`0x276ef4` (compare `0x1bae2b8`) |
 | `stat_entry` | `statistic` | Fully understood | Echoes the queried board id. | `field-semantics.md` |
-| `stat_entry` | `rank` | Fully understood | Leaderboard ordinal; unused by `ReadPlayerStats`, so zero is correct here. | `field-semantics.md`; `0x13cd1ac` |
+| `stat_entry` | `rank` | Fully understood | Leaderboard ordinal — the row's own 1-based rank, which the screen numbers rows by and the ME completion pages on (row 0's places the received window, the player's own picks the scroll target). Unused by `ReadPlayerStats` itself, so zero is correct there. | `leaderboards.md`; `0x140a9d4`, `0x276e84`/`0x276f58` |
 | `stat_entry` | `ratio` | Fully understood | Loaded then never read again by this call — a complete "consumed but unused" finding. | `field-semantics.md`; `0x13d316c` |
 | `stat_entry` | `updated` | Believed to be understood | Presumably a last-update timestamp; no consuming address found. | no citation found |
 | `stat_part` | `part` | Fully understood | Game logic — signed part identifier; fifteen of the twenty-eight identifiers are named (experience, time played, kills, deaths, streaks, etc.), the rest are derived on the client. | `field-semantics.md` part-identifier and formula tables |
@@ -319,6 +332,16 @@ Cross-referenced against `docs/services.md`, `docs/field-semantics.md`, `docs/ac
 | `stat_part` | `value2` / `value3` | Fully understood | Decoded, never read by any of 114 variant-getter call sites in the binary — a complete "consumed but unused" finding. | `field-semantics.md` |
 | `stat_value` | `int32` / `int64` / `double_bits` / `string` | Fully understood | Live only when `type_tag` selects it (a Hermes variant, not four parallel fields). | `field-semantics.md` "A value is a variant"; jump table `0x13cd030` |
 | `stat_value` | `type_tag` | Fully understood | Discriminator; must be 1 (32-bit integer live) to be read at all on this path. | `field-semantics.md`; `0x1397544` |
+| `leaderboard_board` | `statistic` / `part` | Fully understood | Game logic — the pair is the board: the statistic is the menu (11 RANKED, 10 PLAYER, 3/13/23/33 the templar-grade children) and the part the ranked column, from `ReadPlayerStats`'s own identifier set. | `leaderboards.md` "The leading pair"; observed on every board of both menus 2026-08-24 |
+| `read_stats_leaderboard_by_range_request` | `first_rank` / `count` | Fully understood | Game logic — a 1-based rank window. It is the screen broker's fetch window, not the visible page: the 10-row page is padded to `[start−10, start+count+9]`, which is why the observed call asks for 20. A short reply is safe on this method. | `leaderboards.md`; `0x265898`/`0x26522c` |
+| `read_stats_leaderboard_by_range_request` | `unknown_a` / `unknown_b` | **Completely unknown** | Always zero — the client's wrappers hard-zero them on every path — and no reader was found; what a non-zero value would select is not determined. | disc `0x13cf1b8`/`0x13cf3fc` |
+| `read_stats_leaderboard_by_range_for_player_request` | `player_name` | Fully understood | Game logic — whose window: the reply is anchored on this player's rank, and the client scrolls to their row. | `leaderboards.md` "The ME button"; `0x2658e8` |
+| `read_stats_leaderboard_by_range_for_player_request` | `count` | Fully understood | Game logic — 1 is the board-opening "this player's row"; more is the ME window, the page size plus 20, and the reply must cover the player's page to its end or the client's broker deadlocks on its own in-flight flag. | `leaderboards.md`; `0x265508`, `0x265238`, `0x277138` |
+| `read_stats_leaderboard_by_range_for_player_request` | `unknown_a` / `unknown_b` | **Completely unknown** | Same hard-zeroed pair as method 4's; meaning not determined. | disc `0x13cf1b8`/`0x13cf3fc` |
+| `read_stats_leaderboard_by_player_names_request` | `num_queries` / `queries` | Fully understood | Game logic — the board(s) to rank the named set on; every observed request names exactly one, and what several would mean for the single trailing total is not determined. | `leaderboards.md`; capture 2026-08-24 |
+| `read_stats_leaderboard_by_player_names_request` | `names` | Fully understood | Game logic — the player and their friends, resolved client-side; the server ranks only this set. | `leaderboards.md`; capture 2026-08-24 |
+| `read_stats_leaderboard_response` | `num_rows` / `rows` | Fully understood | Game logic — the ranked window, one `stat_container` per row, contiguous in rank: the ME completion places the window from row 0's rank plus the row count alone. | `leaderboards.md`; dispatcher case `0x14f1668`, `0x276e84`–`0x276ea8` |
+| `read_stats_leaderboard_response` | `board_total` | Fully understood | Game logic — total rows on the board, and the ceiling the ME completion clamps its recorded coverage against; on a by-player reply it must reach the last rank served. Upgraded from the earlier proximity inference. | `leaderboards.md` "The trailing u32"; `0x276e9c` |
 | `contact_sessions_request` | `session_type` | Believed to be understood | Plausibly filters which session type to check contacts against; no consuming address cited. | `services.md` §ContactsExtensions (shape only) |
 | `contact_sessions_request` | `names` | Fully understood | Contact account names to check. | `services.md`; `.ksy` |
 | `contact_session` | `name` | Fully understood | Account name the client `strcmp`s to match against its own contact list. | `0x154ef10`/`0xbb4ca8` |
@@ -444,19 +467,21 @@ checksum confirmed against all 37 chunks. This is the same shape as the containe
 
 ---
 
-**Out of this document's scope: calls with no `.ksy` body at all.** `Protocol(0x73)` method 1,
-and `HermesPlayerStats` methods 4 and 5, are observed on the wire but have never had a request or
-response structure decoded for them, so there is no row to place them in below — this file only
-sorts *parsed* fields, and none of these three calls have been parsed. See
-`findings-log.md`'s "Protocol `0x73`" and "`HermesPlayerStats` methods 4 and 5" sections for what was
-captured and why each is still unresolved at the method level, not just the field level.
+**Out of this document's scope: calls with no `.ksy` body at all.** `Protocol(0x73)` method 1 is
+observed on the wire but has never had a request or response structure decoded for it, so there is
+no row to place it in below — this file only sorts *parsed* fields. See `findings-log.md`'s
+"Protocol `0x73`" section for what was captured and why it is still unresolved at the method
+level. `HermesPlayerStats` methods 4 and 5 used to sit in this note; they were identified,
+implemented and given `.ksy` bodies (with method 6) on 2026-08-24 and now have rows above.
 
 ## The completely-unknown punch list
 
 Every field across all seven files with no purpose documented anywhere — the existing docs either
-say nothing, or say outright that the field is unresolved. Twelve fields remain, of the original
-eighteen; the six struck through below were resolved or moved to believed-to-be-understood in the
-2026-08-22 binary-reading pass (see `field-semantics.md`).
+say nothing, or say outright that the field is unresolved. Fourteen entries: twelve remain of the
+original eighteen (the six struck through below were resolved or moved to
+believed-to-be-understood in the 2026-08-22 binary-reading pass, see `field-semantics.md`), plus
+two added 2026-08-24 with the leaderboard bodies — new fields arriving already-unknown, not old
+ones regressing.
 
 | # | File | Type.Field | What's missing |
 |---|---|---|---|
@@ -478,6 +503,8 @@ eighteen; the six struck through below were resolved or moved to believed-to-be-
 | 10 | `rmc_bodies.ksy` | `get_rewards_request.identifier` | No purpose, no characterized value at all. **Live-capture candidate**: no DDL tree for `UplayWin` exists anywhere (confirmed), no distinct allocation-tag string for the request builder was found, and a 2026-08-22 address hunt for it turned up only a coincidental false positive in unrelated floating-point code. Needs the string varied against a live client. |
 | 11 | `rmc_bodies.ksy` | `contact_session.unknown_flag` | The `.ksy`'s own comment calls this unrecoverable from this build. Re-checked 2026-08-22 (the cited `push_back` copy site, `0x1b0eb14`, is confirmed to be a plain generic element copy and nothing more specific) — the existing "unrecoverable" assessment holds. Not a live-capture candidate: the byte is never inspected by any code, so no observable client behaviour could ever depend on its value. |
 | 12 | `npticket.ksy` | `field 7 (domain)` | Example value only (`"un"`), no explanation — checked against RPCN's own ticket issuer too, which hardcodes the identical value with no comment beyond the field name. Both static avenues (this game's own DDL tree, RPCN) are exhausted; not re-attempted this pass per the brief. |
+| 13 | `rmc_bodies.ksy` | `read_stats_leaderboard_by_range_request.unknown_a/unknown_b` | Hard-zeroed by the client's thin wrappers on every path (disc `0x13cf1b8`/`0x13cf3fc`); the wrappers prove the slots exist and prove nothing can vary them from this build, so no observable behaviour can ever depend on them. Not a live-capture candidate for the same reason `contact_session.unknown_flag` is not. |
+| 14 | `rmc_bodies.ksy` | `read_stats_leaderboard_by_range_for_player_request.unknown_a/unknown_b` | Same pair, same wrappers, same assessment as #13. |
 
 Nothing in `prudp_packet.ksy`, `rmc_message.ksy`, `cxb_archive.ksy` or `scimitar_container.ksy` is
 completely unknown — the transport and framing layers were nailed down early and hard, per
@@ -494,7 +521,6 @@ list is in the per-file tables above.
 | `quazal_types.ksy` | `gathering.participation_policy` | Names are the PC reference server's; only two of six values (1, 9) are confirmed as what the client itself writes |
 | `quazal_types.ksy` | `session_attribute 0x6d required_free_slots` | The `.ksy` itself flags the name as possibly inverted |
 | `quazal_types.ksy` | `session_attribute 0x67 match_quality_axis_4` | Role (fourth match-quality axis) is evidenced; the data it actually carries could not be identified — no allocation tag, no vtable name |
-| `rmc_bodies.ksy` | `stat_container.player_name` | Plausible from name and type; no address citation |
 | `rmc_bodies.ksy` | `get_rewards_request.offset/count/kind` | Purpose inferred from the one observed value each (0, 100, `"Code"`); never varied to confirm |
 | `rmc_bodies.ksy` | `news_channel_response.channel/name/locale/subscribable` | Values explicitly "taken from the reference server," not from this game's binary or a capture |
 | `rmc_bodies.ksy` | `sce_np_id.padding/unknown_opt/reserved` | Byte layout and Sony-assigned field roles confirmed against RPCS3's own `SceNpId` reconstruction, not this game's binary — nothing in this game's own client was found reading any of the three individually |
