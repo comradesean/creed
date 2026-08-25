@@ -1809,3 +1809,43 @@ anything a server can reach.
 
 The producer is still unnamed. Every question the Appendix G recipe was written to answer has now
 been answered; this is the one it could not.
+
+## The rung plan is served XML — 2026-08-25
+
+The producer is found, and it reverses two of this project's conclusions.
+
+A write breakpoint on the plan (RPCS3 memory breakpoints, which need an interpreter decoder and the
+multiplayer ELF booted directly so the breakpoint is armed before startup runs) stopped in a routine
+carrying `GBrick_Matchmaking` on its stack. That led to a family at `0x1713b10`–`0x1713f60` operating
+on a 12-byte vector at `object+0x20` and a 48-byte one at `object+0x2C` — the task's own layout:
+
+- `0x1713d64` is the plan's **clear**: reserve down, then mask the packed word with `0xC000FFFF`,
+  which zeroes the count and keeps the capacity. This is the write that fired the breakpoint.
+- `0x1713dc8` is the **append**: read the packed word, extract count and capacity, increment, write
+  it back, then `data + count×12 − 12` and initialise the element — including `li r0,-1` /
+  `stw r0,4(r9)`, which is step 2's `LevelRangeMinus`.
+
+The clear's only caller, `0x69117c`, is inside an attribute parser at `0x691114` that compares UTF-16
+names through `0x39764`. Those names sit at `0x1CEF7D8`ff: **`SearchParams`, `step`, `Language`,
+`Region`, `Level`, `LevelRangeMinus`, `LevelRangePlus`, `UseNat`, `value`.**
+
+`<SearchParams>` is a child of `<GBrick_Matchmaking>` in `gamemode_wanted_2.xml` — a file **this
+server serves** — and its four `<step>` elements reproduce the console's 48 bytes exactly, including
+the `-1`/`+1` of step 2. It is the only gamemode document with such a block, in either archive, which
+is why one ladder governs every mode. A scan of the installed game data found `SearchParams` nowhere
+but inside the executable itself, as the parser's own attribute name: the served archive is the only
+possible source, which is also why a standalone ELF boot with no server never reached the append at
+all.
+
+**Two conclusions are hereby withdrawn.** "No served value reaches the plan" and "the ladder's shape
+is not a lever this server holds" are both false. The rung count is the number of `<step>` elements;
+band widths are `LevelRangeMinus`/`LevelRangePlus`; country and language filtering are one attribute
+each. The earlier scan missed it because it looked for ladder-shaped *numbers* and for a compiled-in
+table rather than for an XML element — and a grep during this session that would have caught it
+failed silently, because these archive files are CRLF and `grep` treats them as binary without `-a`.
+**Use `grep -a` on `runtime/assets/gamesettings/`.** That one flag cost this hunt a full detour.
+
+**A bonus identification.** `0x67` was on the "emitted, purpose unidentified" list. It is the
+**language** filter, emitted when a rung's `Language` attribute is true. It has never appeared on the
+wire because every served step sets `Language="false"` — and `Region="false"` likewise explains the
+absent country attribute `0x68`.

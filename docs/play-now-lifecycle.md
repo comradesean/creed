@@ -332,6 +332,83 @@ The wire agrees independently: bytes `+1` and `+2` are zero in all four entries,
 emits `0x67` or the country attribute `0x68` — and no search this server has logged has ever carried
 either. Two records taken by completely different means, agreeing field for field.
 
+### Where the plan comes from — this server sends it
+
+**The four entries are parsed out of the gamemode document this server serves.** Inside
+`<GBrick_Matchmaking>` in `gamemode_wanted_2.xml` there is a `<SearchParams>` block, and it is the
+rung plan verbatim:
+
+```xml
+<GBrick_Matchmaking … >
+  <SearchParams>
+    <step>
+      <Language value="false"/>  <Region value="false"/>  <Level value="true"/>
+      <LevelRangeMinus value="0"/>  <LevelRangePlus value="0"/>  <UseNat value="true"/>
+    </step>
+    <step>
+      <Language value="false"/>  <Region value="false"/>  <Level value="true"/>
+      <LevelRangeMinus value="-1"/>  <LevelRangePlus value="+1"/>  <UseNat value="true"/>
+    </step>
+    <step>
+      <Language value="false"/>  <Region value="false"/>  <Level value="false"/>  <UseNat value="true"/>
+    </step>
+    <step>
+      <Language value="false"/>  <Region value="false"/>  <Level value="false"/>  <UseNat value="true"/>
+    </step>
+  </SearchParams>
+</GBrick_Matchmaking>
+```
+
+Four `<step>` elements; four entries; four searches. Each attribute is one field of the 12-byte
+descriptor:
+
+| XML attribute | Entry field | Effect on the rung's query |
+|---|---|---|
+| `UseNat` | byte `+0` | selects the `0x72` variant |
+| `Language` | byte `+1` | emits `0x67` — **this is what `0x67` is** |
+| `Region` | byte `+2` | emits the country attribute `0x68` |
+| `Level` | byte `+3` | true → banded with the two ranges; false → `0x69=0`, `0x6A=6` |
+| `LevelRangeMinus` | word `+4` | lower bound is `band − this` |
+| `LevelRangePlus` | word `+8` | upper bound is `band + this` |
+
+Every served step sets `Language="false"` and `Region="false"`, which is exactly why no search this
+project has captured has ever carried `0x67` or `0x68`.
+
+**How it was found (2026-08-25).** A write breakpoint on the plan stopped in a routine holding
+`GBrick_Matchmaking` on its stack, in a family of functions at `0x1713b10`–`0x1713f60` operating on a
+12-byte vector at `object+0x20` and a 48-byte one at `object+0x2C` — the task's layout. `0x1713d64`
+is the plan's *clear*: it reserves down and masks the packed word with `0xC000FFFF`, zeroing the
+count. `0x1713dc8` is the *append*: it increments the count, writes the packed word back, computes
+`data + count×12 − 12` and initialises the new element (including the `li r0,-1; stw r0,4(r9)` that
+is step 2's `LevelRangeMinus`). The clear's only caller, `0x69117c`, sits inside an attribute parser
+at `0x691114` that compares UTF-16 names via `0x39764` — and those names, read out of the binary at
+`0x1CEF7D8`ff, are `SearchParams`, `step`, `Language`, `Region`, `Level`, `LevelRangeMinus`,
+`LevelRangePlus`, `UseNat`, `value`.
+
+**Only `gamemode_wanted_2.xml` carries a `SearchParams` block** — in both catalogued archives. One
+ladder therefore governs every mode, which is why the same four rungs appear whatever the player
+picked.
+
+**This is a lever this server holds**, and the levers are direct:
+
+| To change | Edit |
+|---|---|
+| how many searches a burst makes | the number of `<step>` elements |
+| how quickly banding is dropped | move `Level="false"` to an earlier step |
+| how wide a banded rung searches | `LevelRangeMinus` / `LevelRangePlus` |
+| whether country or language filter at all | `Region` / `Language` |
+
+For a sparse server the interesting edit is the first two: fewer steps means a shorter burst before
+the client hosts, and dropping `Level` at step 1 means the very first search is unbanded. Neither has
+been tried; both are one archive rebuild away.
+
+**Corrections this overturns.** Two statements elsewhere in this project were wrong and are now
+fixed: that "no served value reaches the plan", and that "the ladder's shape is not a lever this
+server holds". The scan that produced the first of those searched the archives for *ladder-shaped
+numbers* and for a compiled-in table, and never looked for an XML element — and a follow-up grep that
+would have caught it failed silently because these archive files are CRLF and `grep` treated them as
+binary without `-a`.
+
 **The template theory is dead.** The constructor's 12-byte literal at `task+0x318` read
 `01 01 01 01 00 00 00 00 00 00 00 00` on the same console — the `{1,1,1,1,0,0}` it writes at
 `0x15d460` — and entry 1 is `01 00 00 01 …`. The template is not what gets copied in. Nor is any of
@@ -359,8 +436,9 @@ burst runs **exactly as many searches as the plan has entries**. Four observed s
 of four entries — which is also what produces the observed band sequence `4/4 → 5/5 → 0/6 → 0/6`, a
 shape the disc build's compiled table cannot make.
 
-> **Decision 5 — how hard to widen the search?** Entirely the client's, from a plan built in memory.
-> **This server does not control the rung count**, and no served value changes it.
+> **Decision 5 — how hard to widen the search?** **This server's, entirely.** The plan is built by
+> parsing a `<SearchParams>` block out of the gamemode document this server sends; the rung count is
+> the number of `<step>` elements in it. See "Where the plan comes from" below.
 
 ### The counter ladder, which survives as a fallback
 
@@ -904,7 +982,9 @@ the task `0x50a3d720` — so an address beginning `0x50…` is normal here and n
 
 - Whether the Flash layer re-issues `PlayNow` during a long cycle, redrawing the mode.
 - Which integer in the UI state cell (`[0x23B4748]+24`) renders which of the three messages.
-- `0x67`, `0x6B`, `0x70`: emitted, purposes unidentified.
+- `0x6B`, `0x70`: emitted, purposes unidentified. (`0x67` **is identified**: it is the language
+  filter, emitted when a rung's `Language` attribute is true — see §5. It has never been seen on the
+  wire because every served `<step>` sets `Language="false"`.)
 - The merge timer field mapping (inferred from timing).
 - What a server is *supposed* to do differently with the queryMode values — this server reads the
   word and ignores it; how Ubisoft's backend varied its matching by `SearchStrategy` (the 1/2
@@ -913,36 +993,8 @@ the task `0x50a3d720` — so an address beginning `0x50…` is normal here and n
   `FindSessionRequest` (§2), and that path's behaviour.
 - The exact call site issuing the pre-search `RetrieveGameSessionFromContact` (ruled out of PLAY
   NOW's flow at the dispatcher level; not pinned to `updateFriendsSequence`).
-- **What fills the rung plan.** §5 establishes that the ladder's length is the number of entries in
-  the task's rung-plan vector, and that four were present. The code that *appends* those entries was
-  not found: its constructor `0x15d2ac` initialises the vector **empty** (`0x15d2ec`), and the
-  destructor tears down 12-byte entries. The re-issue branch (`0x163120`) and the request execute
-  (`0x15f998`) were both walked and neither writes it. **The search window is now much smaller:**
-  the console read of 2026-08-25 (§5, Appendix G read 1) found four entries already in the embedded
-  task at the entry to the press handler `0x1248d8`, so the appending happens at or before the
-  coordinator's construction — **`0x115654` and what it calls is where to look**, not the
-  press-to-search path this bullet used to point at. A second static pass over the 01.05 build with
-  that narrower window ruled out more ground without finding it: the plan is never addressed
-  coordinator-relative (no reference anywhere to `+0xC10`/`+0xC14`), so the producer holds a task
-  pointer and is either one of the task's own methods or a generic helper; every `addi rX,rY,32`
-  inside the task's code (`0x15f5a0`–`0x15f808`, `0x161e74`–`0x162c18`, `0x164554`–`0x164e00`) is a
-  32-byte stride walking the session attribute list for keys `0x6E`/`0x6C`/`0x65`/`0x70`, not the
-  plan; the 12-byte reserve `0x160a4e8` has only three callers in the whole binary (`0x15d594`,
-  `0x6914ec`, `0x1713db0`); and the coordinator-relative sites at `0x1168c4`, `0x116a04` and
-  `0x116b74` build delegate objects that store the task pointer at their `+0x40`. The count is also
-  never bumped in place — the `addis rX,rY,1` that adding one to a high-halfword count would produce
-  appears nowhere in the matchmaking range — so the plan is filled wholesale by something that *sets*
-  the count rather than incrementing it. That fits the reflection/serialisation machinery, already the
-  leading hypothesis and the one constant-based searching cannot reach. **The cheap way forward is
-  live, not static** — see Appendix G.
-- **What appends the plan's four entries.** *(The entries themselves are now known verbatim — §5.
-  What is missing is only the code that writes them.)* Not found, after a whole-binary search: no 12-byte
-  `mulli`, no other 12-byte reserve or resize touching the task, no 12-byte memcpy, and no inline
-  append idiom writing a 12-byte stride. The task's constructor only zeroes the header and reserves
-  capacity 10. One suggestive artefact: the constructor writes a 12-byte literal `{1,1,1,1,0,0}` to
-  `task+0x318` (`0x15d460`), which read as a rung descriptor is exactly a first-rung shape — a
-  template something may copy. Remaining hypotheses: the generic reflection machinery, or a helper
-  taking the element size in a register, which constant-based searching cannot find.
+- ~~**What fills the rung plan.**~~ **Answered 2026-08-25**: the `<SearchParams>` block of the
+  gamemode document this server sends. See §5, "Where the plan comes from".
 - **Which task instance is live.** Still open, but narrowed: the embedded instance at coordinator
   `+0xBF0` carries a filled plan (`0x0004000A`, read 2026-08-25), and so did the separately-allocated
   task seen at `0x15f0d4` on the earlier boot. So both are filled; which one the ladder actually
