@@ -521,12 +521,26 @@ The fixture that produced the middle timeline is `ACB_FAKE_SESSIONS` (see
 to match what it asked for. They cannot be joined — the hosts do not exist — which is exactly what
 makes each attempt fail and the cycle run.
 
-It is off unless set, capped, and warned about at startup and on every search. **Invented sessions
-are appended after real ones**, but the client only attempts `MaxSessionToTry` candidates, so more
-than four phantoms will crowd out a genuine player. Turn it off before real play.
+It is off unless set, capped, and warned about at startup and on every search.
+
+**Invented sessions are served ahead of the real ones**, which is deliberate: the client's attempt
+machinery is what the fixture exists to exercise, so the phantoms have to be what it walks. That
+makes the count load-bearing. The client attempts only `MaxSessionToTry` candidates — **five**, in
+the served archive — so:
+
+| Setting | What the client sees |
+|---|---|
+| 4 | four phantoms, then exactly one attempt left for a real session |
+| 5 or more | five phantoms; **a real player is never reached** |
+| off | real sessions only |
+
+Four is therefore the setting to use when a second console is also queued. Turn it off before real
+play.
 
 To watch a merge: two consoles on the **same** mode (re-enter until the draws agree), pressed within
 about a second of each other so neither sees the other's session, then left alone for ~30 seconds.
+The merge timeline in Appendix D was recorded with the fixture at 4; the real session was the fifth
+candidate, and the merge found it.
 
 ## Still not determined
 

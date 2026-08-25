@@ -34,6 +34,13 @@ import (
 //
 // It is off unless ACB_FAKE_SESSIONS is set, it is never on by accident, and it
 // belongs in a diagnostic session rather than in anything a player touches.
+//
+// **The invented sessions are served ahead of the real ones.** That is the
+// point -- the client's attempt machinery is what this exercises, so the
+// phantoms must be what it walks -- and it makes the count load-bearing rather
+// than cosmetic: the client attempts only MaxSessionToTry candidates, five in
+// the served archive, so four phantoms leave exactly one attempt for a genuine
+// session and five or more crowd a real player out entirely.
 
 // EnvFakeSessions names the setting that turns the fixture on and says how many
 // sessions to invent per search. Unset or zero disables it entirely.
@@ -57,9 +64,10 @@ const EnvFakeSessions = "ACB_FAKE_SESSIONS"
 // the connection down with it.
 //
 // Note that the client will not look at most of them: it stops after
-// MaxSessionToTry candidates, which the served archive sets to 5. A large list
-// tests the reply's size and the client's handling of it, not more join
-// attempts.
+// MaxSessionToTry candidates, which the served archive sets to 5, and these are
+// served ahead of any real session. A large list tests the reply's size and the
+// client's handling of it -- not more join attempts, and not alongside a real
+// player, who would never be reached past five phantoms.
 const MaxFakeSessions = 500
 
 // fakeHostPIDBase is where invented host principals start.
