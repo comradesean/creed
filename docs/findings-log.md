@@ -1832,10 +1832,13 @@ names through `0x39764`. Those names sit at `0x1CEF7D8`ff: **`SearchParams`, `st
 `<SearchParams>` is a child of `<GBrick_Matchmaking>` in `gamemode_wanted_2.xml` — a file **this
 server serves** — and its four `<step>` elements reproduce the console's 48 bytes exactly, including
 the `-1`/`+1` of step 2. It is the only gamemode document with such a block, in either archive, which
-is why one ladder governs every mode. A scan of the installed game data found `SearchParams` nowhere
-but inside the executable itself, as the parser's own attribute name: the served archive is the only
-possible source, which is also why a standalone ELF boot with no server never reached the append at
-all.
+is why one ladder governs every mode. A standalone ELF boot with no server never reached the append
+at all, which is the behaviour that follows if the archive is the only source.
+
+*(A scan of the installed game data was also run and reported `SearchParams` nowhere but in the
+executable. Treat that as weak: it searched raw bytes, and the game's containers are compressed, so
+it could not have found the string even if it were there. The archive evidence above does not depend
+on it.)*
 
 **Two conclusions are hereby withdrawn.** "No served value reaches the plan" and "the ladder's shape
 is not a lever this server holds" are both false. The rung count is the number of `<step>` elements;
@@ -1908,3 +1911,28 @@ nowhere in the disc executable in any encoding — they exist only in 01.05. So 
 ladders" difference this project chased for weeks is not a changed compiled table at all: the update
 *added the parser*. The 1.0 archive carries the block; the 1.0 client cannot read it, leaves its plan
 empty, and falls through to the six-rung counter ladder.
+
+### Grepping a settings archive proves nothing — 2026-08-25
+
+Twice in one session a search for `SearchParams` came back empty and was believed. Both were method
+failures, and the pair is worth recording because they fail in opposite ways:
+
+1. **Grepping the `.cxb` directly.** Blocks are compressed, so a plaintext search finds nothing
+   whether the string is present or not.
+2. **Decompressing with the wrong framing.** A hand-rolled reader that took a 4-byte length and
+   decompressed once returned 3261 bytes of valid-looking XML from a 9792-byte document — a *partial*
+   block that parsed fine and simply lacked the tail where `<SearchParams>` lives. Silent truncation
+   is worse than an error, because the result looks like an answer.
+
+The correct reader is `scimitar.ParseHeader` followed by `Container.Payload()`, which is what the
+client does. `cmd/tools/internal/cxbpeek` now wraps it and takes either an archive or a block
+directory, building the latter exactly as the server does at startup, so "what is in this file" and
+"what will we actually serve" are the same command.
+
+Checked with it: the PS3 1.0 tree, the PS3 01.05 tree and the PC 1.05 `.cxb` all carry an identical
+9792-byte `gamemode_wanted_2` with `<SearchParams>` and four `<step>` elements. The server's own
+build preserves it byte-for-byte, nested elements included — so the ladder this project spent weeks
+attributing to the client is, verifiably, in the file this server hands over.
+
+Add to the earlier lesson about `grep -a` on CRLF documents: **do not grep archives at all — decode
+them.**

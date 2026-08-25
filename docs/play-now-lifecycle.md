@@ -383,6 +383,15 @@ at `0x691114` that compares UTF-16 names via `0x39764` — and those names, read
 `0x1CEF7D8`ff, are `SearchParams`, `step`, `Language`, `Region`, `Level`, `LevelRangeMinus`,
 `LevelRangePlus`, `UseNat`, `value`.
 
+**Verified end to end, not assumed.** The block survives into what this server actually sends: built
+from the XML tree the way the server builds it at startup, `gamemode_wanted_2` decompresses to 9792
+bytes — byte-for-byte its source document — with the `<SearchParams>` block and all four `<step>`
+elements intact. `cmd/tools/internal/cxbpeek` does that check on either a built archive or a block
+directory. It is worth using rather than grepping: **archive blocks are compressed, so searching an
+archive file for a string finds nothing whether the string is there or not.** All three archives this
+project holds — the PS3 1.0 tree, the PS3 01.05 tree and the PC 1.05 `.cxb` served as-is — carry the
+identical 9792-byte document, `SearchParams` included.
+
 **The disc build cannot read any of this.** The strings `SearchParams`, `LevelRangeMinus` and
 `UseNat` appear nowhere in the disc executable, in any encoding — only in 01.05. So the disc client
 has no parser for the block, its plan stays empty, and it falls through to the compiled-in counter
