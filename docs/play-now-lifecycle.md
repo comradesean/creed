@@ -253,6 +253,32 @@ that session the coordinator was at `0x50a6b910` and the task at `0x50a3d720` �
 allocation `0x2E1F0` *below* it. Read the task pointer out of `r30` at `0x15f0d4` rather than
 computing it from the coordinator; hours were lost to that assumption.
 
+**The plan is reserved by the task's constructor** with a compiled-in capacity of **10**
+(`li r4,10` at `0x15d578`, through the 12-byte reserve specialisation `0x160a4e8`) — which is why the
+live count word reads `0x0004000A`: capacity 10 in bits 0–15, count 4 in bits 16–29. The capacity
+matching the constructor's own literal is independent confirmation that the observed field is the
+plan.
+
+**What a 12-byte entry means**, read from the query builder `0x15dfe4` (entry pointer in `r28` after
+`0x15e1a4`):
+
+| Byte / word | Effect on that rung's query |
+|---|---|
+| byte `+0` | non-zero selects the `0x72` variant via `task+0x32C` (`0x15e914`, `0x15e944`) |
+| byte `+1` | non-zero emits `0x67` (`0x15e7bc`) |
+| byte `+2` | non-zero emits country `0x68` (`0x15e7f8`) |
+| byte `+3` | non-zero → banded: `0x69 = band − [+4]`, `0x6A = band + [+8]` (`0x15e264`, `0x15e298`). **Zero → `0x69 = 0` and `0x6A = 6`, both hardcoded** (`0x15e6c8`, `0x15e6fc`) |
+
+That last row is the observed `0/6 → 0/6`: the third and fourth entries carry byte `+3` zero, while
+the first two carry it set with small radii, giving `4/4` and `5/5`.
+
+**The band table is compiled in, not served.** The player's band comes from thresholds at
+`0x2132DBC`ff — initialised data in the ELF holding `0–5, 6–10, 11–20, 21–40, 41–50, 51–1000`, six
+bands numbered 0–5, which is why the unbanded rung's upper bound of 6 is a one-past sentinel.
+`globalparams.xml`'s `PlayerLevel_Step1..4` (5/10/20/50) mirror those numbers exactly; whether the
+archive parser overwrites that table is **not determined**, and is the one remaining route by which a
+served value could reach the band arithmetic.
+
 **When the plan is non-empty it replaces the counter entirely.** The issue routine checks the count
 (`0x15ea1c`–`0x15ea34`); if non-zero it bypasses the inline criteria construction and calls the
 query builder `0x15dfe4`, which indexes the plan by the pass index at task `+0x160`
@@ -468,7 +494,8 @@ unroutable range fail faster than real addresses.
 |---|---|---|
 | Which modes can be drawn | `gamemodemanagermulti.xml` mode list, `PlayNowMinimumLevel` | The pool decision 2 draws from |
 | **`MergeSystem`** | `communityinfo.xml` | Whether lobbies merge at all, **and** whether a PLAYER MATCH queue searches once or exhausts its ladder (§4) |
-| `PingLimit`, `LevelIncrease`, `RegionActivate`, `LanguageActivate` | `communityinfo.xml` | Latency ceiling on join candidates; the ladder's band radius; two rung gates. See Appendix B |
+| `PingLimit` | `communityinfo.xml` | Latency ceiling when choosing which returned session to attempt |
+| `LevelIncrease`, `RegionActivate`, `LanguageActivate` | `communityinfo.xml` | **Inert on this build** — all three are read only by the fallback ladder, which the rung plan displaces. See Appendix B |
 | `SearchStrategy` | `<GameMode>` attribute | Shifts the `queryMode` word the client sends |
 | `SearchExpirationTime`, `MaxSessionToTry`, blacklist times | `<GameMode>` attributes | How long the join phase lasts and how many candidates it tries |
 | `TimeBeforeMergingSession`, `BaseTimeBetweenSearch`, `PlayerDelayBetweenSearch`, `RandomMaxTime` | `GBrick_Matchmaking` | The merge cadence |
@@ -596,7 +623,7 @@ offset `0x1cd6e88`) onto a 24-byte singleton at `[0x23852b0]`, reached through t
 | **`MergeSystem`** | `+12` | Two jobs: it gates **merging** itself, and it sets **PLAYER MATCH's search flavour** (§4) | merge gate `0x6a6554`–`0x6a6560`; flavour `0x122d18` |
 | `TrackingActivation` | `+16` | not identified | — |
 | **`PingLimit`** | `+18` | A ceiling on latency when choosing which returned session to attempt | join chooser `0x164a50` |
-| **`LevelIncrease`** | `+20` | The **radius** the expansion ladder widens the level band by | `0x15f428`/`0x15f464` |
+| `LevelIncrease` | `+20` | The radius the **fallback** ladder widens the level band by — read at `0x15f428`/`0x15f464`, inside the inline criteria builder reached only when the rung plan is empty. **On this build the plan is never empty, so nothing reads it** | `0x15f428` |
 | **`RegionActivate`** | `+21` | Gates a specific rung of the ladder | `0x15f0e8` (at counter 1) |
 | **`LanguageActivate`** | `+22` | Gates another rung | `0x15f348` (at counter 4) |
 
@@ -794,6 +821,16 @@ the task `0x50a3d720` — so an address beginning `0x50…` is normal here and n
   (`0x163120`) and the request execute (`0x15f998`) were both walked and neither writes it. **Next
   step:** breakpoint the ladder (Appendix G), take the task from `r30`, and work back from there —
   the entries exist by the first search, so whatever appends them runs between the press and it.
+- **What appends the plan's four entries.** Not found, after a whole-binary search: no 12-byte
+  `mulli`, no other 12-byte reserve or resize touching the task, no 12-byte memcpy, and no inline
+  append idiom writing a 12-byte stride. The task's constructor only zeroes the header and reserves
+  capacity 10. One suggestive artefact: the constructor writes a 12-byte literal `{1,1,1,1,0,0}` to
+  `task+0x318` (`0x15d460`), which read as a rung descriptor is exactly a first-rung shape — a
+  template something may copy. Remaining hypotheses: the generic reflection machinery, or a helper
+  taking the element size in a register, which constant-based searching cannot find.
+- **Which task instance is live.** `0x115654` constructs one at coordinator `+0xBF0`, so that
+  embedding is real; the task observed on the console was a separate allocation. Either a second
+  instance exists or the observed pair was not the embedded one — a single read settles it (below).
 - Whether **`MergeSystem` 2 or 3** is ever worth serving in a situation this project has not met.
   What they select is established (Appendix B); the judgement that 1 is right for a sparse server is
   *inferred* from the counts involved. (A trail through a keyed table at coordinator `+0x17C` was
