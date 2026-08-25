@@ -97,6 +97,42 @@ header on the 01.05 client. Whether the two builds differ or the constants belon
 field is **not determined** — but no reasoning should rest on 1 and 2, because the wire says 3 and
 4.
 
+### The searching screen is driven by results, and ours had none
+
+PLAY NOW's screen cycles SEARCHING FOR SESSIONS → ATTEMPTING TO JOIN SESSION → EXPANDING SEARCH
+CRITERIA for around thirty seconds against the retail service and for about six hundred milliseconds
+against this one. That difference was suspected for a long time to mean a phase was missing here.
+It does not. Those states are fed by search **results**: the client walks the returned list one
+candidate at a time, spends up to `SearchExpirationTime` on each, blacklists the failures and
+re-searches, giving up after `MaxSessionToTry` — all values this server itself serves in the
+gamemode documents. An empty list runs none of that machinery.
+
+The numbers behind the suspicion: across every log this project has kept, **4,154 searches came from
+a real console, and 8 of them had any session in existence to return**. Of those 8, none was
+wrongly rejected — the filter has never dropped a session it should have matched. The pool was
+simply empty.
+
+**Confirmed by experiment, 2026-08-25.** With `ACB_FAKE_SESSIONS` answering each search with a
+hundred invented sessions (see `internal/services/fakesessions.go`), the same client on the same
+build behaved as the retail recording does:
+
+```
+01:10:14.848  search, matched=100, queryMode=3   ┐  four rungs, ~5.7 s apart, staying
+01:10:20.530  search, matched=100, queryMode=3   │  pre-session throughout, where every
+01:10:26.161  search, matched=100, queryMode=3   │  search before this had been 165 ms
+01:10:31.912  search, matched=100, queryMode=3   ┘  apart -- one round trip, nothing to try
+01:10:37.548  creates its own session               22.7 s after the first search
+01:10:59.913  merge search resumes                  +22.4 s = TimeBeforeMergingSession + jitter
+```
+
+Retail's cycle ran ~28 s where ours ran 22.7 s. The gap is the probe timeout: the invented hosts sit
+on an unroutable private range and fail fast, where retail's candidates were real addresses that
+take longer to give up on. *Inferred from the timing, not measured.*
+
+**So the mode lock was never what kept this server's PLAY NOW short.** A populated pool produces the
+retail behaviour with no change to what this server sends. What a sparse server needs is the merge
+system below, not a relaxed filter.
+
 ### The criteria, field by field
 
 The request is `u32 A, u32 queryMode, u32 count, count × {u32 id, u32 value}`. `A` is hardcoded to 1
