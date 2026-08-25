@@ -1361,34 +1361,46 @@ Shop and Share differ in `config.xml` — Shop has two sub-items, Share has none
 that reaches the screen: `CarouselItem.addMenuItem` returns immediately when the item is deactivated,
 so both take the identical caption branch.
 
-## How a Uplay action completion would reach the server — still unobserved
+## How a Uplay action completion reaches the server
 
-Nothing in any capture has ever told this server that an action was completed. That is worth stating
-precisely, because it is the gap between the game tracking an action locally and the player being
-paid for it.
+**The game reports it, on `UplayWin` method 9**, and this was previously written up here as a read.
+That was wrong, and the correction matters because it is the whole mechanism.
 
-**Over RMC, the game only ever reads.** Every `UplayWin` call in every log is one of four methods:
-`GetRewards` (5), 7, 9 and `GetUserToken` (11). None of them reports anything: 7 and 9 both return a
-list of actions with their completed flags, 11 returns a token, and 5 returns rewards. The flags come
-*from the server*, so on the real service something else must have set them.
+**The action codes are the literal strings `"1"`, `"2"`, `"3"` and `"4"`.** `EBOOT.elf` builds the
+command line it launches the Uplay overlay with out of a run of adjacent string constants at
+`0x1c6ab20`:
 
-**Over REST, the overlay only ever reads too.** `SetAchievementCompleted` is the one handler in this
-repository that records a completion, and it has fired **zero** times.
+```
+"1"  "2"  "3"  "4"  "-actionscompleted=\""  ","  "\""  " -lng=%s"
+" -gameid=%s"  "d2f9d73de80e4e10971ff979e9d25649"  " -gamecode=%s"  "ACB"
+```
 
-An outside documentation set (`Phoenix-Assassins/acb-docs`) shows this service family does have
-completion-reporting methods — a `SetActionCompleted` taking a code and a culture, and list and
-encrypted variants beside it. **No call of that shape has ever been seen from this client.** Its
-numbering for the service also does not transfer: that set names method 9 `SetActionsCompleted`,
-and this client calls method 9 on every boot, in the same place in the sequence, on a save where
-nothing new completed, always with the same code — which is a read, whatever it is called elsewhere.
-The code it sends, `"1"`, is not an action code in the catalogue this server serves.
+Four codes, a separator and a pair of quotes to join them with, and a language. Method 9 carries
+exactly that pair — a list of those codes and a culture name — and the one body ever captured is
+`["1"], "en-US"`. Four codes is also exactly how many Uplay actions this title has.
 
-So the mechanism is not that no report exists; it is that **no report has ever been provoked**. The
-experiment is to complete a first-time Uplay action on the console and watch both logs. Every
-protocol the client is known to speak is now implemented, so an unfamiliar call will announce itself
-as `UNIMPLEMENTED` rather than being swallowed — and the most likely candidates are a `UplayWin`
-method id that has never appeared, or the overlay finally POSTing `SetAchievementCompleted`.
+**Why the earlier reading was wrong.** The grounds for calling it a read were that the call fires on
+every boot, in the same place in the sequence, on a save where nothing new had been completed, always
+with the same code. None of that distinguishes a read from a **catch-up sync**: actions can be
+completed offline, so a client has to re-announce its whole completed set at every login, and
+re-announcing an unchanged set looks precisely like this. The remaining objection — that `"1"`
+matched no action code in the catalogue — was worse, because the codes in that catalogue were this
+project's own invention rather than anything Ubisoft shipped.
+
+The server now records what the report carries. The same codes arrive every login, so each grant is
+made once and the call reports how many it was the first to credit.
+
+`runtime/assets/uplay/catalog.json` has been corrected to carry the real codes. **Which number is
+which action is not established** — the four are numbered in the order they already sat in, which is
+a guess — and the names, descriptions and awards in that file remain invented.
+
+### What is still unobserved
+
+A completion arriving for the *first* time. Every capture shows the same single code, so nothing has
+been seen to move. Two things would confirm the loop end to end: a code appearing in method 9 that
+was not there before, and the overlay's `SetAchievementCompleted`, which has still fired **zero**
+times. Completing a first-time Uplay action on the console and watching both logs is the experiment.
 
 The other channel worth watching at the same time is [`SinglePlayerStats`](services.md), `0x65`
 `WritePlayerStats`: it is the only call on which the single-player game reports its own progress, and
-if completion is derived server-side rather than reported, that is what it would be derived from.
+if any action is derived server-side rather than reported, that is what it would be derived from.

@@ -15,13 +15,29 @@
     "the disc) and ACBREWARD07 are not among them: the browser sells them and the",
     "game does not act on them.",
     "",
-    "ACTIONS ARE OUR OWN INVENTION. No list of ACB Uplay actions was recovered",
-    "from any binary, from the reference server, or from anything Ubisoft shipped.",
-    "The four below exist so that units can be earned rather than only granted,",
-    "and their names, descriptions and awards are made up. They are almost",
-    "certainly recoverable the same way the rewards were -- from video of the real",
-    "store's Actions page -- and replacing them is a change to this file and",
-    "nothing else. Until then, do not cite them as anything but ours."
+    "ACTION CODES ARE RECOVERED; the rest of each action is still ours.",
+    "",
+    "The codes are the literal strings \"1\", \"2\", \"3\" and \"4\". EBOOT.elf builds",
+    "the command line it launches the Uplay overlay with out of adjacent string",
+    "constants at 0x1c6ab20: \"1\" \"2\" \"3\" \"4\", then -actionscompleted=\" , and \" to",
+    "join them with, then -lng=%s. UplayWin method 9 carries that same pair -- a",
+    "list of those codes and a culture -- which is how the game reports what it",
+    "has already finished. Four codes is also exactly how many actions this title",
+    "has.",
+    "",
+    "WHICH number is which action is NOT established. The four are numbered here",
+    "in the order they already sat in, which is a guess and nothing more.",
+    "",
+    "The names, descriptions and awards below remain our invention. No list of ACB",
+    "Uplay actions was recovered from any binary, from the reference server, or",
+    "from anything Ubisoft shipped, and ACBACTION01..04 -- the codes these used to",
+    "carry -- appear in no binary at all. They are almost certainly recoverable the",
+    "same way the rewards were, from video of the real store's Actions page. Until",
+    "then, do not cite the names as anything but ours.",
+    "",
+    "gameCode AC_BH_PS3_LT_MULTI_A is also unconfirmed: it appears in no binary,",
+    "and the overlay launch line above passes -gamecode=ACB. Left alone for now",
+    "because nothing has been shown to match on it."
   ],
   "rewards": [
     {
@@ -46,8 +62,8 @@
     },
     {
       "code": "ACBREWARD03",
-      "name": "Armor of Altaïr",
-      "description": "Outfit Ezio in Altaïr's armor.",
+      "name": "Armor of Alta\u00efr",
+      "description": "Outfit Ezio in Alta\u00efr's armor.",
       "tokenCost": 20,
       "rewardTypeName": "Single Player",
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
@@ -56,8 +72,8 @@
     },
     {
       "code": "ACBREWARD04",
-      "name": "Altaïr's Robes",
-      "description": "Outfit Ezio in Altaïr's Assassin robes.",
+      "name": "Alta\u00efr's Robes",
+      "description": "Outfit Ezio in Alta\u00efr's Assassin robes.",
       "tokenCost": 20,
       "rewardTypeName": "Single Player",
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
@@ -96,7 +112,7 @@
   ],
   "actions": [
     {
-      "code": "ACBACTION01",
+      "code": "1",
       "name": "Welcome to the Brotherhood",
       "description": "Complete the first sequence.",
       "award": 20,
@@ -104,7 +120,7 @@
       "image": "Games/ACB/actions/action1.jpg"
     },
     {
-      "code": "ACBACTION02",
+      "code": "2",
       "name": "Recruit an Assassin",
       "description": "Rescue a citizen and recruit them into the Brotherhood.",
       "award": 20,
@@ -112,7 +128,7 @@
       "image": "Games/ACB/actions/action2.jpg"
     },
     {
-      "code": "ACBACTION03",
+      "code": "3",
       "name": "Rome Rebuilt",
       "description": "Renovate every shop in one district.",
       "award": 30,
@@ -120,7 +136,7 @@
       "image": "Games/ACB/actions/action3.jpg"
     },
     {
-      "code": "ACBACTION04",
+      "code": "4",
       "name": "First Blood",
       "description": "Win a multiplayer session.",
       "award": 40,

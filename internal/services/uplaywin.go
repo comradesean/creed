@@ -64,12 +64,10 @@ const (
 	// the rewards GetRewards then reports to the game.
 	MethodUplayWinUnknown7 = 7
 
-	// MethodUplayWinUnknown9 is asked by the game rather than the overlay, on
-	// the secure port during the boot sequence, between Privileges.GetPrivileges
-	// and GetRewards. It is routine: every session since it was first noticed
-	// has made the call, on the same save, with no reward granted in any of
-	// them. Neither a grant nor a fresh save summons it, though both were
-	// claimed to at different points.
+	// MethodUplayWinSetActionsCompleted is how the game tells the server which
+	// Uplay actions the player has already completed. It is asked by the game
+	// rather than the overlay, on the secure port during the boot sequence,
+	// between Privileges.GetPrivileges and GetRewards.
 	//
 	// Its body decodes exactly, with no bytes left over:
 	//
@@ -77,38 +75,33 @@ const (
 	//	0200 3100           "1"
 	//	0600 656e2d5553 00  "en-US"
 	//
-	// so the signature is a list of codes and a culture name. That pairing is
-	// the browser facade's own -- its REST templates take ?gCode= and
-	// {cultureName} together -- and the call sits directly before GetRewards,
-	// which is how the facade pairs actions with the rewards they unlock.
+	// so the signature is a list of action codes and a culture name.
 	//
-	// Its reply shape is no longer a guess. The arm at 0x13f638 reaches
-	// 0x3f898c, the same list reader method 7 uses, so it returns the same list
-	// of actions -- which is why it is now answered with the same list rather
-	// than the empty one it used to get.
+	// **The codes are the literal strings "1", "2", "3" and "4"**, and that is
+	// read out of the game's own binary rather than guessed. EBOOT.elf builds
+	// the command line it launches the Uplay overlay with out of a run of
+	// adjacent string constants at 0x1c6ab20:
 	//
-	// **It is read as a read, and an outside documentation set disagrees.**
-	// That set names method 9 of this service SetActionsCompleted, taking a
-	// list of completed action codes and a culture name -- which is the shape
-	// on the wire here, and would make this the completion report that nothing
-	// else in the capture ever sends. It was not adopted, because this
-	// client's own behaviour contradicts it: the call is made on every boot,
-	// in the same place in the sequence, on a save where nothing new has been
-	// completed, always with the same code. A completion report that fires
-	// unprompted every session and reports the same thing is not a completion
-	// report. The observed code "1" also matches no action code in the
-	// catalogue this server serves.
+	//	"1" "2" "3" "4" "-actionscompleted=\"" "," "\"" " -lng=%s"
+	//	" -gameid=%s" "d2f9d73de80e4e10971ff979e9d25649" " -gamecode=%s" "ACB"
 	//
-	// What that set does establish is that this service family has
-	// completion-reporting methods at all, in the SetActionCompleted shape --
-	// a code, a culture, and nothing else -- and that **no such call has ever
-	// been observed from this client**. That is the thing to watch for the
-	// first time an action genuinely completes; see docs/uplay.md.
+	// -- four action codes, a separator and quotes to join them with, and the
+	// language. That is the same pair this method carries, which is what says
+	// the list is completed actions and not something else that happens to be
+	// a list of strings. Four codes is also exactly how many Uplay actions this
+	// title has.
 	//
-	// The codes it asks with remain unexplained. The one observed was "1",
-	// which matches neither the content game code nor the catalog's, so they
-	// are logged and not filtered on.
-	MethodUplayWinUnknown9 = 9
+	// **It is a report, and this was previously recorded here as a read.** The
+	// grounds for that were that the call fires on every boot, in the same
+	// place, on a save where nothing new had been completed, always with the
+	// same code -- none of which distinguishes a read from a catch-up sync. A
+	// client that lets you complete actions offline has to re-announce the
+	// whole completed set at every login, and re-announcing an unchanged set is
+	// exactly what it would look like.
+	//
+	// The reply is the action list: the arm at 0x13f638 reaches 0x3f898c, the
+	// same list reader method 7 uses.
+	MethodUplayWinSetActionsCompleted = 9
 )
 
 // Unknown11Reply selected what method 11 answered with, back when its return
@@ -151,6 +144,14 @@ const (
 // in band -- the game simply re-asks here the next time it starts. So what this
 // returns has to come from the same place the overlay wrote to.
 type UplayWin struct {
+	// CompleteActions records the actions the game reports as finished and
+	// returns how many of them this call was the first to credit.
+	//
+	// The game re-reports its whole completed set at every login, so this is
+	// called with the same codes repeatedly and must be idempotent. When nil
+	// the report is logged and dropped.
+	CompleteActions func(ctx context.Context, account *rmc.Account, codes []string) (int, error)
+
 	// Rewards is served when there is no Lookup, and to players we cannot
 	// identify.
 	Rewards []UplayReward
@@ -252,15 +253,15 @@ func (u *UplayWin) Service() *rmc.Service {
 	return &rmc.Service{
 		Protocol: rmc.ProtoUplayWin,
 		Methods: map[uint32]rmc.MethodHandler{
-			MethodUplayWinGetRewards:   u.getRewards,
-			MethodUplayWinUnknown7:     u.unknown7,
-			MethodUplayWinUnknown9:     u.unknown9,
-			MethodUplayWinGetUserToken: u.unknown11,
+			MethodUplayWinGetRewards:          u.getRewards,
+			MethodUplayWinUnknown7:            u.unknown7,
+			MethodUplayWinSetActionsCompleted: u.setActionsCompleted,
+			MethodUplayWinGetUserToken:        u.unknown11,
 		},
 		Names: map[uint32]string{
-			MethodUplayWinGetRewards: "GetRewards",
-			MethodUplayWinUnknown7:   "Unknown7",
-			MethodUplayWinUnknown9:   "Unknown9",
+			MethodUplayWinGetRewards:          "GetRewards",
+			MethodUplayWinUnknown7:            "Unknown7",
+			MethodUplayWinSetActionsCompleted: "Unknown9",
 			// Named for what it is rather than what it might do. Calling it
 			// something plausible would make the logs read as though the
 			// method were understood.
@@ -363,7 +364,7 @@ func writeUplayActions(actions []UplayAction) []byte {
 // call is for is not established. Answering an empty list is a guess; the
 // justification is only that the previous behaviour was an error reply, and an
 // error is very unlikely to be right.
-func (u *UplayWin) unknown9(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+func (u *UplayWin) setActionsCompleted(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	r := qtypes.NewReader(req.Body)
 	n, _ := r.ListLen()
 	codes := make([]string, 0, n)
@@ -376,16 +377,28 @@ func (u *UplayWin) unknown9(ctx *rmc.Context, req *rmc.Message) ([]byte, error) 
 	}
 	culture, _ := r.String()
 
-	// The same list method 7 answers with. Which of the codes were asked for is
-	// logged rather than filtered on: they do not match the game code anything
-	// else here uses -- the one observed was "1" -- so filtering by them would
-	// be filtering by a value whose meaning is not established, and an empty
-	// list is a worse answer than a complete one.
+	// Record what the client says it has finished. Each code is reported on
+	// every login, so completing one twice must be harmless -- the store makes
+	// the grant once and says whether this call was the one that made it.
+	credited := 0
+	if u.CompleteActions != nil && len(codes) > 0 {
+		first, err := u.CompleteActions(ctx.Context(), ctx.Account, codes)
+		if err != nil {
+			ctx.Logger().Error("could not record completed uplay actions",
+				"peer", ctx.Peer, "codes", codes, "err", err)
+		} else {
+			credited = first
+		}
+	}
+
+	// The reply is the action list, which is the shape its reply reader
+	// expects. It is not filtered by the codes: the client is telling us what
+	// it has done, not asking about those specific actions.
 	actions := u.actions(ctx)
 
-	ctx.Logger().Info("uplay method 9 asked",
-		"peer", ctx.Peer, "codes", codes, "culture", culture, "answered", len(actions),
-		"note", "answered with the action list, which is the shape its reply reader expects")
+	ctx.Logger().Info("uplay actions reported complete",
+		"peer", ctx.Peer, "codes", codes, "culture", culture,
+		"newlyCredited", credited, "answered", len(actions))
 
 	return writeUplayActions(actions), nil
 }

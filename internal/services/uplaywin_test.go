@@ -358,3 +358,44 @@ func TestRewardsWithoutAnAccount(t *testing.T) {
 		t.Errorf("returned %d rewards, want 0", n)
 	}
 }
+
+// The game re-announces its whole completed set at every login, so the same
+// codes arrive over and over. Recording them must be driven by the report and
+// must survive being told twice.
+func TestSetActionsCompletedRecordsWhatTheGameReports(t *testing.T) {
+	var seen [][]string
+	u := NewUplayWin()
+	u.Actions = []UplayAction{{Code: "1"}}
+	u.CompleteActions = func(_ context.Context, _ *rmc.Account, codes []string) (int, error) {
+		seen = append(seen, codes)
+		return len(codes), nil
+	}
+
+	// The captured body: a list of one code "1", then the culture "en-US".
+	body, err := hex.DecodeString("01000000020031000600656e2d555300")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	router := rmc.NewRouter()
+	router.Register(u.Service())
+	for i := 0; i < 2; i++ {
+		if _, err := router.Dispatch(
+			&rmc.Context{Account: &rmc.Account{PID: 0x10000}},
+			&rmc.Message{
+				Protocol: rmc.ProtoUplayWin, MethodID: MethodUplayWinSetActionsCompleted,
+				IsRequest: true, CallID: uint32(i), Body: body,
+			}); err != nil {
+			t.Fatalf("Dispatch: %v", err)
+		}
+	}
+
+	if len(seen) != 2 {
+		t.Fatalf("recorded %d reports, want 2", len(seen))
+	}
+	for i, codes := range seen {
+		if len(codes) != 1 || codes[0] != "1" {
+			t.Errorf("report %d carried %v, want [1]", i, codes)
+		}
+	}
+}

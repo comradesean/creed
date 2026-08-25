@@ -963,6 +963,34 @@ func wireUplayWin(db *playerstore.Store, rewardCatalog *uplay.Catalog,
 			}
 			return uplayActions(rewardCatalog, completed), nil
 		}
+		// The game re-reports its whole completed set at every login, so this
+		// runs with the same codes repeatedly and the store makes each grant
+		// once. A code the catalogue does not know is counted as unknown
+		// rather than credited -- see docs/uplay.md on the codes.
+		uplayWin.CompleteActions = func(ctx context.Context, acct *rmc.Account, codes []string) (int, error) {
+			if acct == nil {
+				return 0, nil
+			}
+			account, found, err := db.AccountOf(ctx, acct.PID)
+			if err != nil || !found {
+				return 0, err
+			}
+			credited := 0
+			for _, code := range codes {
+				entry, known := rewardCatalog.Action(code)
+				if !known {
+					continue
+				}
+				first, err := db.UbiCompleteAction(ctx, account, code, entry.Award, time.Now().Unix())
+				if err != nil {
+					return credited, err
+				}
+				if first {
+					credited++
+				}
+			}
+			return credited, nil
+		}
 		uplayWin.Lookup = func(ctx context.Context, principal uint32) ([]services.UplayReward, error) {
 			account, found, err := db.AccountOf(ctx, principal)
 			if err != nil || !found {
