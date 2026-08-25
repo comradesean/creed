@@ -1936,3 +1936,39 @@ attributing to the client is, verifiably, in the file this server hands over.
 
 Add to the earlier lesson about `grep -a` on CRLF documents: **do not grep archives at all — decode
 them.**
+
+### The `MetaJoinSessionRequest` selector is the mode's `SessionType` — 2026-08-25
+
+Working through the open questions, one fell cleanly.
+
+§2 of the lifecycle document had recorded that PLAY NOW appends a `MetaJoinSessionRequest` instead of
+a `FindSessionRequest` when "the object tested at `0x124bbc` carries 1 at `+12`", with the object's
+identity unpinned. It is the **drawn game mode's `<GameMode>` descriptor**.
+
+The chain: at `0x1249d0` the handler calls `0x575ba8`, which walks the mode list and returns the
+entry whose `+0x44` equals its argument. `+0x44` is where the `<GameMode>` attribute parser stores
+`idGameMode` (`0x53e128`), so the argument is the drawn mode id and the result is that mode's
+descriptor. The field tested at `+0x0c` is where the same parser stores **`SessionType`**
+(`0x53e144`). So `SessionType="1"` selects the meta-session path.
+
+**It is unreachable on this archive.** All nine gamemode documents in the 01.05 tree and all four in
+the 1.0 tree carry `SessionType="0"` and `IdMetaSession="-1"`. The path has never been observed
+because no served mode enables it — and that makes it one more lever this server holds, should
+anyone want to explore where it leads.
+
+**A naming trap worth flagging.** The archive's `SessionType` is *not* the wire attribute `0x6E`,
+despite both being called session type. `wanted_2` is `SessionType="0"` yet publishes `0x6E=1`
+(public). The archive attribute picks the request kind; `0x6E` describes privacy. Conflating them
+would be easy and would produce nonsense.
+
+**And one that did not fall: the `RetrieveGameSessionFromContact` call site.** Four approaches
+failed, recorded so nobody repeats them. The request has no class-name string of its own, unlike the
+neighbouring `JoinContactRequest` and `MetaJoinContactRequest` at `0x1cb3510`ff. The operation name
+`GetContactsSessionList` at `0x1d80150` is referenced by no `lis`/`addi` pair and by no pointer in the
+file. The failure format string at `0x1d802e0` is reachable only through a pointer slot at
+`0x2126aec` that no resolvable code sequence loads, so it is indexed out of a table rather than
+addressed directly. And the known consumer `0x139f6f0` has neither callers nor pointers to it, so it
+is an address inside a handler, not a function entry. The pattern says the send comes from generated
+DDL glue carrying protocol and method as data — precisely what constant-hunting cannot reach. The
+cheap route is live: this server receives the call, so a breakpoint at its dispatch and a look at the
+client's return address settles it.

@@ -119,8 +119,27 @@ returning silently in any other state.
    `0x124c90`–`0x124cb8`). The sequence is submitted at `0x124ccc` (`0x70d944`).
 
 When the object tested at `0x124bbc` (01.05) carries 1 at `+12`, a **`MetaJoinSessionRequest`**
-(`0x1cb36a0`) is appended instead of the `FindSessionRequest`. *Inferred:* that this is the
-party/group path — the tested object's identity was not pinned, and the path was not traced further.
+(`0x1cb36a0`) is appended instead of the `FindSessionRequest`.
+
+**That object is the drawn mode's own `<GameMode>` descriptor, and `+12` is its `SessionType`
+attribute.** The descriptor is fetched at `0x1249d0` by `0x575ba8`, which walks the mode list and
+returns the entry whose `+0x44` matches the drawn id — and `+0x44` is where the `<GameMode>` parser
+stores `idGameMode` (`0x53e128`). The same parser stores `SessionType` at `+0x0c` (`0x53e144`),
+which is the field tested here. So the branch reads:
+
+> **`SessionType="1"` on the drawn mode sends PLAY NOW down the meta-session path instead of the
+> ordinary search.**
+
+**On this archive the branch is unreachable.** All nine gamemode documents in the 01.05 tree and all
+four in the 1.0 tree carry `SessionType="0"`, alongside `IdMetaSession="-1"`. That is why the path
+has never been seen: not chance, but data. It is also therefore **another lever this server holds** —
+serving `SessionType="1"` for a mode would route PLAY NOW into that path for it. What the path then
+does is still untraced, and `IdMetaSession` would presumably have to name a real meta-session.
+
+**Do not confuse this `SessionType` with the wire attribute `0x6E`.** They are different enums with
+the same name: `wanted_2` is `SessionType="0"` in the archive, yet the sessions it creates publish
+`0x6E=1`, "public". The archive attribute selects the *request kind*; `0x6E` describes the session's
+privacy.
 
 > **Decision 2 — which game mode?** Decided by the **client**, uniformly at random, once, before any
 > traffic. The **server** decides the *pool* it draws from, through the mode list and
@@ -1047,10 +1066,21 @@ whether it can be answered at all.
   two builds on one server — the tell is searches that match nothing while both sessions are live.
 - Whether the Flash layer re-issues `PlayNow` during a long cycle, redrawing the mode.
 - Which integer in the UI state cell (`[0x23B4748]+24`) renders which of the three messages.
-- The identity of the object whose `+12 == 1` selects `MetaJoinSessionRequest` over
-  `FindSessionRequest` (§2), and that path's behaviour.
+- What the `MetaJoinSessionRequest` path actually does. The *selector* is now known — it is the drawn
+  mode's `SessionType` attribute, §2 — and no served mode enables it, so the path is unreachable
+  without changing the archive. Its behaviour was never traced.
 - The exact call site issuing the pre-search `RetrieveGameSessionFromContact` (ruled out of PLAY
-  NOW's flow at the dispatcher level; not pinned to `updateFriendsSequence`).
+  NOW's flow at the dispatcher level; not pinned to `updateFriendsSequence`). Four approaches were
+  tried on 01.05 and all came up empty, recorded so they are not repeated: the request has **no class
+  name string** of its own (unlike `JoinContactRequest`/`MetaJoinContactRequest` at `0x1cb3510`ff);
+  the operation name `GetContactsSessionList` (`0x1d80150`) is referenced by no `lis`/`addi` pair and
+  by no pointer anywhere in the file; the failure format string (`0x1d802e0`) is reached only through
+  a pointer slot at `0x2126aec` that no resolvable code sequence loads, so it is indexed from a table
+  rather than addressed; and the known consumer `0x139f6f0` has no callers and no pointers to it,
+  meaning it is an address *inside* a handler rather than a function entry. The send is most likely
+  emitted by generated DDL glue that carries the protocol and method as data, which is exactly what
+  constant-hunting cannot find. **A live breakpoint would settle it in minutes** — the server sees the
+  call, so break on this server's own handler dispatch and read the client's return address.
 - The join itself. It has been *observed* working twice — once same-mode, once cross-mode, Appendix
   E — but nothing of its internals has been read.
 
