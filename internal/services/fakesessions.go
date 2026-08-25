@@ -42,10 +42,13 @@ const EnvFakeSessions = "ACB_FAKE_SESSIONS"
 // MaxFakeSessions is the most this fixture will invent, whatever it is asked
 // for.
 //
-// A hundred is a page a real service might plausibly have answered with, and it
-// costs about 21 KB across some two dozen fragments -- a third of the settings
-// archive this transport already delivers on every connection, so it is well
-// inside what is known to work.
+// Five hundred costs about 100 KB across some 107 fragments per reply, four
+// replies to a burst. That is roughly twice the settings archive this transport
+// already delivers on every connection -- the largest thing it is known to
+// carry -- so it is past proven ground rather than inside it. It is allowed
+// because a real service answered with pages of this order and the point of the
+// fixture is to look like one; if a burst of this size misbehaves, the reply
+// size is the first thing to suspect and lowering the number is the test.
 //
 // The cap exists because the arithmetic runs away fast. Each session is roughly
 // 205 bytes against a 963-byte MaxRMCPayload, so the fragment count climbs with
@@ -57,7 +60,7 @@ const EnvFakeSessions = "ACB_FAKE_SESSIONS"
 // MaxSessionToTry candidates, which the served archive sets to 5. A large list
 // tests the reply's size and the client's handling of it, not more join
 // attempts.
-const MaxFakeSessions = 100
+const MaxFakeSessions = 500
 
 // fakeHostPIDBase is where invented host principals start.
 //
