@@ -28,6 +28,7 @@ called out.
 | [`client-patches.md`](client-patches.md) | The one thing the server cannot do from the server: RPCS3 runtime patches, why each is needed, and how each address was found |
 | [`field-semantics.md`](field-semantics.md) | What individual fields *mean*, with the address of the code that reads each |
 | [`proto-coverage.md`](proto-coverage.md) | Every field in every `.ksy` file, sorted into fully understood, believed to be understood, and completely unknown |
+| [`proto-open-questions.md`](proto-open-questions.md) | What is partly understood and what is known to exist with no description at all, with the evidence that would settle each |
 | [`implementation-notes.md`](implementation-notes.md) | Mistakes that cost time, and what the symptoms looked like |
 | [`capture.md`](capture.md) | Running a session against a real client and reading what comes back |
 | [`findings-log.md`](findings-log.md) | How each of the above was established, in the order it was found |

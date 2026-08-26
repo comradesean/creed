@@ -59,20 +59,20 @@ and its dispatcher agrees, comparing the method id against `0x8001` and erroring
 the evidence is one-sided and the Go comment is simply stale. It is flagged rather than edited here
 because that file is mid-change in the working tree.
 
-**`game_file.size`: the `.ksy` and `internal/services/gameinfo.go` disagree, and one of them is
-citing addresses.** The `.ksy` calls it "the single most load-bearing integer this server sends",
-with the chain traced: the download callback at `0x46367c` reads it (`0x4638b4`), reserves the
-receive buffer to exactly that many bytes (`0x4638bc`), seeds the buffer's own length field with it
-(`0x4638c0`), and the archive's trailer CRC-32 check at `0x46e7f4` hashes `{ptr, len}` from that
-buffer and rejects the file at `0x46e7fc` on a mismatch — so a size that does not equal the bytes
-delivered silently fails the checksum. `gameinfo.go` says the opposite in its own comment: "Whether
-the client treats it as a byte count or as an opaque identifier is not known", and it serves a
-constant `defaultGameFileSize = 58484` "taken from a recorded session". The `.ksy` reading is the
-cited one and is very likely right; the Go comment appears to predate it. **Flagged rather than
-edited** — if the Go side is right, the `.ksy` doc is overclaiming from a trace that was never
-exercised end to end, and that is worth someone deciding rather than a reviewer silently picking a
-side. Note also that this server has no handler for the fetch itself (see §2.1), so the constant may
-never have been tested against a real download.
+**~~`game_file.size`: the `.ksy` and `gameinfo.go` disagree~~ — closed 2026-08-25.** They were not
+really in conflict. The `.ksy` traces the size to the receive buffer and the trailer CRC-32 rejection
+at `0x46e7fc`; `gameinfo.go` said it did not know whether the client reads it as a byte count. Both
+could stand, because this server never advertises a length it invented: `sizeOf` answers from the
+settings store, whose `SizeOf` runs the same loader `GetItem` serves the bytes with, so a listing
+carries the exact length that will be delivered. Every lookup in `runtime/logs` shows `known=true`.
+
+The fallback that prompted the flag is gone. It advertised 58484 -- the PC 1.05 reference archive --
+for an item the store does not have, which was wrong in both cases that reach it: an uncatalogued
+settings archive makes `GetItem` fail outright, and any other unknown name is answered with an empty
+buffer. It now advertises zero, which is what the client is about to receive either way. So the
+latent-overflow question the `.ksy` raises is unreachable rather than open, and the transfer *is*
+exercised: three archives of 58484, 1160 and 40 bytes drew three distinct outcomes from the retail
+client.
 
 **`protos/rmc_message.ksy` had `AC2RomeLeaderboard` at `0x77`.** Fixed to `0x73` in the same pass
 that wrote this document; recorded because it is the last place the `ref/acb-rdv` value was still
