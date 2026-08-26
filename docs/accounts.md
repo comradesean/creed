@@ -740,7 +740,7 @@ claim, and the order of work is: watch these three log lines on a real console, 
 first, then the CONNECT comparison, and only then consider `enforce` a control rather than a
 lifetime bound.
 
-### Credential edits are off by default
+### Credential edits are off by default, and why this deployment turned them on
 
 Changing the Ubisoft password or e-mail through the overlay is refused unless
 `ACB_UPLAY_ALLOW_CREDENTIAL_EDITS` is set. Everything else the surface exposes is bounded damage;
@@ -748,3 +748,22 @@ taking the password is account takeover, and it is the highest-value thing a lea
 The overlay's edit form posts only the new value, so there is no current password to
 re-authenticate against -- if a client ever supplies one it is verified and decides, regardless of
 the setting.
+
+**Two things changed on 2026-08-26.**
+
+The first is a bug that made the setting a liar. With edits off, a password change was refused with a
+visible fault, but an e-mail change **dropped the field, logged a line the player cannot see, and
+answered with the success reply** -- so the page reported the new address and the account kept the
+old one. A player cannot tell that apart from a server that lost their edit. It is the same mistake
+the sign-in path made, and the fix is the same: refuse out loud. The whole submission is now refused
+with `NoPrivilege`, because a fault applies to a submission and not to a field within it.
+
+The second is that the argument for the default weakened. It rests on a leaked token being worth
+having, and `ACB_UPLAY_REQUIRE_SESSION=enforce` shortened that from the twelve-hour session ceiling
+to the minutes a console is actually connected. Taking an account now needs somebody on the network
+**while the player is playing**, rather than somebody patient with an old proxy log. This deployment
+runs with credential edits on for that reason.
+
+The default stays off, and the reasoning is worth keeping straight: the binding bounds a leak, it
+does not authenticate anybody, and the token is still a bearer string in a URL over plaintext HTTP.
+Turning edits on is a judgement about *this* network, not a statement that the surface became safe.
