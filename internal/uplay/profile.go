@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -61,6 +62,30 @@ func (s *Service) writeProfileOK(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// describeEdit names the fields an edit carried, and quotes the values of the
+// ones that cannot be a credential.
+//
+// A count alone is not enough to answer the question these edits actually
+// raise, which is what the client sent -- an avatar that arrives as "0" when
+// the player chose icon 9 is either the client's value or our mangling of it,
+// and a bare "fields=1" cannot tell those apart. The e-mail and anything
+// password-shaped are named without their values: they are the account's
+// recovery address and its credential, and neither belongs in a log file that
+// records every request.
+func describeEdit(fields map[string]string) []any {
+	named := make([]string, 0, len(fields))
+	for field, value := range fields {
+		switch field {
+		case "password", "oldpassword", "currentpassword", "email":
+			named = append(named, field+"=<withheld>")
+		default:
+			named = append(named, fmt.Sprintf("%s=%q", field, value))
+		}
+	}
+	sort.Strings(named)
+	return []any{"fields", len(fields), "edit", strings.Join(named, " ")}
+}
+
 // handleSetUserProfile takes the quote and the avatar.
 func (s *Service) handleSetUserProfile(w http.ResponseWriter, r *http.Request) {
 	principal, ok := s.principal(r)
@@ -99,7 +124,7 @@ func (s *Service) handleSetUserProfile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.log.InfoContext(r.Context(), "uplay profile updated",
-		"principal", principal, "account", account, "fields", len(fields))
+		append([]any{"principal", principal, "account", account}, describeEdit(fields)...)...)
 	s.writeProfileOK(w, r)
 }
 
@@ -230,7 +255,7 @@ func (s *Service) handleSetUserInfo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.log.InfoContext(r.Context(), "uplay user info updated",
-		"principal", principal, "account", account, "fields", len(fields))
+		append([]any{"principal", principal, "account", account}, describeEdit(fields)...)...)
 	s.writeProfileOK(w, r)
 }
 

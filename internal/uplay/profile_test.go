@@ -1,6 +1,7 @@
 package uplay
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -72,5 +73,31 @@ func TestStoredProfileFieldsAreServed(t *testing.T) {
 				t.Errorf("profile = %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+// The edit log must be able to answer "what did the client actually send",
+// without writing down a credential.
+func TestDescribeEditNamesFieldsButWithholdsCredentials(t *testing.T) {
+	got := describeEdit(map[string]string{
+		"avatar":   "9",
+		"quote":    "noogles",
+		"email":    "sean@example.test",
+		"password": "hunter2a",
+	})
+	line := got[3].(string)
+
+	for _, want := range []string{`avatar="9"`, `quote="noogles"`, "email=<withheld>", "password=<withheld>"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("edit line %q is missing %q", line, want)
+		}
+	}
+	for _, secret := range []string{"hunter2a", "sean@example.test"} {
+		if strings.Contains(line, secret) {
+			t.Errorf("edit line %q leaked %q", line, secret)
+		}
+	}
+	if got[1].(int) != 4 {
+		t.Errorf("count = %v, want 4", got[1])
 	}
 }
