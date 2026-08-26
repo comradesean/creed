@@ -66,8 +66,8 @@
     },
     {
       "code": "ACBREWARD03",
-      "name": "Armor of Alta\u00efr",
-      "description": "Outfit Ezio in Alta\u00efr's armor.",
+      "name": "Armor of Altaïr",
+      "description": "Outfit Ezio in Altaïr's armor.",
       "tokenCost": 20,
       "rewardTypeName": "Single Player",
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
@@ -76,8 +76,8 @@
     },
     {
       "code": "ACBREWARD04",
-      "name": "Alta\u00efr's Robes",
-      "description": "Outfit Ezio in Alta\u00efr's Assassin robes.",
+      "name": "Altaïr's Robes",
+      "description": "Outfit Ezio in Altaïr's Assassin robes.",
       "tokenCost": 20,
       "rewardTypeName": "Single Player",
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
@@ -117,32 +117,32 @@
   "actions": [
     {
       "code": "1",
-      "name": "Welcome to the Brotherhood",
-      "description": "Complete the first sequence.",
-      "award": 20,
+      "name": "Technical Difficulties",
+      "description": "Attempt to access DNA Sequence 9 for the first time.",
+      "award": 10,
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
       "image": "Games/ACB/actions/action1.jpg"
     },
     {
       "code": "2",
-      "name": "Recruit an Assassin",
-      "description": "Rescue a citizen and recruit them into the Brotherhood.",
+      "name": "Perfectionist",
+      "description": "Earn 3 Gold Medals from the Animus Virtual Training Program.",
       "award": 20,
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
       "image": "Games/ACB/actions/action2.jpg"
     },
     {
       "code": "3",
-      "name": "Rome Rebuilt",
-      "description": "Renovate every shop in one district.",
+      "name": "Déjà Vu",
+      "description": "Replay a memory.",
       "award": 30,
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
       "image": "Games/ACB/actions/action3.jpg"
     },
     {
       "code": "4",
-      "name": "First Blood",
-      "description": "Win a multiplayer session.",
+      "name": "A Knife to the Heart",
+      "description": "Secure the Apple of Eden.",
       "award": 40,
       "gameCode": "AC_BH_PS3_LT_MULTI_A",
       "image": "Games/ACB/actions/action4.jpg"

@@ -432,6 +432,36 @@ The account type is `UplayPoint`.
 
 ### Actions
 
+### What the four actions actually are
+
+Supplied by the operator from the retail list, 2026-08-26, replacing four invented names:
+
+| code | award | name | condition |
+|---|---:|---|---|
+| 1 | 10U | Technical Difficulties | Attempt to access DNA Sequence 9 for the first time |
+| 2 | 20U | Perfectionist | Earn 3 Gold Medals from the Animus Virtual Training Program |
+| 3 | 30U | Déjà Vu | Replay a memory |
+| 4 | 40U | A Knife to the Heart | Secure the Apple of Eden |
+
+**The codes are the client's, not ours.** `UplayWin` method 8 reports one action as it is earned and
+method 9 reports the whole completed set at every login, and both name the action with an ASCII
+string. A captured method 9 body reads `01000000 0200 "1\0" 0600 "en-US\0"` -- a count of one, the
+code `"1"`, and the culture. So the server does not choose which code means what; it only supplies
+the name and the award beside it.
+
+**Which real action each code is remains unconfirmed.** The order above is the retail list's own,
+by award value, and the assumption that it matches codes 1-4 is exactly that -- an assumption. The
+operator reports that the account credited for code `1` cannot plausibly have earned Technical
+Difficulties, which is the one piece of evidence against it. It is not conclusive: that action fires
+on *attempting* Sequence 9, which selecting a locked sequence in the DNA menu would do without
+anything memorable happening.
+
+**The experiment that settles it** is one action nobody can earn by accident and everybody can earn
+on demand: *Déjà Vu*, replay a memory. Replay one in single player and read the code out of the
+method 8 body the client sends. If it says `"3"` the order above is right; anything else maps one
+code exactly and calls the whole ordering into question. The award values are a second, independent
+check, since they are the client's own display values and ours now match the retail list.
+
 Called achievements on the wire, actions in the interface.
 
 | Function | Template | Method |

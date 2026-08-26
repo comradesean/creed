@@ -412,7 +412,7 @@ func TestSetActionCompletedRecordsAndAnswersWithTheAction(t *testing.T) {
 	var got []string
 	u := NewUplayWin()
 	u.Actions = []UplayAction{{
-		Code: "1", Name: "Welcome to the Brotherhood", Value: 20,
+		Code: "1", Name: "Technical Difficulties", Value: 10,
 		Platforms: []UplayActionPlatform{{PlatformCode: "PS3", Completed: false}},
 	}}
 	u.CompleteActions = func(_ context.Context, _ *rmc.Account, codes []string) (int, error) {
@@ -448,15 +448,15 @@ func TestSetActionCompletedRecordsAndAnswersWithTheAction(t *testing.T) {
 		t.Errorf("replied about %q, want the code the client named", code)
 	}
 	name, _ := r.String()
-	if name != "Welcome to the Brotherhood" {
+	if name != "Technical Difficulties" {
 		t.Errorf("name = %q, want the catalogue entry", name)
 	}
 	if _, err := r.String(); err != nil { // description
 		t.Fatal(err)
 	}
 	value, _ := r.U32()
-	if value != 20 {
-		t.Errorf("value = %d, want 20", value)
+	if value != 10 {
+		t.Errorf("value = %d, want 10", value)
 	}
 	if _, err := r.String(); err != nil { // gameCode
 		t.Fatal(err)
