@@ -84,16 +84,38 @@ func New(cfg Config, log *slog.Logger) *Service {
 // CurrentUserID is the segment the overlay puts where a player identifier would
 // go, on every call it makes.
 //
-// It is a literal, not a template token. The ActionScript builds each URL as
-// webServiceBaseUrl + "XML/UplayUserId/" + ... and nothing anywhere in the file
-// rewrites it, so the retail service must have read it as "whoever is asking"
-// and resolved the identity from the session. This server has no session on
-// that connection and resolves it from the most recent login instead; see
-// store.CurrentPrincipal.
+// It is a compile-time constant. Decoded from the AS2 bytecode 2026-08-25:
+// three writes exist in the whole SWF and all three write this same literal --
+// StartupServiceCallManager's class initialiser (`userId = "UplayUserId"`,
+// straight-line, unconditional), testing.Main.onStartupServiceCall setting
+// BootstrapService.userID, and the BootstrapService constructor storing that
+// argument. No fourth write exists: nothing derives it from a response, a host
+// variable, or a build flag. BootstrapService.send then concatenates
+// baseURL + userID + "/" + platformCode + "/" + gameCode + "/" + culture.
 //
-// It was recorded here as a substitution failure once, and a warning said so on
-// every request. It never was one: the overlay filled in every variable it had,
-// and this segment was never a variable.
+// **The overlay was not stubbed.** There is no disabled, short-circuited or
+// bypassed identity path -- no conditional to flip and nothing to restore. The
+// retail backend resolved the caller from the session its own Rendez-Vous login
+// established (JobBackEndServicesLogin::Authenticate, TicketManager,
+// KerberosAuthentication in UPlayBrowser.ppu.elf), and the Flash was written
+// against that assumption.
+//
+// Two things this comment used to say, corrected by that decode:
+//
+// "This segment was never a variable" is wrong. {userId} is a real template
+// token in g_uriTemplateList, filled by the same createUriFromTemplate /
+// replaceTemplateWithValue machinery that fills {platformCode}, {cultureName}
+// and the rest, on every call except the bootstrap one. It is a variable whose
+// only assignment happens to be a literal -- which is why this server keeps
+// accepting a real id in that position rather than rejecting the path outright.
+//
+// "The overlay filled in every variable it had" understates it. The overlay
+// *had* an identity and threw it away: UplayVarDelegate pulls
+// UPlayVar_LoginToken and UPlayVar_UbiPassword from the host into
+// UPlayVarObject, and each is written exactly once and read never. The host
+// side really does supply a login token -- its launch parameter table maps
+// usrtoken to LoginToken -- so the credential arrives and is dropped on the
+// floor. There is also no UPlayVar_UserId at all.
 const CurrentUserID = "UplayUserId"
 
 // principal resolves the {userId} path segment to a player.

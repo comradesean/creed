@@ -1430,3 +1430,51 @@ recovered, so a code we do not carry is likelier to be a gap here than a fault i
 
 The overlay's `SetAchievementCompleted` over REST, still at zero calls. Now that the game reports
 completions over RMC, that path may simply be the PC one and never fire here.
+
+## The overlay's identity, decoded — 2026-08-25
+
+**The overlay never sends one, it was never stubbed, and the credential it holds is discarded.** This
+had been the standing question behind two consoles serving each other's profiles, and it is now read
+out of the AS2 bytecode rather than argued from absence.
+
+**`UplayUserId` is a compile-time constant.** Three writes exist in the whole SWF and all three write
+that same literal: `StartupServiceCallManager`'s class initialiser
+(`userId = "UplayUserId"`, straight-line and unconditional), `testing.Main.onStartupServiceCall`
+setting `BootstrapService.userID`, and the `BootstrapService` constructor storing that argument.
+`BootstrapService.send` concatenates `baseURL + userID + "/" + platformCode + "/" + gameCode + "/" +
+culture`. **No fourth write exists** -- nothing derives it from a response, a host variable or a
+build flag.
+
+**There is no disabled or bypassed authentication path.** No `stub`, `offline`, `bypass`, `dummy` or
+build-flag conditional anywhere near it; the write is unconditional straight-line code. The `bypass`
+and `Dummy*` strings in `UPlayBrowser.ppu.elf` are a title-server lookup flag and stock Quazal
+placeholder credentials -- the Rendez-Vous account name and password are placeholders *by design*
+because the real credential is the PSN ticket.
+
+So the sunset build did not remove this. **The retail backend resolved the caller from the session
+its own Rendez-Vous login established** -- `JobBackEndServicesLogin::Authenticate`, `TicketManager`,
+`KerberosAuthentication` -- and the Flash was written against that assumption.
+
+**The overlay does hold an identity, and drops it.** `UplayVarDelegate` pulls host variables into
+`UPlayVarObject`, among them `UPlayVar_LoginToken` and `UPlayVar_UbiPassword`. Each is **written
+once and read never**. The host really does supply the token: `UPlayBrowser.ppu.elf`'s launch
+parameter table maps `usrtoken` to `LoginToken`. There is no `UPlayVar_UserId` at all. Separately,
+`UsersDelegate.doUserParse` calls `UserObject.__set__userId` -- the server's real user id **is**
+parsed out of the `FN_GetUser` reply and stored -- and nothing ever copies it back into
+`StartupServiceCallManager.userId`.
+
+**`{userId}` is nonetheless a real template token.** `g_uriTemplateList` keys templates by `FN_*`
+name and `createUriFromTemplate` / `replaceTemplateWithValue` fill `{userId}` exactly as they fill
+`{platformCode}`, `{cultureName}`, `{gameCode}`, `{sortExpression}`, `{maximumRows}`,
+`{startRowIndex}` and `{accountType}`. It is a variable whose only assignment is a literal. That is
+why this server still accepts a real identifier in that position rather than rejecting the path.
+
+### What follows for this server
+
+Patching the Flash to send an identity would be **adding** a mechanism, not restoring one, so the
+package stays untouched. The channel to use instead is the one the client already honours:
+`UPlayVar_WebServiceBaseUrl` is a host variable the Flash *does* read and prefix onto every request,
+this server issues it from `internal/onlineconfig`, and the overlay demonstrably carries extra path
+segments through it -- the project's own `uplay-probe` marker is injected there and comes back on
+every request. Every online config fetch carries a PSN ticket, so the identity is in hand at exactly
+the moment the base URL is minted.
