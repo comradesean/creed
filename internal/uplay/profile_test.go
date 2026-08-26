@@ -18,7 +18,7 @@ func TestStoredProfileFieldsAreServed(t *testing.T) {
 		{
 			name:   "nothing set is nothing served",
 			stored: map[string]string{},
-			want:   storedProfile{Avatar: DefaultAvatarIcon},
+			want:   storedProfile{},
 		},
 		{
 			name: "what the player saved",
@@ -29,6 +29,7 @@ func TestStoredProfileFieldsAreServed(t *testing.T) {
 				"dateofbirth": "01-01-1980",
 				"quote":       "noogles",
 				"avatar":      "icon_42",
+				"timezone":    "UTC",
 			},
 			want: storedProfile{
 				Avatar:    "icon_42",
@@ -37,13 +38,13 @@ func TestStoredProfileFieldsAreServed(t *testing.T) {
 				LastName:  "Streight",
 				Gender:    "M",
 				BirthDate: "1980-01-01T00:00:00",
+				Timezone:  "UTC",
 			},
 		},
 		{
 			name:   "the spelling the other page posts",
 			stored: map[string]string{"FirstName": "Sean", "DateOfBirth": "27-09-2001"},
 			want: storedProfile{
-				Avatar:    DefaultAvatarIcon,
 				FirstName: "Sean",
 				BirthDate: "2001-09-27T00:00:00",
 			},
@@ -51,20 +52,19 @@ func TestStoredProfileFieldsAreServed(t *testing.T) {
 		{
 			name:   "a date that is not one is not passed through",
 			stored: map[string]string{"dateofbirth": "1980-01-01"},
-			want:   storedProfile{Avatar: DefaultAvatarIcon},
+			want:   storedProfile{},
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := storedProfile{Avatar: DefaultAvatarIcon}
-			if v := firstOf(tc.stored, "avatar", "Avatar"); v != "" {
-				got.Avatar = v
-			}
+			var got storedProfile
+			got.Avatar = firstOf(tc.stored, "avatar", "Avatar")
 			got.Quote = firstOf(tc.stored, "quote", "Quote")
 			got.FirstName = firstOf(tc.stored, "firstname", "FirstName")
 			got.LastName = firstOf(tc.stored, "lastname", "LastName")
 			got.Gender = firstOf(tc.stored, "gender", "Gender")
+			got.Timezone = firstOf(tc.stored, "timezone", "Timezone")
 			got.BirthDate = birthDateOnTheWire(firstOf(tc.stored, "dateofbirth", "DateOfBirth", "birthdate", "BirthDate"))
 
 			if got != tc.want {

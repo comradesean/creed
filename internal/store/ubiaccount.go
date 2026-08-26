@@ -52,24 +52,113 @@ func fold(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 // it: the lookup decides which error to report, and the constraint decides
 // whether the row exists. Doing it the other way round leaves a gap between
 // checking and inserting.
-// DefaultDateOfBirth is the date a new account is given when the console does
-// not ask the player for one.
+// The profile fields the overlay reads out of a user document, and what a new
+// account is created holding.
 //
-// The console's registration screen has no date field -- that is the PC branch
-// of the form -- so every account created here would otherwise have none, and
-// the overlay is believed to refuse players it reads as under age. Rather than
-// invent a date at serving time, where it would quietly override whatever the
-// player later set, the account is created holding this one: a real stored
-// value, in the same place and the same form as an edited one, which the
-// profile page can overwrite like any other field.
+// **The rule is that nothing is invented at serving time.** Every field the
+// overlay asks for exists as a row from the moment the account does, so what
+// the page shows is what the database holds and an edit replaces a value
+// rather than lifting a curtain on one. The registration screen asks for none
+// of these -- it collects a username, an e-mail, a password, a country, a
+// language and two checkboxes, and nothing else -- so without seeding they
+// would each be a decision made somewhere else, which is how the same field
+// came to be served as "UTC" from one document and "0" from another.
 //
-// The form is the one the edit page posts, dd-mm-yyyy.
-const DefaultDateOfBirth = "01-01-1980"
+// A seeded value is empty unless the field structurally needs one:
+//
+//   - DefaultDateOfBirth, because the overlay is believed to refuse players it
+//     reads as under age, and an empty date is what that gate would see.
+//   - DefaultAvatarIcon, because the value is an identifier the overlay
+//     resolves through iconCollection and an unresolvable one shows nothing.
+//
+// Everything else starts empty, which is the honest answer to a question the
+// player has not been asked.
+const (
+	// DefaultDateOfBirth is in the form the edit page posts, dd-mm-yyyy.
+	DefaultDateOfBirth = "01-01-1980"
 
-// dateOfBirthField is the profile field the overlay reads a date out of. It is
-// lower-cased because UpdateUbiProfile keys on the folded name, and a seeded
-// row spelled differently from an edited one would leave two rows disagreeing.
-const dateOfBirthField = "dateofbirth"
+	// DefaultAvatarIcon is an identifier into Games/Common/iconList.xml, not
+	// an address. Nine is the Brotherhood Ezio; the retail default in this
+	// slot was one, which is Major Joe Sheridan from R.U.S.E. -- a real icon,
+	// correctly resolved, from the wrong game.
+	DefaultAvatarIcon = "9"
+)
+
+// profileSeeds is every field seeded at creation, lower-cased because
+// UpdateUbiProfile keys on the folded name and a seeded row spelled
+// differently from an edited one would leave two rows disagreeing.
+//
+// timezone is here with an empty value on purpose: the overlay parses it out
+// of both documents it reads a user from, and no consumer of the parsed value
+// has ever been found, so there is nothing to say what a right value would be.
+// An empty row is the field existing and being answerable, without this server
+// asserting a timezone the player never gave it.
+var profileSeeds = []struct{ Field, Value string }{
+	{"dateofbirth", DefaultDateOfBirth},
+	{"avatar", DefaultAvatarIcon},
+	{"timezone", ""},
+	{"firstname", ""},
+	{"lastname", ""},
+	{"gender", ""},
+	{"quote", ""},
+}
+
+// seedProfile writes the starting profile for one account.
+//
+// ON CONFLICT DO NOTHING because this also runs over accounts that already
+// exist (see SeedExistingProfiles): a seed must never overwrite an answer the
+// player has given.
+func seedProfile(ctx context.Context, tx *sql.Tx, account int64, now int64) error {
+	for _, seed := range profileSeeds {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO ubi_profile (account, field, value, updated) VALUES (?, ?, ?, ?)
+			 ON CONFLICT (account, field) DO NOTHING`,
+			account, seed.Field, seed.Value, now); err != nil {
+			return fmt.Errorf("store: seeding %s: %w", seed.Field, err)
+		}
+	}
+	return nil
+}
+
+// SeedExistingProfiles gives accounts made before seeding existed the same
+// starting rows a new one gets.
+//
+// Without it, serving the profile purely from the database would blank the
+// avatar of every account created earlier -- the field would be missing rather
+// than empty, which the player would read as this server losing their choice.
+// Idempotent: the insert leaves any row that is already there alone.
+func (s *Store) SeedExistingProfiles(ctx context.Context, now int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: beginning a transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM ubi_accounts`)
+	if err != nil {
+		return fmt.Errorf("store: listing accounts to seed: %w", err)
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return fmt.Errorf("store: reading an account to seed: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("store: listing accounts to seed: %w", err)
+	}
+
+	for _, id := range ids {
+		if err := seedProfile(ctx, tx, id, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
 
 func (s *Store) CreateUbiAccount(ctx context.Context, a UbiAccount, now int64) (UbiAccount, error) {
 	if a.Username == "" || a.Email == "" {
@@ -121,16 +210,10 @@ func (s *Store) CreateUbiAccount(ctx context.Context, a UbiAccount, now int64) (
 		return UbiAccount{}, fmt.Errorf("store: reading the new account's identifier: %w", err)
 	}
 
-	// Seed the date of birth as a profile row, in the same transaction, so an
-	// account never exists without one. There is nothing to prefer it to: the
-	// registration path carries no date at all, on any of its four calls, so
-	// this is the only date the account will have until the profile page sets
-	// one.
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO ubi_profile (account, field, value, updated) VALUES (?, ?, ?, ?)
-		 ON CONFLICT (account, field) DO NOTHING`,
-		a.ID, dateOfBirthField, DefaultDateOfBirth, now); err != nil {
-		return UbiAccount{}, fmt.Errorf("store: seeding the date of birth: %w", err)
+	// The account exists holding every field the overlay will ask it for, so
+	// nothing downstream has to invent one. See profileSeeds.
+	if err := seedProfile(ctx, tx, a.ID, now); err != nil {
+		return UbiAccount{}, err
 	}
 	return a, tx.Commit()
 }

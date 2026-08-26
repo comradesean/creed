@@ -290,6 +290,15 @@ func run(ctx context.Context) error {
 		}
 		defer db.Close()
 		log.Info("player database open", "path", dbPath, "from", dbPathSource)
+
+		// Accounts made before the profile was seeded at creation are missing
+		// rows the overlay asks for -- an absent avatar reads to a player as
+		// this server having lost the one they chose. Idempotent, and it runs
+		// here rather than in uplayserver because this process is the one that
+		// creates accounts.
+		if err := db.SeedExistingProfiles(ctx, time.Now().Unix()); err != nil {
+			return err
+		}
 	} else {
 		log.Warn("no player database; identities and statistics will not survive a restart",
 			"fix", fmt.Sprintf("set %s", EnvDB))

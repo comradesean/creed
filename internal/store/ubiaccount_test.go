@@ -284,15 +284,16 @@ func TestUpdateUbiProfileWritesTheOptInColumns(t *testing.T) {
 	}
 }
 
-// A new account is created already holding a date of birth.
+// A new account is created already holding the profile fields registration
+// never asks for.
 //
-// The registration path carries no date on any of its calls, and the overlay
-// is believed to refuse players it reads as under age -- so an account without
-// one may be an account that cannot use the profile page. Seeding it as an
-// ordinary profile row rather than inventing it when the page is served means
-// the value is in the same place as an edited one and is overwritten by an
-// edit like any other field.
-func TestNewAccountIsSeededWithADateOfBirth(t *testing.T) {
+// The registration path carries no date, no timezone and no avatar on any of
+// its calls, while the overlay reads all three -- and is believed to refuse
+// players it reads as under age. Seeding them as ordinary profile rows rather
+// than inventing them when the page is served means each value sits in the
+// same place as an edited one and is overwritten by an edit like any other
+// field.
+func TestNewAccountIsSeededWithTheFieldsRegistrationNeverCarries(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
@@ -305,8 +306,23 @@ func TestNewAccountIsSeededWithADateOfBirth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the profile: %v", err)
 	}
-	if got := fields["dateofbirth"]; got != DefaultDateOfBirth {
-		t.Fatalf("seeded date = %q, want %q", got, DefaultDateOfBirth)
+	// Every field the overlay reads exists, and only the two that structurally
+	// need a value have one.
+	for _, seed := range profileSeeds {
+		got, present := fields[seed.Field]
+		if !present {
+			t.Errorf("%s was not seeded at all", seed.Field)
+			continue
+		}
+		if got != seed.Value {
+			t.Errorf("seeded %s = %q, want %q", seed.Field, got, seed.Value)
+		}
+	}
+	if fields["dateofbirth"] == "" || fields["avatar"] == "" {
+		t.Error("the date and the avatar are the two seeds that must not be empty")
+	}
+	if fields["firstname"] != "" || fields["timezone"] != "" {
+		t.Error("a field the player has not been asked for must seed empty")
 	}
 
 	// An edit replaces it. The seed is a starting value, not a floor.
@@ -319,5 +335,52 @@ func TestNewAccountIsSeededWithADateOfBirth(t *testing.T) {
 	}
 	if got := fields["dateofbirth"]; got != "27-09-2001" {
 		t.Fatalf("after an edit the date is %q, want the edited one", got)
+	}
+}
+
+// An account made before seeding existed gets the same starting rows, and an
+// answer the player has already given is never overwritten by one.
+func TestSeedingExistingProfilesLeavesAnswersAlone(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	created, err := s.CreateUbiAccount(ctx, registration(), 100)
+	if err != nil {
+		t.Fatalf("creating: %v", err)
+	}
+	// Stand in for an older account: drop what creation seeded, then set one
+	// field by hand as a player would have.
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM ubi_profile WHERE account = ?`, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateUbiProfile(ctx, created.ID, map[string]string{"quote": "noogles"}, 150); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.SeedExistingProfiles(ctx, 200); err != nil {
+		t.Fatalf("seeding: %v", err)
+	}
+
+	fields, err := s.UbiProfile(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fields["quote"]; got != "noogles" {
+		t.Errorf("the player's own quote became %q", got)
+	}
+	if got := fields["avatar"]; got != DefaultAvatarIcon {
+		t.Errorf("avatar = %q, want the seed %q", got, DefaultAvatarIcon)
+	}
+
+	// Twice changes nothing.
+	if err := s.SeedExistingProfiles(ctx, 300); err != nil {
+		t.Fatalf("seeding again: %v", err)
+	}
+	again, err := s.UbiProfile(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(again) != len(fields) || again["quote"] != "noogles" {
+		t.Errorf("a second seeding changed something: %v then %v", fields, again)
 	}
 }

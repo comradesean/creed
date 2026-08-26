@@ -426,7 +426,7 @@ func (s *Service) handleGetUser(w http.ResponseWriter, r *http.Request) {
 		// never true of the reason -- the art is still on Ubisoft's content
 		// host and mirrors itself on first request.
 		Profile: userProfile{Entries: []userProfileField{
-			{Field: "Timezone", Value: "UTC"},
+			{Field: "Timezone", Value: profile.Timezone},
 			{Field: "Avatar", Value: profile.Avatar},
 			{Field: "Quote", Value: profile.Quote},
 		}},
@@ -1034,7 +1034,7 @@ func (s *Service) bootstrapUser(ctx context.Context, principal uint32, identifie
 		Profile: []userProfileField{
 			{Field: "avatar", Value: profile.Avatar},
 			{Field: "quote", Value: profile.Quote},
-			{Field: "timezone", Value: "0"},
+			{Field: "timezone", Value: profile.Timezone},
 		},
 		External: []bootstrapExternalAcc{{Type: "psn"}},
 	}
@@ -1042,12 +1042,10 @@ func (s *Service) bootstrapUser(ctx context.Context, principal uint32, identifie
 
 // DefaultAvatarIcon is the icon a player has before they choose one.
 //
-// The value is an identifier into Games/Common/iconList.xml, not a URL: the
-// overlay looks it up in the collection it built from that file and takes the
-// image address from there. Nine is the Brotherhood Ezio. The retail default in
-// this slot was one, which is Major Joe Sheridan from R.U.S.E. -- a real icon,
-// correctly resolved, from the wrong game.
-const DefaultAvatarIcon = "9"
+// DefaultAvatarIcon is the icon a new account is created holding. It is not
+// applied here: an account carries its own avatar row from the moment it
+// exists, and one that has none has none. See store.profileSeeds.
+const DefaultAvatarIcon = store.DefaultAvatarIcon
 
 // profile returns the avatar and quote the player has chosen.
 //
@@ -1084,6 +1082,13 @@ type storedProfile struct {
 	// Gender is stored as the page posts it, a single letter.
 	Gender string
 
+	// Timezone is parsed by the overlay out of both documents it reads a user
+	// from, and no consumer of the parsed value has been found -- see
+	// store.DefaultTimezone. It used to be served as two different constants,
+	// "UTC" here and "0" on the bootstrap, which is how a field nobody reads
+	// ends up disagreeing with itself.
+	Timezone string
+
 	// BirthDate is the profile date in the form the overlay reads,
 	// yyyy-mm-ddT00:00:00, converted from the dd-mm-yyyy the edit page posts.
 	// Empty when the player has not set one -- which is every account that
@@ -1099,11 +1104,12 @@ type storedProfile struct {
 
 // profile reads the player's stored profile.
 //
-// A store that cannot be read is reported and answered as empty, because the
-// alternative -- serving one player's page furnished with defaults that look
-// like somebody's real details -- is worse than an obviously blank page.
+// **Nothing here is invented.** Every field the overlay asks for is written at
+// account creation, so a value that is empty is a value the player has not
+// set, and a store that cannot be read answers empty rather than furnishing
+// somebody's page with defaults that look like real details.
 func (s *Service) profile(ctx context.Context, principal uint32) storedProfile {
-	out := storedProfile{Avatar: DefaultAvatarIcon}
+	var out storedProfile
 
 	// account already answers not-ok when there is no store at all, so no
 	// separate nil check is needed before reading from it below.
@@ -1121,13 +1127,12 @@ func (s *Service) profile(ctx context.Context, principal uint32) storedProfile {
 
 	// The edit pages post one field name and the profile page another, and the
 	// store keeps whichever arrived, so both spellings are looked for.
-	if v := firstOf(fields, "avatar", "Avatar"); v != "" {
-		out.Avatar = v
-	}
+	out.Avatar = firstOf(fields, "avatar", "Avatar")
 	out.Quote = firstOf(fields, "quote", "Quote")
 	out.FirstName = firstOf(fields, "firstname", "FirstName")
 	out.LastName = firstOf(fields, "lastname", "LastName")
 	out.Gender = firstOf(fields, "gender", "Gender")
+	out.Timezone = firstOf(fields, "timezone", "Timezone")
 	out.BirthDate = birthDateOnTheWire(firstOf(fields, "dateofbirth", "DateOfBirth", "birthdate", "BirthDate"))
 	return out
 }
