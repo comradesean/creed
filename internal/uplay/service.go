@@ -116,9 +116,17 @@ const CurrentUserID = "UplayUserId"
 // of its own, since it is derived from the principal in the open, so it must
 // not be treated as a credential.
 func (s *Service) principal(r *http.Request) (uint32, bool) {
+	principal, found, _ := s.principalFrom(r)
+	return principal, found
+}
+
+// principalFrom is principal with how it decided, so a caller can say whether
+// the answer came from the console that asked or from a guess about who is
+// playing.
+func (s *Service) principalFrom(r *http.Request) (uint32, bool, string) {
 	id := r.PathValue("userId")
 	if id == "" {
-		return 0, false
+		return 0, false, "no user segment"
 	}
 
 	// The overlay names the current player rather than identifying them, so
@@ -135,14 +143,14 @@ func (s *Service) principal(r *http.Request) (uint32, bool) {
 			s.log.ErrorContext(r.Context(), "finding the player at an address failed",
 				"address", r.RemoteAddr, "err", err)
 		} else if found {
-			return principal, true
+			return principal, true, "the console that asked"
 		}
 	}
 
 	current, found, err := s.currentPrincipal(r.Context())
 	if err != nil {
 		s.log.ErrorContext(r.Context(), "finding the current Uplay player failed", "err", err)
-		return 0, false
+		return 0, false, "lookup failed"
 	}
 
 	// The overlay names the current player rather than identifying them.
@@ -152,9 +160,9 @@ func (s *Service) principal(r *http.Request) (uint32, bool) {
 			// be asking about. That is a real answer, not a failure.
 			s.log.InfoContext(r.Context(), "uplay request for the current player, but nobody has logged in",
 				"uri", r.RequestURI)
-			return 0, false
+			return 0, false, "nobody has played here"
 		}
-		return current, true
+		return current, true, "a guess at who is playing"
 	}
 
 	claimed, ok := ubiid.Parse(id)
@@ -162,7 +170,7 @@ func (s *Service) principal(r *http.Request) (uint32, bool) {
 		s.log.WarnContext(r.Context(), "unrecognised Uplay user identifier",
 			"userId", id, "uri", r.RequestURI,
 			"note", "expected the account GUID handed out by UbiAccountManagement.GetAccount")
-		return 0, false
+		return 0, false, "the named player is not the current one"
 	}
 	if !found || claimed != current {
 		// Refused, not resolved to the current player anyway: silently
@@ -172,9 +180,9 @@ func (s *Service) principal(r *http.Request) (uint32, bool) {
 		s.log.WarnContext(r.Context(), "uplay request claimed a principal that is not the current player",
 			"claimed", claimed, "uri", r.RequestURI,
 			"note", "refused -- the REST surface has no session of its own, so only the console that just signed in over RMC may be acted on")
-		return 0, false
+		return 0, false, "the named player is not the current one"
 	}
-	return current, true
+	return current, true, "an explicit identifier, checked against the current player"
 }
 
 // currentPrincipal reports who this server currently believes is the player,
@@ -765,7 +773,7 @@ func (s *Service) postParam(r *http.Request, name string) string {
 // the older per-list endpoints, and using it here would empty the interface.
 func (s *Service) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	principal, identified := s.principal(r)
+	principal, identified, how := s.principalFrom(r)
 	game := r.PathValue("gameCode")
 	platform := r.PathValue("platformCode")
 
@@ -827,7 +835,7 @@ func (s *Service) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 
 	s.log.InfoContext(ctx, "uplay bootstrap served",
 		"platform", platform, "gameCode", game, "culture", r.PathValue("cultureName"),
-		"principal", principal, "identified", identified,
+		"principal", principal, "identified", identified, "identifiedBy", how,
 		"balance", doc.Balance, "actions", len(doc.Actions.Entries),
 		"rewards", len(doc.Rewards.Entries), "history", len(doc.History.Entries),
 		"note", "the call the whole interface waits on")
