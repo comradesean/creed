@@ -339,30 +339,6 @@ func (s *Store) LinkUbiAccount(ctx context.Context, principal uint32, account in
 	return nil
 }
 
-// SignedInPrincipal returns whoever signed in most recently.
-//
-// It reports who last proved a password, rather than whoever the game last
-// logged in -- a login is only ever a proxy for who is playing, while a
-// sign-in is the player saying so.
-//
-// **Nothing calls this any more.** The overlay's "current user" is resolved
-// from its session token now, which names one console rather than guessing at
-// the most recent one; see internal/uplay. This is kept because the question
-// it answers is a real one for any surface that has no token to read, and
-// because it assumes one console about an *account* rather than about a login.
-func (s *Store) SignedInPrincipal(ctx context.Context) (uint32, bool, error) {
-	var principal uint32
-	err := s.db.QueryRowContext(ctx,
-		`SELECT principal FROM ubi_links ORDER BY last_signin DESC, linked_at DESC LIMIT 1`).Scan(&principal)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, false, fmt.Errorf("store: finding the signed-in player: %w", err)
-	}
-	return principal, true, nil
-}
-
 // optInColumn maps the field names the overlay posts onto the account columns
 // registration fills. The keys are lower-cased, as UpdateUbiProfile's map is.
 //

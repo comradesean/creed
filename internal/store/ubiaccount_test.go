@@ -159,46 +159,6 @@ func TestLinkingASecondAccountReplacesTheFirst(t *testing.T) {
 	}
 }
 
-// The overlay's REST surface carries no identity at all, so it has to be told
-// who is asking. Who last proved a password is a better answer than who the
-// game last logged in.
-func TestSignedInPrincipalFollowsTheSignIn(t *testing.T) {
-	s := open(t)
-	ctx := context.Background()
-
-	if _, found, err := s.SignedInPrincipal(ctx); err != nil || found {
-		t.Fatalf("somebody was signed in before anybody signed in: found=%v err=%v", found, err)
-	}
-
-	first, err := s.AccountFor(ctx, "comradesean", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := s.AccountFor(ctx, "someone-else", 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	account, err := s.CreateUbiAccount(ctx, registration(), 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := s.LinkUbiAccount(ctx, first.Principal, account.ID, 200); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.LinkUbiAccount(ctx, second.Principal, account.ID, 300); err != nil {
-		t.Fatal(err)
-	}
-
-	who, found, err := s.SignedInPrincipal(ctx)
-	if err != nil || !found {
-		t.Fatalf("found=%v err=%v", found, err)
-	}
-	if who != second.Principal {
-		t.Errorf("reported %d, want the one who signed in last, %d", who, second.Principal)
-	}
-}
-
 // Everything hangs off the console identity, so removing it must not leave a
 // link pointing at nothing.
 func TestDeletingAPlayerRemovesTheLink(t *testing.T) {

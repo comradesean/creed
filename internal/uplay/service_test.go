@@ -232,7 +232,7 @@ func TestBuyingBeyondTheBalanceChangesNothing(t *testing.T) {
 	db := testDB(t)
 	principal, account := testSignedIn(t, db)
 	ctx := context.Background()
-	if err := db.UbiSetBalance(ctx, account, 100, 0); err != nil {
+	if err := db.UbiCredit(ctx, account, 100, "funding the test", 0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -265,7 +265,7 @@ func TestBuyingDebitsAndGrants(t *testing.T) {
 	db := testDB(t)
 	principal, account := testSignedIn(t, db)
 	ctx := context.Background()
-	if err := db.UbiSetBalance(ctx, account, 100, 0); err != nil {
+	if err := db.UbiCredit(ctx, account, 100, "funding the test", 0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -306,7 +306,7 @@ func TestBuyingTwiceChargesOnce(t *testing.T) {
 	db := testDB(t)
 	principal, account := testSignedIn(t, db)
 	ctx := context.Background()
-	if err := db.UbiSetBalance(ctx, account, 100, 0); err != nil {
+	if err := db.UbiCredit(ctx, account, 100, "funding the test", 0); err != nil {
 		t.Fatal(err)
 	}
 

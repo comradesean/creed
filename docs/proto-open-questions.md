@@ -212,9 +212,12 @@ there, but they are not work.
   which the session token made false. **That is the argument for deleting dead code rather than
   recording it** -- it was holding a stale claim in place.
 
-  Still reached only from tests: `SignedInPrincipal` and `UbiSetBalance`. Kept, because a test
-  asserting real behaviour is a caller of a kind, and because deleting them means deleting passing
-  tests -- a different judgement from removing something nothing exercises at all.
+  `SignedInPrincipal` and `UbiSetBalance` went too, on the same reasoning: a test is not a caller.
+  `SignedInPrincipal`'s own test was deleted with it, since it asserted behaviour nothing depends on;
+  `UbiSetBalance` was only ever a test helper for funding an account, and its three uses now fund
+  through `UbiCredit`, the path a real credit takes. Removing it turned up a stale passage in
+  `uplay.md` describing the identity strategy the session token replaced -- the same lesson as
+  before, twice in one sweep.
 - **`GameSession.GetSession` (method 6) is never called by this client.** Not one request in the 62
   rdv captures. `internal/services/gamesession.go` implements it in full, including a refusal for a
   session that is already full and an inferred choice between the public and private error codes --

@@ -253,21 +253,6 @@ func (s *Store) UbiCredit(ctx context.Context, account int64, delta int32, note 
 	return nil
 }
 
-// UbiSetBalance moves the balance to an exact figure by writing the difference.
-//
-// The ledger is append-only, so setting a balance is a correction recorded as
-// one, not an edit of what came before.
-func (s *Store) UbiSetBalance(ctx context.Context, account int64, want uint32, now int64) error {
-	have, err := s.UbiBalance(ctx, account)
-	if err != nil {
-		return err
-	}
-	if have == want {
-		return nil
-	}
-	return s.UbiCredit(ctx, account, int32(want)-int32(have), "set by an administrator", now)
-}
-
 // MigrateProgressToAccount moves what a console owned onto the account it has
 // signed in to.
 //
