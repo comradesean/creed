@@ -11,9 +11,14 @@
 package main
 
 import (
+	"encoding/base64"
+	"encoding/hex"
+	"time"
+
 	"context"
 	"flag"
 	"fmt"
+	"github.com/comradesean/acb-server/internal/npticket"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -62,6 +67,7 @@ const (
 	EnvUplayContent    = "ACB_UPLAY_CONTENT"
 	EnvUplayUpstream   = "ACB_UPLAY_UPSTREAM"
 	EnvUplayProbe      = "ACB_UPLAY_PROBE"
+	EnvUplayCredEdits  = "ACB_UPLAY_ALLOW_CREDENTIAL_EDITS"
 	EnvUplayPatchVars  = "ACB_UPLAY_PATCH_VARS"
 	EnvUplayPage       = "ACB_UPLAY_PAGE"
 	EnvUplayPageAssets = "ACB_UPLAY_PAGE_ASSETS"
@@ -198,14 +204,16 @@ func run(ctx context.Context) error {
 	// arrive on the same one.
 	httpSrv := web.New(log)
 	onlineconfig.New(onlineconfig.Config{
-		Advertise: addr,
-		AuthPort:  uint16(authPort),
-		Probe:     uplayProbe,
+		Advertise:     addr,
+		AuthPort:      uint16(authPort),
+		Probe:         uplayProbe,
+		IdentifyUplay: identifyUplay(db, log),
 	}, log).Mount(httpSrv.Mux())
 	uplay.New(uplay.Config{
-		Catalog: rewardCatalog,
-		Store:   db,
-		Probe:   uplayProbe,
+		Catalog:              rewardCatalog,
+		Store:                db,
+		Probe:                uplayProbe,
+		AllowCredentialEdits: allowCredentialEdits(envLookup, log),
 	}, log).Mount(httpSrv.Mux())
 
 	if uplayProbe != "" {
@@ -281,4 +289,128 @@ func parseBoolEnv(envName, raw string, def bool) (bool, error) {
 		return false, fmt.Errorf("%s: %q is not true or false", envName, raw)
 	}
 	return v, nil
+}
+
+// identifyUplay turns the PSN ticket a console presents with its online config
+// request into a session token naming that player.
+//
+// This is the only moment the overlay's identity can be established. The
+// overlay itself never says who it is -- it sends a compile-time literal where
+// a player id belongs -- but the configuration it reads comes from here, and
+// the base URL in it is carried onto every request it makes.
+//
+// **The ticket is not proof.** Sony signs it and this server cannot check that
+// signature; under RPCS3 it is issued by RPCN, which anyone can mint. Reading a
+// name out of it is exactly as trustworthy as reading the name a client types
+// into Login, which is what the RMC side already does. This inherits that
+// weakness rather than adding one -- see docs/accounts.md.
+//
+// What it must never do is *create* an account. AccountFor allocates a
+// principal on first sight, and this runs behind an unauthenticated HTTP GET:
+// wiring creation here would let anybody who can reach this server mint
+// principals at will. Lookups only.
+func identifyUplay(db *playerstore.Store, log *slog.Logger) func(context.Context, string) (string, bool) {
+	if db == nil {
+		return nil
+	}
+	return func(ctx context.Context, psnTicket string) (string, bool) {
+		if psnTicket == "" {
+			return "", false
+		}
+
+		raw, err := decodeTicket(psnTicket)
+		if err != nil {
+			log.WarnContext(ctx, "an online config request carried an undecodable ticket", "err", err)
+			return "", false
+		}
+		ticket, err := npticket.Parse(raw)
+		if err != nil {
+			log.WarnContext(ctx, "an online config request carried an unparseable ticket", "err", err)
+			return "", false
+		}
+
+		// The signature cannot be checked, but everything else can, and a
+		// garbage ticket must not resolve to a real account.
+		switch {
+		case ticket.ServiceID != "" && !strings.HasPrefix(ticket.ServiceID, "UP0001-BLUS30537"):
+			log.WarnContext(ctx, "ticket names another title", "serviceID", ticket.ServiceID)
+			return "", false
+		case ticket.Expired(time.Now()):
+			log.WarnContext(ctx, "ticket has expired", "expires", ticket.ExpiresAt)
+			return "", false
+		case ticket.Status != 0:
+			log.WarnContext(ctx, "ticket reports an unhealthy account", "status", ticket.Status)
+			return "", false
+		}
+
+		// Prefer the numeric account identifier: it survives a change of
+		// online ID, where the name does not.
+		account, found, err := db.AccountByNPAccount(ctx, ticket.AccountID)
+		if err != nil {
+			log.ErrorContext(ctx, "looking up a player by network account failed", "err", err)
+			return "", false
+		}
+		if !found {
+			if account, found, err = db.AccountByOnlineID(ctx, ticket.OnlineID); err != nil {
+				log.ErrorContext(ctx, "looking up a player by online ID failed", "err", err)
+				return "", false
+			}
+		}
+		if !found {
+			// Ordinary on a first boot: the console fetches its configuration
+			// before it has ever logged in, so there is no account yet. The
+			// overlay launches later, after a login, and by then there is.
+			log.InfoContext(ctx, "no account yet for the console asking for configuration",
+				"npAccountID", ticket.AccountID)
+			return "", false
+		}
+
+		token, err := db.MintUplaySession(ctx, account.Principal, time.Now().Unix())
+		if err != nil {
+			log.ErrorContext(ctx, "minting an Uplay session failed",
+				"principal", account.Principal, "err", err)
+			return "", false
+		}
+		log.InfoContext(ctx, "uplay session minted",
+			"principal", account.Principal, "player", account.OnlineID,
+			"session", playerstore.UplaySessionID(token),
+			"note", "the overlay this console launches will carry it on every request")
+		return token, true
+	}
+}
+
+// decodeTicket accepts the encodings the ticket may arrive in on a query
+// string. Base64 is what the client sends; hex and raw are accepted so a
+// hand-made request while testing does not need to guess.
+func decodeTicket(v string) ([]byte, error) {
+	if raw, err := base64.StdEncoding.DecodeString(v); err == nil && len(raw) > 8 {
+		return raw, nil
+	}
+	if raw, err := base64.URLEncoding.DecodeString(v); err == nil && len(raw) > 8 {
+		return raw, nil
+	}
+	if raw, err := hex.DecodeString(v); err == nil && len(raw) > 8 {
+		return raw, nil
+	}
+	return nil, fmt.Errorf("not base64 or hex (%d characters)", len(v))
+}
+
+// allowCredentialEdits reads the setting that lets the overlay change the
+// Ubisoft password and e-mail.
+//
+// Off unless explicitly asked for. Identity on the Uplay REST surface is a
+// bearer token in a URL, and the overlay cannot supply a current password to
+// re-authenticate against, so a credential edit is account takeover for
+// whoever holds a token. Everything else the surface exposes is bounded
+// damage; this is not.
+func allowCredentialEdits(envLookup func(string) string, log *slog.Logger) bool {
+	switch strings.ToLower(strings.TrimSpace(envLookup(EnvUplayCredEdits))) {
+	case "on", "1", "true", "yes":
+		log.Warn("the overlay may change the Ubisoft password and e-mail",
+			"setting", EnvUplayCredEdits,
+			"note", "identity here is a bearer token in a URL and the client cannot re-authenticate, so anyone holding one can take the account")
+		return true
+	default:
+		return false
+	}
 }

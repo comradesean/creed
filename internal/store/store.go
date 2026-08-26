@@ -374,6 +374,31 @@ var schema = []string{
 		updated           INTEGER NOT NULL,
 		PRIMARY KEY (principal, session_id)
 	) WITHOUT ROWID`,
+
+	// The Uplay overlay's identity for one launch.
+	//
+	// The overlay never says who it is -- it sends a compile-time literal where
+	// a player id belongs (see internal/uplay's CurrentUserID) -- so the server
+	// hands it one in the base URL it is configured with, and the overlay
+	// carries it back on every request. This table is what makes that token
+	// mean something.
+	//
+	// **Only the hash is stored.** A dump of this file must not hand anybody a
+	// live credential, because the token is a bearer string: whoever holds it
+	// is treated as that player until it expires.
+	//
+	// One live token per principal. A fresh one is minted on every online
+	// config fetch and the previous is dropped, which bounds a leaked token to
+	// a single overlay launch; expires is a hard ceiling on top of that.
+	`CREATE TABLE IF NOT EXISTS uplay_sessions (
+		token_hash TEXT    PRIMARY KEY,
+		principal  INTEGER NOT NULL REFERENCES accounts(principal) ON DELETE CASCADE,
+		minted     INTEGER NOT NULL,
+		expires    INTEGER NOT NULL,
+		last_used  INTEGER NOT NULL DEFAULT 0
+	) WITHOUT ROWID`,
+
+	`CREATE INDEX IF NOT EXISTS uplay_sessions_principal ON uplay_sessions(principal)`,
 }
 
 // Named server keys. The number is what the row is keyed on, so a value here

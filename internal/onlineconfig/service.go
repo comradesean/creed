@@ -16,12 +16,14 @@
 package onlineconfig
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/comradesean/acb-server/internal/store"
 	"github.com/comradesean/acb-server/internal/uplay"
 )
 
@@ -45,6 +47,20 @@ type Config struct {
 	// AuthPort is the UDP port of the authentication (PRUDP) server.
 	AuthPort uint16
 
+	// IdentifyUplay resolves the PSN ticket a config request carries into a
+	// session token naming the player, or returns false when it cannot.
+	//
+	// It exists because the Uplay overlay never identifies itself: it sends a
+	// compile-time literal where a player id belongs. The token this returns
+	// is folded into the web service base URL below, which the overlay does
+	// read, so its own requests end up carrying an identity it has no idea it
+	// is carrying.
+	//
+	// Returning false must leave the rest of the configuration intact. The
+	// game needs the station URLs whether or not the overlay can be
+	// identified, and a config request is not the place to fail a boot.
+	IdentifyUplay func(ctx context.Context, psnTicket string) (token string, ok bool)
+
 	// Probe is a marker segment inserted at the front of the Uplay web
 	// service path, or empty for none.
 	//
@@ -64,6 +80,11 @@ type Service struct {
 	log *slog.Logger
 }
 
+// SessionPrefix is where a minted Uplay session token sits in the web service
+// base URL. The overlay treats the whole base as opaque and prefixes it onto
+// every REST call, so the token comes back on each one.
+const SessionPrefix = "/s/"
+
 // New builds a Service.
 func New(cfg Config, log *slog.Logger) *Service {
 	if log == nil {
@@ -78,7 +99,17 @@ func New(cfg Config, log *slog.Logger) *Service {
 // reads SandboxUrl and SandboxUrlWS. Both sets are served because the extra
 // keys are simply ignored by whichever client is asking, and doing so keeps a
 // single response valid for either platform.
-func (s *Service) Entries() []Entry {
+func (s *Service) Entries() []Entry { return s.entries("") }
+
+// entries builds the configuration, optionally carrying an Uplay session token.
+//
+// The token goes into uplay_WebServiceBaseUrl and **nowhere else**. It must not
+// reach uplay_PackageBaseUrl or uplay_DynContentBaseUrl: those are served from
+// a process-wide cached archive, so a token baked into one would be minted for
+// whichever console fetched first and then handed, byte for byte, to every
+// other console -- one player's identity served to another. Content URLs are
+// the same for everybody by design and must stay that way.
+func (s *Service) entries(token string) []Entry {
 	var (
 		addr    = s.cfg.Advertise
 		port    = strconv.Itoa(int(s.cfg.AuthPort))
@@ -120,7 +151,7 @@ func (s *Service) Entries() []Entry {
 		// advertised URLs cannot drift from where the service actually answers:
 		// the web service base is uplay.Prefix without the "XML/" the browser
 		// appends, and the content URLs hang off uplay.ContentPrefix.
-		{Name: "uplay_WebServiceBaseUrl", Values: []string{base + s.probe() + strings.TrimSuffix(uplay.Prefix, "XML/")}},
+		{Name: "uplay_WebServiceBaseUrl", Values: []string{base + s.probe() + sessionSegment(token) + strings.TrimSuffix(uplay.Prefix, "XML/")}},
 		{Name: "uplay_PackageBaseUrl", Values: []string{base + uplay.ContentPrefix + "Packages/1.0.1/"}},
 		{Name: "uplay_DynContentBaseUrl", Values: []string{base + uplay.ContentPrefix}},
 		{Name: "uplay_DynContentSecureBaseUrl", Values: []string{base + "/"}},
@@ -140,6 +171,19 @@ func (s *Service) Entries() []Entry {
 }
 
 // probe returns the marker as a leading path segment, or empty.
+// sessionSegment renders a token as a path segment, or nothing.
+//
+// The token is checked against its own shape before it is used. It came from a
+// mint on this server, so this is belt and braces -- but it is also the last
+// point before the value is written into a URL that a client will echo back,
+// and a malformed one must never get that far.
+func sessionSegment(token string) string {
+	if token == "" || !store.ValidUplaySessionToken(token) {
+		return ""
+	}
+	return strings.TrimSuffix(SessionPrefix, "/") + "/" + token
+}
+
 func (s *Service) probe() string {
 	if s.cfg.Probe == "" {
 		return ""
@@ -166,17 +210,38 @@ func (s *Service) Handler() http.Handler {
 func (s *Service) handleGetOnlineConfig(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 
-	// The PS3 build sends its PSN ticket here. We do not validate it: the
-	// ticket is signed by Sony and we have no way to verify it, nor any need
-	// to -- identity is established later over RMC.
+	// Identify the caller from the ticket it brought, and hand the overlay a
+	// token naming them. A request without a usable ticket still gets the whole
+	// configuration -- the game needs its station URLs regardless -- it just
+	// gets one the overlay cannot be identified through, and the Uplay surface
+	// then refuses rather than guessing.
+	//
+	// The ticket is not proof of anything. It is signed by Sony and this server
+	// cannot check that signature; under RPCS3 it is issued by RPCN, which
+	// anyone can mint. Reading a name out of it is exactly as trustworthy as
+	// reading the name a client types into Login, which is what the RMC side
+	// already does -- so this inherits that weakness rather than adding one.
+	// See docs/accounts.md.
+	token := ""
+	if s.cfg.IdentifyUplay != nil {
+		if minted, ok := s.cfg.IdentifyUplay(r.Context(), q.Get("psnTicket")); ok {
+			token = minted
+		}
+	}
+
+	// Neither the ticket nor the token is logged. The ticket carries an
+	// identity and the token *is* one: printing either would put a live
+	// credential in a file that gets pasted into bug reports. The short id
+	// names the session without granting it.
 	s.log.InfoContext(r.Context(), "online config requested",
 		"remote", r.RemoteAddr,
 		"onlineConfigID", q.Get("onlineConfigID"),
 		"target", q.Get("target"),
 		"hasPSNTicket", q.Get("psnTicket") != "",
+		"uplaySession", store.UplaySessionID(token),
 	)
 
-	body, err := json.Marshal(s.Entries())
+	body, err := json.Marshal(s.entries(token))
 	if err != nil {
 		s.log.ErrorContext(r.Context(), "encoding online config failed", "err", err)
 		http.Error(w, "", http.StatusInternalServerError)

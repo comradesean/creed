@@ -92,7 +92,7 @@ func (c *Content) Mount(mux *http.ServeMux) {
 func (c *Content) handle(w http.ResponseWriter, r *http.Request) {
 	rel, ok := contentPath(r.URL.Path)
 	if !ok {
-		c.log.WarnContext(r.Context(), "rejected a uplay content path", "uri", r.RequestURI)
+		c.log.WarnContext(r.Context(), "rejected a uplay content path", "uri", redactSession(r.RequestURI))
 		http.Error(w, "", http.StatusBadRequest)
 		return
 	}
@@ -104,7 +104,7 @@ func (c *Content) handle(w http.ResponseWriter, r *http.Request) {
 	// the finding in a failed request.
 	if looksLikeServiceCall(rel) {
 		c.log.WarnContext(r.Context(), "a uplay service call arrived on the content path",
-			"path", rel, "uri", r.RequestURI,
+			"path", rel, "uri", redactSession(r.RequestURI),
 			"note", "the web service base URL was empty, so the client resolved a relative URL against the package base")
 		http.Error(w, "", http.StatusNotFound)
 		return
@@ -379,7 +379,20 @@ func contentPath(p string) (string, bool) {
 // XML/ format segment it appends to the web service base, and the variable
 // token it substitutes into the path.
 func looksLikeServiceCall(rel string) bool {
-	return strings.Contains(rel, "XML/") || strings.Contains(rel, "UplayUserId")
+	if strings.Contains(rel, "XML/") || strings.Contains(rel, "UplayUserId") {
+		return true
+	}
+
+	// A path still carrying a session token is never content, and must never be
+	// fetched upstream: that would put a live credential in a GET line to
+	// Ubisoft's CDN. Matched by the marked position rather than by shape --
+	// a token and an account GUID are the same 32 characters, and content
+	// paths are full of segments that would fail a loose test ("Packages",
+	// "Games", "rewards" all contain an "s/").
+	if token, _ := splitSessionToken("/" + strings.TrimPrefix(rel, "/")); token != "" {
+		return true
+	}
+	return false
 }
 
 func writeMirror(local string, body []byte) error {

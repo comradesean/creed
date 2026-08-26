@@ -315,28 +315,57 @@ Inbound, `dateOfBirth` is `dd-mm-yyyy` and names are `escape()`d.
 ## Which player the overlay is asking about
 
 The Uplay overlay is a separate process from the game and **never says who it is.** It puts the
-literal string `UplayUserId` where a player identifier belongs -- on its very first request, the
-bootstrap, before any exchange could have handed it one -- and the command line the game launches it
-with carries no identity either: `-actionscompleted="..." -lng= -gameid= -gamecode= -rvkey=
--mediapath=`, read out of `EBOOT.elf` at `0x1c6ab20`. There is no user, token or PSN field anywhere
-in it. The retail service could resolve this because the overlay talked to a real Uplay account
-behind a session; this server has none on that connection.
+literal string `UplayUserId` where a player identifier belongs -- a compile-time constant, three
+writes in the whole SWF and all three the same literal -- and the command line the game launches it
+with carries no identity either. See [`uplay.md`](uplay.md) for the decode.
 
-**So the server does not guess.** It answers only when there is one player on it, because then there
-is no one else the request could be from. With two or more it reports no player and the overlay gets
-nothing.
+So the server tells it. Every online config request carries a PSN ticket; the ticket names a player;
+this server mints a **session token** for that player and folds it into the
+`uplay_WebServiceBaseUrl` it hands back. The overlay reads that base URL as a host variable and
+prefixes it onto every REST call, so its requests carry an identity it has no idea it is carrying.
+The channel is proven independently: the project's own `uplay-probe` marker is injected in the same
+place and comes back on every request.
 
-That is a deliberate regression. Two rules were tried and both were removed: the most recent Ubisoft
-sign-in, and then the more recent of a sign-in and a login. Both are guesses dressed up as decisions,
-and a guess that loses hands one player another player's balance and completed actions -- which is
-what was observed, one console served the other's profile. An overlay that shows nothing is a visible
-failure; an overlay that confidently shows someone else's account is a quiet one, and the quiet
-failure is worse.
+**There is no fallback.** No token, no identity, no answer. Three rules that inferred the player from
+server-side state were written and all three removed -- most recent sign-in, most recent of two
+signals, and source address -- because a guess that loses hands one player another player's balance,
+purchases and profile.
 
-A third attempt keyed this on the address the request came from. That was removed too, and on its own
-terms: addresses are handed out by DHCP, shared behind NAT, and change under a player who has done
-nothing. Nobody ties an account to an address.
+### What the token is, and is not
 
-What would actually solve it is a session: something the overlay carries that names its player, so a
-request identifies itself instead of being guessed at. Nothing in what the overlay sends today
-provides one, so this stays open rather than being papered over.
+It is a **bearer credential**: whoever holds it is treated as that player until it expires. So:
+
+- 192 bits from `crypto/rand`, base64url, checked against a fixed charset before it is looked up,
+  logged, or joined into a path. Never derived from the principal -- those are handed out
+  sequentially, and a guessable segment would be an enumerable one.
+- **Only the hash is stored.** A dump of the database must not hand anybody a live credential.
+- One live token per player, minted afresh on every online config fetch and replacing the last, with
+  a hard ceiling on top. The overlay fetches on every launch, so a copy taken from a log or the wire
+  dies with the launch it was made for.
+- **Never logged.** Every line that prints a request URI is redacted centrally in `dispatch`; logs
+  carry a short non-reversible session id instead. A tokened path is also refused by the upstream
+  content fetcher, which would otherwise put it in a `GET` line to Ubisoft's CDN.
+- An explicit `{userId}` in the path is still checked against the token and refused on mismatch. It
+  is a consistency check, not a second way in.
+
+**It is not authentication.** The PSN ticket it is minted from cannot be verified -- this project
+has no way to check Sony's signature, and under RPCS3 it is issued by RPCN, which anyone can mint.
+Reading a name out of it is exactly as trustworthy as reading the name a client types into `Login`,
+which is what the RMC side already does, so this inherits that weakness rather than adding one. The
+ticket path deliberately **never creates an account**: it looks players up and nothing more, because
+account creation behind an unauthenticated HTTP GET would let anyone mint principals at will.
+
+The residual risk cannot be removed: plaintext HTTP, an unverifiable ticket, and a client that
+cannot be patched. Anyone with access to the network can take a token off the wire, or skip it
+entirely and log in over RMC as any player they can name. The token does not make this server secure
+against that. It makes it **correct for multiple honest players**, which is the problem it exists to
+solve.
+
+### Credential edits are off by default
+
+Changing the Ubisoft password or e-mail through the overlay is refused unless
+`ACB_UPLAY_ALLOW_CREDENTIAL_EDITS` is set. Everything else the surface exposes is bounded damage;
+taking the password is account takeover, and it is the highest-value thing a leaked token could buy.
+The overlay's edit form posts only the new value, so there is no current password to
+re-authenticate against -- if a client ever supplies one it is verified and decides, regardless of
+the setting.

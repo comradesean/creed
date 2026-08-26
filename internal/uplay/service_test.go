@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/comradesean/acb-server/internal/store"
 )
@@ -74,13 +75,32 @@ func testSignedIn(t *testing.T, db *store.Store) (principal uint32, account int6
 	return principal, a.ID
 }
 
+// mountAs serves the service with every request already carrying a session for
+// one player, which is what an overlay configured by this server does.
+//
+// Identity is mandatory on this surface -- there is no fallback -- so a test
+// about what happens *after* a player is known has to establish one first.
+func mountAs(t *testing.T, svc *Service, db *store.Store, principal uint32) http.Handler {
+	t.Helper()
+
+	token, err := db.MintUplaySession(context.Background(), principal, time.Now().Unix())
+	if err != nil {
+		t.Fatalf("minting a session: %v", err)
+	}
+	inner := mount(svc)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.URL.Path = SessionPrefix + token + r.URL.Path
+		inner.ServeHTTP(w, r)
+	})
+}
+
 func mount(svc *Service) *http.ServeMux {
 	mux := http.NewServeMux()
 	svc.Mount(mux)
 	return mux
 }
 
-func do(t *testing.T, mux *http.ServeMux, method, target string, body string) *httptest.ResponseRecorder {
+func do(t *testing.T, mux http.Handler, method, target string, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	var r *http.Request
 	if body == "" {
@@ -117,7 +137,7 @@ func TestRoutePrecedence(t *testing.T) {
 	db := testDB(t)
 	pid := testAccount(t, db)
 	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
-	mux := mount(svc)
+	mux := mountAs(t, svc, db, pid)
 	id := guid(pid)
 
 	cases := []struct {
@@ -217,7 +237,7 @@ func TestBuyingBeyondTheBalanceChangesNothing(t *testing.T) {
 	}
 
 	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
-	rec := do(t, mount(svc), http.MethodPost,
+	rec := do(t, mountAs(t, svc, db, principal), http.MethodPost,
 		Prefix+guid(principal)+"/Rewards/PS3", "<rewardCode>ACBREWARD03</rewardCode>")
 
 	if rec.Code != http.StatusPaymentRequired {
@@ -250,7 +270,7 @@ func TestBuyingDebitsAndGrants(t *testing.T) {
 	}
 
 	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
-	mux := mount(svc)
+	mux := mountAs(t, svc, db, principal)
 	rec := do(t, mux, http.MethodPost,
 		Prefix+guid(principal)+"/Rewards/PS3", "<rewardCode>ACBREWARD02</rewardCode>")
 	if rec.Code != http.StatusOK {
@@ -291,7 +311,7 @@ func TestBuyingTwiceChargesOnce(t *testing.T) {
 	}
 
 	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
-	mux := mount(svc)
+	mux := mountAs(t, svc, db, principal)
 	for range 2 {
 		if rec := do(t, mux, http.MethodPost, Prefix+guid(principal)+"/Rewards/PS3",
 			"<rewardCode>ACBREWARD02</rewardCode>"); rec.Code != http.StatusOK {
@@ -316,7 +336,7 @@ func TestCompletingAnActionCreditsOnce(t *testing.T) {
 	ctx := context.Background()
 
 	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
-	mux := mount(svc)
+	mux := mountAs(t, svc, db, principal)
 	target := Prefix + guid(principal) + "/Actions/PS3/en-US"
 	for range 3 {
 		if rec := do(t, mux, http.MethodPost, target,
@@ -415,7 +435,7 @@ func TestUserIsReportedAsAUplayUser(t *testing.T) {
 	db := testDB(t)
 	pid := testAccount(t, db)
 	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
-	rec := do(t, mount(svc), http.MethodGet, Prefix+guid(pid)+"/", "")
+	rec := do(t, mountAs(t, svc, db, pid), http.MethodGet, Prefix+guid(pid)+"/", "")
 
 	var parsed struct {
 		IsUplayUser bool   `xml:"IsUplayUser"`
@@ -497,7 +517,7 @@ func TestQuoteSubmissionIsAccepted(t *testing.T) {
 	ctx := context.Background()
 
 	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
-	rec := do(t, mount(svc), http.MethodPost, Prefix+guid(principal)+"/Profile",
+	rec := do(t, mountAs(t, svc, db, principal), http.MethodPost, Prefix+guid(principal)+"/Profile",
 		`<ArrayOfUserProfileData><UserProfileData><Field>Quote</Field><Value>Nothing is true</Value></UserProfileData></ArrayOfUserProfileData>`)
 
 	if rec.Code != http.StatusOK {
@@ -555,8 +575,8 @@ func TestAPasswordChangeIsHashed(t *testing.T) {
 	principal, account := testSignedIn(t, db)
 	ctx := context.Background()
 
-	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
-	rec := do(t, mount(svc), http.MethodPost, Prefix+guid(principal)+"/UserInfos",
+	svc := New(Config{Catalog: testCatalog(), Store: db, AllowCredentialEdits: true}, discardLogger())
+	rec := do(t, mountAs(t, svc, db, principal), http.MethodPost, Prefix+guid(principal)+"/UserInfos",
 		`<ArrayOfKeyValuePair><KeyValuePair><Key>Password</Key><Value>hunter2a</Value></KeyValuePair></ArrayOfKeyValuePair>`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
@@ -643,7 +663,7 @@ func TestTheHistoryEndpointAnswersWithTheLedger(t *testing.T) {
 	}
 
 	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
-	rec := do(t, mount(svc), http.MethodGet, Prefix+guid(principal)+"/History", "")
+	rec := do(t, mountAs(t, svc, db, principal), http.MethodGet, Prefix+guid(principal)+"/History", "")
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
@@ -653,12 +673,9 @@ func TestTheHistoryEndpointAnswersWithTheLedger(t *testing.T) {
 	}
 }
 
-// The overlay does not say who it is, so with more than one player on the
-// server there is nothing to tell them apart. Every rule tried here was a guess
-// -- and a guess that loses hands one player another player's balance and
-// completed actions. Answering nothing is correct; answering the wrong person
-// is not.
-func TestNoPlayerIsNamedWhenThereIsMoreThanOne(t *testing.T) {
+// The whole point of the token: two players on one server, and neither can be
+// served the other's account. This is the regression that started it.
+func TestSessionsKeepTwoPlayersApart(t *testing.T) {
 	ctx := context.Background()
 
 	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "test.sqlite"))
@@ -667,28 +684,192 @@ func TestNoPlayerIsNamedWhenThereIsMoreThanOne(t *testing.T) {
 	}
 	defer db.Close()
 
+	us, err := db.AccountFor(ctx, "comradesean", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	them, err := db.AccountFor(ctx, "mgnomad2", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().Unix()
+	ourToken, err := db.MintUplaySession(ctx, us.Principal, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirToken, err := db.MintUplaySession(ctx, them.Principal, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ourToken == theirToken {
+		t.Fatal("two players were minted the same token")
+	}
+
+	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
+
+	for _, tc := range []struct {
+		name  string
+		token string
+		want  uint32
+	}{
+		{"our token names us", ourToken, us.Principal},
+		{"their token names them", theirToken, them.Principal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := requestWithSession(sessionRequest(), tc.token)
+			got, ok, _ := svc.principalFrom(r)
+			if !ok {
+				t.Fatal("a valid session resolved to nobody")
+			}
+			if got != tc.want {
+				t.Errorf("session resolved to %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// No token, an unknown token and an expired token all mean the same thing:
+// this request names nobody. There is no fallback, deliberately -- every rule
+// that guessed was removed for serving one player another player's account.
+func TestRequestsWithoutAUsableSessionAreRefused(t *testing.T) {
+	ctx := context.Background()
+
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "test.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// A single player on the server -- the case the old fallback answered for.
 	if _, err := db.AccountFor(ctx, "comradesean", 10); err != nil {
 		t.Fatal(err)
 	}
 	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
 
-	// One player is not a guess: there is no one else it could be.
-	principal, found, err := svc.currentPrincipal(ctx)
+	for _, tc := range []struct{ name, token string }{
+		{"no token at all", ""},
+		{"a token nobody minted", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+		{"a malformed token", "../../etc/passwd"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := sessionRequest()
+			if tc.token != "" {
+				r = requestWithSession(r, tc.token)
+			}
+			if _, ok, _ := svc.principalFrom(r); ok {
+				t.Error("a request with no usable session was given a player")
+			}
+		})
+	}
+}
+
+// Minting again drops the previous token, so a copy taken from a log or the
+// wire dies with the overlay launch it was made for.
+func TestMintingReplacesTheEarlierSession(t *testing.T) {
+	ctx := context.Background()
+
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "test.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !found || principal == 0 {
-		t.Fatal("the only player on the server was not named")
+	defer db.Close()
+
+	us, err := db.AccountFor(ctx, "comradesean", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	old, err := db.MintUplaySession(ctx, us.Principal, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.MintUplaySession(ctx, us.Principal, now); err != nil {
+		t.Fatal(err)
 	}
 
-	// A second arrives and the question stops having an answer.
-	if _, err := db.AccountFor(ctx, "mgnomad2", 20); err != nil {
+	if _, ok, err := db.UplaySessionPrincipal(ctx, old, now); err != nil {
+		t.Fatal(err)
+	} else if ok {
+		t.Error("the previous token still resolves after a new one was minted")
+	}
+}
+
+// A token in a log file is a live credential in a file that gets pasted into
+// bug reports, and this surface answers to whoever holds one.
+func TestSessionTokensAreRedactedFromURIs(t *testing.T) {
+	const token = "abcdefghijklmnopqrstuvwxyz012345"
+
+	uri := "/uplay-probe" + SessionPrefix + token + "/UplayServices/REST/XML/UplayUserId/Profile"
+	got := RedactSession(uri)
+
+	if strings.Contains(got, token) {
+		t.Errorf("the token survived redaction: %s", got)
+	}
+	if !strings.Contains(got, "Profile") {
+		t.Errorf("redaction ate the rest of the path: %s", got)
+	}
+}
+
+func sessionRequest() *http.Request {
+	r := httptest.NewRequest(http.MethodGet, "/UplayUserId/Profile", nil)
+	r.SetPathValue("userId", CurrentUserID)
+	return r
+}
+
+// Identity on this surface is a bearer token in a URL, and the overlay has no
+// current-password field to re-authenticate against. Reading a balance or
+// spending units is bounded damage; taking the password is account takeover,
+// so it is refused unless an operator has deliberately allowed it.
+func TestCredentialEditsAreRefusedByDefault(t *testing.T) {
+	db := testDB(t)
+	principal, account := testSignedIn(t, db)
+
+	before, _, err := db.UbiAccountForPrincipal(context.Background(), principal)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, found, err = svc.currentPrincipal(ctx); err != nil {
+
+	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
+	rec := do(t, mountAs(t, svc, db, principal), http.MethodPost,
+		Prefix+guid(principal)+"/UserInfos",
+		`<ArrayOfKeyValuePair><KeyValuePair><Key>Password</Key><Value>a-new-password</Value></KeyValuePair></ArrayOfKeyValuePair>`)
+
+	if rec.Code == http.StatusOK {
+		t.Errorf("status = 200; a password change was accepted with credential edits off")
+	}
+
+	after, _, err := db.UbiAccountForPrincipal(context.Background(), principal)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if found {
-		t.Error("a player was named with two on the server; that is a guess, and it can be wrong")
+	if after.Password != before.Password {
+		t.Error("the stored password changed despite the edit being refused")
+	}
+	_ = account
+}
+
+// The e-mail is what an account is recovered through, so it is a credential in
+// everything but name and is gated the same way.
+func TestEmailChangesAreRefusedByDefault(t *testing.T) {
+	db := testDB(t)
+	principal, _ := testSignedIn(t, db)
+
+	before, _, err := db.UbiAccountForPrincipal(context.Background(), principal)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
+	do(t, mountAs(t, svc, db, principal), http.MethodPost,
+		Prefix+guid(principal)+"/UserInfos",
+		`<ArrayOfKeyValuePair><KeyValuePair><Key>Email</Key><Value>attacker@example.invalid</Value></KeyValuePair></ArrayOfKeyValuePair>`)
+
+	after, _, err := db.UbiAccountForPrincipal(context.Background(), principal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Email != before.Email {
+		t.Errorf("e-mail changed to %q despite credential edits being off", after.Email)
 	}
 }

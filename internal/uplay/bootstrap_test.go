@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"github.com/comradesean/acb-server/internal/store"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -59,10 +60,23 @@ type bootstrapDoc struct {
 	} `xml:"User"`
 }
 
+// fetchBootstrapAs fetches the bootstrap as an identified player. The plain
+// fetchBootstrap is for the cases that have no store and so no identity to
+// establish.
+func fetchBootstrapAs(t *testing.T, svc *Service, db *store.Store, principal uint32) bootstrapDoc {
+	t.Helper()
+	return fetchBootstrapWith(t, mountAs(t, svc, db, principal))
+}
+
 func fetchBootstrap(t *testing.T, svc *Service) bootstrapDoc {
 	t.Helper()
+	return fetchBootstrapWith(t, mount(svc))
+}
 
-	rec := do(t, mount(svc), http.MethodGet,
+func fetchBootstrapWith(t *testing.T, mux http.Handler) bootstrapDoc {
+	t.Helper()
+
+	rec := do(t, mux, http.MethodGet,
 		Prefix+CurrentUserID+"/PS3/ACB/en-US/", "")
 	if rec.Code != http.StatusOK {
 		// A non-200 is the worst possible answer: CallGlobalServiceCommand
@@ -226,7 +240,7 @@ func TestBootstrapAnswersEvenWithNoPlayer(t *testing.T) {
 func TestBootstrapReportsProgressAndHistory(t *testing.T) {
 	db := testDB(t)
 	ctx := context.Background()
-	_, account := testSignedIn(t, db)
+	principal, account := testSignedIn(t, db)
 
 	if _, err := db.UbiCompleteAction(ctx, account, "ACBACTION01", 20, 1700000000); err != nil {
 		t.Fatalf("completing an action: %v", err)
@@ -236,7 +250,7 @@ func TestBootstrapReportsProgressAndHistory(t *testing.T) {
 	}
 
 	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
-	doc := fetchBootstrap(t, svc)
+	doc := fetchBootstrapAs(t, svc, db, principal)
 
 	// Earned twenty for the action, spent twenty on the reward. A balance of
 	// zero is the ledger netting out, which is the whole point of holding one:

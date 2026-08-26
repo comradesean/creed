@@ -1,0 +1,187 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"time"
+)
+
+// UplaySessionTTL is the ceiling on how long a minted token stays valid.
+//
+// A token is normally replaced long before this: one is minted per online
+// config fetch and the overlay fetches on every launch. The ceiling is for the
+// console that never asks again.
+const UplaySessionTTL = 12 * time.Hour
+
+// uplaySessionBytes is the entropy behind a token. 24 bytes is 192 bits, well
+// past guessing, and encodes to 32 characters -- short enough to sit in a path
+// segment without drawing attention.
+const uplaySessionBytes = 24
+
+// UplaySessionPattern is the only shape a token may take.
+//
+// Anything else is rejected before it is looked up, logged, or joined into a
+// path. The token arrives inside a URL from a client this server does not
+// control, so it is treated as hostile input until it matches this.
+var UplaySessionPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{22,64}$`)
+
+// ValidUplaySessionToken reports whether a string is shaped like a token.
+func ValidUplaySessionToken(token string) bool {
+	return UplaySessionPattern.MatchString(token)
+}
+
+// hashUplaySession is what actually goes in the table.
+func hashUplaySession(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// UplaySessionID is a short, non-reversible label for a token, for logs.
+//
+// Logging the token itself would put a live credential in every file that
+// records a URI, which is most of them. This names one without granting it.
+func UplaySessionID(token string) string {
+	if token == "" {
+		return ""
+	}
+	return hashUplaySession(token)[:8]
+}
+
+// MintUplaySession issues a fresh token for a principal and invalidates any
+// earlier one.
+//
+// Replacing rather than accumulating is deliberate: a console has one overlay,
+// the overlay fetches its configuration once per launch, and a token that
+// outlives the launch it was made for is only useful to somebody who took a
+// copy of it.
+func (s *Store) MintUplaySession(ctx context.Context, principal uint32, now int64) (string, error) {
+	if principal == 0 {
+		return "", errors.New("store: minting an Uplay session for no principal")
+	}
+
+	raw := make([]byte, uplaySessionBytes)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("store: generating an Uplay session token: %w", err)
+	}
+	token := base64.RawURLEncoding.EncodeToString(raw)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", fmt.Errorf("store: minting an Uplay session: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM uplay_sessions WHERE principal = ?`, principal); err != nil {
+		return "", fmt.Errorf("store: clearing earlier Uplay sessions: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO uplay_sessions (token_hash, principal, minted, expires) VALUES (?, ?, ?, ?)`,
+		hashUplaySession(token), principal, now, now+int64(UplaySessionTTL/time.Second)); err != nil {
+		return "", fmt.Errorf("store: recording an Uplay session: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("store: committing an Uplay session: %w", err)
+	}
+	return token, nil
+}
+
+// UplaySessionPrincipal resolves a token to the player it was minted for.
+//
+// A token that is malformed, unknown or past its expiry resolves to nothing.
+// There is no fallback: the caller must refuse rather than guess, which is the
+// whole point of the token existing.
+func (s *Store) UplaySessionPrincipal(ctx context.Context, token string, now int64) (uint32, bool, error) {
+	if !ValidUplaySessionToken(token) {
+		return 0, false, nil
+	}
+
+	var (
+		principal uint32
+		expires   int64
+		stored    string
+	)
+	want := hashUplaySession(token)
+	err := s.db.QueryRowContext(ctx,
+		`SELECT token_hash, principal, expires FROM uplay_sessions WHERE token_hash = ?`,
+		want).Scan(&stored, &principal, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("store: resolving an Uplay session: %w", err)
+	}
+	// Costs nothing and removes the question.
+	if subtle.ConstantTimeCompare([]byte(stored), []byte(want)) != 1 {
+		return 0, false, nil
+	}
+	if now >= expires {
+		return 0, false, nil
+	}
+
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE uplay_sessions SET last_used = ? WHERE token_hash = ?`, now, want); err != nil {
+		return 0, false, fmt.Errorf("store: stamping an Uplay session: %w", err)
+	}
+	return principal, true, nil
+}
+
+// RevokeUplaySessions drops every token a principal holds.
+func (s *Store) RevokeUplaySessions(ctx context.Context, principal uint32) error {
+	if _, err := s.db.ExecContext(ctx,
+		`DELETE FROM uplay_sessions WHERE principal = ?`, principal); err != nil {
+		return fmt.Errorf("store: revoking Uplay sessions: %w", err)
+	}
+	return nil
+}
+
+// AccountByNPAccount finds a player by their PlayStation Network account
+// identifier, and never creates one.
+//
+// The distinction matters: AccountFor allocates a principal on first sight,
+// and the caller here is an unauthenticated HTTP request. Wiring account
+// creation behind it would let anybody who can reach this server mint
+// principals at will.
+func (s *Store) AccountByNPAccount(ctx context.Context, npAccount uint64) (Account, bool, error) {
+	if npAccount == 0 {
+		return Account{}, false, nil
+	}
+	return s.accountRow(ctx,
+		`SELECT principal, online_id, np_account FROM accounts WHERE np_account = ?`,
+		int64(npAccount))
+}
+
+// AccountByOnlineID finds a player by the name they log in with, and never
+// creates one. See AccountByNPAccount for why that matters.
+func (s *Store) AccountByOnlineID(ctx context.Context, onlineID string) (Account, bool, error) {
+	if onlineID == "" {
+		return Account{}, false, nil
+	}
+	return s.accountRow(ctx,
+		`SELECT principal, online_id, np_account FROM accounts WHERE online_id = ?`,
+		onlineID)
+}
+
+func (s *Store) accountRow(ctx context.Context, query string, arg any) (Account, bool, error) {
+	var (
+		a  Account
+		np sql.NullInt64
+	)
+	err := s.db.QueryRowContext(ctx, query, arg).Scan(&a.Principal, &a.OnlineID, &np)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Account{}, false, nil
+	}
+	if err != nil {
+		return Account{}, false, fmt.Errorf("store: looking up an account: %w", err)
+	}
+	a.NPAccount = uint64(np.Int64)
+	return a, true, nil
+}

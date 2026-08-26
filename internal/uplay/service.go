@@ -53,6 +53,22 @@ type Config struct {
 	// Catalog is what may be bought and at what price.
 	Catalog *Catalog
 
+	// AllowCredentialEdits lets the overlay change the Ubisoft password and
+	// e-mail on the linked account.
+	//
+	// Off by default, and that is a security decision rather than a
+	// conservative default. Identity on this surface is a bearer token in a
+	// URL: whoever holds one is treated as that player. Reading a balance or
+	// spending units is bounded damage; taking the password is account
+	// takeover, and it is the single highest-value thing a leaked token could
+	// buy.
+	//
+	// The overlay offers no current-password field -- the edit form posts only
+	// the new value -- so there is nothing to re-authenticate against, and a
+	// change cannot be made safe by asking. If one is ever supplied it is
+	// verified regardless of this setting.
+	AllowCredentialEdits bool
+
 	// Store is the player database. Without one the service still answers --
 	// with an empty wallet and nothing owned -- so that the overlay can be
 	// exercised before persistence is configured.
@@ -151,77 +167,72 @@ func (s *Service) principalFrom(r *http.Request) (uint32, bool, string) {
 		return 0, false, "no user segment"
 	}
 
-	current, found, err := s.currentPrincipal(r.Context())
+	// The session token is the only identity this surface accepts.
+	//
+	// It was minted from the PSN ticket the console presented when it fetched
+	// its online configuration, folded into the web service base URL, and
+	// carried back here by an overlay that has no idea it is carrying it. Every
+	// rule that tried to work out who was asking from server-side state was a
+	// guess, and a guess that loses serves one player another player's balance,
+	// purchases and profile. There is no fallback on purpose: no token, no
+	// identity, no answer.
+	token := sessionToken(r)
+	if token == "" || s.cfg.Store == nil {
+		s.log.WarnContext(r.Context(), "uplay request carried no session",
+			"uri", redactSession(r.RequestURI),
+			"note", "refused -- the overlay was configured before this server could identify its console, or without a player database")
+		return 0, false, "no session token"
+	}
+
+	principal, ok, err := s.cfg.Store.UplaySessionPrincipal(r.Context(), token, time.Now().Unix())
 	if err != nil {
-		s.log.ErrorContext(r.Context(), "finding the current Uplay player failed", "err", err)
-		return 0, false, "lookup failed"
+		s.log.ErrorContext(r.Context(), "resolving an Uplay session failed",
+			"session", store.UplaySessionID(token), "err", err)
+		return 0, false, "session lookup failed"
+	}
+	if !ok {
+		// Unknown or expired. Both mean the same thing here: this token names
+		// nobody, and answering anyway would be answering for whoever happened
+		// to be convenient.
+		s.log.WarnContext(r.Context(), "uplay request carried an unusable session",
+			"session", store.UplaySessionID(token), "uri", redactSession(r.RequestURI),
+			"note", "refused -- expired or unknown; the overlay must be relaunched so it fetches a fresh configuration")
+		return 0, false, "unknown or expired session"
 	}
 
-	// The overlay names the current player rather than identifying them.
+	// The overlay names the current player rather than identifying them, which
+	// is a compile-time literal and carries no information -- the token above
+	// already said who this is.
 	if id == CurrentUserID {
-		if !found {
-			// Nobody has ever logged in, so there is no one for the overlay to
-			// be asking about. That is a real answer, not a failure.
-			s.log.InfoContext(r.Context(), "uplay request for the current player, but nobody has logged in",
-				"uri", r.RequestURI)
-			return 0, false, "nobody has played here"
-		}
-		return current, true, "a guess at who is playing"
+		return principal, true, "the session token"
 	}
 
+	// An explicit identifier is checked against the token and never trusted on
+	// its own. It is a consistency check, not a second way in: principals are
+	// handed out sequentially, so a path segment that could name a player would
+	// be a path segment that could enumerate them.
 	claimed, ok := ubiid.Parse(id)
 	if !ok {
 		s.log.WarnContext(r.Context(), "unrecognised Uplay user identifier",
-			"userId", id, "uri", r.RequestURI,
+			"userId", id, "uri", redactSession(r.RequestURI),
 			"note", "expected the account GUID handed out by UbiAccountManagement.GetAccount")
-		return 0, false, "the named player is not the current one"
+		return 0, false, "unrecognised identifier"
 	}
-	if !found || claimed != current {
-		// Refused, not resolved to the current player anyway: silently
-		// substituting the real player would make the response look right
-		// while quietly ignoring the identifier the request claimed to act
-		// on, which is worse than refusing outright.
-		s.log.WarnContext(r.Context(), "uplay request claimed a principal that is not the current player",
-			"claimed", claimed, "uri", r.RequestURI,
-			"note", "refused -- the REST surface has no session of its own, so only the console that just signed in over RMC may be acted on")
-		return 0, false, "the named player is not the current one"
+	if claimed != principal {
+		s.log.WarnContext(r.Context(), "uplay request claimed a player its session does not name",
+			"claimed", claimed, "session", store.UplaySessionID(token),
+			"uri", redactSession(r.RequestURI),
+			"note", "refused -- resolving to the session's own player would answer a question that was not asked")
+		return 0, false, "the named player is not the session's"
 	}
-	return current, true, "an explicit identifier, checked against the current player"
-}
-
-// currentPrincipal reports who this server currently believes is the player,
-// for the connection-less identity model the whole Uplay REST surface relies
-// on -- see store.CurrentPrincipal's own note on why that guess is sound.
-func (s *Service) currentPrincipal(ctx context.Context) (uint32, bool, error) {
-	if s.cfg.Store == nil {
-		return 0, false, nil
-	}
-
-	// Answer only when there is nothing to be wrong about.
-	//
-	// The overlay does not say who it is, so with more than one player on this
-	// server there is no way to tell which of them is asking. Every rule tried
-	// here was a guess dressed up as a decision -- the most recent sign-in, then
-	// the more recent of a sign-in and a login -- and a guess that loses serves
-	// one player another player's balance and completed actions. Returning
-	// nothing is the honest answer to a question this server cannot answer.
-	//
-	// One player is not a guess: there is no one else it could be.
-	principals, err := s.cfg.Store.Principals(ctx)
-	if err != nil {
-		return 0, false, err
-	}
-	if len(principals) != 1 {
-		return 0, false, nil
-	}
-	return principals[0], true, nil
+	return principal, true, "an explicit identifier, checked against the session"
 }
 
 // write marshals a response.
 func (s *Service) write(w http.ResponseWriter, r *http.Request, v any) {
 	body, err := xml.Marshal(v)
 	if err != nil {
-		s.log.ErrorContext(r.Context(), "encoding a Uplay response failed", "uri", r.RequestURI, "err", err)
+		s.log.ErrorContext(r.Context(), "encoding a Uplay response failed", "uri", redactSession(r.RequestURI), "err", err)
 		http.Error(w, "", http.StatusInternalServerError)
 		return
 	}
@@ -232,7 +243,7 @@ func (s *Service) write(w http.ResponseWriter, r *http.Request, v any) {
 	h.Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write(body); err != nil {
-		s.log.WarnContext(r.Context(), "writing a Uplay response failed", "uri", r.RequestURI, "err", err)
+		s.log.WarnContext(r.Context(), "writing a Uplay response failed", "uri", redactSession(r.RequestURI), "err", err)
 	}
 }
 
@@ -729,7 +740,7 @@ func (s *Service) postParam(r *http.Request, name string) string {
 
 	body, err := readBody(r)
 	if err != nil {
-		s.log.WarnContext(r.Context(), "reading a Uplay POST body failed", "uri", r.RequestURI, "err", err)
+		s.log.WarnContext(r.Context(), "reading a Uplay POST body failed", "uri", redactSession(r.RequestURI), "err", err)
 		return ""
 	}
 	if v := valueFromXML(body, name); v != "" {
@@ -740,7 +751,7 @@ func (s *Service) postParam(r *http.Request, name string) string {
 	}
 
 	s.log.WarnContext(r.Context(), "a Uplay POST parameter was missing",
-		"param", name, "uri", r.RequestURI, "body", string(body))
+		"param", name, "uri", redactSession(r.RequestURI), "body", string(body))
 	return ""
 }
 
@@ -1195,7 +1206,7 @@ func identifies(id string) bool {
 // available with nothing in it.
 func (s *Service) handleHelpSections(w http.ResponseWriter, r *http.Request) {
 	s.log.InfoContext(r.Context(), "uplay help sections requested",
-		"uri", r.RequestURI,
+		"uri", redactSession(r.RequestURI),
 		"note", "answered with no sections, which keeps the bootstrap chain moving")
 
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")

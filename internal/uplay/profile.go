@@ -46,7 +46,7 @@ const (
 // also satisfies the disc-era client, which matches on the token with its
 // leading space still attached.
 func (s *Service) writeProfileFault(w http.ResponseWriter, r *http.Request, token string) {
-	s.log.InfoContext(r.Context(), "uplay profile edit refused", "token", token, "uri", r.RequestURI)
+	s.log.InfoContext(r.Context(), "uplay profile edit refused", "fault", token, "uri", redactSession(r.RequestURI))
 
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	w.WriteHeader(http.StatusBadRequest)
@@ -135,6 +135,37 @@ func (s *Service) handleSetUserInfo(w http.ResponseWriter, r *http.Request) {
 	// profile update never sees it.
 	if password, set := fields["password"]; set {
 		delete(fields, "password")
+
+		// If the client ever supplies the current password, it decides.
+		// Nothing observed does -- the edit form posts only the new value --
+		// so in practice this falls through to the setting below.
+		current, offered := fields["oldpassword"]
+		if !offered {
+			current, offered = fields["currentpassword"]
+		}
+		delete(fields, "oldpassword")
+		delete(fields, "currentpassword")
+
+		switch {
+		case offered:
+			if !s.passwordMatches(r, principal, current) {
+				s.log.WarnContext(r.Context(), "password change refused: the current password did not match",
+					"account", account)
+				s.writeProfileFault(w, r, "InvalidParameter")
+				return
+			}
+		case !s.cfg.AllowCredentialEdits:
+			// Identity here is a bearer token in a URL and the client cannot
+			// re-authenticate, so this is account takeover for whoever holds
+			// one. Refused unless an operator has deliberately allowed it.
+			s.log.WarnContext(r.Context(), "password change refused",
+				"account", account,
+				"why", "credential edits are off; the overlay cannot supply a current password to check against",
+				"note", "set ACB_UPLAY_ALLOW_CREDENTIAL_EDITS=on to permit them")
+			s.writeProfileFault(w, r, "NoPrivilege")
+			return
+		}
+
 		if problem := validateUbiPassword(password); problem != "" {
 			s.writeProfileFault(w, r, problem)
 			return
@@ -153,6 +184,15 @@ func (s *Service) handleSetUserInfo(w http.ResponseWriter, r *http.Request) {
 		s.log.InfoContext(r.Context(), "uplay password changed",
 			"principal", principal, "account", account,
 			"note", "hashed before storage; the password itself is never written down")
+	}
+
+	// The e-mail is the account's recovery address, so changing it is a
+	// credential change in everything but name.
+	if _, set := fields["email"]; set && !s.cfg.AllowCredentialEdits {
+		delete(fields, "email")
+		s.log.WarnContext(r.Context(), "e-mail change refused",
+			"account", account,
+			"why", "credential edits are off; the address is what an account is recovered through")
 	}
 
 	if email, set := fields["email"]; set {
@@ -205,4 +245,19 @@ func (s *Service) decodeBody(r *http.Request, into any) error {
 		return err
 	}
 	return xml.Unmarshal(body, into)
+}
+
+// passwordMatches checks a supplied current password against the stored hash.
+func (s *Service) passwordMatches(r *http.Request, principal uint32, supplied string) bool {
+	if supplied == "" || s.cfg.Store == nil {
+		return false
+	}
+	stored, found, err := s.cfg.Store.UbiAccountForPrincipal(r.Context(), principal)
+	if err != nil || !found {
+		s.log.ErrorContext(r.Context(), "reading an account to check its password failed",
+			"principal", principal, "err", err)
+		return false
+	}
+	ok, err := auth.VerifyPassword(stored.Password, supplied)
+	return err == nil && ok
 }

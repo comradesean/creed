@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/comradesean/acb-server/internal/uplay"
 	"log/slog"
 	"net"
 	"net/http"
@@ -52,7 +53,7 @@ func (s *Server) recover(next http.Handler) http.Handler {
 		defer func() {
 			if rec := recover(); rec != nil {
 				s.log.ErrorContext(r.Context(), "panic handling request",
-					"remote", r.RemoteAddr, "method", r.Method, "uri", r.RequestURI,
+					"remote", r.RemoteAddr, "method", r.Method, "uri", uplay.RedactSession(r.RequestURI),
 					"recover", rec, "stack", string(debug.Stack()))
 				w.WriteHeader(http.StatusInternalServerError)
 			}
@@ -67,7 +68,7 @@ func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {
 	// find out about. For the Uplay surface in particular this is the primary
 	// feedback signal -- each line is a URI template we routed wrong or have
 	// not written yet.
-	s.log.WarnContext(r.Context(), "unhandled request", "remote", r.RemoteAddr, "method", r.Method, "uri", r.RequestURI)
+	s.log.WarnContext(r.Context(), "unhandled request", "remote", r.RemoteAddr, "method", r.Method, "uri", uplay.RedactSession(r.RequestURI))
 	w.Header().Set("Content-Length", "0")
 	w.WriteHeader(http.StatusNotFound)
 }
