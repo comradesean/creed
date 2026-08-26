@@ -52,6 +52,25 @@ func fold(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 // it: the lookup decides which error to report, and the constraint decides
 // whether the row exists. Doing it the other way round leaves a gap between
 // checking and inserting.
+// DefaultDateOfBirth is the date a new account is given when the console does
+// not ask the player for one.
+//
+// The console's registration screen has no date field -- that is the PC branch
+// of the form -- so every account created here would otherwise have none, and
+// the overlay is believed to refuse players it reads as under age. Rather than
+// invent a date at serving time, where it would quietly override whatever the
+// player later set, the account is created holding this one: a real stored
+// value, in the same place and the same form as an edited one, which the
+// profile page can overwrite like any other field.
+//
+// The form is the one the edit page posts, dd-mm-yyyy.
+const DefaultDateOfBirth = "01-01-1980"
+
+// dateOfBirthField is the profile field the overlay reads a date out of. It is
+// lower-cased because UpdateUbiProfile keys on the folded name, and a seeded
+// row spelled differently from an edited one would leave two rows disagreeing.
+const dateOfBirthField = "dateofbirth"
+
 func (s *Store) CreateUbiAccount(ctx context.Context, a UbiAccount, now int64) (UbiAccount, error) {
 	if a.Username == "" || a.Email == "" {
 		return UbiAccount{}, errors.New("store: a Ubisoft account needs a username and an e-mail")
@@ -100,6 +119,18 @@ func (s *Store) CreateUbiAccount(ctx context.Context, a UbiAccount, now int64) (
 	}
 	if a.ID, err = res.LastInsertId(); err != nil {
 		return UbiAccount{}, fmt.Errorf("store: reading the new account's identifier: %w", err)
+	}
+
+	// Seed the date of birth as a profile row, in the same transaction, so an
+	// account never exists without one. There is nothing to prefer it to: the
+	// registration path carries no date at all, on any of its four calls, so
+	// this is the only date the account will have until the profile page sets
+	// one.
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO ubi_profile (account, field, value, updated) VALUES (?, ?, ?, ?)
+		 ON CONFLICT (account, field) DO NOTHING`,
+		a.ID, dateOfBirthField, DefaultDateOfBirth, now); err != nil {
+		return UbiAccount{}, fmt.Errorf("store: seeding the date of birth: %w", err)
 	}
 	return a, tx.Commit()
 }

@@ -283,3 +283,41 @@ func TestUpdateUbiProfileWritesTheOptInColumns(t *testing.T) {
 		t.Error("an unparseable opt-in changed the column")
 	}
 }
+
+// A new account is created already holding a date of birth.
+//
+// The registration path carries no date on any of its calls, and the overlay
+// is believed to refuse players it reads as under age -- so an account without
+// one may be an account that cannot use the profile page. Seeding it as an
+// ordinary profile row rather than inventing it when the page is served means
+// the value is in the same place as an edited one and is overwritten by an
+// edit like any other field.
+func TestNewAccountIsSeededWithADateOfBirth(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	created, err := s.CreateUbiAccount(ctx, registration(), 100)
+	if err != nil {
+		t.Fatalf("creating: %v", err)
+	}
+
+	fields, err := s.UbiProfile(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("reading the profile: %v", err)
+	}
+	if got := fields["dateofbirth"]; got != DefaultDateOfBirth {
+		t.Fatalf("seeded date = %q, want %q", got, DefaultDateOfBirth)
+	}
+
+	// An edit replaces it. The seed is a starting value, not a floor.
+	if err := s.UpdateUbiProfile(ctx, created.ID, map[string]string{"dateofbirth": "27-09-2001"}, 200); err != nil {
+		t.Fatalf("editing: %v", err)
+	}
+	fields, err = s.UbiProfile(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("re-reading the profile: %v", err)
+	}
+	if got := fields["dateofbirth"]; got != "27-09-2001" {
+		t.Fatalf("after an edit the date is %q, want the edited one", got)
+	}
+}
