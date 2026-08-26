@@ -357,14 +357,16 @@ reads the field.
   `cmd/acbserver/main.go:431` wires the hook; a live row reads `principal=65536 online_id="comradesean"
   np_account=334697`. What remains is that a principal which never registers a station keeps a NULL,
   as `mgnomad2` does.
-- **`Authentication.RequestTicket` seals whatever source principal its caller names.** The CONNECT
-  comparison is now made and logged (`internal/gateway`'s `onConnect`), but a match today is evidence
-  of *consistency*, not of identity: a client that wants the sealed value to agree with the value it
-  claims at CONNECT need only ask for a ticket in that name here. A mismatch is now logged at both
-  ends and neither refuses. **This is the one to close first** -- until `RequestTicket` stops sealing
-  another principal's name, enforcing the CONNECT comparison secures nothing. Whether an honest
-  client ever asks for a ticket it did not log in as is unmeasured, which is why it logs rather than
-  refuses.
+- **~~`Authentication.RequestTicket` seals whatever source principal its caller names.~~** Closed
+  2026-08-26. A ticket is now issued only for the principal that logged in on that connection, and a
+  connection that never logged in is refused too -- there is nothing there to check a claim against.
+  Logged-and-issued from 2026-08-25 through every live session first, and the mismatch never fired:
+  the console asks in the name it logged in under. `ErrCoreAccessDenied` in both cases.
+
+  What remains is the other half: **the CONNECT comparison still only logs.** The sealed principal is
+  now something this server established rather than something it was told, so enforcing that
+  comparison would finally mean something. It has read zero on every session, which is the evidence
+  for going ahead when someone wants to.
 - **Whether an RPCN-issued ticket can be verified against a published RPCN key.** `npticket` retains
   the signature and checks nothing, on the grounds that Sony's key is unavailable — but an RPCN
   ticket is not signed by Sony. If RPCN's signer can be checked, the ticket stops being a name the

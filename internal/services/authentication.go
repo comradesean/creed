@@ -214,22 +214,47 @@ func (a *Authentication) requestTicket(ctx *rmc.Context, req *rmc.Message) ([]by
 		return nil, fmt.Errorf("reading target PID: %w", err)
 	}
 
-	// The source principal is the client's to name, and this seals whatever it
-	// names. That is what the protocol asks for, and it is also the reason the
-	// sealed principal cannot yet be treated as proof of anything at the far
-	// end: the secure port compares it against what the client claims there
-	// (see internal/gateway's onConnect), and a client that wants the two to
-	// agree need only ask here for the identity it means to claim.
+	// **A ticket is only ever issued for the principal that logged in on this
+	// connection.**
 	//
-	// So say when they differ. Nothing is refused: this connection logged in
-	// under a name, and whether a legitimate client ever asks for a ticket in
-	// another principal's name is exactly what nobody has measured. Refusing
-	// first could strand a console over a use of RequestTicket this project
-	// has not seen yet.
-	if ctx.Account != nil && ctx.Account.PID != 0 && source != 0 && source != ctx.Account.PID {
-		ctx.Logger().Warn("a ticket was asked for in another principal's name",
+	// This is the call that decides what the secure port will later find
+	// sealed inside the ticket, and it used to seal whatever principal the
+	// caller named. That made the comparison at the far end -- sealed against
+	// claimed, in internal/gateway's onConnect -- a check of two values the
+	// same client chose: ask here for the identity you mean to claim there and
+	// the two agree by construction. Refusing here is what turns the sealed
+	// principal into something the server established rather than something it
+	// was told, and it is the reason that comparison can ever mean anything.
+	//
+	// Logged first and refused afterwards. From 2026-08-25 the mismatch was
+	// reported and issued anyway, across every live session, and it never once
+	// fired: the console asks for a ticket in the name it logged in under.
+	//
+	// A connection that never logged in is refused too, and for the same
+	// reason rather than a stricter one -- there is no identity to check the
+	// request against, so sealing anything would be sealing a claim. The
+	// account travels with the connection, and a later Login on the same
+	// virtual port replaces it, so this reads whoever logged in most recently.
+	// A console that signs in twice on one port is the ordinary case, not the
+	// suspicious one.
+	switch {
+	case ctx.Account == nil || ctx.Account.PID == 0:
+		ctx.Logger().Warn("refusing a ticket for a connection that has not logged in",
+			"peer", ctx.Peer, "source", source, "target", target,
+			"note", "nothing here establishes who is asking, so the sealed principal would be the caller's own claim")
+		return nil, rmc.Error(rmc.ErrCoreAccessDenied)
+
+	case source != 0 && source != ctx.Account.PID:
+		ctx.Logger().Warn("refusing a ticket asked for in another principal's name",
 			"peer", ctx.Peer, "loggedInAs", ctx.Account.PID, "source", source, "target", target,
-			"note", "issued anyway -- this is the call that decides what the secure port will find sealed, so a client can make its CONNECT claim agree with it by asking here")
+			"note", "the ticket is sealed for the principal this connection logged in as, and this asked for a different one")
+		return nil, rmc.Error(rmc.ErrCoreAccessDenied)
+	}
+
+	// Zero means the client named nobody, which is answered with the
+	// connection's own principal rather than with a ticket for principal zero.
+	if source == 0 {
+		source = ctx.Account.PID
 	}
 
 	sealed, err := a.issueTicket(source, target)

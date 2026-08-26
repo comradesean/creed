@@ -207,7 +207,13 @@ func TestRequestTicket(t *testing.T) {
 		Body:      body,
 	}
 
-	out, err := newRouter(t).Dispatch(testContext(), req)
+	// The connection has to have logged in: a ticket is only issued for the
+	// principal that did, which is what makes the sealed value mean anything
+	// at the secure port.
+	ctx := testContext()
+	ctx.Account = &rmc.Account{PID: source}
+
+	out, err := newRouter(t).Dispatch(ctx, req)
 	if err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
@@ -303,26 +309,26 @@ func TestLookupFallsBackConsistently(t *testing.T) {
 	}
 }
 
-// A ticket asked for in somebody else's name is issued and reported, not
-// refused.
+// A ticket is only issued for the principal that logged in on this connection.
 //
-// This is the call that decides what the secure port will find sealed inside
-// the ticket a client forwards, so it is where a client would go to make its
-// CONNECT claim agree with the seal. Whether an honest client ever does it is
-// unmeasured, which is why the warning exists and the refusal does not.
-func TestRequestTicketInAnotherPrincipalsName(t *testing.T) {
+// This call decides what the secure port later finds sealed in the ticket, so
+// sealing whatever the caller named made the comparison there a check of two
+// values the same client chose. It was logged-and-issued from 2026-08-25 and
+// never fired on a live console, which is the evidence for refusing.
+func TestATicketIsOnlyIssuedForTheConnectionsOwnPrincipal(t *testing.T) {
 	const target = uint32(0x1000)
 
 	cases := []struct {
 		name       string
 		loggedInAs uint32
 		source     uint32
-		warns      bool
+		refused    bool
+		sealedFor  uint32
 	}{
-		{"its own principal", 0x20000, 0x20000, false},
-		{"another principal", 0x20000, 0x20001, true},
-		{"never logged in", 0, 0x20001, false},
-		{"no source named", 0x20000, 0, false},
+		{"its own principal", 0x20000, 0x20000, false, 0x20000},
+		{"another principal", 0x20000, 0x20001, true, 0},
+		{"never logged in", 0, 0x20001, true, 0},
+		{"no source named falls back to the connection's own", 0x20000, 0, false, 0x20000},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -341,22 +347,36 @@ func TestRequestTicketInAnotherPrincipalsName(t *testing.T) {
 				Body:      qtypes.NewWriter().U32(tc.source).U32(target).Bytes(),
 			}
 			out, err := newRouter(t).Dispatch(ctx, req)
+
+			if tc.refused {
+				var rerr rmc.Error
+				if !errors.As(err, &rerr) {
+					t.Fatalf("err = %v, want an RMC error", err)
+				}
+				if rerr.Code() != rmc.ErrCoreAccessDenied {
+					t.Errorf("code = %#08x, want %#08x", rerr.Code(), rmc.ErrCoreAccessDenied)
+				}
+				if logged.Len() == 0 {
+					t.Error("a refusal must say why in the log")
+				}
+				return
+			}
+
 			if err != nil {
 				t.Fatalf("Dispatch: %v", err)
 			}
-
-			// Issued either way: this observes, it does not refuse.
 			r := qtypes.NewReader(out)
 			if code, err := r.U32(); err != nil || code != rmc.ResultSuccess {
 				t.Fatalf("result code = %#08x, %v", code, err)
 			}
-			if _, err := r.Buffer(); err != nil {
+			ticket, err := r.Buffer()
+			if err != nil {
 				t.Fatalf("reading ticket: %v", err)
 			}
-
-			got := strings.Contains(logged.String(), "another principal's name")
-			if got != tc.warns {
-				t.Errorf("warned = %v, want %v; log was %q", got, tc.warns, logged.String())
+			// Decode verifies against the principal it was issued to, so this
+			// is what proves whose name is sealed inside.
+			if _, err := auth.Decode(ticket, tc.sealedFor, auth.PasswordPS3NP); err != nil {
+				t.Errorf("ticket does not verify as %#x: %v", tc.sealedFor, err)
 			}
 		})
 	}
