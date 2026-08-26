@@ -137,16 +137,20 @@ const CurrentUserID = "UplayUserId"
 
 // principal resolves the {userId} path segment to a player.
 //
-// The REST surface carries no session or token of its own -- see
-// store.CurrentPrincipal's own note on why that was ever sound -- so the only
-// identity this server can act on is whoever it independently believes is
-// the current player. An explicit identifier is therefore never trusted on
-// its own: it is only accepted when it names that same player, which is a
-// consistency check rather than an authorization one. Trusting it outright
-// let any request claim any principal, including ones sequentially
-// enumerated from another player's account, and act on their balance or
-// rewards -- there was no session to have stolen, because none was ever
-// checked.
+// **The session token is the identity, and the {userId} segment is not.**
+//
+// This comment used to say the REST surface carried no session of its own, and
+// that the only identity available was whoever the server independently
+// believed was playing. That stopped being true when the token was folded into
+// the web service base URL: every request now carries one, and principalFrom
+// resolves it. The explicit identifier is still never trusted on its own -- it
+// is accepted only when it names the same player the token does, which is a
+// consistency check rather than an authorization one.
+//
+// Why that matters is worth keeping: trusting it outright let any request claim
+// any principal, including ones sequentially enumerated from another player's
+// account, and act on their balance or rewards. There was no session to have
+// stolen, because none was ever checked.
 //
 // The identifier the overlay carries is whatever UbiAccountManagement.GetAccount
 // handed it over RMC, which is a GUID synthesised from the principal ID with

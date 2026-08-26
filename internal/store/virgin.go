@@ -53,28 +53,3 @@ func (s *Store) RecordVirginSession(ctx context.Context, v VirginSession, now in
 	}
 	return nil
 }
-
-// VirginSessions returns what a principal has reported, newest session first.
-func (s *Store) VirginSessions(ctx context.Context, principal uint32) ([]VirginSession, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT session_id, begin_packed, end_packed, host, has_quit,
-		        unique_player_max, game_mode, platform, score, kill_number
-		   FROM virgin_sessions WHERE principal = ? ORDER BY session_id DESC`, principal)
-	if err != nil {
-		return nil, fmt.Errorf("store: reading session reports: %w", err)
-	}
-	defer rows.Close()
-
-	var out []VirginSession
-	for rows.Next() {
-		v := VirginSession{Principal: principal}
-		var id, begin, end int64
-		if err := rows.Scan(&id, &begin, &end, &v.Host, &v.HasQuit,
-			&v.UniquePlayerMax, &v.GameMode, &v.Platform, &v.Score, &v.KillNumber); err != nil {
-			return nil, fmt.Errorf("store: reading a session report row: %w", err)
-		}
-		v.SessionID, v.Begin, v.End = uint64(id), uint64(begin), uint64(end)
-		out = append(out, v)
-	}
-	return out, rows.Err()
-}

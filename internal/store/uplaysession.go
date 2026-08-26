@@ -297,15 +297,6 @@ func (s *Store) UplaySessionPrincipal(ctx context.Context, token string, now int
 	return principal, true, nil
 }
 
-// RevokeUplaySessions drops every token a principal holds.
-func (s *Store) RevokeUplaySessions(ctx context.Context, principal uint32) error {
-	if _, err := s.db.ExecContext(ctx,
-		`DELETE FROM uplay_sessions WHERE principal = ?`, principal); err != nil {
-		return fmt.Errorf("store: revoking Uplay sessions: %w", err)
-	}
-	return nil
-}
-
 // AccountByNPAccount finds a player by their PlayStation Network account
 // identifier, and never creates one.
 //

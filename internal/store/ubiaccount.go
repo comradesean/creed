@@ -341,12 +341,15 @@ func (s *Store) LinkUbiAccount(ctx context.Context, principal uint32, account in
 
 // SignedInPrincipal returns whoever signed in most recently.
 //
-// This is the better answer to the question CurrentPrincipal guesses at. That
-// one reports whoever the game last logged in, which is only ever a proxy for
-// who is playing; this one reports who last proved a password, which is the
-// thing the browser overlay is actually asking about when it says "the current
-// user". It still assumes one console, but it assumes it about an account
-// rather than about a login.
+// It reports who last proved a password, rather than whoever the game last
+// logged in -- a login is only ever a proxy for who is playing, while a
+// sign-in is the player saying so.
+//
+// **Nothing calls this any more.** The overlay's "current user" is resolved
+// from its session token now, which names one console rather than guessing at
+// the most recent one; see internal/uplay. This is kept because the question
+// it answers is a real one for any surface that has no token to read, and
+// because it assumes one console about an *account* rather than about a login.
 func (s *Store) SignedInPrincipal(ctx context.Context) (uint32, bool, error) {
 	var principal uint32
 	err := s.db.QueryRowContext(ctx,

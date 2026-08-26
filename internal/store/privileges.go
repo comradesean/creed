@@ -32,10 +32,10 @@ func (s *Store) Privileges(ctx context.Context, principal uint32) ([]uint32, err
 // GrantPrivilege records that a principal holds one, and is silent about
 // holding it already.
 //
-// This is the privilege counterpart of UbiGrantReward and behaves the same
-// way deliberately: the two are the same idea carried on different calls, and a
-// grant that behaved differently depending on which kind of entitlement it was
-// would be a trap.
+// Silent about a repeat on purpose. An entitlement a player already holds is
+// not an error to grant again -- the operator asking for it twice means the
+// same thing both times -- and a grant that failed the second time would make
+// every caller write the same existence check first.
 func (s *Store) GrantPrivilege(ctx context.Context, principal, id uint32, now int64) error {
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO privileges (principal, id, granted_at) VALUES (?, ?, ?)
@@ -43,20 +43,6 @@ func (s *Store) GrantPrivilege(ctx context.Context, principal, id uint32, now in
 		principal, id, now)
 	if err != nil {
 		return fmt.Errorf("store: granting privilege %d: %w", id, err)
-	}
-	return nil
-}
-
-// RevokePrivilege takes one away, and is silent about it not being held.
-//
-// Nothing in the game asks for this. It exists so that a privilege can be
-// removed to find out what the game does without it, which is the only way to
-// learn what most of these identifiers actually unlock.
-func (s *Store) RevokePrivilege(ctx context.Context, principal, id uint32) error {
-	_, err := s.db.ExecContext(ctx,
-		`DELETE FROM privileges WHERE principal = ? AND id = ?`, principal, id)
-	if err != nil {
-		return fmt.Errorf("store: revoking privilege %d: %w", id, err)
 	}
 	return nil
 }

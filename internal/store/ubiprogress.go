@@ -239,22 +239,6 @@ func (s *Store) UbiPurchaseReward(ctx context.Context, account int64, code, plat
 	return tx.Commit()
 }
 
-// UbiGrantReward records ownership without charging for it.
-//
-// Buying goes through UbiPurchaseReward; this is how a reward is put into an
-// account to see what the game does with it, which the reward economy cannot
-// answer on its own.
-func (s *Store) UbiGrantReward(ctx context.Context, account int64, code, platformCode string, now int64) error {
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO ubi_owned_rewards (account, code, platform_code, purchased_at) VALUES (?, ?, ?, ?)
-		 ON CONFLICT (account, code, platform_code) DO NOTHING`,
-		account, code, platformCode, now)
-	if err != nil {
-		return fmt.Errorf("store: granting reward %s: %w", code, err)
-	}
-	return nil
-}
-
 // UbiCredit adds a movement of units that nothing in the game caused.
 //
 // It is how an administrator tops an account up, and it goes through the ledger

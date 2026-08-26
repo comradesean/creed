@@ -668,32 +668,6 @@ func (s *Store) Principals(ctx context.Context) ([]uint32, error) {
 	return out, rows.Err()
 }
 
-// CurrentPrincipal returns whoever logged in most recently, and whether there
-// was anybody at all.
-//
-// The overlay's own URLs carry the literal segment "UplayUserId" where the
-// player's identifier would go, and never substitute it -- the retail service
-// resolved it from the session. There is no session here: the REST surface
-// carries no ticket or token, and it arrives on a different connection from the
-// login. What it does have is a console with one player on it, who logged in
-// over Rendez-Vous moments before the game spawned the overlay. So the most
-// recent login is who the overlay is asking about.
-//
-// This is the one place the server guesses at identity, and it is only sound
-// because the two processes share a machine.
-func (s *Store) CurrentPrincipal(ctx context.Context) (uint32, bool, error) {
-	var principal uint32
-	err := s.db.QueryRowContext(ctx,
-		`SELECT principal FROM accounts ORDER BY last_seen DESC, first_seen DESC LIMIT 1`).Scan(&principal)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, false, fmt.Errorf("store: finding the current player: %w", err)
-	}
-	return principal, true, nil
-}
-
 // ServerKey returns a stored key, generating and saving one on first use.
 //
 // The ticket sealer's key was regenerated per process, so every restart
@@ -848,23 +822,6 @@ func (s *Store) XP(ctx context.Context, principal uint32) (uint32, bool, error) 
 		return 0, false, fmt.Errorf("store: reading experience: %w", err)
 	}
 	return xp, true, nil
-}
-
-// SetXP records a principal's experience.
-//
-// The level is not stored. It is derived from this against the XP curve in the
-// settings archive, and storing both would let them disagree the moment the
-// curve is retuned -- which is exactly the sort of thing the archive exists to
-// allow.
-func (s *Store) SetXP(ctx context.Context, principal uint32, xp uint32, now int64) error {
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO progression (principal, xp, updated) VALUES (?, ?, ?)
-		 ON CONFLICT (principal) DO UPDATE SET xp = excluded.xp, updated = excluded.updated`,
-		principal, xp, now)
-	if err != nil {
-		return fmt.Errorf("store: recording experience: %w", err)
-	}
-	return nil
 }
 
 // addColumns brings a table created by an older build up to the current shape.

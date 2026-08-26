@@ -204,13 +204,17 @@ there, but they are not work.
   reason to doubt the field assignment at all.
 - **`virgin_information_request.platform`** is zero on all 19 bodies. Only a second platform, or the
   builder in the update binary, could say anything more.
-- **Six exported store methods have no caller at all.** `CurrentPrincipal`, `RevokePrivilege`,
-  `RevokeUplaySessions`, `SetXP`, `UbiGrantReward` and `VirginSessions` are referenced by nothing --
-  not production code, not tests, not the tools under `cmd/tools`. Two more, `SignedInPrincipal` and
-  `UbiSetBalance`, are reached only from tests. All predate 2026-08-26. They are not wrong, and this
-  is not urgent; it is recorded because the same shape once hid a real defect -- `LinkNPAccount`
-  existed, was correct, and had no production caller, which is why `np_account` was NULL on every
-  row for weeks. An unused method is either a missing caller or a deletion nobody made.
+- **~~Six exported store methods have no caller at all.~~** Deleted 2026-08-26:
+  `CurrentPrincipal`, `RevokePrivilege`, `RevokeUplaySessions`, `SetXP`, `UbiGrantReward` and
+  `VirginSessions` were referenced by nothing -- not production code, not tests, not the tools under
+  `cmd/tools`. Removing them turned up three comments that referenced them, one of which was itself
+  wrong: `internal/uplay`'s `principal` still said the REST surface carried no session of its own,
+  which the session token made false. **That is the argument for deleting dead code rather than
+  recording it** -- it was holding a stale claim in place.
+
+  Still reached only from tests: `SignedInPrincipal` and `UbiSetBalance`. Kept, because a test
+  asserting real behaviour is a caller of a kind, and because deleting them means deleting passing
+  tests -- a different judgement from removing something nothing exercises at all.
 - **`GameSession.GetSession` (method 6) is never called by this client.** Not one request in the 62
   rdv captures. `internal/services/gamesession.go` implements it in full, including a refusal for a
   session that is already full and an inferred choice between the public and private error codes --
