@@ -39,6 +39,16 @@ type Secure struct {
 	// leaderboards needed an identity that survives an online-ID change.
 	LinkNPAccount func(ctx context.Context, principal uint32, npAccount uint64) error
 
+	// Tickets checks the signature on the registration ticket before its
+	// identity is believed.
+	//
+	// It is here because linking np_account to a principal is an identity
+	// decision: whatever the ticket says gets written against the caller's
+	// account and everything keyed on that identifier afterwards follows it.
+	// A nil verifier, or one in npticket.ModeOff, checks nothing -- which is
+	// what this server did before there was a checker.
+	Tickets *npticket.Verifier
+
 	// PeerPort corrects the port in every address the client publishes. See
 	// PeerPortRemap.
 	PeerPort PeerPortRemap
@@ -78,9 +88,10 @@ func (s *Secure) register(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 
 // registerEx handles RegisterEx(qlist<StationURL> urls, AnyData loginData).
 //
-// The PS3 build sends a SonyNPTicket as the login data. It is not verified: we
-// have no way to check Sony's signature, and the client has already told us who
-// it is during login.
+// The PS3 build sends a SonyNPTicket as the login data. Under RPCS3 it is
+// signed by RPCN, whose public key is published, so the signature can be and
+// -- depending on Tickets' mode -- is checked before the identity in it is
+// recorded.
 func (s *Secure) registerEx(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
 	r := qtypes.NewReader(req.Body)
 
@@ -127,6 +138,17 @@ func (s *Secure) registerResponse(ctx *rmc.Context, urls []*qtypes.StationURL, l
 		attrs = append(attrs, "loginData", login.ClassName)
 		attrs = append(attrs, described...)
 	}
+	if ticket != nil {
+		// A ticket whose signature is refused is dropped rather than
+		// corrected: registration still succeeds -- the addresses are the
+		// client's own and are what this call is for -- but nothing is
+		// recorded from a ticket this server will not vouch for.
+		result, admit := s.Tickets.Admit(ctx.Logger(), ticket, "principal", pid, "peer", ctx.Peer)
+		attrs = append(attrs, "npSignature", result.String())
+		if !admit {
+			ticket = nil
+		}
+	}
 	ctx.Logger().Info("station registered", attrs...)
 
 	s.recordNPAccount(ctx, pid, ticket)
@@ -164,10 +186,8 @@ func (s *Secure) recordNPAccount(ctx *rmc.Context, pid uint32, ticket *npticket.
 // describeLogin decodes the credentials attached to a registration.
 //
 // The PS3 build sends a PlayStation Network ticket, which carries the player's
-// real network identity. It is decoded for the log and for the record; it is
-// not treated as proof. Under RPCS3 the ticket is issued by RPCN rather than by
-// Sony, and anyone can mint one of those, so verifying the signature would
-// establish nothing even if we had the key.
+// real network identity. Decoding it is all this does; whether the identity is
+// believed is Secure.Tickets' decision, taken by the caller.
 func describeLogin(ctx *rmc.Context, login *qtypes.AnyData) ([]any, *npticket.Ticket) {
 	if login.ClassName != "SonyNPTicket" {
 		return []any{"loginBytes", len(login.Data)}, nil

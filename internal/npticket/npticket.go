@@ -36,6 +36,11 @@ const (
 type Field struct {
 	Type uint16
 	Data []byte
+
+	// frame is the field as it appeared on the wire, its four-byte
+	// tag-and-length header included. It exists for the body section, whose
+	// framed bytes are what the issuer signed -- see Ticket.SignedBytes.
+	frame []byte
 }
 
 // U32 interprets the field as a 32-bit value.
@@ -113,9 +118,22 @@ type Ticket struct {
 	// replacement network says "RPCN".
 	IssuerName string
 
-	// Signature covers the ticket body. It cannot be verified without Sony's
-	// key, so it is retained but not checked.
+	// Signature is the issuer's signature over SignedBytes, DER encoded.
+	//
+	// A retail ticket is signed by Sony, whose key this project does not have.
+	// An RPCN ticket is signed with a key RPCN publishes, so this one *can* be
+	// checked -- Verify does it. Whether it is checked, and whether a failure
+	// refuses the player, is the operator's choice; see Mode.
 	Signature []byte
+
+	// SignedBytes is the body section exactly as it arrived, its 0x3000 tag
+	// and length header included. This is the message the signature covers, so
+	// it is retained for verification rather than for decoding: RPCN signs the
+	// serialisation of the whole body blob, header and all
+	// (src/server/client/ticket.rs, sign_ticket writes user_blob before
+	// signing it), so re-serialising the parsed fields would not do -- only
+	// the original bytes are certain to hash to what was signed.
+	SignedBytes []byte
 
 	// Body and Footer are the raw field lists, kept so that anything not
 	// modelled above is still recoverable.
@@ -129,9 +147,18 @@ func (t *Ticket) Expired(now time.Time) bool {
 }
 
 // FromRPCN reports whether the ticket was issued by RPCS3's network rather
-// than by Sony. Such a ticket is unverifiable by design, since anyone can mint
-// one.
+// than by Sony. RPCN publishes the public half of its signing key, so such a
+// ticket can be checked -- minting one still requires the private half.
 func (t *Ticket) FromRPCN() bool { return t.IssuerName == "RPCN" }
+
+// Unsigned reports whether the issuer declined to sign at all.
+//
+// RPCN with no signing key configured writes four zero bytes where the issuer
+// name goes and 56 zero bytes for the signature
+// (src/server/client/ticket.rs), so an empty issuer name is the marker. This
+// is a different thing from a signature that does not check out: the ticket
+// carries no claim to have been signed, rather than a false one.
+func (t *Ticket) Unsigned() bool { return t.IssuerName == "" }
 
 func (t *Ticket) String() string {
 	return fmt.Sprintf("npticket{onlineID=%q accountID=%d service=%q region=%q issuer=%q expires=%s}",
@@ -188,6 +215,7 @@ func Parse(data []byte) (*Ticket, error) {
 	for _, s := range sections {
 		switch s.Type {
 		case SectionBody:
+			t.SignedBytes = s.frame
 			if t.Body, err = parseFields(s.Data); err != nil {
 				return nil, fmt.Errorf("npticket: body: %w", err)
 			}
@@ -252,6 +280,7 @@ func parseFields(data []byte) ([]Field, error) {
 	var out []Field
 
 	for pos := 0; pos+4 <= len(data); {
+		start := pos
 		typ := binary.BigEndian.Uint16(data[pos : pos+2])
 		length := int(binary.BigEndian.Uint16(data[pos+2 : pos+4]))
 		pos += 4
@@ -259,7 +288,11 @@ func parseFields(data []byte) ([]Field, error) {
 		if pos+length > len(data) {
 			return nil, fmt.Errorf("npticket: field %#04x claims %d bytes but only %d remain", typ, length, len(data)-pos)
 		}
-		out = append(out, Field{Type: typ, Data: data[pos : pos+length]})
+		out = append(out, Field{
+			Type:  typ,
+			Data:  data[pos : pos+length],
+			frame: data[start : pos+length],
+		})
 		pos += length
 	}
 	return out, nil

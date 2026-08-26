@@ -29,6 +29,7 @@ import (
 	"github.com/comradesean/acb-server/internal/cxb"
 	"github.com/comradesean/acb-server/internal/envflag"
 	"github.com/comradesean/acb-server/internal/gateway"
+	"github.com/comradesean/acb-server/internal/npticket"
 	"github.com/comradesean/acb-server/internal/prudp"
 	"github.com/comradesean/acb-server/internal/qtypes"
 	"github.com/comradesean/acb-server/internal/rmc"
@@ -239,6 +240,21 @@ func run(ctx context.Context) error {
 		log.Info("privacy statement loaded", "path", privacyPath, "chars", len(privacyText))
 	}
 
+	// Whether the signature on a registration ticket is checked, and against
+	// whose key. Off by default, and LogStartup says so loudly: unchecked, the
+	// ticket is a self-declaration.
+	ticketMode, ok := npticket.ParseMode(envLookup(npticket.EnvTicketMode))
+	if !ok {
+		return fmt.Errorf("%s: %q is not off, log or enforce", npticket.EnvTicketMode,
+			envLookup(npticket.EnvTicketMode))
+	}
+	ticketKeyPath, _ := envflag.ResolveOptional(npticket.EnvTicketKey, npticket.DefaultKeyPath, envValues, *envPath)
+	tickets, err := npticket.LoadVerifier(ticketMode, ticketKeyPath)
+	if err != nil {
+		return err
+	}
+	tickets.LogStartup(log, ticketKeyPath)
+
 	addr, err := envflag.ResolveAdvertise(*advertise, EnvAdvertise, envValues, *envPath, log)
 	if err != nil {
 		return err
@@ -424,6 +440,7 @@ func run(ctx context.Context) error {
 
 	secure := services.NewSecure(stations)
 	secure.PeerPort = peerPort
+	secure.Tickets = tickets
 	if db != nil {
 		// The registration ticket is the only place the network account
 		// identifier is ever offered. Recording it is what gives a player an

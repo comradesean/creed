@@ -151,6 +151,23 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("%s: %q is not off, log or enforce", playerstore.EnvUplayRequireSession,
 			envLookup(playerstore.EnvUplayRequireSession))
 	}
+	// Whether the signature on the ticket a console presents for its online
+	// config is checked, and against whose key. This is the more consequential
+	// of the two places a ticket is trusted: the answer here is an Uplay
+	// session token, so an accepted forgery buys another player's overlay
+	// session outright.
+	ticketMode, ok := npticket.ParseMode(envLookup(npticket.EnvTicketMode))
+	if !ok {
+		return fmt.Errorf("%s: %q is not off, log or enforce", npticket.EnvTicketMode,
+			envLookup(npticket.EnvTicketMode))
+	}
+	ticketKeyPath, _ := envflag.ResolveOptional(npticket.EnvTicketKey, npticket.DefaultKeyPath, envValues, *envPath)
+	tickets, err := npticket.LoadVerifier(ticketMode, ticketKeyPath)
+	if err != nil {
+		return err
+	}
+	tickets.LogStartup(log, ticketKeyPath)
+
 	uplayPage := envLookup(EnvUplayPage)
 	uplayArt := envLookup(EnvUplayPageAssets)
 
@@ -239,7 +256,7 @@ func run(ctx context.Context) error {
 		Advertise:     addr,
 		AuthPort:      uint16(authPort),
 		Probe:         uplayProbe,
-		IdentifyUplay: identifyUplay(db, log),
+		IdentifyUplay: identifyUplay(db, tickets, log),
 	}, log).Mount(httpSrv.Mux())
 	uplay.New(uplay.Config{
 		Catalog:              rewardCatalog,
@@ -331,17 +348,24 @@ func parseBoolEnv(envName, raw string, def bool) (bool, error) {
 // a player id belongs -- but the configuration it reads comes from here, and
 // the base URL in it is carried onto every request it makes.
 //
-// **The ticket is not proof.** Sony signs it and this server cannot check that
-// signature; under RPCS3 it is issued by RPCN, which anyone can mint. Reading a
-// name out of it is exactly as trustworthy as reading the name a client types
-// into Login, which is what the RMC side already does. This inherits that
-// weakness rather than adding one -- see docs/accounts.md.
+// **How far the ticket is proof depends on the operator.** Under RPCS3 it is
+// issued by RPCN, which signs with a key it publishes, so tickets is able to
+// check it -- and under npticket.ModeEnforce a ticket that does not check out
+// names nobody. Left at the default, off, nothing is checked and reading a
+// name out of the ticket is exactly as trustworthy as reading the name a
+// client types into Login, which is what the RMC side already does. See
+// docs/accounts.md.
+//
+// This is the one worth enforcing first. The RMC side merely records an
+// identifier; this side mints the session token the overlay carries on every
+// request, so a forged ticket accepted here is another player's overlay
+// session.
 //
 // What it must never do is *create* an account. AccountFor allocates a
 // principal on first sight, and this runs behind an unauthenticated HTTP GET:
 // wiring creation here would let anybody who can reach this server mint
 // principals at will. Lookups only.
-func identifyUplay(db *playerstore.Store, log *slog.Logger) func(context.Context, string) (string, bool) {
+func identifyUplay(db *playerstore.Store, tickets *npticket.Verifier, log *slog.Logger) func(context.Context, string) (string, bool) {
 	if db == nil {
 		return nil
 	}
@@ -361,8 +385,13 @@ func identifyUplay(db *playerstore.Store, log *slog.Logger) func(context.Context
 			return "", false
 		}
 
-		// The signature cannot be checked, but everything else can, and a
-		// garbage ticket must not resolve to a real account.
+		if _, admit := tickets.Admit(log, ticket, "request", "online config"); !admit {
+			return "", false
+		}
+
+		// Everything the ticket says about itself is checked too: a garbage
+		// ticket must not resolve to a real account even where the signature
+		// is not being checked.
 		switch {
 		case ticket.ServiceID != "" && !strings.HasPrefix(ticket.ServiceID, "UP0001-BLUS30537"):
 			log.WarnContext(ctx, "ticket names another title", "serviceID", ticket.ServiceID)
