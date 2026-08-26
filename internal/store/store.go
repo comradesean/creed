@@ -301,12 +301,14 @@ var schema = []string{
 	// ALTER a table could express (see the retired constraint 5 in
 	// docs/accounts.md). Every field it carried now has a column on
 	// ubi_accounts, and an unrecognised field name is reported to the log
-	// rather than filed here.
+	// rather than filed anywhere.
 	//
-	// Dropped rather than left in place because a table nothing reads is a
-	// second answer waiting to disagree with the first. This statement is
-	// harmless once it has run and costs one no-op per open.
-	`DROP TABLE IF EXISTS ubi_profile`,
+	// There is no DROP for it here. One ran for a while and was removed: a
+	// destructive statement in a list that executes on every open will happily
+	// delete a restored backup's rows years from now, long after anyone
+	// remembers why it was added. Nothing creates the table any more, so a
+	// database that still has it carries a few dead rows -- which is the
+	// cheaper mistake by a wide margin.
 
 	// Every AC2RomeLeaderboard.SubmitStats call, kept in full rather than
 	// reduced to a best-per-player on arrival.

@@ -700,10 +700,17 @@ worth writing down: **this database holds one operator's test data.** There is o
 migration that runs once, is verified against a copy of the live file, and is then deleted costs
 nothing here.
 
-It would be wrong anywhere else. `DROP TABLE IF EXISTS ubi_profile` sits in the schema list and runs
-on every open, so a database restored from a backup made before 2026-08-26 comes up with its profile
-rows deleted and no carry-over left to read them. If this server ever holds data anybody would miss,
-that statement and the deleted migration are the first things to reconsider.
+It would be wrong anywhere else, and one piece of it was wrong here. A `DROP TABLE IF EXISTS
+ubi_profile` was added to the schema list, which executes on **every** open -- so a database restored
+from a backup made before 2026-08-26 would have come up with its profile rows deleted, years later,
+by a statement nobody remembered adding. It has been removed. Nothing creates that table any more, so
+an old database simply carries a few dead rows, which is the cheaper mistake by a wide margin.
+
+**The rule that leaves behind: a destructive statement does not belong in a list that runs on every
+open.** The schema list is re-executed forever; anything in it must be safe to run against a database
+in any state, at any time in the future. `CREATE ... IF NOT EXISTS` and `ADD COLUMN` are. `DROP` is
+not. A one-time migration is a one-time migration, and deleting it when it has served its purpose is
+the correct end of its life -- not moving it somewhere that keeps firing.
 
 #### What retail's security actually rested on
 
