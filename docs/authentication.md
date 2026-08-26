@@ -104,20 +104,36 @@ prudps:/address=<addr>;port=21031;CID=1;PID=4096;sid=1;stream=3;type=2
 `RequestTicket(u32 source, u32 target)` returns a result code and a ticket for the target principal,
 built the same way.
 
+**The source principal is not the caller's to choose.** A ticket is issued only for the principal
+that logged in on the connection asking, and a connection that never logged in is refused outright --
+there is nothing there to check a claim against. This matters at the far end: the secure port
+compares the principal sealed in that ticket against the one the client claims in its CONNECT, and
+that comparison is only worth making because the sealed half is something this server established.
+Until 2026-08-26 this sealed whatever it was asked for, which made the comparison two client-chosen
+values agreeing.
+
 ## Identity
 
-**Nothing is verified, and nothing can be.** There is no way to check a PlayStation Network
-signature without Sony's key, and no credential store to check a Ubisoft password against. Login
-establishes who the client *claims* to be.
+**Some of it is verified now, and the rest still cannot be.** This section said "nothing is
+verified, and nothing can be"; the second half was too strong.
 
-For a private server that is acceptable, but it does mean anyone can log in as anyone.
+A **PlayStation Network ticket from RPCN** is signed, and the signature is checked -- see the
+PlayStation Network tickets section below. That makes the numeric account identifier in it evidence
+rather than a claim.
+
+**`Login` is still a name and nothing else.** It has no credential to check and cannot acquire one:
+the client sends a name, and the principal is minted from it. What closes the gap is that a
+registration ticket must then name the account that principal is already bound to, so an impostor
+who logs in under another player's name is refused when their own genuine ticket names somebody else.
+The first ticket a principal presents binds it, which is trust on first use and worth naming as such.
 
 Principal identifiers must be **stable across reconnects**, or a player's friends list and session
 membership break every time they log in. Deriving them from a hash of the name avoids needing
 persistence, at the cost of a collision merging two players; a stored mapping is the correct fix.
 
 The PlayStation Network ticket carries a **numeric account identifier** that never changes, unlike
-the online name. That is the right key for an account once persistence exists.
+the online name. That is the right key for an account, it is now persisted in `accounts.np_account`,
+and it is what a principal is held to.
 
 ## PlayStation Network tickets
 
@@ -233,5 +249,16 @@ ASCII `"RPCN"` (`ticket.rs:114`) named just below.
 
 The footer section holds the issuer name and the signature. Validity is a fifteen minute window.
 
-**The signature cannot be verified and proves nothing.** Under RPCS3 the issuer is `RPCN` rather than
-Sony, and anyone can mint one of those. Decode the ticket for its identity, not for assurance.
+**The signature can be verified, and this server does.** That reversed on 2026-08-26. The claim above
+was that the issuer is `RPCN` rather than Sony and anyone can mint one of those -- true of *minting*,
+and it quietly assumed RPCN did not sign. It does: ECDSA on **secp224k1**, over the ticket's body
+section including its four-byte section header, with the public half published as `ticket_public.pem`
+in RPCN's own repository. The digest is **SHA-224**, measured against a real captured ticket rather
+than documented anywhere.
+
+So an RPCN ticket is a name RPCN vouched for rather than a name the client asserts, and forging one
+means having RPCN's private key. `ACB_TICKET_TRUST` governs whether it is checked; see
+[`accounts.md`](accounts.md). Two things it still does not do: a **retail `np`** ticket is signed by
+Sony, whose key nobody here has, so it is admitted unchecked -- and a verified ticket is still
+**replayable** inside its fifteen minute window by anyone who observes it, because verification says
+the ticket is genuine and nothing about who is presenting it.

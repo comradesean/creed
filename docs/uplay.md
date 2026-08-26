@@ -1223,8 +1223,8 @@ together.
 | piece | where the client gets it | ours |
 |---|---|---|
 | units | `AccountBalance` at the **root** of the bootstrap, not inside `User` | already correct |
-| quote | `Profile/UserProfileData[Field="quote"]/Value`, unescaped | now read from `ubi_profile` |
-| avatar | `Profile[avatar]/Value` → an **id** looked up in `Games/Common/iconList.xml` | now read from `ubi_profile`, default `9` |
+| quote | `Profile/UserProfileData[Field="quote"]/Value`, unescaped | read from `ubi_accounts.quote` |
+| avatar | `Profile[avatar]/Value` → an **id** looked up in `Games/Common/iconList.xml` | read from `ubi_accounts.avatar`, seeded `9` at account creation |
 | name | on PS3, `uplayVars.systemUserName`, and only when an `<ExternalAccount>` of type `psn` is present | already sent |
 | game | `<UplayGames><Game><Code>` | already sent |
 

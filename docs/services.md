@@ -45,7 +45,10 @@ evidence of anything.
 
 Response: see [authentication.md](authentication.md).
 
-**RequestTicket(u32 source, u32 target)** returns a result code and a ticket buffer.
+**RequestTicket(u32 source, u32 target)** returns a result code and a ticket buffer. The source
+principal must be the one that logged in on this connection; anything else is refused with
+`Core::AccessDenied`, and so is a request from a connection that has not logged in. See
+[authentication.md](authentication.md).
 
 ## Secure, 0x0B
 

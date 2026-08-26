@@ -542,8 +542,10 @@ differ in content; only the sha1 tells them apart, which is the reason to check 
 | `Packages/1.0.1/Main.pkg` | 6,730 | `a51f734f5afb5f26ccec3b6d97b131758013ce64` |
 
 **The server side is separate and stays either way.** `internal/uplay` reads the player's avatar and
-quote from `ubi_profile` and defaults the icon to **9**, the Brotherhood Ezio. Without these edits the
-avatar value is simply never drawn, and the quote — which the strip does show — still benefits.
+quote from their `ubi_accounts` row. The icon is **9**, the Brotherhood Ezio — seeded when the account
+is created rather than substituted when the page is served, so it is a value the player's own edit
+replaces. Without these edits the avatar value is simply never drawn, and the quote — which the strip
+does show — still benefits.
 
 ## Edit 7 — the Uplay logo, `add_uplay_logo.py`
 
