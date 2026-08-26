@@ -144,9 +144,6 @@ func NewReader(data []byte) *Reader { return &Reader{data: data} }
 // Remaining reports how many bytes are left.
 func (r *Reader) Remaining() int { return len(r.data) - r.pos }
 
-// Rest returns the unread bytes without consuming them.
-func (r *Reader) Rest() []byte { return r.data[r.pos:] }
-
 func (r *Reader) take(n int) ([]byte, error) {
 	if n < 0 || r.pos+n > len(r.data) {
 		return nil, fmt.Errorf("%w: wanted %d bytes at offset %d of %d", ErrTruncated, n, r.pos, len(r.data))

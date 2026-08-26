@@ -63,7 +63,7 @@ internal/ddl           DDL parse-tree types and parser, consumed by cmd/tools/dd
 internal/dotenv        reads a .env file of KEY=VALUE settings
 internal/envflag       resolves a setting from its env var and its command-line flag
 internal/gateway       the UDP endpoints the game connects to
-internal/npticket      decodes PlayStation Network tickets
+internal/npticket      decodes PlayStation Network tickets, and verifies RPCN signatures
 internal/store         persists what a player accumulates: who they are, and what they have done
 internal/ubiid         formats and parses the identifier a Ubisoft account is known by
 

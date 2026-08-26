@@ -21,7 +21,7 @@ called out.
 | [`adding-a-handler.md`](adding-a-handler.md) | Turning a documented protocol above into a working Go handler in this server |
 | [`uplay.md`](uplay.md) | The rewards economy: the browser overlay's REST API and the game's RMC view of it |
 | [`uplay-package.md`](uplay-package.md) | Every edit made to the overlay package, and how to rebuild it byte for byte |
-| [`accounts.md`](accounts.md) | Registration, password storage, and the unit ledger progress hangs off |
+| [`accounts.md`](accounts.md) | Registration, password storage, the unit ledger progress hangs off, and how a player is identified: the Uplay session token, the RPCN ticket signature, and what each of them does and does not prove |
 | [`game-data.md`](game-data.md) | The settings archive: container, compression, XML, and the class schema |
 | [`facebook.md`](facebook.md) | The Project Legacy link: what protocol `0x79` must return, what each value grants, and why title update 01.01 is what makes it reachable |
 | [`binaries.md`](binaries.md) | Constants, file offsets and tables recovered from the game executables |
