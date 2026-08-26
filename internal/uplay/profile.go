@@ -86,6 +86,24 @@ func describeEdit(fields map[string]string) []any {
 	return []any{"fields", len(fields), "edit", strings.Join(named, " ")}
 }
 
+// reportUnknownFields says what an edit carried that nothing here knows how to
+// store.
+//
+// These used to be filed in a ubi_profile catch-all so an unimplemented page
+// could not silently lose what it was already being told. The table is gone
+// and this is what replaced it: the value does not survive, but the fact that
+// the client sent it does, which is the half that makes anyone look. A name
+// here is a page worth implementing, or a spelling worth handling -- an
+// unreadable date or opt-in arrives this way too.
+func (s *Service) reportUnknownFields(r *http.Request, account int64, unknown []string) {
+	if len(unknown) == 0 {
+		return
+	}
+	s.log.WarnContext(r.Context(), "an edit carried fields nothing here stores",
+		"account", account, "fields", strings.Join(unknown, " "),
+		"note", "not stored -- either a page this server has not implemented, or a value that would not convert (a date or an opt-in that did not parse arrives here too)")
+}
+
 // handleSetUserProfile takes the quote and the avatar.
 func (s *Service) handleSetUserProfile(w http.ResponseWriter, r *http.Request) {
 	principal, ok := s.principal(r)
@@ -117,11 +135,13 @@ func (s *Service) handleSetUserProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.cfg.Store.UpdateUbiProfile(r.Context(), account, fields, time.Now().Unix()); err != nil {
+	unknown, err := s.cfg.Store.UpdateUbiProfile(r.Context(), account, fields, time.Now().Unix())
+	if err != nil {
 		s.log.ErrorContext(r.Context(), "saving a profile edit failed", "account", account, "err", err)
 		s.writeProfileFault(w, r, "LspError")
 		return
 	}
+	s.reportUnknownFields(r, account, unknown)
 
 	s.log.InfoContext(r.Context(), "uplay profile updated",
 		append([]any{"principal", principal, "account", account}, describeEdit(fields)...)...)
@@ -247,11 +267,13 @@ func (s *Service) handleSetUserInfo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(fields) > 0 {
-		if err := s.cfg.Store.UpdateUbiProfile(r.Context(), account, fields, time.Now().Unix()); err != nil {
+		unknown, err := s.cfg.Store.UpdateUbiProfile(r.Context(), account, fields, time.Now().Unix())
+		if err != nil {
 			s.log.ErrorContext(r.Context(), "saving a user info edit failed", "account", account, "err", err)
 			s.writeProfileFault(w, r, "LspError")
 			return
 		}
+		s.reportUnknownFields(r, account, unknown)
 	}
 
 	s.log.InfoContext(r.Context(), "uplay user info updated",

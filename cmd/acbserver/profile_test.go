@@ -48,7 +48,7 @@ func TestBothProtocolsDescribeOnePlayerTheSameWay(t *testing.T) {
 		t.Fatal(err)
 	}
 	// What the player entered on the overlay's edit page.
-	if err := db.UpdateUbiProfile(ctx, account.ID, map[string]string{
+	if _, err := db.UpdateUbiProfile(ctx, account.ID, map[string]string{
 		"firstname":   "Sean",
 		"lastname":    "Streight",
 		"dateofbirth": "01-01-1980",

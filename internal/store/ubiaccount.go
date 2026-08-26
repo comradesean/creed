@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -139,10 +140,9 @@ func defaultDateOfBirth() uint64 {
 
 // seedProfile fills in the profile columns a caller left empty.
 //
-// Applied to a new account and, by CarryProfilesToColumns, to accounts made
-// before these columns existed -- so it must never overwrite a value that is
-// already there. Only the three fields above have anything to seed; the rest
-// are empty by seed and by default alike, which is why they are not here.
+// It must never overwrite a value that is already there. Only the three fields
+// above have anything to seed; the rest are empty by seed and by default
+// alike, which is why they are not here.
 func seedProfile(a UbiAccount) UbiAccount {
 	if a.DateOfBirth == 0 {
 		a.DateOfBirth = defaultDateOfBirth()
@@ -435,16 +435,20 @@ func parseBool(v string) (bool, bool) {
 // to ubi_accounts along with its folded twin, and every field the overlay's
 // pages are known to post has a column of its own beside it.
 //
-// **ubi_profile is now the catch-all and nothing else.** A field name nothing
-// here recognises is still kept there rather than dropped: the client sends
-// only what the player changed, and an unknown name is far more likely a page
-// nobody has implemented yet than anything to be defended against. That a
-// value survives is what lets the page be implemented afterwards without
-// having lost what it was already being told.
-func (s *Store) UpdateUbiProfile(ctx context.Context, id int64, fields map[string]string, now int64) error {
+// **A field name nothing here recognises is reported and not stored.** It used
+// to go to a `ubi_profile` catch-all table, which was kept so that a page
+// nobody had implemented could not silently lose what it was already being
+// told. That table is gone, and the reporting is what replaced it: an
+// unrecognised name is returned to the caller, which logs it. The value is
+// lost, and the fact that it arrived is not -- which is the half that made
+// anyone look.
+//
+// The unknown names are returned rather than logged here because internal/store
+// has no logger of its own and should not grow one for this.
+func (s *Store) UpdateUbiProfile(ctx context.Context, id int64, fields map[string]string, now int64) (unknown []string, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("store: beginning a transaction: %w", err)
+		return nil, fmt.Errorf("store: beginning a transaction: %w", err)
 	}
 	defer tx.Rollback()
 
@@ -453,7 +457,7 @@ func (s *Store) UpdateUbiProfile(ctx context.Context, id int64, fields map[strin
 			if _, err := tx.ExecContext(ctx,
 				`UPDATE ubi_accounts SET email = ?, email_fold = ?, updated = ? WHERE id = ?`,
 				value, fold(value), now, id); err != nil {
-				return fmt.Errorf("store: updating the Ubisoft e-mail: %w", err)
+				return nil, fmt.Errorf("store: updating the Ubisoft e-mail: %w", err)
 			}
 			continue
 		}
@@ -463,23 +467,21 @@ func (s *Store) UpdateUbiProfile(ctx context.Context, id int64, fields map[strin
 		// written to one place and read from another, and the page would keep
 		// showing whatever was ticked at registration however it was changed.
 		//
-		// A value that does not read as a boolean falls through and is stored as
-		// an ordinary profile field, so nothing is silently dropped and the
-		// unexpected spelling is there to be looked at.
+		// A value that does not read as a boolean is reported as unknown rather
+		// than written, so the unexpected spelling reaches a log.
 		// The date is the one field that is not stored as it arrives: it goes
 		// into date_of_birth packed, beside the one a registration writes.
 		//
 		// A value that will not parse is **not** written to the column -- a
 		// garbage date there would be indistinguishable from a real one and
-		// would go out on both protocols. It falls through to ubi_profile
-		// instead, so nothing is silently dropped and the spelling that broke
-		// is there to be looked at, exactly as an unreadable opt-in is.
+		// would go out on both protocols. It is reported as unknown instead,
+		// so the spelling that broke reaches a log rather than the account.
 		if field == "dateofbirth" || field == "birthdate" {
 			if packed, ok := packPostedDate(value); ok {
 				if _, err := tx.ExecContext(ctx,
 					`UPDATE ubi_accounts SET date_of_birth = ?, updated = ? WHERE id = ?`,
 					packed, now, id); err != nil {
-					return fmt.Errorf("store: updating the date of birth: %w", err)
+					return nil, fmt.Errorf("store: updating the date of birth: %w", err)
 				}
 				continue
 			}
@@ -489,7 +491,7 @@ func (s *Store) UpdateUbiProfile(ctx context.Context, id int64, fields map[strin
 			if _, err := tx.ExecContext(ctx,
 				`UPDATE ubi_accounts SET `+column+` = ?, updated = ? WHERE id = ?`,
 				value, now, id); err != nil {
-				return fmt.Errorf("store: updating %s: %w", column, err)
+				return nil, fmt.Errorf("store: updating %s: %w", column, err)
 			}
 			continue
 		}
@@ -499,169 +501,16 @@ func (s *Store) UpdateUbiProfile(ctx context.Context, id int64, fields map[strin
 				if _, err := tx.ExecContext(ctx,
 					`UPDATE ubi_accounts SET `+column+` = ?, updated = ? WHERE id = ?`,
 					on, now, id); err != nil {
-					return fmt.Errorf("store: updating %s: %w", column, err)
+					return nil, fmt.Errorf("store: updating %s: %w", column, err)
 				}
 				continue
 			}
 		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO ubi_profile (account, field, value, updated) VALUES (?, ?, ?, ?)
-			 ON CONFLICT (account, field) DO UPDATE SET value = excluded.value, updated = excluded.updated`,
-			id, field, value, now); err != nil {
-			return fmt.Errorf("store: updating the profile field %s: %w", field, err)
-		}
+		unknown = append(unknown, field)
 	}
-	return tx.Commit()
-}
-
-// UbiProfile returns whatever is in the catch-all: field names no column
-// answers for, keyed as they were written.
-//
-// This is not where the profile is read from any more -- the account row is,
-// through UbiAccountByID and UbiAccountForPrincipal. What is left here is the
-// field a page posted that nothing has been written to serve yet, and the
-// value that would not parse into the column it belongs in.
-func (s *Store) UbiProfile(ctx context.Context, id int64) (map[string]string, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT field, value FROM ubi_profile WHERE account = ?`, id)
-	if err != nil {
-		return nil, fmt.Errorf("store: reading a Ubisoft profile: %w", err)
+	sort.Strings(unknown)
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
-	defer rows.Close()
-
-	out := map[string]string{}
-	for rows.Next() {
-		var field, value string
-		if err := rows.Scan(&field, &value); err != nil {
-			return nil, fmt.Errorf("store: reading a profile row: %w", err)
-		}
-		out[field] = value
-	}
-	return out, rows.Err()
-}
-
-// CarryProfilesToColumns moves the profile rows older accounts kept in
-// ubi_profile into the columns that now hold them, and seeds an account that
-// has neither.
-//
-// The key/value rows were never a preference -- see the columns list in
-// store.go -- so this is the one-time carry-over from that shape to this one.
-// Two rules make it safe to run at every startup, which is how it is run:
-//
-//   - **A column that already holds a value is never written.** Both the
-//     carry-over and the seed are conditional on the column still being empty,
-//     so a value the player set through the new path always wins over an older
-//     row saying something else, and a second run finds nothing to do.
-//   - **The old rows are left in place.** They cost nothing, they are not read
-//     any more, and while they exist a carry-over that turns out to have been
-//     wrong can be redone from them. Deleting them would make this the only
-//     copy the moment it ran.
-func (s *Store) CarryProfilesToColumns(ctx context.Context, now int64) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("store: beginning a transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM ubi_accounts`)
-	if err != nil {
-		return fmt.Errorf("store: listing accounts to carry over: %w", err)
-	}
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return fmt.Errorf("store: reading an account to carry over: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("store: listing accounts to carry over: %w", err)
-	}
-
-	for _, id := range ids {
-		if err := carryProfile(ctx, tx, id, now); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
-// carryProfile is CarryProfilesToColumns for one account.
-func carryProfile(ctx context.Context, tx *sql.Tx, id int64, now int64) error {
-	rows, err := tx.QueryContext(ctx, `SELECT field, value FROM ubi_profile WHERE account = ?`, id)
-	if err != nil {
-		return fmt.Errorf("store: reading the profile rows of account %d: %w", id, err)
-	}
-	held := map[string]string{}
-	for rows.Next() {
-		var field, value string
-		if err := rows.Scan(&field, &value); err != nil {
-			rows.Close()
-			return fmt.Errorf("store: reading a profile row of account %d: %w", id, err)
-		}
-		// Both spellings, because the two pages post the same field
-		// differently and the rows kept whichever arrived.
-		held[strings.ToLower(field)] = value
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("store: reading the profile rows of account %d: %w", id, err)
-	}
-
-	for field, column := range profileColumn {
-		value := held[field]
-		if value == "" {
-			continue
-		}
-		// The condition is in the statement rather than in a read followed by
-		// a write: the column is only assigned where it is still empty, so
-		// there is no window in which something else could have filled it.
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE ubi_accounts SET `+column+` = ?, updated = ? WHERE id = ? AND `+column+` = ''`,
-			value, now, id); err != nil {
-			return fmt.Errorf("store: carrying %s over for account %d: %w", field, id, err)
-		}
-	}
-
-	// The date, packed on the way in like any other edit. A stored row that
-	// will not parse is left where it is rather than becoming a date nobody
-	// can tell from a real one.
-	if raw := firstHeld(held, "dateofbirth", "birthdate"); raw != "" {
-		if packed, ok := packPostedDate(raw); ok {
-			if _, err := tx.ExecContext(ctx,
-				`UPDATE ubi_accounts SET date_of_birth = ?, updated = ? WHERE id = ? AND date_of_birth = 0`,
-				packed, now, id); err != nil {
-				return fmt.Errorf("store: carrying the date of birth over for account %d: %w", id, err)
-			}
-		}
-	}
-
-	// Whatever is still empty gets what a new account would have been created
-	// with -- an account made before any of this existed has no avatar row to
-	// carry, and an absent avatar reads to a player as this server having lost
-	// the one they chose.
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE ubi_accounts SET
-		   date_of_birth = CASE WHEN date_of_birth = 0 THEN ? ELSE date_of_birth END,
-		   avatar        = CASE WHEN avatar = '' THEN ? ELSE avatar END,
-		   gender        = CASE WHEN gender = '' THEN ? ELSE gender END,
-		   updated       = ?
-		 WHERE id = ? AND (date_of_birth = 0 OR avatar = '' OR gender = '')`,
-		defaultDateOfBirth(), DefaultAvatarIcon, DefaultGender, now, id); err != nil {
-		return fmt.Errorf("store: seeding account %d: %w", id, err)
-	}
-	return nil
-}
-
-// firstHeld returns the first key present with a non-empty value.
-func firstHeld(held map[string]string, keys ...string) string {
-	for _, k := range keys {
-		if v := held[k]; v != "" {
-			return v
-		}
-	}
-	return ""
+	return unknown, nil
 }

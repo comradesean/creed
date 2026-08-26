@@ -290,17 +290,6 @@ func run(ctx context.Context) error {
 		}
 		defer db.Close()
 		log.Info("player database open", "path", dbPath, "from", dbPathSource)
-
-		// The profile used to be name/value rows in ubi_profile and is now
-		// columns on the account, so an account made before that carries its
-		// answers in the old place -- and one made before either has neither.
-		// This moves the first and seeds the second, never overwriting a
-		// column that already says something. Idempotent, and it runs here
-		// rather than in uplayserver because this process is the one that
-		// creates accounts.
-		if err := db.CarryProfilesToColumns(ctx, time.Now().Unix()); err != nil {
-			return err
-		}
 	} else {
 		log.Warn("no player database; identities and statistics will not survive a restart",
 			"fix", fmt.Sprintf("set %s", EnvDB))

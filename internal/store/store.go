@@ -296,13 +296,17 @@ var schema = []string{
 	//
 	// The e-mail and the password have never been here: those are the account's
 	// own, they carry uniqueness and hashing, and they live on ubi_accounts.
-	`CREATE TABLE IF NOT EXISTS ubi_profile (
-		account INTEGER NOT NULL REFERENCES ubi_accounts(id) ON DELETE CASCADE,
-		field   TEXT    NOT NULL,
-		value   TEXT    NOT NULL,
-		updated INTEGER NOT NULL,
-		PRIMARY KEY (account, field)
-	) WITHOUT ROWID`,
+	// ubi_profile is gone. It held the profile as name/value rows, which was
+	// never a preference -- it was the only shape a migration that could not
+	// ALTER a table could express (see the retired constraint 5 in
+	// docs/accounts.md). Every field it carried now has a column on
+	// ubi_accounts, and an unrecognised field name is reported to the log
+	// rather than filed here.
+	//
+	// Dropped rather than left in place because a table nothing reads is a
+	// second answer waiting to disagree with the first. This statement is
+	// harmless once it has run and costs one no-op per open.
+	`DROP TABLE IF EXISTS ubi_profile`,
 
 	// Every AC2RomeLeaderboard.SubmitStats call, kept in full rather than
 	// reduced to a best-per-player on arrival.
