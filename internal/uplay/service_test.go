@@ -873,3 +873,73 @@ func TestEmailChangesAreRefusedByDefault(t *testing.T) {
 		t.Errorf("e-mail changed to %q despite credential edits being off", after.Email)
 	}
 }
+
+// A refused credential edit must say so. It used to claim success.
+//
+// The e-mail is the address an account is recovered through, so with
+// credential edits off it is refused like the password -- but the refusal
+// dropped the field, wrote a line to a log the player cannot see, and answered
+// with the success reply. The page then reported the address as changed while
+// the account kept the old one, which a player cannot tell apart from a server
+// that lost the edit.
+func TestARefusedCredentialEditIsReportedAsRefused(t *testing.T) {
+	cases := []struct {
+		name    string
+		allowed bool
+		body    string
+		want    int
+		changed bool
+	}{
+		{
+			name:    "e-mail refused when credential edits are off",
+			allowed: false,
+			body:    `<ArrayOfKeyValuePair><KeyValuePair><Key>Email</Key><Value>new@example.test</Value></KeyValuePair></ArrayOfKeyValuePair>`,
+			want:    http.StatusBadRequest,
+			changed: false,
+		},
+		{
+			name:    "e-mail taken when the operator has allowed them",
+			allowed: true,
+			body:    `<ArrayOfKeyValuePair><KeyValuePair><Key>Email</Key><Value>new@example.test</Value></KeyValuePair></ArrayOfKeyValuePair>`,
+			want:    http.StatusOK,
+			changed: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := testDB(t)
+			principal, _ := testSignedIn(t, db)
+			ctx := context.Background()
+
+			before, _, err := db.UbiAccountForPrincipal(ctx, principal)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			svc := New(Config{Catalog: testCatalog(), Store: db, AllowCredentialEdits: tc.allowed}, discardLogger())
+			rec := do(t, mountAs(t, svc, db, principal), http.MethodPost,
+				Prefix+guid(principal)+"/UserInfos", tc.body)
+
+			if rec.Code != tc.want {
+				t.Fatalf("status = %d, want %d", rec.Code, tc.want)
+			}
+			if !tc.allowed {
+				// A refusal needs a non-200 AND a non-empty body, or it falls
+				// off the end of the client's fault table with no alert.
+				if body := rec.Body.String(); !strings.Contains(body, "<FaultNum>26</FaultNum>") {
+					t.Errorf("body = %q, want the validation fault number", body)
+				}
+			}
+
+			after, _, err := db.UbiAccountForPrincipal(ctx, principal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if changed := after.Email != before.Email; changed != tc.changed {
+				t.Errorf("e-mail changed = %v (%q -> %q), want %v",
+					changed, before.Email, after.Email, tc.changed)
+			}
+		})
+	}
+}

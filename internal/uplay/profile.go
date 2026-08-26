@@ -187,12 +187,27 @@ func (s *Service) handleSetUserInfo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The e-mail is the account's recovery address, so changing it is a
-	// credential change in everything but name.
+	// credential change in everything but name, and it is refused on the same
+	// terms as the password above.
+	//
+	// **Refused visibly.** This used to drop the field, log a line and fall
+	// through to the success reply, so the page reported the address as
+	// changed and the account kept the old one -- a player has no way to tell
+	// that from a server that lost their edit, and the only record was in a
+	// log they cannot see. It is the same mistake the sign-in path made
+	// (docs/accounts.md, "Signing in"): refusing and claiming success are two
+	// different answers and the client believed the wrong one.
+	//
+	// The whole submission is refused rather than the one field, which is what
+	// the password path does: a fault is the only way to say no here, and it
+	// applies to the submission, not to a field within it.
 	if _, set := fields["email"]; set && !s.cfg.AllowCredentialEdits {
-		delete(fields, "email")
 		s.log.WarnContext(r.Context(), "e-mail change refused",
 			"account", account,
-			"why", "credential edits are off; the address is what an account is recovered through")
+			"why", "credential edits are off; the address is what an account is recovered through",
+			"note", "set ACB_UPLAY_ALLOW_CREDENTIAL_EDITS=on to permit them")
+		s.writeProfileFault(w, r, "NoPrivilege")
+		return
 	}
 
 	if email, set := fields["email"]; set {
