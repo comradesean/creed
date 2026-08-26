@@ -304,10 +304,11 @@ Inbound, `dateOfBirth` is `dd-mm-yyyy` and names are `escape()`d.
   ticket is not signed by Sony. If RPCN's signer can be checked, the ticket stops being a name the
   client asserts and becomes a name RPCN vouched for, which needs no TLS and no client change. See
   the RPCN chain under [Binding the token to a live RMC session](#binding-the-token-to-a-live-rmc-session).
-- **Whether the client's keepalives continue while the Uplay overlay is on screen.** The reaper drops
-  a connection after sixty seconds of silence. If the game stops pinging while the overlay is up, any
-  strict binding of the session token to a live RMC session reaps a browse that is still going. This
-  has to be measured on a live session before that binding is built.
+- **Whether a *real* PS3 keeps its keepalives going while the overlay is on screen.** Measured under
+  RPCS3 and answered there -- see the live measurement under [Binding the token to a live RMC
+  session](#binding-the-token-to-a-live-rmc-session) -- but the console this emulates has never been
+  asked. Retail hardware suspending the game harder than the emulator does is the way this answer
+  stops holding, and it is the reason the grace window has not been tightened.
 - **Whether the failure message actually reaches the screen.** Both fixes above are traced as far as
   the event the overlay posts — the problem-code path to `0x115384`, the sign-in refusal to the
   formatter at `0x13C9E8`. That the posted event is what the sole `UPlayMessageBox` raiser at
@@ -547,6 +548,39 @@ Two things the log cannot yet tell apart, both deliberate and both cheap to chan
 a refusal under `enforce` reads in `uplayserver`'s log exactly like a genuinely expired token, since
 the reason does not travel back to the caller; and presence is recorded for the secure endpoint only,
 not the authentication one, matching `OnPrincipalGone`.
+
+#### What the live console said
+
+Measured 2026-08-25, 23:19--23:23, one console idling in the overlay for four minutes while presence
+was sampled every ten seconds:
+
+```
+23:19:12  last_seen=23:19:07 (5s ago)
+23:20:03  last_seen=23:19:57 (6s ago)
+23:21:14  last_seen=23:21:07 (7s ago)
+23:22:25  last_seen=23:22:17 (8s ago)
+23:23:06  last_seen=23:22:57 (9s ago)
+```
+
+**`last_seen` advanced by exactly ten seconds on all twenty-four samples and never once stalled**, so
+the game keeps sending its keepalives while the overlay has focus, and the failure this feature was
+most likely to cause does not happen. The drift from five seconds to nine is the sampler's own, not
+the console's: each sample costs about half a second and they accumulate against a flush on a fixed
+tick.
+
+The reading is only worth what the field it reads is worth, so: `flushPresence` records
+`conn.lastIn`, which `handshake.go` stamps on each received datagram and which the reaper judges
+silence by. An advancing stamp therefore means packets arrived. Had the flush recorded the wall clock
+against whatever connections were in the registry, this table would look identical for a console that
+had said nothing for four minutes.
+
+Two things it does not establish. It was measured **under RPCS3, not on retail hardware**, and a real
+console suspending the game harder is exactly how this answer would stop holding. And the console was
+**idle in the overlay rather than navigating it**; that should not matter, since keepalives come from
+the game and not from the overlay's HTTP traffic, but it was not varied.
+
+So the grace stays at fifteen minutes. The measurement says it could be far tighter; nothing yet says
+it should be, and the cost of it being too tight is a player locked out of a store page.
 
 #### What is still not done
 
