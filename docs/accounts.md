@@ -264,12 +264,58 @@ An empty body falls off the end of the client's fault table with no log and no a
 rejection becomes a page that simply does nothing. `FaultNum` 26 is validation and 12 is the age
 restriction; **every other value raises a fatal dialog that exits the browser.**
 
-Fields land in `ubi_profile` as name/value rows rather than columns. That is the shape the client
-sends, and it means a page nobody has implemented yet can post a field nobody has thought of and have
-it kept. `Password` is a real password change and re-hashes through `auth.HashPassword`; `Email` is the
-account's own and carries the uniqueness, so it is written to `ubi_accounts` with its folded twin.
+**A known field lands in a column of its own on `ubi_accounts`; an unknown one still lands in
+`ubi_profile` as a name/value row.** That second half is the reason `ubi_profile` still exists: the
+client can post a field no page here has implemented, and keeping it is how it gets noticed rather
+than dropped.
 
-Inbound, `dateOfBirth` is `dd-mm-yyyy` and names are `escape()`d.
+The first half used to be the whole story, and it was a workaround for constraint 5 rather than a
+design. It cost a second read on every page, a second write path, and an RMC side that described the
+same player differently because it could not reach the rows at all — `FirstName`, `LastName` and
+`DateOfBirth` were fields on the wire structure that nothing ever assigned. All three now come off
+the account row, so both protocols answer with one player.
+
+| Posted field | Where it goes |
+|---|---|
+| `FirstName`, `LastName`, `Gender`, `Timezone`, `Avatar`, `Quote` | their own columns |
+| `DateOfBirth` | `ubi_accounts.date_of_birth`, packed on the way in |
+| `Email` | `ubi_accounts`, with its folded twin, because it carries the uniqueness |
+| `OptInUbisoft`, `OptInThirdParty` | their own columns, as registration writes them |
+| `Password` | a real password change, re-hashed through `auth.HashPassword` |
+| anything else | `ubi_profile`, kept rather than dropped |
+
+Inbound, `dateOfBirth` is `dd-mm-yyyy` and names are `escape()`d. **A date that will not parse is
+left in `ubi_profile` rather than stored as a date**, because a wrong packed value is
+indistinguishable from a real one on both protocols and goes out on both, while a leftover row is
+visible and fixable.
+
+### What a new account is created holding
+
+Nothing is invented at serving time. Every field the overlay reads exists from the moment the account
+does, so an empty value is a value the player has not set rather than a gap something downstream
+fills in. The registration screen asks for none of these — username, e-mail, password, country,
+language and two checkboxes is the whole form — which is how the same field came to be served as
+`"UTC"` from one document and `"0"` from another.
+
+| Field | Seeded | Why |
+|---|---|---|
+| date of birth | `01-01-1980` | the overlay is believed to refuse players it reads as under age, and an empty date is what that gate would see |
+| avatar | `9` | an identifier the overlay resolves through `iconCollection`; an unresolvable one shows nothing. Nine is the Brotherhood Ezio |
+| gender | `M` | the letter a live edit through the overlay actually posted, which is what establishes the format. The one seed that asserts something about the player rather than standing in for a missing setting |
+| first name, last name, timezone, quote | *(empty)* | the honest answer to a question the player has not been asked |
+
+`CarryProfilesToColumns` runs at `cmd/acbserver` startup and gives an account made before any of this
+the same starting values, copying any `ubi_profile` rows it already had into the columns. It never
+overwrites a column that holds a value — the condition is in the `UPDATE` rather than in a read
+followed by a write — and it leaves the old rows in place, so a mistake is recoverable. Verified
+against a copy of the live database: the five rows on the one real account arrived as columns, and a
+second run changed nothing.
+
+**Gender is the one field the two protocols still answer differently.** The column is the letter the
+overlay posts; the RMC `ACCOUNT` structure carries a `u32`, and no mapping between them is
+established, so the RMC field stays zero rather than being given an invented number. What would
+settle it: a retail `ACCOUNT` capture for a player whose gender is known, or the client code that
+reads the field.
 
 ## Constraints that shaped this
 
@@ -288,9 +334,20 @@ Inbound, `dateOfBirth` is `dd-mm-yyyy` and names are `escape()`d.
 4. **Credentials cannot ride the Quazal transport.** The client derives its ticket key from a
    compile-time placeholder plus the principal ID, so the transport authenticates nothing about the
    player. Only `0x1D` can carry a real credential.
-5. **The migration mechanism cannot express `ALTER TABLE`.** The schema is a `[]string` of
-   `CREATE ... IF NOT EXISTS` re-run on every open, so new state goes in new tables. `ubi_profile`
-   being key/value is a consequence of this, not a preference.
+5. **~~The migration mechanism cannot express `ALTER TABLE`.~~ Retired.** It shaped the schema for
+   a long time, so it is left here rather than deleted: the schema was a `[]string` of
+   `CREATE ... IF NOT EXISTS` re-run on every open, which meant new state could only go in new
+   tables, and `ubi_profile` being key/value was a consequence of that rather than a preference.
+   The trap is worth remembering — editing a `CREATE TABLE IF NOT EXISTS` to add a column works on a
+   fresh database and silently does nothing on one that already has the table, so it passes every
+   test and fails in the field.
+
+   `internal/store` now also carries a `columns` list of `{table, column, definition}`, applied by
+   `addColumns` after the schema loop: it reads `pragma_table_info` and issues `ALTER TABLE ... ADD
+   COLUMN` for what is missing. Idempotence comes from asking the database what it has rather than
+   from a version counter that can disagree with it, and a column is declared once, in that list,
+   never also in the `CREATE` — so a fresh database and a four-month-old one take the same path.
+   SQLite wants a constant default on `ADD COLUMN`, which is why each is `TEXT NOT NULL DEFAULT ''`.
 
 ## Still open
 
