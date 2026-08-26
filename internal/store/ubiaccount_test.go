@@ -318,8 +318,8 @@ func TestNewAccountIsSeededWithTheFieldsRegistrationNeverCarries(t *testing.T) {
 			t.Errorf("seeded %s = %q, want %q", seed.Field, got, seed.Value)
 		}
 	}
-	if fields["dateofbirth"] == "" || fields["avatar"] == "" {
-		t.Error("the date and the avatar are the two seeds that must not be empty")
+	if fields["dateofbirth"] == "" || fields["avatar"] == "" || fields["gender"] == "" {
+		t.Error("the date, the avatar and the gender are the seeds that must not be empty")
 	}
 	if fields["firstname"] != "" || fields["timezone"] != "" {
 		t.Error("a field the player has not been asked for must seed empty")

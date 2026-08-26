@@ -70,6 +70,11 @@ func fold(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 //     reads as under age, and an empty date is what that gate would see.
 //   - DefaultAvatarIcon, because the value is an identifier the overlay
 //     resolves through iconCollection and an unresolvable one shows nothing.
+//   - DefaultGender, which is the one seed that asserts something about the
+//     player rather than standing in for a missing setting. It is here because
+//     a live edit through the overlay posted exactly this letter, which is what
+//     establishes the format -- a bare "M", not a number and not a word. The
+//     value is the operator's choice and an edit replaces it.
 //
 // Everything else starts empty, which is the honest answer to a question the
 // player has not been asked.
@@ -82,6 +87,13 @@ const (
 	// slot was one, which is Major Joe Sheridan from R.U.S.E. -- a real icon,
 	// correctly resolved, from the wrong game.
 	DefaultAvatarIcon = "9"
+
+	// DefaultGender is the letter the overlay's own edit page posts. The
+	// numeric gender fields elsewhere -- the REST user document and the RMC
+	// ACCOUNT structure, both u32 -- are not fed from this and still send
+	// zero, because no mapping between the letter and the number is
+	// established.
+	DefaultGender = "M"
 )
 
 // profileSeeds is every field seeded at creation, lower-cased because
@@ -99,7 +111,7 @@ var profileSeeds = []struct{ Field, Value string }{
 	{"timezone", ""},
 	{"firstname", ""},
 	{"lastname", ""},
-	{"gender", ""},
+	{"gender", DefaultGender},
 	{"quote", ""},
 }
 
