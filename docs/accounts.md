@@ -311,3 +311,31 @@ Inbound, `dateOfBirth` is `dd-mm-yyyy` and names are `escape()`d.
   two sites; `UplayLinkApp.feu` registers no handler for it and the string does not occur in the file.
   That is a defect in the shipped disc build, with no server involved, and it is why a failure that
   does reach the controller presents as a frozen spinner rather than a message.
+
+## Which player the overlay is asking about
+
+The Uplay overlay is a separate process from the game and **never says who it is.** It puts the
+literal string `UplayUserId` where a player identifier belongs, and the command line the game
+launches it with carries no identity either -- it is
+`-actionscompleted="..." -lng= -gameid= -gamecode= -rvkey= -mediapath=`, read out of `EBOOT.elf` at
+`0x1c6ab20`, and there is no user, token or PSN field anywhere in it.
+
+So the server has to work out who is asking. It used to guess **globally**: the most recent Ubisoft
+sign-in, else whoever last logged in. On one console that is right. On two it is a coin toss, and it
+lost -- one console's overlay was served the other player's balance and none of its own player's
+completed actions, while the credit sat correctly on the account the game was logged in as.
+
+**The requester is now identified per request, by the address it comes from.** The game says who it
+is when it logs in, and `console_players` records that against the console's address; an overlay
+request resolves through the same address. The global guess remains only as a fallback for an
+address nobody has played from.
+
+**This is a correlation, not an identity.** The address is the one thing the two processes share, and
+it is exact when consoles have their own addresses. Two consoles reaching this server behind a single
+address would collide, and nothing here can tell them apart -- the overlay offers nothing else to go
+on. The identity itself is still the PSN account: the address resolves to a principal, which is
+minted from the online ID in the registration ticket and carries `np_account` alongside it.
+
+The telemetry account is never recorded against an address. It logs in from the same console every
+sixty seconds, and recording it would leave every console owned by a pseudo-user within a minute of
+anyone playing.

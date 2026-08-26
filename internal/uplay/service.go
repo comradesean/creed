@@ -121,6 +121,24 @@ func (s *Service) principal(r *http.Request) (uint32, bool) {
 		return 0, false
 	}
 
+	// The overlay names the current player rather than identifying them, so
+	// work out who is asking from where they are asking from. The overlay and
+	// the game run on the same console, and the game said who it was when it
+	// logged in.
+	//
+	// This is a correlation, not an identity: the address is the only thing
+	// the two processes share. It is exact when consoles have their own
+	// addresses and wrong if two of them reach this server behind one, which
+	// is a limit worth knowing rather than one worth hiding.
+	if id == CurrentUserID && s.cfg.Store != nil {
+		if principal, found, err := s.cfg.Store.ConsolePlayer(r.Context(), r.RemoteAddr); err != nil {
+			s.log.ErrorContext(r.Context(), "finding the player at an address failed",
+				"address", r.RemoteAddr, "err", err)
+		} else if found {
+			return principal, true
+		}
+	}
+
 	current, found, err := s.currentPrincipal(r.Context())
 	if err != nil {
 		s.log.ErrorContext(r.Context(), "finding the current Uplay player failed", "err", err)
