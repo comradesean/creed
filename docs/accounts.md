@@ -433,6 +433,13 @@ The last row of that table is the only entry not blocked by the client, so it is
 built if this ever leaves a LAN. What it is worth, and what it is not, is written down here rather
 than left to be rediscovered.
 
+**It is not a carrier, and it replaces nothing.** The three rows above it are alternatives to the
+path segment; this one is not. The token still travels in the path, still rotates on every launch,
+still lives in `uplay_sessions`. What changes is a single place -- `store.UplaySessionPrincipal`,
+which today admits a token on three conditions (the shape matches, the hash is on file, the expiry
+has not passed) and would admit it on a fourth: that the principal has lately been seen on a live
+connection. Same carrier, one more condition at the door.
+
 **It bounds a leak. It is not authentication, and it cannot become authentication**, because there is
 nothing authenticated to bind *to*. The RMC session's identity is asserted by the client at every
 layer this server can see:
