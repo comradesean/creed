@@ -198,3 +198,50 @@ func TestAnUnidentifiedRequestStillGetsItsConfiguration(t *testing.T) {
 		t.Error("the station URLs are missing; a boot needs them regardless of Uplay")
 	}
 }
+
+// The carrier switch exists to settle whether the overlay's cookie jar is on,
+// by taking the other carrier away.
+func TestSessionCarrierSelectsHowTheTokenIsHandedOver(t *testing.T) {
+	const token = "abcdefghijklmnopqrstuvwxyz012345"
+
+	for _, tc := range []struct {
+		carrier    string
+		wantCookie bool
+		wantPath   bool
+	}{
+		{"", true, true},        // the default: both, so neither is lost
+		{"both", true, true},    //
+		{"cookie", true, false}, // the elimination test
+		{"path", false, true},   // what this client is known to answer to
+	} {
+		t.Run("carrier="+tc.carrier, func(t *testing.T) {
+			svc := New(Config{
+				Advertise:      "192.168.1.100",
+				AuthPort:       21030,
+				SessionCarrier: tc.carrier,
+				IdentifyUplay: func(context.Context, string) (string, bool) {
+					return token, true
+				},
+			}, nil)
+
+			rec := httptest.NewRecorder()
+			svc.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet,
+				"/OnlineConfigService.svc/GetOnlineConfig?onlineConfigID=x&target=client&psnTicket=y", nil))
+
+			gotCookie := false
+			for _, c := range rec.Result().Cookies() {
+				if c.Name == SessionCookie && c.Value == token {
+					gotCookie = true
+				}
+			}
+			if gotCookie != tc.wantCookie {
+				t.Errorf("cookie set = %v, want %v", gotCookie, tc.wantCookie)
+			}
+
+			gotPath := strings.Contains(rec.Body.String(), SessionPrefix+token)
+			if gotPath != tc.wantPath {
+				t.Errorf("path segment present = %v, want %v", gotPath, tc.wantPath)
+			}
+		})
+	}
+}

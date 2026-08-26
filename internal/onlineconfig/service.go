@@ -48,6 +48,20 @@ type Config struct {
 	// AuthPort is the UDP port of the authentication (PRUDP) server.
 	AuthPort uint16
 
+	// SessionCarrier selects how the Uplay session token is handed to the
+	// overlay: "both" (the default), "cookie", or "path".
+	//
+	// It exists to settle one question by elimination. The overlay's HTTP
+	// client carries libcurl's cookie engine but never returns the cookie, and
+	// there are two readings of that: the jar is switched off, or something
+	// else swallowed it. Serving "cookie" removes the path segment, so if the
+	// overlay still identifies itself the cookie works after all, and if it
+	// stops, the jar really is off.
+	//
+	// Not a knob to leave turned: "cookie" breaks identification outright if
+	// the jar is off, and "path" is what this client is known to answer to.
+	SessionCarrier string
+
 	// IdentifyUplay resolves the PSN ticket a config request carries into a
 	// session token naming the player, or returns false when it cannot.
 	//
@@ -156,7 +170,7 @@ func (s *Service) entries(token string) []Entry {
 		// advertised URLs cannot drift from where the service actually answers:
 		// the web service base is uplay.Prefix without the "XML/" the browser
 		// appends, and the content URLs hang off uplay.ContentPrefix.
-		{Name: "uplay_WebServiceBaseUrl", Values: []string{base + s.probe() + sessionSegment(token) + strings.TrimSuffix(uplay.Prefix, "XML/")}},
+		{Name: "uplay_WebServiceBaseUrl", Values: []string{base + s.probe() + s.sessionSegment(token) + strings.TrimSuffix(uplay.Prefix, "XML/")}},
 		{Name: "uplay_PackageBaseUrl", Values: []string{base + uplay.ContentPrefix + "Packages/1.0.1/"}},
 		{Name: "uplay_DynContentBaseUrl", Values: []string{base + uplay.ContentPrefix}},
 		{Name: "uplay_DynContentSecureBaseUrl", Values: []string{base + "/"}},
@@ -182,8 +196,11 @@ func (s *Service) entries(token string) []Entry {
 // mint on this server, so this is belt and braces -- but it is also the last
 // point before the value is written into a URL that a client will echo back,
 // and a malformed one must never get that far.
-func sessionSegment(token string) string {
+func (s *Service) sessionSegment(token string) string {
 	if token == "" || !store.ValidUplaySessionToken(token) {
+		return ""
+	}
+	if s.cfg.SessionCarrier == "cookie" {
 		return ""
 	}
 	return strings.TrimSuffix(SessionPrefix, "/") + "/" + token
@@ -271,7 +288,7 @@ func (s *Service) handleGetOnlineConfig(w http.ResponseWriter, r *http.Request) 
 	// No Secure attribute: this client has no TLS at all (no SSL_CTX, no
 	// openssl, no sceSsl anywhere in its binary), so marking the cookie Secure
 	// would stop it ever being sent.
-	if token != "" {
+	if token != "" && s.cfg.SessionCarrier != "path" {
 		http.SetCookie(w, &http.Cookie{
 			Name:     SessionCookie,
 			Value:    token,
