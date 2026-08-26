@@ -96,7 +96,7 @@ func (h *Handshake) reapSilent(ctx context.Context, now time.Time) {
 		}
 
 		h.Registry.Remove(conn.Peer)
-		costly := h.principalGone(conn)
+		costly := h.principalGone(ctx, conn)
 
 		// The level is decided by what the reap removed, not by the reap
 		// happening. Most reaps are routine: the client re-runs its Tracking
@@ -131,14 +131,17 @@ func (h *Handshake) reapSilent(ctx context.Context, now time.Time) {
 // removal left them with no connection at all, and returns whether the
 // cleanup actually removed anything. Both removal paths -- the graceful
 // DISCONNECT and the silence reap -- come through here, so sessions are
-// cleaned up the same way however the connection ended.
+// cleaned up the same way however the connection ended, and so does the
+// presence a departing console stops vouching for.
 //
 // The same-principal check is what makes a reconnect safe: a client that
 // restarted holds a fresh connection under the same principal while its old
 // entry goes silent (see ByPID for the log establishing that), and reaping the
-// old entry must not tear the sessions out from under the new one.
-func (h *Handshake) principalGone(conn *Connection) bool {
-	if h.OnPrincipalGone == nil {
+// old entry must not tear the sessions out from under the new one. Presence
+// hangs off the same check for the same reason: the departure of an orphaned
+// entry must not report a player who is still playing as gone.
+func (h *Handshake) principalGone(ctx context.Context, conn *Connection) bool {
+	if h.OnPrincipalGone == nil && h.OnPresenceGone == nil {
 		return false
 	}
 	pid := conn.principal()
@@ -146,6 +149,12 @@ func (h *Handshake) principalGone(conn *Connection) bool {
 		return false
 	}
 	if _, stillConnected := h.Registry.ByPID(pid); stillConnected {
+		return false
+	}
+	if h.OnPresenceGone != nil {
+		h.OnPresenceGone(ctx, pid)
+	}
+	if h.OnPrincipalGone == nil {
 		return false
 	}
 	return h.OnPrincipalGone(pid)

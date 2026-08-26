@@ -115,9 +115,14 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 	// The reaper runs beside it: a client that vanishes without a DISCONNECT
 	// otherwise leaves its connection -- and the sessions hanging off its
 	// principal -- behind for the life of the process. See reap.go.
+	//
+	// The presence flush runs beside both, and only where a recorder was
+	// wired: it publishes who is currently connected here, off the packet
+	// path, for the Uplay server's benefit. See presence.go.
 	if h, ok := s.Handler.(*Handshake); ok {
 		go h.RunRetransmit(ctx, s)
 		go h.RunReaper(ctx)
+		go h.RunPresence(ctx)
 	}
 
 	buf := make([]byte, prudp.MaxDatagram)

@@ -18,6 +18,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	_ "modernc.org/sqlite"
 )
@@ -25,6 +26,14 @@ import (
 // Store is the player database.
 type Store struct {
 	db *sql.DB
+
+	// uplayPresence is the fourth condition an Uplay session token is admitted
+	// on, and presenceLog is where a token that would have been refused under
+	// it is reported. Off unless a caller asks for it, so a Store nobody
+	// configured behaves exactly as it always has; see
+	// RequireUplaySessionPresence.
+	uplayPresence UplayPresenceMode
+	presenceLog   *slog.Logger
 }
 
 // Open opens or creates the database at path.
@@ -399,6 +408,29 @@ var schema = []string{
 	) WITHOUT ROWID`,
 
 	`CREATE INDEX IF NOT EXISTS uplay_sessions_principal ON uplay_sessions(principal)`,
+
+	// Which consoles are actually switched on, as far as the game server can
+	// tell.
+	//
+	// This is the one thing the two processes have to tell each other that is
+	// not player data. The Uplay overlay's HTTP surface (cmd/uplayserver)
+	// admits a session token on the token alone, and a token that leaked into
+	// a proxy record or an archived capture keeps working until it expires.
+	// A row here says the game server heard from that player's connection at
+	// last_seen, which is what lets the token be refused once the console it
+	// was minted for has gone away -- see UplaySessionPrincipal's fourth
+	// condition, and docs/accounts.md for why that bounds a leak rather than
+	// authenticating anybody.
+	//
+	// One row per principal, replaced on every flush: this is an observation
+	// about right now, not a history, and nothing wants the previous answer.
+	// It is written by cmd/acbserver on an interval and deleted when the
+	// player's last connection goes, so an empty table is the ordinary state
+	// of a server nobody is playing on.
+	`CREATE TABLE IF NOT EXISTS presence (
+		principal INTEGER PRIMARY KEY REFERENCES accounts(principal) ON DELETE CASCADE,
+		last_seen INTEGER NOT NULL
+	) WITHOUT ROWID`,
 }
 
 // Named server keys. The number is what the row is keyed on, so a value here

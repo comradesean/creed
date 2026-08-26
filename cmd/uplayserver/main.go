@@ -74,6 +74,11 @@ const (
 	EnvDB              = "ACB_DB"
 )
 
+// ACB_UPLAY_REQUIRE_SESSION belongs to the same family but its name is
+// declared in internal/store, as store.EnvUplayRequireSession: the condition
+// it governs is applied inside UplaySessionPrincipal, and the log line that
+// names the setting is written there rather than here.
+
 const (
 	DefaultUplayCatalog = "runtime/assets/uplay/catalog.json"
 	DefaultUplayContent = "runtime/assets/uplay/content"
@@ -141,6 +146,11 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	requireSession, ok := playerstore.ParseUplayPresenceMode(envLookup(playerstore.EnvUplayRequireSession))
+	if !ok {
+		return fmt.Errorf("%s: %q is not off, log or enforce", playerstore.EnvUplayRequireSession,
+			envLookup(playerstore.EnvUplayRequireSession))
+	}
 	uplayPage := envLookup(EnvUplayPage)
 	uplayArt := envLookup(EnvUplayPageAssets)
 
@@ -171,6 +181,28 @@ func run(ctx context.Context) error {
 		}
 		defer db.Close()
 		log.Info("player database open", "path", dbPath, "from", dbPathSource)
+
+		// The fourth condition a session token is admitted on: that the game
+		// server has lately heard from the console the token was minted for.
+		// The two processes never speak, so the game server writes presence
+		// into this same file (see internal/store's presence table) and this
+		// one reads it. Under the default it refuses nobody and only reports
+		// what it would have refused, which is how the unmeasured question --
+		// does a console keep its connection alive while the overlay is on
+		// screen -- gets answered without stranding a player.
+		db.RequireUplaySessionPresence(requireSession, log)
+		switch requireSession {
+		case playerstore.UplayPresenceEnforce:
+			log.Info("uplay session tokens will be refused unless the console is connected",
+				"setting", playerstore.EnvUplayRequireSession, "mode", requireSession.String(),
+				"grace", playerstore.UplayPresenceGrace,
+				"note", "a token whose console the game server has not heard from within the grace names nobody, exactly as an expired one does")
+		case playerstore.UplayPresenceLog:
+			log.Info("uplay session tokens from a console that is not connected will be reported, not refused",
+				"setting", playerstore.EnvUplayRequireSession, "mode", requireSession.String(),
+				"grace", playerstore.UplayPresenceGrace,
+				"enforce", fmt.Sprintf("set %s=enforce", playerstore.EnvUplayRequireSession))
+		}
 	} else {
 		log.Warn("no player database; nobody's Uplay progress will survive a restart",
 			"fix", fmt.Sprintf("set %s", EnvDB))

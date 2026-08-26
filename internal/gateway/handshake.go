@@ -450,6 +450,27 @@ type Handshake struct {
 	// reapAfterDefault); negative disables reaping entirely.
 	ReapAfter time.Duration
 
+	// OnPresence is handed, on an interval, the principals this endpoint has
+	// lately heard from. It is how the Uplay overlay's HTTP surface -- a
+	// separate process, sharing only the database file -- can tell a session
+	// token belonging to a console that is switched on from one that leaked
+	// into a log months ago; cmd/acbserver wires it to the player database,
+	// and only on the secure endpoint, for the same reason OnPrincipalGone is
+	// wired there. Nil means presence is not recorded at all, which is the
+	// default and costs nothing: RunPresence does not even start.
+	//
+	// This layer must not know what a database is (constraint 3 in
+	// docs/accounts.md), which is why it is a hook rather than a store.
+	OnPresence func(ctx context.Context, seen []Presence)
+
+	// OnPresenceGone is told that a principal has no connection here any more,
+	// so their presence can be dropped rather than left to age out of the
+	// grace window. It is called from principalGone, the single point both
+	// departure paths -- the graceful DISCONNECT and the silence reap --
+	// converge on, so a console that says goodbye stops vouching for its own
+	// session token immediately.
+	OnPresenceGone func(ctx context.Context, pid uint32)
+
 	// stale remembers which (peer, virtual port) pairs have already been
 	// reported as belonging to a session this process never established, so a
 	// client retransmitting twenty times is logged once.
@@ -634,7 +655,7 @@ func (h *Handshake) HandlePacket(ctx context.Context, r Responder, peer net.Addr
 		// said goodbye or simply stopped existing.
 		defer func() {
 			h.Registry.Remove(peer)
-			h.principalGone(conn)
+			h.principalGone(ctx, conn)
 		}()
 		return h.reply(r, peer, h.ack(peer, p))
 	default:

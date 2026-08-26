@@ -633,6 +633,41 @@ func run(ctx context.Context) error {
 		return true
 	}
 
+	// Presence: which consoles this server can currently hear from, written to
+	// the player database on an interval so cmd/uplayserver -- a separate
+	// process that shares only the file -- can tell an Uplay session token
+	// belonging to a console that is switched on from one that leaked into a
+	// log. Nil without a database, which turns the flush loop off entirely;
+	// see internal/gateway/presence.go and docs/accounts.md.
+	//
+	// The gateway is handed functions rather than the store because it must
+	// not know what a database is (constraint 3 in docs/accounts.md), the same
+	// reason Secure.LinkNPAccount is a hook.
+	var (
+		recordPresence func(context.Context, []gateway.Presence)
+		clearPresence  func(context.Context, uint32)
+	)
+	if db != nil {
+		recordPresence = func(ctx context.Context, seen []gateway.Presence) {
+			rows := make([]playerstore.Presence, len(seen))
+			for i, p := range seen {
+				rows[i] = playerstore.Presence{Principal: p.Principal, LastSeen: p.LastSeen.Unix()}
+			}
+			if err := db.RecordPresence(ctx, rows); err != nil {
+				// Not fatal and not the player's problem: presence going
+				// unwritten only means the Uplay server cannot see that these
+				// consoles are here, which under the default setting costs a
+				// log line and nothing else.
+				log.Warn("recording which players are connected failed", "players", len(rows), "err", err)
+			}
+		}
+		clearPresence = func(ctx context.Context, pid uint32) {
+			if err := db.ClearPresence(ctx, pid); err != nil {
+				log.Warn("clearing a departed player's presence failed", "principal", pid, "err", err)
+			}
+		}
+	}
+
 	// Set once the rdv endpoint is built, below; read by NATTraversalRelay's
 	// Introduce closure, registered further down but not invoked until real
 	// traffic flows, long after both are assigned.
@@ -694,7 +729,8 @@ func run(ctx context.Context) error {
 	}
 
 	return startEndpoints(ctx, log, addr, rc4Key, authPortNum, rdvPortNum, *fragDelay,
-		sealer, router, capAuth, capRDV, &rdvHandshake, &rdvResponder, reapAfter, principalGone)
+		sealer, router, capAuth, capRDV, &rdvHandshake, &rdvResponder, reapAfter, principalGone,
+		recordPresence, clearPresence)
 }
 
 // wireUbiAccounts builds the UbiAccountManagement service: the Ubisoft
@@ -1183,7 +1219,8 @@ func nameOrAny(name string) string {
 func startEndpoints(ctx context.Context, log *slog.Logger, addr, rc4Key string,
 	authPortNum, rdvPortNum uint, fragDelay time.Duration, sealer *auth.Sealer, router *rmc.Router,
 	capAuth, capRDV *gateway.Capture, rdvHandshake **gateway.Handshake, rdvResponder *gateway.Responder,
-	reapAfter time.Duration, principalGone func(pid uint32) bool) error {
+	reapAfter time.Duration, principalGone func(pid uint32) bool,
+	recordPresence func(context.Context, []gateway.Presence), clearPresence func(context.Context, uint32)) error {
 	newCodec := func() *prudp.Codec {
 		c := prudp.NewCodec(accessKey, []byte(rc4Key))
 		return c
@@ -1236,6 +1273,16 @@ func startEndpoints(ctx context.Context, log *slog.Logger, addr, rc4Key string,
 	// still sweep their own silent connections; only this one tells the
 	// session layer about it.
 	(*rdvHandshake).OnPrincipalGone = principalGone
+
+	// Presence hangs off the secure endpoint for the same reason, and it is the
+	// stronger reason of the two here: this is the connection a console holds
+	// for as long as it is playing, where an auth connection is opened for a
+	// login and abandoned, so only this one answers "is that console still
+	// there". Recording auth presence as well would keep the telemetry
+	// pseudo-user's comings and goings in the table and say nothing about any
+	// player.
+	(*rdvHandshake).OnPresence = recordPresence
+	(*rdvHandshake).OnPresenceGone = clearPresence
 	rdvSrv := &gateway.Server{
 		Name:    "rdv",
 		Codec:   rdvCodec,
