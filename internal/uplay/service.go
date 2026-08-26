@@ -1084,9 +1084,10 @@ type storedProfile struct {
 
 	// Timezone is parsed by the overlay out of both documents it reads a user
 	// from, and no consumer of the parsed value has been found -- see
-	// store.DefaultTimezone. It used to be served as two different constants,
-	// "UTC" here and "0" on the bootstrap, which is how a field nobody reads
-	// ends up disagreeing with itself.
+	// store.profileSeeds, where it is seeded empty for that reason. It used to
+	// be served as two different constants, "UTC" here and "0" on the
+	// bootstrap, which is how a field nobody reads ends up disagreeing with
+	// itself.
 	Timezone string
 
 	// BirthDate is the profile date in the form the overlay reads,
