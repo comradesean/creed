@@ -420,20 +420,7 @@ func run(ctx context.Context) error {
 	log.Info("peer port correction", "remap", peerPort.String())
 
 	router := rmc.NewRouter()
-	authentication := services.NewAuthentication(accounts, sealer)
-	if db != nil {
-		// So the Uplay overlay can be told who is asking. It runs beside the
-		// game on the console and never identifies itself, and answering it by
-		// guessing who was playing most recently served one console the other
-		// console's profile.
-		authentication.NotePlayerAddress = func(ctx context.Context, address string, principal uint32) {
-			if err := db.RecordConsolePlayer(ctx, address, principal, time.Now().Unix()); err != nil {
-				log.Warn("could not record which player is at an address",
-					"address", address, "principal", principal, "err", err)
-			}
-		}
-	}
-	router.Register(authentication.Service())
+	router.Register(services.NewAuthentication(accounts, sealer).Service())
 
 	secure := services.NewSecure(stations)
 	secure.PeerPort = peerPort

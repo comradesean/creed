@@ -48,13 +48,6 @@ type Authentication struct {
 	// Accounts assigns stable principal IDs to names.
 	Accounts *Accounts
 
-	// NotePlayerAddress records which player just logged in from which
-	// address, so the Uplay overlay -- a separate process that never says who
-	// it is -- can be answered by looking the requester up rather than by
-	// guessing who is playing. The telemetry account is never passed here; it
-	// shares the address and would overwrite the real player.
-	NotePlayerAddress func(ctx context.Context, address string, principal uint32)
-
 	// Sealer protects the ticket body, which carries the session key across to
 	// the secure server.
 	Sealer *auth.Sealer
@@ -121,8 +114,6 @@ func (a *Authentication) login(ctx *rmc.Context, req *rmc.Message) ([]byte, erro
 	account := a.Accounts.Lookup(ctx.Context(), name)
 	ctx.Account = account
 
-	a.notePlayer(ctx, name, account.PID)
-
 	ctx.Logger().Info("login",
 		"peer", ctx.Peer, "vport", ctx.Port,
 		"name", name, "principal", account.PID)
@@ -162,25 +153,11 @@ func (a *Authentication) loginEx(ctx *rmc.Context, req *rmc.Message) ([]byte, er
 	account := a.Accounts.Lookup(ctx.Context(), name)
 	ctx.Account = account
 
-	a.notePlayer(ctx, name, account.PID)
-
 	ctx.Logger().Info("login (extended)",
 		"peer", ctx.Peer, "vport", ctx.Port,
 		"name", name, "principal", account.PID, "customData", className)
 
 	return a.loginResponse(ctx, account)
-}
-
-// notePlayer records who is playing at the caller's address.
-//
-// The telemetry account is skipped. It logs in from the same console on a
-// sixty-second cadence, and recording it would leave every console owned by a
-// pseudo-user within a minute of anyone playing.
-func (a *Authentication) notePlayer(ctx *rmc.Context, name string, principal uint32) {
-	if a.NotePlayerAddress == nil || ctx.Peer == nil || name == TrackingAccount || principal == 0 {
-		return
-	}
-	a.NotePlayerAddress(ctx.Context(), ctx.Peer.String(), principal)
 }
 
 // loginResponse builds the reply shared by Login and LoginEx.

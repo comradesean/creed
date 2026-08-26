@@ -374,30 +374,6 @@ var schema = []string{
 		updated           INTEGER NOT NULL,
 		PRIMARY KEY (principal, session_id)
 	) WITHOUT ROWID`,
-
-	// Which player is sitting at which console, keyed by the console's address.
-	//
-	// The Uplay overlay is a separate process from the game and identifies its
-	// player only as the literal "UplayUserId" -- it names the current player
-	// rather than saying who that is. The server used to answer that by
-	// guessing globally: the most recent Ubisoft sign-in, else whoever last
-	// logged in. On a single console that is right. On two it is a coin toss,
-	// and it lost -- an overlay was served the other console's balance and
-	// none of its own player's completed actions.
-	//
-	// The address is the one thing both halves can see. The game connects from
-	// it and the overlay makes its HTTP requests from it, so a row here turns
-	// "who is asking" from a guess into a lookup.
-	//
-	// Keyed by address, not by principal: a console has one player at a time,
-	// and a player who moves consoles should be found at the new one. The
-	// telemetry pseudo-user is never recorded -- it shares the address and
-	// would otherwise overwrite the real player on every keepalive.
-	`CREATE TABLE IF NOT EXISTS console_players (
-		address   TEXT    PRIMARY KEY,
-		principal INTEGER NOT NULL REFERENCES accounts(principal) ON DELETE CASCADE,
-		seen      INTEGER NOT NULL
-	) WITHOUT ROWID`,
 }
 
 // Named server keys. The number is what the row is keyed on, so a value here

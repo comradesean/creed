@@ -315,27 +315,26 @@ Inbound, `dateOfBirth` is `dd-mm-yyyy` and names are `escape()`d.
 ## Which player the overlay is asking about
 
 The Uplay overlay is a separate process from the game and **never says who it is.** It puts the
-literal string `UplayUserId` where a player identifier belongs, and the command line the game
-launches it with carries no identity either -- it is
-`-actionscompleted="..." -lng= -gameid= -gamecode= -rvkey= -mediapath=`, read out of `EBOOT.elf` at
-`0x1c6ab20`, and there is no user, token or PSN field anywhere in it.
+literal string `UplayUserId` where a player identifier belongs -- on its very first request, the
+bootstrap, before any exchange could have handed it one -- and the command line the game launches it
+with carries no identity either: `-actionscompleted="..." -lng= -gameid= -gamecode= -rvkey=
+-mediapath=`, read out of `EBOOT.elf` at `0x1c6ab20`. There is no user, token or PSN field anywhere
+in it. The retail service could resolve this because the overlay talked to a real Uplay account
+behind a session; this server has none on that connection.
 
-So the server has to work out who is asking. It used to guess **globally**: the most recent Ubisoft
-sign-in, else whoever last logged in. On one console that is right. On two it is a coin toss, and it
-lost -- one console's overlay was served the other player's balance and none of its own player's
-completed actions, while the credit sat correctly on the account the game was logged in as.
+So the server infers: the most recent Ubisoft sign-in, else whoever last logged in, whichever of the
+two is more recent, with a sign-in taking a tie.
 
-**The requester is now identified per request, by the address it comes from.** The game says who it
-is when it logs in, and `console_players` records that against the console's address; an overlay
-request resolves through the same address. The global guess remains only as a fallback for an
-address nobody has played from.
+**On a setup with more than one console this is wrong and there is currently no fix for it.** Two
+consoles were observed pulling each other's profiles -- one overlay served the other player's balance
+and none of its own player's completed actions -- because the guess is global and the requests are
+indistinguishable.
 
-**This is a correlation, not an identity.** The address is the one thing the two processes share, and
-it is exact when consoles have their own addresses. Two consoles reaching this server behind a single
-address would collide, and nothing here can tell them apart -- the overlay offers nothing else to go
-on. The identity itself is still the PSN account: the address resolves to a principal, which is
-minted from the online ID in the registration ticket and carries `np_account` alongside it.
+An attempt to key this on the requesting address was made and **removed deliberately**. Tying an
+account to an address is wrong on its own terms: addresses are handed out by DHCP, shared behind NAT,
+and change under a player who has done nothing. It would have traded a visible wrong answer for one
+that fails quietly and later.
 
-The telemetry account is never recorded against an address. It logs in from the same console every
-sixty seconds, and recording it would leave every console owned by a pseudo-user within a minute of
-anyone playing.
+What would actually solve it is a session: something the overlay carries that names its player, so a
+request identifies itself instead of being guessed at. Nothing in what the overlay sends today
+provides one, so this stays open rather than being papered over.
