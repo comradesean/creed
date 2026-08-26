@@ -588,6 +588,28 @@ the game and not from the overlay's HTTP traffic, but it was not varied.
 So the grace stays at fifteen minutes. The measurement says it could be far tighter; nothing yet says
 it should be, and the cost of it being too tight is a player locked out of a store page.
 
+#### What the three log lines said on a real console
+
+Measured 2026-08-25, 23:42--23:53, one signed-in session. All three observation-only lines ran and
+**none of them fired**:
+
+| Signal | Count | What ran |
+|---|---:|---|
+| a ticket asked for in another principal's name | 0 | `RequestTicket source=65536`, on a connection logged in as `comradesean` principal 65536 |
+| CONNECT claims a principal the ticket was not sealed for | 0 | two ticketed CONNECTs, `fromTicket=true`, both claiming 65536 |
+| CONNECT claims a principal with no ticket behind it | 0 | the fallback path was never taken by a challenge-carrying CONNECT |
+
+Zero would mean nothing if the paths had not run, so: they ran. An honest client asks for a ticket in
+its own name and claims that same name at CONNECT. Nothing here argues against enforcing either
+comparison eventually; it is one session, on one emulator, in single player.
+
+**One nuance the logs turned up, and enforcement has to handle it.** A connection's account is
+reassigned by a later `Login` on the same virtual port. Port 14 logged in as `Tracking` (105) at
+23:51:14 and again as `comradesean` (65536) at 23:52:16, and the `RequestTicket` that followed
+carried the second identity. So "the principal that logged in on this connection" means *the most
+recent* login, not the first. A refusal written against a pinned first identity would reject the
+console's own normal sequence.
+
 #### What retail's security actually rested on
 
 Worth stating, because "there is nothing we can do about `Login`" is right for the wrong reason and
