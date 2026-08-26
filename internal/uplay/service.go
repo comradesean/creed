@@ -384,37 +384,31 @@ func (s *Service) handleGetUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	who := s.identity(r.Context(), principal, true)
-	avatar, quote := s.profile(r.Context(), principal)
+	profile := s.profile(r.Context(), principal)
 
 	s.log.InfoContext(r.Context(), "uplay user requested",
-		"principal", principal, "username", who.Name, "avatar", avatar,
+		"principal", principal, "username", who.Name, "avatar", profile.Avatar,
 		"optInUbisoft", who.OptInUbisoft, "optInThirdParty", who.OptInThirdParty)
 
 	s.write(w, r, user{
 		NS:       contractNS,
 		UserID:   r.PathValue("userId"),
 		UserName: who.Name,
-		// A first and last name are shown on the profile page. There is no
-		// real name behind a console account, so the online ID stands in
-		// rather than inventing one.
-		FirstName: who.Name,
-		LastName:  "",
+		// The player's own, read back from what the edit page saved. These
+		// used to be the online ID and an empty string, on the grounds that
+		// no real name existed behind a console account -- true only while
+		// nothing could set one. Empty now means the player has not filled
+		// it in.
+		FirstName: profile.FirstName,
+		LastName:  profile.LastName,
 		Email:     who.Email,
-		// A date has to be present and comfortably in the past: the overlay is
-		// believed to refuse players it thinks are under age, and this is the
-		// one place a date is asked for.
-		//
-		// It is arbitrary, and it is not the player's. **No real date of birth
-		// exists to serve.** The console's registration screen never sends one
-		// -- that is the PC branch of the form -- so every stored account has
-		// zero in the column, and zero would read as year zero. If the REST
-		// profile edit is ever used to set one, this is where it should come
-		// from.
-		//
-		// It used to be described as matching what UbiAccountManagement reports
-		// for the same player. That stopped being true when that side stopped
-		// inventing a date; this is now the only place the value appears.
-		BirthDate: "2001-09-27T00:00:00",
+		// The date the player set, or nothing. It used to be an arbitrary
+		// constant chosen to sit comfortably past the overlay's suspected age
+		// gate, because the console's registration screen never asks for a
+		// date and there was nothing else to send. The REST profile edit does
+		// ask, so this is now the player's answer -- and its absence is the
+		// player's answer too.
+		BirthDate: profile.BirthDate,
 		// The registered country, upper-cased by identity because the console
 		// registers a lower-case code and the overlay's table is keyed the other
 		// way. "US" only when nobody is registered.
@@ -433,8 +427,8 @@ func (s *Service) handleGetUser(w http.ResponseWriter, r *http.Request) {
 		// host and mirrors itself on first request.
 		Profile: userProfile{Entries: []userProfileField{
 			{Field: "Timezone", Value: "UTC"},
-			{Field: "Avatar", Value: avatar},
-			{Field: "Quote", Value: quote},
+			{Field: "Avatar", Value: profile.Avatar},
+			{Field: "Quote", Value: profile.Quote},
 		}},
 	})
 }
@@ -1009,25 +1003,24 @@ func (s *Service) history(ctx context.Context, principal uint32, game string) bo
 // alone and is sent only for completeness.
 func (s *Service) bootstrapUser(ctx context.Context, principal uint32, identified bool) bootstrapUser {
 	who := s.identity(ctx, principal, identified)
-	avatar, quote := s.profile(ctx, principal)
+	profile := s.profile(ctx, principal)
 
 	return bootstrapUser{
 		ID:       strconv.FormatUint(uint64(principal), 10),
 		UserName: who.Name,
-		// A console player has no Ubisoft profile to draw these from, and
-		// nothing gates on them; they are shown on the profile page and
-		// nowhere else.
-		FirstName: who.Name,
-		LastName:  "",
+		// The player's own, or empty. See handleGetUser: the claim that a
+		// console player has no Ubisoft profile to draw these from stopped
+		// being true when the REST edit pages started working.
+		FirstName: profile.FirstName,
+		LastName:  profile.LastName,
 		Email:     who.Email,
-		// The date serves the same purpose as the one on the user document --
-		// arbitrary, not the player's, and comfortably in the past for the
-		// overlay's suspected age gate; handleGetUser's BirthDate comment has
-		// the full story. The two arbitrary values differ only because they
-		// were chosen independently, in separate commits; nothing compares
-		// them, and changing either would change bytes on the wire.
-		BirthDate:   "1980-01-01T00:00:00",
-		Gender:      "M",
+		// Both the player's own now, or empty. These were two arbitrary
+		// constants -- a date chosen to clear the overlay's suspected age
+		// gate and a letter chosen for no reason at all -- which differed
+		// from the user document's only because they were picked in separate
+		// commits. The profile edit sets both, so neither is ours to choose.
+		BirthDate:   profile.BirthDate,
+		Gender:      profile.Gender,
 		CountryCode: who.Country,
 		// This is the flag that separates a Uplay member from someone who has
 		// only played offline. False sends the overlay to an enrolment flow
@@ -1039,8 +1032,8 @@ func (s *Service) bootstrapUser(ctx context.Context, principal uint32, identifie
 		OptInUbisoft:    who.OptInUbisoft,
 		OptInThirdParty: who.OptInThirdParty,
 		Profile: []userProfileField{
-			{Field: "avatar", Value: avatar},
-			{Field: "quote", Value: quote},
+			{Field: "avatar", Value: profile.Avatar},
+			{Field: "quote", Value: profile.Quote},
 			{Field: "timezone", Value: "0"},
 		},
 		External: []bootstrapExternalAcc{{Type: "psn"}},
@@ -1065,29 +1058,96 @@ const DefaultAvatarIcon = "9"
 // A player with no account has nowhere to have stored anything, so they get the
 // default icon and no quote -- which is also what a registered player gets
 // until they set one.
-func (s *Service) profile(ctx context.Context, principal uint32) (avatar, quote string) {
-	avatar = DefaultAvatarIcon
+// storedProfile is what the player has actually put on their profile.
+//
+// Every field here is read back from ubi_profile and nothing is invented. The
+// edit pages are live, so a value that is missing is a value the player has
+// not set -- not a gap for this server to fill with a plausible-looking one.
+// An empty string is the honest answer and is what goes on the wire.
+type storedProfile struct {
+	// Avatar is an identifier into iconList.xml. It keeps a default because
+	// the browser resolves it against a collection and has to be given
+	// something that resolves; it is a rendering choice, not a claim about
+	// the player.
+	Avatar string
+
+	// Quote is the line shown under the player's name, capped at 25
+	// characters by the page that sets it.
+	Quote string
+
+	// FirstName and LastName are shown on the profile page. They used to be
+	// the online ID and an empty string, invented here because no edit page
+	// worked yet; both are now the player's own, or empty.
+	FirstName string
+	LastName  string
+
+	// Gender is stored as the page posts it, a single letter.
+	Gender string
+
+	// BirthDate is the profile date in the form the overlay reads,
+	// yyyy-mm-ddT00:00:00, converted from the dd-mm-yyyy the edit page posts.
+	// Empty when the player has not set one -- which is every account that
+	// has never used the REST profile edit, because the console's
+	// registration screen does not ask.
+	//
+	// The overlay is believed to refuse players it reads as under age, and
+	// this is the only place a date reaches it, so an empty value here may be
+	// what that gate sees. That is the honest reading of an unset field and
+	// the behaviour is worth watching rather than papering over.
+	BirthDate string
+}
+
+// profile reads the player's stored profile.
+//
+// A store that cannot be read is reported and answered as empty, because the
+// alternative -- serving one player's page furnished with defaults that look
+// like somebody's real details -- is worse than an obviously blank page.
+func (s *Service) profile(ctx context.Context, principal uint32) storedProfile {
+	out := storedProfile{Avatar: DefaultAvatarIcon}
 
 	// account already answers not-ok when there is no store at all, so no
 	// separate nil check is needed before reading from it below.
 	id, ok := s.account(ctx, principal)
 	if !ok {
-		return avatar, ""
+		return out
 	}
 
 	fields, err := s.cfg.Store.UbiProfile(ctx, id)
 	if err != nil {
 		s.log.ErrorContext(ctx, "reading the Uplay profile failed",
 			"principal", principal, "account", id, "err", err)
-		return avatar, ""
+		return out
 	}
 
 	// The edit pages post one field name and the profile page another, and the
 	// store keeps whichever arrived, so both spellings are looked for.
 	if v := firstOf(fields, "avatar", "Avatar"); v != "" {
-		avatar = v
+		out.Avatar = v
 	}
-	return avatar, firstOf(fields, "quote", "Quote")
+	out.Quote = firstOf(fields, "quote", "Quote")
+	out.FirstName = firstOf(fields, "firstname", "FirstName")
+	out.LastName = firstOf(fields, "lastname", "LastName")
+	out.Gender = firstOf(fields, "gender", "Gender")
+	out.BirthDate = birthDateOnTheWire(firstOf(fields, "dateofbirth", "DateOfBirth", "birthdate", "BirthDate"))
+	return out
+}
+
+// birthDateOnTheWire converts the date the edit page posts into the one the
+// overlay reads.
+//
+// Inbound is dd-mm-yyyy; outbound is yyyy-mm-ddT00:00:00. A value that is not
+// a date in that form is answered as empty rather than passed through, since
+// a malformed date on the wire is a different failure from an absent one and
+// only the second is a thing the player did.
+func birthDateOnTheWire(stored string) string {
+	if stored == "" {
+		return ""
+	}
+	day, err := time.Parse("02-01-2006", strings.TrimSpace(stored))
+	if err != nil {
+		return ""
+	}
+	return day.Format("2006-01-02T15:04:05")
 }
 
 // firstOf returns the first key that is present and non-empty.
