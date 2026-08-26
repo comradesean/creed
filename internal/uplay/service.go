@@ -438,8 +438,16 @@ func (s *Service) handleGetUserProfile(w http.ResponseWriter, r *http.Request) {
 	s.handleGetUser(w, r)
 }
 
-// handleGetUserProfileFields lists the editable profile fields. There are none:
-// nothing here stores a profile the player could edit.
+// handleGetUserProfileFields lists profile fields, and answers with none.
+//
+// The reason it used to give -- that nothing here stores a profile the player
+// could edit -- stopped being true when the edit pages started working and the
+// fields got columns of their own. **The empty list is now an empty answer to a
+// question nobody has decoded**: the call is `ProfileFields`, unqualified by any
+// user, and neither what it is meant to hold nor which page reads it has been
+// established. An empty list is safe where an empty string is not, and no
+// missing-field symptom has been seen, so it stays empty until something is
+// observed asking for entries.
 func (s *Service) handleGetUserProfileFields(w http.ResponseWriter, r *http.Request) {
 	s.write(w, r, struct {
 		XMLName xml.Name `xml:"ArrayOfProfileField"`
