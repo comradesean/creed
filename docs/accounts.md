@@ -294,9 +294,10 @@ Inbound, `dateOfBirth` is `dd-mm-yyyy` and names are `escape()`d.
 
 ## Still open
 
-- **PS3 identity.** `store.LinkNPAccount` exists, is correct and has **no production caller**, so
-  `np_account` is NULL for every row — while `secure.go:registerEx` has both the principal and the
-  ticket's account ID in scope and merely logs them.
+- **~~PS3 identity has no production caller.~~** Closed. `secure.go:recordNPAccount` records it and
+  `cmd/acbserver/main.go:431` wires the hook; a live row reads `principal=65536 online_id="comradesean"
+  np_account=334697`. What remains is that a principal which never registers a station keeps a NULL,
+  as `mgnomad2` does.
 - **`Authentication.RequestTicket` seals whatever source principal its caller names.** The CONNECT
   comparison is now made and logged (`internal/gateway`'s `onConnect`), but a match today is evidence
   of *consistency*, not of identity: a client that wants the sealed value to agree with the value it
@@ -609,6 +610,28 @@ reassigned by a later `Login` on the same virtual port. Port 14 logged in as `Tr
 carried the second identity. So "the principal that logged in on this connection" means *the most
 recent* login, not the first. A refusal written against a pinned first identity would reject the
 console's own normal sequence.
+
+#### Presence is keyed on the wrong identity for a second game
+
+Recorded now because the schema is cheap to change today and expensive later.
+
+`presence.principal` is a principal, and a principal is **this** server's allocation -- minted by
+ACB's own `Authentication.Login` into its own `accounts` table. The Uplay overlay is not ACB's; it is
+Ubisoft's, shared across titles, and a second game server standing beside this one would allocate its
+own principals for the same human being.
+
+So as built, presence stamped by game B does not vouch for a token minted against game A's principal,
+and the rule a player would meet is *"each title's overlay works only while that title is running"* --
+stricter than intended, and stricter than it needs to be. The player is one person with one console.
+
+The identity that crosses titles is **`np_account`**, the PlayStation Network account id out of the
+ticket, which is now actually recorded (see Still open). The resolution that would hold up is token →
+principal → `np_account` → presence for *any* principal sharing it. Then one live title vouches for
+the console, and a title being down means that title does not work rather than the overlay does not.
+
+Not built, and deliberately not built yet: there is one game, and a second one would bring its own
+questions about whether the two share an `accounts` table at all. But `enforce` is on, and the day a
+second title appears this is the row that decides whether its players can reach the store.
 
 #### What retail's security actually rested on
 
