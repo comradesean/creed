@@ -277,25 +277,6 @@ var schema = []string{
 
 	`CREATE INDEX IF NOT EXISTS ubi_ledger_account ON ubi_ledger(account, at DESC)`,
 
-	// The catch-all for profile fields nothing here recognises.
-	//
-	// It used to hold the whole profile -- quote, avatar, timezone, names,
-	// birth date -- as name/value rows, and that was never a preference: the
-	// migration could not add a column to a table that already existed, so new
-	// state had to go into a new table. It can now (see addColumns), and every
-	// field the overlay is known to post has a column on ubi_accounts.
-	//
-	// What is left is the reason to keep the table at all: the client's profile
-	// element is literally a list of {Field, Value}, so a page nobody has
-	// implemented yet can post a field nobody has thought of, and it is kept
-	// here rather than dropped. A value that will not convert into the column
-	// it belongs in lands here too, so an unexpected spelling can be found by
-	// looking. The rows written before the columns existed are also still here:
-	// CarryProfilesToColumns copies rather than moves, so a carry-over that
-	// turns out to have been wrong can be redone.
-	//
-	// The e-mail and the password have never been here: those are the account's
-	// own, they carry uniqueness and hashing, and they live on ubi_accounts.
 	// ubi_profile is gone. It held the profile as name/value rows, which was
 	// never a preference -- it was the only shape a migration that could not
 	// ALTER a table could express (see the retired constraint 5 in
@@ -486,8 +467,8 @@ var columns = []addedColumn{
 	// migration that could not ALTER a table could express, and it cost a
 	// second read on every page, a second write path, and an RMC side that
 	// described the same player differently because it could not reach the
-	// rows at all. Unrecognised field names still go to ubi_profile, which is
-	// what that table is now for; see UpdateUbiProfile.
+	// rows at all. An unrecognised field name is reported to the caller and
+	// logged rather than stored; see UpdateUbiProfile.
 	//
 	// The date of birth is deliberately absent from this list. ubi_accounts
 	// has carried date_of_birth since it shipped, as the packed Quazal

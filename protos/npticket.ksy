@@ -12,8 +12,14 @@ doc: |
   and is little endian; the ticket inside is Sony's and is big endian.
 
   The ticket carries the player's real network identity, which is more
-  trustworthy than the account name sent at login, though under RPCS3 it is
-  issued by RPCN rather than by Sony and so proves nothing: anyone can mint one.
+  trustworthy than the account name sent at login -- and under RPCS3, where the
+  issuer is RPCN rather than Sony, it is now checkable rather than merely more
+  plausible. "Anyone can mint one" was true of minting and quietly assumed RPCN
+  did not sign; it does, with ECDSA on secp224k1 over the body section
+  including its header, and it publishes the public half. The digest is
+  SHA-224, measured against a captured ticket rather than documented anywhere.
+  See internal/npticket and docs/authentication.md. A Sony-issued "np" ticket
+  remains unverifiable here, for want of Sony's key.
 
 seq:
   - id: len_structure
