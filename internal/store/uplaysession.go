@@ -190,21 +190,45 @@ func (s *Store) RequireUplaySessionPresence(mode UplayPresenceMode, log *slog.Lo
 	s.presenceLog = log
 }
 
+// presenceLogger is where this condition reports. A mode that reported nothing
+// would be indistinguishable from the feature being off, so a Store nobody
+// gave a logger falls back to the default one rather than staying silent.
+func (s *Store) presenceLogger() *slog.Logger {
+	if s.presenceLog == nil {
+		return slog.Default()
+	}
+	return s.presenceLog
+}
+
 // uplaySessionPresent applies the fourth condition, and reports whether the
 // token may still be admitted.
 //
 // The split between deciding and refusing is what makes UplayPresenceLog
 // possible: the same query runs in both modes, and only the answer to "does
-// this refuse anybody" differs. A failed lookup is not a refusal -- a database
-// error is this server's problem, and turning it into "you are not connected"
-// would lock every player out of the overlay the moment the query broke.
+// this refuse anybody" differs.
+//
+// **A failed query refuses nobody unless the operator asked for enforcement.**
+// The caller turns any error into a refused request, so propagating one from
+// here under UplayPresenceLog would lock every player out of the overlay the
+// moment the query broke -- from the mode whose entire purpose is to refuse
+// nobody while the keepalive question is unmeasured. WAL contention with the
+// game server writing the same file is the case that will actually happen.
+// Under UplayPresenceEnforce the error is returned, because there the operator
+// has said a token unbacked by presence is not to be honoured, and a lookup
+// that did not run cannot say it was.
 func (s *Store) uplaySessionPresent(ctx context.Context, token string, principal uint32, now int64) (bool, error) {
 	if s.uplayPresence == UplayPresenceOff {
 		return true, nil
 	}
 	fresh, err := s.PresentSince(ctx, principal, now-int64(UplayPresenceGrace/time.Second))
 	if err != nil {
-		return false, err
+		if s.uplayPresence == UplayPresenceEnforce {
+			return false, err
+		}
+		s.presenceLogger().ErrorContext(ctx, "could not tell whether an Uplay session's console is connected",
+			"session", UplaySessionID(token), "principal", principal, "err", err,
+			"note", "admitted anyway -- "+EnvUplayRequireSession+" is not set to enforce, so this condition refuses nobody")
+		return true, nil
 	}
 	if fresh {
 		return true, nil
@@ -213,11 +237,7 @@ func (s *Store) uplaySessionPresent(ctx context.Context, token string, principal
 		return false, nil
 	}
 
-	log := s.presenceLog
-	if log == nil {
-		log = slog.Default()
-	}
-	log.WarnContext(ctx, "uplay session admitted though its console has not been heard from",
+	s.presenceLogger().WarnContext(ctx, "uplay session admitted though its console has not been heard from",
 		"session", UplaySessionID(token), "principal", principal,
 		"grace", UplayPresenceGrace, "setting", EnvUplayRequireSession,
 		"note", "admitted anyway -- "+EnvUplayRequireSession+"=enforce would refuse it; this line is how to find out whether a real console goes quiet while the overlay is on screen")

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 )
 
 // presenceFor gives a store one account with a known principal, since presence
@@ -253,5 +254,55 @@ func TestUplaySessionPresenceLogsWhatEnforceWouldRefuse(t *testing.T) {
 		t.Errorf("logged %q, want the short session id", line)
 	case strings.Contains(line, token):
 		t.Fatalf("the session token itself was logged: %q", line)
+	}
+}
+
+// TestUplaySessionPresenceQueryFailure covers the promise UplayPresenceLog
+// makes: it refuses nobody. A broken presence query is how that promise gets
+// broken by accident, because internal/uplay turns any error from resolution
+// into a refused request -- so the mode meant only to observe would lock every
+// player out of the overlay the moment the query failed. Dropping the table
+// provokes it here; WAL contention with the game server writing the same file
+// is how it would arrive in the field.
+func TestUplaySessionPresenceQueryFailure(t *testing.T) {
+	cases := []struct {
+		name      string
+		mode      UplayPresenceMode
+		admitted  bool
+		wantError bool
+	}{
+		{"log admits when the query fails", UplayPresenceLog, true, false},
+		{"enforce refuses when the query fails", UplayPresenceEnforce, false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := open(t)
+			ctx := context.Background()
+			pid := presenceFor(t, s, "comradesean")
+
+			now := time.Now().Unix()
+			token, err := s.MintUplaySession(ctx, pid, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.ExecContext(ctx, `DROP TABLE presence`); err != nil {
+				t.Fatal(err)
+			}
+			s.RequireUplaySessionPresence(tc.mode, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+
+			got, ok, err := s.UplaySessionPrincipal(ctx, token, now)
+			if tc.wantError && err == nil {
+				t.Fatalf("%v: wanted the failed lookup reported, got none", tc.mode)
+			}
+			if !tc.wantError && err != nil {
+				t.Fatalf("%v: wanted the failure absorbed, got %v", tc.mode, err)
+			}
+			if ok != tc.admitted {
+				t.Fatalf("%v: admitted = %v, want %v", tc.mode, ok, tc.admitted)
+			}
+			if tc.admitted && got != pid {
+				t.Fatalf("admitted the wrong player: got %d, want %d", got, pid)
+			}
+		})
 	}
 }
