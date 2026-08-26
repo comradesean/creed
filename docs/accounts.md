@@ -582,6 +582,28 @@ the game and not from the overlay's HTTP traffic, but it was not varied.
 So the grace stays at fifteen minutes. The measurement says it could be far tighter; nothing yet says
 it should be, and the cost of it being too tight is a player locked out of a store page.
 
+#### What retail's security actually rested on
+
+Worth stating, because "there is nothing we can do about `Login`" is right for the wrong reason and
+the right reason changes what to build.
+
+`Authentication.Login` takes a bare username and issues a ticket for whatever principal that name
+resolves to. That is not a shortcut this project took -- it is what the protocol does. Retail's
+`Login` was a name too. The security was never in that call: it was in the PlayStation Network ticket
+being **signed by Sony** and checked by whoever cared. So this server reproduces retail's shape
+faithfully and is missing only the half that did the work.
+
+Which is why hardening `Login` is not on the list and never will be. There is nothing to harden; the
+call is not where identity was ever established. The only thing on the board that could close this is
+verifying the ticket's signature -- and for an RPCN-issued ticket that is an open question rather
+than a known impossibility. See Still open.
+
+The consequence for everything above: the RMC transport can be made internally consistent -- a
+connection identifying as the principal its own sealed ticket names, rather than one it typed -- and
+that is worth doing, because it is a real control against a client on the LAN asserting somebody
+else's principal. It is not the same as knowing who that principal is. Those are two different
+questions and only the first is answerable here.
+
 #### What is still not done
 
 **The prerequisite is still the prerequisite.** The CONNECT-claimed `PrincipalID` is not yet compared
