@@ -214,6 +214,24 @@ func (a *Authentication) requestTicket(ctx *rmc.Context, req *rmc.Message) ([]by
 		return nil, fmt.Errorf("reading target PID: %w", err)
 	}
 
+	// The source principal is the client's to name, and this seals whatever it
+	// names. That is what the protocol asks for, and it is also the reason the
+	// sealed principal cannot yet be treated as proof of anything at the far
+	// end: the secure port compares it against what the client claims there
+	// (see internal/gateway's onConnect), and a client that wants the two to
+	// agree need only ask here for the identity it means to claim.
+	//
+	// So say when they differ. Nothing is refused: this connection logged in
+	// under a name, and whether a legitimate client ever asks for a ticket in
+	// another principal's name is exactly what nobody has measured. Refusing
+	// first could strand a console over a use of RequestTicket this project
+	// has not seen yet.
+	if ctx.Account != nil && ctx.Account.PID != 0 && source != 0 && source != ctx.Account.PID {
+		ctx.Logger().Warn("a ticket was asked for in another principal's name",
+			"peer", ctx.Peer, "loggedInAs", ctx.Account.PID, "source", source, "target", target,
+			"note", "issued anyway -- this is the call that decides what the secure port will find sealed, so a client can make its CONNECT claim agree with it by asking here")
+	}
+
 	sealed, err := a.issueTicket(source, target)
 	if err != nil {
 		return nil, err

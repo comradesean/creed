@@ -1,10 +1,12 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -298,5 +300,64 @@ func TestLookupFallsBackConsistently(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Errorf("the failing allocator was consulted %d times; the fallback should stick", calls)
+	}
+}
+
+// A ticket asked for in somebody else's name is issued and reported, not
+// refused.
+//
+// This is the call that decides what the secure port will find sealed inside
+// the ticket a client forwards, so it is where a client would go to make its
+// CONNECT claim agree with the seal. Whether an honest client ever does it is
+// unmeasured, which is why the warning exists and the refusal does not.
+func TestRequestTicketInAnotherPrincipalsName(t *testing.T) {
+	const target = uint32(0x1000)
+
+	cases := []struct {
+		name       string
+		loggedInAs uint32
+		source     uint32
+		warns      bool
+	}{
+		{"its own principal", 0x20000, 0x20000, false},
+		{"another principal", 0x20000, 0x20001, true},
+		{"never logged in", 0, 0x20001, false},
+		{"no source named", 0x20000, 0, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logged bytes.Buffer
+			ctx := testContext()
+			ctx.Log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			if tc.loggedInAs != 0 {
+				ctx.Account = &rmc.Account{PID: tc.loggedInAs}
+			}
+
+			req := &rmc.Message{
+				Protocol:  rmc.ProtoAuthentication,
+				MethodID:  MethodAuthRequestTicket,
+				IsRequest: true,
+				CallID:    9,
+				Body:      qtypes.NewWriter().U32(tc.source).U32(target).Bytes(),
+			}
+			out, err := newRouter(t).Dispatch(ctx, req)
+			if err != nil {
+				t.Fatalf("Dispatch: %v", err)
+			}
+
+			// Issued either way: this observes, it does not refuse.
+			r := qtypes.NewReader(out)
+			if code, err := r.U32(); err != nil || code != rmc.ResultSuccess {
+				t.Fatalf("result code = %#08x, %v", code, err)
+			}
+			if _, err := r.Buffer(); err != nil {
+				t.Fatalf("reading ticket: %v", err)
+			}
+
+			got := strings.Contains(logged.String(), "another principal's name")
+			if got != tc.warns {
+				t.Errorf("warned = %v, want %v; log was %q", got, tc.warns, logged.String())
+			}
+		})
 	}
 }

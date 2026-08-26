@@ -785,12 +785,13 @@ func (h *Handshake) onConnect(ctx context.Context, peer net.Addr, p *prudp.Packe
 	conn.identify(challenge.PrincipalID, conn.Name)
 
 	// Two observations, and neither of them changes anything. The principal
-	// above is the one the client wrote into its own challenge plaintext,
-	// while the ticket body carries a principal this server sealed under a
-	// secret the client does not have -- so where both exist, one is an
-	// assertion and the other is not, and they have never been compared.
-	// Enforcing the comparison could strand a working console, so it is
-	// logged first and decided afterwards (docs/accounts.md, "Still open").
+	// above is the one the client wrote into its own challenge plaintext; the
+	// ticket body carries one this server sealed. They have never been
+	// compared, and the comparison is worth watching before it is worth
+	// enforcing -- both because enforcing could strand a working console, and
+	// because RequestTicket currently seals the source principal its caller
+	// asks for, which makes a match today evidence of consistency rather than
+	// of identity. See ticketIdentity.pid and docs/accounts.md, "Still open".
 	switch {
 	case ticket.opened && ticket.pid != 0 && challenge.PrincipalID != 0 && ticket.pid != challenge.PrincipalID:
 		log.WarnContext(ctx, "CONNECT claims a principal the ticket was not sealed for",
@@ -826,10 +827,18 @@ type ticketIdentity struct {
 	// either way without asking which it got.
 	key []byte
 
-	// pid is the principal this server sealed the ticket for at login. It is
-	// the only statement about identity in the handshake that a client cannot
-	// write itself, which is what makes it worth comparing against what the
-	// client claims. Zero when no ticket was opened.
+	// pid is the principal this server sealed the ticket for. Zero when no
+	// ticket was opened.
+	//
+	// **It is not yet a statement about identity that a client cannot write.**
+	// The seal is unforgeable -- it is an AEAD under a secret the client does
+	// not have -- but Authentication.RequestTicket seals whatever source
+	// principal the caller asks for, so a client that wants this to agree with
+	// its claim can simply request a ticket for the identity it intends to
+	// claim. What this proves today is that the ticket came from us and has
+	// not been altered, not who asked for it. Closing that is a change in
+	// internal/services, recorded in docs/accounts.md under Still open, and it
+	// has to land before a mismatch here can mean anything.
 	pid uint32
 
 	// opened says the body was one of ours and still valid. False means the
