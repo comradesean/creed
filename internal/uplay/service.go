@@ -176,7 +176,7 @@ func (s *Service) principalFrom(r *http.Request) (uint32, bool, string) {
 	// guess, and a guess that loses serves one player another player's balance,
 	// purchases and profile. There is no fallback on purpose: no token, no
 	// identity, no answer.
-	token := sessionToken(r)
+	token, carrier := sessionToken(r)
 	if token == "" || s.cfg.Store == nil {
 		s.log.WarnContext(r.Context(), "uplay request carried no session",
 			"uri", redactSession(r.RequestURI),
@@ -204,7 +204,7 @@ func (s *Service) principalFrom(r *http.Request) (uint32, bool, string) {
 	// is a compile-time literal and carries no information -- the token above
 	// already said who this is.
 	if id == CurrentUserID {
-		return principal, true, "the session token"
+		return principal, true, "the session " + carrier
 	}
 
 	// An explicit identifier is checked against the token and never trusted on
@@ -225,7 +225,7 @@ func (s *Service) principalFrom(r *http.Request) (uint32, bool, string) {
 			"note", "refused -- resolving to the session's own player would answer a question that was not asked")
 		return 0, false, "the named player is not the session's"
 	}
-	return principal, true, "an explicit identifier, checked against the session"
+	return principal, true, "an explicit identifier, checked against the session " + carrier
 }
 
 // write marshals a response.

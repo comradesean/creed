@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/comradesean/acb-server/internal/store"
 	"github.com/comradesean/acb-server/internal/uplay"
@@ -84,6 +85,10 @@ type Service struct {
 // base URL. The overlay treats the whole base as opaque and prefixes it onto
 // every REST call, so the token comes back on each one.
 const SessionPrefix = "/s/"
+
+// SessionCookie is the cookie the session token is also offered in. It must
+// match uplay.SessionCookie.
+const SessionCookie = "UplaySession"
 
 // New builds a Service.
 func New(cfg Config, log *slog.Logger) *Service {
@@ -246,6 +251,34 @@ func (s *Service) handleGetOnlineConfig(w http.ResponseWriter, r *http.Request) 
 		s.log.ErrorContext(r.Context(), "encoding online config failed", "err", err)
 		http.Error(w, "", http.StatusInternalServerError)
 		return
+	}
+
+	// Hand the session back as a cookie as well as in the base URL.
+	//
+	// The overlay's HTTP client carries libcurl's whole cookie engine -- the
+	// jar, the parser, the domain matching, the "failed to save cookies"
+	// warning -- so a session cookie is very likely how the retail service
+	// resolved a caller it had given no identity to. It is also the better
+	// place for one: a cookie stays out of the request path, and so out of
+	// logs, out of Referer, and out of anything that records a URI.
+	//
+	// Whether the jar is actually *enabled* is not established -- libcurl only
+	// activates it when the application sets a cookie file, which is an enum
+	// and leaves no string behind. So this is offered alongside the path
+	// segment rather than instead of it, and the REST surface prefers whichever
+	// arrives. If the cookie comes back, the segment can go.
+	//
+	// No Secure attribute: this client has no TLS at all (no SSL_CTX, no
+	// openssl, no sceSsl anywhere in its binary), so marking the cookie Secure
+	// would stop it ever being sent.
+	if token != "" {
+		http.SetCookie(w, &http.Cookie{
+			Name:     SessionCookie,
+			Value:    token,
+			Path:     "/",
+			HttpOnly: true,
+			MaxAge:   int(store.UplaySessionTTL / time.Second),
+		})
 	}
 
 	// Mimic the original IIS response. The client is not known to care, but

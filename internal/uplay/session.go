@@ -13,6 +13,14 @@ import (
 // onlineconfig.SessionPrefix.
 const SessionPrefix = "/s/"
 
+// SessionCookie is the cookie the session token may also arrive in. It must
+// match onlineconfig.SessionCookie.
+//
+// Preferred over the path segment when both are present: a cookie stays out of
+// the request path, and so out of logs, out of Referer, and out of every line
+// that records a URI.
+const SessionCookie = "UplaySession"
+
 // sessionKey is the context key the stripped token travels under.
 type sessionKey struct{}
 
@@ -50,10 +58,20 @@ func requestWithSession(r *http.Request, token string) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), sessionKey{}, token))
 }
 
-// sessionToken returns the token this request arrived with, if any.
-func sessionToken(r *http.Request) string {
-	token, _ := r.Context().Value(sessionKey{}).(string)
-	return token
+// sessionToken returns the token this request arrived with, and where it came
+// from, if any.
+//
+// The cookie wins when both are present. It is the better carrier and the one
+// the retail service most likely used; the path segment exists because whether
+// this client's cookie jar is enabled at all has never been established.
+func sessionToken(r *http.Request) (token, from string) {
+	if c, err := r.Cookie(SessionCookie); err == nil && store.ValidUplaySessionToken(c.Value) {
+		return c.Value, "cookie"
+	}
+	if token, _ := r.Context().Value(sessionKey{}).(string); token != "" {
+		return token, "path"
+	}
+	return "", ""
 }
 
 // RedactSession removes a session token from a URI so it can be logged.

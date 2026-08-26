@@ -320,8 +320,26 @@ writes in the whole SWF and all three the same literal -- and the command line t
 with carries no identity either. See [`uplay.md`](uplay.md) for the decode.
 
 So the server tells it. Every online config request carries a PSN ticket; the ticket names a player;
-this server mints a **session token** for that player and folds it into the
-`uplay_WebServiceBaseUrl` it hands back. The overlay reads that base URL as a host variable and
+this server mints a **session token** for that player and hands it back **two ways**: as a cookie,
+and folded into the `uplay_WebServiceBaseUrl`.
+
+**The cookie is the preferred carrier and is very likely what retail used.** The overlay's HTTP
+client carries libcurl's whole cookie engine -- the jar, the parser, the domain matching, even the
+"failed to save cookies" warning -- and a session cookie explains everything the decode found: no
+identity in the URL, no auth header, no token in the Flash, and a dead `?sid=` implementation nobody
+calls. It is also simply the better place for one: a cookie stays out of the request path, and so out
+of logs, out of `Referer`, and out of every line that records a URI.
+
+What is **not** established is whether that jar is switched on. libcurl only activates it when the
+application sets a cookie file, which is an enum and leaves no string behind, so the strings prove
+the code is compiled in and nothing more. Until a request comes back carrying the cookie, the path
+segment stays as the fallback and the REST surface takes whichever arrives -- cookie first. The
+`identifiedBy` field on the bootstrap log line says which one answered, so the question settles
+itself the first time a console asks.
+
+TLS is not an option and never was: the overlay's binary has no SSL library of any kind -- no
+`SSL_CTX`, no `openssl`, no `sceSsl`, no `TLSv1` -- which is why the cookie is not marked `Secure`.
+Marking it so would stop it ever being sent. The overlay reads that base URL as a host variable and
 prefixes it onto every REST call, so its requests carry an identity it has no idea it is carrying.
 The channel is proven independently: the project's own `uplay-probe` marker is injected in the same
 place and comes back on every request.
