@@ -1,14 +1,18 @@
 package gateway
 
 import (
+	"bytes"
 	"crypto/rc4"
 	"encoding/binary"
 	"encoding/hex"
 	"io"
 	"log/slog"
 	"net"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/comradesean/acb-server/internal/auth"
 	"github.com/comradesean/acb-server/internal/prudp"
 	"github.com/comradesean/acb-server/internal/rmc"
 )
@@ -565,4 +569,212 @@ func TestSignaturesAreKeyedByTheObservedPort(t *testing.T) {
 	if got := c.SignatureFor(13); got != 0x33333333 {
 		t.Errorf("resetVPort(14) disturbed port 13's signature: %#08x", got)
 	}
+}
+
+// The sealed principal is the one thing in the handshake a client cannot
+// write for itself, and until now it was decoded and thrown away while the
+// connection took its identity from the number the client put in its own
+// challenge. These cases pin down what the comparison observes -- and, just
+// as importantly, that it observes only: every row must identify exactly as
+// it did before the comparison existed.
+func TestConnectPrincipalIsComparedAgainstTheSealedOne(t *testing.T) {
+	const (
+		sealedPID = uint32(0x10001)
+		wantCID   = uint32(5)
+		challenge = uint32(0x0BADF00D)
+	)
+
+	cases := []struct {
+		name string
+		// ticketed presents a ticket body sealed for sealedPID, and encrypts
+		// the challenge under that ticket's own session key. Without it the
+		// client is on the fallback key with no ticket at all.
+		ticketed bool
+		// claimed is the principal the client writes into its challenge
+		// plaintext, which is what identifies the connection today.
+		claimed uint32
+		// noChallenge is the telemetry CONNECT: an empty payload, which
+		// returns before any of this runs.
+		noChallenge bool
+		wantWarn    string
+		wantPID     uint32
+	}{
+		{
+			name:     "the claim matches the ticket",
+			ticketed: true,
+			claimed:  sealedPID,
+			wantPID:  sealedPID,
+		},
+		{
+			name:     "the claim is not who the ticket was issued to",
+			ticketed: true,
+			claimed:  0x20002,
+			wantWarn: "CONNECT claims a principal the ticket was not sealed for",
+			// The claimed value still wins, because nothing was changed.
+			wantPID: 0x20002,
+		},
+		{
+			name:     "a claim with no ticket behind it",
+			claimed:  0x30003,
+			wantWarn: "CONNECT claims a principal with no ticket behind it",
+			wantPID:  0x30003,
+		},
+		{
+			name:    "no claim, no ticket",
+			claimed: 0,
+			wantPID: 0,
+		},
+		{
+			name:     "no claim, but a ticket",
+			ticketed: true,
+			claimed:  0,
+			// identify ignores a zero principal, so the ticket's own does not
+			// get adopted either: that would be a change of behaviour.
+			wantPID: 0,
+		},
+		{
+			name:        "the telemetry CONNECT carries no challenge at all",
+			noChallenge: true,
+			wantPID:     0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			codec := prudp.NewCodec("HgBfd54p", []byte("CD&ML"))
+			h := NewHandshake(codec, slog.New(slog.NewTextHandler(&buf, nil)))
+
+			sealer, err := auth.NewSealer()
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.Sealer = sealer
+
+			var payload []byte
+			switch {
+			case tc.noChallenge:
+			case tc.ticketed:
+				key := bytes.Repeat([]byte{0x5A}, auth.SessionKeyLen)
+				body, err := sealer.Seal(&auth.ServiceData{
+					PID:        sealedPID,
+					SessionKey: key,
+					Expires:    time.Now().Add(auth.TicketLifetime),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				payload = buildTicketedConnectPayload(t, key, body, tc.claimed, wantCID, challenge)
+			default:
+				payload = buildConnectPayload(t, h.SessionKey, tc.claimed, wantCID, challenge)
+			}
+
+			raw, err := codec.Encode(&prudp.Packet{
+				Source:  prudp.VPort{Type: prudp.StreamRVSec, Port: 15},
+				Dest:    prudp.VPort{Type: prudp.StreamRVSec, Port: 1},
+				Type:    prudp.TypeConnect,
+				Flags:   prudp.FlagNeedAck | prudp.FlagHasSize,
+				Payload: payload,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := codec.Decode(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			rec := &recorder{}
+			if err := h.HandlePacket(t.Context(), rec, testPeer(), p); err != nil {
+				t.Fatalf("HandlePacket: %v", err)
+			}
+			// Answering the client is not negotiable whatever the comparison
+			// saw, so it is asserted on every row rather than in one of them.
+			if len(rec.sent) != 1 {
+				t.Fatalf("sent %d replies, want 1", len(rec.sent))
+			}
+			if got := h.Registry.Get(testPeer()).PrincipalID; got != tc.wantPID {
+				t.Errorf("identified as %#x, want %#x -- the comparison must not change who the connection is", got, tc.wantPID)
+			}
+
+			logged := buf.String()
+			for _, line := range []string{
+				"CONNECT claims a principal the ticket was not sealed for",
+				"CONNECT claims a principal with no ticket behind it",
+			} {
+				want := line == tc.wantWarn
+				if got := strings.Contains(logged, line); got != want {
+					t.Errorf("%q logged = %v, want %v\n%s", line, got, want, logged)
+				}
+			}
+			if tc.wantWarn != "" && !strings.Contains(logged, "level=WARN") {
+				t.Errorf("the observation was not logged at Warn:\n%s", logged)
+			}
+		})
+	}
+}
+
+// A ticket that this server sealed and that has simply aged out must not read
+// in the log like one from a previous run of the server: the second is what
+// every outstanding ticket becomes at a restart and is routine, the first is
+// a client that sat on its credential for longer than TicketLifetime.
+func TestAnExpiredTicketIsDistinguishedFromAnUnopenableOne(t *testing.T) {
+	sealer, err := auth.NewSealer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, _ := newTestHandshake()
+	h.Sealer = sealer
+
+	expired, err := sealer.Seal(&auth.ServiceData{
+		PID:        0x10001,
+		SessionKey: bytes.Repeat([]byte{0x5A}, auth.SessionKeyLen),
+		Expires:    time.Now().Add(-time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := h.sessionKeyFor(t.Context(), testLog(), expired); !got.expired || got.opened {
+		t.Errorf("an expired ticket read as %+v, want expired and not opened", got)
+	}
+	// Sealed under a different secret: what a ticket from the previous process
+	// looks like after a restart regenerated the server's own.
+	other, err := auth.NewSealer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := other.Seal(&auth.ServiceData{
+		PID:        0x10001,
+		SessionKey: bytes.Repeat([]byte{0x5A}, auth.SessionKeyLen),
+		Expires:    time.Now().Add(auth.TicketLifetime),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := h.sessionKeyFor(t.Context(), testLog(), foreign); got.expired || got.opened {
+		t.Errorf("a ticket from another secret read as %+v, want neither opened nor expired", got)
+	}
+}
+
+// buildTicketedConnectPayload is buildConnectPayload with a ticket body in
+// front of the challenge, which is what a client that actually logged in
+// sends: the blob it received inside its ticket, forwarded without looking.
+func buildTicketedConnectPayload(t *testing.T, key, ticketBody []byte, pid, cid, challenge uint32) []byte {
+	t.Helper()
+
+	plain := make([]byte, 12)
+	binary.LittleEndian.PutUint32(plain[0:4], pid)
+	binary.LittleEndian.PutUint32(plain[4:8], cid)
+	binary.LittleEndian.PutUint32(plain[8:12], challenge)
+
+	sealed := rc4Seal(t, key, plain)
+
+	payload := make([]byte, 0, 8+len(ticketBody)+len(sealed))
+	payload = binary.LittleEndian.AppendUint32(payload, uint32(len(ticketBody)))
+	payload = append(payload, ticketBody...)
+	payload = binary.LittleEndian.AppendUint32(payload, uint32(len(sealed)+16))
+	payload = append(payload, sealed...)
+	payload = append(payload, make([]byte, 16)...)
+	return payload
 }

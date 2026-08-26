@@ -5,9 +5,20 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"time"
 )
+
+// ErrTicketExpired marks a body that was sealed by this server and has simply
+// aged past its lifetime, as opposed to one that does not authenticate at all.
+//
+// The two mean different things to whoever is reading the log: a body that
+// fails to authenticate is what every outstanding ticket turns into when the
+// server restarts and regenerates its secret, while an expired one was ours
+// all along and the client sat on it for longer than TicketLifetime. Neither
+// is refused any differently -- this exists so the difference can be named.
+var ErrTicketExpired = errors.New("auth: ticket expired")
 
 // ServiceData is what the ticket's opaque body carries.
 //
@@ -121,7 +132,7 @@ func (s *Sealer) Open(data []byte) (*ServiceData, error) {
 		SessionKey: plain[12:],
 	}
 	if time.Now().After(d.Expires) {
-		return nil, fmt.Errorf("auth: ticket expired at %s", d.Expires.Format(time.RFC3339))
+		return nil, fmt.Errorf("%w at %s", ErrTicketExpired, d.Expires.Format(time.RFC3339))
 	}
 	return d, nil
 }

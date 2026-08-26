@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -745,9 +746,9 @@ func (h *Handshake) onConnect(ctx context.Context, peer net.Addr, p *prudp.Packe
 		return reply, nil
 	}
 
-	key, sealed := h.sessionKeyFor(ctx, log, payload.TicketBody)
+	ticket := h.sessionKeyFor(ctx, log, payload.TicketBody)
 
-	challenge, err := payload.Open(key, h.Codec.ByteOrder)
+	challenge, err := payload.Open(ticket.key, h.Codec.ByteOrder)
 	if err != nil {
 		log.WarnContext(ctx, "CONNECT challenge could not be decrypted",
 			"vport", p.Source, "err", err, "payload", payload.String())
@@ -783,34 +784,87 @@ func (h *Handshake) onConnect(ctx context.Context, peer net.Addr, p *prudp.Packe
 	// costs nothing here.
 	conn.identify(challenge.PrincipalID, conn.Name)
 
+	// Two observations, and neither of them changes anything. The principal
+	// above is the one the client wrote into its own challenge plaintext,
+	// while the ticket body carries a principal this server sealed under a
+	// secret the client does not have -- so where both exist, one is an
+	// assertion and the other is not, and they have never been compared.
+	// Enforcing the comparison could strand a working console, so it is
+	// logged first and decided afterwards (docs/accounts.md, "Still open").
+	switch {
+	case ticket.opened && ticket.pid != 0 && challenge.PrincipalID != 0 && ticket.pid != challenge.PrincipalID:
+		log.WarnContext(ctx, "CONNECT claims a principal the ticket was not sealed for",
+			"peer", peer, "vport", p.Source,
+			"claimed", challenge.PrincipalID, "sealed", ticket.pid,
+			"note", "nothing was refused: the connection is identified by the claimed value, exactly as before. This line is here to find out whether a mismatch ever happens before anything is made to depend on it")
+	case !ticket.opened && challenge.PrincipalID != 0:
+		log.WarnContext(ctx, "CONNECT claims a principal with no ticket behind it",
+			"peer", peer, "vport", p.Source,
+			"claimed", challenge.PrincipalID,
+			"ticketBody", len(payload.TicketBody), "expired", ticket.expired,
+			"note", "nothing was refused: the fixed fallback session key decrypted the challenge and the claimed value identified the connection. This is the path an unticketed client would use to assert any identity it likes, so enforcement would have to close it too, and it is expected after a restart invalidates the tickets already handed out")
+	}
+
 	log.InfoContext(ctx, "CONNECT",
 		"vport", p.Source,
 		"principal", challenge.PrincipalID, "cid", challenge.ConnectionID,
 		"challenge", fmt.Sprintf("%#08x", challenge.Challenge),
 		"answer", fmt.Sprintf("%#08x", answer),
-		"ticketBody", len(payload.TicketBody), "fromTicket", sealed)
+		"ticketBody", len(payload.TicketBody), "fromTicket", ticket.opened)
 
 	reply.Payload = prudp.EncodeChallengeAnswer(answer, h.Codec.ByteOrder)
 	return reply, nil
 }
 
-// sessionKeyFor recovers the session key from a forwarded ticket body.
+// ticketIdentity is what a forwarded ticket body yielded. It is a struct
+// rather than a row of bare return values because the caller needs the sealed
+// principal alongside the key, and three anonymous results at a call site say
+// nothing about which is which.
+type ticketIdentity struct {
+	// key decrypts the CONNECT challenge. It is the ticket's own when one was
+	// opened and the fixed fallback otherwise, so the caller can decrypt
+	// either way without asking which it got.
+	key []byte
+
+	// pid is the principal this server sealed the ticket for at login. It is
+	// the only statement about identity in the handshake that a client cannot
+	// write itself, which is what makes it worth comparing against what the
+	// client claims. Zero when no ticket was opened.
+	pid uint32
+
+	// opened says the body was one of ours and still valid. False means the
+	// fallback key is in use and there is no sealed principal to compare
+	// against -- the case a future enforcement would have to decide about
+	// separately, since it is also how a client that presents no ticket at all
+	// arrives here.
+	opened bool
+
+	// expired distinguishes a body this server did seal and that has merely
+	// aged out from one that does not authenticate at all, which is what every
+	// outstanding ticket becomes when the server restarts and regenerates its
+	// secret. The two look identical in the log otherwise, and an operator
+	// reading the warning needs to know which of the two they are seeing.
+	expired bool
+}
+
+// sessionKeyFor recovers the session key and the sealed principal from a
+// forwarded ticket body.
 //
 // If the body cannot be opened the fixed fallback key is used, which keeps a
 // client that presents something unexpected from being stranded and makes the
 // failure visible in the log rather than silent.
-func (h *Handshake) sessionKeyFor(ctx context.Context, log *slog.Logger, body []byte) (key []byte, fromTicket bool) {
+func (h *Handshake) sessionKeyFor(ctx context.Context, log *slog.Logger, body []byte) ticketIdentity {
 	if h.Sealer == nil || len(body) == 0 {
-		return h.SessionKey, false
+		return ticketIdentity{key: h.SessionKey}
 	}
 
 	data, err := h.Sealer.Open(body)
 	if err != nil {
 		log.WarnContext(ctx, "ticket body could not be opened; falling back to the fixed session key",
 			"err", err, "bytes", len(body))
-		return h.SessionKey, false
+		return ticketIdentity{key: h.SessionKey, expired: errors.Is(err, auth.ErrTicketExpired)}
 	}
-	return data.SessionKey, true
+	return ticketIdentity{key: data.SessionKey, pid: data.PID, opened: true}
 }
 
 // ack builds a reply mirroring a packet back at its sender.
