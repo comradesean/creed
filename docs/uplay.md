@@ -1408,14 +1408,18 @@ An action code and a culture, one code and not a list. That is the real-time rep
 saying "this was just earned" at the moment it happens -- as distinct from method 9, which
 re-announces the whole completed set at every login. Both exist, and both are now answered.
 
-Until this call was seen, this server returned an RMC error for it. That is the shape a client is
-least likely to handle on the call it makes at the instant of an unlock, and the session it appeared
-in had been crashing repeatedly.
+Until this call was seen, this server returned an RMC error for it. **That did not crash anything**,
+and an earlier note here guessed it might. The log settles it: the game carried on and made a normal
+`SinglePlayerStats.WritePlayerStats` call on the same connection two minutes later. The 70 logins in
+that session are not reconnections either -- 68 of them are `principal=105 player=Tracking`, the
+telemetry pseudo-user re-logging on an exact sixty-second cadence, by design. Only two are the player.
 
-**It also confirms the action code mapping.** The player was completing the first sequence, and the
-code sent was `"1"` -- which is what `catalog.json` had guessed for it, positionally, when the four
-recovered codes were put in the order the entries already sat in. That guess is now evidence for at
-least the first entry.
+**It does not tell us which action `"1"` is.** A first reading here claimed it confirmed
+`catalog.json`'s positional guess, on the grounds that the player was completing the first sequence.
+They were not -- they were still partway through it. So `"1"` is something earned *during* sequence
+one, which is the one thing it cannot be if the catalogue's first entry ("complete the first
+sequence") is right. The mapping from code to action is still unknown, and is now known to be wrong
+for that entry.
 
 The reply is a single `UplayAction`, the same element the list methods repeat without the list
 header, answered with the named action marked completed. An unknown code is still answered rather
