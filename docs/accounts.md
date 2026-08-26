@@ -297,8 +297,14 @@ Inbound, `dateOfBirth` is `dd-mm-yyyy` and names are `escape()`d.
 - **PS3 identity.** `store.LinkNPAccount` exists, is correct and has **no production caller**, so
   `np_account` is NULL for every row — while `secure.go:registerEx` has both the principal and the
   ticket's account ID in scope and merely logs them.
-- **The CONNECT-claimed `PrincipalID` is never compared against the PID sealed in the ticket.** Log the
-  mismatch before enforcing it; enforcing first could strand a working console.
+- **`Authentication.RequestTicket` seals whatever source principal its caller names.** The CONNECT
+  comparison is now made and logged (`internal/gateway`'s `onConnect`), but a match today is evidence
+  of *consistency*, not of identity: a client that wants the sealed value to agree with the value it
+  claims at CONNECT need only ask for a ticket in that name here. A mismatch is now logged at both
+  ends and neither refuses. **This is the one to close first** -- until `RequestTicket` stops sealing
+  another principal's name, enforcing the CONNECT comparison secures nothing. Whether an honest
+  client ever asks for a ticket it did not log in as is unmeasured, which is why it logs rather than
+  refuses.
 - **Whether an RPCN-issued ticket can be verified against a published RPCN key.** `npticket` retains
   the signature and checks nothing, on the grounds that Sony's key is unavailable — but an RPCN
   ticket is not signed by Sony. If RPCN's signer can be checked, the ticket stops being a name the
@@ -606,10 +612,16 @@ questions and only the first is answerable here.
 
 #### What is still not done
 
-**The prerequisite is still the prerequisite.** The CONNECT-claimed `PrincipalID` is not yet compared
-against the PID sealed in the ticket, so `enforce` today binds a token to a session whose principal
-anyone can claim. That is the next thing to build, and it is why `enforce` is not the default even
-once the keepalive question is answered.
+**The prerequisite moved rather than closed.** The CONNECT comparison is built and logs at both the
+mismatch and the no-ticket-behind-it case, changing nothing. But it turned out to rest on something
+that does not hold: `Authentication.RequestTicket` seals whatever source principal the caller asks
+for, so both sides of the comparison are the client's to choose. A ticket asked for in another
+principal's name is now logged too, and also refuses nothing.
+
+So `enforce` on the session binding still binds a token to a session whose principal anyone can
+claim, and the order of work is: watch these three log lines on a real console, close `RequestTicket`
+first, then the CONNECT comparison, and only then consider `enforce` a control rather than a
+lifetime bound.
 
 ### Credential edits are off by default
 
