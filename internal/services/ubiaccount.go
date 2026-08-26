@@ -198,6 +198,21 @@ type RegisteredAccount struct {
 	Language        string
 	OptIn           bool
 	ThirdPartyOptIn bool
+
+	// FirstName and LastName are the player's own, from the same row the
+	// overlay's REST profile is served from, or empty when they have not
+	// filled them in. They are here so that the two protocols describe one
+	// player the same way.
+	//
+	// **Gender is deliberately not here.** The store holds it as the letter
+	// the overlay's edit page posts -- a live edit sent "M" -- and the field
+	// on the wire structure is a u32. No mapping between the two is
+	// established, so the RMC field stays zero rather than carrying a number
+	// this server invented. A capture of a retail ACCOUNT for a player whose
+	// gender is known would settle it, as would the client code that reads
+	// the field; neither has been found.
+	FirstName string
+	LastName  string
 }
 
 // Service returns the RMC registration.
@@ -240,9 +255,10 @@ func (u *UbiAccountManagement) Service() *rmc.Service {
 
 // account describes the caller, as this protocol expects to be told about them.
 //
-// Everything but the name is synthesised: on a PlayStation 3 the player has no
-// Ubisoft account unless they linked one, and nothing downstream reads these
-// fields for meaning. They are shaped rather than true.
+// A registered player is described from the one account row the REST surface
+// is served from too, names and date included, so the two protocols cannot
+// disagree about who somebody is. Gender is the exception and stays zero; see
+// RegisteredAccount.
 func (u *UbiAccountManagement) account(ctx *rmc.Context) *UbiAccount {
 	pid := callerPID(ctx)
 
@@ -257,7 +273,10 @@ func (u *UbiAccountManagement) account(ctx *rmc.Context) *UbiAccount {
 			CountryCode:       a.CountryCode,
 			OptIn:             a.OptIn,
 			ThirdPartyOptIn:   a.ThirdPartyOptIn,
+			FirstName:         a.FirstName,
+			LastName:          a.LastName,
 			PreferredLanguage: a.Language,
+			// Gender is left zero on purpose; see RegisteredAccount.
 		}
 	}
 

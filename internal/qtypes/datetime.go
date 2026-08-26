@@ -23,3 +23,28 @@ func PackDateTime(t time.Time) uint64 {
 		uint64(int(t.Month()))<<22 |
 		uint64(t.Year())<<26
 }
+
+// UnpackDateTime reads back what PackDateTime wrote.
+//
+// The packing is calendar fields rather than an offset, so the inverse is
+// exact for anything that went through it and there is no epoch to lose. The
+// time is built in UTC because the packed value carries no zone -- the client
+// never sent one, and inventing the server's own would make the same stored
+// number read differently on two machines.
+//
+// Zero reads back as the zero time, which is what an unset date is stored as:
+// month zero is not a date, and time.Date would otherwise roll it into
+// December of the previous year.
+func UnpackDateTime(v uint64) time.Time {
+	if v == 0 {
+		return time.Time{}
+	}
+	return time.Date(
+		int(v>>26),
+		time.Month((v>>22)&0xF),
+		int((v>>17)&0x1F),
+		int((v>>12)&0x1F),
+		int((v>>6)&0x3F),
+		int(v&0x3F),
+		0, time.UTC)
+}

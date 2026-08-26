@@ -529,12 +529,12 @@ func TestQuoteSubmissionIsAccepted(t *testing.T) {
 		t.Errorf("replied %q, which the page reads as a refusal", rec.Body.String())
 	}
 
-	profile, err := db.UbiProfile(ctx, account)
-	if err != nil {
-		t.Fatal(err)
+	stored, found, err := db.UbiAccountByID(ctx, account)
+	if err != nil || !found {
+		t.Fatalf("reading the account back: found=%v err=%v", found, err)
 	}
-	if profile["quote"] != "Nothing is true" {
-		t.Errorf("stored quote = %q, want the one that was submitted", profile["quote"])
+	if stored.Quote != "Nothing is true" {
+		t.Errorf("stored quote = %q, want the one that was submitted", stored.Quote)
 	}
 }
 

@@ -40,6 +40,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/comradesean/acb-server/internal/qtypes"
 	"github.com/comradesean/acb-server/internal/store"
 	"github.com/comradesean/acb-server/internal/ubiid"
 )
@@ -1044,7 +1045,7 @@ func (s *Service) bootstrapUser(ctx context.Context, principal uint32, identifie
 //
 // DefaultAvatarIcon is the icon a new account is created holding. It is not
 // applied here: an account carries its own avatar row from the moment it
-// exists, and one that has none has none. See store.profileSeeds.
+// exists, and one that has none has none. See store.seedProfile.
 const DefaultAvatarIcon = store.DefaultAvatarIcon
 
 // profile returns the avatar and quote the player has chosen.
@@ -1058,7 +1059,7 @@ const DefaultAvatarIcon = store.DefaultAvatarIcon
 // until they set one.
 // storedProfile is what the player has actually put on their profile.
 //
-// Every field here is read back from ubi_profile and nothing is invented. The
+// Every field here is read back from the account row and nothing is invented. The
 // edit pages are live, so a value that is missing is a value the player has
 // not set -- not a gap for this server to fill with a plausible-looking one.
 // An empty string is the honest answer and is what goes on the wire.
@@ -1084,14 +1085,16 @@ type storedProfile struct {
 
 	// Timezone is parsed by the overlay out of both documents it reads a user
 	// from, and no consumer of the parsed value has been found -- see
-	// store.profileSeeds, where it is seeded empty for that reason. It used to
+	// store.UbiAccount, where it is left empty for that reason. It used to
 	// be served as two different constants, "UTC" here and "0" on the
 	// bootstrap, which is how a field nobody reads ends up disagreeing with
 	// itself.
 	Timezone string
 
 	// BirthDate is the profile date in the form the overlay reads,
-	// yyyy-mm-ddT00:00:00, converted from the dd-mm-yyyy the edit page posts.
+	// yyyy-mm-ddT00:00:00, unpacked from the Quazal timestamp the account
+	// column holds -- the same column the console's registration writes and
+	// the RMC ACCOUNT structure carries.
 	// Empty when the player has not set one -- which is every account that
 	// has never used the REST profile edit, because the console's
 	// registration screen does not ask.
@@ -1109,6 +1112,11 @@ type storedProfile struct {
 // account creation, so a value that is empty is a value the player has not
 // set, and a store that cannot be read answers empty rather than furnishing
 // somebody's page with defaults that look like real details.
+//
+// One row, one read. These used to be name/value rows in ubi_profile, which
+// meant a second query beside the one identity already makes and two places
+// the same player could be described from; they are columns on the account
+// now and this is the read of them.
 func (s *Service) profile(ctx context.Context, principal uint32) storedProfile {
 	var out storedProfile
 
@@ -1119,51 +1127,47 @@ func (s *Service) profile(ctx context.Context, principal uint32) storedProfile {
 		return out
 	}
 
-	fields, err := s.cfg.Store.UbiProfile(ctx, id)
+	a, found, err := s.cfg.Store.UbiAccountByID(ctx, id)
 	if err != nil {
 		s.log.ErrorContext(ctx, "reading the Uplay profile failed",
 			"principal", principal, "account", id, "err", err)
 		return out
 	}
+	if !found {
+		return out
+	}
 
-	// The edit pages post one field name and the profile page another, and the
-	// store keeps whichever arrived, so both spellings are looked for.
-	out.Avatar = firstOf(fields, "avatar", "Avatar")
-	out.Quote = firstOf(fields, "quote", "Quote")
-	out.FirstName = firstOf(fields, "firstname", "FirstName")
-	out.LastName = firstOf(fields, "lastname", "LastName")
-	out.Gender = firstOf(fields, "gender", "Gender")
-	out.Timezone = firstOf(fields, "timezone", "Timezone")
-	out.BirthDate = birthDateOnTheWire(firstOf(fields, "dateofbirth", "DateOfBirth", "birthdate", "BirthDate"))
-	return out
+	return profileOf(a)
 }
 
-// birthDateOnTheWire converts the date the edit page posts into the one the
-// overlay reads.
+// profileOf is the account row as the overlay's documents describe it.
 //
-// Inbound is dd-mm-yyyy; outbound is yyyy-mm-ddT00:00:00. A value that is not
-// a date in that form is answered as empty rather than passed through, since
-// a malformed date on the wire is a different failure from an absent one and
-// only the second is a thing the player did.
-func birthDateOnTheWire(stored string) string {
-	if stored == "" {
-		return ""
+// Separated from the read so the mapping can be exercised without a database:
+// every field is a copy except the date, which is unpacked.
+func profileOf(a store.UbiAccount) storedProfile {
+	return storedProfile{
+		Avatar:    a.Avatar,
+		Quote:     a.Quote,
+		FirstName: a.FirstName,
+		LastName:  a.LastName,
+		Gender:    a.Gender,
+		Timezone:  a.Timezone,
+		BirthDate: birthDateOnTheWire(a.DateOfBirth),
 	}
-	day, err := time.Parse("02-01-2006", strings.TrimSpace(stored))
-	if err != nil {
+}
+
+// birthDateOnTheWire converts the stored date into the one the overlay reads.
+//
+// Stored is the packed Quazal timestamp; outbound is yyyy-mm-ddT00:00:00. Zero
+// is an unset date and answers empty, which is what an account whose player
+// has never been asked for one holds -- the console's registration screen does
+// not ask.
+func birthDateOnTheWire(packed uint64) string {
+	day := qtypes.UnpackDateTime(packed)
+	if day.IsZero() {
 		return ""
 	}
 	return day.Format("2006-01-02T15:04:05")
-}
-
-// firstOf returns the first key that is present and non-empty.
-func firstOf(fields map[string]string, keys ...string) string {
-	for _, k := range keys {
-		if v := fields[k]; v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 // account resolves the caller to the Ubisoft account their progress belongs to.

@@ -1,6 +1,17 @@
 package uplay
 
-import "testing"
+import (
+	"testing"
+	"time"
+
+	"github.com/comradesean/acb-server/internal/qtypes"
+	"github.com/comradesean/acb-server/internal/store"
+)
+
+// packed is a date as the account column holds it.
+func packed(year int, month time.Month, day int) uint64 {
+	return qtypes.PackDateTime(time.Date(year, month, day, 0, 0, 0, 0, time.UTC))
+}
 
 // The profile page shows what the player saved, and nothing else.
 //
@@ -11,25 +22,25 @@ import "testing"
 // player's own with something that looks equally real.
 func TestStoredProfileFieldsAreServed(t *testing.T) {
 	cases := []struct {
-		name   string
-		stored map[string]string
-		want   storedProfile
+		name    string
+		account store.UbiAccount
+		want    storedProfile
 	}{
 		{
-			name:   "nothing set is nothing served",
-			stored: map[string]string{},
-			want:   storedProfile{},
+			name:    "nothing set is nothing served",
+			account: store.UbiAccount{},
+			want:    storedProfile{},
 		},
 		{
 			name: "what the player saved",
-			stored: map[string]string{
-				"firstname":   "Sean",
-				"lastname":    "Streight",
-				"gender":      "M",
-				"dateofbirth": "01-01-1980",
-				"quote":       "noogles",
-				"avatar":      "icon_42",
-				"timezone":    "UTC",
+			account: store.UbiAccount{
+				FirstName:   "Sean",
+				LastName:    "Streight",
+				Gender:      "M",
+				DateOfBirth: packed(1980, time.January, 1),
+				Quote:       "noogles",
+				Avatar:      "icon_42",
+				Timezone:    "UTC",
 			},
 			want: storedProfile{
 				Avatar:    "icon_42",
@@ -42,32 +53,22 @@ func TestStoredProfileFieldsAreServed(t *testing.T) {
 			},
 		},
 		{
-			name:   "the spelling the other page posts",
-			stored: map[string]string{"FirstName": "Sean", "DateOfBirth": "27-09-2001"},
-			want: storedProfile{
-				FirstName: "Sean",
-				BirthDate: "2001-09-27T00:00:00",
-			},
+			name:    "a date the player did set",
+			account: store.UbiAccount{DateOfBirth: packed(2001, time.September, 27)},
+			want:    storedProfile{BirthDate: "2001-09-27T00:00:00"},
 		},
 		{
-			name:   "a date that is not one is not passed through",
-			stored: map[string]string{"dateofbirth": "1980-01-01"},
-			want:   storedProfile{},
+			// An unset date is a real state: the console's registration screen
+			// never asks for one, so this is every account until an edit.
+			name:    "no date is no date, not a plausible one",
+			account: store.UbiAccount{},
+			want:    storedProfile{},
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var got storedProfile
-			got.Avatar = firstOf(tc.stored, "avatar", "Avatar")
-			got.Quote = firstOf(tc.stored, "quote", "Quote")
-			got.FirstName = firstOf(tc.stored, "firstname", "FirstName")
-			got.LastName = firstOf(tc.stored, "lastname", "LastName")
-			got.Gender = firstOf(tc.stored, "gender", "Gender")
-			got.Timezone = firstOf(tc.stored, "timezone", "Timezone")
-			got.BirthDate = birthDateOnTheWire(firstOf(tc.stored, "dateofbirth", "DateOfBirth", "birthdate", "BirthDate"))
-
-			if got != tc.want {
+			if got := profileOf(tc.account); got != tc.want {
 				t.Errorf("profile = %+v, want %+v", got, tc.want)
 			}
 		})

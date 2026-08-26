@@ -291,12 +291,14 @@ func run(ctx context.Context) error {
 		defer db.Close()
 		log.Info("player database open", "path", dbPath, "from", dbPathSource)
 
-		// Accounts made before the profile was seeded at creation are missing
-		// rows the overlay asks for -- an absent avatar reads to a player as
-		// this server having lost the one they chose. Idempotent, and it runs
-		// here rather than in uplayserver because this process is the one that
+		// The profile used to be name/value rows in ubi_profile and is now
+		// columns on the account, so an account made before that carries its
+		// answers in the old place -- and one made before either has neither.
+		// This moves the first and seeds the second, never overwriting a
+		// column that already says something. Idempotent, and it runs here
+		// rather than in uplayserver because this process is the one that
 		// creates accounts.
-		if err := db.SeedExistingProfiles(ctx, time.Now().Unix()); err != nil {
+		if err := db.CarryProfilesToColumns(ctx, time.Now().Unix()); err != nil {
 			return err
 		}
 	} else {
@@ -742,6 +744,35 @@ func run(ctx context.Context) error {
 		recordPresence, clearPresence)
 }
 
+// registeredAccount is the Registered hook: the account row as protocol 0x1D
+// needs to be told about it.
+//
+// A named function rather than a closure in the wiring because it is one half
+// of a pair -- internal/uplay serves the other half of this same row over REST
+// -- and the two describing one player differently is the defect this is
+// written against. The names and the date used to be absent here entirely: the
+// fields existed on the wire structure and nothing ever assigned them, so RMC
+// reported a player with no name and no birthday while the overlay showed
+// both.
+//
+// Gender is deliberately not carried: the column is the letter the overlay
+// posts and the wire field is a u32, with no mapping established. See
+// services.RegisteredAccount.
+func registeredAccount(db *playerstore.Store) func(context.Context, uint32) (*services.RegisteredAccount, error) {
+	return func(ctx context.Context, principal uint32) (*services.RegisteredAccount, error) {
+		a, found, err := db.UbiAccountForPrincipal(ctx, principal)
+		if err != nil || !found {
+			return nil, err
+		}
+		return &services.RegisteredAccount{
+			Username: a.Username, Email: a.Email, Status: a.Status,
+			DateOfBirth: a.DateOfBirth, CountryCode: a.CountryCode, Language: a.Language,
+			OptIn: a.OptIn, ThirdPartyOptIn: a.ThirdPartyOptIn,
+			FirstName: a.FirstName, LastName: a.LastName,
+		}, nil
+	}
+}
+
 // wireUbiAccounts builds the UbiAccountManagement service: the Ubisoft
 // account registration and sign-in flow the multiplayer menus put a player
 // through before the lobby. The three Ubi account settings it reads have no
@@ -796,17 +827,7 @@ func wireUbiAccounts(db *playerstore.Store, log *slog.Logger, privacyText string
 	}
 	ubiAccounts.RejectBadPassword = signinReject
 	if db != nil {
-		ubiAccounts.Registered = func(ctx context.Context, principal uint32) (*services.RegisteredAccount, error) {
-			a, found, err := db.UbiAccountForPrincipal(ctx, principal)
-			if err != nil || !found {
-				return nil, err
-			}
-			return &services.RegisteredAccount{
-				Username: a.Username, Email: a.Email, Status: a.Status,
-				DateOfBirth: a.DateOfBirth, CountryCode: a.CountryCode, Language: a.Language,
-				OptIn: a.OptIn, ThirdPartyOptIn: a.ThirdPartyOptIn,
-			}, nil
-		}
+		ubiAccounts.Registered = registeredAccount(db)
 		ubiAccounts.NameTaken = db.UbiNamesTaken
 		ubiAccounts.Signin = func(ctx context.Context, principal uint32, login, password string) (services.SigninResult, error) {
 			acct, found, err := db.UbiAccountByLogin(ctx, login)

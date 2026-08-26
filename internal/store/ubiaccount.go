@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
+
+	"github.com/comradesean/acb-server/internal/qtypes"
 )
 
 // Registration refuses for reasons the player can act on, so they are named
@@ -31,11 +34,43 @@ type UbiAccount struct {
 	Status uint32
 
 	// DateOfBirth is the packed Quazal timestamp the client sent, kept in the
-	// form it arrived in so that what we hand back is what we were given.
+	// form it arrived in so that what we hand back is what we were given. It
+	// is also where the REST profile edit's date lands, packed on the way in:
+	// one date on the account, read by both protocols, rather than one each.
 	DateOfBirth uint64
 
 	CountryCode string
 	Language    string
+
+	// The profile the overlay's edit pages write and its header, profile page
+	// and user document read. Each is a column on the account because each is
+	// asked for by name on a page that is live; see the columns list in
+	// store.go for what a key/value row cost.
+	//
+	// FirstName and LastName are the player's own or empty -- the console's
+	// registration screen never asks for either, so empty is the ordinary
+	// state and not a gap for this server to fill.
+	FirstName string
+	LastName  string
+
+	// Gender is the single letter the edit page posts, "M" or otherwise. It is
+	// deliberately not the u32 the RMC ACCOUNT structure carries: no mapping
+	// between the letter and the number is established.
+	Gender string
+
+	// Timezone is parsed by the overlay out of both documents it reads a user
+	// from, and no consumer of the parsed value has ever been found. It is
+	// stored so the field can be answered with the player's own value instead
+	// of a constant picked here.
+	Timezone string
+
+	// Avatar is an identifier into Games/Common/iconList.xml, which the
+	// overlay resolves against the icon collection it has already built.
+	Avatar string
+
+	// Quote is the line shown under the player's name on the profile page,
+	// capped at 25 characters by the page that sets it.
+	Quote string
 
 	OptIn           bool
 	ThirdPartyOptIn bool
@@ -46,18 +81,12 @@ type UbiAccount struct {
 
 func fold(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
-// CreateUbiAccount registers an account, or says which half of it was taken.
-//
-// The uniqueness is enforced by the constraint rather than by the lookup above
-// it: the lookup decides which error to report, and the constraint decides
-// whether the row exists. Doing it the other way round leaves a gap between
-// checking and inserting.
 // The profile fields the overlay reads out of a user document, and what a new
 // account is created holding.
 //
 // **The rule is that nothing is invented at serving time.** Every field the
-// overlay asks for exists as a row from the moment the account does, so what
-// the page shows is what the database holds and an edit replaces a value
+// overlay asks for is on the account from the moment the account exists, so
+// what the page shows is what the database holds and an edit replaces a value
 // rather than lifting a curtain on one. The registration screen asks for none
 // of these -- it collects a username, an e-mail, a password, a country, a
 // language and two checkboxes, and nothing else -- so without seeding they
@@ -77,9 +106,12 @@ func fold(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 //     value is the operator's choice and an edit replaces it.
 //
 // Everything else starts empty, which is the honest answer to a question the
-// player has not been asked.
+// player has not been asked. Timezone in particular: the overlay parses it out
+// of both documents it reads a user from, and no consumer of the parsed value
+// has ever been found, so there is nothing to say what a right value would be.
 const (
-	// DefaultDateOfBirth is in the form the edit page posts, dd-mm-yyyy.
+	// DefaultDateOfBirth is in the form the edit page posts, dd-mm-yyyy. The
+	// column holds it packed; see defaultDateOfBirth.
 	DefaultDateOfBirth = "01-01-1980"
 
 	// DefaultAvatarIcon is an identifier into Games/Common/iconList.xml, not
@@ -96,82 +128,43 @@ const (
 	DefaultGender = "M"
 )
 
-// profileSeeds is every field seeded at creation, lower-cased because
-// UpdateUbiProfile keys on the folded name and a seeded row spelled
-// differently from an edited one would leave two rows disagreeing.
+// defaultDateOfBirth is DefaultDateOfBirth as the column holds it.
 //
-// timezone is here with an empty value on purpose: the overlay parses it out
-// of both documents it reads a user from, and no consumer of the parsed value
-// has ever been found, so there is nothing to say what a right value would be.
-// An empty row is the field existing and being answerable, without this server
-// asserting a timezone the player never gave it.
-var profileSeeds = []struct{ Field, Value string }{
-	{"dateofbirth", DefaultDateOfBirth},
-	{"avatar", DefaultAvatarIcon},
-	{"timezone", ""},
-	{"firstname", ""},
-	{"lastname", ""},
-	{"gender", DefaultGender},
-	{"quote", ""},
+// Packed rather than kept as the posted string because date_of_birth is the
+// column the client's own registration writes, in the client's own format, and
+// two spellings of one date in one column is how they start disagreeing.
+func defaultDateOfBirth() uint64 {
+	return qtypes.PackDateTime(time.Date(1980, time.January, 1, 0, 0, 0, 0, time.UTC))
 }
 
-// seedProfile writes the starting profile for one account.
+// seedProfile fills in the profile columns a caller left empty.
 //
-// ON CONFLICT DO NOTHING because this also runs over accounts that already
-// exist (see SeedExistingProfiles): a seed must never overwrite an answer the
-// player has given.
-func seedProfile(ctx context.Context, tx *sql.Tx, account int64, now int64) error {
-	for _, seed := range profileSeeds {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO ubi_profile (account, field, value, updated) VALUES (?, ?, ?, ?)
-			 ON CONFLICT (account, field) DO NOTHING`,
-			account, seed.Field, seed.Value, now); err != nil {
-			return fmt.Errorf("store: seeding %s: %w", seed.Field, err)
-		}
+// Applied to a new account and, by CarryProfilesToColumns, to accounts made
+// before these columns existed -- so it must never overwrite a value that is
+// already there. Only the three fields above have anything to seed; the rest
+// are empty by seed and by default alike, which is why they are not here.
+func seedProfile(a UbiAccount) UbiAccount {
+	if a.DateOfBirth == 0 {
+		a.DateOfBirth = defaultDateOfBirth()
 	}
-	return nil
+	if a.Avatar == "" {
+		a.Avatar = DefaultAvatarIcon
+	}
+	if a.Gender == "" {
+		a.Gender = DefaultGender
+	}
+	return a
 }
 
-// SeedExistingProfiles gives accounts made before seeding existed the same
-// starting rows a new one gets.
+// CreateUbiAccount registers an account, or says which half of it was taken.
 //
-// Without it, serving the profile purely from the database would blank the
-// avatar of every account created earlier -- the field would be missing rather
-// than empty, which the player would read as this server losing their choice.
-// Idempotent: the insert leaves any row that is already there alone.
-func (s *Store) SeedExistingProfiles(ctx context.Context, now int64) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("store: beginning a transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM ubi_accounts`)
-	if err != nil {
-		return fmt.Errorf("store: listing accounts to seed: %w", err)
-	}
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return fmt.Errorf("store: reading an account to seed: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("store: listing accounts to seed: %w", err)
-	}
-
-	for _, id := range ids {
-		if err := seedProfile(ctx, tx, id, now); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
+// The uniqueness is enforced by the constraint rather than by the lookup above
+// it: the lookup decides which error to report, and the constraint decides
+// whether the row exists. Doing it the other way round leaves a gap between
+// checking and inserting.
+//
+// The profile columns a registration does not carry are seeded here rather
+// than at serving time; see seedProfile.
 func (s *Store) CreateUbiAccount(ctx context.Context, a UbiAccount, now int64) (UbiAccount, error) {
 	if a.Username == "" || a.Email == "" {
 		return UbiAccount{}, errors.New("store: a Ubisoft account needs a username and an e-mail")
@@ -199,14 +192,17 @@ func (s *Store) CreateUbiAccount(ctx context.Context, a UbiAccount, now int64) (
 		return UbiAccount{}, ErrUbiEmailTaken
 	}
 
+	a = seedProfile(a)
 	a.Created, a.Updated = now, now
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO ubi_accounts
 		   (username, username_fold, email, email_fold, password, status,
-		    date_of_birth, country_code, language, opt_in, third_party_opt_in, created, updated)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		    date_of_birth, country_code, language, opt_in, third_party_opt_in,
+		    first_name, last_name, gender, timezone, avatar, quote, created, updated)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.Username, fold(a.Username), a.Email, fold(a.Email), a.Password, a.Status,
-		a.DateOfBirth, a.CountryCode, a.Language, a.OptIn, a.ThirdPartyOptIn, a.Created, a.Updated)
+		a.DateOfBirth, a.CountryCode, a.Language, a.OptIn, a.ThirdPartyOptIn,
+		a.FirstName, a.LastName, a.Gender, a.Timezone, a.Avatar, a.Quote, a.Created, a.Updated)
 	if err != nil {
 		// The constraint is the authority, so a race that beat the checks above
 		// still reports the reason rather than a bare failure.
@@ -223,21 +219,38 @@ func (s *Store) CreateUbiAccount(ctx context.Context, a UbiAccount, now int64) (
 	}
 
 	// The account exists holding every field the overlay will ask it for, so
-	// nothing downstream has to invent one. See profileSeeds.
-	if err := seedProfile(ctx, tx, a.ID, now); err != nil {
-		return UbiAccount{}, err
-	}
+	// nothing downstream has to invent one. See seedProfile.
 	return a, tx.Commit()
 }
 
 const ubiColumns = `id, username, email, password, status, date_of_birth,
-	country_code, language, opt_in, third_party_opt_in, created, updated`
+	country_code, language, opt_in, third_party_opt_in,
+	first_name, last_name, gender, timezone, avatar, quote, created, updated`
 
 func scanUbi(row interface{ Scan(...any) error }) (UbiAccount, error) {
 	var a UbiAccount
 	err := row.Scan(&a.ID, &a.Username, &a.Email, &a.Password, &a.Status, &a.DateOfBirth,
-		&a.CountryCode, &a.Language, &a.OptIn, &a.ThirdPartyOptIn, &a.Created, &a.Updated)
+		&a.CountryCode, &a.Language, &a.OptIn, &a.ThirdPartyOptIn,
+		&a.FirstName, &a.LastName, &a.Gender, &a.Timezone, &a.Avatar, &a.Quote,
+		&a.Created, &a.Updated)
 	return a, err
+}
+
+// UbiAccountByID returns one account by its own identifier.
+//
+// The overlay's REST surface resolves a request to an account id first -- that
+// is the key everything it owns hangs off -- and then wants the whole row, so
+// it asks by the identifier it already has rather than re-walking the link.
+func (s *Store) UbiAccountByID(ctx context.Context, id int64) (UbiAccount, bool, error) {
+	a, err := scanUbi(s.db.QueryRowContext(ctx,
+		`SELECT `+ubiColumns+` FROM ubi_accounts WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return UbiAccount{}, false, nil
+	}
+	if err != nil {
+		return UbiAccount{}, false, fmt.Errorf("store: reading Ubisoft account %d: %w", id, err)
+	}
+	return a, true, nil
 }
 
 // UbiAccountByLogin finds an account by username or by e-mail.
@@ -358,6 +371,38 @@ var optInColumn = map[string]string{
 	"optinthirdparty": "third_party_opt_in",
 }
 
+// profileColumn maps the profile field names the overlay posts onto the
+// account columns that hold them. Same lower-cased keys and same
+// never-from-a-caller rule as optInColumn: these names are interpolated into
+// the statement.
+//
+// dateofbirth is not here because it is not a string on the way in -- it
+// arrives as dd-mm-yyyy and is stored packed, in the same column the console's
+// own registration writes. See UpdateUbiProfile.
+var profileColumn = map[string]string{
+	"firstname": "first_name",
+	"lastname":  "last_name",
+	"gender":    "gender",
+	"timezone":  "timezone",
+	"avatar":    "avatar",
+	"quote":     "quote",
+}
+
+// packPostedDate reads the date the overlay's edit page posts.
+//
+// Inbound is dd-mm-yyyy, which is what a live edit sent and what the page's
+// own field is formatted as. The stored form is the packed Quazal timestamp,
+// because that column is also what a console registration writes and what the
+// RMC ACCOUNT structure carries -- converting here is what keeps one date on
+// the account instead of one per protocol.
+func packPostedDate(v string) (uint64, bool) {
+	day, err := time.Parse("02-01-2006", strings.TrimSpace(v))
+	if err != nil {
+		return 0, false
+	}
+	return qtypes.PackDateTime(day), true
+}
+
 // parseBool reads the spellings a checkbox arrives as.
 //
 // The overlay sends the literal "true" or "false", lower case. Read from the
@@ -387,10 +432,15 @@ func parseBool(v string) (bool, bool) {
 // to know which page a value came from.
 //
 // The e-mail is the account's own and carries the uniqueness, so it is written
-// to ubi_accounts along with its folded twin. Everything else is a profile
-// field and is stored as one, including fields we do not recognise: the client
-// sends only what the player changed, and an unknown name is far more likely a
-// page nobody has implemented yet than anything to be defended against.
+// to ubi_accounts along with its folded twin, and every field the overlay's
+// pages are known to post has a column of its own beside it.
+//
+// **ubi_profile is now the catch-all and nothing else.** A field name nothing
+// here recognises is still kept there rather than dropped: the client sends
+// only what the player changed, and an unknown name is far more likely a page
+// nobody has implemented yet than anything to be defended against. That a
+// value survives is what lets the page be implemented afterwards without
+// having lost what it was already being told.
 func (s *Store) UpdateUbiProfile(ctx context.Context, id int64, fields map[string]string, now int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -416,6 +466,34 @@ func (s *Store) UpdateUbiProfile(ctx context.Context, id int64, fields map[strin
 		// A value that does not read as a boolean falls through and is stored as
 		// an ordinary profile field, so nothing is silently dropped and the
 		// unexpected spelling is there to be looked at.
+		// The date is the one field that is not stored as it arrives: it goes
+		// into date_of_birth packed, beside the one a registration writes.
+		//
+		// A value that will not parse is **not** written to the column -- a
+		// garbage date there would be indistinguishable from a real one and
+		// would go out on both protocols. It falls through to ubi_profile
+		// instead, so nothing is silently dropped and the spelling that broke
+		// is there to be looked at, exactly as an unreadable opt-in is.
+		if field == "dateofbirth" || field == "birthdate" {
+			if packed, ok := packPostedDate(value); ok {
+				if _, err := tx.ExecContext(ctx,
+					`UPDATE ubi_accounts SET date_of_birth = ?, updated = ? WHERE id = ?`,
+					packed, now, id); err != nil {
+					return fmt.Errorf("store: updating the date of birth: %w", err)
+				}
+				continue
+			}
+		}
+
+		if column, ok := profileColumn[field]; ok {
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE ubi_accounts SET `+column+` = ?, updated = ? WHERE id = ?`,
+				value, now, id); err != nil {
+				return fmt.Errorf("store: updating %s: %w", column, err)
+			}
+			continue
+		}
+
 		if column, ok := optInColumn[field]; ok {
 			if on, ok := parseBool(value); ok {
 				if _, err := tx.ExecContext(ctx,
@@ -436,7 +514,13 @@ func (s *Store) UpdateUbiProfile(ctx context.Context, id int64, fields map[strin
 	return tx.Commit()
 }
 
-// UbiProfile returns an account's profile fields, keyed as they were written.
+// UbiProfile returns whatever is in the catch-all: field names no column
+// answers for, keyed as they were written.
+//
+// This is not where the profile is read from any more -- the account row is,
+// through UbiAccountByID and UbiAccountForPrincipal. What is left here is the
+// field a page posted that nothing has been written to serve yet, and the
+// value that would not parse into the column it belongs in.
 func (s *Store) UbiProfile(ctx context.Context, id int64) (map[string]string, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT field, value FROM ubi_profile WHERE account = ?`, id)
@@ -454,4 +538,130 @@ func (s *Store) UbiProfile(ctx context.Context, id int64) (map[string]string, er
 		out[field] = value
 	}
 	return out, rows.Err()
+}
+
+// CarryProfilesToColumns moves the profile rows older accounts kept in
+// ubi_profile into the columns that now hold them, and seeds an account that
+// has neither.
+//
+// The key/value rows were never a preference -- see the columns list in
+// store.go -- so this is the one-time carry-over from that shape to this one.
+// Two rules make it safe to run at every startup, which is how it is run:
+//
+//   - **A column that already holds a value is never written.** Both the
+//     carry-over and the seed are conditional on the column still being empty,
+//     so a value the player set through the new path always wins over an older
+//     row saying something else, and a second run finds nothing to do.
+//   - **The old rows are left in place.** They cost nothing, they are not read
+//     any more, and while they exist a carry-over that turns out to have been
+//     wrong can be redone from them. Deleting them would make this the only
+//     copy the moment it ran.
+func (s *Store) CarryProfilesToColumns(ctx context.Context, now int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: beginning a transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM ubi_accounts`)
+	if err != nil {
+		return fmt.Errorf("store: listing accounts to carry over: %w", err)
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return fmt.Errorf("store: reading an account to carry over: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("store: listing accounts to carry over: %w", err)
+	}
+
+	for _, id := range ids {
+		if err := carryProfile(ctx, tx, id, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// carryProfile is CarryProfilesToColumns for one account.
+func carryProfile(ctx context.Context, tx *sql.Tx, id int64, now int64) error {
+	rows, err := tx.QueryContext(ctx, `SELECT field, value FROM ubi_profile WHERE account = ?`, id)
+	if err != nil {
+		return fmt.Errorf("store: reading the profile rows of account %d: %w", id, err)
+	}
+	held := map[string]string{}
+	for rows.Next() {
+		var field, value string
+		if err := rows.Scan(&field, &value); err != nil {
+			rows.Close()
+			return fmt.Errorf("store: reading a profile row of account %d: %w", id, err)
+		}
+		// Both spellings, because the two pages post the same field
+		// differently and the rows kept whichever arrived.
+		held[strings.ToLower(field)] = value
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("store: reading the profile rows of account %d: %w", id, err)
+	}
+
+	for field, column := range profileColumn {
+		value := held[field]
+		if value == "" {
+			continue
+		}
+		// The condition is in the statement rather than in a read followed by
+		// a write: the column is only assigned where it is still empty, so
+		// there is no window in which something else could have filled it.
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE ubi_accounts SET `+column+` = ?, updated = ? WHERE id = ? AND `+column+` = ''`,
+			value, now, id); err != nil {
+			return fmt.Errorf("store: carrying %s over for account %d: %w", field, id, err)
+		}
+	}
+
+	// The date, packed on the way in like any other edit. A stored row that
+	// will not parse is left where it is rather than becoming a date nobody
+	// can tell from a real one.
+	if raw := firstHeld(held, "dateofbirth", "birthdate"); raw != "" {
+		if packed, ok := packPostedDate(raw); ok {
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE ubi_accounts SET date_of_birth = ?, updated = ? WHERE id = ? AND date_of_birth = 0`,
+				packed, now, id); err != nil {
+				return fmt.Errorf("store: carrying the date of birth over for account %d: %w", id, err)
+			}
+		}
+	}
+
+	// Whatever is still empty gets what a new account would have been created
+	// with -- an account made before any of this existed has no avatar row to
+	// carry, and an absent avatar reads to a player as this server having lost
+	// the one they chose.
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE ubi_accounts SET
+		   date_of_birth = CASE WHEN date_of_birth = 0 THEN ? ELSE date_of_birth END,
+		   avatar        = CASE WHEN avatar = '' THEN ? ELSE avatar END,
+		   gender        = CASE WHEN gender = '' THEN ? ELSE gender END,
+		   updated       = ?
+		 WHERE id = ? AND (date_of_birth = 0 OR avatar = '' OR gender = '')`,
+		defaultDateOfBirth(), DefaultAvatarIcon, DefaultGender, now, id); err != nil {
+		return fmt.Errorf("store: seeding account %d: %w", id, err)
+	}
+	return nil
+}
+
+// firstHeld returns the first key present with a non-empty value.
+func firstHeld(held map[string]string, keys ...string) string {
+	for _, k := range keys {
+		if v := held[k]; v != "" {
+			return v
+		}
+	}
+	return ""
 }

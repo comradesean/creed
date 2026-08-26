@@ -277,15 +277,25 @@ var schema = []string{
 
 	`CREATE INDEX IF NOT EXISTS ubi_ledger_account ON ubi_ledger(account, at DESC)`,
 
-	// The profile fields the overlay's edit pages write: a quote, an avatar, a
-	// timezone, names, a birth date.
+	// The catch-all for profile fields nothing here recognises.
 	//
-	// Held as name and value rather than as columns because that is the shape
-	// the client sends and reads -- its profile element is literally a list of
-	// {Field, Value} -- and because a page we have not implemented yet can post
-	// a field we have not thought of without needing a schema change to keep it.
-	// The e-mail and the password are not here: those are the account's own,
-	// they carry uniqueness and hashing, and they live on ubi_accounts.
+	// It used to hold the whole profile -- quote, avatar, timezone, names,
+	// birth date -- as name/value rows, and that was never a preference: the
+	// migration could not add a column to a table that already existed, so new
+	// state had to go into a new table. It can now (see addColumns), and every
+	// field the overlay is known to post has a column on ubi_accounts.
+	//
+	// What is left is the reason to keep the table at all: the client's profile
+	// element is literally a list of {Field, Value}, so a page nobody has
+	// implemented yet can post a field nobody has thought of, and it is kept
+	// here rather than dropped. A value that will not convert into the column
+	// it belongs in lands here too, so an unexpected spelling can be found by
+	// looking. The rows written before the columns existed are also still here:
+	// CarryProfilesToColumns copies rather than moves, so a carry-over that
+	// turns out to have been wrong can be redone.
+	//
+	// The e-mail and the password have never been here: those are the account's
+	// own, they carry uniqueness and hashing, and they live on ubi_accounts.
 	`CREATE TABLE IF NOT EXISTS ubi_profile (
 		account INTEGER NOT NULL REFERENCES ubi_accounts(id) ON DELETE CASCADE,
 		field   TEXT    NOT NULL,
@@ -433,6 +443,74 @@ var schema = []string{
 	) WITHOUT ROWID`,
 }
 
+// addedColumn is one column added to a table the database may already hold.
+//
+// **CREATE TABLE IF NOT EXISTS cannot do this, and it fails silently.** The
+// schema above is re-run on every open, so an edited CREATE looks like it
+// takes -- but SQLite sees a table of that name already there and does
+// nothing at all with the new body. A fresh database gets the column, every
+// database already in the field does not, and the two disagree for as long as
+// nobody notices. That is why every field added after a table shipped used to
+// go into a table of its own, and why the profile spent a while as key/value
+// rows.
+//
+// So the additions are declared separately and applied by reading what the
+// table actually has. No version counter: the database itself is the record of
+// what has been applied, which cannot drift from a number kept beside it.
+type addedColumn struct {
+	// Table and Column name what is being added; Definition is the rest of the
+	// ADD COLUMN clause.
+	//
+	// SQLite requires a *constant* default on ADD COLUMN -- it has to fill the
+	// existing rows without evaluating anything -- so NOT NULL here always
+	// comes with a literal DEFAULT.
+	Table      string
+	Column     string
+	Definition string
+}
+
+// columns is applied after schema, in order, and each entry is skipped if the
+// table already has it.
+var columns = []addedColumn{
+	// The player's profile, as the Uplay overlay's edit pages write it and its
+	// header and profile page read it.
+	//
+	// One column each rather than the name/value rows these used to be. The
+	// key/value shape was never a preference: it was the only shape a
+	// migration that could not ALTER a table could express, and it cost a
+	// second read on every page, a second write path, and an RMC side that
+	// described the same player differently because it could not reach the
+	// rows at all. Unrecognised field names still go to ubi_profile, which is
+	// what that table is now for; see UpdateUbiProfile.
+	//
+	// The date of birth is deliberately absent from this list. ubi_accounts
+	// has carried date_of_birth since it shipped, as the packed Quazal
+	// timestamp the client sends, and a second date column would be two
+	// answers to one question.
+	{"ubi_accounts", "first_name", `TEXT NOT NULL DEFAULT ''`},
+	{"ubi_accounts", "last_name", `TEXT NOT NULL DEFAULT ''`},
+
+	// gender is the single letter the overlay's edit page posts -- a live edit
+	// sent "M" -- and is not the u32 the RMC ACCOUNT structure carries. No
+	// mapping between the two is established, so nothing converts it.
+	{"ubi_accounts", "gender", `TEXT NOT NULL DEFAULT ''`},
+
+	// timezone is parsed by the overlay out of both documents it reads a user
+	// from, and no consumer of the parsed value has been found. It is stored
+	// so the field can be answered with whatever the player set rather than
+	// with a constant this server picked.
+	{"ubi_accounts", "timezone", `TEXT NOT NULL DEFAULT ''`},
+
+	// avatar is an identifier into Games/Common/iconList.xml, which the
+	// overlay resolves against the icon collection it builds; it is not an
+	// image address.
+	{"ubi_accounts", "avatar", `TEXT NOT NULL DEFAULT ''`},
+
+	// quote is the line shown under the player's name, capped at 25
+	// characters by the page that sets it.
+	{"ubi_accounts", "quote", `TEXT NOT NULL DEFAULT ''`},
+}
+
 // Named server keys. The number is what the row is keyed on, so a value here
 // must never be reused for a different purpose.
 const (
@@ -452,6 +530,9 @@ func (s *Store) migrate(ctx context.Context) error {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("store: migration %d: %w", i, err)
 		}
+	}
+	if err := s.addColumns(ctx); err != nil {
+		return err
 	}
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO allocator (id, next) VALUES (0, ?) ON CONFLICT (id) DO NOTHING`, firstPrincipal)
@@ -797,4 +878,65 @@ func (s *Store) SetXP(ctx context.Context, principal uint32, xp uint32, now int6
 		return fmt.Errorf("store: recording experience: %w", err)
 	}
 	return nil
+}
+
+// addColumns brings a table created by an older build up to the current shape.
+//
+// Idempotent by asking rather than by remembering: PRAGMA table_info says what
+// the table has right now, and only what is missing is added. So a database
+// the schema above just created and one that has been in the field for months
+// end up the same shape, and a second open adds nothing to either.
+//
+// An added column is declared here and *not* also written into its CREATE
+// above, so there is exactly one statement of what it is. Repeating it in the
+// CREATE would only give the two places somewhere to disagree.
+//
+// ADD COLUMN is the only ALTER worth relying on here. SQLite rewrites nothing
+// for it, existing rows take the constant default, and no data is copied
+// through a temporary table -- which is what makes it safe to run at every
+// open on the one file this server cannot rebuild.
+func (s *Store) addColumns(ctx context.Context) error {
+	have := map[string]map[string]bool{}
+	for _, c := range columns {
+		if have[c.Table] == nil {
+			cols, err := s.tableColumns(ctx, c.Table)
+			if err != nil {
+				return err
+			}
+			have[c.Table] = cols
+		}
+		if have[c.Table][c.Column] {
+			continue
+		}
+		if _, err := s.db.ExecContext(ctx,
+			`ALTER TABLE `+c.Table+` ADD COLUMN `+c.Column+` `+c.Definition); err != nil {
+			return fmt.Errorf("store: adding %s.%s: %w", c.Table, c.Column, err)
+		}
+		have[c.Table][c.Column] = true
+	}
+	return nil
+}
+
+// tableColumns reports which columns a table has, empty for a table that does
+// not exist.
+//
+// Asked through pragma_table_info rather than the PRAGMA statement, because
+// the table-valued form takes the name as an ordinary parameter and PRAGMA
+// does not -- so no name is ever interpolated into SQL here.
+func (s *Store) tableColumns(ctx context.Context, table string) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return nil, fmt.Errorf("store: reading the columns of %s: %w", table, err)
+	}
+	defer rows.Close()
+
+	out := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, fmt.Errorf("store: reading a column of %s: %w", table, err)
+		}
+		out[name] = true
+	}
+	return out, rows.Err()
 }

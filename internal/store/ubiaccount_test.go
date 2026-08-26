@@ -3,7 +3,11 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
+
+	"github.com/comradesean/acb-server/internal/qtypes"
 )
 
 // registration is the account a real console actually sent, decoded from the
@@ -289,10 +293,9 @@ func TestUpdateUbiProfileWritesTheOptInColumns(t *testing.T) {
 //
 // The registration path carries no date, no timezone and no avatar on any of
 // its calls, while the overlay reads all three -- and is believed to refuse
-// players it reads as under age. Seeding them as ordinary profile rows rather
-// than inventing them when the page is served means each value sits in the
-// same place as an edited one and is overwritten by an edit like any other
-// field.
+// players it reads as under age. Seeding them on the account itself means
+// every field the overlay asks for is answerable from the moment the account
+// exists, and an edit replaces a value rather than lifting a curtain on one.
 func TestNewAccountIsSeededWithTheFieldsRegistrationNeverCarries(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
@@ -302,45 +305,45 @@ func TestNewAccountIsSeededWithTheFieldsRegistrationNeverCarries(t *testing.T) {
 		t.Fatalf("creating: %v", err)
 	}
 
-	fields, err := s.UbiProfile(ctx, created.ID)
-	if err != nil {
-		t.Fatalf("reading the profile: %v", err)
+	got, found, err := s.UbiAccountByID(ctx, created.ID)
+	if err != nil || !found {
+		t.Fatalf("reading the account back: found=%v err=%v", found, err)
 	}
-	// Every field the overlay reads exists, and only the two that structurally
-	// need a value have one.
-	for _, seed := range profileSeeds {
-		got, present := fields[seed.Field]
-		if !present {
-			t.Errorf("%s was not seeded at all", seed.Field)
-			continue
-		}
-		if got != seed.Value {
-			t.Errorf("seeded %s = %q, want %q", seed.Field, got, seed.Value)
-		}
+	// The three seeds that structurally need a value have one, in the form the
+	// column holds.
+	if got.DateOfBirth != defaultDateOfBirth() {
+		t.Errorf("date of birth = %d, want the seeded %s", got.DateOfBirth, DefaultDateOfBirth)
 	}
-	if fields["dateofbirth"] == "" || fields["avatar"] == "" || fields["gender"] == "" {
-		t.Error("the date, the avatar and the gender are the seeds that must not be empty")
+	if got.Avatar != DefaultAvatarIcon {
+		t.Errorf("avatar = %q, want %q", got.Avatar, DefaultAvatarIcon)
 	}
-	if fields["firstname"] != "" || fields["timezone"] != "" {
-		t.Error("a field the player has not been asked for must seed empty")
+	if got.Gender != DefaultGender {
+		t.Errorf("gender = %q, want %q", got.Gender, DefaultGender)
+	}
+	// And the four the player has not been asked for are empty.
+	if got.FirstName != "" || got.LastName != "" || got.Timezone != "" || got.Quote != "" {
+		t.Errorf("a field the player has not been asked for was invented: %+v", got)
 	}
 
 	// An edit replaces it. The seed is a starting value, not a floor.
 	if err := s.UpdateUbiProfile(ctx, created.ID, map[string]string{"dateofbirth": "27-09-2001"}, 200); err != nil {
 		t.Fatalf("editing: %v", err)
 	}
-	fields, err = s.UbiProfile(ctx, created.ID)
+	got, _, err = s.UbiAccountByID(ctx, created.ID)
 	if err != nil {
-		t.Fatalf("re-reading the profile: %v", err)
+		t.Fatal(err)
 	}
-	if got := fields["dateofbirth"]; got != "27-09-2001" {
-		t.Fatalf("after an edit the date is %q, want the edited one", got)
+	if want := qtypes.PackDateTime(time.Date(2001, time.September, 27, 0, 0, 0, 0, time.UTC)); got.DateOfBirth != want {
+		t.Fatalf("after an edit the date is %d, want %d", got.DateOfBirth, want)
 	}
 }
 
-// An account made before seeding existed gets the same starting rows, and an
-// answer the player has already given is never overwritten by one.
-func TestSeedingExistingProfilesLeavesAnswersAlone(t *testing.T) {
+// Every field the overlay's pages post has a column, and an edit is read back
+// from it.
+//
+// These were name/value rows, which meant the RMC side could not reach them at
+// all and described the same player with no name and no birthday.
+func TestProfileEditsWriteTheirColumns(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
@@ -348,39 +351,252 @@ func TestSeedingExistingProfilesLeavesAnswersAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("creating: %v", err)
 	}
-	// Stand in for an older account: drop what creation seeded, then set one
-	// field by hand as a player would have.
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM ubi_profile WHERE account = ?`, created.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.UpdateUbiProfile(ctx, created.ID, map[string]string{"quote": "noogles"}, 150); err != nil {
-		t.Fatal(err)
-	}
 
-	if err := s.SeedExistingProfiles(ctx, 200); err != nil {
-		t.Fatalf("seeding: %v", err)
+	cases := []struct {
+		field, value string
+		want         func(UbiAccount) string
+	}{
+		{"firstname", "Sean", func(a UbiAccount) string { return a.FirstName }},
+		{"lastname", "Streight", func(a UbiAccount) string { return a.LastName }},
+		{"gender", "F", func(a UbiAccount) string { return a.Gender }},
+		{"timezone", "UTC", func(a UbiAccount) string { return a.Timezone }},
+		{"avatar", "42", func(a UbiAccount) string { return a.Avatar }},
+		{"quote", "noogles", func(a UbiAccount) string { return a.Quote }},
 	}
+	for _, tc := range cases {
+		t.Run(tc.field, func(t *testing.T) {
+			if err := s.UpdateUbiProfile(ctx, created.ID, map[string]string{tc.field: tc.value}, 200); err != nil {
+				t.Fatalf("editing: %v", err)
+			}
+			got, _, err := s.UbiAccountByID(ctx, created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want(got) != tc.value {
+				t.Errorf("%s = %q, want %q", tc.field, tc.want(got), tc.value)
+			}
+			// Nothing a column answers for is filed in the catch-all as well,
+			// or the two would start disagreeing.
+			fields, err := s.UbiProfile(ctx, created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, stray := fields[tc.field]; stray {
+				t.Errorf("%s was written to ubi_profile as well as its column", tc.field)
+			}
+		})
+	}
+}
 
+// ubi_profile survives as the catch-all, and that is the point of it.
+//
+// The client can post a field no page here has implemented yet, and keeping it
+// is what lets that page be written afterwards without having lost what it was
+// already being told.
+func TestAnUnknownFieldIsStillKept(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	created, err := s.CreateUbiAccount(ctx, registration(), 100)
+	if err != nil {
+		t.Fatalf("creating: %v", err)
+	}
+	if err := s.UpdateUbiProfile(ctx, created.ID, map[string]string{
+		"favouritecity": "Roma",
+	}, 200); err != nil {
+		t.Fatalf("editing: %v", err)
+	}
 	fields, err := s.UbiProfile(ctx, created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fields["quote"]; got != "noogles" {
-		t.Errorf("the player's own quote became %q", got)
+	if fields["favouritecity"] != "Roma" {
+		t.Errorf("an unrecognised field was dropped; catch-all = %v", fields)
 	}
-	if got := fields["avatar"]; got != DefaultAvatarIcon {
-		t.Errorf("avatar = %q, want the seed %q", got, DefaultAvatarIcon)
+}
+
+// A date that will not parse never reaches the column.
+//
+// A garbage date there would be indistinguishable from a real one and would go
+// out on both protocols; kept in the catch-all it is there to be looked at,
+// exactly as an unreadable opt-in is.
+func TestAMalformedDateIsNotStoredAsADate(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	created, err := s.CreateUbiAccount(ctx, registration(), 100)
+	if err != nil {
+		t.Fatalf("creating: %v", err)
+	}
+	if err := s.UpdateUbiProfile(ctx, created.ID, map[string]string{
+		"dateofbirth": "1980-01-01",
+	}, 200); err != nil {
+		t.Fatalf("editing: %v", err)
 	}
 
-	// Twice changes nothing.
-	if err := s.SeedExistingProfiles(ctx, 300); err != nil {
-		t.Fatalf("seeding again: %v", err)
-	}
-	again, err := s.UbiProfile(ctx, created.ID)
+	got, _, err := s.UbiAccountByID(ctx, created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(again) != len(fields) || again["quote"] != "noogles" {
-		t.Errorf("a second seeding changed something: %v then %v", fields, again)
+	if got.DateOfBirth != defaultDateOfBirth() {
+		t.Errorf("date of birth = %d, want the seeded one left alone", got.DateOfBirth)
+	}
+	fields, err := s.UbiProfile(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fields["dateofbirth"] != "1980-01-01" {
+		t.Errorf("the unreadable date was dropped rather than kept; catch-all = %v", fields)
+	}
+}
+
+// The date the edit page posts, the number the column holds and the string the
+// overlay reads are one value in three forms, and the conversion has to be
+// exact in both directions.
+func TestTheDateRoundTrips(t *testing.T) {
+	for _, posted := range []string{"01-01-1980", "27-09-2001", "29-02-2004"} {
+		packed, ok := packPostedDate(posted)
+		if !ok {
+			t.Fatalf("%q did not parse", posted)
+		}
+		back := qtypes.UnpackDateTime(packed)
+		if got := back.Format("02-01-2006"); got != posted {
+			t.Errorf("%q packed and unpacked to %q", posted, got)
+		}
+		// And the form the overlay's documents carry.
+		if got, want := back.Format("2006-01-02T15:04:05"), fmt.Sprintf("%s-%s-%sT00:00:00",
+			posted[6:], posted[3:5], posted[:2]); got != want {
+			t.Errorf("wire form = %q, want %q", got, want)
+		}
+	}
+
+	if _, ok := packPostedDate("1980-01-01"); ok {
+		t.Error("a date in the wrong order parsed")
+	}
+}
+
+// The live database's one account holds its profile as ubi_profile rows,
+// because that is the only shape there was when it registered. The carry-over
+// moves those into the columns, seeds an account that has neither, and never
+// overwrites an answer that is already in a column.
+func TestCarryingProfilesToColumns(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	created, err := s.CreateUbiAccount(ctx, registration(), 100)
+	if err != nil {
+		t.Fatalf("creating: %v", err)
+	}
+	// Stand in for the account as it is in the field: the columns empty, and
+	// the rows the old shape wrote. The values are the live ones.
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE ubi_accounts SET first_name = '', last_name = '', gender = '',
+		   timezone = '', avatar = '', quote = '', date_of_birth = 0 WHERE id = ?`,
+		created.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct{ field, value string }{
+		{"dateofbirth", "01-01-1980"},
+		{"firstname", "Sean"},
+		{"gender", "M"},
+		{"lastname", "Streight"},
+		{"quote", "noogles"},
+	} {
+		if _, err := s.db.ExecContext(ctx,
+			`INSERT INTO ubi_profile (account, field, value, updated) VALUES (?, ?, ?, ?)`,
+			created.ID, row.field, row.value, 150); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := s.CarryProfilesToColumns(ctx, 200); err != nil {
+		t.Fatalf("carrying over: %v", err)
+	}
+
+	got, _, err := s.UbiAccountByID(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.FirstName != "Sean" || got.LastName != "Streight" || got.Gender != "M" || got.Quote != "noogles" {
+		t.Errorf("carried over to %+v, want the rows the live account holds", got)
+	}
+	if got.DateOfBirth != defaultDateOfBirth() {
+		t.Errorf("date of birth = %d, want 01-01-1980 packed", got.DateOfBirth)
+	}
+	// The avatar had no row at all, so it takes the seed rather than staying
+	// blank -- an absent avatar reads to a player as a lost choice.
+	if got.Avatar != DefaultAvatarIcon {
+		t.Errorf("avatar = %q, want the seed %q", got.Avatar, DefaultAvatarIcon)
+	}
+	// The old rows are left where they are, so a carry-over that turns out to
+	// have been wrong can be redone from them.
+	fields, err := s.UbiProfile(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fields) != 5 {
+		t.Errorf("the old rows were disturbed: %v", fields)
+	}
+
+	// A second run changes nothing.
+	if err := s.CarryProfilesToColumns(ctx, 300); err != nil {
+		t.Fatalf("carrying over again: %v", err)
+	}
+	again, _, err := s.UbiAccountByID(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != got {
+		t.Errorf("a second carry-over changed something: %+v then %+v", got, again)
+	}
+}
+
+// A column that already holds a value always wins: it is the newer answer, and
+// the rows it is carried over from are the older one.
+func TestCarryingOverNeverOverwritesAColumn(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	created, err := s.CreateUbiAccount(ctx, registration(), 100)
+	if err != nil {
+		t.Fatalf("creating: %v", err)
+	}
+	if err := s.UpdateUbiProfile(ctx, created.ID, map[string]string{
+		"firstname":   "Sean",
+		"dateofbirth": "27-09-2001",
+	}, 150); err != nil {
+		t.Fatal(err)
+	}
+	// An older row saying something else, as the field would have held before
+	// the columns existed.
+	for _, row := range []struct{ field, value string }{
+		{"firstname", "Somebody"},
+		{"dateofbirth", "01-01-1980"},
+		{"quote", "noogles"},
+	} {
+		if _, err := s.db.ExecContext(ctx,
+			`INSERT INTO ubi_profile (account, field, value, updated) VALUES (?, ?, ?, ?)`,
+			created.ID, row.field, row.value, 120); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := s.CarryProfilesToColumns(ctx, 200); err != nil {
+		t.Fatalf("carrying over: %v", err)
+	}
+
+	got, _, err := s.UbiAccountByID(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.FirstName != "Sean" {
+		t.Errorf("first name = %q, want the one already in the column", got.FirstName)
+	}
+	if want := qtypes.PackDateTime(time.Date(2001, time.September, 27, 0, 0, 0, 0, time.UTC)); got.DateOfBirth != want {
+		t.Errorf("date of birth = %d, want the one already in the column", got.DateOfBirth)
+	}
+	// A column that was empty still takes the row.
+	if got.Quote != "noogles" {
+		t.Errorf("quote = %q, want the row it had", got.Quote)
 	}
 }
