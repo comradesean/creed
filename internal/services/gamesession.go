@@ -735,6 +735,13 @@ func NewGameSessionService(sessions *Sessions, stations *Stations) *GameSessionS
 // **parity** carries the meaning whatever strategy is served -- which is why
 // this tests the low bit rather than comparing against 3 and 4. The disc build,
 // which has no strategy term at all, sends a bare 1 or 2 and reads the same way.
+//
+// **Only 1 and 2 have ever been seen**: 109 and 2,799 of the 2,908 queries in
+// ref/captures, and never a 3 or a 4. That is not evidence the strategy term is
+// imaginary -- it says the strategy served while those captures were taken was
+// 0, which is the only value that makes base and total coincide. The parity
+// rule is what to keep trusting; the 3 and 4 above remain read off the client
+// rather than off the wire.
 func queryModeInSession(queryMode uint32) bool { return queryMode%2 == 0 }
 
 // Service returns the RMC registration.
@@ -1081,13 +1088,22 @@ func readSessionKey(r *qtypes.Reader) (typeID, sessionID uint32, err error) {
 	return typeID, sessionID, nil
 }
 
-// readQuery reads a SearchSessions query: two header words -- a constant and
-// the query mode, attribute 0 already lifted out of the parameter list on the
-// client's own side (see docs/services.md's GameSession section) -- followed
-// by a flat list of equality pairs.
+// readQuery reads a SearchSessions query: two header words, then a flat list
+// of equality pairs.
+//
+// The first word is **the gathering type id** -- the same identifier
+// CreateSession stamps on a session and the session key carries afterwards --
+// and not "a constant", which is what this said until the captures were parsed
+// against protos/rmc_bodies.ksy. It is 1 on all 2,908 captured calls, which is
+// why calling it a constant cost nothing and why nobody noticed. It is
+// discarded because this server serves one kind of gathering; a server that
+// ever served two would be throwing away the discriminator between them.
+//
+// The second is the query mode: attribute 0, lifted out of the parameter list
+// on the client's own side (see docs/services.md's GameSession section).
 func readQuery(r *qtypes.Reader) (mode uint32, params []SessionAttribute, err error) {
 	if _, err = r.U32(); err != nil {
-		return 0, nil, fmt.Errorf("reading query header: %w", err)
+		return 0, nil, fmt.Errorf("reading the query's gathering type: %w", err)
 	}
 	if mode, err = r.U32(); err != nil {
 		return 0, nil, fmt.Errorf("reading query mode: %w", err)

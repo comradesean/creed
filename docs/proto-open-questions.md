@@ -204,6 +204,17 @@ there, but they are not work.
   reason to doubt the field assignment at all.
 - **`virgin_information_request.platform`** is zero on all 19 bodies. Only a second platform, or the
   builder in the update binary, could say anything more.
+- **`GameSession.GetSession` (method 6) is never called by this client.** Not one request in the 62
+  rdv captures. `internal/services/gamesession.go` implements it in full, including a refusal for a
+  session that is already full and an inferred choice between the public and private error codes --
+  and none of that has ever run. Its `.ksy` bodies are read off the implementation and
+  `ref/acb-rdv`, not off the wire. Nothing is broken; it is simply unexercised, and worth knowing
+  before anyone treats its behaviour as load-bearing. The joiner has no reason to call it: the
+  search result it picked already carries the whole session.
+- **`removeParticipants` answers an unknown session key with success where `addParticipants`
+  refuses it** (`return nil, nil` against `ErrGameSessionInvalidSessionKey`). Nothing in any capture
+  forces either behaviour, so the asymmetry is unexplained rather than justified. Whichever is right,
+  the two should presumably agree.
 - **`uplay_reward_platform`'s third string on UplayWin method 7** — `services.md` records that
   method 7's per-platform entry carries a string the `GetRewards` entry does not, purpose unknown.
   It has no `.ksy` type at all; see §2.
