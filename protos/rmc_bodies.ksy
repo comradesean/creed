@@ -1526,8 +1526,11 @@ types:
 
   session_search_result:
     doc: |
-      Decoder 0x14a3608. Note the properties are two plain u4 each, not the
-      0x20-byte variant records the client uses internally.
+      Decoder 0x14a3608. SHARED WITH 0x2A: this is also what SearchSessions
+      and GetSession answer with, one per session.
+
+      Note the properties are two plain u4 each, not the 0x20-byte variant
+      records the client uses internally.
 
       Whatever describes a session to the client -- this, or a contact's
       session -- goes through 0x13aa0f4, which looks up slot identifiers 3, 4,
@@ -1804,6 +1807,11 @@ types:
 
   # ---------------------------------------------------------------- 0x2A
   # GameSession
+  #
+  # A session is described to the client by session_search_result, declared
+  # under 0x72 below because a contact's session is the same structure and the
+  # same client-side decoder. Both this protocol's search and its GetSession
+  # answer with it; it is shared, not ContactsExtensions'.
 
   create_session_request:
     seq:
@@ -1857,6 +1865,212 @@ types:
     seq:
       - id: key
         type: quazal_types::session_key
+
+  abandon_session_request:
+    doc: |
+      Method 23. The same body as LeaveSession and served by the same handler:
+      what distinguishes the two is who is leaving, not what they send. It is
+      the commoner of the pair by a long way -- 70 calls against LeaveSession's
+      9 across the captures -- because it is what the client sends when it
+      gives up on a session it was hosting or trying to join, which is the
+      ordinary end of a PLAY NOW attempt.
+    seq:
+      - id: key
+        type: quazal_types::session_key
+
+  migrate_session_request:
+    doc: |
+      The session being handed to a new host. It names only the session: the
+      caller is the successor, so an outgoing host cannot nominate anyone here.
+      Four calls captured, all with a type identifier of 1.
+    seq:
+      - id: key
+        type: quazal_types::session_key
+
+  migrate_session_response:
+    doc: |
+      The key back, unchanged. NOT MEASURED against the retail server: the one
+      captured reply is this server's own, and whether the client reads it at
+      all is unsettled -- its response dispatcher at 0x14a3db0 indexes a jump
+      table by method - 1, and entry 3 has never been disassembled. The shape
+      is ref/acb-rdv's. It is sent rather than left empty because the two
+      failure modes are not symmetric: a decoder that reads nothing ignores
+      eight trailing bytes, where one that expects a key reads past the end of
+      an empty body.
+    seq:
+      - id: key
+        type: quazal_types::session_key
+
+  get_session_request:
+    doc: |
+      One session by key. NEVER OBSERVED -- not one call in any of the 62 rdv
+      captures. A joiner never needs it: the search result it picked already
+      carries the host's addresses, so there is nothing left to ask for. The
+      layout is the implementation's and ref/acb-rdv's, not a measurement, and
+      so is everything the server does with it -- the full-session refusal in
+      internal/services/gamesession.go has never run against a real client.
+    seq:
+      - id: key
+        type: quazal_types::session_key
+
+  get_session_response:
+    doc: |
+      One session described the way a search describes one, through the same
+      client-side decoder. Unobserved for the same reason as the request.
+    seq:
+      - id: session
+        type: session_search_result
+
+  search_sessions_request:
+    doc: |
+      Method 7, and the busiest call in the whole protocol: 2,908 in the
+      captures and 16,380 across runtime/logs. A client looking for a game
+      sends one of these per rung of its search plan, several times a second,
+      and every session it ever joins it found here -- GetSession is never
+      sent at all.
+    seq:
+      - id: type_id
+        type: u4
+        doc: |
+          Which kind of gathering to search, the same identifier CreateSession
+          stamps on a session and session_key carries afterwards. Always 1 on
+          every call captured, in both directions, so nothing has ever
+          distinguished two kinds.
+      - id: query_mode
+        type: u4
+        doc: |
+          Attribute 0, lifted out of the parameter list below and into the
+          request header by the client itself at 0x13b607c -- see
+          quazal_types::session_property, and note the client refuses to search
+          while it is still zero, so this word is never 0 on the wire.
+
+          MEASURED AS 1 AND 2 ONLY: 109 and 2,799 of the 2,908 captured calls.
+          Its parity is what carries meaning -- odd for a caller that has no
+          session yet, even for one that already has -- because the 01.05
+          client computes it as `base + 2 * SearchStrategy` from the mode's
+          settings document, so a served strategy of 1 would make the same two
+          states read 3 and 4. No capture has ever shown a 3 or a 4, which
+          says only that the strategy served while these were taken was 0; the
+          server must still read the parity rather than compare against
+          particular values.
+      - id: num_parameters
+        type: u4
+        doc: |
+          Seven to ten, in every call captured. It varies because the search
+          RELAXES: the strictest rung emits the language and country filters
+          and the loosest drops them.
+      - id: parameters
+        type: quazal_types::session_property
+        repeat: expr
+        repeat-expr: num_parameters
+        doc: |
+          The criteria a session must satisfy, flat {id, value} pairs -- the
+          SearchSession container of quazal_types::session_attribute, which is
+          almost disjoint from the set a session carries. Measured over 2,908
+          calls: 0x6c, 0x6b, 0x6e, 0x64, 0x69, 0x6a and 0x70 on every single
+          one; 0x68 (country) on 2,427; 0x67 (language) on 1,004; and 0x6d on
+          2,799 -- exactly the calls whose query_mode is 2 and no others, which
+          is the first measurement of the "only in query mode 2" rule. Slot
+          identifiers 3, 4, 5 and 6 never appear here, and neither does the
+          level band 0x66: 0x69 and 0x6a bound the session's 0x66 instead.
+    doc-ref: ../docs/play-now-lifecycle.md
+
+  search_sessions_response:
+    doc: |
+      Every matching session. The bytes measured here are this server's own --
+      no retail reply was ever captured -- but the client consumes them through
+      its decoder at 0x14a3608 and goes on to join what comes back, so the
+      layout is confirmed by acceptance rather than merely asserted. Of 2,653
+      captured replies, 1,857 carried no sessions at all, 676 carried one and
+      120 carried two; an empty list is the ordinary answer, not a failure, and
+      the client simply moves to its next rung.
+    seq:
+      - id: num_results
+        type: u4
+      - id: results
+        type: session_search_result
+        repeat: expr
+        repeat-expr: num_results
+
+  remove_participants_request:
+    doc: |
+      The inverse of AddParticipants, and NOT ITS MIRROR: one list, not the
+      public and private pair. Nothing says which pool a principal was in, so
+      the server has to drop the named principals from both. Seven calls
+      captured, each naming exactly one principal.
+    seq:
+      - id: key
+        type: quazal_types::session_key
+      - id: participants
+        type: quazal_types::u4_list
+
+  send_invitation_request:
+    doc: |
+      INFERRED FROM THE IMPLEMENTATION, never seen on the wire: every capture
+      this project holds is a PLAY NOW session between two consoles, and
+      nothing in one invites anybody. The layout is what
+      internal/services/gamesession.go reads and what ref/acb-rdv writes.
+
+      The server holds the invitation rather than pushing it: the recipient
+      finds out at its next GetInvitationsReceived.
+    seq:
+      - id: key
+        type: quazal_types::session_key
+      - id: recipients
+        type: quazal_types::u4_list
+      - id: message
+        type: quazal_types::qstring
+
+  get_invitations_received_request:
+    doc: |
+      INFERRED, never captured. A session type to filter on -- 0 meaning any,
+      by the same convention the search header uses -- and a paging window,
+      which is the {offset, size} ResultRange the News calls already carry, so
+      result_range above is reused rather than redeclared.
+    seq:
+      - id: session_type
+        type: u4
+      - id: range
+        type: result_range
+
+  get_invitations_received_response:
+    doc: INFERRED, never captured. Most recent first.
+    seq:
+      - id: num_invitations
+        type: u4
+      - id: invitations
+        type: invitation_received
+        repeat: expr
+        repeat-expr: num_invitations
+
+  invitation_received:
+    doc: |
+      One pending invitation, and the shape AcceptInvitation echoes back whole
+      to say which one was taken. INFERRED, never captured in either direction.
+    seq:
+      - id: key
+        type: quazal_types::session_key
+      - id: sender_principal
+        type: u4
+      - id: message
+        type: quazal_types::qstring
+      - id: created
+        type: quazal_types::datetime
+        doc: |
+          When the invitation was sent, packed the way every other Quazal date
+          is. It is what orders the list; nothing else is known to read it.
+
+  accept_invitation_request:
+    doc: |
+      The invitation being accepted, echoed back in full. INFERRED, never
+      captured.
+
+      Accepting only clears the invitation. It does not join the session on the
+      caller's behalf -- the host addresses a joiner needs come from a session
+      description, and the client has to ask for one itself.
+    seq:
+      - id: invitation
+        type: invitation_received
 
   # ---------------------------------------------------------------- 0x78
   # UplayWin. The only route by which a purchase reaches the game: the browser

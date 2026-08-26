@@ -59,11 +59,11 @@ moved rows this pass:
 | `prudp_packet.ksy` | 25 | 23 | 2 | 0 |
 | `rmc_message.ksy` | 16 | 16 | 0 | 0 |
 | `quazal_types.ksy` | 49 | 36 | 10 | 3 |
-| `rmc_bodies.ksy` | 184 | 138 | 39 | 7 |
+| `rmc_bodies.ksy` | 199 | 145 | 47 | 7 |
 | `npticket.ksy` | 22 | 16 | 5 | 1 |
 | `cxb_archive.ksy` | 17 | 16 | 1 | 0 |
 | `scimitar_container.ksy` | 10 | 9 | 1 | 0 |
-| **Total** | **323** | **254** | **58** | **11** |
+| **Total** | **338** | **261** | **66** | **11** |
 
 The completely-unknown column sums to 11, which reconciles against the eleven un-struck rows of
 the punch list below — the same cross-check that made the 2026-08-22 recount trustworthy.
@@ -101,6 +101,20 @@ compares against the local profile (`0x276ec8`). `stat_entry.rank`, already full
 its purpose corrected to the row's *own* ordinal — the old text said "the first row of the page".
 `rmc_bodies.ksy` 147→157 rows, 124→133 fully understood, 15→14 believed, 8→10 completely
 unknown; 133+14+10 reconciles against a direct row count of the section.
+
+**Updated 2026-08-26**, when the eight undescribed GameSession (`0x2A`) methods got Kaitai bodies —
+Search, Get, Migrate, RemoveParticipants, SendInvitation, GetInvitationsReceived, AcceptInvitation
+and Abandon. Fifteen rows added: seven fully understood and eight believed to be understood.
+The split is the evidence, not a judgement of the implementation. Search, Abandon, Migrate's
+request and RemoveParticipants were parsed out of `ref/captures` and fed through the compiled
+parser — 2,908, 70, 4 and 7 bodies respectively, every one consuming its buffer exactly. Get,
+SendInvitation, GetInvitationsReceived and AcceptInvitation appear in no capture at all: the
+captures are two-console PLAY NOW sessions, which never invite anybody and never ask for a session
+they did not just find, so those four are read off `internal/services/gamesession.go` and
+`ref/acb-rdv` and say so in their own `doc:`. `session_search_result` was reused for the search and
+Get replies rather than redeclared — it is the same structure and the same client-side decoder
+(`0x14a3608`) as a contact's session, and is now noted as shared rather than
+ContactsExtensions'. `rmc_bodies.ksy` 184→199 rows, 138→145 fully understood, 39→47 believed.
 
 Counts are of table rows, not of underlying wire fields — a row that groups several fields sharing
 one piece of evidence (`result_range.offset / size`, an enum's whole named-value set) counts once,
@@ -420,6 +434,21 @@ capture behind it, `0x73`'s five reading methods have never been seen on the wir
 | `add_participants_request` | `key` / `public_participants` / `private_participants` | Fully understood | Host adds itself into public/private slots after creation; must not double-add at creation time. | `services.md` |
 | `register_urls_request` | `urls` | Fully understood | Publishes the host's connect URLs for joiners — the last step before peer-to-peer play. | `services.md`; `.ksy` |
 | `leave_session_request` | `key` | Fully understood | Which session to leave. | `services.md` |
+| `search_sessions_request` | `type_id` | Fully understood | Which kind of gathering to search — the identifier `create_session_request` stamps on a session. Measured as 1 on all 2,908 captured calls; nothing has ever distinguished two kinds. | captures (2,908 calls); `.ksy` |
+| `search_sessions_request` | `query_mode` | Fully understood | Attribute 0, lifted into the header by the client at `0x13b607c`; its parity says whether the caller already has a session. Measured as 1 (109) and 2 (2,799) and never 3 or 4, so the `base + 2 × SearchStrategy` form was only ever exercised with a zero strategy. | `0x13b607c`; captures; `play-now-lifecycle.md` |
+| `search_sessions_request` | `num_parameters` / `parameters` | Fully understood | The criteria a session must satisfy, from the SearchSession container of `quazal_types.session_attribute`. Measured: `0x6c`/`0x6b`/`0x6e`/`0x64`/`0x69`/`0x6a`/`0x70` on every call, `0x68` on 2,427, `0x67` on 1,004, and `0x6d` on exactly the 2,799 whose `query_mode` is 2 — the first measurement of the "query mode 2 only" rule. | captures (2,908 calls); `play-now-lifecycle.md` |
+| `search_sessions_response` | `num_results` / `results` | Fully understood | Every matching session, as `session_search_result`. Bytes measured are this server's, but the client decodes them at `0x14a3608` and joins what comes back. 2,653 replies: 1,857 empty, 676 with one, 120 with two — empty is the ordinary answer. | captures; `0x14a3608` |
+| `abandon_session_request` | `key` | Fully understood | Which session the caller is giving up on; the same body as `leave_session_request` and served by the same handler. 70 calls captured against LeaveSession's 9 — this is the ordinary end of a PLAY NOW attempt. | captures (70 calls); `services.md` |
+| `migrate_session_request` | `key` | Fully understood | The session being handed over. It names only the session: the caller is the successor, so an outgoing host cannot nominate anyone. | captures (4 calls) |
+| `migrate_session_response` | `key` | Believed to be understood | The key echoed back. No retail reply was ever captured — the one in the captures is this server's own — and the client's response dispatcher entry for method 4 (`0x14a3db0` jump table, method − 1) has never been disassembled, so whether it is read at all is unsettled. Shape from `ref/acb-rdv`. | `ref/acb-rdv` `GameSessionService.cs` case 4 |
+| `get_session_request` | `key` | Believed to be understood | One session by key. **Never observed** — not one call in the 62 rdv captures; a joiner already has the host's addresses from the search result it picked. Layout from the implementation and `ref/acb-rdv`. | `internal/services/gamesession.go`; `ref/acb-rdv` |
+| `get_session_response` | `session` | Believed to be understood | One session described exactly as a search describes one. Unobserved for the same reason as the request. | `internal/services/gamesession.go` |
+| `remove_participants_request` | `key` / `participants` | Fully understood | Drops principals from a session. Not the mirror of `add_participants_request`: one list, not the public/private pair, so nothing says which pool a principal was in and the server must drop from both. Seven calls captured, each naming one principal. | captures (7 calls) |
+| `send_invitation_request` | `key` / `recipients` / `message` | Believed to be understood | Who is being invited to which session, and the note that travels with it. Never captured: every capture is a PLAY NOW session between two consoles and nothing in one invites anybody. | `internal/services/gamesession.go`; `ref/acb-rdv` |
+| `get_invitations_received_request` | `session_type` / `range` | Believed to be understood | Which session type to filter on (0 meaning any, by the search header's convention) and the paging window, reusing `result_range`. Never captured. | `internal/services/gamesession.go`; `services.md` |
+| `get_invitations_received_response` | `num_invitations` / `invitations` | Believed to be understood | The caller's pending invitations, most recent first. Never captured. | `internal/services/gamesession.go` |
+| `invitation_received` | `key` / `sender_principal` / `message` / `created` | Believed to be understood | One pending invitation: which session, who sent it, the note, and when — `created` is what orders the list and nothing else is known to read it. Never captured in either direction. | `internal/services/gamesession.go` |
+| `accept_invitation_request` | `invitation` | Believed to be understood | The invitation echoed back whole to say which one was taken. Accepting only clears it; it does not join the session. Never captured. | `internal/services/gamesession.go` |
 | `get_rewards_request` | `offset` | Believed to be understood | Presumably a paging window start; only ever observed as 0. | `.ksy` ("observed as 0") |
 | `get_rewards_request` | `count` | Believed to be understood | Presumably a page size; only ever observed as 100. | `.ksy` ("observed as 100") |
 | `get_rewards_request` | `sort_expression` | Believed to be understood | How the server should order the reply; the literal `"Code"` this client always sends reads as a sort key. Name adopted 2026-08-25 from `acb-docs`' `GetRewards`. Never varied, so no server-side effect has been observed. | `.ksy` inline |
