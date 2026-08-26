@@ -264,10 +264,16 @@ An empty body falls off the end of the client's fault table with no log and no a
 rejection becomes a page that simply does nothing. `FaultNum` 26 is validation and 12 is the age
 restriction; **every other value raises a fatal dialog that exits the browser.**
 
-**A known field lands in a column of its own on `ubi_accounts`; an unknown one still lands in
-`ubi_profile` as a name/value row.** That second half is the reason `ubi_profile` still exists: the
-client can post a field no page here has implemented, and keeping it is how it gets noticed rather
-than dropped.
+**Every field lands in a column of its own on `ubi_accounts`. An unrecognised one is reported to the
+log and not stored.**
+
+There used to be a `ubi_profile` catch-all holding the unknown ones, on the grounds that the client
+can post a field no page here has implemented and losing it silently would be worse. The table is
+gone — it was the same key/value workaround as everything else in this section, and once nothing read
+it, it was a second answer waiting to disagree with the first. What replaced it is the half that
+mattered: `UpdateUbiProfile` returns the names it did not recognise and the handler logs them at
+Warn. The value does not survive; the fact that the client sent it does, which is what makes anyone
+look. An unreadable date or opt-in arrives the same way.
 
 The first half used to be the whole story, and it was a workaround for constraint 5 rather than a
 design. It cost a second read on every page, a second write path, and an RMC side that described the
@@ -282,7 +288,7 @@ the account row, so both protocols answer with one player.
 | `Email` | `ubi_accounts`, with its folded twin, because it carries the uniqueness |
 | `OptInUbisoft`, `OptInThirdParty` | their own columns, as registration writes them |
 | `Password` | a real password change, re-hashed through `auth.HashPassword` |
-| anything else | `ubi_profile`, kept rather than dropped |
+| anything else | reported to the log, not stored |
 
 Inbound, `dateOfBirth` is `dd-mm-yyyy` and names are `escape()`d. **A date that will not parse is
 left in `ubi_profile` rather than stored as a date**, because a wrong packed value is
@@ -304,12 +310,8 @@ language and two checkboxes is the whole form — which is how the same field ca
 | gender | `M` | the letter a live edit through the overlay actually posted, which is what establishes the format. The one seed that asserts something about the player rather than standing in for a missing setting |
 | first name, last name, timezone, quote | *(empty)* | the honest answer to a question the player has not been asked |
 
-`CarryProfilesToColumns` runs at `cmd/acbserver` startup and gives an account made before any of this
-the same starting values, copying any `ubi_profile` rows it already had into the columns. It never
-overwrites a column that holds a value — the condition is in the `UPDATE` rather than in a read
-followed by a write — and it leaves the old rows in place, so a mistake is recoverable. Verified
-against a copy of the live database: the five rows on the one real account arrived as columns, and a
-second run changed nothing.
+A one-time `CarryProfilesToColumns` moved the old rows into the columns at startup and was removed
+once it had run — see the note below on why that was safe here and would not be elsewhere.
 
 **Gender is the one field the two protocols still answer differently.** The column is the letter the
 overlay posts; the RMC `ACCOUNT` structure carries a `u32`, and no mapping between them is
@@ -689,6 +691,19 @@ the console, and a title being down means that title does not work rather than t
 Not built, and deliberately not built yet: there is one game, and a second one would bring its own
 questions about whether the two share an `accounts` table at all. But `enforce` is on, and the day a
 second title appears this is the row that decides whether its players can reach the store.
+
+#### A note on how freely this schema is changed
+
+The profile went from key/value rows to columns, the rows were carried over, and the carry-over and
+the old table were then deleted — all in one night. That is only defensible because of something
+worth writing down: **this database holds one operator's test data.** There is one real account. A
+migration that runs once, is verified against a copy of the live file, and is then deleted costs
+nothing here.
+
+It would be wrong anywhere else. `DROP TABLE IF EXISTS ubi_profile` sits in the schema list and runs
+on every open, so a database restored from a backup made before 2026-08-26 comes up with its profile
+rows deleted and no carry-over left to read them. If this server ever holds data anybody would miss,
+that statement and the deleted migration are the first things to reconsider.
 
 #### What retail's security actually rested on
 
