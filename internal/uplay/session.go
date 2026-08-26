@@ -11,6 +11,12 @@ import (
 // SessionPrefix is where a minted session token sits in the web service base
 // URL this server hands the overlay. It must match
 // onlineconfig.SessionPrefix.
+//
+// A path segment is the weakest carrier available and is used because it is
+// the *only* one available: the client will not return a cookie, sets no
+// headers of its own, and has no TLS. docs/accounts.md records what was tried,
+// what a better carrier would be, and why each is blocked by the client rather
+// than by this server.
 const SessionPrefix = "/s/"
 
 // sessionKey is the context key the stripped token travels under.

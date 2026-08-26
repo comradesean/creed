@@ -391,6 +391,33 @@ entirely and log in over RMC as any player they can name. The token does not mak
 against that. It makes it **correct for multiple honest players**, which is the problem it exists to
 solve.
 
+### A better carrier is wanted, and none exists
+
+The path segment works, and it is the weakest part of this design. A token in a URL is a token in
+every log line, every proxy record and every `Referer` that URL touches. This project redacts it
+centrally, refuses it at the upstream fetcher and rotates it on every launch precisely because the
+carrier cannot be made safe -- the mitigations exist to bound a leak, not to prevent one.
+
+**What would be better, in rough order of preference:**
+
+| Carrier | Why it would be better | Why it is not available |
+|---|---|---|
+| A cookie | Out of the path entirely, so out of logs and `Referer` | Ruled out by experiment -- see above. The client never initialises cellHttp's cookie subsystem |
+| An `Authorization` or custom header | Same benefit; standard; trivially rotatable | The overlay sets no request headers of its own beyond the user agent, and cannot be patched to |
+| TLS, with the token in the request rather than the path | Stops a passive listener on the LAN reading it | `UPlayBrowser.ppu.elf` has no TLS library at all -- no `SSL_CTX`, `openssl`, `sceSsl` or `TLSv1`. It sets `cellHttpClientSetSslCallback` but nothing behind it |
+| Binding the token to a live RMC session | A captured token would die when the player stops playing, forcing an attacker to be concurrent rather than patient | Possible, and not done. The two processes share only the database file, so `registerEx` would have to stamp a session row. Worth doing if this is ever exposed beyond a LAN |
+
+Every one of those except the last is blocked by the client, not by this server. The overlay cannot
+be patched into cooperating: it is a separate process whose HTTP layer is compiled into a host binary
+this project does not modify, and whose Flash layer sends a compile-time literal where an identity
+belongs.
+
+**So this stays the carrier until something changes**, and the honest summary is the one at the end
+of the previous section: the token does not make this server secure against anyone with access to
+the network. It makes it correct for multiple honest players. If that stops being the threat model --
+if this is ever put somewhere untrusted -- the RMC-session binding in the last row is the first thing
+to build, and it should be built before anything else is exposed.
+
 ### Credential edits are off by default
 
 Changing the Ubisoft password or e-mail through the overlay is refused unless
