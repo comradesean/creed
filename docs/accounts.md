@@ -414,7 +414,7 @@ carrier cannot be made safe -- the mitigations exist to bound a leak, not to pre
 | A cookie | Out of the path entirely, so out of logs and `Referer` | Ruled out by experiment -- see above. The client never initialises cellHttp's cookie subsystem |
 | An `Authorization` or custom header | Same benefit; standard; trivially rotatable | The overlay sets no request headers of its own beyond the user agent, and cannot be patched to |
 | TLS, with the token in the request rather than the path | Stops a passive listener on the LAN reading it | `UPlayBrowser.ppu.elf` has no TLS library at all -- no `SSL_CTX`, `openssl`, `sceSsl` or `TLSv1`. It sets `cellHttpClientSetSslCallback` but nothing behind it |
-| Binding the token to a live RMC session | A captured token would die when the player stops playing, forcing an attacker to be concurrent rather than patient | Possible, and not done. The two processes share only the database file, so `registerEx` would have to stamp a session row. Worth doing if this is ever exposed beyond a LAN |
+| Binding the token to a live RMC session | A captured token would die when the player stops playing, forcing an attacker to be concurrent rather than patient | **Built**, and off by default -- it observes rather than refuses until the keepalive question below is measured. See the section after this one |
 
 Every one of those except the last is blocked by the client, not by this server. The overlay cannot
 be patched into cooperating: it is a separate process whose HTTP layer is compiled into a host binary
@@ -423,9 +423,9 @@ belongs.
 
 **So this stays the carrier until something changes**, and the honest summary is the one at the end
 of the previous section: the token does not make this server secure against anyone with access to
-the network. It makes it correct for multiple honest players. If that stops being the threat model --
-if this is ever put somewhere untrusted -- the RMC-session binding in the last row is the first thing
-to build, and it should be built before anything else is exposed.
+the network. It makes it correct for multiple honest players. The RMC-session binding in the last
+row is now built, and it does not change that summary -- it expires what leaked rather than
+authenticating anybody.
 
 ### Binding the token to a live RMC session
 
@@ -510,26 +510,50 @@ overlay, strict binding reaps the session out from under a browse that is still 
 nicety becomes a functional regression. This is unmeasured. Nothing should be built on it until a
 live session answers it.
 
-#### The shape to build, if it is built
+#### What was built
 
-In the order that makes each step worth the one before it:
+`ACB_UPLAY_REQUIRE_SESSION`, taking `off`, `log` and `enforce`, **defaulting to `log`**:
 
-1. **Compare the CONNECT-claimed `PrincipalID` against the PID sealed in the ticket** -- log the
-   mismatch first, enforce afterwards, as the Still open entry already says. Binding a token to a
-   session that lets a client claim any principal at CONNECT buys much less than it appears to. This
-   is the prerequisite, not the follow-on.
-2. `internal/gateway` stamps presence -- `(principal, last_seen)`, upserted off the packet path and
-   flushed on an interval rather than per packet. This is the only new coupling between the two
-   processes, and the shared database file already carries it (constraint 3's WAL note).
-3. `UplaySessionPrincipal` requires presence within the reap threshold plus a **generous** grace --
-   minutes, not seconds -- so the answer to the measurement above cannot silently break the overlay.
-4. `ACB_UPLAY_REQUIRE_SESSION`, taking `off`, `log` and `enforce`, defaulting to `log`. Same
-   discipline as the PID comparison: see what a real console does before locking anybody out.
+| Value | What happens |
+|---|---|
+| `off` | presence is never consulted; the three original conditions decide |
+| `log` | presence is consulted, a token that would have been refused is reported at Warn, and **admitted anyway** |
+| `enforce` | such a token resolves to nobody, indistinguishable from expired or unknown, with no fallback |
 
-And the framing that survives all of it: the sentence at the end of the previous section is still
-the true one afterwards. Session binding expires what leaked; it does not authenticate anybody. For
-an untrusted deployment the higher-value control is the one that is already in place below --
-credential edits off by default, so a leaked token cannot be spent on taking the account.
+An unrecognised value parses to `off` and fails the start, so a typo can never land on the one mode
+that refuses players.
+
+`internal/gateway` already stamped when it last heard from each connection -- that is what the reaper
+reads -- so this publishes state that existed rather than tracking anything new. `presence.go` flushes
+`(principal, last_seen)` on the reaper's ten-second cadence through two nil-by-default hooks, and
+clears a row through `principalGone`, the point where a goodbye and a silence reap already converge.
+The gateway does not import `internal/store`; `cmd/acbserver` wires the closures, as constraint 3
+requires. Per-packet writes were rejected: WAL admits one writer, the Uplay server holds the same
+file open, and the read is against a window of minutes.
+
+`store.UplaySessionPrincipal` gained the fourth condition after the expiry check. Its signature did
+not change, so `internal/uplay` needed no edit.
+
+**`UplayPresenceGrace` is fifteen minutes**, and the generosity is the design rather than an
+oversight -- see the measurement above. Tighten it only once that measurement exists.
+
+**A failed presence lookup refuses nobody unless `enforce` was asked for.** This was got wrong first
+time and is worth stating: `internal/uplay` turns any error from resolution into a refused request,
+so propagating a query failure out of `log` mode would have locked every player out of the overlay
+the moment the query broke -- from the mode whose entire purpose is to refuse nobody. WAL contention
+with the game server writing the same file is the case that will actually arrive.
+
+Two things the log cannot yet tell apart, both deliberate and both cheap to change if they bite:
+a refusal under `enforce` reads in `uplayserver`'s log exactly like a genuinely expired token, since
+the reason does not travel back to the caller; and presence is recorded for the secure endpoint only,
+not the authentication one, matching `OnPrincipalGone`.
+
+#### What is still not done
+
+**The prerequisite is still the prerequisite.** The CONNECT-claimed `PrincipalID` is not yet compared
+against the PID sealed in the ticket, so `enforce` today binds a token to a session whose principal
+anyone can claim. That is the next thing to build, and it is why `enforce` is not the default even
+once the keepalive question is answered.
 
 ### Credential edits are off by default
 
