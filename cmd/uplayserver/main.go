@@ -156,6 +156,21 @@ func run(ctx context.Context) error {
 	// of the two places a ticket is trusted: the answer here is an Uplay
 	// session token, so an accepted forgery buys another player's overlay
 	// session outright.
+	// These three were one decision split three ways. Refusing to start beats
+	// ignoring them: every one of their defaults is the permissive value, so
+	// an operator who had written `enforce` would silently be running without
+	// the check.
+	if err := envflag.CheckRetired(envLookup,
+		envflag.Retired{Name: "ACB_TICKET_SIGNATURES", Replacement: npticket.EnvTicketMode,
+			Why: "it now governs every identity check rather than only the signature"},
+		envflag.Retired{Name: "ACB_CONNECT_PRINCIPAL", Replacement: npticket.EnvTicketMode,
+			Why: "the CONNECT principal check is part of the same decision"},
+		envflag.Retired{Name: "ACB_TICKET_IDENTITY", Replacement: npticket.EnvTicketMode,
+			Why: "the network-account check is part of the same decision"},
+	); err != nil {
+		return err
+	}
+
 	ticketMode, ok := npticket.ParseMode(envLookup(npticket.EnvTicketMode))
 	if !ok {
 		return fmt.Errorf("%s: %q is not off, log or enforce", npticket.EnvTicketMode,

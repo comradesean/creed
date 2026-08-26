@@ -421,3 +421,30 @@ func indexOf(haystack, needle []byte) int {
 }
 
 func containsBytes(haystack, needle []byte) bool { return indexOf(haystack, needle) >= 0 }
+
+// One setting drives every identity check, so its parser is the only place a
+// typo could quietly turn them all off -- or, worse, on.
+func TestParseModeIsTheOnlyGate(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want Mode
+		ok   bool
+	}{
+		{"", ModeOff, true},
+		{"off", ModeOff, true},
+		{"log", ModeLog, true},
+		{"enforce", ModeEnforce, true},
+		{" ENFORCE ", ModeEnforce, true},
+		{"enforced", ModeOff, false},
+		{"on", ModeOff, false},
+		{"true", ModeOff, false},
+	} {
+		got, ok := ParseMode(tc.raw)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("ParseMode(%q) = %v, %v; want %v, %v", tc.raw, got, ok, tc.want, tc.ok)
+		}
+		if !ok && got == ModeEnforce {
+			t.Errorf("ParseMode(%q) was rejected and still returned enforce", tc.raw)
+		}
+	}
+}

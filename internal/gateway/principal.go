@@ -1,15 +1,5 @@
 package gateway
 
-import "strings"
-
-// EnvConnectPrincipal names the setting that decides whether a CONNECT may
-// identify itself as a principal its ticket does not name.
-//
-// It lives here rather than in cmd/acbserver because this is where the
-// decision is applied and where the log line that names the setting is
-// written.
-const EnvConnectPrincipal = "ACB_CONNECT_PRINCIPAL"
-
 // PrincipalMode is how much authority the principal a client claims in its
 // CONNECT challenge carries, against the one this server sealed into the
 // ticket that client forwards.
@@ -37,28 +27,6 @@ const (
 	// PrincipalLog until that refusal existed.
 	PrincipalEnforce
 )
-
-// ParsePrincipalMode reads the setting's value. An empty value is the default,
-// PrincipalLog; anything unrecognised is reported as such and must fail the
-// start.
-//
-// A rejected value returns PrincipalOff rather than the default, so a caller
-// that ignores the second result cannot be handed a mode that changes who a
-// connection is over a typo.
-func ParsePrincipalMode(raw string) (PrincipalMode, bool) {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "":
-		return PrincipalLog, true
-	case "off":
-		return PrincipalOff, true
-	case "log":
-		return PrincipalLog, true
-	case "enforce":
-		return PrincipalEnforce, true
-	default:
-		return PrincipalOff, false
-	}
-}
 
 // String names the mode as the setting spells it, for logging.
 func (m PrincipalMode) String() string {

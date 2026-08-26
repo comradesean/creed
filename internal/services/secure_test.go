@@ -3,6 +3,9 @@ package services
 import (
 	"context"
 	"encoding/hex"
+	"errors"
+	"io"
+	"log/slog"
 	"net"
 	"strings"
 	"testing"
@@ -392,5 +395,118 @@ func TestNoTicketRecordsNothing(t *testing.T) {
 
 	if calls != 0 {
 		t.Errorf("recorded %d times, want none", calls)
+	}
+}
+
+// A principal is held to the network account it was first seen with.
+//
+// This is the one attack signature checking cannot catch. Nothing is forged:
+// the holder logs in under a name that is not theirs -- which Login has no way
+// to refuse, since the name is unauthenticated -- and presents their own
+// entirely genuine, correctly signed ticket. Only the account id in that
+// ticket gives them away, and only if something compares it.
+func TestAPrincipalIsHeldToItsNetworkAccount(t *testing.T) {
+	const (
+		pid   = uint32(0x10000)
+		bound = uint64(334697)
+	)
+
+	cases := []struct {
+		name    string
+		mode    IdentityMode
+		boundTo uint64
+		ticket  *npticket.Ticket
+		refused bool
+	}{
+		{
+			name:    "the same player",
+			mode:    IdentityEnforce,
+			boundTo: bound,
+			ticket:  &npticket.Ticket{OnlineID: "comradesean", AccountID: bound},
+		},
+		{
+			name:    "somebody else's genuine ticket",
+			mode:    IdentityEnforce,
+			boundTo: bound,
+			ticket:  &npticket.Ticket{OnlineID: "someone-else", AccountID: 999},
+			refused: true,
+		},
+		{
+			name:    "somebody else's genuine ticket, only logged",
+			mode:    IdentityLog,
+			boundTo: bound,
+			ticket:  &npticket.Ticket{OnlineID: "someone-else", AccountID: 999},
+		},
+		{
+			name:    "off does not look",
+			mode:    IdentityOff,
+			boundTo: bound,
+			ticket:  &npticket.Ticket{OnlineID: "someone-else", AccountID: 999},
+		},
+		{
+			// The way around the check, if it were not covered: send none.
+			name:    "a bound principal with no usable ticket",
+			mode:    IdentityEnforce,
+			boundTo: bound,
+			ticket:  nil,
+			refused: true,
+		},
+		{
+			// Trust on first use: there is nothing to hold it to yet.
+			name:    "an unbound principal binds rather than refuses",
+			mode:    IdentityEnforce,
+			boundTo: 0,
+			ticket:  &npticket.Ticket{OnlineID: "comradesean", AccountID: bound},
+		},
+		{
+			name:    "an unbound principal with no ticket",
+			mode:    IdentityEnforce,
+			boundTo: 0,
+			ticket:  nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewSecure(NewStations())
+			s.Identities = tc.mode
+			s.NPAccountFor = func(context.Context, uint32) (uint64, error) { return tc.boundTo, nil }
+
+			ctx := &rmc.Context{
+				Account: &rmc.Account{PID: pid, Name: "comradesean"},
+				Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+			}
+			err := s.holdToIdentity(ctx, pid, tc.ticket)
+
+			if tc.refused {
+				var rerr rmc.Error
+				if !errors.As(err, &rerr) || rerr.Code() != rmc.ErrCoreAccessDenied {
+					t.Fatalf("err = %v, want access denied", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("refused a registration it should have admitted: %v", err)
+			}
+		})
+	}
+}
+
+// A lookup this server could not run is not evidence that anybody is an
+// impostor, so it refuses nobody -- the same rule the Uplay presence check
+// follows.
+func TestAFailedIdentityLookupAdmits(t *testing.T) {
+	s := NewSecure(NewStations())
+	s.Identities = IdentityEnforce
+	s.NPAccountFor = func(context.Context, uint32) (uint64, error) {
+		return 0, errors.New("the database is unreachable")
+	}
+
+	ctx := &rmc.Context{
+		Account: &rmc.Account{PID: 0x10000, Name: "comradesean"},
+		Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	if err := s.holdToIdentity(ctx, 0x10000, &npticket.Ticket{AccountID: 999}); err != nil {
+		t.Fatalf("a failed lookup refused a player: %v", err)
 	}
 }

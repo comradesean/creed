@@ -243,6 +243,21 @@ func run(ctx context.Context) error {
 	// Whether the signature on a registration ticket is checked, and against
 	// whose key. Off by default, and LogStartup says so loudly: unchecked, the
 	// ticket is a self-declaration.
+	// These three were one decision split three ways. Refusing to start beats
+	// ignoring them: every one of their defaults is the permissive value, so
+	// an operator who had written `enforce` would silently be running without
+	// the check.
+	if err := envflag.CheckRetired(envLookup,
+		envflag.Retired{Name: "ACB_TICKET_SIGNATURES", Replacement: npticket.EnvTicketMode,
+			Why: "it now governs every identity check rather than only the signature"},
+		envflag.Retired{Name: "ACB_CONNECT_PRINCIPAL", Replacement: npticket.EnvTicketMode,
+			Why: "the CONNECT principal check is part of the same decision"},
+		envflag.Retired{Name: "ACB_TICKET_IDENTITY", Replacement: npticket.EnvTicketMode,
+			Why: "the network-account check is part of the same decision"},
+	); err != nil {
+		return err
+	}
+
 	ticketMode, ok := npticket.ParseMode(envLookup(npticket.EnvTicketMode))
 	if !ok {
 		return fmt.Errorf("%s: %q is not off, log or enforce", npticket.EnvTicketMode,
@@ -260,20 +275,25 @@ func run(ctx context.Context) error {
 	// connection is; enforce lets the sealed principal decide, and is only
 	// meaningful because RequestTicket refuses to seal another principal's
 	// name in the first place.
-	principals, ok := gateway.ParsePrincipalMode(envLookup(gateway.EnvConnectPrincipal))
-	if !ok {
-		return fmt.Errorf("%s: %q is not off, log or enforce", gateway.EnvConnectPrincipal,
-			envLookup(gateway.EnvConnectPrincipal))
+	// One setting governs every check that decides who a connection is: the
+	// signature on a registration ticket, whether a CONNECT may claim a
+	// principal its own ticket does not name, and whether a principal is held
+	// to the network account it was first seen with. They are three mechanisms
+	// answering one question, and an operator who wants one of them wants all
+	// three -- splitting them into three settings only invited a deployment
+	// that enforced the easy one and logged the rest.
+	principals := gateway.PrincipalOff
+	identities := services.IdentityOff
+	switch ticketMode {
+	case npticket.ModeLog:
+		principals, identities = gateway.PrincipalLog, services.IdentityLog
+	case npticket.ModeEnforce:
+		principals, identities = gateway.PrincipalEnforce, services.IdentityEnforce
 	}
-	switch principals {
-	case gateway.PrincipalEnforce:
-		log.Info("a CONNECT is identified by the principal its ticket was sealed for",
-			"setting", gateway.EnvConnectPrincipal, "mode", "enforce",
-			"note", "a claim that disagrees with the ticket loses to it, and a claim with no openable ticket behind it identifies nobody")
-	case gateway.PrincipalOff:
-		log.Warn("a CONNECT is identified by whatever principal it claims",
-			"setting", gateway.EnvConnectPrincipal, "mode", "off",
-			"note", "the ticket this server sealed is not even compared against the claim")
+	if ticketMode == npticket.ModeEnforce {
+		log.Info("identity checks are being enforced",
+			"setting", npticket.EnvTicketMode, "mode", "enforce",
+			"note", "a ticket must verify, a CONNECT is identified by the principal its ticket was sealed for, and a principal is held to the network account it was first seen with")
 	}
 
 	addr, err := envflag.ResolveAdvertise(*advertise, EnvAdvertise, envValues, *envPath, log)
@@ -467,7 +487,19 @@ func run(ctx context.Context) error {
 		// identifier is ever offered. Recording it is what gives a player an
 		// identity that outlives a change of online ID.
 		secure.LinkNPAccount = db.LinkNPAccount
+
+		// What that recorded identifier is then held to. The principal itself
+		// came from a name the client typed; the account id in a verified
+		// ticket did not, so it is the half worth trusting.
+		secure.NPAccountFor = func(ctx context.Context, principal uint32) (uint64, error) {
+			a, found, err := db.AccountByPrincipal(ctx, principal)
+			if err != nil || !found {
+				return 0, err
+			}
+			return a.NPAccount, nil
+		}
 	}
+	secure.Identities = identities
 	router.Register(secure.Service())
 	store := services.NewPersistentStore(storeDir)
 	router.Register(store.Service())

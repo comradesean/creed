@@ -49,6 +49,19 @@ type Secure struct {
 	// what this server did before there was a checker.
 	Tickets *npticket.Verifier
 
+	// NPAccountFor reports the network account a principal is already bound
+	// to, or zero when it has none yet.
+	//
+	// This is what a registration ticket is checked against: the principal
+	// came from a typed name and is not proof of anything, while the account
+	// id in a verified ticket is. Nil disables the check entirely.
+	NPAccountFor func(ctx context.Context, principal uint32) (uint64, error)
+
+	// Identities decides what happens when the two disagree. Zero is
+	// IdentityOff, so a Secure nobody configured behaves as before;
+	// cmd/acbserver sets it from ACB_TICKET_IDENTITY.
+	Identities IdentityMode
+
 	// PeerPort corrects the port in every address the client publishes. See
 	// PeerPortRemap.
 	PeerPort PeerPortRemap
@@ -151,6 +164,9 @@ func (s *Secure) registerResponse(ctx *rmc.Context, urls []*qtypes.StationURL, l
 	}
 	ctx.Logger().Info("station registered", attrs...)
 
+	if err := s.holdToIdentity(ctx, pid, ticket); err != nil {
+		return nil, err
+	}
 	s.recordNPAccount(ctx, pid, ticket)
 
 	w := qtypes.NewWriter()
@@ -158,6 +174,72 @@ func (s *Secure) registerResponse(ctx *rmc.Context, urls []*qtypes.StationURL, l
 	w.U32(station.ConnectionID)
 	w.StationURL(public)
 	return w.Bytes(), nil
+}
+
+// holdToIdentity checks the account in a registration ticket against the one
+// this principal already belongs to, and refuses the registration when they
+// disagree and the operator has asked for that.
+//
+// **Compared by account id, not by name.** recordNPAccount compares the
+// ticket's online ID against the session name, which is the right check for
+// "is this ticket describing this session" but the wrong one for identity: an
+// online ID can be changed on RPCN, while the numeric account id is what
+// survives it -- and is the reason that column exists at all.
+//
+// The first ticket a principal presents binds it. There is nothing to check
+// against before that, and a console that has been playing since before any of
+// this existed has no binding either; both bind on first sight and are held to
+// it afterwards. That is trust-on-first-use, and it is worth naming as such:
+// it does not establish who the first ticket belonged to, only that everything
+// afterwards has to be the same player.
+func (s *Secure) holdToIdentity(ctx *rmc.Context, pid uint32, ticket *npticket.Ticket) error {
+	if s.Identities == IdentityOff || s.NPAccountFor == nil || pid == 0 {
+		return nil
+	}
+
+	bound, err := s.NPAccountFor(ctx.Context(), pid)
+	if err != nil {
+		// A lookup that did not run cannot say anybody is an impostor. This
+		// server's own fault refuses nobody, the same rule the Uplay session
+		// presence check follows.
+		ctx.Logger().Error("could not read the network account a principal is bound to",
+			"principal", pid, "err", err,
+			"note", "admitted -- a failed lookup is not evidence of anything")
+		return nil
+	}
+	if bound == 0 {
+		// Nothing to hold it to yet. recordNPAccount binds it below.
+		return nil
+	}
+
+	switch {
+	case ticket == nil:
+		// No ticket, or one whose signature this server would not vouch for.
+		// A bound principal arriving without one is how the check would be
+		// stepped around, so enforcing it has to cover this too.
+		ctx.Logger().Warn("a bound principal registered without a usable ticket",
+			"principal", pid, "boundTo", bound, "peer", ctx.Peer,
+			"mode", s.Identities.String(),
+			"note", "nothing here proves this is the same player; the client has always sent a ticket, so this is unexpected")
+		if s.Identities == IdentityEnforce {
+			return rmc.Error(rmc.ErrCoreAccessDenied)
+		}
+
+	case ticket.AccountID != bound:
+		// The interesting one: a genuine, correctly signed ticket for a
+		// different player. Signature checking cannot catch this, because
+		// nothing is forged -- the holder simply logged in under a name that
+		// is not theirs, which Login has no way to refuse.
+		ctx.Logger().Warn("a ticket names a different network account than the principal is bound to",
+			"principal", pid, "boundTo", bound, "ticketAccount", ticket.AccountID,
+			"ticketName", ticket.OnlineID, "peer", ctx.Peer,
+			"mode", s.Identities.String(),
+			"note", "the principal came from a name the client typed and is not proof; the account id in a verified ticket is")
+		if s.Identities == IdentityEnforce {
+			return rmc.Error(rmc.ErrCoreAccessDenied)
+		}
+	}
+	return nil
 }
 
 // recordNPAccount stores the ticket's network account identifier against the

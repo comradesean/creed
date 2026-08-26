@@ -2,34 +2,6 @@ package gateway
 
 import "testing"
 
-// A typo must never quietly change who a connection is allowed to be.
-func TestParsePrincipalMode(t *testing.T) {
-	cases := []struct {
-		raw  string
-		want PrincipalMode
-		ok   bool
-	}{
-		{"", PrincipalLog, true},
-		{"off", PrincipalOff, true},
-		{"log", PrincipalLog, true},
-		{"enforce", PrincipalEnforce, true},
-		{"  ENFORCE  ", PrincipalEnforce, true},
-		{"Log", PrincipalLog, true},
-		{"yes", PrincipalOff, false},
-		{"1", PrincipalOff, false},
-		{"enforced", PrincipalOff, false},
-	}
-	for _, tc := range cases {
-		got, ok := ParsePrincipalMode(tc.raw)
-		if got != tc.want || ok != tc.ok {
-			t.Errorf("ParsePrincipalMode(%q) = %v, %v; want %v, %v", tc.raw, got, ok, tc.want, tc.ok)
-		}
-		if !ok && got == PrincipalEnforce {
-			t.Errorf("ParsePrincipalMode(%q) rejected the value and still returned enforce", tc.raw)
-		}
-	}
-}
-
 // The CONNECT line says where an identity came from, so an operator does not
 // have to work out whether the number beside it was established or asserted.
 func TestPrincipalSource(t *testing.T) {

@@ -19,7 +19,7 @@ import (
 // policy value, set once in .env.
 const (
 	EnvTicketKey  = "ACB_TICKET_KEY"
-	EnvTicketMode = "ACB_TICKET_SIGNATURES"
+	EnvTicketMode = "ACB_TICKET_TRUST"
 )
 
 // DefaultKeyPath is what ACB_TICKET_KEY falls back to when unset. Nothing is

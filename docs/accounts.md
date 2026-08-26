@@ -363,7 +363,7 @@ reads the field.
   Logged-and-issued from 2026-08-25 through every live session first, and the mismatch never fired:
   the console asks in the name it logged in under. `ErrCoreAccessDenied` in both cases.
 
-  The other half is built too. `ACB_CONNECT_PRINCIPAL` (`off` | `log` | `enforce`, default `log`)
+  The other half is built too, under the same setting: `ACB_TICKET_TRUST` also
   decides whether a CONNECT may identify itself as a principal its ticket does not name. **Enforcing
   means preferring the sealed principal, not refusing the connection**: a disagreement this server
   can answer correctly is not worth stranding a console over, and the claim is the half with no
@@ -378,7 +378,7 @@ reads the field.
   `0x3000` + length header, because rpcn's `TicketData::write` emits the tag and length before
   recursing. Verified independently twice, in two implementations.
 
-  `ACB_TICKET_SIGNATURES` (`off` | `log` | `enforce`, default `off`) and `ACB_TICKET_KEY` govern it,
+  `ACB_TICKET_TRUST` (`off` | `log` | `enforce`, default `off`) and `ACB_TICKET_KEY` govern it,
   and both places a ticket is trusted honour it — `RegisterEx`, and the online-config request that
   mints an Uplay session token. Go's standard library cannot do this curve: `secp224k1` is a Koblitz
   curve and `crypto/elliptic` only implements the a=-3 NIST ones, so `internal/npticket/secp224k1.go`
@@ -713,6 +713,35 @@ the console, and a title being down means that title does not work rather than t
 Not built, and deliberately not built yet: there is one game, and a second one would bring its own
 questions about whether the two share an `accounts` table at all. But `enforce` is on, and the day a
 second title appears this is the row that decides whether its players can reach the store.
+
+#### One setting, three mechanisms
+
+`ACB_TICKET_TRUST` governs all three checks that decide who a connection is, because they answer one
+question and an operator who wants one of them wants all three. Three separate settings only invited
+a deployment that enforced the easy one and logged the rest.
+
+| Mechanism | What `enforce` does |
+|---|---|
+| the signature on a PSN ticket | a ticket that is unsigned or badly signed names nobody; a retail `np` ticket is still admitted |
+| the CONNECT-claimed principal vs the sealed one | the sealed principal wins; a claim with no openable ticket identifies nobody |
+| the principal vs the account in its ticket | refuses a registration whose verified ticket names a different account, or that has no usable ticket for a principal already bound |
+
+The third is the one the other two cannot make. **A player logging in under somebody else's name and
+presenting their own entirely genuine, correctly signed ticket forges nothing** -- `Login` takes an
+unauthenticated name, so there is nothing there to refuse, and the signature is real because the
+ticket is real. Only the account id gives them away, and only if something compares it. Before this,
+`recordNPAccount` noticed the name disagreed, declined to *record* it, and let the impostor keep the
+principal for the session.
+
+The binding is **trust on first use**: the first ticket a principal presents binds it, and everything
+after has to match. That does not establish who the first ticket belonged to -- only that the
+principal cannot change hands afterwards. A lookup this server cannot run refuses nobody, the same
+rule the Uplay presence check follows: a failure of ours is not evidence against a player.
+
+`ACB_TICKET_SIGNATURES`, `ACB_CONNECT_PRINCIPAL` and `ACB_TICKET_IDENTITY` were the three settings
+this replaced, and setting any of them now **fails the start**. Ignoring them would have been worse
+than it sounds: every one of their defaults was the permissive value, so an operator who had written
+`enforce` would have been running with the check off and nothing saying so.
 
 #### A note on how freely this schema is changed
 
