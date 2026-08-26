@@ -367,11 +367,28 @@ reads the field.
   now something this server established rather than something it was told, so enforcing that
   comparison would finally mean something. It has read zero on every session, which is the evidence
   for going ahead when someone wants to.
-- **Whether an RPCN-issued ticket can be verified against a published RPCN key.** `npticket` retains
-  the signature and checks nothing, on the grounds that Sony's key is unavailable — but an RPCN
-  ticket is not signed by Sony. If RPCN's signer can be checked, the ticket stops being a name the
-  client asserts and becomes a name RPCN vouched for, which needs no TLS and no client change. See
-  the RPCN chain under [Binding the token to a live RMC session](#binding-the-token-to-a-live-rmc-session).
+- **~~Whether an RPCN-issued ticket can be verified against a published RPCN key.~~** Answered
+  2026-08-26: **yes**, and it is built. RPCN signs the ticket's body section with ECDSA on
+  **secp224k1** and ships the public half as `ticket_public.pem` in its own repository. The digest is
+  **SHA-224**, measured rather than documented — every candidate was tried against a real captured
+  ticket and only SHA-224 verified. The signed message is the body section *including* its four-byte
+  `0x3000` + length header, because rpcn's `TicketData::write` emits the tag and length before
+  recursing. Verified independently twice, in two implementations.
+
+  `ACB_TICKET_SIGNATURES` (`off` | `log` | `enforce`, default `off`) and `ACB_TICKET_KEY` govern it,
+  and both places a ticket is trusted honour it — `RegisterEx`, and the online-config request that
+  mints an Uplay session token. Go's standard library cannot do this curve: `secp224k1` is a Koblitz
+  curve and `crypto/elliptic` only implements the a=-3 NIST ones, so `internal/npticket/secp224k1.go`
+  carries its own verify-only arithmetic.
+
+  **What it does not establish**, and the reason `enforce` is not a default: the digest is per-RPCN-instance
+  configuration, so a console pointed at a private instance signing with SHA-256 reads as invalid and
+  is indistinguishable in the log from a forgery. A retail `np`-issued ticket is admitted even under
+  `enforce`, because Sony's key is unobtainable and refusing it would refuse every real console
+  instead of every forgery. And a verified ticket proves RPCN issued it, not that the connection
+  presenting it is the one it was issued to — it stays replayable within its validity window by
+  anyone who observes it, which on the Uplay path means a query string over plaintext HTTP.
+  `ACB_UPLAY_REQUIRE_SESSION` is what narrows that, and the two should be read together.
 - **Whether a *real* PS3 keeps its keepalives going while the overlay is on screen.** Measured under
   RPCS3 and answered there -- see the live measurement under [Binding the token to a live RMC
   session](#binding-the-token-to-a-live-rmc-session) -- but the console this emulates has never been
