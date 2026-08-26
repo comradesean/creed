@@ -166,20 +166,35 @@ func (s *Service) currentPrincipal(ctx context.Context) (uint32, bool, error) {
 	if s.cfg.Store == nil {
 		return 0, false, nil
 	}
-	// Whoever last proved a password, before whoever the game last logged in.
-	// Both are guesses about who is sitting there, but a sign-in is a
-	// deliberate act and a login is not.
-	principal, found, err := s.cfg.Store.SignedInPrincipal(ctx)
+
+	signedIn, signedInAt, haveSignIn, err := s.cfg.Store.SignedInPrincipalAt(ctx)
 	if err != nil {
 		return 0, false, err
 	}
-	if !found {
-		principal, found, err = s.cfg.Store.CurrentPrincipal(ctx)
-		if err != nil {
-			return 0, false, err
-		}
+	played, playedAt, havePlayed, err := s.cfg.Store.CurrentPrincipalAt(ctx)
+	if err != nil {
+		return 0, false, err
 	}
-	return principal, found, nil
+
+	switch {
+	case !haveSignIn:
+		return played, havePlayed, nil
+	case !havePlayed:
+		return signedIn, true, nil
+	}
+
+	// Whichever signal is more recent, with a sign-in winning a tie.
+	//
+	// A sign-in is a deliberate act and a login is not, so it used to win
+	// outright. That is right about the two acts and wrong about time: on a
+	// setup with more than one console, a sign-in from days ago outranked the
+	// machine playing right now, and the overlay showed the other player's
+	// units and none of this one's completed actions. Recency is the stronger
+	// signal once the two disagree by more than a session.
+	if playedAt > signedInAt {
+		return played, true, nil
+	}
+	return signedIn, true, nil
 }
 
 // write marshals a response.

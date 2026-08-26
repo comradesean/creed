@@ -209,16 +209,23 @@ func (s *Store) LinkUbiAccount(ctx context.Context, principal uint32, account in
 // user". It still assumes one console, but it assumes it about an account
 // rather than about a login.
 func (s *Store) SignedInPrincipal(ctx context.Context) (uint32, bool, error) {
-	var principal uint32
-	err := s.db.QueryRowContext(ctx,
-		`SELECT principal FROM ubi_links ORDER BY last_signin DESC, linked_at DESC LIMIT 1`).Scan(&principal)
+	principal, _, found, err := s.SignedInPrincipalAt(ctx)
+	return principal, found, err
+}
+
+// SignedInPrincipalAt is SignedInPrincipal with the time of that sign-in, so a
+// caller can weigh it against how recently someone actually played.
+func (s *Store) SignedInPrincipalAt(ctx context.Context) (principal uint32, at int64, found bool, err error) {
+	err = s.db.QueryRowContext(ctx,
+		`SELECT principal, last_signin FROM ubi_links
+		  ORDER BY last_signin DESC, linked_at DESC LIMIT 1`).Scan(&principal, &at)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, nil
+		return 0, 0, false, nil
 	}
 	if err != nil {
-		return 0, false, fmt.Errorf("store: finding the signed-in player: %w", err)
+		return 0, 0, false, fmt.Errorf("store: finding the signed-in player: %w", err)
 	}
-	return principal, true, nil
+	return principal, at, true, nil
 }
 
 // optInColumn maps the field names the overlay posts onto the account columns

@@ -652,3 +652,76 @@ func TestTheHistoryEndpointAnswersWithTheLedger(t *testing.T) {
 		t.Errorf("the history came back empty; a purchase would blank the page:\n%s", rec.Body.String())
 	}
 }
+
+// A sign-in is a deliberate act and a login is not, which is why a sign-in used
+// to decide who the overlay is looking at outright. That is right about the two
+// acts and wrong about time: on a setup with more than one console, a sign-in
+// from days ago outranked the machine playing right now, and the overlay showed
+// the other player's balance and none of this one's completed actions.
+func TestCurrentPlayerPrefersTheMoreRecentSignal(t *testing.T) {
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		name string
+		// staleSignIn signs mgnomad2 in first, then has comradesean play.
+		staleSignIn bool
+		want        string
+	}{
+		{"a stale sign-in loses to later play", true, "comradesean"},
+		{"the signed-in player wins when nothing newer happened", false, "mgnomad2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := store.Open(ctx, filepath.Join(t.TempDir(), "test.sqlite"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+
+			seen, later := int64(1000), int64(2000)
+			them, err := db.AccountFor(ctx, "mgnomad2", seen)
+			if err != nil {
+				t.Fatal(err)
+			}
+			us, err := db.AccountFor(ctx, "comradesean", seen)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// mgnomad2 is the one who signed in, always.
+			acct, err := db.CreateUbiAccount(ctx, store.UbiAccount{
+				Username: "them", Email: "them@example.com", Password: "x",
+			}, seen)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.LinkUbiAccount(ctx, them.Principal, acct.ID, seen); err != nil {
+				t.Fatal(err)
+			}
+
+			// Then, only in the stale case, comradesean plays afterwards.
+			if tc.staleSignIn {
+				if _, err := db.AccountFor(ctx, "comradesean", later); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_ = us
+
+			svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
+			principal, found, err := svc.currentPrincipal(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !found {
+				t.Fatal("no current player")
+			}
+
+			account, _, err := db.AccountByPrincipal(ctx, principal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if account.OnlineID != tc.want {
+				t.Errorf("current player is %q, want %q", account.OnlineID, tc.want)
+			}
+		})
+	}
+}
