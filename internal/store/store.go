@@ -557,23 +557,16 @@ func (s *Store) Principals(ctx context.Context) ([]uint32, error) {
 // This is the one place the server guesses at identity, and it is only sound
 // because the two processes share a machine.
 func (s *Store) CurrentPrincipal(ctx context.Context) (uint32, bool, error) {
-	principal, _, found, err := s.CurrentPrincipalAt(ctx)
-	return principal, found, err
-}
-
-// CurrentPrincipalAt is CurrentPrincipal with the time that player was last
-// seen, so a caller can weigh it against an older deliberate sign-in.
-func (s *Store) CurrentPrincipalAt(ctx context.Context) (principal uint32, at int64, found bool, err error) {
-	err = s.db.QueryRowContext(ctx,
-		`SELECT principal, last_seen FROM accounts
-		  ORDER BY last_seen DESC, first_seen DESC LIMIT 1`).Scan(&principal, &at)
+	var principal uint32
+	err := s.db.QueryRowContext(ctx,
+		`SELECT principal FROM accounts ORDER BY last_seen DESC, first_seen DESC LIMIT 1`).Scan(&principal)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, 0, false, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return 0, 0, false, fmt.Errorf("store: finding the current player: %w", err)
+		return 0, false, fmt.Errorf("store: finding the current player: %w", err)
 	}
-	return principal, at, true, nil
+	return principal, true, nil
 }
 
 // ServerKey returns a stored key, generating and saving one on first use.

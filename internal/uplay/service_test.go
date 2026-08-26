@@ -653,75 +653,42 @@ func TestTheHistoryEndpointAnswersWithTheLedger(t *testing.T) {
 	}
 }
 
-// A sign-in is a deliberate act and a login is not, which is why a sign-in used
-// to decide who the overlay is looking at outright. That is right about the two
-// acts and wrong about time: on a setup with more than one console, a sign-in
-// from days ago outranked the machine playing right now, and the overlay showed
-// the other player's balance and none of this one's completed actions.
-func TestCurrentPlayerPrefersTheMoreRecentSignal(t *testing.T) {
+// The overlay does not say who it is, so with more than one player on the
+// server there is nothing to tell them apart. Every rule tried here was a guess
+// -- and a guess that loses hands one player another player's balance and
+// completed actions. Answering nothing is correct; answering the wrong person
+// is not.
+func TestNoPlayerIsNamedWhenThereIsMoreThanOne(t *testing.T) {
 	ctx := context.Background()
 
-	for _, tc := range []struct {
-		name string
-		// staleSignIn signs mgnomad2 in first, then has comradesean play.
-		staleSignIn bool
-		want        string
-	}{
-		{"a stale sign-in loses to later play", true, "comradesean"},
-		{"the signed-in player wins when nothing newer happened", false, "mgnomad2"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			db, err := store.Open(ctx, filepath.Join(t.TempDir(), "test.sqlite"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "test.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
 
-			seen, later := int64(1000), int64(2000)
-			them, err := db.AccountFor(ctx, "mgnomad2", seen)
-			if err != nil {
-				t.Fatal(err)
-			}
-			us, err := db.AccountFor(ctx, "comradesean", seen)
-			if err != nil {
-				t.Fatal(err)
-			}
+	if _, err := db.AccountFor(ctx, "comradesean", 10); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
 
-			// mgnomad2 is the one who signed in, always.
-			acct, err := db.CreateUbiAccount(ctx, store.UbiAccount{
-				Username: "them", Email: "them@example.com", Password: "x",
-			}, seen)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := db.LinkUbiAccount(ctx, them.Principal, acct.ID, seen); err != nil {
-				t.Fatal(err)
-			}
+	// One player is not a guess: there is no one else it could be.
+	principal, found, err := svc.currentPrincipal(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found || principal == 0 {
+		t.Fatal("the only player on the server was not named")
+	}
 
-			// Then, only in the stale case, comradesean plays afterwards.
-			if tc.staleSignIn {
-				if _, err := db.AccountFor(ctx, "comradesean", later); err != nil {
-					t.Fatal(err)
-				}
-			}
-			_ = us
-
-			svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
-			principal, found, err := svc.currentPrincipal(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !found {
-				t.Fatal("no current player")
-			}
-
-			account, _, err := db.AccountByPrincipal(ctx, principal)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if account.OnlineID != tc.want {
-				t.Errorf("current player is %q, want %q", account.OnlineID, tc.want)
-			}
-		})
+	// A second arrives and the question stops having an answer.
+	if _, err := db.AccountFor(ctx, "mgnomad2", 20); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err = svc.currentPrincipal(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if found {
+		t.Error("a player was named with two on the server; that is a guess, and it can be wrong")
 	}
 }

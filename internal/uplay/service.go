@@ -175,34 +175,24 @@ func (s *Service) currentPrincipal(ctx context.Context) (uint32, bool, error) {
 		return 0, false, nil
 	}
 
-	signedIn, signedInAt, haveSignIn, err := s.cfg.Store.SignedInPrincipalAt(ctx)
-	if err != nil {
-		return 0, false, err
-	}
-	played, playedAt, havePlayed, err := s.cfg.Store.CurrentPrincipalAt(ctx)
-	if err != nil {
-		return 0, false, err
-	}
-
-	switch {
-	case !haveSignIn:
-		return played, havePlayed, nil
-	case !havePlayed:
-		return signedIn, true, nil
-	}
-
-	// Whichever signal is more recent, with a sign-in winning a tie.
+	// Answer only when there is nothing to be wrong about.
 	//
-	// A sign-in is a deliberate act and a login is not, so it used to win
-	// outright. That is right about the two acts and wrong about time: on a
-	// setup with more than one console, a sign-in from days ago outranked the
-	// machine playing right now, and the overlay showed the other player's
-	// units and none of this one's completed actions. Recency is the stronger
-	// signal once the two disagree by more than a session.
-	if playedAt > signedInAt {
-		return played, true, nil
+	// The overlay does not say who it is, so with more than one player on this
+	// server there is no way to tell which of them is asking. Every rule tried
+	// here was a guess dressed up as a decision -- the most recent sign-in, then
+	// the more recent of a sign-in and a login -- and a guess that loses serves
+	// one player another player's balance and completed actions. Returning
+	// nothing is the honest answer to a question this server cannot answer.
+	//
+	// One player is not a guess: there is no one else it could be.
+	principals, err := s.cfg.Store.Principals(ctx)
+	if err != nil {
+		return 0, false, err
 	}
-	return signedIn, true, nil
+	if len(principals) != 1 {
+		return 0, false, nil
+	}
+	return principals[0], true, nil
 }
 
 // write marshals a response.

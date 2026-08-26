@@ -322,18 +322,20 @@ with carries no identity either: `-actionscompleted="..." -lng= -gameid= -gameco
 in it. The retail service could resolve this because the overlay talked to a real Uplay account
 behind a session; this server has none on that connection.
 
-So the server infers: the most recent Ubisoft sign-in, else whoever last logged in, whichever of the
-two is more recent, with a sign-in taking a tie.
+**So the server does not guess.** It answers only when there is one player on it, because then there
+is no one else the request could be from. With two or more it reports no player and the overlay gets
+nothing.
 
-**On a setup with more than one console this is wrong and there is currently no fix for it.** Two
-consoles were observed pulling each other's profiles -- one overlay served the other player's balance
-and none of its own player's completed actions -- because the guess is global and the requests are
-indistinguishable.
+That is a deliberate regression. Two rules were tried and both were removed: the most recent Ubisoft
+sign-in, and then the more recent of a sign-in and a login. Both are guesses dressed up as decisions,
+and a guess that loses hands one player another player's balance and completed actions -- which is
+what was observed, one console served the other's profile. An overlay that shows nothing is a visible
+failure; an overlay that confidently shows someone else's account is a quiet one, and the quiet
+failure is worse.
 
-An attempt to key this on the requesting address was made and **removed deliberately**. Tying an
-account to an address is wrong on its own terms: addresses are handed out by DHCP, shared behind NAT,
-and change under a player who has done nothing. It would have traded a visible wrong answer for one
-that fails quietly and later.
+A third attempt keyed this on the address the request came from. That was removed too, and on its own
+terms: addresses are handed out by DHCP, shared behind NAT, and change under a player who has done
+nothing. Nobody ties an account to an address.
 
 What would actually solve it is a session: something the overlay carries that names its player, so a
 request identifies itself instead of being guessed at. Nothing in what the overlay sends today
