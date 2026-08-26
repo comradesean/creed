@@ -22,7 +22,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/comradesean/acb-server/internal/store"
 	"github.com/comradesean/acb-server/internal/uplay"
@@ -47,20 +46,6 @@ type Config struct {
 
 	// AuthPort is the UDP port of the authentication (PRUDP) server.
 	AuthPort uint16
-
-	// SessionCarrier selects how the Uplay session token is handed to the
-	// overlay: "both" (the default), "cookie", or "path".
-	//
-	// It exists to settle one question by elimination. The overlay's HTTP
-	// client carries libcurl's cookie engine but never returns the cookie, and
-	// there are two readings of that: the jar is switched off, or something
-	// else swallowed it. Serving "cookie" removes the path segment, so if the
-	// overlay still identifies itself the cookie works after all, and if it
-	// stops, the jar really is off.
-	//
-	// Not a knob to leave turned: "cookie" breaks identification outright if
-	// the jar is off, and "path" is what this client is known to answer to.
-	SessionCarrier string
 
 	// IdentifyUplay resolves the PSN ticket a config request carries into a
 	// session token naming the player, or returns false when it cannot.
@@ -99,10 +84,6 @@ type Service struct {
 // base URL. The overlay treats the whole base as opaque and prefixes it onto
 // every REST call, so the token comes back on each one.
 const SessionPrefix = "/s/"
-
-// SessionCookie is the cookie the session token is also offered in. It must
-// match uplay.SessionCookie.
-const SessionCookie = "UplaySession"
 
 // New builds a Service.
 func New(cfg Config, log *slog.Logger) *Service {
@@ -170,7 +151,7 @@ func (s *Service) entries(token string) []Entry {
 		// advertised URLs cannot drift from where the service actually answers:
 		// the web service base is uplay.Prefix without the "XML/" the browser
 		// appends, and the content URLs hang off uplay.ContentPrefix.
-		{Name: "uplay_WebServiceBaseUrl", Values: []string{base + s.probe() + s.sessionSegment(token) + strings.TrimSuffix(uplay.Prefix, "XML/")}},
+		{Name: "uplay_WebServiceBaseUrl", Values: []string{base + s.probe() + sessionSegment(token) + strings.TrimSuffix(uplay.Prefix, "XML/")}},
 		{Name: "uplay_PackageBaseUrl", Values: []string{base + uplay.ContentPrefix + "Packages/1.0.1/"}},
 		{Name: "uplay_DynContentBaseUrl", Values: []string{base + uplay.ContentPrefix}},
 		{Name: "uplay_DynContentSecureBaseUrl", Values: []string{base + "/"}},
@@ -196,11 +177,8 @@ func (s *Service) entries(token string) []Entry {
 // mint on this server, so this is belt and braces -- but it is also the last
 // point before the value is written into a URL that a client will echo back,
 // and a malformed one must never get that far.
-func (s *Service) sessionSegment(token string) string {
+func sessionSegment(token string) string {
 	if token == "" || !store.ValidUplaySessionToken(token) {
-		return ""
-	}
-	if s.cfg.SessionCarrier == "cookie" {
 		return ""
 	}
 	return strings.TrimSuffix(SessionPrefix, "/") + "/" + token
@@ -268,34 +246,6 @@ func (s *Service) handleGetOnlineConfig(w http.ResponseWriter, r *http.Request) 
 		s.log.ErrorContext(r.Context(), "encoding online config failed", "err", err)
 		http.Error(w, "", http.StatusInternalServerError)
 		return
-	}
-
-	// Hand the session back as a cookie as well as in the base URL.
-	//
-	// The overlay's HTTP client carries libcurl's whole cookie engine -- the
-	// jar, the parser, the domain matching, the "failed to save cookies"
-	// warning -- so a session cookie is very likely how the retail service
-	// resolved a caller it had given no identity to. It is also the better
-	// place for one: a cookie stays out of the request path, and so out of
-	// logs, out of Referer, and out of anything that records a URI.
-	//
-	// Whether the jar is actually *enabled* is not established -- libcurl only
-	// activates it when the application sets a cookie file, which is an enum
-	// and leaves no string behind. So this is offered alongside the path
-	// segment rather than instead of it, and the REST surface prefers whichever
-	// arrives. If the cookie comes back, the segment can go.
-	//
-	// No Secure attribute: this client has no TLS at all (no SSL_CTX, no
-	// openssl, no sceSsl anywhere in its binary), so marking the cookie Secure
-	// would stop it ever being sent.
-	if token != "" && s.cfg.SessionCarrier != "path" {
-		http.SetCookie(w, &http.Cookie{
-			Name:     SessionCookie,
-			Value:    token,
-			Path:     "/",
-			HttpOnly: true,
-			MaxAge:   int(store.UplaySessionTTL / time.Second),
-		})
 	}
 
 	// Mimic the original IIS response. The client is not known to care, but

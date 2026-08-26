@@ -68,7 +68,6 @@ const (
 	EnvUplayUpstream   = "ACB_UPLAY_UPSTREAM"
 	EnvUplayProbe      = "ACB_UPLAY_PROBE"
 	EnvUplayCredEdits  = "ACB_UPLAY_ALLOW_CREDENTIAL_EDITS"
-	EnvUplayCarrier    = "ACB_UPLAY_SESSION_CARRIER"
 	EnvUplayPatchVars  = "ACB_UPLAY_PATCH_VARS"
 	EnvUplayPage       = "ACB_UPLAY_PAGE"
 	EnvUplayPageAssets = "ACB_UPLAY_PAGE_ASSETS"
@@ -205,11 +204,10 @@ func run(ctx context.Context) error {
 	// arrive on the same one.
 	httpSrv := web.New(log)
 	onlineconfig.New(onlineconfig.Config{
-		Advertise:      addr,
-		AuthPort:       uint16(authPort),
-		Probe:          uplayProbe,
-		IdentifyUplay:  identifyUplay(db, log),
-		SessionCarrier: sessionCarrier(envLookup, log),
+		Advertise:     addr,
+		AuthPort:      uint16(authPort),
+		Probe:         uplayProbe,
+		IdentifyUplay: identifyUplay(db, log),
 	}, log).Mount(httpSrv.Mux())
 	uplay.New(uplay.Config{
 		Catalog:              rewardCatalog,
@@ -414,24 +412,5 @@ func allowCredentialEdits(envLookup func(string) string, log *slog.Logger) bool 
 		return true
 	default:
 		return false
-	}
-}
-
-// sessionCarrier reads how the Uplay session should be handed to the overlay.
-//
-// "both" is the default and the only setting that is safe to leave alone. The
-// other two exist to answer one question: the overlay carries libcurl's cookie
-// engine but has never returned the cookie, and "cookie" settles whether the
-// jar is off by taking the path segment away. If identification survives, the
-// cookie works; if it stops, it does not.
-func sessionCarrier(envLookup func(string) string, log *slog.Logger) string {
-	switch v := strings.ToLower(strings.TrimSpace(envLookup(EnvUplayCarrier))); v {
-	case "cookie", "path":
-		log.Warn("the uplay session is being handed over one way only",
-			"setting", EnvUplayCarrier, "carrier", v,
-			"note", "a diagnostic: cookie breaks identification if the overlay's cookie jar is off, which is what it is there to find out")
-		return v
-	default:
-		return "both"
 	}
 }
