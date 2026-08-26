@@ -446,6 +446,12 @@ type Handshake struct {
 	// see reapSilent for why that is the dividing line.
 	OnPrincipalGone func(pid uint32) (removedSomething bool)
 
+	// Principals decides whether a client may identify itself as a principal
+	// its own ticket does not name. Zero is PrincipalOff, so a Handshake
+	// nobody configured behaves as this server always did; cmd/acbserver sets
+	// it explicitly from ACB_CONNECT_PRINCIPAL.
+	Principals PrincipalMode
+
 	// ReapAfter is how long a connection may be silent before the reaper
 	// treats its client as gone. Zero selects the measured default (see
 	// reapAfterDefault); negative disables reaping entirely.
@@ -780,35 +786,62 @@ func (h *Handshake) onConnect(ctx context.Context, peer net.Addr, p *prudp.Packe
 	// 14 with a ticket, and dropping its identity left UbiAccountManagement
 	// answering with an empty account, which is as good as never signing in.
 	//
-	// identify ignores a zero principal, so an unidentified CONNECT still
-	// costs nothing here.
-	conn.identify(challenge.PrincipalID, conn.Name)
-
-	// Two observations, and neither of them changes anything. The principal
-	// above is the one the client wrote into its own challenge plaintext; the
-	// ticket body carries one this server sealed. They have never been
-	// compared, and the comparison is worth watching before it is worth
-	// enforcing -- both because enforcing could strand a working console, and
-	// because RequestTicket currently seals the source principal its caller
-	// asks for, which makes a match today evidence of consistency rather than
-	// of identity. See ticketIdentity.pid and docs/accounts.md, "Still open".
+	// Which principal this connection is, and who gets to decide.
+	//
+	// The challenge carries a principal the client wrote into its own
+	// plaintext. The ticket body carries one this server sealed at login and
+	// the client cannot alter. Where both exist they should agree, and until
+	// 2026-08-26 they were only compared and logged -- rightly, because
+	// RequestTicket sealed whatever principal its caller asked for, so a match
+	// was two client-chosen values agreeing. That is closed: a ticket is now
+	// issued only for the principal that logged in on the connection asking,
+	// so the sealed value is something this server established.
+	//
+	// **Enforcing therefore means preferring the sealed principal, not
+	// refusing the connection.** Refusing would strand a console over a
+	// disagreement this server can simply answer correctly, and the claim is
+	// the half with no evidence behind it. A console that has never disagreed
+	// -- which is every session on record -- notices nothing.
+	//
+	// The unticketed case is the one enforcement actually closes. A CONNECT
+	// with no openable ticket is decrypted with the fixed fallback key, which
+	// every client has, so a principal claimed there is asserted and nothing
+	// more. Under PrincipalEnforce it identifies nobody: the handshake still
+	// completes, because answering the challenge costs nothing and a client
+	// that is merely out of date should see a working port rather than
+	// silence, but the connection carries no identity and the calls that need
+	// one will say so.
+	identifyAs := challenge.PrincipalID
 	switch {
 	case ticket.opened && ticket.pid != 0 && challenge.PrincipalID != 0 && ticket.pid != challenge.PrincipalID:
+		if h.Principals == PrincipalEnforce {
+			identifyAs = ticket.pid
+		}
 		log.WarnContext(ctx, "CONNECT claims a principal the ticket was not sealed for",
 			"peer", peer, "vport", p.Source,
 			"claimed", challenge.PrincipalID, "sealed", ticket.pid,
-			"note", "nothing was refused: the connection is identified by the claimed value, exactly as before. This line is here to find out whether a mismatch ever happens before anything is made to depend on it")
+			"identifiedAs", identifyAs, "mode", h.principalMode(),
+			"note", "the sealed principal is the one this server issued the ticket for; the claimed one is the client's own word")
+
 	case !ticket.opened && challenge.PrincipalID != 0:
+		if h.Principals == PrincipalEnforce {
+			identifyAs = 0
+		}
 		log.WarnContext(ctx, "CONNECT claims a principal with no ticket behind it",
 			"peer", peer, "vport", p.Source,
-			"claimed", challenge.PrincipalID,
-			"ticketBody", len(payload.TicketBody), "expired", ticket.expired,
-			"note", "nothing was refused: the fixed fallback session key decrypted the challenge and the claimed value identified the connection. This is the path an unticketed client would use to assert any identity it likes, so enforcement would have to close it too, and it is expected after a restart invalidates the tickets already handed out")
+			"claimed", challenge.PrincipalID, "identifiedAs", identifyAs,
+			"ticketBody", len(payload.TicketBody), "expired", ticket.expired, "mode", h.principalMode(),
+			"note", "the fixed fallback key decrypted this, and every client has it, so the claim is asserted and nothing more -- an expired ticket reads this way too")
 	}
+
+	// identify ignores a zero principal, so an unidentified CONNECT still
+	// costs nothing here.
+	conn.identify(identifyAs, conn.Name)
 
 	log.InfoContext(ctx, "CONNECT",
 		"vport", p.Source,
 		"principal", challenge.PrincipalID, "cid", challenge.ConnectionID,
+		"principalFrom", principalSource(ticket.opened, identifyAs, ticket.pid),
 		"challenge", fmt.Sprintf("%#08x", challenge.Challenge),
 		"answer", fmt.Sprintf("%#08x", answer),
 		"ticketBody", len(payload.TicketBody), "fromTicket", ticket.opened)

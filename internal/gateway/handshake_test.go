@@ -577,6 +577,8 @@ func TestSignaturesAreKeyedByTheObservedPort(t *testing.T) {
 // challenge. These cases pin down what the comparison observes -- and, just
 // as importantly, that it observes only: every row must identify exactly as
 // it did before the comparison existed.
+// Under PrincipalLog the comparison changes nothing about who a connection
+// is. TestConnectPrincipalEnforced covers the mode that does.
 func TestConnectPrincipalIsComparedAgainstTheSealedOne(t *testing.T) {
 	const (
 		sealedPID = uint32(0x10001)
@@ -644,6 +646,139 @@ func TestConnectPrincipalIsComparedAgainstTheSealedOne(t *testing.T) {
 			var buf bytes.Buffer
 			codec := prudp.NewCodec("HgBfd54p", []byte("CD&ML"))
 			h := NewHandshake(codec, slog.New(slog.NewTextHandler(&buf, nil)))
+			h.Principals = PrincipalLog
+
+			sealer, err := auth.NewSealer()
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.Sealer = sealer
+
+			var payload []byte
+			switch {
+			case tc.noChallenge:
+			case tc.ticketed:
+				key := bytes.Repeat([]byte{0x5A}, auth.SessionKeyLen)
+				body, err := sealer.Seal(&auth.ServiceData{
+					PID:        sealedPID,
+					SessionKey: key,
+					Expires:    time.Now().Add(auth.TicketLifetime),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				payload = buildTicketedConnectPayload(t, key, body, tc.claimed, wantCID, challenge)
+			default:
+				payload = buildConnectPayload(t, h.SessionKey, tc.claimed, wantCID, challenge)
+			}
+
+			raw, err := codec.Encode(&prudp.Packet{
+				Source:  prudp.VPort{Type: prudp.StreamRVSec, Port: 15},
+				Dest:    prudp.VPort{Type: prudp.StreamRVSec, Port: 1},
+				Type:    prudp.TypeConnect,
+				Flags:   prudp.FlagNeedAck | prudp.FlagHasSize,
+				Payload: payload,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := codec.Decode(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			rec := &recorder{}
+			if err := h.HandlePacket(t.Context(), rec, testPeer(), p); err != nil {
+				t.Fatalf("HandlePacket: %v", err)
+			}
+			// Answering the client is not negotiable whatever the comparison
+			// saw, so it is asserted on every row rather than in one of them.
+			if len(rec.sent) != 1 {
+				t.Fatalf("sent %d replies, want 1", len(rec.sent))
+			}
+			if got := h.Registry.Get(testPeer()).PrincipalID; got != tc.wantPID {
+				t.Errorf("identified as %#x, want %#x -- the comparison must not change who the connection is", got, tc.wantPID)
+			}
+
+			logged := buf.String()
+			for _, line := range []string{
+				"CONNECT claims a principal the ticket was not sealed for",
+				"CONNECT claims a principal with no ticket behind it",
+			} {
+				want := line == tc.wantWarn
+				if got := strings.Contains(logged, line); got != want {
+					t.Errorf("%q logged = %v, want %v\n%s", line, got, want, logged)
+				}
+			}
+			if tc.wantWarn != "" && !strings.Contains(logged, "level=WARN") {
+				t.Errorf("the observation was not logged at Warn:\n%s", logged)
+			}
+		})
+	}
+}
+
+func TestConnectPrincipalEnforced(t *testing.T) {
+	const (
+		sealedPID = uint32(0x10001)
+		wantCID   = uint32(5)
+		challenge = uint32(0x0BADF00D)
+	)
+
+	cases := []struct {
+		name        string
+		ticketed    bool
+		claimed     uint32
+		noChallenge bool
+		wantWarn    string
+		wantPID     uint32
+	}{
+		{
+			name:     "the claim matches the ticket",
+			ticketed: true,
+			claimed:  sealedPID,
+			wantPID:  sealedPID,
+		},
+		{
+			// The half this mode exists for: the sealed principal is the one
+			// this server issued the ticket for, and it wins.
+			name:     "a claim the ticket does not name loses to the ticket",
+			ticketed: true,
+			claimed:  0x20002,
+			wantWarn: "CONNECT claims a principal the ticket was not sealed for",
+			wantPID:  sealedPID,
+		},
+		{
+			// The other half: the fallback key is one every client has, so a
+			// principal claimed on it is asserted and nothing more.
+			name:     "a claim with no ticket behind it identifies nobody",
+			claimed:  0x30003,
+			wantWarn: "CONNECT claims a principal with no ticket behind it",
+			wantPID:  0,
+		},
+		{
+			name:    "no claim, no ticket",
+			claimed: 0,
+			wantPID: 0,
+		},
+		{
+			name:     "no claim, but a ticket",
+			ticketed: true,
+			claimed:  0,
+			wantPID:  0,
+		},
+		{
+			name:        "the telemetry CONNECT carries no challenge at all",
+			noChallenge: true,
+			wantPID:     0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			codec := prudp.NewCodec("HgBfd54p", []byte("CD&ML"))
+			h := NewHandshake(codec, slog.New(slog.NewTextHandler(&buf, nil)))
+			h.Principals = PrincipalEnforce
 
 			sealer, err := auth.NewSealer()
 			if err != nil {

@@ -363,10 +363,13 @@ reads the field.
   Logged-and-issued from 2026-08-25 through every live session first, and the mismatch never fired:
   the console asks in the name it logged in under. `ErrCoreAccessDenied` in both cases.
 
-  What remains is the other half: **the CONNECT comparison still only logs.** The sealed principal is
-  now something this server established rather than something it was told, so enforcing that
-  comparison would finally mean something. It has read zero on every session, which is the evidence
-  for going ahead when someone wants to.
+  The other half is built too. `ACB_CONNECT_PRINCIPAL` (`off` | `log` | `enforce`, default `log`)
+  decides whether a CONNECT may identify itself as a principal its ticket does not name. **Enforcing
+  means preferring the sealed principal, not refusing the connection**: a disagreement this server
+  can answer correctly is not worth stranding a console over, and the claim is the half with no
+  evidence behind it. A claim with no openable ticket behind it identifies nobody -- that CONNECT was
+  decrypted with the fixed fallback key every client has, so the claim is asserted and nothing more,
+  and an expired ticket reads the same way.
 - **~~Whether an RPCN-issued ticket can be verified against a published RPCN key.~~** Answered
   2026-08-26: **yes**, and it is built. RPCN signs the ticket's body section with ECDSA on
   **secp224k1** and ships the public half as `ticket_public.pem` in its own repository. The digest is

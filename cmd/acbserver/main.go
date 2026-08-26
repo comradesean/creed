@@ -255,6 +255,27 @@ func run(ctx context.Context) error {
 	}
 	tickets.LogStartup(log, ticketKeyPath)
 
+	// Whether a client may identify itself at CONNECT as a principal its own
+	// ticket does not name. Defaults to log, which changes nothing about who a
+	// connection is; enforce lets the sealed principal decide, and is only
+	// meaningful because RequestTicket refuses to seal another principal's
+	// name in the first place.
+	principals, ok := gateway.ParsePrincipalMode(envLookup(gateway.EnvConnectPrincipal))
+	if !ok {
+		return fmt.Errorf("%s: %q is not off, log or enforce", gateway.EnvConnectPrincipal,
+			envLookup(gateway.EnvConnectPrincipal))
+	}
+	switch principals {
+	case gateway.PrincipalEnforce:
+		log.Info("a CONNECT is identified by the principal its ticket was sealed for",
+			"setting", gateway.EnvConnectPrincipal, "mode", "enforce",
+			"note", "a claim that disagrees with the ticket loses to it, and a claim with no openable ticket behind it identifies nobody")
+	case gateway.PrincipalOff:
+		log.Warn("a CONNECT is identified by whatever principal it claims",
+			"setting", gateway.EnvConnectPrincipal, "mode", "off",
+			"note", "the ticket this server sealed is not even compared against the claim")
+	}
+
 	addr, err := envflag.ResolveAdvertise(*advertise, EnvAdvertise, envValues, *envPath, log)
 	if err != nil {
 		return err
@@ -747,7 +768,7 @@ func run(ctx context.Context) error {
 
 	return startEndpoints(ctx, log, addr, rc4Key, authPortNum, rdvPortNum, *fragDelay,
 		sealer, router, capAuth, capRDV, &rdvHandshake, &rdvResponder, reapAfter, principalGone,
-		recordPresence, clearPresence)
+		recordPresence, clearPresence, principals)
 }
 
 // registeredAccount is the Registered hook: the account row as protocol 0x1D
@@ -1256,7 +1277,8 @@ func startEndpoints(ctx context.Context, log *slog.Logger, addr, rc4Key string,
 	authPortNum, rdvPortNum uint, fragDelay time.Duration, sealer *auth.Sealer, router *rmc.Router,
 	capAuth, capRDV *gateway.Capture, rdvHandshake **gateway.Handshake, rdvResponder *gateway.Responder,
 	reapAfter time.Duration, principalGone func(pid uint32) bool,
-	recordPresence func(context.Context, []gateway.Presence), clearPresence func(context.Context, uint32)) error {
+	recordPresence func(context.Context, []gateway.Presence), clearPresence func(context.Context, uint32),
+	principals gateway.PrincipalMode) error {
 	newCodec := func() *prudp.Codec {
 		c := prudp.NewCodec(accessKey, []byte(rc4Key))
 		return c
@@ -1279,6 +1301,7 @@ func startEndpoints(ctx context.Context, log *slog.Logger, addr, rc4Key string,
 		h.Config = svcCfg
 		h.LocalPort = localPort
 		h.ReapAfter = reapAfter
+		h.Principals = principals
 		return h
 	}
 
