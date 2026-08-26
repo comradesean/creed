@@ -64,6 +64,31 @@ const (
 	// the rewards GetRewards then reports to the game.
 	MethodUplayWinUnknown7 = 7
 
+	// MethodUplayWinSetActionCompleted is the game reporting one action the
+	// player has just finished, the moment it happens.
+	//
+	// Observed for the first time on 2026-08-25, when a player completed a
+	// first-time Uplay action during single player. Until then this server had
+	// never seen a completion arrive at all, and docs/uplay.md said so: the
+	// report existed in this service family and had simply never been provoked.
+	// This is it.
+	//
+	// The body is two strings and nothing else:
+	//
+	//	0200 3100           "1"
+	//	0600 656e2d5553 00  "en-US"
+	//
+	// -- an action code and a culture. One code, not a list, which is what
+	// separates it from SetActionsCompleted (9): that one re-announces the
+	// whole completed set at every login, this one reports a single new
+	// completion as it is earned.
+	//
+	// **It is answered with the action, not with nothing.** The reply reader
+	// wants one UplayAction; this server returned an RMC error for it until
+	// now, which is the shape a client is least likely to handle on a call it
+	// makes at the moment of an unlock.
+	MethodUplayWinSetActionCompleted = 8
+
 	// MethodUplayWinSetActionsCompleted is how the game tells the server which
 	// Uplay actions the player has already completed. It is asked by the game
 	// rather than the overlay, on the secure port during the boot sequence,
@@ -255,6 +280,7 @@ func (u *UplayWin) Service() *rmc.Service {
 		Methods: map[uint32]rmc.MethodHandler{
 			MethodUplayWinGetRewards:          u.getRewards,
 			MethodUplayWinUnknown7:            u.unknown7,
+			MethodUplayWinSetActionCompleted:  u.setActionCompleted,
 			MethodUplayWinSetActionsCompleted: u.setActionsCompleted,
 			MethodUplayWinGetUserToken:        u.unknown11,
 		},
@@ -336,6 +362,80 @@ func (u *UplayWin) actions(ctx *rmc.Context) []UplayAction {
 		return u.Actions
 	}
 	return completed
+}
+
+// setActionCompleted records one action the player has just earned and answers
+// with that action.
+//
+// The reply is a single UplayAction -- the same element the list methods write,
+// without the list header. Answering with the action the client just named,
+// marked completed, is the reply its reader is shaped for.
+//
+// An unknown code is still answered rather than refused. The catalogue this
+// server serves is not authoritative -- its action names are invented, and only
+// the codes are recovered -- so a code we do not recognise is more likely to be
+// a gap here than a fault in the client, and an error reply to the call a
+// player makes at the moment of an unlock is the worst time to find out.
+func (u *UplayWin) setActionCompleted(ctx *rmc.Context, req *rmc.Message) ([]byte, error) {
+	r := qtypes.NewReader(req.Body)
+	code, err := r.String()
+	if err != nil {
+		return nil, fmt.Errorf("reading the action code: %w", err)
+	}
+	culture, _ := r.String()
+
+	credited := 0
+	if u.CompleteActions != nil && code != "" {
+		if credited, err = u.CompleteActions(ctx.Context(), ctx.Account, []string{code}); err != nil {
+			ctx.Logger().Error("could not record a completed uplay action",
+				"peer", ctx.Peer, "code", code, "err", err)
+			credited = 0
+		}
+	}
+
+	// Answer with the catalogue's entry for that code, marked completed. A code
+	// with no entry is answered with the bare code, which is still a
+	// well-formed action.
+	answer := UplayAction{Code: code, Platforms: []UplayActionPlatform{{
+		PlatformCode: "PS3", Completed: true,
+	}}}
+	known := false
+	for _, a := range u.actions(ctx) {
+		if a.Code == code {
+			answer = a
+			known = true
+			for i := range answer.Platforms {
+				answer.Platforms[i].Completed = true
+			}
+			if len(answer.Platforms) == 0 {
+				answer.Platforms = []UplayActionPlatform{{PlatformCode: "PS3", Completed: true}}
+			}
+			break
+		}
+	}
+
+	ctx.Logger().Info("uplay action completed",
+		"peer", ctx.Peer, "code", code, "culture", culture,
+		"known", known, "newlyCredited", credited, "name", answer.Name)
+
+	return writeUplayAction(answer), nil
+}
+
+// writeUplayAction writes one action, the element the list methods repeat.
+func writeUplayAction(a UplayAction) []byte {
+	w := qtypes.NewWriter()
+	w.String(a.Code)
+	w.String(a.Name)
+	w.String(a.Description)
+	w.U32(a.Value)
+	w.String(a.GameCode)
+	w.ListLen(len(a.Platforms))
+	for _, p := range a.Platforms {
+		w.String(p.PlatformCode)
+		w.Bool(p.Completed)
+		w.String(p.Unknown)
+	}
+	return w.Bytes()
 }
 
 // writeUplayActions writes the action list methods 7 and 9 share.

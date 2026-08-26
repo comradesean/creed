@@ -399,3 +399,114 @@ func TestSetActionsCompletedRecordsWhatTheGameReports(t *testing.T) {
 		}
 	}
 }
+
+// The captured SetActionCompleted body: the action code the player just
+// earned, then the culture. Taken verbatim from the first one this server ever
+// saw, on 2026-08-25.
+const capturedSetActionCompleted = "020031000600656e2d555300"
+
+// The reply is one action, not a list, and it is answered rather than refused.
+// This is the call a player makes at the moment of an unlock; returning an RMC
+// error for it is what this server did until the call was finally observed.
+func TestSetActionCompletedRecordsAndAnswersWithTheAction(t *testing.T) {
+	var got []string
+	u := NewUplayWin()
+	u.Actions = []UplayAction{{
+		Code: "1", Name: "Welcome to the Brotherhood", Value: 20,
+		Platforms: []UplayActionPlatform{{PlatformCode: "PS3", Completed: false}},
+	}}
+	u.CompleteActions = func(_ context.Context, _ *rmc.Account, codes []string) (int, error) {
+		got = codes
+		return len(codes), nil
+	}
+
+	body, err := hex.DecodeString(capturedSetActionCompleted)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	router := rmc.NewRouter()
+	router.Register(u.Service())
+	out, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: 0x10000}}, &rmc.Message{
+		Protocol: rmc.ProtoUplayWin, MethodID: MethodUplayWinSetActionCompleted,
+		IsRequest: true, CallID: 51, Body: body,
+	})
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+
+	if len(got) != 1 || got[0] != "1" {
+		t.Errorf("recorded %v, want the single code [1]", got)
+	}
+
+	r := qtypes.NewReader(out)
+	code, err := r.String()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != "1" {
+		t.Errorf("replied about %q, want the code the client named", code)
+	}
+	name, _ := r.String()
+	if name != "Welcome to the Brotherhood" {
+		t.Errorf("name = %q, want the catalogue entry", name)
+	}
+	if _, err := r.String(); err != nil { // description
+		t.Fatal(err)
+	}
+	value, _ := r.U32()
+	if value != 20 {
+		t.Errorf("value = %d, want 20", value)
+	}
+	if _, err := r.String(); err != nil { // gameCode
+		t.Fatal(err)
+	}
+	n, err := r.ListLen()
+	if err != nil || n != 1 {
+		t.Fatalf("platforms = %d (%v), want 1", n, err)
+	}
+	if _, err := r.String(); err != nil { // platformCode
+		t.Fatal(err)
+	}
+	done, err := r.Bool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !done {
+		t.Error("the action came back not completed; the client just said it was")
+	}
+	if _, err := r.String(); err != nil { // specific key
+		t.Fatal(err)
+	}
+	if r.Remaining() != 0 {
+		t.Errorf("%d bytes left over -- the reply is one action, not a list", r.Remaining())
+	}
+}
+
+// A code the catalogue does not carry is still answered. Its action names are
+// invented and only the codes are recovered, so an unknown code is more likely
+// a gap here than a fault in the client.
+func TestSetActionCompletedAnswersAnUnknownCode(t *testing.T) {
+	u := NewUplayWin()
+	u.Actions = nil
+
+	body, err := hex.DecodeString(capturedSetActionCompleted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := rmc.NewRouter()
+	router.Register(u.Service())
+	out, err := router.Dispatch(&rmc.Context{Account: &rmc.Account{PID: 0x10000}}, &rmc.Message{
+		Protocol: rmc.ProtoUplayWin, MethodID: MethodUplayWinSetActionCompleted,
+		IsRequest: true, CallID: 51, Body: body,
+	})
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if len(out) == 0 {
+		t.Fatal("answered with nothing")
+	}
+	if code, _ := qtypes.NewReader(out).String(); code != "1" {
+		t.Errorf("replied about %q, want the code the client named", code)
+	}
+}

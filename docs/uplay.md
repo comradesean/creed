@@ -1394,13 +1394,35 @@ made once and the call reports how many it was the first to credit.
 which action is not established** — the four are numbered in the order they already sat in, which is
 a guess — and the names, descriptions and awards in that file remain invented.
 
+### Observed at last: `SetActionCompleted`, method 8
+
+**2026-08-25.** A player completed a first-time Uplay action in single player and the call finally
+arrived:
+
+```
+call=UplayWin.method8  body=020031000600656e2d555300
+                              ^ "1"      ^ "en-US"
+```
+
+An action code and a culture, one code and not a list. That is the real-time report -- the game
+saying "this was just earned" at the moment it happens -- as distinct from method 9, which
+re-announces the whole completed set at every login. Both exist, and both are now answered.
+
+Until this call was seen, this server returned an RMC error for it. That is the shape a client is
+least likely to handle on the call it makes at the instant of an unlock, and the session it appeared
+in had been crashing repeatedly.
+
+**It also confirms the action code mapping.** The player was completing the first sequence, and the
+code sent was `"1"` -- which is what `catalog.json` had guessed for it, positionally, when the four
+recovered codes were put in the order the entries already sat in. That guess is now evidence for at
+least the first entry.
+
+The reply is a single `UplayAction`, the same element the list methods repeat without the list
+header, answered with the named action marked completed. An unknown code is still answered rather
+than refused: the catalogue's action *names* are this project's invention and only the codes are
+recovered, so a code we do not carry is likelier to be a gap here than a fault in the client.
+
 ### What is still unobserved
 
-A completion arriving for the *first* time. Every capture shows the same single code, so nothing has
-been seen to move. Two things would confirm the loop end to end: a code appearing in method 9 that
-was not there before, and the overlay's `SetAchievementCompleted`, which has still fired **zero**
-times. Completing a first-time Uplay action on the console and watching both logs is the experiment.
-
-The other channel worth watching at the same time is [`SinglePlayerStats`](services.md), `0x65`
-`WritePlayerStats`: it is the only call on which the single-player game reports its own progress, and
-if any action is derived server-side rather than reported, that is what it would be derived from.
+The overlay's `SetAchievementCompleted` over REST, still at zero calls. Now that the game reports
+completions over RMC, that path may simply be the PC one and never fire here.
