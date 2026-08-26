@@ -299,6 +299,15 @@ Inbound, `dateOfBirth` is `dd-mm-yyyy` and names are `escape()`d.
   ticket's account ID in scope and merely logs them.
 - **The CONNECT-claimed `PrincipalID` is never compared against the PID sealed in the ticket.** Log the
   mismatch before enforcing it; enforcing first could strand a working console.
+- **Whether an RPCN-issued ticket can be verified against a published RPCN key.** `npticket` retains
+  the signature and checks nothing, on the grounds that Sony's key is unavailable — but an RPCN
+  ticket is not signed by Sony. If RPCN's signer can be checked, the ticket stops being a name the
+  client asserts and becomes a name RPCN vouched for, which needs no TLS and no client change. See
+  the RPCN chain under [Binding the token to a live RMC session](#binding-the-token-to-a-live-rmc-session).
+- **Whether the client's keepalives continue while the Uplay overlay is on screen.** The reaper drops
+  a connection after sixty seconds of silence. If the game stops pinging while the overlay is up, any
+  strict binding of the session token to a live RMC session reaps a browse that is still going. This
+  has to be measured on a live session before that binding is built.
 - **Whether the failure message actually reaches the screen.** Both fixes above are traced as far as
   the event the overlay posts — the problem-code path to `0x115384`, the sign-in refusal to the
   formatter at `0x13C9E8`. That the posted event is what the sole `UPlayMessageBox` raiser at
@@ -417,6 +426,103 @@ of the previous section: the token does not make this server secure against anyo
 the network. It makes it correct for multiple honest players. If that stops being the threat model --
 if this is ever put somewhere untrusted -- the RMC-session binding in the last row is the first thing
 to build, and it should be built before anything else is exposed.
+
+### Binding the token to a live RMC session
+
+The last row of that table is the only entry not blocked by the client, so it is the one that gets
+built if this ever leaves a LAN. What it is worth, and what it is not, is written down here rather
+than left to be rediscovered.
+
+**It bounds a leak. It is not authentication, and it cannot become authentication**, because there is
+nothing authenticated to bind *to*. The RMC session's identity is asserted by the client at every
+layer this server can see:
+
+| Layer | What establishes identity | What checks it |
+|---|---|---|
+| `Authentication.Login` | a name the client types | nothing -- an unseen name mints a principal |
+| the Quazal transport | a ticket key from a compile-time placeholder plus the principal ID | nothing about the player (constraint 4) |
+| `Secure.RegisterEx` | a PlayStation Network ticket | nothing -- `describeLogin` decodes and logs it, and says so |
+| CONNECT | a claimed `PrincipalID` | nothing -- the ticket's sealed PID is never compared, see Still open |
+
+So "bound to a live RMC session" reads, in full, as "bound to a session whose identity anyone on the
+network can claim". Chaining an unverified assertion to a second unverified assertion does not
+produce a verified one. An attacker who can take a token off the wire already has a cheaper route:
+open a connection, `Login` under the player's name, fetch the online config, and be minted a token of
+their own. Session binding puts nothing at all in front of that attacker.
+
+#### What it does buy, precisely
+
+One attacker, and a real one: **the patient, non-concurrent one.** Somebody who reads a token out of
+a proxy record, a `Referer`, or an archived capture, weeks after the console that made it was
+switched off. Today that token lives until `store.UplaySessionTTL` -- twelve hours -- or until the
+next launch re-mints. Binding shrinks it to *while the console is actually connected*.
+
+That aims at the right thing. The path segment's whole weakness is that it leaks into durable
+records, and this is the mitigation that expires what leaked. It also hands over revocation on
+disconnect for free, and gives one obvious place to notice a token arriving from a second address.
+It does not make the carrier safe, and it stops nobody who is on the LAN at the time.
+
+#### The RPCN chain, and where it actually breaks
+
+The honest version of "the authentication is the RPCN login" is that **for an honest client it is
+true, and this server cannot tell an honest client from any other.** The chain is real: a player logs
+in to RPCN, RPCN issues a ticket naming them, `npticket` reads `AccountID` out of it,
+`AccountByNPAccount` resolves that to a principal, and `ubi_links` resolves the principal to the
+Ubisoft account whose progress this all exists to protect. Nothing in that chain is invented. Online
+IDs are exclusive within one RPCN instance, so the name in a genuine ticket is not one a second
+player could have registered.
+
+Two things break it, and only the first is about encryption:
+
+1. **The signature is retained and never checked** (`npticket.Ticket.Signature`). A ticket is
+   therefore an assertion, not a credential, and a hand-made one is indistinguishable from an issued
+   one. Whether an RPCN-issued ticket could be verified against a published RPCN key is **not
+   established and is worth establishing** -- it would upgrade the HTTP side of this from "a name the
+   client asserts" to "a name RPCN vouched for", which is a genuine step up and does not depend on
+   TLS. It would still not bind a client to *one* RPCN instance.
+2. **The RMC side never presents a ticket at all.** `Login` takes a name. So even a fully verified
+   ticket on the HTTP side would be walked around by the other door, which is wide open and is where
+   the progress actually lives.
+
+Which is the useful correction to "this is the most secure we can make this path": **it is, and the
+path is not the weak one.** Hardening the overlay's carrier past where it already stands has sharply
+diminishing returns while `Authentication.Login` accepts a bare name. Plaintext HTTP is a real
+exposure, but it is not the reason an attacker gets in; it is only the reason they need not bother
+logging in.
+
+#### The measurement that has to come first
+
+The token is minted at the online config fetch, which happens **before any login exists** --
+`cmd/uplayserver/main.go` says so where it handles the not-found case. The overlay then runs as a
+separate process from the game. So:
+
+**Do the client's keepalives continue while the overlay is on screen?** The reaper drops a connection
+after sixty seconds of silence, measured against a ten-second keepalive and a worst observed live gap
+of 20.02 s (`internal/gateway/reap.go`). If the game stops pinging while the player browses the
+overlay, strict binding reaps the session out from under a browse that is still going, and a security
+nicety becomes a functional regression. This is unmeasured. Nothing should be built on it until a
+live session answers it.
+
+#### The shape to build, if it is built
+
+In the order that makes each step worth the one before it:
+
+1. **Compare the CONNECT-claimed `PrincipalID` against the PID sealed in the ticket** -- log the
+   mismatch first, enforce afterwards, as the Still open entry already says. Binding a token to a
+   session that lets a client claim any principal at CONNECT buys much less than it appears to. This
+   is the prerequisite, not the follow-on.
+2. `internal/gateway` stamps presence -- `(principal, last_seen)`, upserted off the packet path and
+   flushed on an interval rather than per packet. This is the only new coupling between the two
+   processes, and the shared database file already carries it (constraint 3's WAL note).
+3. `UplaySessionPrincipal` requires presence within the reap threshold plus a **generous** grace --
+   minutes, not seconds -- so the answer to the measurement above cannot silently break the overlay.
+4. `ACB_UPLAY_REQUIRE_SESSION`, taking `off`, `log` and `enforce`, defaulting to `log`. Same
+   discipline as the PID comparison: see what a real console does before locking anybody out.
+
+And the framing that survives all of it: the sentence at the end of the previous section is still
+the true one afterwards. Session binding expires what leaked; it does not authenticate anybody. For
+an untrusted deployment the higher-value control is the one that is already in place below --
+credential edits off by default, so a leaked token cannot be spent on taking the account.
 
 ### Credential edits are off by default
 
