@@ -653,16 +653,18 @@ def test_telemetry_is_wanted(menu: Menu) -> None:
 # The Ubisoft account
 
 
-def test_nobody_has_an_account(menu: Menu) -> None:
+def test_every_player_is_said_to_have_a_linked_account(menu: Menu) -> None:
     menu.sign_in()
     reply = menu.ask(GetAccount(), GetAccountReply)
     account_id = "00010000-0000-4000-8000-000000010000"
-    assert reply == GetAccountReply(account=UbiAccount(account_id=account_id), exists=False)
+    account = UbiAccount(account_id=account_id, username="testplayer1")
+    assert reply == GetAccountReply(account=account, exists=True)
 
 
 def test_a_client_that_is_not_signed_in_gets_an_account_too(menu: Menu) -> None:
-    account = menu.ask(GetAccount(), GetAccountReply).account
-    assert account.account_id == "00000000-0000-4000-8000-000000000000"
+    reply = menu.ask(GetAccount(), GetAccountReply)
+    account_id = "00000000-0000-4000-8000-000000000000"
+    assert reply == GetAccountReply(account=UbiAccount(account_id=account_id), exists=True)
 
 
 def test_signing_in_to_an_account_is_refused(menu: Menu) -> None:

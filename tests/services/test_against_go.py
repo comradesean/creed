@@ -92,13 +92,11 @@ DIFFERENCES: dict[type[Reply], dict[str, str]] = {
         "npids": "the Go server knew no names on the secure port until 15771df",
     },
     GetAccountReply: {
-        "account.username": _ACCOUNT,
         "account.status.basic_status": _ACCOUNT,
         "account.email": _ACCOUNT,
         "account.country_code": _ACCOUNT,
         "account.opt_in": _ACCOUNT,
         "account.third_party_opt_in": _ACCOUNT,
-        "exists": _ACCOUNT,
     },
 }
 

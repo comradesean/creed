@@ -1,4 +1,7 @@
-"""Protocol 0x1D: the Ubisoft account. There are none yet, and that is what each call says.
+"""Protocol 0x1D: the Ubisoft account.
+
+No accounts are kept yet. Every player is said to have one, and signing in to one or making one
+is refused.
 
 A call here without a reply stops the client, so every one has a handler.
 """
@@ -46,10 +49,17 @@ class AccountService(Service):
 
     @handles(GetAccount)
     def get_account(self, request: GetAccount, caller: Caller) -> GetAccountReply:
-        """The id is made from the principal; the overlay gives it back in its web requests."""
+        """Says that an account is linked, with the player's name as its username.
+
+        False sends the console to the link app, the overlay's sign-in screen (UPlayBrowser.ppu.elf
+        1.0 0x13bb0c), and no overlay is served yet. Step 4 answers from the stored accounts.
+        The id is made from the principal; the overlay gives it back in its web requests.
+        """
         pid = caller.principal
-        account = UbiAccount(account_id=f"{pid:08x}-0000-4000-8000-{pid:012x}")
-        return GetAccountReply(account=account, exists=False)
+        account = UbiAccount(
+            account_id=f"{pid:08x}-0000-4000-8000-{pid:012x}", username=caller.name
+        )
+        return GetAccountReply(account=account, exists=True)
 
     @handles(LinkAccount)
     def link_account(self, request: LinkAccount, caller: Caller) -> LinkAccountReply:
