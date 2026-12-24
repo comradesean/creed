@@ -1,5 +1,7 @@
 """Replies are sent again until acknowledged, and an acknowledgement retires only its own."""
 
+import random
+
 import pytest
 
 from acb.prudp import FRAGMENT_SIZE, Outbox, Outgoing
@@ -115,12 +117,12 @@ def test_an_ambiguous_acknowledgement_loses_neither() -> None:
     assert (small.sequence, last.sequence) == (4, 3)
     leave(again, LATE)
 
-    assert not outbox.acknowledge(3, 0)
-    assert outbox.waiting == 2
-    assert outbox.acknowledge(4, 0)
-    assert outbox.waiting == 1
+    # The small reply was sent only once as 3, so one of the two is the fragment's.
     assert outbox.acknowledge(3, 0)
+    assert outbox.due(1.0) == ([small], [])
+    assert outbox.acknowledge(4, 0)
     assert outbox.waiting == 0
+    assert not outbox.acknowledge(3, 0)
 
 
 def test_a_lost_small_reply_is_due_with_a_new_number() -> None:
@@ -266,6 +268,37 @@ def test_a_given_up_small_reply_may_still_be_acknowledged_late() -> None:
     assert outbox.waiting == 0
 
 
+def test_a_second_acknowledgement_of_a_resent_fragment_does_not_retire_a_small_reply() -> None:
+    outbox = Outbox()
+    [fragment] = outbox.queue(bytes(963))
+    leave([fragment], 0.0)
+    leave(outbox.due(LATE)[0], LATE)
+    assert outbox.acknowledge(1, 0)
+    [small] = outbox.queue(b"reply")  # lost
+    leave([small], LATE)
+    assert not outbox.acknowledge(1, 0)  # may be the fragment's second
+    assert outbox.due(1.0) == ([small], [])
+    assert outbox.acknowledge(2, 0)
+    assert outbox.waiting == 0
+
+
+def test_two_acknowledgements_of_two_packets_retire_both() -> None:
+    outbox = Outbox()
+    leave(outbox.queue(b"reply") + outbox.queue(bytes(963)), 0.0)
+    assert not outbox.acknowledge(1, 0)
+    assert outbox.acknowledge(1, 0)
+    assert outbox.waiting == 0
+
+
+def test_a_fragment_sent_once_and_acknowledged_costs_a_small_reply_nothing() -> None:
+    outbox = Outbox()
+    outbox.queue(bytes(963))
+    assert outbox.acknowledge(1, 0)
+    outbox.queue(b"reply")
+    assert outbox.acknowledge(1, 0)
+    assert outbox.waiting == 0
+
+
 def test_a_new_small_reply_takes_over_a_number_with_what_it_was_owed() -> None:
     outbox = Outbox()
     small_sent_as_3_and_4(outbox)
@@ -321,3 +354,45 @@ def test_a_second_long_reply_is_numbered_after_the_first_and_drops_nothing() -> 
 def test_a_repr_holds_no_contents() -> None:
     [packet] = Outbox().queue(b"testplayer1")
     assert "testplayer1" not in repr(packet)
+
+
+@pytest.mark.parametrize("seed", range(200))
+def test_nothing_is_retired_that_never_arrived(seed: int) -> None:
+    """Both ways a tenth is lost, and the rest takes up to 0.5 s, so that much is swapped."""
+    chance = random.Random(seed)
+    outbox = Outbox()
+    # When it gets there, whether it is an acknowledgement, and the packet as it was sent.
+    on_the_way: list[tuple[float, bool, Outgoing, int]] = []
+    replies = [chance.choice([10, 10, 963, 1000, 2000]) for _ in range(25)]
+    packets: list[Outgoing] = []
+    arrived: set[Outgoing] = set()
+
+    def travel(now: float, is_answer: bool, packet: Outgoing, sequence: int) -> None:
+        if chance.random() > 0.1:
+            on_the_way.append((now + chance.uniform(0, 0.5), is_answer, packet, sequence))
+
+    for step in range(200):
+        now = step / 10
+        leaving, given_up = outbox.due(now)
+        assert not given_up
+        if replies and chance.random() < 0.5:
+            new = outbox.queue(bytes(replies.pop()))
+            packets += new
+            leaving += new
+        leave(leaving, now)
+        for packet in leaving:
+            travel(now, False, packet, packet.sequence)
+        there = sorted((item for item in on_the_way if item[0] <= now), key=lambda item: item[0])
+        for item in there:
+            on_the_way.remove(item)
+            _, is_answer, packet, sequence = item
+            if is_answer:
+                outbox.acknowledge(sequence, packet.part)
+            else:
+                arrived.add(packet)
+                travel(now, True, packet, sequence)
+        # What is neither waiting nor given up was retired.
+        assert outbox.waiting >= len(packets) - len(arrived)
+    assert not replies
+    assert outbox.waiting == 0
+    assert arrived == set(packets)

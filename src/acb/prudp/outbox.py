@@ -6,6 +6,7 @@ sent again from here, or the game waits for it forever.
 One `Outbox` belongs to one connection since its last SYN.
 """
 
+from collections import Counter
 from dataclasses import dataclass, field
 
 from acb.prudp.packet import FRAGMENT_SIZE
@@ -39,9 +40,10 @@ class Outbox:
         self._waiting: list[Outgoing] = []
         # Every number that a waiting small reply has used.
         self._small: dict[int, Outgoing] = {}
-        # Every number that a small reply used, waiting or not, until it is acknowledged or
-        # another small reply takes it over. So there are never more than there are numbers.
-        self._unanswered: set[int] = set()
+        # For part 0 only: how often each number was sent, by `reliable`, and how many
+        # acknowledgements came for it. Bounded by how many numbers there are.
+        self._sent: Counter[tuple[bool, int]] = Counter()
+        self._answers: Counter[int] = Counter()
         self._last = {False: 0, True: 0}  # the last number used, by `reliable`
 
     @property
@@ -63,34 +65,37 @@ class Outbox:
                 Outgoing(True, 0 if i == len(pieces) else i & 0xFF, self._next(True), piece)
                 for i, piece in enumerate(pieces, 1)
             ]
+            for packet in packets:
+                self._count_new(packet)
         self._waiting += packets
         return packets
 
     def acknowledge(self, sequence: int, part: int) -> bool:
         """Retire what an acknowledgement means. Whether there was such a packet.
 
-        It does not say which of the two counters its number is from. If it fits both a
-        fragment and a small reply, neither is retired, because the other one may be lost.
-        Both are sent again, and the small reply's new number tells them apart.
-
-        The acknowledgement of its old number may come after that, late. A small reply uses a
-        number once, so the first acknowledgement of one that it left unanswered is taken as
-        its own and retires no fragment. That costs a resend, but a fragment that is retired
-        and was lost stops the connection.
+        It does not say which of the two counters its number is from. With part 0 it may mean
+        a fragment or a small reply, and one of them may be lost. So a packet is retired only
+        when more acknowledgements came than the other kind can have caused: one for a small
+        reply, which uses a number once, and one for each time a fragment was sent. Too few
+        cost a resend, but a packet that is retired and was lost hangs the game.
         """
         fragment = next(
             (p for p in self._waiting if p.reliable and (p.sequence, p.part) == (sequence, part)),
             None,
         )
-        small = self._small.get(sequence) if part == 0 else None
-        unanswered = part == 0 and sequence in self._unanswered
-        if unanswered:
-            self._unanswered.remove(sequence)
-        packet = fragment or small
-        if packet is None or (fragment and (small or unanswered)):
-            return False
-        self._forget(packet)
-        return True
+        if part != 0:
+            retired = [fragment]
+        else:
+            self._answers[sequence] += 1
+            answers = self._answers[sequence]
+            retired = [
+                fragment if answers > self._sent[False, sequence] else None,
+                self._small.get(sequence) if answers > self._sent[True, sequence] else None,
+            ]
+        found = [packet for packet in retired if packet]
+        for packet in found:
+            self._forget(packet)
+        return bool(found)
 
     def due(self, now: float, limit: int = 8) -> tuple[list[Outgoing], list[Outgoing]]:
         """What to send again, and what is given up after 10 attempts.
@@ -112,7 +117,10 @@ class Outbox:
         for packet in again:
             packet.attempts += 1
             packet.sent_at = None
-            if not packet.reliable:
+            if packet.reliable:
+                if packet.part == 0:
+                    self._sent[True, packet.sequence] += 1
+            else:
                 # The client drops an unreliable number that is behind (0x146c664).
                 self._number_small(packet)
         return again, given_up
@@ -120,7 +128,14 @@ class Outbox:
     def _number_small(self, packet: Outgoing) -> None:
         packet.sequence = self._next(False)
         self._small[packet.sequence] = packet
-        self._unanswered.add(packet.sequence)
+        self._count_new(packet)
+
+    def _count_new(self, packet: Outgoing) -> None:
+        """Start the count again for a packet that takes its number for the first time."""
+        kind = packet.reliable, packet.sequence
+        # What the last packet of this kind can have caused goes with it.
+        self._answers[packet.sequence] = max(0, self._answers[packet.sequence] - self._sent[kind])
+        self._sent[kind] = 1 if packet.part == 0 else 0
 
     def _next(self, reliable: bool) -> int:
         self._last[reliable] = self._last[reliable] % _LAST_SEQUENCE + 1
