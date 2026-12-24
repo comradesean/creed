@@ -14,14 +14,22 @@ Only reliable packets carry fragments. Small messages travel unreliably in betwe
 two are kept apart.
 
 A wrong call must never come out, so the sequence numbers of reliable packets are followed.
-A missing one means a lost packet, and every message part way through is given up. Two
-things in our captures look like a loss and are not, both only from the server:
+The rest of a message that was given up could be taken for part of the next one. So after a
+lost packet, two messages that expect one number, a fragment of no message, or records that
+do not have the stream from its start, no long message is rebuilt on that port pair and
+direction until its next SYN; messages that fit one packet still are. Two things in our
+captures look like a loss and are not, both only from the server:
 
   * two packets sent in the wrong order, when two long messages are on their way at once,
     so one packet that is early by one waits for the one before it;
   * numbers used by unreliable packets: the earliest servers drew both from one counter.
 
-The Go server also goes from 65535 to 1.
+A stream starts at sequence number 1, or, on the earliest servers, where it was before the
+SYN. The Go server also goes from 65535 to 1.
+
+Two limits remain. A lost server packet is not noticed if an unreliable one carries its
+number. At fragments 256 and 257 only the look of a header tells a new message from the
+next fragment.
 """
 
 import struct
@@ -56,6 +64,7 @@ class Cause(StrEnum):
     LOST = "given up after a lost packet"
     AMBIGUOUS = "given up: two messages expect the same fragment"
     TOO_LONG = "message too long to rebuild"
+    NOT_REBUILT = "not rebuilt: the stream had lost its place"
     BAD_CHECKSUM = "bad checksum, used anyway"
     BAD_PACKET = "unreadable packet"
     BAD_CALL = "unreadable call"
@@ -121,9 +130,19 @@ _Report = Callable[[Cause, int, int | None], None]
 
 @dataclass
 class _Stream:
-    """The fragments on one port pair and one way."""
+    """The fragments on one port pair and one way, since its last SYN."""
 
     open: list[_Message] = field(default_factory=list)
+    broken: bool = False  # something was given up, so no long message can be trusted
+    unreported: bool = False  # broken from the start, with no problem to show for it yet
+
+    def give_up(self, cause: Cause, report: _Report) -> bool:
+        """Drop every message part way through. Whether there was one."""
+        dropped, self.open = self.open, []
+        for message in dropped:
+            if message.length <= _MAX_MESSAGE:  # a longer one is reported already
+                report(cause, message.size, message.length)
+        return bool(dropped)
 
     def add(self, part: int, payload: bytes, report: _Report) -> bytes | None:
         """Take one reliable payload, and return the message that it completes."""
@@ -136,20 +155,29 @@ class _Stream:
             opens and length == len(payload) if waiting else opens or length == len(payload)
         ):
             return payload  # whole; a wrong length is for the decoder to report
-        if part == 1 and opens and length > len(payload):
+        starts = part == 1 and opens and length > len(payload)
+        if self.broken:
+            if starts:
+                report(Cause.NOT_REBUILT, len(payload), length)
+            elif self.unreported:
+                report(Cause.ORPHAN, len(payload), None)
+            self.unreported = False
+            return None
+        if starts:
             if length > _MAX_MESSAGE:
                 report(Cause.TOO_LONG, len(payload), length)
             message = _Message(length)
             message.add(part, payload)
             self.open.append(message)
             return None
-        if len(waiting) > 1:
+        if len(waiting) != 1:
+            if not waiting:
+                report(Cause.ORPHAN, len(payload), None)
             for message in waiting:
                 report(Cause.AMBIGUOUS, message.size, message.length)
                 self.open.remove(message)
-            return None
-        if not waiting:
-            report(Cause.ORPHAN, len(payload), None)
+            self.give_up(Cause.NOT_REBUILT, report)
+            self.broken = True
             return None
         [message] = waiting
         message.add(part, payload)
@@ -168,8 +196,10 @@ _Item = tuple[Datagram, Packet, bytes]  # a packet, its bytes and its datagram
 class _Order:
     """Where the reliable sequence numbers of one port pair have got to."""
 
-    next: int | None = None
+    next: int | None = None  # None until a reliable packet is seen
     early: _Item | None = None  # a server's packet, waiting for the one before it
+    unreliable: set[int] = field(default_factory=set)  # the server's, until then
+    before_syn: int | None = None  # `next` as the last SYN found it
 
 
 def _after(sequence: int) -> int:
@@ -216,23 +246,26 @@ class Replay:
 
         return report
 
-    def _close(self, ports: _Ports, cause: Cause) -> bool:
-        """Give up every message part way through. Whether there was one to report."""
+    def _close(self, ports: _Ports, cause: Cause) -> None:
+        """Forget a stream, reporting every message part way through."""
         stream = self._streams.pop(ports, None)
-        messages = stream.open if stream else []
-        report = self._reporter(ports)
-        for message in messages:
-            if message.length <= _MAX_MESSAGE:  # a longer one is reported already
-                report(cause, message.size, message.length)
-        return bool(messages)
+        if stream:
+            stream.give_up(cause, self._reporter(ports))
 
     def _lose(self, ports: _Ports) -> None:
-        if not self._close(ports, Cause.LOST):
-            self._reporter(ports)(Cause.LOST, 0, None)
+        """A reliable packet is missing: give up what it may have been part of."""
+        stream = self._streams.setdefault(ports, _Stream())
+        report = self._reporter(ports)
+        if not stream.give_up(Cause.LOST, report):
+            report(Cause.LOST, 0, None)
+        stream.broken = True
 
     def _restart(self, ports: _Ports) -> None:
         self._seen.pop(ports, None)
-        self._orders.pop(ports, None)
+        order = self._orders.pop(ports, None)
+        reached = order and (order.next or order.before_syn)
+        if reached:
+            self._orders[ports] = _Order(before_syn=reached)
         self._close(ports, Cause.CUT_BY_SYN)
         direction, peer, source, dest = ports
         client = source if direction == Direction.INBOUND else dest
@@ -257,10 +290,13 @@ class Replay:
         if Flag.RELIABLE in packet.flags:
             yield from self._in_order(ports, item)
             return
-        order = self._orders.get(ports)
-        if record.direction == Direction.OUTBOUND and order and order.next == packet.sequence:
-            order.next = _after(packet.sequence)
-            yield from self._release(ports, order)
+        if record.direction == Direction.OUTBOUND:
+            order = self._orders.setdefault(ports, _Order())
+            if order.next is None:
+                order.unreliable.add(packet.sequence)
+            elif order.next == packet.sequence:
+                order.next = _after(packet.sequence)
+                yield from self._release(ports, order)
         yield from self._deliver(ports, item)
 
     def _in_order(self, ports: _Ports, item: _Item) -> Iterator[Call]:
@@ -270,15 +306,25 @@ class Replay:
         if order.early and sequence != order.next:
             yield from self._give_up(ports)
         server = ports[0] == Direction.OUTBOUND
-        expected = sequence if order.next is None else order.next
-        if server and expected == 0 and sequence == 1:
+        first = order.next is None
+        expected = 1 if order.next is None else order.next
+        if first and server and sequence == order.before_syn:
+            expected = sequence
+        elif first:
+            while expected in order.unreliable and expected != sequence:
+                expected += 1
+        elif server and expected == 0 and sequence == 1:
             expected = 1
         if server and (sequence - expected) & 0xFFFF == 1:
             order.early = item
             order.next = expected
             return
         if sequence != expected:
-            self._lose(ports)
+            if first:  # the records join the stream part way; nothing is known to be lost
+                stream = self._streams.setdefault(ports, _Stream())
+                stream.broken = stream.unreported = True
+            else:
+                self._lose(ports)
         order.next = _after(sequence)
         yield from self._deliver(ports, item)
         yield from self._release(ports, order)
@@ -307,6 +353,8 @@ class Replay:
             payload = unseal(packet)
         except DecodeError:
             self._report(Cause.BAD_PACKET, record, len(raw))
+            if Flag.RELIABLE in packet.flags:
+                self._lose(ports)
             return
         message: bytes | None = payload  # an unreliable one is whole
         if Flag.RELIABLE in packet.flags:

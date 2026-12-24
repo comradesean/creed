@@ -3,6 +3,7 @@
 import struct
 from collections import Counter
 from pathlib import Path
+from random import Random
 from typing import TYPE_CHECKING
 
 import pytest
@@ -137,17 +138,157 @@ def lost(records: list[Datagram]) -> tuple[list[object], list[int | None], set[C
     return envelopes, expected, {p.cause for p in replay.problems}
 
 
+def not_rebuilt(replay: Replay) -> list[int | None]:
+    return [p.expected for p in replay.problems if p.cause == Cause.NOT_REBUILT]
+
+
 @pytest.mark.parametrize("direction", [IN, OUT])
-def test_a_lost_fragment_drops_the_message_and_not_the_next(direction: Direction) -> None:
+def test_no_long_message_is_rebuilt_after_a_lost_fragment(direction: Direction) -> None:
     a, b, c = reply(1), reply(2, b"b"), reply(3, b"c")
     sent = fragments(direction, a.encode(), 20)
     after = len(sent) + 1
     rest = fragments(direction, b.encode(), 20, after)
     rest += fragments(direction, c.encode(), 20, after + len(rest))
-    envelopes, expected, causes = lost([sent[0], *sent[2:], *rest])
-    assert envelopes == [b, c]
-    assert expected == [len(a.encode())]
-    assert causes == {Cause.LOST, Cause.ORPHAN}
+    replay = Replay([sent[0], *sent[2:], *rest])
+    assert list(replay) == []
+    assert [p.expected for p in replay.problems if p.cause == Cause.LOST] == [len(a.encode())]
+    assert not_rebuilt(replay) == [len(b.encode()), len(c.encode())]
+
+
+@pytest.mark.parametrize(
+    ("order", "dropped"),
+    [
+        # A and B collide, then C starts while B is still arriving
+        ("A B A C B C B C B C B C A A A", None),
+        # A's second fragment is lost, and the same again
+        ("A B A C B C B C B C B C", 2),
+    ],
+)
+def test_the_tail_of_a_given_up_message_is_not_taken(order: str, dropped: int | None) -> None:
+    messages = {"A": reply(1), "B": reply(2, b"b"), "C": reply(3, b"c")}
+    waiting = {name: pieces(message.encode(), 20) for name, message in messages.items()}
+    records = numbered(OUT, [waiting[name].pop(0) for name in order.split()])
+    replay = Replay([r for i, r in enumerate(records) if i != dropped])
+    assert list(replay) == []
+    assert not_rebuilt(replay) == [len(messages["C"].encode())]
+
+
+def broken_stream() -> list[Datagram]:
+    """A long message with a fragment lost: sequence numbers 1 to 5, without 2."""
+    one, _, *rest = fragments(OUT, reply(1).encode(), 20)
+    return [one, *rest]
+
+
+def test_a_stream_that_does_not_begin_at_1_rebuilds_no_long_message() -> None:
+    """A's first fragment is the packet missing: B would take the next one of A's."""
+    one, two = pieces(reply(1).encode(), 20), pieces(reply(2, b"b").encode(), 20)
+    records = numbered(OUT, [one[0], two[0], one[1], one[2], two[1], two[2], two[3], two[4]])
+    replay = Replay(records[1:])
+    assert list(replay) == []
+    assert not_rebuilt(replay) == [len(reply(2).encode())]
+
+
+@pytest.mark.parametrize("direction", [IN, OUT])
+def test_a_long_message_on_a_late_stream_is_reported(direction: Direction) -> None:
+    sent = fragments(direction, reply(1).encode(), 20, start=40)
+    replay = Replay(sent)
+    assert list(replay) == []
+    assert not_rebuilt(replay) == [len(reply(1).encode())]
+    late = Replay([packet(direction, REPLY.encode(), sequence=40)])
+    assert [call.envelope for call in late] == [REPLY]
+    assert late.problems == []
+
+
+def test_the_servers_first_numbers_may_be_unreliable_ones() -> None:
+    """Early Go servers drew both kinds from one counter."""
+    small = packet(OUT, REPLY.encode(), flags=Flag.NEED_ACK | Flag.HAS_SIZE, sequence=1)
+    records = [small, *fragments(OUT, reply(1).encode(), 20, start=2)]
+    assert rebuild(records) == ([REPLY, reply(1)], [])
+
+
+def test_a_server_may_keep_its_numbers_across_a_syn() -> None:
+    """Early Go servers did not start again from 1."""
+    a, b = reply(1), reply(2, b"b")
+    before = fragments(OUT, a.encode(), 20)
+    after = fragments(OUT, b.encode(), 20, start=len(before) + 1)
+    assert rebuild([*before, syn(OUT), *after]) == ([a, b], [])
+    assert rebuild([*before, syn(OUT), syn(OUT), *after]) == ([a, b], [])
+    envelopes, causes = rebuild([*before, syn(OUT), *after[1:]])
+    assert envelopes == [a]
+    assert Cause.ORPHAN in causes or Cause.LOST in causes
+
+
+def test_single_packet_calls_pass_after_a_loss() -> None:
+    single = packet(OUT, REPLY.encode(), sequence=6)
+    envelopes, causes = rebuild([*broken_stream(), single])
+    assert envelopes == [REPLY]
+    assert causes == [Cause.LOST]
+
+
+def test_a_syn_restores_rebuilding() -> None:
+    again = fragments(OUT, reply(2, b"b").encode(), 20)
+    envelopes, causes = rebuild([*broken_stream(), syn(OUT), *again])
+    assert envelopes == [reply(2, b"b")]
+    assert causes == [Cause.LOST]
+
+
+def test_an_unreadable_fragment_counts_as_lost() -> None:
+    one, two, *rest = fragments(OUT, reply(1).encode(), 20)
+    # The same header and number, with a payload that claims to be compressed and is not.
+    head = two.data[:9] + struct.pack("<H", 4) + b"\x01bad"
+    bad = Datagram(0, OUT, "peer:1", head + bytes([checksum(head)]))
+    later = fragments(OUT, reply(2, b"b").encode(), 20, start=6)
+    replay = Replay([one, bad, *rest, *later])
+    assert list(replay) == []
+    causes = [p.cause for p in replay.problems]
+    assert causes == [Cause.BAD_PACKET, Cause.LOST, Cause.NOT_REBUILT]
+
+
+def random_session(random: Random) -> tuple[list[ReplyEnvelope], list[Datagram]]:
+    """Long messages sent one to three at once, with small unreliable ones between.
+
+    The unreliable ones are numbered from 0x8000, so none stands in for a lost packet.
+    """
+    messages = [
+        reply(number, bytes([96 + number]))
+        if random.random() < 0.9
+        else ReplyEnvelope(0x18, number, 4, bytes(6000))  # long enough for the number to wrap
+        for number in range(1, random.randint(2, 5))
+    ]
+    waiting = [pieces(message.encode(), 20) for message in messages]
+    active: list[list[Piece]] = []
+    sent: list[Piece] = []
+    at_once = random.randint(1, 3)
+    while waiting or active:
+        while waiting and len(active) < at_once:
+            active.append(waiting.pop(0))
+        chosen = random.choice(active)
+        sent.append(chosen.pop(0))
+        if not chosen:
+            active.remove(chosen)
+    records = numbered(OUT, sent)
+    for unreliable in range(random.randrange(3)):
+        small = packet(
+            OUT, REPLY.encode(), flags=Flag.NEED_ACK | Flag.HAS_SIZE, sequence=0x8000 + unreliable
+        )
+        records.insert(random.randrange(len(records) + 1), small)
+    return messages, records
+
+
+@pytest.mark.parametrize("drops", [0, 1, 3])
+def test_every_call_that_comes_out_was_sent(drops: int) -> None:
+    random = Random(drops)
+    whole = 0
+    for _ in range(150):
+        messages, records = random_session(random)
+        for _ in range(drops):
+            del records[random.randrange(len(records))]
+        sent = {message.encode() for message in [*messages, REPLY]}
+        replay = Replay(records)
+        found = [call.envelope.encode() for call in replay]  # type: ignore[union-attr]
+        assert set(found) <= sent
+        whole += not replay.problems
+    assert whole > 0 or drops  # not true only because nothing ever comes out
 
 
 def test_a_lost_fragment_with_nothing_after_it_is_reported() -> None:
@@ -156,12 +297,12 @@ def test_a_lost_fragment_with_nothing_after_it_is_reported() -> None:
     assert (envelopes, expected) == ([], [len(reply(1).encode())])
 
 
-def test_a_stray_fragment_does_not_fill_a_later_gap() -> None:
+def test_a_stray_fragment_stops_long_messages() -> None:
     stray = fragments(OUT, reply(1).encode(), 20)[2]
     sent = fragments(OUT, reply(2, b"b").encode(), 20, start=4)
-    envelopes, expected, causes = lost([stray, sent[0], sent[1], *sent[3:]])
-    assert (envelopes, expected) == ([], [len(reply(2).encode())])
-    assert causes == {Cause.LOST, Cause.ORPHAN}
+    replay = Replay([stray, *sent])
+    assert list(replay) == []
+    assert [p.cause for p in replay.problems] == [Cause.ORPHAN, Cause.NOT_REBUILT]
 
 
 def test_a_lost_whole_packet_is_reported() -> None:
@@ -192,18 +333,24 @@ def test_an_unreliable_packet_may_use_a_number_of_the_servers() -> None:
     assert rebuild(sent) == ([REPLY, reply(1)], [])
 
 
-@pytest.mark.parametrize(("direction", "start"), [(IN, 65534), (OUT, 65534)])
-def test_the_sequence_number_wraps(direction: Direction, start: int) -> None:
-    sent = fragments(direction, reply(1).encode(), 20, start)
-    assert rebuild(sent) == ([reply(1)], [])
-    envelopes, expected, _ = lost([sent[0], *sent[2:]])
+def up_to(direction: Direction, last: int) -> list[Datagram]:
+    """A stream's life until a sequence number, in packets that carry nothing."""
+    return [packet(direction, kind=PacketType.PING, sequence=n) for n in range(1, last + 1)]
+
+
+@pytest.mark.parametrize("direction", [IN, OUT])
+def test_the_sequence_number_wraps(direction: Direction) -> None:
+    before = up_to(direction, 65533)
+    sent = fragments(direction, reply(1).encode(), 20, start=65534)
+    assert rebuild(before + sent) == ([reply(1)], [])
+    envelopes, expected, _ = lost([*before, sent[0], *sent[2:]])
     assert (envelopes, expected) == ([], [len(reply(1).encode())])
 
 
 def test_the_go_server_leaves_out_number_0() -> None:
     one, *rest = pieces(reply(1).encode(), 20)
     sent = numbered(OUT, [one], 65535) + numbered(OUT, rest, start=1)
-    assert rebuild(sent) == ([reply(1)], [])
+    assert rebuild(up_to(OUT, 65534) + sent) == ([reply(1)], [])
 
 
 def test_a_message_too_long_is_reported_once() -> None:
