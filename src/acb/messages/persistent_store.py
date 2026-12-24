@@ -16,7 +16,7 @@ class GetItem(Request, protocol=Protocol.PERSISTENT_STORE, method=4):
 
 
 class GetItemReply(Reply, to=GetItem):
-    contents = Buffer(evidence="capture 20260811-172318-rdv; protos/cxb_archive.ksy")
+    contents = Buffer(evidence="capture 20260811-172318-rdv; docs/game-data.md")
     #: Thrown away: false does not stop a load. The size in the file list is the gate.
     success = Bool(evidence="stub 0x13da43c passes no place for it", meaning="hypothesis")
 

@@ -319,7 +319,7 @@ Reply: `GetItemReply`
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `contents` | Buffer | confirmed | capture 20260811-172318-rdv; protos/cxb_archive.ksy |
+| `contents` | Buffer | confirmed | capture 20260811-172318-rdv; docs/game-data.md |
 | `success` | Bool | hypothesis | stub 0x13da43c passes no place for it |
 
 - `success`: Thrown away: false does not stop a load. The size in the file list is the gate.

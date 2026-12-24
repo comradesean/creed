@@ -71,7 +71,7 @@ internal/npticket      decodes PlayStation Network tickets, and verifies RPCN si
 internal/store         persists what a player accumulates: who they are, and what they have done
 internal/ubiid         formats and parses the identifier a Ubisoft account is known by
 
-protos/                Kaitai Struct (.ksy) descriptions of the ticket and archive formats
+protos/                Kaitai Struct (.ksy) description of the ticket format
 docs/                  protocol notes, the generated reference and extracted DDL definitions
 patches/               RPCS3 patches applied in memory at boot (see patches/README.md)
 ref/                   reference material (the PC community server, for comparison)

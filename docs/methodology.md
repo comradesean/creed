@@ -305,9 +305,8 @@ Anything the lobby uses is in `multi/`.
 
 ### 2.6 Decoding settings blocks
 
-Three layers, each documented in [`game-data.md`](game-data.md) and described declaratively in
-[`../protos/cxb_archive.ksy`](../protos/cxb_archive.ksy) and
-[`../protos/scimitar_container.ksy`](../protos/scimitar_container.ksy):
+Three layers, each documented in [`game-data.md`](game-data.md) and implemented in
+[`../src/acb/formats/`](../src/acb/formats):
 
 1. **Archive directory** — fixed 40-byte records, 32-byte NUL-padded name plus 8-byte decimal size,
    no element count, terminated by a trailer whose name field is a decimal number. Blocks follow the
@@ -687,7 +686,7 @@ Dumping the block (`bin/forge block multi/dataps3.forge 40 loc_en.bin`) shows:
   **2** (LZO2A).
 
 So this is the same engine container family that [`../internal/scimitar`](../internal/scimitar) and
-[`../protos/scimitar_container.ksy`](../protos/scimitar_container.ksy) already describe, **but the
+[`../src/acb/formats/scimitar.py`](../src/acb/formats/scimitar.py) already describe, **but the
 header does not parse with the existing reader**: taken as the `.cxb` layout read big endian, the
 uncompressed total comes out as 0 and the maximum chunk size as `0x80008000`, which is nonsense.
 Field widths, ordering or both differ in the forge variant. Re-derive the header rather than

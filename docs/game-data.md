@@ -3,10 +3,16 @@
 Before the lobby opens the client downloads its multiplayer configuration: game modes, abilities,
 maps, scoring. This is the largest single thing the server sends and the format is layered.
 
+The formats are read and written by [`cxb.py`](../src/acb/formats/cxb.py),
+[`scimitar.py`](../src/acb/formats/scimitar.py) and
+[`settings_archive.py`](../src/acb/formats/settings_archive.py), and by the Go server's
+`internal/cxb`, `internal/scimitar` and `internal/settings`. Both build the same bytes.
+
 ## Finding it
 
 The client looks the name up with `GameInfo.GetFileListOnGameStorage` and then fetches it with
-`PersistentStore.GetItem`.
+`PersistentStore.GetItem`. The size in that file list must be the delivered size, or the client
+rejects the file as it does a corrupt one.
 
 The name is built by the format string `gamesettings_C%d_D%d_S%d.cxb`, which sits in
 `netproxyclass.cpp` at file offset **29820072** in `mp_scimitar_fin.elf`. The three numbers are the
@@ -68,7 +74,8 @@ hashing. They must be present and must be reproduced exactly.
 
 ## Layer 2: the block container
 
-Every block is a compressed container:
+Every block is a compressed container. The format is the engine's rather than the archive's: it
+wraps other compiled assets too.
 
 ```
 u32  total uncompressed size
@@ -95,7 +102,9 @@ Both of the things previously unresolved here are now settled.
 `0x1075728` calls `lzo_adler32` at `0x10c6e9c` with `r3 = 0`. It had been ruled out because the
 standard seed is 1; with 0 it matches all 37 chunks of the PC 1.05 reference archive exactly. On the normal
 decode path the client never inspects it — the codec is invoked without it — so writing zero is safe.
-Writing the real value costs nothing and is what we should do.
+Writing the real value costs nothing and is what we should do. A branch guarded by a thread-local
+at `0x1078d78` does forward the checksum to a job descriptor, but the variable is in `.tbss` and so
+zero by default; when it becomes 2, and whether that job verifies, is not established.
 
 **Flag 0 does mean stored.** `ReadChunkHeader` at `0x1074cf4` branches on the byte: non-zero reads
 three `u32` (compressed length, uncompressed length, checksum); **zero reads a single `u32` size,
