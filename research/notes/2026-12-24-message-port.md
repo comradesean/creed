@@ -2,7 +2,8 @@
 
 What did not fit beside a field. Addresses are in the 1.0 multiplayer program unless they say
 otherwise. The sources are the `.ksy` files and the documents named; nothing here was read from
-the programs again.
+the programs again. The program audit later the same day did read them, and what it settled is
+corrected here with a pointer to [its note](2026-12-24-call-audit.md), "the audit" below.
 
 ## Session attributes (`acb.messages.common.SessionAttribute`)
 
@@ -76,15 +77,16 @@ read it, so nothing showed this. The name `locale_code` is inferred from the tex
 `ubi_account_response` in the `.ksy` reuses `account_status` for an element, and the Go server
 writes that too. docs/field-semantics.md read the element decoder `0x13ead98` as
 `{u32, string, string}`, which `ExternalAccount` follows. The captures cannot decide: every
-reply has a count of 0. The decoder was identified by its call site only.
+reply has a count of 0. The audit confirms it: `0x13ead98` is called from one place, the loop
+over the list in the account reader (`0x13eb484`), and EBOOT 1.0 has the same at `0x767bd8`.
 
 ### Calls with no capture
 
 `Register` (`0x0B` method 1) and `LoginEx` (`0x0A` method 2) were never captured.
 
-- `Register` takes the station URL list that `readStationURLs` in internal/services/secure.go
-  reads, so it is a hypothesis. UPlayBrowser.ppu.elf calls it or `RegisterEx` from `0x2d0fcc`
-  (docs/uplay.md) and decodes three values at `0x2eddf0`.
+- `Register` takes a list of station URLs: the audit read its writer (`0x141f49c`).
+  UPlayBrowser.ppu.elf calls it or `RegisterEx` from `0x2d0fcc` (docs/uplay.md) and decodes
+  three values at `0x2eddf0`.
 - `LoginEx` follows the `.ksy`: a name and an `AnyData`. Its reply is that of `Login`.
 
 ### Seen in every capture
@@ -119,8 +121,9 @@ served. What a nonzero `always_zero` would select was never exercised.
 
 The program holds no names for them; ref/acb-rdv has a `UbiAccount` with these. So they are
 hypotheses, although docs/proto-coverage.md calls them fully understood: it rates what is done
-with the value. Confirmed are `username`, `password`, `email` and `country_code` (a live
-registration sent what was typed, internal/services/ubiaccount.go), `opt_in` and
+with the value. Confirmed are `username`, `password` and `email` (a live registration sent what
+was typed, internal/services/ubiaccount.go), `country_code` (two letters in the logged bodies,
+though the player does not type it: see "The account calls"), `opt_in` and
 `third_party_opt_in` (the two boxes, docs/accounts.md) and `exists` (its consumer). The same
 rule makes hypotheses of the special protocols and `return_message` of the login reply,
 `GetItem.success`, `min_elements` (no code tests it as a window offset) and a privilege's
@@ -210,9 +213,8 @@ relaxed, so a client that stopped sending it would match nothing.
 ### Other points of the calls
 
 - `LeaveSession` (9 calls) and `AbandonSession` (49) share a body and a Go handler.
-- `MigrateSession`: the four captured callers name only the session. The reply with the key
-  back is `ref/acb-rdv`'s; it was chosen because a decoder that reads nothing ignores eight
-  bytes, and one that expects a key would read past an empty body.
+- `MigrateSession`: the four captured callers name only the session. That the reply is a session
+  key was `ref/acb-rdv`'s; the audit found that the client does read one (`0x14a4040`).
 - docs/services.md says that the body of `RequestProbeInitiation` was never decoded byte for
   byte against a capture. The replay settles it: all 795 are a list of station URLs.
 - `GetSession` (`0x2A` method 6) and `LookupPrincipalIds` (`0x53` method 2) were never
@@ -267,10 +269,9 @@ captured reply. With them every captured call has a class. All replies are our o
   console test of 2026-08-24 (docs/leaderboards.md). Method 6 was seen in that test but is not
   in our captures.
 - Every captured `GetRewards` reply and `GetChannelsByTypes` reply is an empty list. So the
-  layout of `Reward` rests on the overlay's decoder and our Go server. That the elements of a
-  channel list are `NewsChannel` is a hypothesis: the dispatcher (`0x13e78b4`) is said to return
-  channels, and no element reader was named. A capture of our server publishing one, or reading
-  that list reader, would settle it.
+  layout of `Reward` rests on the overlay's decoder and our Go server. The elements of a channel
+  list are `NewsChannel`: the audit read the list reader (`0x1ad2cc4`), which calls the reader of
+  `GetNewsChannel`'s reply (`0x13e6eb4`).
 - `SetActionCompleted`, `SetActionsCompleted`, `GetActions` and `GetUserToken` are known from
   server logs and the overlay's decoder `0x13f390` (docs/uplay.md).
 
@@ -278,10 +279,10 @@ captured reply. With them every captured call has a class. All replies are our o
 
 docs/uplay.md finds request stubs for methods 7, 9 and 11 in `UPlayBrowser.ppu.elf`, and none
 for 8. The bodies logged for 8 and 9 came from the game (docs/uplay.md, "How a Uplay action
-completion reaches the server"). So `SetActionCompleted`'s request is not the overlay's, and the
-reply classes of 8 and 9 rest on the overlay's decoder: the game's own was not read. For 9,
-internal/services/uplaywin.go says the game asks and not the overlay, although the overlay has
-a stub.
+completion reaches the server"), and the audit found both writers in EBOOT 1.0 (`0x4422b8`,
+`0x4420b0`) and none in the multiplayer program. EBOOT's own decoder agrees with the overlay's
+on the replies. For 9, internal/services/uplaywin.go says the game asks and not the overlay,
+although the overlay has a stub.
 
 The `.ksy` (end of the `0x78` section) says the return type of method 11 is not established.
 docs/uplay.md settles it since: one string.
@@ -360,7 +361,8 @@ was seen filled. Only two entries of the recorded body hold data, too few to say
 - `parent_id` and `sender_principal` go out as 0, as do `life_time` and `flags`; the title menu
   accepts that. No consumer of the four was found, and a sweep of the whole program for one
   was never attempted. Before 2026-08-25 our server sent the caller's principal as the parent.
-- The count's reader `0x2e2a64` is given without a program in docs/field-semantics.md.
+- The count's reader `0x2e2a64`, given without a program in docs/field-semantics.md, is a
+  function of EBOOT 1.0. It tests the count at `0x2e2abc`.
 
 An empty feed is an empty list, never an empty title. The `.ksy`, docs/field-semantics.md and
 internal/services/news.go hold the warning that a zero-length string in a text slot crashes the
@@ -387,9 +389,10 @@ backs each one:
 | `0x1D` 7, 8 | overlay stubs; 13 live calls each through our Go handlers, no body | the same |
 | `0x1D` 9 | overlay stub only; never captured or logged | the same |
 | `0x2A` 6 | build addresses; 2 live calls, no body | build decoder |
-| `0x2A` 12, 14, 17 | our Go server and ref/acb-rdv only | the same |
-| `0x73` 1 | EBOOT's DDL and 23 logged bodies | none |
-| `0x73` 2 to 6 | EBOOT's DDL only | DDL only |
+| `0x2A` 12, 14, 17 | our Go server and ref/acb-rdv only; no 1.0 program can send them | the same |
+| `0x73` 1 | EBOOT's DDL, its writer and 23 logged bodies | none |
+| `0x73` 3, 4, 5 | EBOOT's DDL and writers | DDL only |
+| `0x73` 2, 6 | EBOOT's DDL only; no 1.0 program can send them | DDL only |
 | `0x76` 1 | 23 logged bodies (19 distinct, tests/fixtures/virgin_bodies.hex) | none |
 | `0x79` 1 | EBOOT's DDL, 1 logged body, 3 live calls without one | DDL, addresses that consume `sgid` |
 | `0x79` 2 to 9 | EBOOT's DDL, some build addresses; live calls without a body | DDL, consumer addresses |
@@ -442,8 +445,9 @@ signs in with 4. Each of 1, 2, 6, 7 and 8 answers with a list of problems, empty
 - Method 9 was never captured or logged. docs/auth-model.md ("Suggested order of work") says
   the console's create page "never sends a country or a date of birth". The country half is
   wrong: both logged `CreateAccount` bodies and all 10 logged `GetTOS` bodies hold a two-letter
-  code, and docs/accounts.md names country among the fields of the form. The date of birth half
-  holds: it is 0 in both.
+  country code. The player does not enter it: the console's create form has no country field
+  (docs/discfeu-map.md, section 1.3). docs/accounts.md:302 lists country among the fields of the
+  form, which is wrong. The date of birth half holds: it is 0 in both.
 
 ### Invitations
 
@@ -458,7 +462,8 @@ reference server's `DeclineInvitation` (18) and `CancelInvitation` (19) are not 
 
 ref/acb-rdv puts the protocol at `0x77`; nothing in either program registers 119. The five
 reads use the flat encoding of `0x6C` and `0x79` and have never been exercised, so take a
-crash on a reply for a layout question first. A screen of Virtual Training's board should
+crash on a reply for a layout question first. The game holds no writer for 2 and 6, so three of
+them can be asked for. A screen of Virtual Training's board should
 send `GetRanksCount` and `GetRanks` and would settle them. `GetFriendScores` calls its list
 `friendIDs` in the DDL; the `.ksy` shares one type with `GetPlayerRanks` and calls both
 `player_ids`. The 23 logged submissions came just after the Project Legacy sync. A player with
@@ -501,13 +506,8 @@ where most of these come from. They sit in the functions that section 5 names fo
 page at `0x9F2F38`, its render at `0xA04784`), and the title update is linked anew. The calls
 themselves were seen under the title update.
 
-## Open: calls without a known layout
+## Calls without a known layout
 
-| Call | What is known | Where to look |
-|---|---|---|
-| `0x1D` 2 `UpdateAccount` | the reply is that of method 1 (handler `0x2ffec8`, overlay); the request is unknown, as no stub exists | a logged body, or the PC build's writer |
-| `0x1D` 10 `ForgetPassword` | a name in internal/services/ubiaccount.go; the overlay's decoder has nine methods | the program that declares it, if any |
-| `0x6C` 7 `ReadStatsLeaderboardFromSlidingTable` | the name is inferred; a response case exists and no caller (docs/leaderboards.md) | the case in the dispatch `0x14b2b88`, and a marshaller writing method 7 |
-| `0x6C` 1 `SendArbitratedPlayerStats`, 8 to 12 (`GetFilter`, `ActivateFilter`, `DeactivateFilter`, `ReadScoreByIds`, `ReadScoreByRank`) | names in internal/services/playerstats.go; never observed | the `0x6C` client's marshallers |
-| `0x14` 12 `GetDetailedList`, 13 `GetRelationships` | our server ignores the request and sends an empty list; neither the request nor the element is known | the Friends client, registered at `0x14bb9f0`. Unproven lead: ref/acb-rdv's `RMCPacketRequestFriendsService_` and `RMCPacketResponseFriendsService_` `GetDetailedList` and `GetRelationships` |
-| `0x2A` 18 `DeclineInvitation`, 19 `CancelInvitation` | ref/acb-rdv only; no reply values there | the GameSession client's marshallers. Unproven lead: ref/acb-rdv's `RMCPacketRequestGameSessionService_DeclineInvitation` and `_CancelInvitation`, both answered with `RMCPResponseEmpty` |
+This section listed `0x1D` 2 and 10, `0x6C` 1 and 7 to 12, `0x14` 12 and 13, and `0x2A` 18 and
+19. The audit settled them: neither 1.0 game program can send any, and the overlay cannot send
+`0x1D` 2 or 10. What is open now is in [open-questions.md](open-questions.md).
