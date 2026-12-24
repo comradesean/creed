@@ -9,8 +9,8 @@ from acb.formats.npticket import BadTicket, NpTicket, Signature, TicketChecker
 from acb.game import Departure, Matchmaking, OnlinePlayer
 from acb.messages import Url
 from acb.messages.secure import Register, RegisterEx, RegisterExReply, RegisterReply
-from acb.services.caller import Caller, is_player_name
-from acb.services.dispatcher import SUCCESS, Service, handles
+from acb.services.caller import MOST_URLS, Caller, is_player_name
+from acb.services.dispatcher import ACCESS_DENIED, SUCCESS, CallRefused, Service, handles
 
 _log = logging.getLogger("acb.services")
 
@@ -86,6 +86,8 @@ class SecureService(Service):
             _log.warning("%s: the PSN ticket is for another name", caller)
 
     def _registered[R: RegisterReply](self, request: Register, caller: Caller, reply: type[R]) -> R:
+        if len(request.urls) > MOST_URLS:
+            raise CallRefused(ACCESS_DENIED)
         # The address may have started another version of the game.
         caller.session.build = None
         # Never 0: it becomes the client's RVCID, and at 0 it does not attempt NAT traversal.

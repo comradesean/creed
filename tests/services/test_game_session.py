@@ -272,6 +272,14 @@ def test_each_published_address_is_corrected(lobby: Lobby) -> None:
     ]
 
 
+def test_too_many_addresses_are_refused(lobby: Lobby) -> None:
+    create(lobby.host)
+    lobby.host.ask(RegisterUrls(urls=[PUBLISHED] * 64), RegisterUrlsReply)
+    assert lobby.host.refusal(RegisterUrls(urls=[PUBLISHED] * 65)) == DENIED
+    [session] = lobby.matchmaking.sessions
+    assert session.urls == [PUBLISHED] * 64
+
+
 def test_addresses_without_a_session(lobby: Lobby, caplog: pytest.LogCaptureFixture) -> None:
     match(lobby)
     reply = lobby.guest.ask(RegisterUrls(urls=[PUBLISHED]), RegisterUrlsReply)

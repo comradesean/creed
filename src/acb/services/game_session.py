@@ -36,7 +36,7 @@ from acb.messages.game_session import (
     UpdateSession,
     UpdateSessionReply,
 )
-from acb.services.caller import Caller
+from acb.services.caller import MOST_URLS, Caller
 from acb.services.dispatcher import ACCESS_DENIED, CallRefused, Service, handles
 
 _log = logging.getLogger("acb.services")
@@ -146,6 +146,8 @@ class GameSessionService(Service):
 
     @handles(RegisterUrls)
     def publish(self, request: RegisterUrls, caller: Caller) -> RegisterUrlsReply:
+        if len(request.urls) > MOST_URLS:
+            raise CallRefused(ACCESS_DENIED)
         urls = [self._correct_port(url) for url in request.urls]
         if self._sessions.publish(caller.principal, urls) is None:
             _log.warning("%s publishes addresses, but has no session to take them", caller)
