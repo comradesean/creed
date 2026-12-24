@@ -7,27 +7,31 @@ A long message travels as fragments, numbered from 1, with 0 on the last. The nu
 byte, so it is also 0 on fragment 256 of a message that goes on, and only the length in
 front of the message shows where it ends. Some of our captured servers sent two long
 messages at once to one port, their fragments interleaved and their sequence numbers drawn
-from one counter; each message's own fragment numbers are what separate them. A fragment
-that arrives before its turn is held until it fits.
+from one counter; each message's own fragment numbers are what separate them. Where two
+messages expect the same number nothing tells their fragments apart, and both are given up.
 
 Only reliable packets carry fragments. Small messages travel unreliably in between, so the
 two are kept apart.
+
+A wrong call must never come out, so the sequence numbers of reliable packets are followed.
+A missing one means a lost packet, and every message part way through is given up. Two
+things in our captures look like a loss and are not, both only from the server:
+
+  * two packets sent in the wrong order, when two long messages are on their way at once,
+    so one packet that is early by one waits for the one before it;
+  * numbers used by unreliable packets: the earliest servers drew both from one counter.
+
+The Go server also goes from 65535 to 1.
 """
 
 import struct
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from enum import StrEnum
 
 from acb.capture.files import Datagram, Direction
 from acb.prudp import Flag, Packet, PacketType, VPort, checksum, split, unseal
-from acb.rmc import (
-    ErrorEnvelope,
-    Protocol,
-    ReplyEnvelope,
-    RequestEnvelope,
-    decode_envelope,
-)
+from acb.rmc import ErrorEnvelope, ReplyEnvelope, RequestEnvelope, decode_envelope
 from acb.wire import DecodeError
 
 _MAX_MESSAGE = 1 << 20  # as internal/gateway/reassemble.go; our longest is half of it
@@ -49,6 +53,9 @@ class Cause(StrEnum):
     CUT_BY_SYN = "cut off by a SYN"
     UNFINISHED = "unfinished at the end of the records"
     ORPHAN = "fragment of no message"
+    LOST = "given up after a lost packet"
+    AMBIGUOUS = "given up: two messages expect the same fragment"
+    TOO_LONG = "message too long to rebuild"
     BAD_CHECKSUM = "bad checksum, used anyway"
     BAD_PACKET = "unreadable packet"
     BAD_CALL = "unreadable call"
@@ -67,21 +74,24 @@ class Problem:
 
 @dataclass
 class _Message:
-    """A long message part way through."""
+    """A long message part way through. One that is too long is counted and not kept."""
 
-    data: bytearray
     length: int
-    part: int
+    part: int = 0
+    size: int = 0
+    data: bytearray = field(default_factory=bytearray)
 
     def takes(self, part: int, payload: bytes) -> bool:
-        size = len(self.data) + len(payload)
+        size = self.size + len(payload)
         if part == 0 and size == self.length:
             return True
         return part == (self.part + 1) & 0xFF and size < self.length
 
     def add(self, part: int, payload: bytes) -> None:
-        self.data += payload
         self.part = part
+        self.size += len(payload)
+        if self.length <= _MAX_MESSAGE:
+            self.data += payload
 
 
 def _length(payload: bytes) -> int:
@@ -90,55 +100,80 @@ def _length(payload: bytes) -> int:
 
 
 def _opens_like_a_call(payload: bytes) -> bool:
-    """A known protocol, then a request bit or a success byte."""
-    if len(payload) < 6 or payload[4] & 0x7F not in Protocol:
+    """Whether a payload has the header of a request, a reply or an error.
+
+    Whatever the protocol: it looks at the method, which is small, or at an error's size.
+    """
+    if len(payload) < 5:
         return False
-    return bool(payload[4] & 0x80) or payload[5] <= 1
+    at = 7 if payload[4] & 0x7F == 0x7F else 5  # past the protocol
+    if payload[4] & 0x80:
+        method_at = at + 4
+    elif len(payload) > at and payload[at] == 1:
+        method_at = at + 5
+    else:
+        return len(payload) == at + 9 and payload[at] == 0
+    return len(payload) >= method_at + 4 and payload[method_at + 2 : method_at + 4] == bytes(2)
+
+
+_Report = Callable[[Cause, int, int | None], None]
 
 
 @dataclass
 class _Stream:
-    """The fragments on one port pair, one way, reliable or not."""
+    """The fragments on one port pair and one way."""
 
     open: list[_Message] = field(default_factory=list)
-    held: list[tuple[int, bytes]] = field(default_factory=list)
 
-    def add(self, part: int, payload: bytes) -> list[bytes]:
-        """Take one payload, and return the messages that it completes."""
+    def add(self, part: int, payload: bytes, report: _Report) -> bytes | None:
+        """Take one reliable payload, and return the message that it completes."""
         length = _length(payload)
         waiting = [m for m in self.open if m.takes(part, payload)]
+        opens = _opens_like_a_call(payload)
         # Fragments 256 and 257 of a message are numbered 0 and 1 again, so while one of
         # those is expected, only a payload that opens like a call is something new.
-        new = not waiting or _opens_like_a_call(payload)
-        if new and part == 0 and length == len(payload):
-            return [payload]
-        if new and part == 1 and len(payload) < length <= _MAX_MESSAGE:
-            self.open.append(_Message(bytearray(payload), length, part))
-        elif waiting:
-            waiting[0].add(part, payload)  # the older message, if two expect this number
-        else:
-            self.held.append((part, payload))
-            return []
-        self._take_held()
-        done = [m for m in self.open if len(m.data) >= m.length]
-        self.open = [m for m in self.open if len(m.data) < m.length]
-        return [bytes(m.data) for m in done]
-
-    def _take_held(self) -> None:
-        index = 0
-        while index < len(self.held):
-            part, payload = self.held[index]
-            waiting = [m for m in self.open if m.takes(part, payload)]
-            if not waiting:
-                index += 1
-                continue
-            waiting[0].add(part, payload)
-            del self.held[index]
-            index = 0
+        if part == 0 and (
+            opens and length == len(payload) if waiting else opens or length == len(payload)
+        ):
+            return payload  # whole; a wrong length is for the decoder to report
+        if part == 1 and opens and length > len(payload):
+            if length > _MAX_MESSAGE:
+                report(Cause.TOO_LONG, len(payload), length)
+            message = _Message(length)
+            message.add(part, payload)
+            self.open.append(message)
+            return None
+        if len(waiting) > 1:
+            for message in waiting:
+                report(Cause.AMBIGUOUS, message.size, message.length)
+                self.open.remove(message)
+            return None
+        if not waiting:
+            report(Cause.ORPHAN, len(payload), None)
+            return None
+        [message] = waiting
+        message.add(part, payload)
+        if message.size < message.length:
+            return None
+        self.open.remove(message)
+        return bytes(message.data) if message.length <= _MAX_MESSAGE else None
 
 
 # direction, peer, source, destination
 _Ports = tuple[Direction, str, VPort, VPort]
+_Item = tuple[Datagram, Packet, bytes]  # a packet, its bytes and its datagram
+
+
+@dataclass
+class _Order:
+    """Where the reliable sequence numbers of one port pair have got to."""
+
+    next: int | None = None
+    early: _Item | None = None  # a server's packet, waiting for the one before it
+
+
+def _after(sequence: int) -> int:
+    return (sequence + 1) & 0xFFFF
 
 
 class Replay:
@@ -151,7 +186,8 @@ class Replay:
         self.problems: list[Problem] = []
         self._records = records
         self._seen: dict[_Ports, set[bytes]] = {}
-        self._streams: dict[tuple[_Ports, bool], _Stream] = {}
+        self._streams: dict[_Ports, _Stream] = {}
+        self._orders: dict[_Ports, _Order] = {}
         # by the request's direction, peer, the client's port, protocol and call id
         self._pending: dict[tuple[Direction, str, VPort, int, int], RequestEnvelope] = {}
 
@@ -164,25 +200,40 @@ class Replay:
                 continue
             for packet, raw in packets:
                 yield from self._packet(record, packet, raw)
-        for key in list(self._streams):
-            self._close(key, Cause.UNFINISHED)
+        for ports in list(self._orders):
+            yield from self._give_up(ports)
+        for ports in list(self._streams):
+            self._close(ports, Cause.UNFINISHED)
 
     def _report(self, cause: Cause, record: Datagram, size: int) -> None:
         self.problems.append(Problem(cause, record.direction, record.peer, size))
 
-    def _close(self, key: tuple[_Ports, bool], cause: Cause) -> None:
-        (direction, peer, _, _), _ = key
-        stream = self._streams.pop(key)
-        for message in stream.open:
-            problem = Problem(cause, direction, peer, len(message.data), message.length)
-            self.problems.append(problem)
-        for _, payload in stream.held:
-            self.problems.append(Problem(Cause.ORPHAN, direction, peer, len(payload)))
+    def _reporter(self, ports: _Ports) -> _Report:
+        direction, peer, _, _ = ports
+
+        def report(cause: Cause, size: int, expected: int | None) -> None:
+            self.problems.append(Problem(cause, direction, peer, size, expected))
+
+        return report
+
+    def _close(self, ports: _Ports, cause: Cause) -> bool:
+        """Give up every message part way through. Whether there was one to report."""
+        stream = self._streams.pop(ports, None)
+        messages = stream.open if stream else []
+        report = self._reporter(ports)
+        for message in messages:
+            if message.length <= _MAX_MESSAGE:  # a longer one is reported already
+                report(cause, message.size, message.length)
+        return bool(messages)
+
+    def _lose(self, ports: _Ports) -> None:
+        if not self._close(ports, Cause.LOST):
+            self._reporter(ports)(Cause.LOST, 0, None)
 
     def _restart(self, ports: _Ports) -> None:
         self._seen.pop(ports, None)
-        for key in [k for k in self._streams if k[0] == ports]:
-            self._close(key, Cause.CUT_BY_SYN)
+        self._orders.pop(ports, None)
+        self._close(ports, Cause.CUT_BY_SYN)
         direction, peer, source, dest = ports
         client = source if direction == Direction.INBOUND else dest
         for pending in [k for k in self._pending if k[1:3] == (peer, client)]:
@@ -193,27 +244,85 @@ class Replay:
             self._report(Cause.BAD_CHECKSUM, record, len(raw))
         ports = (record.direction, record.peer, packet.source, packet.dest)
         if packet.type == PacketType.SYN:
+            yield from self._give_up(ports)
             self._restart(ports)
-        if packet.type != PacketType.DATA or Flag.ACK in packet.flags or not packet.raw_payload:
+            return
+        if Flag.ACK in packet.flags:
             return
         seen = self._seen.setdefault(ports, set())
         if raw in seen:
             return
         seen.add(raw)
+        item = (record, packet, raw)
+        if Flag.RELIABLE in packet.flags:
+            yield from self._in_order(ports, item)
+            return
+        order = self._orders.get(ports)
+        if record.direction == Direction.OUTBOUND and order and order.next == packet.sequence:
+            order.next = _after(packet.sequence)
+            yield from self._release(ports, order)
+        yield from self._deliver(ports, item)
+
+    def _in_order(self, ports: _Ports, item: _Item) -> Iterator[Call]:
+        """Deliver a reliable packet, after noticing what is missing before it."""
+        sequence = item[1].sequence
+        order = self._orders.setdefault(ports, _Order())
+        if order.early and sequence != order.next:
+            yield from self._give_up(ports)
+        server = ports[0] == Direction.OUTBOUND
+        expected = sequence if order.next is None else order.next
+        if server and expected == 0 and sequence == 1:
+            expected = 1
+        if server and (sequence - expected) & 0xFFFF == 1:
+            order.early = item
+            order.next = expected
+            return
+        if sequence != expected:
+            self._lose(ports)
+        order.next = _after(sequence)
+        yield from self._deliver(ports, item)
+        yield from self._release(ports, order)
+
+    def _release(self, ports: _Ports, order: _Order) -> Iterator[Call]:
+        """Deliver the early packet, if its turn has come."""
+        if order.early and order.early[1].sequence == order.next:
+            item, order.early = order.early, None
+            order.next = _after(item[1].sequence)
+            yield from self._deliver(ports, item)
+
+    def _give_up(self, ports: _Ports) -> Iterator[Call]:
+        """Stop waiting for the packet before an early one: it is lost."""
+        order = self._orders.get(ports)
+        if order and order.early:
+            item, order.early = order.early, None
+            order.next = _after(item[1].sequence)
+            self._lose(ports)
+            yield from self._deliver(ports, item)
+
+    def _deliver(self, ports: _Ports, item: _Item) -> Iterator[Call]:
+        record, packet, raw = item
+        if packet.type != PacketType.DATA or not packet.raw_payload:
+            return
         try:
             payload = unseal(packet)
         except DecodeError:
             self._report(Cause.BAD_PACKET, record, len(raw))
             return
-        key = (ports, Flag.RELIABLE in packet.flags)
-        stream = self._streams.setdefault(key, _Stream())
-        for message in stream.add(packet.part, payload):
-            try:
-                envelope = decode_envelope(message)
-            except DecodeError:
-                self._report(Cause.BAD_CALL, record, len(message))
-                continue
-            yield self._call(record, packet, envelope)
+        message: bytes | None = payload  # an unreliable one is whole
+        if Flag.RELIABLE in packet.flags:
+            stream = self._streams.setdefault(ports, _Stream())
+            message = stream.add(packet.part, payload, self._reporter(ports))
+        elif packet.part:
+            self._report(Cause.ORPHAN, record, len(payload))
+            return
+        if message is None:
+            return
+        try:
+            envelope = decode_envelope(message)
+        except DecodeError:
+            self._report(Cause.BAD_CALL, record, len(message))
+            return
+        yield self._call(record, packet, envelope)
 
     def _call(self, record: Datagram, packet: Packet, envelope: Envelope) -> Call:
         direction, peer = record.direction, record.peer

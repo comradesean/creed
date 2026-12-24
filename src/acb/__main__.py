@@ -46,7 +46,9 @@ def _decode(path: Path, protocol: int | None, method: int | None) -> None:
             print(_line(call, number))
     for problem in replay.problems:
         expected = f" of {problem.expected}" if problem.expected else ""
-        print(f"problem: {problem.cause}, {problem.size}{expected} bytes", file=sys.stderr)
+        where = f"{problem.direction.name.lower()} {problem.peer}"
+        what = f"{problem.cause}, {problem.size}{expected} bytes"
+        print(f"problem: {where}: {what}", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> None:
