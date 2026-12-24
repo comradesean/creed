@@ -366,6 +366,31 @@ def test_what_has_waited_longest_goes_first() -> None:
     assert again == packets[8:] + packets[:6]
 
 
+def test_replies_go_before_what_is_optional() -> None:
+    """And each kind by how long it waited, also when an optional packet waited longest."""
+    outbox = Outbox()
+    calls = [packet for _ in range(9) for packet in outbox.queue(b"call", optional=True)]
+    leave(calls, 0.0)
+    replies = [packet for size in (10, 963, 20) for packet in outbox.queue(bytes(size))]
+    for packet, now in zip(replies, (0.3, 0.1, 0.2), strict=True):
+        leave([packet], now)
+    in_order = [replies[1], replies[2], replies[0]]
+    again, _ = outbox.due(1.0)
+    assert again == in_order + calls[:5]
+    assert [packet.sequence for packet in again if not packet.reliable] == list(range(12, 19))
+    assert outbox.due(1.0)[0] == calls[5:]
+
+
+def test_what_is_optional_and_waits_is_counted() -> None:
+    outbox = Outbox()
+    outbox.queue(b"reply")
+    outbox.queue(b"call", optional=True)
+    outbox.queue(b"call", optional=True)
+    assert (outbox.waiting, outbox.optional_waiting) == (3, 2)
+    assert outbox.acknowledge(2, 0)
+    assert (outbox.waiting, outbox.optional_waiting) == (2, 1)
+
+
 def test_a_second_long_reply_is_numbered_after_the_first_and_drops_nothing() -> None:
     outbox = Outbox()
     first = outbox.queue(bytes(2000))

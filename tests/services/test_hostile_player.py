@@ -2,10 +2,12 @@
 notice nothing."""
 
 import logging
+import struct
 
 import pytest
 from consoles import PROPERTIES, Lobby, add, create, listed, match
 
+from acb.messages import Url
 from acb.messages.game_session import (
     AddParticipants,
     AddParticipantsReply,
@@ -20,11 +22,85 @@ from acb.messages.game_session import (
     SendInvitationReply,
     UpdateSession,
 )
-from acb.rmc import ErrorEnvelope
+from acb.messages.nat_traversal import RequestProbeInitiation, RequestProbeInitiationReply
+from acb.prudp import (
+    Address,
+    Connection,
+    Flag,
+    Outgoing,
+    Packet,
+    PacketType,
+    TicketOffice,
+    Transport,
+    VPort,
+    encode_packet,
+    split,
+    unseal,
+)
+from acb.rmc import ErrorEnvelope, ServerRequest
+from acb.services.dispatcher import encode_call
 
 DENIED = 0x80010009
 NOT_IN_SESSION = 0x8012000A
 OFFLINE = 70000
+
+
+class Victim:
+    """A player's connection on a real transport. Everything leaves at once, and is lost."""
+
+    _ADDRESS = ("192.0.2.2", 3074)
+
+    def __init__(self) -> None:
+        self.sent: list[Packet] = []  # without our acknowledgements
+        self._now = 0.0
+        self._transport = Transport(
+            self, self, address="192.0.2.10", port=21031, tickets=TicketOffice(), enforce=False
+        )
+        self._receive(PacketType.SYN, 0)
+        self._receive(PacketType.CONNECT, 1)
+
+    def push(self, request: ServerRequest) -> bool:
+        return self._transport.push(self._connection, encode_call(request, 1))
+
+    def call(self) -> None:
+        self._receive(PacketType.DATA, 2, struct.pack("<I", 4) + b"call")
+
+    def pass_time(self, seconds: float) -> None:
+        self._now += seconds
+        self._transport.tick(self._now)
+
+    def _receive(self, kind: PacketType, sequence: int, payload: bytes = b"") -> None:
+        flags = Flag.RELIABLE | Flag.NEED_ACK | Flag.HAS_SIZE
+        packet = encode_packet(
+            VPort(3, 15), VPort(3, 1), kind, flags, sequence=sequence, payload=payload
+        )
+        self._transport.receive(packet, self._ADDRESS, self._now)
+
+    # What the transport tells
+
+    def opened(self, connection: Connection) -> None:
+        self._connection = connection
+
+    def identified(self, connection: Connection) -> None: ...
+
+    def message(self, connection: Connection, data: bytes) -> bytes | None:
+        return b"reply"
+
+    def closed(self, connection: Connection, reason: str) -> None: ...
+
+    # Where it sends
+
+    def send(self, address: Address, data: bytes, packet: Outgoing | None = None) -> None:
+        if packet:
+            packet.sent_at = self._now
+            self.sent += [each for each, _ in split(data)]
+
+    def send_paced(
+        self, address: Address, vport: VPort, packets: list[tuple[bytes, Outgoing]]
+    ) -> None: ...
+
+    def drop(self, address: Address, vport: VPort) -> int:
+        return 0
 
 
 def test_many_properties(lobby: Lobby) -> None:
@@ -63,6 +139,21 @@ def test_a_stranger_does_not_end_a_session(lobby: Lobby) -> None:
     stranger.ask(LeaveSession(key=key), LeaveSessionReply)
     assert list(lobby.matchmaking.sessions) == [session]
     assert (session.host, session.public) == (lobby.host.principal, both)
+
+
+def test_many_introductions(lobby: Lobby) -> None:
+    """To a player who acknowledges nothing."""
+    victim = Victim()
+    lobby.guest.caller.push = victim.push
+    target = Url("prudp", {"PID": str(lobby.guest.principal)})
+    for _ in range(1000):
+        request = RequestProbeInitiation(target_urls=[target])
+        lobby.host.ask(request, RequestProbeInitiationReply)
+    assert len(victim.sent) == 16
+    victim.call()  # its reply is lost too
+    victim.sent.clear()
+    victim.pass_time(0.3)
+    assert unseal(victim.sent[0]) == b"reply"
 
 
 @pytest.mark.parametrize("count", [64, 4000])

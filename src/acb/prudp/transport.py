@@ -49,6 +49,7 @@ _MAX_DATAGRAM = 4096
 _MAX_PACKETS = 8
 
 _RESEND_LIMIT = 8  # packets per pass and address: a burst overruns the client's socket buffer
+_MAX_OPTIONAL = 16  # of the server's own calls that wait on a connection; other players cause them
 _MAX_SILENCE = 60.0  # seconds; the longest that a live connection had in our captures is 20
 _SILENCE_CHECK = 10.0  # seconds between two checks
 _MAX_REPORTED = 1024  # unknown connections that are remembered as logged
@@ -200,7 +201,8 @@ class Transport:
             self._send_again(connections, now)
 
     def push(self, connection: Connection, message: bytes) -> bool:
-        """Send a call of the server's own. Whether it was sent, not whether it arrives.
+        """Send a call of the server's own. Whether it was sent, not whether it arrives. It is
+        not if the client has yet to acknowledge 16 others.
 
         It may be called from inside a handler, for any connection. The client's reply, if it
         sends one, comes to `Handler.message` like a request.
@@ -210,6 +212,8 @@ class Transport:
             return False
         current = self._connections.get((connection.address, connection.vport))
         if self._stopped or current is not connection or not connection._connect:
+            return False
+        if connection._outbox.optional_waiting >= _MAX_OPTIONAL:
             return False
         self._send(connection, connection._outbox.queue(message, optional=True))
         return True

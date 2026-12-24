@@ -959,6 +959,39 @@ def test_a_reply_that_is_late_when_a_push_is_forgotten_is_sent_again() -> None:
     assert not server.handler.reasons
 
 
+def test_at_most_16_pushes_wait() -> None:
+    server = Server()
+    connection, other = server.connect(), server.connect(address=OTHER_ADDRESS)
+    server.transport.receive(data(2), ADDRESS, server.now)  # a reply does not count
+    assert [server.transport.push(connection, b"call") for _ in range(18)] == [True] * 16 + [
+        False
+    ] * 2
+    assert server.transport.push(other, b"call") is True
+    server.link.leave(server.now)
+    server.give(ack(5))
+    assert server.transport.push(connection, b"call") is True
+    assert server.transport.push(connection, b"call") is False
+    # They are forgotten in the end, and there is room again. The reply is acknowledged.
+    server.give(ack(1))
+    server.link.leave(server.now)
+    server.tick_until(server.now + 10)
+    assert server.transport.push(connection, b"call") is True
+    assert not server.handler.reasons
+
+
+def test_a_lost_reply_does_not_wait_for_the_pushes_before_it() -> None:
+    server = Server()
+    connection = server.connect()
+    for _ in range(16):
+        server.transport.push(connection, b"call")
+    server.transport.receive(data(2), ADDRESS, server.now)
+    server.link.leave(server.now)
+    server.link.take()
+    server.now += 0.3
+    server.transport.tick(server.now)
+    assert [unseal(packet) for packet in server.link.take()] == [b"reply"] + [b"call"] * 7
+
+
 @pytest.mark.parametrize("state", ["closed", "restarted", "only a SYN", "stopped"])
 def test_no_push_without_a_connection(state: str) -> None:
     server = Server()

@@ -53,6 +53,10 @@ class Outbox:
         return len(self._waiting)
 
     @property
+    def optional_waiting(self) -> int:
+        return sum(packet.optional for packet in self._waiting)
+
+    @property
     def reply_waiting(self) -> bool:
         """Whether something waits that the connection cannot go on without."""
         return any(not packet.optional for packet in self._waiting)
@@ -110,7 +114,8 @@ class Outbox:
         return bool(found)
 
     def due(self, now: float, limit: int = 8) -> tuple[list[Outgoing], list[Outgoing]]:
-        """What to send again, and what is given up after 10 attempts, optional or not.
+        """What to send again, and what is given up after 10 attempts, optional or not. Replies
+        go first, as the game waits for them.
 
         A packet to send again counts as not sent until its `sent_at` is set anew. Its number
         may have changed, so it has to be encoded again.
@@ -121,7 +126,7 @@ class Outbox:
             if packet.sent_at is not None and now >= packet.sent_at + _RESEND_AFTER
         ]
         # The longest wait first, or the start of a long reply would take every pass.
-        late.sort(key=lambda item: item[0])
+        late.sort(key=lambda item: (item[1].optional, item[0]))
         given_up = [packet for _, packet in late if packet.attempts >= _MAX_ATTEMPTS]
         again = [packet for _, packet in late if packet.attempts < _MAX_ATTEMPTS][:limit]
         for packet in given_up:
