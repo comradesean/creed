@@ -144,6 +144,7 @@ class Sessions:
         )
         self._sessions[self._last_id] = session
         self._note_join(session, host.principal)
+        _log.info("%s created by player %d", _named(session), host.principal)
         return session
 
     def update(self, key: SessionKey, caller: int, properties: Iterable[SessionProperty]) -> None:
@@ -202,7 +203,7 @@ class Sessions:
         at once. A stranger gets the same reply, and nothing changes."""
         session = self._get(key)
         if caller.principal in session:
-            session.host = caller.principal
+            _take_over(session, caller.principal)
             # Until it publishes its own. The old host's would lead to a player who is leaving.
             session.urls = _urls(caller)
         else:
@@ -221,7 +222,7 @@ class Sessions:
         if session is None:
             session = _joined_last(caller, [one for one in mine if one.host is None])
         if session is not None:
-            session.host = caller
+            _take_over(session, caller)
             session.urls = list(urls)
         return session
 
@@ -285,11 +286,25 @@ class Sessions:
         if session.host is not None or session.public or session.private:
             return False
         del self._sessions[session.key.session_id]
+        _log.info("%s ended", _named(session))
         return True
 
 
 def _stored(properties: Iterable[SessionProperty]) -> dict[int, int]:
     return {each.id: each.value for each in properties if each.id not in _NOT_STORED}
+
+
+def _take_over(session: GameSession, principal: int) -> None:
+    if session.host != principal:
+        session.host = principal
+        _log.info("%s taken over by player %d", _named(session), principal)
+
+
+def _named(session: GameSession) -> str:
+    """How the log names a session. A host may have left out the mode or the type."""
+    mode = session.properties.get(SessionAttribute.GAME_MODE)
+    kind = session.properties.get(SessionAttribute.SESSION_TYPE)
+    return f"session {session.key.session_id} (mode {mode}, type {kind})"
 
 
 def _slots(session: GameSession) -> tuple[int, int]:

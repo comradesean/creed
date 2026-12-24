@@ -3,10 +3,6 @@
 Refusing one stops the client, while an empty list is something it can handle.
 """
 
-from acb.messages.contacts import (
-    RetrieveGameSessionFromContact,
-    RetrieveGameSessionFromContactReply,
-)
 from acb.messages.localization import SetLocaleCode, SetLocaleCodeReply
 from acb.messages.privileges import GetPrivileges, GetPrivilegesReply
 from acb.messages.tracking_ext import GetTagConfiguration, GetTagConfigurationReply
@@ -27,12 +23,6 @@ class LobbyService(Service):
     @handles(GetRewards)
     def rewards(self, request: GetRewards, caller: Caller) -> GetRewardsReply:
         return GetRewardsReply()
-
-    @handles(RetrieveGameSessionFromContact)
-    def sessions_of_contacts(
-        self, request: RetrieveGameSessionFromContact, caller: Caller
-    ) -> RetrieveGameSessionFromContactReply:
-        return RetrieveGameSessionFromContactReply()
 
     @handles(GetTagConfiguration)
     def tag_configuration(

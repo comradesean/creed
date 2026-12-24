@@ -21,8 +21,9 @@ from acb.capture import RunFolder, TrafficLog, start_event_log, stop_event_log
 from acb.config import Config
 from acb.formats.npticket import BadTicket, TicketChecker, Trust
 from acb.formats.settings_archive import build_settings_archive
+from acb.game import Matchmaking
 from acb.prudp import Address, Connection, TicketOffice, Transport, UdpPort
-from acb.services import Caller, Dispatcher, SecureServer, Session, menu_services
+from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
 from acb.services.account import AccountService
 from acb.storage import Database, Players, StorageError
 from acb.web import PATH, HttpListener, Route, online_config, online_config_route
@@ -223,8 +224,9 @@ class App:
         # One for both ports: a ticket from the login port is shown at the other.
         tickets = TicketOffice()
         dispatcher = Dispatcher(
-            menu_services(
+            game_services(
                 database=database,
+                matchmaking=Matchmaking(cross_mode=config.cross_mode),
                 secure_server=SecureServer(config.address, self.secure_port),
                 issue_ticket=tickets.issue,
                 checker=checker,

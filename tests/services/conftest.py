@@ -1,0 +1,88 @@
+"""A lobby: players who are signed in and registered, on one dispatcher."""
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from acb.builds import v1_00
+from acb.formats.npticket import TicketChecker, Trust
+from acb.game import Matchmaking, OnlinePlayer
+from acb.messages import Url
+from acb.messages.nat_traversal import InitiateProbe
+from acb.rmc import ErrorEnvelope, Reply, ReplyEnvelope, Request, RequestEnvelope, decode_envelope
+from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
+from acb.storage import Database
+
+
+class Console:
+    """One caller, and what the server pushed to it."""
+
+    def __init__(self, lobby: "Lobby", number: int) -> None:
+        self._lobby = lobby
+        name = f"testplayer{number}"
+        self.principal = lobby.database.players.principal_for(name)
+        self.caller = Caller(
+            (f"192.0.2.{number}", 3074), Session(v1_00.BUILD), self.principal, name
+        )
+        self.pushed: list[InitiateProbe] = []
+        self.player = OnlinePlayer(
+            self.principal,
+            name,
+            urls=[Url("prudp", {"address": f"192.0.2.{100 + number}", "port": "3658"})],
+            public_url=Url("prudp", {"address": f"192.0.2.{number}", "port": "3074"}),
+            push=self._push,
+        )
+
+    def _push(self, probe: InitiateProbe) -> bool:
+        self.pushed.append(probe)
+        return True
+
+    def envelope(self, request: Request) -> ReplyEnvelope | ErrorEnvelope:
+        call = RequestEnvelope(request.protocol, 3, request.method, request.encode())
+        answer = self._lobby.dispatcher.answer(call.encode(), self.caller)
+        assert answer is not None
+        envelope = decode_envelope(answer)
+        assert isinstance(envelope, ReplyEnvelope | ErrorEnvelope)
+        return envelope
+
+    def ask[R: Reply](self, request: Request, reply: type[R]) -> R:
+        envelope = self.envelope(request)
+        assert isinstance(envelope, ReplyEnvelope)
+        return reply.decode(envelope.body)
+
+    def refusal(self, request: Request) -> int:
+        envelope = self.envelope(request)
+        assert isinstance(envelope, ErrorEnvelope)
+        return envelope.code
+
+
+class Lobby:
+    """testplayer1 to testplayer3, all registered and on 1.0."""
+
+    def __init__(self) -> None:
+        self.database = Database(None)
+        self.matchmaking = Matchmaking(cross_mode=False)
+        self.dispatcher = Dispatcher(
+            game_services(
+                database=self.database,
+                matchmaking=self.matchmaking,
+                secure_server=SecureServer("192.0.2.10", 21031),
+                issue_ticket=lambda principal, name, target: b"a ticket",
+                checker=TicketChecker(Trust.OFF, Path()),
+                archives={},
+                privacy="",
+                starting_xp=1000,
+                remap_peer_port=False,
+            )
+        )
+        self.host, self.guest, self.other = (Console(self, number) for number in (1, 2, 3))
+        for console in (self.host, self.guest, self.other):
+            self.matchmaking.arrive(console.player)
+
+
+@pytest.fixture
+def lobby() -> Iterator[Lobby]:
+    lobby = Lobby()
+    yield lobby
+    lobby.database.close()

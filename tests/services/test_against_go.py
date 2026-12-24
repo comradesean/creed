@@ -18,6 +18,7 @@ from acb.builds import v1_00
 from acb.capture import Call, Direction
 from acb.formats.npticket import NpTicket, TicketChecker, Trust
 from acb.formats.settings_archive import build_settings_archive
+from acb.game import Matchmaking
 from acb.messages.authentication import Login, LoginReply, RequestTicket, RequestTicketReply
 from acb.messages.contacts import RetrieveGameSessionFromContact
 from acb.messages.game_info import GetFileListOnGameStorage, GetFileListOnGameStorageReply
@@ -41,7 +42,7 @@ from acb.messages.ubi_account import GetAccount, GetAccountReply
 from acb.messages.ubi_news import GetNewsChannel
 from acb.messages.uplay_win import GetRewards
 from acb.rmc import Reply, ReplyEnvelope, Request, RequestEnvelope, decode_envelope
-from acb.services import Caller, Dispatcher, SecureServer, Session, menu_services
+from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
 from acb.storage import Database
 from acb.wire import Record, Url
 
@@ -205,8 +206,9 @@ def _differing(ours: Reply, theirs: Reply) -> list[str]:
 
 def _dispatcher() -> Dispatcher:
     return Dispatcher(
-        menu_services(
+        game_services(
             database=Database(None),
+            matchmaking=Matchmaking(cross_mode=False),
             secure_server=SecureServer("192.0.2.10", 21031),
             issue_ticket=lambda principal, name, target: b"a ticket",
             checker=TicketChecker(Trust.OFF, Path()),

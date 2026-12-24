@@ -22,6 +22,7 @@ from acb.app import App, StartError
 from acb.builds import v1_00
 from acb.capture import Direction, Replay, read_capture, stop_event_log
 from acb.config import Config
+from acb.game import Matchmaking
 from acb.messages.authentication import Login, LoginReply
 from acb.messages.game_info import GetFileListOnGameStorage, GetFileListOnGameStorageReply
 from acb.messages.player_stats import ReadPlayerStats, ReadPlayerStatsReply, StatQuery
@@ -271,6 +272,24 @@ def test_a_ticket_from_the_login_port_opens_the_secure_port(config: Config) -> N
             [container] = stats.containers
             assert (container.principal, container.player_name) == (65536, "testplayer1")
             assert container.statistics[0].parts[0].value.int32 == 1000
+
+    run(test)
+
+
+def test_one_matchmaking_with_the_setting_for_both_ports(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made: list[bool] = []
+
+    def matchmaking(*, cross_mode: bool) -> Matchmaking:
+        made.append(cross_mode)
+        return Matchmaking(cross_mode=cross_mode)
+
+    monkeypatch.setattr(app, "Matchmaking", matchmaking)
+
+    async def test() -> None:
+        async with App(replace(config, cross_mode=True)):
+            assert made == [True]
 
     run(test)
 

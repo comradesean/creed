@@ -7,10 +7,14 @@ Everything here runs on the one thread that calls `Dispatcher.answer`.
 from collections.abc import Callable, Mapping
 
 from acb.formats.npticket import TicketChecker
+from acb.game import Matchmaking
+from acb.messages import Url
 from acb.services.account import AccountService
 from acb.services.authentication import AuthenticationService, SecureServer
 from acb.services.caller import Caller, Session
+from acb.services.contacts import ContactsService
 from acb.services.dispatcher import CallRefused, Dispatcher, Service, handles
+from acb.services.game_session import GameSessionService
 from acb.services.lobby import LobbyService
 from acb.services.news import NewsService
 from acb.services.players import PlayersService
@@ -25,14 +29,15 @@ __all__ = [
     "SecureServer",
     "Service",
     "Session",
+    "game_services",
     "handles",
-    "menu_services",
 ]
 
 
-def menu_services(
+def game_services(
     *,
     database: Database,
+    matchmaking: Matchmaking,
     secure_server: SecureServer,
     issue_ticket: Callable[[int, str, int], bytes],
     checker: TicketChecker,
@@ -41,7 +46,7 @@ def menu_services(
     starting_xp: int,
     remap_peer_port: bool,
 ) -> list[Service]:
-    """The services from the sign-in to the menu.
+    """The services from the sign-in to the match.
 
     `issue_ticket` takes a principal, its name and the principal the ticket is for. `archives`
     holds the settings archives by name, and `privacy` the text of the statement, or nothing.
@@ -58,4 +63,10 @@ def menu_services(
         NewsService(),
         PlayersService(database),
         LobbyService(),
+        GameSessionService(matchmaking, _unchanged),
+        ContactsService(matchmaking, database.players),
     ]
+
+
+def _unchanged(url: Url) -> Url:
+    return url

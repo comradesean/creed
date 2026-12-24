@@ -1,0 +1,188 @@
+"""Protocol 0x2A: the sessions, and the invitations to them."""
+
+import logging
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+
+from acb.game import Matchmaking, NotInSession, OnlinePlayer, SessionFull, UnknownSession
+from acb.messages import Moment, Url
+from acb.messages.common import SessionAttribute
+from acb.messages.game_session import (
+    AbandonSession,
+    AbandonSessionReply,
+    AcceptInvitation,
+    AcceptInvitationReply,
+    AddParticipants,
+    AddParticipantsReply,
+    CreateSession,
+    CreateSessionReply,
+    GetInvitationsReceived,
+    GetInvitationsReceivedReply,
+    GetSession,
+    GetSessionReply,
+    LeaveSession,
+    LeaveSessionReply,
+    MigrateSession,
+    MigrateSessionReply,
+    RegisterUrls,
+    RegisterUrlsReply,
+    RemoveParticipants,
+    RemoveParticipantsReply,
+    SearchSessions,
+    SearchSessionsReply,
+    SendInvitation,
+    SendInvitationReply,
+    UpdateSession,
+    UpdateSessionReply,
+)
+from acb.services.caller import Caller
+from acb.services.dispatcher import ACCESS_DENIED, CallRefused, Service, handles
+
+_log = logging.getLogger("acb.services")
+
+# docs/rmc.md, "Result codes".
+_INVALID_SESSION_KEY = 0x80120003
+_NO_PUBLIC_SLOT_LEFT = 0x80120006
+_NO_PRIVATE_SLOT_LEFT = 0x80120007
+_NOT_A_PARTICIPANT = 0x8012000A
+
+
+@contextmanager
+def _refusals() -> Iterator[None]:
+    """Turns what can go wrong with a session into the error that the client is sent."""
+    try:
+        yield
+    except UnknownSession:
+        raise CallRefused(_INVALID_SESSION_KEY) from None
+    except SessionFull as full:
+        code = _NO_PRIVATE_SLOT_LEFT if full.private else _NO_PUBLIC_SLOT_LEFT
+        raise CallRefused(code) from None
+    except NotInSession:
+        raise CallRefused(_NOT_A_PARTICIPANT) from None
+
+
+class GameSessionService(Service):
+    """`correct_port` gets each address that a host publishes, before others are told of it."""
+
+    def __init__(self, matchmaking: Matchmaking, correct_port: Callable[[Url], Url]) -> None:
+        self._matchmaking = matchmaking
+        self._sessions = matchmaking.sessions
+        self._invitations = matchmaking.invitations
+        self._correct_port = correct_port
+
+    @handles(CreateSession)
+    def create(self, request: CreateSession, caller: Caller) -> CreateSessionReply:
+        host = self._registered(caller)
+        build = caller.session.build
+        marker = {each.id: each.value for each in request.properties}.get(
+            SessionAttribute.OPAQUE_CALLER_VALUE_2
+        )
+        if build is None:
+            _log.warning("%s creates a session that nobody finds: its build is unknown", caller)
+        elif marker != build.session_marker:
+            _log.warning(
+                "%s creates a session with marker %s, but build %s has %d",
+                caller,
+                marker,
+                build.name,
+                build.session_marker,
+            )
+        session = self._sessions.create(host, build, request.type_id, request.properties)
+        return CreateSessionReply(key=session.key)
+
+    @handles(UpdateSession)
+    def update(self, request: UpdateSession, caller: Caller) -> UpdateSessionReply:
+        with _refusals():
+            self._sessions.update(request.key, caller.principal, request.properties)
+        return UpdateSessionReply()
+
+    @handles(MigrateSession)
+    def migrate(self, request: MigrateSession, caller: Caller) -> MigrateSessionReply:
+        successor = self._registered(caller)
+        with _refusals():
+            return MigrateSessionReply(key=self._sessions.migrate(request.key, successor))
+
+    @handles(LeaveSession)
+    def leave(self, request: LeaveSession, caller: Caller) -> LeaveSessionReply:
+        self._sessions.leave(request.key, caller.principal)
+        return LeaveSessionReply()
+
+    @handles(AbandonSession)
+    def abandon(self, request: AbandonSession, caller: Caller) -> AbandonSessionReply:
+        self._sessions.leave(request.key, caller.principal)
+        return AbandonSessionReply()
+
+    @handles(GetSession)
+    def describe(self, request: GetSession, caller: Caller) -> GetSessionReply:
+        with _refusals():
+            session = self._sessions.describe(request.key)
+            if session.build is None or session.build != caller.session.build:
+                raise UnknownSession  # as in a search, builds do not mix
+            return GetSessionReply(session=session.result())
+
+    @handles(SearchSessions)
+    def search(self, request: SearchSessions, caller: Caller) -> SearchSessionsReply:
+        found = self._matchmaking.search(
+            caller.principal, caller.session.build, request.query_mode, request.parameters
+        )
+        _log.debug("%s searched and found %d sessions", caller, len(found))
+        return SearchSessionsReply(sessions=[session.result() for session in found])
+
+    @handles(AddParticipants)
+    def add(self, request: AddParticipants, caller: Caller) -> AddParticipantsReply:
+        with _refusals():
+            self._sessions.add(
+                request.key,
+                caller.principal,
+                request.public_participants,
+                request.private_participants,
+            )
+        return AddParticipantsReply()
+
+    @handles(RemoveParticipants)
+    def remove(self, request: RemoveParticipants, caller: Caller) -> RemoveParticipantsReply:
+        with _refusals():
+            self._sessions.remove(request.key, caller.principal, request.participants)
+        return RemoveParticipantsReply()
+
+    @handles(RegisterUrls)
+    def publish(self, request: RegisterUrls, caller: Caller) -> RegisterUrlsReply:
+        urls = [self._correct_port(url) for url in request.urls]
+        if self._sessions.publish(caller.principal, urls) is None:
+            _log.warning("%s publishes addresses, but has no session to take them", caller)
+        return RegisterUrlsReply()
+
+    @handles(SendInvitation)
+    def invite(self, request: SendInvitation, caller: Caller) -> SendInvitationReply:
+        self._invitations.send(
+            caller.principal,
+            request.key,
+            request.recipients,
+            request.message,
+            Moment.from_datetime(datetime.now(UTC)),
+        )
+        return SendInvitationReply()
+
+    @handles(GetInvitationsReceived)
+    def invitations(
+        self, request: GetInvitationsReceived, caller: Caller
+    ) -> GetInvitationsReceivedReply:
+        page = request.range
+        return GetInvitationsReceivedReply(
+            invitations=self._invitations.received(
+                caller.principal, request.session_type, page.offset, page.size
+            )
+        )
+
+    @handles(AcceptInvitation)
+    def accept(self, request: AcceptInvitation, caller: Caller) -> AcceptInvitationReply:
+        self._invitations.accept(caller.principal, request.invitation)
+        return AcceptInvitationReply()
+
+    def _registered(self, caller: Caller) -> OnlinePlayer:
+        """The caller's registration, which has the addresses that a host needs."""
+        player = self._matchmaking.players.find(caller.principal)
+        if player is None:
+            raise CallRefused(ACCESS_DENIED)
+        return player

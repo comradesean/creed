@@ -10,6 +10,7 @@ import pytest
 
 from acb.builds import v1_00
 from acb.formats.npticket import NpTicket, Signature
+from acb.game import Matchmaking
 from acb.messages import Moment, Url
 from acb.messages.authentication import (
     Login,
@@ -83,7 +84,7 @@ from acb.rmc import (
     RequestEnvelope,
     decode_envelope,
 )
-from acb.services import Caller, Dispatcher, SecureServer, Session, menu_services
+from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
 from acb.storage import Database
 from acb.wire import AnyValue
 
@@ -119,8 +120,9 @@ class Menu:
         self.issued: list[tuple[int, str, int]] = []
         self.checker = Checker()
         self.dispatcher = Dispatcher(
-            menu_services(
+            game_services(
                 database=self.database,
+                matchmaking=Matchmaking(cross_mode=False),
                 secure_server=SecureServer("192.0.2.10", 21031),
                 issue_ticket=self.issue,
                 checker=self.checker,  # type: ignore[arg-type]

@@ -1,0 +1,378 @@
+"""The calls of protocol 0x2A, from the bytes of the call to those of the reply."""
+
+import logging
+from dataclasses import replace
+from typing import Any
+
+import pytest
+
+from acb.builds import v1_00
+from acb.messages import Moment, Url, game_session
+from acb.messages.common import ResultRange, SessionKey, SessionProperty
+from acb.messages.game_session import (
+    AbandonSession,
+    AbandonSessionReply,
+    AcceptInvitation,
+    AcceptInvitationReply,
+    AddParticipants,
+    AddParticipantsReply,
+    CreateSession,
+    CreateSessionReply,
+    GetInvitationsReceived,
+    GetInvitationsReceivedReply,
+    GetSession,
+    GetSessionReply,
+    LeaveSession,
+    LeaveSessionReply,
+    MigrateSession,
+    MigrateSessionReply,
+    RegisterUrls,
+    RegisterUrlsReply,
+    RemoveParticipants,
+    RemoveParticipantsReply,
+    SearchSessions,
+    SearchSessionsReply,
+    SendInvitation,
+    SendInvitationReply,
+    SessionSearchResult,
+    UpdateSession,
+    UpdateSessionReply,
+)
+from acb.rmc import Reply, Request
+from acb.services import Dispatcher
+from acb.services.game_session import GameSessionService
+
+DENIED = 0x80010009
+INVALID_KEY = 0x80120003
+NO_PUBLIC_SLOT = 0x80120006
+NO_PRIVATE_SLOT = 0x80120007
+NOT_IN_SESSION = 0x8012000A
+
+#: Public, with two slots, mode 4.
+PROPERTIES = {3: 2, 4: 0, 0x64: 9, 0x65: 7, 0x66: 0, 0x67: 1, 0x6B: 1, 0x6C: 4, 0x6E: 1, 0x70: 0}
+PRIVATE = {3: 0, 4: 2, 0x6E: 2}
+SEARCH = {0x6B: 1, 0x6C: 4, 0x6D: 1, 0x6E: 1, 0x70: 0}
+MISSING = SessionKey(type_id=1, session_id=99)
+OTHER_BUILD = replace(v1_00.BUILD, name="other")
+PUBLISHED = Url("prudp", {"address": "192.0.2.50", "port": "3658"})
+
+
+def listed(properties: dict[int, int]) -> list[SessionProperty]:
+    return [SessionProperty(id=key, value=value) for key, value in properties.items()]
+
+
+def create(console: Any, changes: dict[int, int] | None = None) -> SessionKey:
+    request = CreateSession(type_id=1, properties=listed(PROPERTIES | (changes or {})))
+    key: SessionKey = console.ask(request, CreateSessionReply).key
+    return key
+
+
+def add(console: Any, key: SessionKey, *public: Any, private: tuple[Any, ...] = ()) -> None:
+    request = AddParticipants(
+        key=key,
+        public_participants=[one.principal for one in public],
+        private_participants=[one.principal for one in private],
+    )
+    assert console.ask(request, AddParticipantsReply) == AddParticipantsReply()
+
+
+def match(lobby: Any) -> SessionKey:
+    """A session with its host and the guest in it."""
+    key = create(lobby.host)
+    add(lobby.host, key, lobby.host, lobby.guest)
+    return key
+
+
+def search(console: Any) -> list[SessionSearchResult]:
+    request = SearchSessions(type_id=1, query_mode=1, parameters=listed(SEARCH))
+    found: list[SessionSearchResult] = console.ask(request, SearchSessionsReply).sessions
+    return found
+
+
+def values(result: SessionSearchResult) -> dict[int, int]:
+    return {each.id: each.value for each in result.properties}
+
+
+def messages(caplog: pytest.LogCaptureFixture, level: int) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.levelno == level]
+
+
+def test_every_game_session_call_has_a_handler(lobby: Any) -> None:
+    assert len(game_session.CALLS) == 13
+    for kind in game_session.CALLS:
+        assert lobby.dispatcher.handles(kind), kind.__name__
+
+
+def test_host_search_join(lobby: Any) -> None:
+    key = create(lobby.host)
+    add(lobby.host, key, lobby.host)
+    published = RegisterUrls(urls=[PUBLISHED])
+    assert lobby.host.ask(published, RegisterUrlsReply) == RegisterUrlsReply()
+    [result] = search(lobby.guest)
+    assert (result.key, result.host_principal, result.urls) == (
+        key,
+        lobby.host.principal,
+        [PUBLISHED],
+    )
+    assert values(result) == PROPERTIES | {0x69: 0, 0x6A: 6, 5: 1, 6: 0}
+
+    add(lobby.guest, key, lobby.guest)
+    [session] = lobby.matchmaking.sessions
+    assert session.public == [lobby.host.principal, lobby.guest.principal]
+    assert search(lobby.other) == []  # it is full
+
+
+def test_a_new_session_has_the_registered_addresses(lobby: Any) -> None:
+    create(lobby.host)
+    [result] = search(lobby.guest)
+    assert result.urls == [*lobby.host.player.urls, lobby.host.player.public_url]
+
+
+# What is refused
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        GetSession(key=MISSING),
+        UpdateSession(key=MISSING),
+        MigrateSession(key=MISSING),
+        AddParticipants(key=MISSING),
+    ],
+    ids=lambda request: type(request).__name__,
+)
+def test_an_unknown_session(lobby: Any, request_: Request) -> None:
+    assert lobby.host.refusal(request_) == INVALID_KEY
+
+
+def test_leaving_an_unknown_session_is_no_error(lobby: Any) -> None:
+    for request, reply in (
+        (LeaveSession(key=MISSING), LeaveSessionReply),
+        (AbandonSession(key=MISSING), AbandonSessionReply),
+        (RemoveParticipants(key=MISSING), RemoveParticipantsReply),
+    ):
+        assert lobby.host.ask(request, reply) == reply()
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_a_full_session(lobby: Any, private: bool) -> None:
+    key = create(lobby.host, PRIVATE if private else None)
+    both = (lobby.host, lobby.guest)
+    if private:
+        add(lobby.host, key, private=both)
+    else:
+        add(lobby.host, key, *both)
+    code = NO_PRIVATE_SLOT if private else NO_PUBLIC_SLOT
+    assert lobby.other.refusal(GetSession(key=key)) == code
+
+
+def test_a_stranger_changes_nothing(lobby: Any) -> None:
+    key = match(lobby)
+    for request in (
+        UpdateSession(key=key, properties=listed({0x65: 8})),
+        AddParticipants(key=key, public_participants=[lobby.guest.principal]),
+        RemoveParticipants(key=key, participants=[lobby.guest.principal]),
+    ):
+        assert lobby.other.refusal(request) == NOT_IN_SESSION
+    [session] = lobby.matchmaking.sessions
+    assert session.properties[0x65] == 7
+    assert session.public == [lobby.host.principal, lobby.guest.principal]
+
+
+def test_who_is_not_registered_hosts_nothing(lobby: Any) -> None:
+    key = match(lobby)
+    lobby.matchmaking.players.remove(lobby.guest.player)  # its connection is still open
+    assert lobby.guest.refusal(CreateSession(type_id=1, properties=listed(PROPERTIES))) == DENIED
+    assert lobby.guest.refusal(MigrateSession(key=key)) == DENIED
+    [session] = lobby.matchmaking.sessions
+    assert session.host == lobby.host.principal
+
+
+# The other calls
+
+
+def test_one_session_is_described_as_in_a_search(lobby: Any) -> None:
+    key = create(lobby.host)
+    [found] = search(lobby.guest)
+    assert lobby.guest.ask(GetSession(key=key), GetSessionReply).session == found
+
+
+@pytest.mark.parametrize("build", [OTHER_BUILD, None])
+def test_a_session_of_another_build_is_not_described(lobby: Any, build: Any) -> None:
+    key = create(lobby.host)
+    [session] = lobby.matchmaking.sessions
+    session.build = build
+    assert lobby.guest.refusal(GetSession(key=key)) == INVALID_KEY
+    assert search(lobby.guest) == []
+
+
+def test_who_has_no_build_sees_no_session(lobby: Any) -> None:
+    lobby.host.caller.session.build = lobby.guest.caller.session.build = None
+    key = create(lobby.host)
+    assert lobby.guest.refusal(GetSession(key=key)) == INVALID_KEY
+    assert search(lobby.guest) == []
+
+
+def test_an_update_is_seen_by_others(lobby: Any) -> None:
+    key = create(lobby.host)
+    request = UpdateSession(key=key, properties=listed({0x65: 8}))
+    assert lobby.host.ask(request, UpdateSessionReply) == UpdateSessionReply()
+    [result] = search(lobby.guest)
+    assert values(result)[0x65] == 8
+
+
+def test_a_player_is_removed(lobby: Any) -> None:
+    key = match(lobby)
+    request = RemoveParticipants(key=key, participants=[lobby.guest.principal])
+    assert lobby.host.ask(request, RemoveParticipantsReply) == RemoveParticipantsReply()
+    [session] = lobby.matchmaking.sessions
+    assert session.public == [lobby.host.principal]
+
+
+@pytest.mark.parametrize(
+    ("request_", "reply"),
+    [(LeaveSession, LeaveSessionReply), (AbandonSession, AbandonSessionReply)],
+)
+def test_a_player_leaves(lobby: Any, request_: Any, reply: type[Reply]) -> None:
+    key = match(lobby)
+    [session] = lobby.matchmaking.sessions
+    assert lobby.guest.ask(request_(key=key), reply) == reply()
+    assert session.public == [lobby.host.principal]
+    assert lobby.host.ask(request_(key=key), reply) == reply()
+    assert list(lobby.matchmaking.sessions) == []
+
+
+def test_the_successor_becomes_the_host(lobby: Any) -> None:
+    key = match(lobby)
+    assert lobby.guest.ask(MigrateSession(key=key), MigrateSessionReply).key == key
+    lobby.host.ask(LeaveSession(key=key), LeaveSessionReply)
+    [result] = search(lobby.other)
+    assert result.host_principal == lobby.guest.principal
+    assert result.urls == [*lobby.guest.player.urls, lobby.guest.player.public_url]
+
+
+def test_each_published_address_is_corrected(lobby: Any) -> None:
+    def correct(url: Url) -> Url:
+        return Url(url.scheme, url.params | {"port": "3659"})
+
+    lobby.dispatcher = Dispatcher([GameSessionService(lobby.matchmaking, correct)])
+    create(lobby.host)
+    second = Url("prudp", {"address": "192.0.2.51", "port": "3658"})
+    lobby.host.ask(RegisterUrls(urls=[PUBLISHED, second]), RegisterUrlsReply)
+    [result] = search(lobby.guest)
+    assert [(url.address, url.port) for url in result.urls] == [
+        ("192.0.2.50", 3659),
+        ("192.0.2.51", 3659),
+    ]
+
+
+def test_addresses_without_a_session(lobby: Any, caplog: pytest.LogCaptureFixture) -> None:
+    match(lobby)
+    reply = lobby.guest.ask(RegisterUrls(urls=[PUBLISHED]), RegisterUrlsReply)
+    assert reply == RegisterUrlsReply()
+    assert len(messages(caplog, logging.WARNING)) == 1
+    assert "192.0.2.50" not in caplog.text
+    [session] = lobby.matchmaking.sessions
+    assert session.host == lobby.host.principal
+    assert PUBLISHED not in session.urls
+
+
+# Invitations
+
+
+def received(console: Any, session_type: int = 0, offset: int = 0, size: int = 0) -> list[Any]:
+    request = GetInvitationsReceived(
+        session_type=session_type, range=ResultRange(offset=offset, size=size)
+    )
+    found: list[Any] = console.ask(request, GetInvitationsReceivedReply).invitations
+    return found
+
+
+def test_an_invitation_comes_back_and_goes_when_accepted(lobby: Any) -> None:
+    key = create(lobby.host)
+    request = SendInvitation(key=key, recipients=[lobby.guest.principal], message="join")
+    assert lobby.host.ask(request, SendInvitationReply) == SendInvitationReply()
+    [invitation] = received(lobby.guest)
+    assert (invitation.key, invitation.sender_principal, invitation.message) == (
+        key,
+        lobby.host.principal,
+        "join",
+    )
+    assert isinstance(invitation.created, Moment)
+    assert invitation.created.to_datetime() is not None
+    assert received(lobby.other) == []
+    accept = AcceptInvitation(invitation=invitation)
+    assert lobby.guest.ask(accept, AcceptInvitationReply) == AcceptInvitationReply()
+    assert received(lobby.guest) == []
+
+
+def test_a_page_of_the_invitations(lobby: Any) -> None:
+    key = create(lobby.host)
+    for text in ("first", "second", "third"):
+        lobby.host.ask(
+            SendInvitation(key=key, recipients=[lobby.guest.principal], message=text),
+            SendInvitationReply,
+        )
+    assert [one.message for one in received(lobby.guest, 1, offset=1, size=1)] == ["second"]
+    assert received(lobby.guest, session_type=2) == []
+
+
+# The log
+
+
+def test_the_life_of_a_session_is_logged(lobby: Any, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, "acb")
+    key = match(lobby)
+    lobby.guest.ask(MigrateSession(key=key), MigrateSessionReply)
+    lobby.guest.ask(MigrateSession(key=key), MigrateSessionReply)  # it is the host already
+    lobby.guest.ask(LeaveSession(key=key), LeaveSessionReply)
+    lobby.host.ask(RegisterUrls(urls=[PUBLISHED]), RegisterUrlsReply)
+    lobby.host.ask(LeaveSession(key=key), LeaveSessionReply)
+    host, guest = lobby.host.principal, lobby.guest.principal
+    assert messages(caplog, logging.INFO) == [
+        f"session 1 (mode 4, type 1) created by player {host}",
+        f"session 1 (mode 4, type 1) taken over by player {guest}",
+        f"session 1 (mode 4, type 1) taken over by player {host}",
+        "session 1 (mode 4, type 1) ended",
+    ]
+    assert messages(caplog, logging.WARNING) == []
+
+
+def test_a_new_session_logs_the_end_of_the_old_one(
+    lobby: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    create(lobby.host)
+    caplog.set_level(logging.INFO, "acb")
+    create(lobby.host, {0x6C: 12})
+    assert messages(caplog, logging.INFO) == [
+        "session 1 (mode 4, type 1) ended",
+        f"session 2 (mode 12, type 1) created by player {lobby.host.principal}",
+    ]
+
+
+def test_a_search_is_logged(lobby: Any, caplog: pytest.LogCaptureFixture) -> None:
+    create(lobby.host)
+    caplog.set_level(logging.DEBUG, "acb")
+    search(lobby.guest)
+    assert any("found 1 sessions" in text for text in messages(caplog, logging.DEBUG))
+    assert messages(caplog, logging.INFO) == []
+
+
+@pytest.mark.parametrize(
+    ("known", "marker", "warnings"), [(True, 0, 0), (True, 4, 1), (True, None, 1), (False, 0, 1)]
+)
+def test_a_session_that_others_may_not_find_is_a_warning(
+    lobby: Any,
+    caplog: pytest.LogCaptureFixture,
+    known: bool,
+    marker: int | None,
+    warnings: int,
+) -> None:
+    if not known:
+        lobby.host.caller.session.build = None
+    properties = {key: value for key, value in PROPERTIES.items() if key != 0x70}
+    if marker is not None:
+        properties[0x70] = marker
+    request = CreateSession(type_id=1, properties=listed(properties))
+    lobby.host.ask(request, CreateSessionReply)
+    assert len(messages(caplog, logging.WARNING)) == warnings
