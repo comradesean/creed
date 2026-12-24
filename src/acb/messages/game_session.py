@@ -4,7 +4,7 @@ A session is described wholly by numbered properties (`common.SessionAttribute`)
 these types survives. Captured replies are our own server's.
 """
 
-from acb.messages.common import SessionKey, SessionProperty
+from acb.messages.common import ResultRange, SessionKey, SessionProperty
 from acb.rmc import Protocol, Reply, Request
 from acb.wire import U32, DateTime, List, Nested, Record, StationUrl, String
 
@@ -36,6 +36,7 @@ class Invitation(Record):
     key = Nested(SessionKey, evidence=_INVITATION, meaning="hypothesis")
     sender_principal = U32(evidence=_INVITATION, meaning="hypothesis")
     message = String(evidence=_INVITATION, meaning="hypothesis")
+    #: Orders the list; nothing else is known to read it.
     created = DateTime(evidence=_INVITATION, meaning="hypothesis")
 
 
@@ -140,6 +141,41 @@ class RemoveParticipantsReply(Reply, to=RemoveParticipants):
     pass
 
 
+class SendInvitation(Request, protocol=Protocol.GAME_SESSION, method=12):
+    """Never seen, as the other invitation calls: nobody has invited anybody. Inferred."""
+
+    key = Nested(SessionKey, evidence=_INVITATION, meaning="hypothesis")
+    recipients = List(U32, evidence=_INVITATION, meaning="hypothesis")
+    message = String(evidence=_INVITATION, meaning="hypothesis")
+
+
+class SendInvitationReply(Reply, to=SendInvitation):
+    pass
+
+
+class GetInvitationsReceived(Request, protocol=Protocol.GAME_SESSION, method=14):
+    """Inferred. Invitations are not pushed: the recipient learns of one here."""
+
+    #: 0 for any.
+    session_type = U32(evidence=_INVITATION, meaning="hypothesis")
+    range = Nested(ResultRange, evidence=_INVITATION, meaning="hypothesis")
+
+
+class GetInvitationsReceivedReply(Reply, to=GetInvitationsReceived):
+    #: Most recent first.
+    invitations = List(Invitation, evidence=_INVITATION, meaning="hypothesis")
+
+
+class AcceptInvitation(Request, protocol=Protocol.GAME_SESSION, method=17):
+    """Inferred. It only clears the invitation: the client still has to ask for the session."""
+
+    invitation = Nested(Invitation, evidence=_INVITATION, meaning="hypothesis")
+
+
+class AcceptInvitationReply(Reply, to=AcceptInvitation):
+    pass
+
+
 class RegisterUrls(Request, protocol=Protocol.GAME_SESSION, method=21):
     """The host's addresses, for those who join. No session key: they belong to the session
     that the caller hosts."""
@@ -170,6 +206,9 @@ CALLS = (
     SearchSessions,
     AddParticipants,
     RemoveParticipants,
+    SendInvitation,
+    GetInvitationsReceived,
+    AcceptInvitation,
     RegisterUrls,
     AbandonSession,
 )

@@ -375,3 +375,115 @@ internal/services/testdata/writeplayerstats.hex, copied to tests/fixtures, holds
 empty strings only; its `pid` is the number our server gave the first account. `type_value` 1
 on 27 of 72 properties and `write_policy` 2 on all hold in the captured body too.
 
+## Calls no capture holds
+
+None of these is in a capture, so a round trip only shows that a layout can be coded. What
+backs each one:
+
+| Calls | Request | Reply |
+|---|---|---|
+| `0x1D` 1, 4, 5, 6 | overlay stubs and logged bodies (1: 2, 4: 21, 5: 10, 6: 1) | overlay decoder `0x2ff9b4`, our Go server |
+| `0x1D` 7, 8, 9 | overlay stubs (docs/auth-model.md) | the same |
+| `0x2A` 12, 14, 17 | our Go server and ref/acb-rdv only | the same |
+| `0x73` 1 | EBOOT's DDL and 23 logged bodies | none |
+| `0x73` 2 to 6 | EBOOT's DDL only | DDL only |
+| `0x76` 1 | 23 logged bodies (19 distinct, tests/fixtures/virgin_bodies.hex) | none |
+| `0x79` 1 | EBOOT's DDL and 1 logged body | DDL, addresses that consume `sgid` |
+| `0x79` 2 to 9 | EBOOT's DDL, some build addresses | DDL, consumer addresses |
+
+Every logged request now has a class and replays: 720 bodies, none cut short (those of the
+calls ported earlier included). `research/tools/bodies_from_logs.py` prints the counts.
+`virgin_bodies.hex` holds numbers only; its `pid` values are the first two principals our
+server handed out, as in `writeplayerstats.hex`.
+
+### The account calls (`0x1D`)
+
+The overlay (UPlayBrowser.ppu.elf 1.0) registers an account in the order 6, 7, 8, 5, 1, and
+signs in with 4. Each of 1, 2, 6, 7 and 8 answers with a list of problems, empty for "fine".
+
+- **Method 1 sends the whole account.** The table of docs/auth-model.md section 4 gives a
+  six-field `BASE` (writer `0x2fb54c`); the same section later says it is all 14 fields, and
+  so are the logged bodies.
+- **A problem is its number.** `0x2faf7c` reads the `u32` alone, and the switch at
+  `0x13ad48` to `0x13adac` picks the message: 0 or 9 the username rules, 2 the password's
+  format, 3 the e-mail's, 5 a general failure, 7 the password holds the username, 8 the name
+  is taken, 10 the e-mail is taken, anything else `InvalidParameter`. Only 8 appends the
+  suggestions (`0x13adb0`). Every problem once went out as 0.
+- A problem does not fail the call: the message shows and the screen advances, so a taken name
+  cannot stop a registration.
+- **Empty.** An empty list is safe, an empty string is not: three in the reply to method 5
+  crashed a console, which recursed in the chunker that cuts the text into screens.
+- **Errors.** Method 4's reply is empty, so a refusal is an RMC error. `0x80030064` and
+  `0x80030065` are tolerated during Connect and reported as success; `0x80090004` shows the
+  same sentence and is not (`0x13acd4`). docs/accounts.md is of two minds on the rest: "A
+  `0x1D` handler must never return a non-nil error" against "methods 1, 4, 5 and 6" branching
+  on a failure. Method 3 has no failure handling.
+- **GetTOS.** The page is headed "Ubisoft Online Privacy Statement" (it was once recorded as
+  terms of use). The second string is the one shown; no consumer of the other two was found.
+  A search for a "Privacy" or "TermsOfUse" string in EBOOT.elf found none, and a sweep for
+  three qString reads in a row (`0x750670`, program not named) found only shared readers. A
+  live capture with `html_version` changed is what is left.
+- Sign-in matches the login against username or e-mail; the field is `email_mc`, labelled
+  `IGA_Username`.
+- The names `description`, `html_version`, `locale_code`, `content` and
+  `storing_info_question` are acb-docs'.
+- The console's page was not seen to send a country, and method 9 never arrived
+  (docs/auth-model.md: that is the PC branch).
+
+### Invitations
+
+docs/services.md and the `.ksy` call these shapes inferred. `session_type` 0 as "any" and a
+range `size` of 0 as "no limit" are our server's choice, by analogy with the search. The
+reference server's `DeclineInvitation` (18) and `CancelInvitation` (19) are not implemented.
+
+### The single-player boards (`0x73`)
+
+ref/acb-rdv puts the protocol at `0x77`; nothing in either program registers 119. The five
+reads use the flat encoding of `0x6C` and `0x79` and have never been exercised, so take a
+crash on a reply for a layout question first. A screen of Virtual Training's board should
+send `GetRanksCount` and `GetRanks` and would settle them. `GetFriendScores` calls its list
+`friendIDs` in the DDL; the `.ksy` shares one type with `GetPlayerRanks` and calls both
+`player_ids`. The 23 logged submissions came just after the Project Legacy sync. A player with
+no score who asks `GetRanksNearPlayer` gets the head of the board from our server, which is a
+choice of ours: an empty reply is a blank screen. Our server ranks ascending on the strength of the name `timeInMilliseconds`, and
+drops rows without a name. What the client does with a non-empty `friend_ids` is unknown.
+
+### The session report (`0x76`)
+
+There is no DDL and no string that names it; the report builder in the 01.05 program was never
+looked for, and is the one static way to the unknown fields. `begin` and `end` decode as dates
+of the sessions, `host` is true for one console of each match and `pid` matches the sender,
+which is what confirms those four. `score` (3450, 500 and 100) and `kill_number` (2 and 10) are
+0 on every opening report and every quit. Our server files a report under the sender, not under
+`pid`.
+
+### Project Legacy (`0x79`)
+
+The calls come from "Sync to AC: Project Legacy" on the Animus Facebook page, which title update
+01.01 makes appear; 01.00 registers the protocol and sends none. It is a proxy: the console never
+speaks to Facebook. Cash goes into the purse, or is kept in the save until a character is
+active. Each set landmark bit pays that entry's reward from the game's own data, and each
+contract splits its experience among the recruits assigned to it. The cape setters have no
+other caller.
+
+A jump table at `0x1d8970` sends the calls one at a time: 1 (only without an `sgid`), 3, 4, 6,
+5, 2, and from the idle state 8 and 7. An error, a reply that cannot be read and sixty seconds
+of silence all end the chain and harm nothing. `UpdateContracts` is `u64` and a `ContractType`
+in the DDL and three fields in the `.ksy`; the bytes are the same. A list is a count and its
+elements with no header (`0x15e6060`), and primitives go straight into the stream
+(`0x6e7f48`). `collections` above the stored value stores the literal 1 and calls both cape
+setters (`0x9dd638`, `0x9dd644`). The landmark table has 13 entries and the contract table 25.
+Recruit ids are save state, not game data, so only `UpdateAssassins` can tell a server which
+exist. docs/facebook.md gives these addresses without a version: its first sections read the
+01.00 executable, and the title update is linked anew.
+
+## Open: calls without a known layout
+
+| Call | What is known | Where to look |
+|---|---|---|
+| `0x1D` 2 `UpdateAccount` | the reply is that of method 1 (handler `0x2ffec8`, overlay); the request is unknown, as no stub exists | a logged body, or the PC build's writer |
+| `0x1D` 10 `ForgetPassword` | a name in internal/services/ubiaccount.go; the overlay's decoder has nine methods | the program that declares it, if any |
+| `0x6C` 7 `ReadStatsLeaderboardFromSlidingTable` | the name is inferred; a response case exists and no caller (docs/leaderboards.md) | the case in the dispatch `0x14b2b88`, and a marshaller writing method 7 |
+| `0x6C` 1 `SendArbitratedPlayerStats`, 8 to 12 (`GetFilter`, `ActivateFilter`, `DeactivateFilter`, `ReadScoreByIds`, `ReadScoreByRank`) | names in internal/services/playerstats.go; never observed | the `0x6C` client's marshallers |
+| `0x14` 12 `GetDetailedList`, 13 `GetRelationships` | our server ignores the request and sends an empty list; neither the request nor the element is known | the Friends client, registered at `0x14bb9f0` |
+| `0x2A` 18 `DeclineInvitation`, 19 `CancelInvitation` | ref/acb-rdv only; no reply values there | the GameSession client's marshallers |
