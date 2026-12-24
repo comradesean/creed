@@ -38,3 +38,7 @@ peer_port_remap = false
 [game]
 # Experience that a new player starts with.
 starting_xp = 1000
+# Play Now draws a game mode and searches for that one only. With true, its second search
+# and those after it find matches of every mode, so a player who pressed Play Now may land
+# in another mode than the one drawn. A mode chosen in Player Match is kept.
+cross_mode_matchmaking = false

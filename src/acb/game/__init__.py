@@ -3,6 +3,9 @@
 No bytes, sockets or SQL. Everything here runs on the one thread that `acb.services` runs on.
 """
 
+from acb.game.cross_mode import SearchStreaks
+from acb.game.invitations import Invitations
+from acb.game.matchmaking import Matchmaking
 from acb.game.players import OnlinePlayer, OnlinePlayers
 from acb.game.sessions import (
     Departure,
@@ -16,9 +19,12 @@ from acb.game.sessions import (
 __all__ = [
     "Departure",
     "GameSession",
+    "Invitations",
+    "Matchmaking",
     "NotInSession",
     "OnlinePlayer",
     "OnlinePlayers",
+    "SearchStreaks",
     "SessionFull",
     "Sessions",
     "UnknownSession",

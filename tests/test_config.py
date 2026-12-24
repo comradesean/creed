@@ -27,7 +27,9 @@ def test_the_example_file_shows_every_setting() -> None:
     tables = tomllib.loads(EXAMPLE.read_text(encoding="utf-8"))
     shown = [key for table in tables.values() for key in table]
     # `listen` is shown in a comment, because its default follows `address`.
-    assert sorted([*shown, "listen"]) == sorted(field.name for field in fields(Config))
+    names = {"cross_mode_matchmaking": "cross_mode"}
+    settings = [names.get(key, key) for key in [*shown, "listen"]]
+    assert sorted(settings) == sorted(field.name for field in fields(Config))
 
 
 def test_the_defaults() -> None:
@@ -45,6 +47,7 @@ def test_the_defaults() -> None:
         fragment_pace_ms=2,
         peer_port_remap=False,
         starting_xp=1000,
+        cross_mode=False,
     )
 
 
@@ -89,6 +92,7 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         peer_port_remap = true
         [game]
         starting_xp = 0
+        cross_mode_matchmaking = true
         """,
     )
     assert config == Config(
@@ -105,6 +109,7 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         fragment_pace_ms=20,
         peer_port_remap=True,
         starting_xp=0,
+        cross_mode=True,
     )
 
 
@@ -136,6 +141,7 @@ def test_config_built_in_code_may_use_free_ports() -> None:
         ("[server]\nlogin_port = true\n", "server.login_port"),
         ("[game]\nstarting_xp = true\n", "game.starting_xp"),
         ("[game]\nstarting_xp = -1\n", "game.starting_xp"),
+        ("[game]\ncross_mode_matchmaking = 1\n", "game.cross_mode_matchmaking"),
         ("[game]\nstarting_xp = 4294967296\n", "game.starting_xp"),
         ("[server]\nlogin_port = 0\n", "server.login_port"),
         ("[server]\nsecure_port = 65536\n", "server.secure_port"),

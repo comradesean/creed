@@ -36,6 +36,8 @@ class Config:
     #: Has no effect yet: step 3 applies it to the addresses that other players are given.
     peer_port_remap: bool = False
     starting_xp: int = 1000
+    #: `cross_mode_matchmaking` in the file.
+    cross_mode: bool = False
 
     def __post_init__(self) -> None:
         address = _ipv4("server.address", self.address)
@@ -162,6 +164,7 @@ def _config(content: dict[str, Any], folder: Path) -> Config:
         fragment_pace_ms=server.take("fragment_pace_ms", usual.fragment_pace_ms),
         peer_port_remap=rpcs3.take("peer_port_remap", usual.peer_port_remap),
         starting_xp=game.take("starting_xp", usual.starting_xp),
+        cross_mode=game.take("cross_mode_matchmaking", usual.cross_mode),
     )
     for table in (server, rpcs3, game):
         table.finish()
