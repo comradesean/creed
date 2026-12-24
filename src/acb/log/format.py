@@ -30,7 +30,7 @@ def as_json(record: logging.LogRecord) -> str:
     when = datetime.fromtimestamp(record.created, UTC).isoformat(timespec="milliseconds")
     event = record.msg if isinstance(record.msg, Event) else None
     text = record.getMessage()
-    error, trace = (event.error, event.trace) if event else _error_of(record)
+    error, trace = (event.error, event.trace) if event else error_of(record)
     entry: dict[str, object] = {
         "time": when.replace("+00:00", "Z"),
         "level": record.levelname,
@@ -85,7 +85,7 @@ def _valid(value: Value) -> object:
     return value
 
 
-def _error_of(record: logging.LogRecord) -> tuple[str, str]:
+def error_of(record: logging.LogRecord) -> tuple[str, str]:
     """The type and the trace of the exception of a plain record, or two empty texts."""
     error = record.exc_info[1] if record.exc_info else None
     if error is None:
