@@ -277,6 +277,8 @@ class Sessions:
         """
         session.public[:] = [one for one in session.public if one not in principals]
         session.private[:] = [one for one in session.private if one not in principals]
+        for principal in principals:
+            session.joined.pop(principal, None)
         if session.host in principals:
             session.host = None
             session.urls = []

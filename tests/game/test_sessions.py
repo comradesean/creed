@@ -179,6 +179,13 @@ def test_a_result_has_the_properties_in_order_and_then_the_counts(game: Game) ->
     assert described(session) == [*PROPERTIES.items(), (0x69, 0), (0x6A, 6), (5, 1), (6, 1)]
 
 
+def test_a_session_without_a_host_has_no_result(game: Game) -> None:
+    session = game.match()
+    game.sessions.drop(HOST)
+    with pytest.raises(ValueError, match="without a host"):
+        session.result()
+
+
 def test_the_counts_of_a_client_are_ignored(game: Game) -> None:
     session = game.create()
     game.sessions.add(session.key, HOST, [HOST], [])
@@ -254,11 +261,28 @@ def test_a_player_is_in_one_list_once(game: Game) -> None:
     assert (session.public, session.private) == ([HOST], [])
 
 
+def test_a_player_named_for_both_lists_is_in_one(game: Game) -> None:
+    session = game.create()
+    game.sessions.add(session.key, HOST, [HOST, GUEST], [GUEST])
+    assert (session.public, session.private) == ([HOST], [GUEST])
+    assert counts(session) == (1, 1)
+
+
 def test_a_player_who_is_offline_is_not_added(game: Game, caplog: pytest.LogCaptureFixture) -> None:
     session = game.create()
     game.sessions.add(session.key, HOST, [HOST, OFFLINE], [])
     assert session.public == [HOST]
     assert counts(session) == (1, 0)
+    assert warnings(caplog) == 1
+
+
+def test_a_stranger_who_is_offline_does_not_get_in(
+    game: Game, caplog: pytest.LogCaptureFixture
+) -> None:
+    session = game.match()
+    game.sessions.add(session.key, OFFLINE, [OFFLINE], [])
+    assert OFFLINE not in session
+    assert (session.public, session.private) == ([HOST, GUEST], [])
     assert warnings(caplog) == 1
 
 
@@ -371,6 +395,14 @@ def test_a_guest_that_goes_frees_its_place(game: Game) -> None:
     session = game.match()
     assert game.sessions.drop(GUEST) == Departure(ended=[], left=[session.key.session_id])
     assert (session.host, session.public) == (HOST, [HOST])
+
+
+def test_nothing_is_kept_of_a_player_who_left(game: Game) -> None:
+    session = game.match()
+    game.sessions.drop(GUEST)
+    assert list(session.joined) == [HOST]
+    game.sessions.add(session.key, HOST, [GUEST], [])
+    assert game.sessions.with_player(GUEST) is session
 
 
 def test_a_host_that_never_joined_ends_its_session(game: Game) -> None:

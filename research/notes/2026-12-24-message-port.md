@@ -30,8 +30,9 @@ satisfy every attribute of a search.
   set (`0x15e7bc`), and it is read back at `0x11b490`.
 - `0x68` indexes the 111 pointers at `0x21aa12c`, matched at `0x14d238`.
 - `0x6b` is the literal 1 at both emit sites (`0x15d7f0`, `0x15eb74`).
-- `0x6d` is computed as the maximum players less N (`0x14d4f8`, `0x14d63c`) and compared with
-  free slots. If N is the size of the group, the name has the sense backwards.
+- `0x6d` is computed as the maximum players less those in the caller's party (`0x14d4f8`,
+  `0x14d63c`): a ceiling on the players that a session already holds, not a number of free slots.
+  See [the session measurements](2026-12-24-session-measurements.md), "Read from the program".
 - `0x6e` chooses public or private slots at `0x14b7c8`.
 - `0x6f` is stored as one byte at session `+0x10` (`0x13aa0f4`); the setter `0x13a3b68` tests
   bit 0.

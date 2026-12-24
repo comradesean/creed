@@ -764,7 +764,7 @@ helper at `0x15bd208` and reading back the identifier each passes.
 | 0x69, 0x6A | minimum and maximum level **band** | established |
 | 0x6B | constant 1 | value only |
 | 0x6C | game mode | established |
-| 0x6D | required free public slots: mode capacity less party size | established |
+| 0x6D | search only: the most players that a session may already hold. The client sends the mode's capacity less its own party | value established, use as a ceiling inferred |
 | 0x6E | session type | inferred |
 | 0x6F | a boolean owned by Hermes | type only |
 | 0x70 | — | id only |
