@@ -127,6 +127,15 @@ def test_many_sessions_around_one_player(lobby: Lobby) -> None:
     assert all(lobby.guest.principal in session for session in sessions)
 
 
+def test_many_sessions_that_an_accomplice_takes_over(lobby: Lobby) -> None:
+    for _ in range(50):
+        key = create(lobby.host, {3: 3})
+        add(lobby.host, key, lobby.host, lobby.other, lobby.guest)
+        lobby.other.ask(MigrateSession(key=key), MigrateSessionReply)
+    sessions = list(lobby.matchmaking.sessions)
+    assert [session.host for session in sessions] == [None, lobby.other.principal]
+
+
 def test_a_stranger_does_not_end_a_session(lobby: Lobby) -> None:
     """It joined by itself, took the session over and removed the others."""
     key = match(lobby)

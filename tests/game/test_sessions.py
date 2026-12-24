@@ -531,24 +531,73 @@ def test_a_player_leaves_one_session_without_a_host(
     assert ended[0].startswith("session 1 ")
 
 
-def test_a_departure_tells_what_became_of_each_session(game: Game) -> None:
-    """The guest hosts three that others made, and is a guest in what it left before."""
-    sessions = []
-    for host in (game.host, game.stranger, player(OFFLINE)):
-        game.players.add(host)
-        session = game.create(host)
-        game.sessions.add(session.key, host.principal, [host.principal, GUEST], [])
-        game.sessions.migrate(session.key, game.guest)
-        sessions.append(session)
-    first, second, third = sessions
-    game.sessions.leave(third.key, GUEST)
-    game.sessions.add(third.key, OFFLINE, [GUEST], [])
-    assert third.host is None and GUEST in third
+@pytest.mark.parametrize("hosted", [0, 1])
+def test_a_departure_tells_what_became_of_each_session(game: Game, hosted: int) -> None:
+    """The guest hosts one, and is back as a guest in the one that it left without a host."""
+    both = [game.match(), game.create(game.stranger)]
+    game.sessions.add(both[1].key, STRANGER, [STRANGER, GUEST], [])
+    session, left = both[hosted], both[1 - hosted]
+    other = left.host
+    assert other is not None
+    game.sessions.migrate(left.key, game.guest)
+    game.sessions.leave(left.key, GUEST)
+    game.sessions.add(left.key, other, [GUEST], [])
+    game.sessions.migrate(session.key, game.guest)
+    assert left.host is None and GUEST in left
     assert game.sessions.drop(GUEST) == Departure(
-        ended=[first.key.session_id, third.key.session_id], left=[second.key.session_id]
+        ended=[left.key.session_id], left=[session.key.session_id]
     )
-    assert list(game.sessions) == [second]
-    assert second.host is None
+    assert list(game.sessions) == [session]
+    assert session.host is None
+
+
+# Hosting one session only
+
+
+def test_who_takes_a_session_over_leaves_the_one_it_hosts(game: Game) -> None:
+    own, match = game.create(game.stranger), game.match()
+    game.sessions.add(own.key, STRANGER, [STRANGER, GUEST], [])
+    game.sessions.add(match.key, HOST, [STRANGER], [])
+    game.sessions.migrate(match.key, game.stranger)
+    assert (match.host, own.host, own.public) == (STRANGER, None, [GUEST])
+    # It waits for the guest, as any session whose host went.
+    game.sessions.migrate(own.key, game.guest)
+    assert (own.host, match.host) == (GUEST, STRANGER)
+    assert list(game.sessions) == [own, match]
+
+
+def test_nobody_waits_in_the_session_that_is_left(game: Game) -> None:
+    own, match = game.create(game.stranger), game.match()
+    game.sessions.add(match.key, HOST, [STRANGER], [])
+    game.sessions.migrate(match.key, game.stranger)
+    assert list(game.sessions) == [match]
+    assert own.host is None
+
+
+def test_who_takes_nothing_over_leaves_nothing(game: Game) -> None:
+    own, match = game.create(game.stranger), game.match()
+    game.sessions.migrate(match.key, game.stranger)  # it is not in it
+    game.sessions.migrate(own.key, game.stranger)  # it hosts it already
+    assert (own.host, match.host) == (STRANGER, HOST)
+
+
+def test_who_takes_over_stays_a_guest_elsewhere(game: Game) -> None:
+    match, other = game.match(), game.create(game.stranger)
+    game.sessions.add(other.key, STRANGER, [GUEST], [])
+    game.sessions.migrate(match.key, game.guest)
+    assert (match.host, other.host, other.public) == (GUEST, STRANGER, [GUEST])
+
+
+def test_a_player_takes_back_what_it_left(game: Game) -> None:
+    """The session that it leaves for it does not end it."""
+    first = game.match()
+    game.sessions.leave(first.key, HOST)
+    second = game.create()
+    game.sessions.add(second.key, HOST, [HOST, STRANGER], [])
+    game.sessions.add(first.key, GUEST, [HOST], [])
+    game.sessions.migrate(first.key, game.host)
+    assert list(game.sessions) == [first, second]
+    assert (first.host, second.host, second.public) == (HOST, None, [STRANGER])
 
 
 def test_what_one_player_left_does_not_count_for_another(game: Game) -> None:

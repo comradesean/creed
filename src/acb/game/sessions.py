@@ -222,7 +222,7 @@ class Sessions:
         at once. A stranger gets the same reply, and nothing changes."""
         session = self._get(key)
         if caller.principal in session:
-            _take_over(session, caller.principal)
+            self._take_over(session, caller.principal)
             # Until it publishes its own. The old host's would lead to a player who is leaving.
             session.urls = _urls(caller)
         else:
@@ -241,7 +241,7 @@ class Sessions:
             waiting = [one for one in self if one.host is None and caller in one]
             session = _joined_last(caller, waiting)
         if session is not None:
-            _take_over(session, caller)
+            self._take_over(session, caller)
             session.urls = list(urls)
         return session
 
@@ -308,6 +308,18 @@ class Sessions:
         self._joins += 1
         session.joined[principal] = self._joins
 
+    def _take_over(self, session: GameSession, principal: int) -> None:
+        """A player hosts one session only, so it leaves the other. Else two players who hand
+        each new session on would fill the server."""
+        if session.host == principal:
+            return
+        other = self._hosted_by(principal)
+        # First, or this one could end as what the player left before.
+        session.host = principal
+        _log.info("%s taken over by player %d", _named(session), principal)
+        if other is not None:
+            self._take_out(other, [principal])
+
     def _take_out(self, session: GameSession, principals: Collection[int]) -> None:
         """The one way out of a session.
 
@@ -347,12 +359,6 @@ def _stored(properties: Iterable[SessionProperty]) -> dict[int, int]:
 def _check_size(properties: dict[int, int]) -> None:
     if len(properties) > MOST_PROPERTIES:
         raise TooManyProperties
-
-
-def _take_over(session: GameSession, principal: int) -> None:
-    if session.host != principal:
-        session.host = principal
-        _log.info("%s taken over by player %d", _named(session), principal)
 
 
 def _named(session: GameSession) -> str:

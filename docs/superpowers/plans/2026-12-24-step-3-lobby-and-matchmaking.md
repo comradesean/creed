@@ -41,6 +41,7 @@ On 2026-12-24, over the captures in `ref/captures`. Task 2 records it in `resear
 ## Decisions that differ from the Go server
 
 1. **A host that goes while others remain** leaves the session without a host. It is not listed or described to anybody, and the next player in it that calls `MigrateSession` or `RegisterUrls` takes it over. It ends with its last player. The Go server ended it at once unless a `Migrating` flag was set, so a successor who was slower than the cleanup found nothing. This rule replaces the flag.
+   *Added on 2026-12-24, after the review of the whole branch:* the session also ends when nobody has taken it over for 5 minutes, and when the player who left it leaves another session without a host. A player who takes a session over leaves the other session that it hosts.
 2. **A new registration or a new session** takes the player out of every earlier session.
 3. **Changing a session** (`UpdateSession`, `AddParticipants`, `RemoveParticipants`) needs a caller who hosts it or is in it. Adding only oneself is allowed. Others get `0x8012000A`.
    *Corrected on 2026-12-24, after the review of the whole branch:* adding only oneself is refused too. With that exception a stranger could join any session, take it over with `MigrateSession` and end it. All 72 captured `AddParticipants` came from the host.

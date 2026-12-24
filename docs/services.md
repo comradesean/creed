@@ -756,7 +756,8 @@ session. A player cannot add itself, as a stranger could then take any session o
 `AddParticipants` came from the host.
 
 A session without a host waits 5 minutes for a player in it to take it over, then it ends. A player
-leaves only one such session behind: when it leaves a second one, the first ends.
+leaves only one such session behind: when it leaves a second one, the first ends. A player
+hosts one session at most: when it takes one over, it leaves the other as if it had created a new one.
 
 The Python server also sets limits (`acb.game.limits`): a session has at most 64 properties, and one
 `AddParticipants`, `RemoveParticipants` or `SendInvitation` names at most 64 players. More is refused
