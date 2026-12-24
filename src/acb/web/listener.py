@@ -1,0 +1,229 @@
+"""HTTP on a thread of its own, with one more thread for each request.
+
+The query of a request can hold a PSN ticket, and `http.server` writes requests and errors to
+stderr as they are. So everything here that logs is replaced: a line has the method, the path
+without its query, and the status.
+"""
+
+import errno
+import http.client
+import logging
+import re
+import socket
+import socketserver
+import sys
+import threading
+import time
+import traceback
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from http import HTTPMethod, HTTPStatus
+from http.server import BaseHTTPRequestHandler
+from io import BytesIO
+from typing import Any
+from urllib.parse import parse_qsl, urlsplit
+
+# Our limits on what a client sends before its answer: all of it in this time and size.
+_TIME_LIMIT = 10.0  # seconds
+_SIZE_LIMIT = 16 * 1024
+_CHUNK = 4096
+# On Windows nothing wakes a thread that waits for a client, so it looks by itself.
+_LOOK_UP = 0.1  # seconds
+
+_END = re.compile(rb"\r?\n\r?\n")
+# A path is logged up to the first other character: a client may have escaped its `?`.
+_PLAIN_PATH = re.compile(r"[\w./:-]{0,200}", re.ASCII)
+
+_log = logging.getLogger("acb.web")
+
+
+@dataclass(frozen=True)
+class Response:
+    status: int
+    body: bytes = b""
+    headers: Mapping[str, str] = field(default_factory=dict)
+    note: str = ""  # for the log
+
+
+#: Answers a request, given its query. It runs on the thread of that request.
+Route = Callable[[Mapping[str, str]], Response]
+
+
+class HttpListener:
+    """Answers GET for the paths in `routes`, and 404 for others.
+
+    It has its port once it is made, but answers only after `start`. An `OSError` for a port that
+    cannot be had names it in `strerror`.
+    """
+
+    def __init__(self, host: str, port: int, routes: Mapping[str, Route]) -> None:
+        try:
+            self._server = _Server(host, port, routes)
+        except OSError as error:
+            raise _explained(error, port) from error
+        self.port: int = self._server.socket.getsockname()[1]
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(
+            target=self._server.serve_forever, args=(0.05,), name=f"http-{self.port}", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Ends all threads. A client that is still sending its request gets no answer."""
+        if self._thread:
+            self._server.shutdown()
+            self._thread.join()
+            self._thread = None
+        self._server.stopping = True
+        self._server.server_close()
+
+
+def _explained(error: OSError, port: int) -> OSError:
+    match error.errno:
+        case errno.EADDRINUSE:
+            text = f"HTTP port {port} is in use"
+        case errno.EACCES:
+            # Windows says this for both of the first two.
+            text = (
+                f"HTTP port {port} is held by another program, reserved by the system, "
+                "or needs administrator rights"
+            )
+        case _:
+            text = f"HTTP port {port} cannot be opened: {error.strerror or error}"
+    return OSError(error.errno, text)
+
+
+class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    # `server_close` waits only for threads that are not daemons.
+    daemon_threads = False
+    request_queue_size = 32
+    # Elsewhere it is what lets a restarted server have its port at once. On Windows it would let
+    # two programs share the port.
+    allow_reuse_address = sys.platform != "win32"
+
+    def __init__(self, host: str, port: int, routes: Mapping[str, Route]) -> None:
+        self.routes = routes
+        self.stopping = False
+        super().__init__((host, port), _RequestHandler)
+
+    def server_bind(self) -> None:
+        if sys.platform == "win32":
+            port = self.server_address[1]
+            if port:
+                # Windows lets one program have a port on 127.0.0.1 and another on 0.0.0.0.
+                with socket.socket() as probe:
+                    probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                    probe.bind(("0.0.0.0", port))
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """Without the message of the exception, which may quote the request."""
+        error = sys.exception()
+        if isinstance(error, OSError):  # the client is gone
+            _log.debug("%s:%d hung up: %s", *client_address, type(error).__name__)
+        else:
+            _log_error(client_address, error)
+
+
+def _log_error(address: tuple[str, int], error: BaseException | None) -> None:
+    trace = "".join(traceback.format_tb(error.__traceback__)) if error else ""
+    _log.error("%s:%d: %s in a request\n%s", *address, type(error).__name__, trace)
+
+
+class _RequestHandler(BaseHTTPRequestHandler):
+    """One connection, which is closed after its first answer."""
+
+    server: _Server
+    protocol_version = "HTTP/1.1"
+    default_request_version = "HTTP/1.1"  # with 0.9 a refused request gets no status
+    # What an answer needs, for a request that is refused before it is read.
+    command: str | None = None  # type: ignore[assignment]
+    path = ""
+    request_version = protocol_version
+    requestline = ""
+
+    def handle(self) -> None:
+        head = self._read_head()
+        if head is not None:
+            self.rfile.close()
+            self.rfile = BytesIO(head)
+            self.handle_one_request()
+
+    def _read_head(self) -> bytes | None:
+        """The request without its body. A limit on each read alone would let a client trickle."""
+        end = time.monotonic() + _TIME_LIMIT
+        self.connection.settimeout(_LOOK_UP)
+        data = b""
+        while not (found := _END.search(data)):
+            if len(data) > _SIZE_LIMIT:
+                self.send_error(HTTPStatus.REQUEST_HEADER_FIELDS_TOO_LARGE)
+                return None
+            if self.server.stopping:
+                return None
+            if time.monotonic() >= end:
+                _log.info("%s:%d sent no whole request in time", *self.client_address)
+                return None
+            try:
+                chunk = self.connection.recv(_CHUNK)
+            except TimeoutError:
+                continue
+            if not chunk:
+                return None
+            data += chunk
+        self.connection.settimeout(_TIME_LIMIT)
+        return data[: found.end()]
+
+    def do_GET(self) -> None:
+        try:
+            target = urlsplit(self.path)
+            query = dict(parse_qsl(target.query, keep_blank_values=True))
+        except ValueError:
+            self.send_error(HTTPStatus.BAD_REQUEST)
+            return
+        route = self.server.routes.get(target.path)
+        if route is None:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        try:
+            response = route(query)
+        except Exception as error:  # noqa: BLE001 - whatever the route raises
+            _log_error(self.client_address, error)
+            response = Response(HTTPStatus.INTERNAL_SERVER_ERROR)
+        self._respond(response)
+
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+        """`http.server` calls this too, with texts that quote the request. They are dropped."""
+        self._respond(Response(code))
+
+    def _respond(self, response: Response) -> None:
+        method = self.command if self.command in HTTPMethod.__members__ else "?"
+        note = f", {response.note}" if response.note else ""
+        _log.info(
+            "%s:%d %s %s: %d%s",
+            *self.client_address,
+            method,
+            self._plain_path(),
+            response.status,
+            note,
+        )
+        self.send_response_only(response.status, http.client.responses.get(response.status, ""))
+        for name, value in response.headers.items():
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(response.body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(response.body)
+
+    def _plain_path(self) -> str:
+        try:
+            path = urlsplit(self.path).path
+        except ValueError:
+            return "?"
+        found = _PLAIN_PATH.match(path)
+        return found[0] if found and found[0] else "?"
+
+    def log_message(self, format: str, *args: Any) -> None:
+        """Nothing: `_respond` logs."""
