@@ -1,0 +1,61 @@
+# Porting the message layouts to Python (2026-12-24)
+
+What did not fit beside a field. Addresses are in the 1.0 multiplayer program unless they say
+otherwise. The sources are the `.ksy` files and the documents named; nothing here was read from
+the programs again.
+
+## Session attributes (`acb.messages.common.SessionAttribute`)
+
+The identifiers were recovered from the call sites of `addAttribute` (`0x15bd208`,
+docs/services.md). The client builds four containers with it: the session it hosts
+(`TaskRDV2_CreateSession`), the search criteria (`TaskRDV2_SearchSession`), the mid-session
+update (`0x14b580`-`0x14b884`) and the session description (`0x13aa0f4`). A session must
+satisfy every attribute of a search.
+
+- **Missing attributes crash, they do not default.** The result readers compile a miss to a
+  call of the getter `0x1397544` on address 8. The reader at `0x11afd0` looks for 5, `0x32`,
+  `0x65`, `0x66`, `0x67`, `0x6b`, `0x6c` and `0x6e`.
+- `0` is moved into the search header at `0x13b607c`, and the client does not search while it
+  is zero. In 01.05 it is computed from the mode's `SearchStrategy`; the disc build sends a bare
+  1 or 2 (docs/play-now-lifecycle.md).
+- `0x66`, `0x69`, `0x6a` are bands, indexes into `0x20d1520`: 0 is levels 0-5, then 6-10,
+  11-20, 21-40, 41-50, 51-1000. 6 is above every range. The match is
+  `session[0x66]` within `[search[0x69], search[0x6a]]`.
+- `0x67` is the PS3 system language id (0 Japanese, 1 US English, 2 French, ...), shown by
+  changing an emulator's language. It is emitted when a search rung has its `Language` flag
+  set (`0x15e7bc`), and it is read back at `0x11b490`.
+- `0x68` indexes the 111 pointers at `0x21aa12c`, matched at `0x14d238`.
+- `0x6b` is the literal 1 at both emit sites (`0x15d7f0`, `0x15eb74`).
+- `0x6d` is computed as the maximum players less N (`0x14d4f8`, `0x14d63c`) and compared with
+  free slots. If N is the size of the group, the name has the sense backwards.
+- `0x6e` chooses public or private slots at `0x14b7c8`.
+- `0x6f` is stored as one byte at session `+0x10` (`0x13aa0f4`); the setter `0x13a3b68` tests
+  bit 0.
+- `0x70`, like `0x64`, is copied from the session configuration (`0x15f964`) and taken over on
+  joining (`0x15f7fc`). It differs between builds, so 1.0 and 1.05 never match each other.
+- `0x65`: the `.ksy` calls it the map. docs/findings-log.md saw two values during one map's
+  queue, so the name is not proven.
+- 7, `0x62` and `0x72`, listed by the PC community server, have no write site in the disc
+  build. 01.05 sends `0x72` with the value 2 (docs/play-now-lifecycle.md), so `id` stays a
+  plain `U32`.
+
+## Gathering
+
+The layout is the decoder `0x13d79a0` and its mirror `0x13d7af0`. No participation policy enum
+exists in the program; `SetDefaults` (`0x13d7774`) stores 1 and `NewsChannel::Reset`
+(`0x13e6e8c`) stores 9 and sets bit 0 of the flags. The three `unknown_` members keep the
+`.ksy` names, which say more than an offset would.
+
+## StatValue
+
+`0x14b459c` decodes 4, 8, 8 bytes, a string and one byte; `0x13ccff4` picks the member by that
+last byte, through the jump table at `0x13cd030`, and rejects anything above 5.
+
+`int32` is `U32`, as `stat_value` in protos/rmc_bodies.ksy has `u4`, although
+docs/field-semantics.md reads it as a signed integer (`lwz`). The bytes are the same. A later
+step that does arithmetic on a negative figure has to convert it.
+
+## ResultRange
+
+The names `offset` and `size` come from the shape and the captured News calls, with no address
+behind them, so both are hypotheses.
