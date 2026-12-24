@@ -86,3 +86,10 @@ __pycache__/
 #   cp <dir>/media/PS3/{X,circle,triangle}.png runtime/assets/uplay/ps3buttons/
 #   X.png 344  circle.png 543  triangle.png 352 bytes
 /runtime/assets/uplay/ps3buttons/
+
+# Python package
+.venv/
+*.egg-info/
+/acb.toml
+/data/
+/runs/

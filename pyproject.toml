@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "acb-server"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest", "mypy", "ruff"]
+research = ["capstone"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+acb = ["py.typed", "formats/deflate.LICENSE"]
+
+[tool.mypy]
+strict = true
+files = ["src"]
+python_version = "3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Test files in different folders may share a name.
+addopts = "--import-mode=importlib"
+
+[tool.ruff]
+include = [
+    "pyproject.toml",
+    "src/**/*.py",
+    "tests/**/*.py",
+    "tools/**/*.py",
+    "research/tools/**/*.py",
+]
+# Scripts for the Go server that predate the Python package.
+extend-exclude = ["tools/cxb_toolkit.py", "tools/feu", "tools/grant.py", "tools/ppuhash.py"]
+target-version = "py312"
+line-length = 100
