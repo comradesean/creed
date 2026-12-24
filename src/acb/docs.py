@@ -18,6 +18,7 @@ from typing import Any
 
 from acb import messages
 from acb.builds.base import GameBuild
+from acb.evidence import Evidence
 from acb.rmc import Protocol, Reply, Request, ServerRequest
 from acb.wire import Bytes, List, Map, Nested, Record
 from acb.wire.fields import Field
@@ -35,12 +36,12 @@ class NoRepository(Exception):
 Remarks = Mapping[tuple[type, str], list[str]]
 
 
-def render_reference(build: GameBuild) -> str:
+def render_reference(build: GameBuild, evidence: Evidence) -> str:
     """The whole reference as Markdown, with `\\n` line endings."""
-    call_list = ROOT / build.call_list
+    call_list = ROOT / evidence.call_list
     if not call_list.is_file():
         raise NoRepository(
-            f"{build.call_list} is not under {ROOT}: the reference is made from a clone of the "
+            f"{evidence.call_list} is not under {ROOT}: the reference is made from a clone of the "
             "repository, not from an installed package"
         )
     modules = [
@@ -65,7 +66,7 @@ def render_reference(build: GameBuild) -> str:
             declaring = (r for r in build.calls if r.protocol == protocol)
             blocks.extend(_module_docs(declaring, heading, noted))
         reply = build.calls.reply_to(request)
-        blocks.extend(_call(request, reply, _backing(build, request), remarks))
+        blocks.extend(_call(request, reply, _backing(evidence, request), remarks))
     blocks.append("## Records")
     blocks.append("The records inside the calls above, and those that fill one of their buffers.")
     for name, record in sorted(_records(modules).items()):
@@ -81,7 +82,7 @@ def render_reference(build: GameBuild) -> str:
         blocks.extend(_call(request, _reply_of(request), "", remarks))
     blocks.append("## Open questions")
     blocks.append(
-        f"The rows of `{build.call_list}` that are open. What is not settled about calls that "
+        f"The rows of `{evidence.call_list}` that are open. What is not settled about calls that "
         "are described is in [open-questions.md](../../research/notes/open-questions.md)."
     )
     blocks.append(open_calls(json.loads(call_list.read_text(encoding="utf-8"))))
@@ -136,10 +137,10 @@ How to read it:
 Calls that only another version of the game has are at the end: {named}."""
 
 
-def _backing(build: GameBuild, request: type[Request]) -> str:
-    if request in build.captured:
+def _backing(evidence: Evidence, request: type[Request]) -> str:
+    if request in evidence.captured:
         return "The request is in our captures."
-    if request in build.logged:
+    if request in evidence.logged:
         return "In no capture; a server log holds whole bodies of the request."
     return "No capture and no logged body: the layout rests on the evidence below alone."
 

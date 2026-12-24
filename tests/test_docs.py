@@ -10,7 +10,7 @@ from types import ModuleType
 
 import pytest
 
-from acb import docs, messages
+from acb import docs, evidence, messages
 from acb.__main__ import main
 from acb.builds import v1_00
 from acb.messages import virgin
@@ -20,11 +20,11 @@ _ROOT = Path(__file__).parents[1]
 
 def test_the_reference_is_current() -> None:
     text = (_ROOT / "docs" / "protocol" / "reference.md").read_text(encoding="utf-8")
-    assert text == docs.render_reference(v1_00.BUILD), "run python -m acb docs"
+    assert text == docs.render_reference(v1_00.BUILD, evidence.V1_00), "run python -m acb docs"
 
 
 def test_every_call_of_the_build_has_a_section() -> None:
-    text = docs.render_reference(v1_00.BUILD)
+    text = docs.render_reference(v1_00.BUILD, evidence.V1_00)
     for request in v1_00.BUILD.calls:
         heading = f"### {request.__name__} (0x{request.protocol:02x} method {request.method})"
         assert heading in text
@@ -33,18 +33,20 @@ def test_every_call_of_the_build_has_a_section() -> None:
 
 def test_the_calls_of_other_versions_come_from_the_code() -> None:
     assert v1_00.BUILD.calls.find(virgin.SendInformation.protocol, 1) is None
-    other = docs.render_reference(v1_00.BUILD).split("## Calls of other versions")[1]
+    other = docs.render_reference(v1_00.BUILD, evidence.V1_00).split("## Calls of other versions")[
+        1
+    ]
     assert "### SendInformation (0x76 method 1)" in other
 
 
 def test_what_backs_a_call_is_said() -> None:
-    assert not v1_00.BUILD.captured & v1_00.BUILD.logged
-    assert v1_00.BUILD.captured | v1_00.BUILD.logged <= set(v1_00.BUILD.calls)
-    assert len(v1_00.BUILD.captured) == 33
+    assert not evidence.V1_00.captured & evidence.V1_00.logged
+    assert evidence.V1_00.captured | evidence.V1_00.logged <= set(v1_00.BUILD.calls)
+    assert len(evidence.V1_00.captured) == 33
 
 
 def test_open_rows_are_listed_with_and_without_a_method() -> None:
-    rows = json.loads((_ROOT / v1_00.BUILD.call_list).read_text(encoding="utf-8"))
+    rows = json.loads((_ROOT / evidence.V1_00.call_list).read_text(encoding="utf-8"))
     open_rows = [row for row in rows if row["status"] == "open"]
     made_up = dict(open_rows[0], protocol="0x2a", method=99, name="MadeUp")
     table = docs.open_calls([*open_rows, made_up])
@@ -87,7 +89,7 @@ def _messages() -> list[ModuleType]:
 
 
 def test_the_warnings_on_fields_and_members_are_in_the_reference() -> None:
-    text = docs.render_reference(v1_00.BUILD)
+    text = docs.render_reference(v1_00.BUILD, evidence.V1_00)
     reply = text.split("Reply: `RegisterReply`")[1].split("###")[0]
     assert "- `connection_id`: Must not be 0" in reply
     # `RegisterExReply` declares no field of its own.
@@ -101,7 +103,7 @@ def test_the_warnings_on_fields_and_members_are_in_the_reference() -> None:
 def test_no_remark_of_the_source_is_left_out() -> None:
     """Counted apart from the collector: every `#:` line, and every comment behind a field or
     a member."""
-    text = " ".join(docs.render_reference(v1_00.BUILD).split())
+    text = " ".join(docs.render_reference(v1_00.BUILD, evidence.V1_00).split())
     in_source = collected = 0
     for module in _messages():
         assert module.__file__ is not None
@@ -164,6 +166,6 @@ def _made_up(tmp_path: Path, source: str) -> ModuleType:
 
 
 def test_the_notes_of_a_module_are_printed_once() -> None:
-    text = docs.render_reference(v1_00.BUILD)
+    text = docs.render_reference(v1_00.BUILD, evidence.V1_00)
     assert text.count("what the server may tell a client of its own accord") == 1
     assert "under REMOTE_LOG_DEVICE" in text.split("## GLOBAL_NOTIFICATION_EVENT")[1]

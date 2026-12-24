@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from acb import evidence
 from acb.builds import v1_00
 from acb.capture import Call, Direction
 from acb.rmc import (
@@ -22,8 +23,8 @@ from acb.rmc import (
 )
 from acb.wire import U32, DecodeError, EncodeError, Record, String
 
-#: The calls that the build says are in the captures.
-EXPECTED_CALLS = {(call.protocol, call.method) for call in v1_00.BUILD.captured}
+#: The calls that `acb.evidence` says are in the captures.
+EXPECTED_CALLS = {(call.protocol, call.method) for call in evidence.V1_00.captured}
 
 #: (capture file name, protocol, method) -> why our own server's reply there is wrong.
 #: A request, and anything else the game sent, is never excused.
@@ -44,10 +45,8 @@ def _replay(record: type[Record], body: bytes) -> str | None:
     """
     try:
         encoded = record.decode(body).encode()
-    except DecodeError as error:
+    except (DecodeError, EncodeError) as error:
         return f"{len(body)} bytes: {error}"
-    except EncodeError as error:  # its reason quotes the value
-        return f"{len(body)} bytes: cannot be written back at {'.'.join(error.path)}"
     except Exception as error:  # noqa: BLE001 - its text may quote the body
         return f"{len(body)} bytes: {type(error).__name__}"
     if encoded != body:
@@ -132,7 +131,7 @@ def test_expected_calls_have_a_class() -> None:
     assert not missing
 
 
-def test_the_build_lists_exactly_the_captured_calls(captured_calls: list[Call]) -> None:
+def test_the_evidence_lists_exactly_the_captured_calls(captured_calls: list[Call]) -> None:
     missing = _not_captured(EXPECTED_CALLS, captured_calls)
     assert not missing
     seen = {
@@ -140,7 +139,7 @@ def test_the_build_lists_exactly_the_captured_calls(captured_calls: list[Call]) 
         for call in captured_calls
         if isinstance(call.envelope, RequestEnvelope)
     }
-    # A call captured for the first time has to be added to the build.
+    # A call captured for the first time has to be added to `acb.evidence`.
     assert not sorted(seen - EXPECTED_CALLS)
 
 

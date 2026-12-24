@@ -26,7 +26,7 @@ These are the rules for the Python package in `src/acb`.
 
 - A command in a guide has been run as written, or the guide says that it needs the real game. When a command or option changes, change the guides in the same commit.
 - A guide says what was shown, and by what: simulated players, the Go server's logs, or a live test. What we only expect is called a guess.
-- Never put an online ID, a login ticket or a key in a guide, a note or a commit. Tests use `testplayer1` to `testplayer3`. Captures, and everything in `runs/` and `data/`, are private.
+- Never put an online ID, a login ticket or a key in a guide, a note or a commit. Tests and fixtures use invented names, such as `testplayer1` or `player01`. Captures, and everything in `runs/` and `data/`, are private.
 
 ## Provenance
 
@@ -36,5 +36,6 @@ These are the rules for the Python package in `src/acb`.
 ## Versions of the game
 
 - Everything that differs between versions lives in `acb.builds`: one `GameBuild` per version. Nothing else compares version numbers.
+- Which captures and logs back the calls of a version is in `acb.evidence`, not in the `GameBuild`: it does not carry over to another version.
 - An address belongs to one executable. A later version starts from an earlier message set and replaces only the messages that differ. Reusing a class needs a recorded check against that version's executable.
 - The first target is version 1.0. An address refers to the 1.0 multiplayer program unless it names another program and version.

@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from acb import docs
+from acb import docs, evidence
 from acb.builds import v1_00
 from acb.capture import Call, Direction, Replay, read_capture
 from acb.rmc import ErrorEnvelope, Protocol, ReplyEnvelope, RequestEnvelope
@@ -55,7 +55,7 @@ def _decode(path: Path, protocol: int | None, method: int | None) -> None:
 
 def _docs(check: bool) -> None:
     try:
-        text = docs.render_reference(v1_00.BUILD)
+        text = docs.render_reference(v1_00.BUILD, evidence.V1_00)
     except docs.NoRepository as error:
         sys.exit(f"error: {error}")
     if not check:
@@ -69,7 +69,12 @@ def _docs(check: bool) -> None:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m acb")
     commands = parser.add_subparsers(dest="command", required=True)
-    decode = commands.add_parser("decode", help="list the calls in a capture")
+    decode = commands.add_parser(
+        "decode",
+        help="list the calls in a capture, with their private contents",
+        description="List the calls in a capture. The bodies are shown in full, as hex, so this "
+        "prints private contents: names, tickets and passwords. Do not share it.",
+    )
     decode.add_argument("file", type=Path)
     decode.add_argument("--protocol", type=_number, help="only this protocol number")
     decode.add_argument("--method", type=_number, help="only this method number")

@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from acb import evidence
 from acb.builds import v1_00
 from acb.capture import Call
 from acb.messages.common import Gathering
@@ -168,7 +169,7 @@ def _decoded() -> list[tuple[str, bytes, Record]]:
 
 
 def test_every_captured_call_has_a_fixture() -> None:
-    captured = {(call.protocol, call.method) for call in v1_00.BUILD.captured}
+    captured = {(call.protocol, call.method) for call in evidence.V1_00.captured}
     assert {(entry["protocol"], entry["method"]) for entry in _FIXTURES} == captured
 
 

@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from acb import evidence
 from acb.builds import v1_00
 from acb.capture import Call
 from acb.messages import virgin
@@ -63,7 +64,7 @@ UNCAPTURED: dict[tuple[int, int], str] = {
     (0x23, 2): _READ,
     (0x23, 3): _READ,
     **{(0x24, method): _READ for method in range(1, 5)},
-    (0x2A, 6): "request encoder 0x14a2a60; search result decoder 0x14a3608",
+    (0x2A, 6): "writer 0x14a6320; search result decoder 0x14a3608",
     (0x2A, 12): _INVITATION,
     (0x2A, 14): _INVITATION,
     (0x2A, 17): _INVITATION,
@@ -171,8 +172,8 @@ def test_virgin_messages_survive_a_round_trip() -> None:
 # What the Go server logged.
 
 
-def test_the_build_marks_as_logged_only_calls_that_no_capture_holds() -> None:
-    assert {(call.protocol, call.method) for call in v1_00.BUILD.logged} <= UNCAPTURED.keys()
+def test_the_evidence_marks_as_logged_only_calls_that_no_capture_holds() -> None:
+    assert {(call.protocol, call.method) for call in evidence.V1_00.logged} <= UNCAPTURED.keys()
 
 
 def _bodies_from_logs() -> ModuleType:
@@ -212,9 +213,11 @@ def test_logged_bodies_replay() -> None:
         pytest.skip("no logged bodies: set ACB_LOGS")
     failures = _check_logged(logged)
     assert not failures, "\n".join(failures)
-    # The reference says which calls a log backs: a new one has to be added to the build.
+    # `acb.evidence` says which calls a log backs: a new one has to be added there.
     whole = {(entry.protocol, entry.method) for entry in logged if entry.body is not None}
-    marked = {(call.protocol, call.method) for call in v1_00.BUILD.captured | v1_00.BUILD.logged}
+    marked = {
+        (call.protocol, call.method) for call in evidence.V1_00.captured | evidence.V1_00.logged
+    }
     assert not sorted((whole & {(c.protocol, c.method) for c in v1_00.BUILD.calls}) - marked)
 
 
