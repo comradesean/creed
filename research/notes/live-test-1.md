@@ -122,8 +122,9 @@ For each of the two you should see in the server window:
   usually your name first;
 - `registered as connection ...`.
 
-So one pair for each program is normal. What counts is a `signed in` line that comes **while you wait at
-the menu**: there should be none.
+So one pair for each program is normal. After that, **`Tracking` signs in again about once a minute**, all
+by itself; our captures show it hundreds of times. What counts is a `signed in` line **with your name**
+that comes while you wait at the menu: there should be none.
 
 **Uplay.** The Python server says that a Ubisoft account is linked to you, so no sign-in or account
 screen should come. The overlay may try to load instead and find nothing, because the server has none
@@ -145,8 +146,9 @@ like this one (from a simulated player); its counts say how the time at the menu
 ... INFO acb.prudp: 127.0.0.1:54137 port 15 (testplayer1) closed, the server stopped: 9 calls, 0 packets sent again, 0 given up, 0 still waiting
 ```
 
-Wait ten seconds and run `serve` again. Watch whether the game finds the server again. Our notes say the client takes about
-40 seconds to give up and sign in again; wait at least two minutes and note the time it took.
+Wait ten seconds and run `serve` again. Watch whether the game finds the server again. Our notes say the
+client takes about 40 seconds to give up and sign in again. `Tracking` may come back first: the time to
+note is when **your name** signs in. Wait at least two minutes for it.
 
 The new run has its own folder. A warning that the game sent something `on a connection that is not
 open here` is expected.
@@ -154,12 +156,13 @@ open here` is expected.
 ### 6. Leave multiplayer, then quit the game
 
 Leaving multiplayer starts the single-player program again, which signs in once more: another pair of
-`signed in` lines, which is normal.
+`signed in` lines, and then `Tracking` each minute as before. Both are normal.
 
 Wait two minutes after quitting, then stop the server with Ctrl-C. A program that ends without a word is
 noticed only after 60 seconds of silence, and the server looks every 10 seconds. Each connection that
-closes leaves a line with the reason, such as `closed, disconnected:`, `closed, silent:` or `closed, the
-server stopped:`, that ends in `... given up, ... still waiting`.
+closes leaves a line with the reason, such as `closed, disconnected:`, `closed, silent:`, `closed,
+restarted:` or `closed, the server stopped:`, that ends in `... given up, ... still waiting`. For
+`Tracking`, `silent` and `restarted` are normal at any time.
 
 About 3 seconds after a program ends, when you switch between the two or quit, a line may say `a reply
 was never acknowledged`, with packets given up: nobody was left to acknowledge it. That is normal.
@@ -183,8 +186,8 @@ All of these, in the runs of steps 4 to 6:
 - No known call was without a handler: no line says `which has no handler`. Until step 5 of the rewrite,
   the Uplay calls of protocol 0x78 do not count: `GetUserToken`, `GetActions`, `SetActionCompleted` and
   `SetActionsCompleted`. Write them down in the results if they come.
-- The game did not sign in again by itself while it waited at the menu. The pair of each program, also
-  after leaving multiplayer, does not count, nor does the restart of step 5, which is ours.
+- **Your name** did not sign in again by itself while the game waited at the menu. `Tracking` does not
+  count, nor does the pair of each program, nor the restart of step 5, which is ours.
 
 ## What to watch
 
@@ -258,7 +261,7 @@ then to 3. Restart the server each time, and write down each result before you c
 | `GetItem` answered in full | |
 | No packet given up, during the download or at the menu | |
 | No known call without a handler, except 0x78 | |
-| No sign-in while waiting at the menu | |
+| No sign-in with your name while waiting at the menu | |
 
 Unknown or unhandled calls, also those of 0x78:
 
