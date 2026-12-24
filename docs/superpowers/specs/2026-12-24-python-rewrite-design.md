@@ -113,6 +113,7 @@ The package is `acb`, in `src/acb`, run as `python -m acb`. **[call]**
 
 | Package | Job | May use |
 |---|---|---|
+| `log` | Named events, and how they are written | nothing. Every package may use it |
 | `wire` | Field descriptors and `Record`: little endian, variable length | nothing |
 | `prudp` | Packets, checksum, encryption, connections, resending, fragments | `wire` |
 | `rmc` | The call layer: `Request`, `Reply`, `CallSet`, result codes | `wire` |

@@ -23,6 +23,10 @@ MAY_USE: dict[str, set[str]] = {
 }
 # "everything except services"
 MAY_USE["sim"] = set(MAY_USE) - {"services"} | {"app", "config", "docs"}
+# "every package may use it"
+for _package in MAY_USE.values():
+    _package.add("log")
+MAY_USE["log"] = set()
 
 
 def _used(source: str, module: tuple[str, ...]) -> set[str]:
