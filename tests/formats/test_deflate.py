@@ -87,6 +87,18 @@ EDGE_HASHES = {
     65536: "bd4758741543831f18cca02a4de6f3c044445f5d",
 }
 
+# Output of `internal/zlibexact` for 60,000 letters on which all nine levels differ, so that no
+# level can pass with the settings of another.
+LETTERS = bytes(b"ab"[byte >> 7] for byte in lcg(60000))
+LEVEL_HASHES = {
+    2: "2e088f3f2346fa2de9d49bd3abae02d1fbcff41f",
+    3: "d6cb71adcd3b016766ecb8bcb9d76dbb20dfde2e",
+    4: "5eec4be3d4d3990eba1a99221ae5c39b986e725f",
+    5: "0faf0ae609c5c4ccac6765afd30e1a2bf740ef32",
+    7: "b53a79dc2a2cb14019ddd1ebe17f988976f3c244",
+    8: "4a23350eb3e46fcb93336ac20ad13b84f3e4e5fe",
+}
+
 PACKAGE = Path(__file__).parents[2] / "runtime/assets/uplay/package-original/Main.pkz.cpf"
 
 
@@ -98,6 +110,11 @@ def test_matches_stock_zlib(name: str, level: int) -> None:
 @pytest.mark.parametrize("size", list(EDGE_HASHES))
 def test_matches_the_go_reference_at_edges(size: int) -> None:  # window, match and block limits
     assert sha1(compress(two_letter_text(size), 6)).hexdigest() == EDGE_HASHES[size]
+
+
+@pytest.mark.parametrize("level", list(LEVEL_HASHES))
+def test_the_other_levels_match_the_go_reference(level: int) -> None:
+    assert sha1(compress(LETTERS, level)).hexdigest() == LEVEL_HASHES[level]
 
 
 @pytest.mark.skipif(not PACKAGE.exists(), reason=f"no original package at {PACKAGE}")

@@ -339,11 +339,10 @@ class _Tree:
     lengths: list[int]
     codes: list[int]
     max_code: int  # the last symbol that has a code
-    forced: list[int]  # unused symbols given a code, because a tree needs two
 
     @classmethod
     def fixed(cls, lengths: list[int]) -> "_Tree":
-        return cls(lengths, _canonical_codes(lengths), len(lengths) - 1, [])
+        return cls(lengths, _canonical_codes(lengths), len(lengths) - 1)
 
     @classmethod
     def from_frequencies(cls, frequencies: Sequence[int], max_bits: int) -> "_Tree":
@@ -361,13 +360,12 @@ class _Tree:
         heap_size = 0
         ordered = size
         max_code = -1
-        forced = []
 
         for symbol in range(symbols):
             if weight[symbol]:
                 heap_size += 1
                 heap[heap_size] = max_code = symbol
-        while heap_size < 2:
+        while heap_size < 2:  # a tree needs two symbols, so unused ones get a code
             if max_code < 2:
                 max_code += 1
                 node = max_code
@@ -376,7 +374,6 @@ class _Tree:
             heap_size += 1
             heap[heap_size] = node
             weight[node] = 1
-            forced.append(node)
 
         def precedes(first: int, second: int) -> bool:
             return weight[first] < weight[second] or (
@@ -458,13 +455,14 @@ class _Tree:
                     remaining -= 1
 
         lengths = [length[s] if weight[s] else 0 for s in range(symbols)]
-        return cls(lengths, _canonical_codes(lengths), max_code, forced)
+        return cls(lengths, _canonical_codes(lengths), max_code)
 
     def cost(self, frequencies: Sequence[int]) -> int:
         """The bits that zlib expects these symbols to take, without their extra bits."""
-        used = sum(count * length for count, length in zip(frequencies, self.lengths, strict=False))
-        # zlib takes one bit off for each forced symbol and then adds that symbol's length.
-        return used + sum(self.lengths[symbol] - 1 for symbol in self.forced)
+        # zlib also takes one bit off for each unused symbol that was given a code, and adds the
+        # length of that code. The tree then has two leaves, so the length is 1 and nothing is left.
+        # Not strict: the fixed tree has 288 lengths, two of them for symbols that never occur.
+        return sum(count * length for count, length in zip(frequencies, self.lengths, strict=False))
 
 
 _FIXED_LITERALS = _Tree.fixed([8] * 144 + [9] * 112 + [7] * 24 + [8] * 8)
@@ -554,7 +552,6 @@ class _TreeHeader:
         while last >= 3 and not self._tree.lengths[_LENGTH_CODE_ORDER[last]]:
             last -= 1
         self._last_sent = last  # index in _LENGTH_CODE_ORDER
-        # Unlike `_Tree.cost`, zlib's count here comes out the same with no forced symbols.
         self.bits = (
             sum(
                 count * (length + extra)
