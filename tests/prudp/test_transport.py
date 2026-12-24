@@ -384,6 +384,28 @@ def test_identity(
     assert [r.levelno for r in caplog.records] == ([] if agrees else [logging.WARNING])
 
 
+@pytest.mark.parametrize("claimed", [65537, 70000])
+@pytest.mark.parametrize("enforce", [False, True])
+def test_a_copied_ticket_body_is_not_enough_with_enforce(
+    enforce: bool, claimed: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    server = Server(enforce)
+    key, _, body = open_ticket(server.tickets.issue(65537, "testplayer1", 4096), 65537)
+    payload = challenge(claimed, key, body)
+    server.give(syn())
+    # The body travels readable. Without the session key nobody can make the HMAC at the end.
+    [reply] = server.give(connect(payload=payload[:-1] + bytes((payload[-1] ^ 1,))))
+    assert unseal(reply) == struct.pack("<II", 4, 0xAABBCCDE)
+    [connection] = server.handler.opened_connections
+    name = "testplayer1" if claimed == 65537 else ""
+    expected = (0, "") if enforce else (claimed, name)
+    assert (connection.principal, connection.name) == expected
+    identified = [] if enforce else [f"identified {claimed} {name}"]
+    assert server.handler.events == ["opened", *identified]
+    assert caplog.text.count("wrong HMAC") == 1
+    assert len(server.give(data(2))) == 2
+
+
 def test_tracking_and_player_at_one_address_keep_their_own_names() -> None:
     server = Server()
     tracking = server.connect(TRACKING)

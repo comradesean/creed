@@ -32,6 +32,7 @@ from acb.prudp.packet import (
 )
 from acb.prudp.tickets import (
     FALLBACK_KEY,
+    Challenge,
     Login,
     TicketOffice,
     challenge_answer,
@@ -320,7 +321,7 @@ class Transport:
                 source = "unreadable challenge"
             else:
                 payload = challenge_answer(challenge.number)
-                principal, name, source = self._identify(connection, login, challenge.principal)
+                principal, name, source = self._identify(connection, login, challenge)
         answer = self._answer(packet, connection.address, connection, payload)
         connection._connect = packet, answer
         if principal:
@@ -331,12 +332,17 @@ class Transport:
                 self._handler.identified(connection)
 
     def _identify(
-        self, connection: Connection, login: Login | None, claimed: int
+        self, connection: Connection, login: Login | None, challenge: Challenge
     ) -> tuple[int, str, str]:
         """The principal and name after a challenge, and where they come from.
 
         A client that names nobody stays nobody, with a ticket too, as in the Go server.
         """
+        claimed = challenge.principal
+        if login and self._enforce and not challenge.verified:
+            # The ticket body travels readable, so a copy of it proves nothing. `open_challenge`
+            # logged this. The Go server never checked.
+            return 0, "", "not identified"
         if not claimed:
             return 0, "", "nobody named"
         if login and login.principal == claimed:
