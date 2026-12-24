@@ -256,3 +256,34 @@ def test_a_moment_that_is_no_date_survives(packed: int) -> None:
     moment = field.read(Reader(data))
     assert moment.to_datetime() is None
     assert field.write(moment) == data
+
+
+def test_a_map_value_that_can_be_empty_is_refused() -> None:
+    with pytest.raises(SchemaError, match="no bytes"):
+        Map(U8, Nothing, evidence="test")
+
+
+def test_a_meaning_must_be_one_we_know() -> None:
+    with pytest.raises(SchemaError, match="certain"):
+        U8(evidence="test", meaning="certain")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("text", "number"),
+    [
+        ("3658", 3658),
+        ("+5", 5),
+        ("-5", -5),
+        ("007", 7),
+        ("", 0),
+        ("1_000", 0),
+        (" 5 ", 0),
+        ("5\n", 0),
+        ("\xb2", 0),
+        ("\u0665", 0),
+        ("9223372036854775808", 0),
+    ],
+)
+def test_url_numbers_are_read_as_go_reads_them(text: str, number: int) -> None:
+    url = Url("prudp", {"port": text, "PID": text})
+    assert (url.port, url.pid) == (number, number)

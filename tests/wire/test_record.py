@@ -131,3 +131,28 @@ def test_a_subclass_can_take_class_keywords() -> None:
 
     assert Tagged.tag == "x"
     assert Tagged(value=1).encode() == b"\x01"
+
+
+def test_a_field_cannot_be_listed_twice_in_one_class() -> None:
+    with pytest.raises(SchemaError, match="already"):
+
+        class Bad(Record):
+            a = U8(evidence="test")
+            b = a
+
+
+def test_a_field_cannot_be_borrowed_by_another_class() -> None:
+    with pytest.raises(SchemaError, match="already"):
+
+        class Bad(Record):
+            pid = Privilege.key
+
+    assert Privilege.key.name == "key"
+
+
+def test_a_field_may_be_called_self() -> None:
+    class Odd(Record):
+        self = U8(evidence="test")
+
+    assert Odd.decode(b"\x07").self == 7
+    assert Odd(self=7).encode() == b"\x07"

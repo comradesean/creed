@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import struct
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
-from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, overload
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, get_args, overload
 
 from acb.wire.errors import DecodeError, EncodeError, SchemaError
 from acb.wire.reader import Reader
+from acb.wire.values import AnyValue, Moment, Url
 
 if TYPE_CHECKING:
     from acb.wire.record import Record
@@ -30,10 +29,15 @@ class Field[T](ABC):
     def __init__(self, *, evidence: str, meaning: Meaning = "confirmed") -> None:
         if not evidence.strip():
             raise SchemaError("evidence is empty")
+        if meaning not in get_args(Meaning):
+            raise SchemaError(f"{meaning!r} is not a meaning")
         self.evidence = evidence
         self.meaning: Meaning = meaning
 
     def __set_name__(self, owner: type, name: str) -> None:
+        # A second name would take over the first, or list the field twice.
+        if hasattr(self, "name"):
+            raise SchemaError(f"{owner.__name__}.{name}: the field is already {self.name}")
         self.name = name
 
     @overload
@@ -245,44 +249,6 @@ class Bytes(Field[bytes]):
         return value
 
 
-@dataclass(frozen=True)
-class Moment:
-    """A Quazal DateTime: calendar fields packed into 64 bits, with no time zone.
-
-    From the low end: second 6 bits, minute 6, hour 5, day 5, month 4, then the year.
-    """
-
-    packed: int
-
-    @classmethod
-    def from_datetime(cls, when: datetime) -> Self:
-        """Pack the fields as they read; microseconds and time zone are dropped."""
-        return cls(
-            when.year << 26
-            | when.month << 22
-            | when.day << 17
-            | when.hour << 12
-            | when.minute << 6
-            | when.second
-        )
-
-    def to_datetime(self) -> datetime | None:
-        """The date, marked as UTC; `None` if the fields are no date, as in an unset one."""
-        packed = self.packed
-        try:
-            return datetime(
-                packed >> 26,
-                packed >> 22 & 0xF,
-                packed >> 17 & 0x1F,
-                packed >> 12 & 0x1F,
-                packed >> 6 & 0x3F,
-                packed & 0x3F,
-                tzinfo=UTC,
-            )
-        except (ValueError, OverflowError):
-            return None
-
-
 class DateTime(Field[Moment]):
     min_size = 8
 
@@ -296,52 +262,6 @@ class DateTime(Field[Moment]):
         if not isinstance(value, Moment):
             raise EncodeError(f"{value!r} is not a Moment")
         return _pack_int(value.packed, 8)
-
-
-@dataclass
-class Url:
-    """A station URL, such as `prudp:/address=192.168.1.100;port=3658;sid=15`.
-
-    `params` keeps the order of the keys, and unknown keys, so a peer's URL can be passed on.
-    """
-
-    scheme: str
-    params: dict[str, str]
-
-    @classmethod
-    def parse(cls, text: str) -> Self:
-        """Parse as leniently as the Go server: only text without `:/` is refused.
-
-        Empty parts are skipped, a part without `=` is a key with an empty value, and a
-        repeated key keeps its first position and takes its last value.
-        """
-        scheme, separator, rest = text.partition(":/")
-        if not separator:
-            raise DecodeError(f"{text!r} is not a station URL")
-        pairs = [part.partition("=") for part in rest.split(";") if part]
-        return cls(scheme, {key: value for key, _, value in pairs})
-
-    def __str__(self) -> str:
-        return f"{self.scheme}:/" + ";".join(f"{k}={v}" for k, v in self.params.items())
-
-    @property
-    def address(self) -> str:
-        return self.params.get("address", "")
-
-    @property
-    def port(self) -> int:
-        return self._number("port")
-
-    @property
-    def pid(self) -> int:
-        return self._number("PID")
-
-    def _number(self, key: str) -> int:
-        """0 if the key is absent or not a number."""
-        try:
-            return int(self.params.get(key, ""))
-        except ValueError:
-            return 0
 
 
 class StationUrl(Field[Url]):
@@ -366,14 +286,6 @@ class StationUrl(Field[Url]):
         if Url.parse(text) != value:  # a separator inside a key or a value
             raise EncodeError(f"{value!r} would be read back differently")
         return self._text.write(text)
-
-
-@dataclass(frozen=True)
-class AnyValue:
-    """What an `AnyData` field holds: a class name and the encoded contents of that class."""
-
-    class_name: str
-    contents: bytes
 
 
 class AnyData(Field[AnyValue]):
@@ -517,8 +429,8 @@ class Map[K, V](Field[dict[K, V]]):
         self.value: Field[V] = _element(value, evidence, meaning)
         if type(self.key.new_default()).__hash__ is None:
             raise SchemaError(f"{key.__name__} cannot be a map key: it cannot be hashed")
-        if self.key.min_size + self.value.min_size < 1:
-            raise SchemaError("a map whose entries can take no bytes")
+        if self.key.min_size < 1 or self.value.min_size < 1:
+            raise SchemaError("a map with a key or a value that can take no bytes")
 
     def new_default(self) -> dict[K, V]:
         return {}

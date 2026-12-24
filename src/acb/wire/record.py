@@ -32,7 +32,7 @@ class Record:
                 raise SchemaError(f"{cls.__name__}.{name}: the name is taken by Record")
         cls._fields = tuple(found.values())
 
-    def __init__(self, **values: Any) -> None:
+    def __init__(self, /, **values: Any) -> None:
         unknown = values.keys() - {field.name for field in self._fields}
         if unknown:
             names = ", ".join(sorted(unknown))
