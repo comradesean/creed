@@ -11,7 +11,7 @@ from contextlib import closing
 
 import pytest
 
-from acb.prudp import Address, Outgoing, PortBusy, UdpPort, VPort
+from acb.prudp import Address, Outgoing, PortBusy, UdpPort, VPort, udp
 
 PLAYER = VPort(3, 15)
 TRACKING = VPort(3, 14)
@@ -182,6 +182,59 @@ def test_drop_forgets_what_is_queued(port: UdpPort, client: socket.socket) -> No
         client.settimeout(0.05)
         with pytest.raises(TimeoutError):
             client.recv(100)
+
+
+class FailingSocket(socket.socket):
+    """Reports an error at every try, but for a datagram at the tries in `datagrams`."""
+
+    def __init__(self, *datagrams: int) -> None:
+        super().__init__(socket.AF_INET, socket.SOCK_DGRAM)
+        self.bind(("127.0.0.1", 0))
+        self.datagrams = datagrams
+        self.tries: list[float] = []
+
+    def recvfrom(self, *_: object) -> tuple[bytes, Address]:  # type: ignore[override]
+        self.tries.append(time.perf_counter())
+        if len(self.tries) in self.datagrams:
+            return b"hello", ("192.0.2.1", 3074)
+        raise ConnectionResetError
+
+
+def test_a_socket_that_keeps_failing_does_not_spin(
+    monkeypatch: pytest.MonkeyPatch, received: Received
+) -> None:
+    failing = FailingSocket(103)
+    monkeypatch.setattr(udp, "_bind", lambda host, port: failing)
+    with closing(UdpPort("127.0.0.1", 0)) as port:
+        port.start(lambda data, address: received.put((data, address)))
+        eventually(lambda: len(failing.tries) >= 205)
+    assert received.get(timeout=5)[0] == b"hello"
+    pauses = [later - earlier for earlier, later in zip(failing.tries, failing.tries[1:])]
+    # The clocks of Windows are coarse, so a little less than 50 ms is allowed.
+    long = [number for number, pause in enumerate(pauses[:204], 1) if pause >= 0.04]
+    # Between try 100 and 101 and so on. Try 103 is the datagram, and 203 the 100th error after.
+    assert set(long) >= {100, 101, 102, 203, 204}
+    # The datagram reset the count. A busy machine may add a pause or two of its own.
+    assert len(long) < 10
+
+
+def test_a_receiver_that_pauses_holds_up_neither_sending_nor_closing(
+    monkeypatch: pytest.MonkeyPatch, client: socket.socket
+) -> None:
+    monkeypatch.setattr(udp, "_PAUSE", 60.0)
+    failing = FailingSocket()
+    monkeypatch.setattr(udp, "_bind", lambda host, port: failing)
+    port = UdpPort("127.0.0.1", 0)
+    port.start(lambda data, address: None)
+    eventually(lambda: port.errors >= 100)
+    for i in range(3):
+        time.sleep(0.02)  # both threads wait now
+        port.send(client.getsockname(), bytes((i,)))
+        assert client.recv(100) == bytes((i,))
+    assert len(failing.tries) == 100
+    start = time.perf_counter()
+    port.close()
+    assert time.perf_counter() - start < 5
 
 
 @pytest.mark.parametrize("taken_by", ["127.0.0.1", "0.0.0.0", "::"])

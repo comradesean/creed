@@ -21,6 +21,11 @@ from acb.prudp.transport import Address
 
 _BUFFER = 65535  # the largest datagram, so that none is cut off or an error
 
+# One error for each packet that found nobody is normal. A socket that reports nothing else would
+# keep a processor busy.
+_MAX_ERRORS = 100  # in a row, before the receiver pauses
+_PAUSE = 0.05  # seconds between two tries from then on
+
 _log = logging.getLogger("acb.prudp")
 
 
@@ -51,6 +56,8 @@ class UdpPort:
         self._tap = tap
         self._receiver: threading.Thread | None = None
         self._sender: threading.Thread | None = None
+        # Ends the receiver's pause. Not `_changed`, whose `notify` is meant for the sender.
+        self._closed = threading.Event()
         # Guards everything below, and `errors`. Told when there is something to send.
         self._changed = threading.Condition()
         self._closing = False
@@ -80,6 +87,7 @@ class UdpPort:
             self._urgent.clear()
             self._paced.clear()
             self._changed.notify()
+        self._closed.set()
         if self._sender:
             self._sender.join()
         # On Linux only this wakes a thread in `recvfrom`, although it also reports an error,
@@ -118,14 +126,19 @@ class UdpPort:
             return len(waiting) - len(kept)
 
     def _receive(self, deliver: Callable[[bytes, Address], None]) -> None:
+        failures = 0  # in a row
         while True:
+            if failures >= _MAX_ERRORS:
+                self._closed.wait(_PAUSE)
             try:
                 data, address = self._socket.recvfrom(_BUFFER)
             except OSError:
                 # On Windows also the news that an earlier packet found nobody.
                 if self._count_error():
+                    failures += 1
                     continue
                 return
+            failures = 0
             if self._closing:
                 return
             self._record(True, address, data)

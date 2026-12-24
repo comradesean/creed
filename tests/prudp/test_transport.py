@@ -5,6 +5,7 @@ The cases of handshake_test.go, reap_test.go and principal_test.go are here wher
 
 import logging
 import struct
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import pytest
@@ -91,6 +92,7 @@ class FakeHandler:
         self.reasons: list[str] = []
         self.reply: bytes | None = b"reply"
         self.error: Exception | None = None
+        self.during_message: Callable[[Connection], object] | None = None
 
     def _note(self, event: str) -> None:
         self.events.append(event)
@@ -107,6 +109,8 @@ class FakeHandler:
     def message(self, connection: Connection, data: bytes) -> bytes | None:
         self.messages.append((connection, data))
         self._note("message")
+        if self.during_message:
+            self.during_message(connection)
         return self.reply
 
     def closed(self, connection: Connection, reason: str) -> None:
@@ -841,6 +845,164 @@ def test_a_handler_that_fails_does_not_keep_the_others_from_closing() -> None:
     server.handler.error = RuntimeError("no")
     server.transport.close()
     assert server.handler.reasons == ["the server stopped"] * 2
+
+
+# The server's own calls
+
+
+@pytest.mark.parametrize("vport", [PLAYER, TRACKING])
+def test_a_push_is_framed_as_in_the_captures(vport: VPort) -> None:
+    server = Server()
+    connection = server.connect(vport)
+    assert server.give(data(2, vport=vport))[1].sequence == 1
+    assert server.transport.push(connection, b"call") is True
+    assert not server.link.paced
+    [(address, _, _)] = server.link.sent
+    assert address == ADDRESS
+    [push] = server.link.take()
+    assert (push.type, push.flags) == (PacketType.DATA, Flag.NEED_ACK | Flag.HAS_SIZE)
+    assert (push.source, push.dest) == (VPort(3, 1), vport)
+    assert (push.session_id, push.signature) == (SESSION, SIGNATURE)
+    assert (push.sequence, push.part, unseal(push)) == (2, 0, b"call")
+    assert server.give(data(3, vport=vport))[1].sequence == 3
+
+
+def test_a_push_is_sent_again_until_acknowledged() -> None:
+    server = Server()
+    connection = server.connect()
+    server.transport.push(connection, b"call")
+    server.link.leave(server.now)
+    server.link.take()
+    for sequence in (2, 3):
+        server.now += 0.3
+        server.transport.tick(server.now)
+        server.link.leave(server.now)
+        [again] = server.link.take()
+        assert (again.sequence, unseal(again)) == (sequence, b"call")
+    server.give(ack(3))
+    server.tick_until(server.now + 5)
+    assert server.link.take() == []
+
+
+def test_a_push_that_nobody_acknowledges_does_not_close_the_connection(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+    server = Server()
+    connection = server.connect()
+    caplog.clear()
+    server.transport.push(connection, b"hunter2")
+    server.link.leave(server.now)
+    server.tick_until(server.now + 6)
+    assert len(server.link.take()) == 1 + 10
+    assert not server.handler.reasons
+    [record] = caplog.records
+    assert record.levelno == logging.INFO
+    assert "never acknowledged" in record.getMessage()
+    assert "hunter2" not in caplog.text
+    assert [is_ack(packet) for packet in server.give(data(2))] == [True, False]
+    server.give(ack(12))
+    caplog.clear()
+    server.give(plain(PacketType.DISCONNECT))
+    [record] = caplog.records
+    assert record.levelno == logging.INFO
+    assert "10 packets sent again, 0 given up, 0 still waiting" in record.getMessage()
+
+
+def test_a_reply_that_nobody_acknowledges_still_closes_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Also when a push is given up in the same pass, which is not counted with it."""
+    server = Server()
+    connection = server.connect()
+    server.transport.push(connection, b"call")
+    server.transport.receive(data(2), ADDRESS, server.now)
+    server.link.leave(server.now)
+    server.tick_until(server.now + 6)
+    assert server.handler.reasons == ["a reply was never acknowledged"]
+    assert "20 packets sent again, 1 given up, 0 still waiting" in caplog.text
+    assert server.transport.push(connection, b"call") is False
+
+
+def test_a_reply_that_is_late_when_a_push_is_forgotten_is_sent_again() -> None:
+    server = Server()
+    connection = server.connect()
+    server.transport.push(connection, b"call")
+    server.link.leave(server.now)
+    [(_, _, push)] = server.link.sent
+    assert push
+    push.attempts = 10
+    server.transport.receive(data(2), ADDRESS, server.now)
+    server.link.leave(server.now)
+    server.link.take()
+    server.now += 0.3
+    server.transport.tick(server.now)
+    assert [unseal(packet) for packet in server.link.take()] == [b"reply"]
+    assert not server.handler.reasons
+
+
+@pytest.mark.parametrize("state", ["closed", "restarted", "only a SYN", "stopped"])
+def test_no_push_without_a_connection(state: str) -> None:
+    server = Server()
+    if state == "only a SYN":
+        server.give(syn())
+        [connection] = server.handler.opened_connections
+    else:
+        connection = server.connect()
+    if state == "closed":
+        server.give(plain(PacketType.DISCONNECT))
+    elif state == "restarted":
+        server.connect()  # the new one is open, and gets nothing that was meant for the old
+    elif state == "stopped":
+        server.transport.close()
+    assert server.transport.push(connection, b"x") is False
+    server.tick_until(server.now + 1)
+    assert server.link.take() == []
+
+
+def test_a_push_of_963_bytes_is_refused(caplog: pytest.LogCaptureFixture) -> None:
+    server = Server()
+    connection = server.connect()
+    assert server.transport.push(connection, bytes(963)) is False
+    assert server.link.take() == []
+    [record] = caplog.records
+    assert record.levelno == logging.WARNING
+    assert "963 bytes" in record.getMessage()
+    assert server.transport.push(connection, bytes(962)) is True
+    [push] = server.link.take()
+    assert (push.sequence, unseal(push)) == (1, bytes(962))
+
+
+def test_a_push_from_inside_a_handler() -> None:
+    server = Server()
+    other = server.connect(address=OTHER_ADDRESS)
+    server.connect()
+    pushed: list[bool] = []
+    server.handler.during_message = lambda _: pushed.append(server.transport.push(other, b"call"))
+    server.transport.receive(data(2), ADDRESS, server.now)
+    assert pushed == [True]
+    addresses = [address for address, _, _ in server.link.sent]
+    assert addresses == [ADDRESS, OTHER_ADDRESS, ADDRESS]
+    acknowledged, push, reply = server.link.take()
+    assert is_ack(acknowledged)
+    assert (push.sequence, unseal(push)) == (1, b"call")
+    assert (reply.sequence, unseal(reply)) == (1, b"reply")
+
+
+def test_a_push_from_inside_closed_reaches_only_the_others() -> None:
+    """As when the server stops, or a player's end is told to the rest."""
+    server = Server()
+    other = server.connect(address=OTHER_ADDRESS)
+    leaving = server.connect()
+    pushed: list[bool] = []
+
+    def closed(connection: Connection, reason: str) -> None:
+        pushed.extend(server.transport.push(each, b"call") for each in (leaving, other))
+
+    server.handler.closed = closed  # type: ignore[method-assign]
+    _, push = server.give(plain(PacketType.DISCONNECT))
+    assert pushed == [False, True]
+    assert unseal(push) == b"call"
 
 
 # Datagrams

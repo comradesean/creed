@@ -1,7 +1,8 @@
-"""The replies of one connection, kept until the client acknowledges them.
+"""What we send on one connection, kept until the client acknowledges it.
 
 The client never repeats a request that we acknowledged. So a reply that is lost has to be
-sent again from here, or the game waits for it forever.
+sent again from here, or the game waits for it forever. A call of the server's own is kept in the
+same way, but nothing in the game waits for it: it is optional.
 
 One `Outbox` belongs to one connection since its last SYN.
 """
@@ -18,12 +19,13 @@ _LAST_SEQUENCE = 0xFFFF
 
 @dataclass(eq=False)
 class Outgoing:
-    """One packet of a reply. The same object for as long as it waits."""
+    """One packet of a message. The same object for as long as it waits."""
 
     reliable: bool
     part: int
-    sequence: int  # the newest number of a small reply
+    sequence: int  # the newest number of a small message
     body: bytes = field(repr=False)
+    optional: bool = False  # the connection can go on if it is given up
     attempts: int = 0  # how often it was sent again
     sent_at: float | None = None  # set when it really leaves
 
@@ -50,12 +52,17 @@ class Outbox:
     def waiting(self) -> int:
         return len(self._waiting)
 
-    def queue(self, message: bytes) -> list[Outgoing]:
-        """The packets that carry a message, in the order to send them."""
+    def queue(self, message: bytes, *, optional: bool = False) -> list[Outgoing]:
+        """The packets that carry a message, in the order to send them.
+
+        Only a small message can be optional: a fragment that is given up leaves a gap.
+        """
         if len(message) < FRAGMENT_SIZE:
-            packet = Outgoing(False, 0, 0, message)
+            packet = Outgoing(False, 0, 0, message, optional)
             self._number_small(packet)
             packets = [packet]
+        elif optional:
+            raise ValueError(f"an optional message of {len(message)} bytes is too long")
         else:
             pieces = [
                 message[at : at + FRAGMENT_SIZE] for at in range(0, len(message), FRAGMENT_SIZE)
@@ -98,7 +105,7 @@ class Outbox:
         return bool(found)
 
     def due(self, now: float, limit: int = 8) -> tuple[list[Outgoing], list[Outgoing]]:
-        """What to send again, and what is given up after 10 attempts.
+        """What to send again, and what is given up after 10 attempts, optional or not.
 
         A packet to send again counts as not sent until its `sent_at` is set anew. Its number
         may have changed, so it has to be encoded again.

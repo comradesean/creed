@@ -268,6 +268,32 @@ def test_a_given_up_small_reply_may_still_be_acknowledged_late() -> None:
     assert outbox.waiting == 0
 
 
+def test_an_optional_packet_that_is_forgotten_leaves_the_counters_right() -> None:
+    outbox = Outbox()
+    [call] = outbox.queue(b"call", optional=True)
+    [fragment] = outbox.queue(bytes(963))
+    assert (call.optional, fragment.optional) == (True, False)
+    call.attempts = 10
+    leave([call, fragment], 0.0)
+    assert outbox.due(LATE) == ([fragment], [call])
+    assert outbox.waiting == 1
+    # Its number is used up, and it may still be acknowledged late.
+    [reply] = outbox.queue(b"reply")
+    assert (reply.sequence, reply.optional) == (2, False)
+    assert not outbox.acknowledge(1, 0)
+    assert outbox.acknowledge(1, 0)
+    assert outbox.acknowledge(2, 0)
+    assert outbox.waiting == 0
+
+
+def test_a_long_message_cannot_be_optional() -> None:
+    """A fragment that is forgotten would leave a gap, which stops the connection."""
+    outbox = Outbox()
+    with pytest.raises(ValueError, match="963 bytes"):
+        outbox.queue(bytes(963), optional=True)
+    assert outbox.waiting == 0
+
+
 def test_a_second_acknowledgement_of_a_resent_fragment_does_not_retire_a_small_reply() -> None:
     outbox = Outbox()
     [fragment] = outbox.queue(bytes(963))

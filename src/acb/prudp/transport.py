@@ -7,7 +7,8 @@ multiplayer program.
 The client tells us nothing when it discards a packet, and it waits forever for the answer to a
 request that we acknowledged. So a connection that can no longer deliver every message is closed
 and gets no more acknowledgements: the client then gives up after 20 attempts (0x146bb90) and
-signs in again by itself, after about 40 seconds.
+signs in again by itself, after about 40 seconds. A call of the server's own is different: nothing
+in the client waits for it, so one that is never acknowledged is only forgotten.
 """
 
 import logging
@@ -21,6 +22,7 @@ from typing import Any, Protocol
 from acb.prudp.inbox import Inbox
 from acb.prudp.outbox import Outbox, Outgoing
 from acb.prudp.packet import (
+    FRAGMENT_SIZE,
     Flag,
     Packet,
     PacketType,
@@ -82,7 +84,7 @@ class Connection:
 
         self._calls = 0
         self._sent_again = 0
-        self._given_up = 0
+        self._given_up = 0  # without the server's own calls
         self._served = 0.0  # when it last sent packets again
 
     def __str__(self) -> str:
@@ -196,6 +198,21 @@ class Transport:
             by_address.setdefault(connection.address, []).append(connection)
         for connections in by_address.values():
             self._send_again(connections, now)
+
+    def push(self, connection: Connection, message: bytes) -> bool:
+        """Send a call of the server's own. Whether it was sent, not whether it arrives.
+
+        It may be called from inside a handler, for any connection. The client's reply, if it
+        sends one, comes to `Handler.message` like a request.
+        """
+        if len(message) >= FRAGMENT_SIZE:
+            _log.warning("%s: a call of %d bytes is too long to send", connection, len(message))
+            return False
+        current = self._connections.get((connection.address, connection.vport))
+        if self._stopped or current is not connection or not connection._connect:
+            return False
+        self._send(connection, connection._outbox.queue(message, optional=True))
+        return True
 
     def close(self) -> None:
         """Close every connection, for a server that stops. The clients are told nothing, and
@@ -468,8 +485,15 @@ class Transport:
         # The one that waited longest goes first, or the other could take every pass.
         for connection in sorted(connections, key=lambda each: each._served):
             again, given_up = connection._outbox.due(now, room)
-            if given_up:
-                connection._given_up += len(given_up)
+            replies = sum(not packet.optional for packet in given_up)
+            if forgotten := len(given_up) - replies:
+                _log.info(
+                    "%s: %d of the server's own calls never acknowledged, forgotten",
+                    connection,
+                    forgotten,
+                )
+            if replies:
+                connection._given_up += replies
                 self._close(connection, "a reply was never acknowledged")
             elif again:
                 room -= len(again)
