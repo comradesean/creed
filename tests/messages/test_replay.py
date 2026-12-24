@@ -24,7 +24,17 @@ from acb.rmc import (
 from acb.wire import U32, DecodeError, EncodeError, Record, String
 
 #: Calls that must have a class and be in the captures.
-EXPECTED_CALLS: set[tuple[Protocol, int]] = set()
+EXPECTED_CALLS: set[tuple[Protocol, int]] = {
+    (Protocol.AUTHENTICATION, 1),
+    (Protocol.AUTHENTICATION, 3),
+    (Protocol.SECURE, 4),
+    (Protocol.PERSISTENT_STORE, 4),
+    (Protocol.UBI_ACCOUNT_MANAGEMENT, 3),
+    (Protocol.PRIVILEGES, 1),
+    (Protocol.LOCALIZATION, 2),
+    (Protocol.TRACKING_EXT, 1),
+    (Protocol.GAME_INFO, 5),
+}
 
 #: (capture file name, protocol, method) -> why our own server's reply there is wrong.
 #: A request, and anything else the game sent, is never excused.

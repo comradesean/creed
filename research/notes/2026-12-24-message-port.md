@@ -59,3 +59,36 @@ step that does arithmetic on a negative figure has to convert it.
 
 The names `offset` and `size` come from the shape and the captured News calls, with no address
 behind them, so both are hypotheses.
+
+## Messages up to the menu
+
+Every captured request and reply of the calls ported here decodes and encodes to the same
+bytes. No reply of our server had to be excused.
+
+### GetPrivileges takes a locale
+
+The `.ksy`, docs/services.md and internal/services/privileges.go all say `GetPrivileges` has no
+arguments. Every captured request (58) holds one `String`, a locale code. Our Go server never
+read it, so nothing showed this. The name `locale_code` is inferred from the text, as
+`SetLocaleCode` sends the same kind: a hypothesis. The writer was not looked for.
+
+### External accounts
+
+`ubi_account_response` in the `.ksy` reuses `account_status` for an element, and the Go server
+writes that too. docs/field-semantics.md read the element decoder `0x13ead98` as
+`{u32, string, string}`, which `ExternalAccount` follows. The captures cannot decide: every
+reply has a count of 0. The decoder was identified by its call site only.
+
+### Calls with no capture
+
+`Register` (`0x0B` method 1) and `LoginEx` (`0x0A` method 2) were never captured.
+
+- `Register` takes the station URL list that `readStationURLs` in internal/services/secure.go
+  reads, so it is a hypothesis. UPlayBrowser.ppu.elf calls it from `0x2d0fcc`
+  (docs/uplay.md) and decodes three values at `0x2eddf0`.
+- `LoginEx` follows the `.ksy`: a name and an `AnyData`. Its reply is that of `Login`.
+
+### Seen in every capture
+
+`GetItem.always_zero` is 0, `GetFileListOnGameStorage` asks for 0 to 50, a `Privilege` has
+`key` equal to `id`, and a login reply has no special protocols and empty text after them.
