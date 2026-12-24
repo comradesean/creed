@@ -52,6 +52,11 @@ class Outbox:
     def waiting(self) -> int:
         return len(self._waiting)
 
+    @property
+    def reply_waiting(self) -> bool:
+        """Whether something waits that the connection cannot go on without."""
+        return any(not packet.optional for packet in self._waiting)
+
     def queue(self, message: bytes, *, optional: bool = False) -> list[Outgoing]:
         """The packets that carry a message, in the order to send them.
 

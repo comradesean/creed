@@ -909,6 +909,24 @@ def test_a_push_that_nobody_acknowledges_does_not_close_the_connection(
     assert "10 packets sent again, 0 given up, 0 still waiting" in record.getMessage()
 
 
+@pytest.mark.parametrize(("replies", "level"), [(0, logging.INFO), (1, logging.WARNING)])
+def test_only_a_waiting_reply_makes_the_end_a_warning(
+    caplog: pytest.LogCaptureFixture, replies: int, level: int
+) -> None:
+    """Nothing in the game waits for a push, so the connection ended well without it."""
+    caplog.set_level(logging.INFO)
+    server = Server()
+    connection = server.connect()
+    server.transport.push(connection, b"call")
+    for number in range(replies):
+        server.give(data(2 + number))
+    caplog.clear()
+    server.transport.close()
+    [record] = caplog.records
+    assert record.levelno == level
+    assert f"{1 + replies} still waiting" in record.getMessage()
+
+
 def test_a_reply_that_nobody_acknowledges_still_closes_it(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

@@ -301,8 +301,7 @@ class Transport:
     def _close(self, connection: Connection, reason: str, problem: str = "") -> None:
         del self._connections[connection.address, connection.vport]
         self._link.drop(connection.address, connection.vport)
-        waiting = connection._outbox.waiting
-        if problem or connection._given_up or waiting:
+        if problem or connection._given_up or connection._outbox.reply_waiting:
             level = logging.WARNING
         elif reason == "restarted" and not connection._connect:
             level = logging.DEBUG  # a SYN that was repeated
@@ -317,7 +316,7 @@ class Transport:
             connection._calls,
             connection._sent_again,
             connection._given_up,
-            waiting,
+            connection._outbox.waiting,
         )
         with _logged_errors(connection):
             self._handler.closed(connection, reason)
