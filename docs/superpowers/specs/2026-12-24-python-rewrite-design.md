@@ -122,7 +122,7 @@ The package is `acb`, in `src/acb`, run as `python -m acb`. **[call]**
 | `services` | One class per protocol, turning messages into calls on `game` and `storage` | `rmc`, `messages`, `builds`, `game`, `storage`, `formats` |
 | `storage` | The SQLite connection, schema and one repository per kind of data | nothing |
 | `web` | The HTTP listener, the bootstrap reply, the Uplay API and content | `game`, `storage`, `formats` |
-| `formats` | PSN ticket, settings archive and its compression, GEAR BigFile, forge | nothing |
+| `formats` | PSN ticket, settings archive and its compression, GEAR BigFile, byte-exact zlib, forge | nothing |
 | `capture` | Event log, traffic log, run folders, reader for the old `.acbcap` files | `prudp`, `rmc` |
 | `sim` | Simulated players and scenarios | everything except `services` |
 
@@ -308,11 +308,23 @@ and `docs/accounts.md`:
 The HTTP side runs on its own thread, as in expedition, and reaches game state through the event loop.
 **[call]**
 
-**Compression.** Python's zlib here is `zlib-ng`. Recompressing the original `Main.pkz.cpf` gave
-2,100,592 bytes instead of 2,092,945. The server is unaffected because it serves finished files. The
-tools that rebuild the package will be checked by comparing the unpacked contents, not the file hash.
-The package already built stays the reference, on its own branch. Whether the console accepts one that
-Python packed is unproven until a live test.
+**Compression is byte-exact.** The owner requires this, and the Go server already solved it in
+`internal/zlibexact`: the original package was made by stock C zlib at level 6, so the same algorithm
+gives the same file. Python's own `zlib` cannot be used for it, because on this PC it is `zlib-ng`, which
+makes a valid but different file (2,100,592 bytes instead of 2,092,945).
+
+`acb.formats.deflate` is therefore a port of stock zlib's compressor to plain Python, about 300 lines,
+with no dependency. `zlibexact` stays the reference for it. A prototype was measured on 2026-12-24:
+
+| Compared | Result |
+|---|---|
+| The 18 hashes in `zlibexact_test.go` | 18 identical |
+| `package-original/Main.pkz.cpf`, unpacked and packed again | identical, sha1 `8414b692172d214638f382cae2429a60e60eef51`, 2.2 s |
+| The package served today | identical, sha1 `64af7d6ced19e70001e86c4f960987f5c6d1eb75`, 2.2 s |
+| 103 other inputs at levels 1 to 9, against `zlibexact` | 927 of 927 identical |
+
+The package tools must reproduce both package files by hash. Unpacking uses Python's `zlib`, because
+unpacking has only one correct result. So do transport packets: the game only unpacks those.
 
 ## Settings
 
@@ -357,6 +369,7 @@ evidence here.
 | Level | What it proves |
 |---|---|
 | Unit | Codecs, session rules, repositories |
+| Byte-exact | zlib output and rebuilt packages match the reference hashes |
 | Replay | Every captured request decodes with nothing left over and re-encodes to the same bytes |
 | Reply comparison | For the same request and state, the new reply equals the Go reply, or the difference is written down with its reason |
 | Simulator | Two players log in, download settings, host, search, join, update, migrate, leave, vanish. Also run with lost, repeated and reordered packets |
@@ -385,7 +398,7 @@ Each step gets its own plan and ends in something that can be checked.
 
 | Step | Delivers | Done when |
 |---|---|---|
-| 1. Protocol audit and `wire` | Call list, field types, message classes for all captured calls, generated reference | Every readable captured request replays; each uncaptured call is described or listed as open |
+| 1. Protocol audit and `wire` | Call list, field types, message classes for all captured calls, generated reference, byte-exact zlib | Every readable captured request replays; each uncaptured call is described or listed as open |
 | 2. Transport and login | `prudp`, `rmc`, tickets, bootstrap, settings archive, logs, `serve`, and an answer to every call the game makes on its way to the menu | A simulated player reaches the secure port and downloads the archive under packet loss. **Live test 1:** the real game reaches the multiplayer menu |
 | 3. Lobby and matchmaking | `game`, sessions, NAT introduction, contacts, invitations, reaping | The two-player scenario passes. **Live test 2:** two consoles share a match |
 | 4. Players and progress | Storage, accounts, statistics, leaderboards, news, privileges, Project Legacy, importer | Your database imports with matching counts. **Live test 3:** sign-in and progress survive a restart |
