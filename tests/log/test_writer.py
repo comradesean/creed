@@ -215,6 +215,35 @@ def test_a_slow_text_of_one_thread_holds_up_no_other(start: Start) -> None:
     assert file.names() == ["call.answered", "log.message"]
 
 
+def test_an_event_of_the_writers_own_thread_is_not_left_lying(start: Start) -> None:
+    class Logging(list[Any]):
+        """A queue that is logged to right after the writer found it empty, as collecting
+        garbage can do."""
+
+        def __bool__(self) -> bool:
+            found = bool(len(self))
+            if not found and threading.current_thread() is writer._thread and not logged:
+                logged.append(True)
+                log(1)
+            return found
+
+    class Preparing(Kept):
+        def write(self, records: list[logging.LogRecord]) -> None:
+            super().write(records)
+            if len(self.batches) == 1:
+                writer._waiting = Logging()
+            else:
+                written.set()
+
+    logged: list[bool] = []
+    written = threading.Event()
+    file = Preparing()
+    writer = start(file, Kept())
+    log(0)
+    assert written.wait(5)
+    assert file.numbers() == [0, 1]
+
+
 def test_an_event_that_nobody_wants_takes_no_place(start: Start) -> None:
     file, console = Kept(), Kept()
     writer = start(
@@ -662,6 +691,17 @@ def test_a_file_that_is_taken_away_is_opened_again(tmp_path: Path) -> None:
     sink.close()
     sink.close()
     assert numbers_in(folder) == [1, 3]
+
+
+def test_opening_makes_the_first_part_and_says_if_it_cannot(tmp_path: Path) -> None:
+    sink = FileSink(tmp_path, 10_000)
+    sink.open()
+    assert parts_in(tmp_path) == [1]
+    sink.write([record_of(0)])
+    sink.close()
+    assert numbers_in(tmp_path) == [0]
+    with pytest.raises(OSError):
+        FileSink(tmp_path / "missing", 10_000).open()
 
 
 def test_an_entry_that_was_cut_off_does_not_spoil_the_next(tmp_path: Path) -> None:

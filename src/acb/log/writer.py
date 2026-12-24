@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from queue import SimpleQueue
 from typing import NamedTuple, Protocol
 
 from acb.log.event import Event, Value
@@ -95,6 +96,18 @@ class FileSink:
         self._open: io.FileIO | None = None
         self._size = 0
 
+    def open(self) -> None:
+        """Opens the part that is written next, which `write` otherwise does itself.
+
+        So a start can fail if there can be no file.
+        """
+        try:
+            self._opened()
+        except OSError:
+            with suppress(OSError):
+                self.close()
+            raise
+
     def write(self, records: list[logging.LogRecord]) -> None:
         try:
             waiting: list[bytes] = []
@@ -168,10 +181,13 @@ class Writer(logging.Handler):
 
         # Guards the queue, and is never held for longer than it takes to change it. The
         # same thread can take it twice: collecting garbage can log, at any point.
-        self._changed = threading.Condition(threading.RLock())
+        self._queue_lock = threading.RLock()
         self._waiting: list[_Waiting] = []
         self._dropped = 0
         self._stopping = False
+        # Has something in it when the thread has to look at the queue. What is put in while
+        # nobody waits stays, also when this very thread logs between its look and its wait.
+        self._wake: SimpleQueue[None] = SimpleQueue()
 
         # Held to take events and write them to the file, but not to write to the console.
         # Who holds it may use the file, and the thread only until `_handed_over`.
@@ -199,24 +215,30 @@ class Writer(logging.Handler):
             return
         if not isinstance(record.msg, Event):
             record = _snapshot(record)
-        with self._changed:
+        with self._queue_lock:
             if self._stopping:
                 return
             if len(self._waiting) >= self._size:
                 self._dropped += 1
                 return
+            first = not self._waiting
             self._waiting.append(_Waiting(record, for_file, for_console))
-            self._changed.notify()
+            if first:
+                self._wake.put(None)
 
     def stop(self, deadline: float) -> bool:
         """Writes what is waiting and closes the outputs. Returns whether the console got all.
 
         If the thread is still busy at `deadline`, a time of `time.monotonic`, the rest goes
         to the file only. The console is then left open, as closing it could wait too.
+
+        False speaks only about the console. That the rest could not be written to the file is
+        told to nobody, as nothing is left to tell it to. A file that hangs can hold this up:
+        `_LAST_WAIT` longer if the thread is in it, and without a limit while the rest is written.
         """
-        with self._changed:
+        with self._queue_lock:
             self._stopping = True
-            self._changed.notify()
+            self._wake.put(None)
         self._thread.join(max(0.0, deadline - time.monotonic()))
         if not self._thread.is_alive():
             if not self._handed_over:
@@ -266,14 +288,17 @@ class Writer(logging.Handler):
 
     def _wait(self) -> bool:
         """Waits for events. Returns whether there are any, or else the writer stops."""
-        with self._changed:
-            while not (self._waiting or self._stopping):
-                self._changed.wait()
-            return bool(self._waiting)
+        while True:
+            with self._queue_lock:
+                if self._waiting:
+                    return True
+                if self._stopping:
+                    return False
+            self._wake.get()
 
     def _take(self) -> list[_Waiting]:
         """Empties the queue. What was dropped came after all that is in it."""
-        with self._changed:
+        with self._queue_lock:
             batch, self._waiting = self._waiting, []
             dropped, self._dropped = self._dropped, 0
         if dropped:
