@@ -1,0 +1,132 @@
+"""The call envelope, ported from internal/rmc/message_test.go."""
+
+import struct
+
+import pytest
+
+from acb.rmc import (
+    ErrorEnvelope,
+    Protocol,
+    ReplyEnvelope,
+    RequestEnvelope,
+    decode_envelope,
+    is_error,
+)
+from acb.wire import DecodeError
+
+
+def framed(inner: bytes) -> bytes:
+    return struct.pack("<I", len(inner)) + inner
+
+
+def test_request_round_trip() -> None:
+    message = RequestEnvelope(Protocol.AUTHENTICATION, 42, 3, b"\xde\xad\xbe\xef")
+    raw = message.encode()
+    assert raw == framed(bytes([0x8A]) + struct.pack("<II", 42, 3) + b"\xde\xad\xbe\xef")
+    assert decode_envelope(raw) == message
+
+
+def test_reply_round_trip() -> None:
+    message = ReplyEnvelope(Protocol.GAME_SESSION, 7, 1, b"\x01\x02\x03")
+    raw = message.encode()
+    assert raw == framed(b"\x2a\x01" + struct.pack("<II", 7, 0x8001) + b"\x01\x02\x03")
+    assert decode_envelope(raw) == message
+
+
+def test_reply_method_bit() -> None:
+    raw = ReplyEnvelope(Protocol.SECURE, 1, 7, b"").encode()
+    assert raw[10:14] == struct.pack("<I", 0x8007)
+    decoded = decode_envelope(raw)
+    assert isinstance(decoded, ReplyEnvelope)
+    assert decoded.method == 7
+
+
+def test_an_error_carries_its_call_id() -> None:
+    message = ErrorEnvelope(Protocol.AUTHENTICATION, 99, 0x80030065)
+    raw = message.encode()
+    assert raw == framed(b"\x0a\x00" + struct.pack("<II", 0x80030065, 99))
+    assert decode_envelope(raw) == message
+
+
+@pytest.mark.parametrize("protocol", [0x78, 0x79, 0x7A, 0x7E])
+def test_a_protocol_below_0x7f_uses_one_byte(protocol: int) -> None:
+    raw = RequestEnvelope(protocol, 1, 1, b"").encode()
+    assert raw[4] == protocol | 0x80
+    assert len(raw) == 4 + 1 + 8
+    assert decode_envelope(raw) == RequestEnvelope(protocol, 1, 1, b"")
+
+
+@pytest.mark.parametrize("protocol", [0x7F, 0x80, 0x1234])
+def test_a_protocol_of_0x7f_or_more_uses_the_16_bit_form(protocol: int) -> None:
+    for message in (
+        RequestEnvelope(protocol, 1, 2, b"x"),
+        ReplyEnvelope(protocol, 1, 2, b"x"),
+        ErrorEnvelope(protocol, 1, 0x80010009),
+    ):
+        raw = message.encode()
+        assert raw[4] & 0x7F == 0x7F
+        assert raw[5:7] == struct.pack("<H", protocol)
+        assert decode_envelope(raw) == message
+
+
+def test_a_wrong_length_prefix_is_a_decode_error() -> None:
+    raw = RequestEnvelope(Protocol.AUTHENTICATION, 1, 1, b"\x01\x02\x03").encode()
+    with pytest.raises(DecodeError):
+        decode_envelope(raw[:-1])
+    with pytest.raises(DecodeError):
+        decode_envelope(raw + b"\xff")
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        RequestEnvelope(0x0A, 1, 1, b""),
+        ReplyEnvelope(0x0A, 1, 1, b""),
+        ErrorEnvelope(0x1234, 1, 0x80010009),
+    ],
+)
+def test_a_cut_envelope_is_a_decode_error(
+    message: RequestEnvelope | ReplyEnvelope | ErrorEnvelope,
+) -> None:
+    raw = message.encode()
+    for length in range(len(raw)):
+        with pytest.raises(DecodeError):
+            decode_envelope(raw[:length])
+    # Cut inside the header, with a length prefix that agrees with the cut.
+    for length in range(len(raw) - 4):
+        with pytest.raises(DecodeError):
+            decode_envelope(framed(raw[4 : 4 + length]))
+
+
+@pytest.mark.parametrize(
+    "inner",
+    [
+        # A success byte that is neither 0 nor 1.
+        b"\x0a\x02" + struct.pack("<II", 1, 0x8001),
+        # A reply whose method lacks the reply bit.
+        b"\x0a\x01" + struct.pack("<II", 1, 1),
+        # Bytes after an error.
+        b"\x0a\x00" + struct.pack("<II", 0x80010009, 1) + b"x",
+        # The 16-bit form for a protocol that fits in one byte.
+        b"\xff" + struct.pack("<HII", 0x0A, 1, 1),
+    ],
+)
+def test_what_would_not_encode_back_is_a_decode_error(inner: bytes) -> None:
+    with pytest.raises(DecodeError):
+        decode_envelope(framed(inner))
+
+
+def test_is_error() -> None:
+    assert not is_error(0x00010001)
+    assert is_error(0x80120006)
+
+
+def test_protocol_names_and_numbers() -> None:
+    assert Protocol(0x79).name == "ACB_PROXY_GAME_PROFILE"
+    assert [int(p) for p in Protocol] == [
+        0x01, 0x03, 0x0A, 0x0B, 0x0E, 0x12, 0x13, 0x14, 0x15, 0x17, 0x18, 0x19, 0x1B, 0x1D,
+        0x1F, 0x20, 0x21, 0x23, 0x24, 0x27, 0x28, 0x2A, 0x2B, 0x53, 0x65, 0x6C, 0x6D, 0x6E,
+        0x6F, 0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x78, 0x79,
+    ]  # fmt: skip
+    with pytest.raises(ValueError):
+        Protocol(0x99)
