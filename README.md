@@ -21,19 +21,22 @@ not finished: **the Go server is still the one to play on**.
 
 ## The Python server
 
-Not finished. It aims to take version 1.0 from its first request to the multiplayer menu. A simulated
-player gets there; the real game has not been tried yet
-([live test 1](research/notes/live-test-1.md)). It has no Uplay overlay and no matches, and it keeps
-nothing after it stops. Settings go in `acb.toml`, described in `acb.example.toml`. After installing
+Not finished. It aims to take version 1.0 from its first request to the multiplayer menu and into a
+match. A simulated player gets to the menu, and two simulated players share a match; the real game has
+not been tried yet ([live test 1](research/notes/live-test-1.md)). It has no Uplay overlay, and it
+keeps nothing after it stops. Settings go in `acb.toml`, described in `acb.example.toml`. After installing
 the package ([below](#the-python-package)), from the repository folder:
 
 ```
 .venv\Scripts\python -m acb check      # says what would stop the server from starting
 .venv\Scripts\python -m acb serve      # runs the server until Ctrl-C
 .venv\Scripts\python -m acb simulate   # takes a simulated player to the menu, losing 20 % of datagrams
+.venv\Scripts\python -m acb simulate --players 2   # two simulated players share a match, a third looks on
 ```
 
-At 20 % loss a `simulate` run fails by chance about once in 1,300 runs.
+At 20 % loss a `simulate` run fails by chance about once in 1,300 runs, and with `--players 2`, where
+three players sign in, about once in 550. On a server given by `--server`, nobody else may have a public
+match of mode 4 meanwhile.
 
 ## Status
 

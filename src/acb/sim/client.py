@@ -5,7 +5,8 @@ that code, they would share its mistakes. It forgives nothing. What the game dis
 discards without a word, and where the game would wait forever a call fails.
 
 What was not in the notes comes from our captures: the flags of each packet, and that a repeated
-fragment is acknowledged again.
+fragment is acknowledged again. So does the answer to a call of the server's own, an empty reply. No
+captured call came twice. That it is then answered twice, but counts once, is our choice.
 
 What it leaves out:
 
@@ -50,6 +51,7 @@ from acb.rmc import (
     ReplyEnvelope,
     Request,
     RequestEnvelope,
+    ServerRequest,
     decode_envelope,
 )
 from acb.sim.link import LossyLink
@@ -96,10 +98,24 @@ class Ticket:
 
 
 @dataclass
-class _Call:
+class _Message:
+    """What we send in DATA packets: a request, or the answer to a call of the server."""
+
     name: str
+    unacknowledged: int  # packets
+
+
+@dataclass
+class _Call(_Message):
     answer: asyncio.Future[ReplyEnvelope | ErrorEnvelope]
-    unacknowledged: int  # packets of the request
+
+
+@dataclass
+class _Listener:
+    """Whoever waits for a call of the server."""
+
+    kind: type[ServerRequest]
+    call: asyncio.Future[ServerRequest]
 
 
 @dataclass
@@ -112,15 +128,15 @@ class _Waiting:
     attempts: int = 0
     timer: asyncio.TimerHandle | None = None
     answer: asyncio.Future[Packet] | None = None  # for the handshake
-    call: _Call | None = None
+    message: _Message | None = None
 
 
 class SimulatedClient:
     """One virtual port of a console. `beside` is another one, whose socket it then shares, as
     14 and 15 do in the game.
 
-    After `connect` it can make calls, several at a time. It can `connect` again, as the game
-    does from the same address when it has given up.
+    After `connect` it can make calls, several at a time, and it answers those of the server. It can
+    `connect` again, as the game does from the same address when it has given up.
     """
 
     def __init__(
@@ -143,6 +159,7 @@ class SimulatedClient:
         self._session_id = secrets.randbelow(256)
         self._waiting: dict[tuple[PacketType, int], _Waiting] = {}
         self._calls: dict[int, _Call] = {}
+        self._listeners: list[_Listener] = []
         self._start_again()
         self._problem: ScenarioFailed | None = ScenarioFailed("not connected")
 
@@ -151,16 +168,23 @@ class SimulatedClient:
         """Its own, as the system sees it."""
         return self._console.address
 
+    @property
+    def vport(self) -> int:
+        return self._vport.port
+
     def _start_again(self) -> None:
         self._problem = None
         self._offered = 0  # the signature that the server wants to see
         self._sequence = 0  # the last one used
-        self._unsent: deque[tuple[_Call, int, bytes]] = deque()  # with the part
+        self._unsent: deque[tuple[_Message, int, bytes]] = deque()  # with the part
         # What comes next, for each of the server's two counters.
         self._next_small = 1
         self._next_reliable = 1
         self._early: dict[int, Packet] = {}  # reliable packets ahead of a gap
         self._pieces: list[bytes] = []  # of the long reply that is on its way
+        # The server's own calls, by the numbers it gave them, and those nobody asked for yet.
+        self._server_calls: dict[int, RequestEnvelope] = {}
+        self._not_handed_out: list[ServerRequest] = []
 
     # What a scenario does
 
@@ -191,7 +215,7 @@ class SimulatedClient:
             request.protocol, call_id, request.method, request.encode()
         ).encode()
         pieces = [message[at : at + FRAGMENT_SIZE] for at in range(0, len(message), FRAGMENT_SIZE)]
-        call = _Call(name, asyncio.get_running_loop().create_future(), len(pieces))
+        call = _Call(name, len(pieces), asyncio.get_running_loop().create_future())
         self._calls[call_id] = call
         for part, piece in enumerate(pieces, 1):
             self._unsent.append((call, 0 if part == len(pieces) else part, piece))
@@ -210,6 +234,30 @@ class SimulatedClient:
         finally:
             self._calls.pop(call_id, None)
         return _read(request, envelope)
+
+    async def next_call[C: ServerRequest](self, kind: type[C]) -> C:
+        """The next call of this kind that the server makes, or the oldest that was not handed out
+        yet. Raises `ScenarioFailed` if none comes."""
+        if self._problem:
+            raise ScenarioFailed(f"{kind.__name__}: {self._problem}")
+        for call in self._not_handed_out:
+            if isinstance(call, kind):
+                self._not_handed_out.remove(call)
+                return call
+        listener = _Listener(kind, asyncio.get_running_loop().create_future())
+        self._listeners.append(listener)
+        try:
+            async with asyncio.timeout(_LIMIT):
+                heard = await listener.call
+        except TimeoutError:
+            raise ScenarioFailed(
+                f"{kind.__name__}: the server did not call within {_LIMIT:g} seconds"
+            ) from None
+        finally:
+            if listener in self._listeners:
+                self._listeners.remove(listener)
+        assert isinstance(heard, kind)
+        return heard
 
     async def close(self) -> None:
         """Say goodbye, as the game does when it is left."""
@@ -246,10 +294,12 @@ class SimulatedClient:
             oldest = min((number for _, number in self._waiting), default=self._sequence + 1)
             if self._sequence + 1 - oldest >= _WINDOW:
                 return
-            call, part, piece = self._unsent.popleft()
+            message, part, piece = self._unsent.popleft()
             self._sequence += 1
-            waiting = self._send(PacketType.DATA, _RELIABLE, self._sequence, piece, part, call.name)
-            waiting.call = call
+            waiting = self._send(
+                PacketType.DATA, _RELIABLE, self._sequence, piece, part, message.name
+            )
+            waiting.message = message
 
     def _send(
         self,
@@ -340,8 +390,8 @@ class SimulatedClient:
             waiting.timer.cancel()
         if waiting.answer and not waiting.answer.done():
             waiting.answer.set_result(packet)
-        if waiting.call:
-            waiting.call.unacknowledged -= 1
+        if waiting.message:
+            waiting.message.unacknowledged -= 1
             self._fill_window()
 
     def _take_reliable(self, packet: Packet) -> None:
@@ -374,13 +424,40 @@ class SimulatedClient:
         except DecodeError as error:
             self._end(ScenarioFailed(f"the server sent {len(message)} bytes, no reply: {error}"))
             return
-        if isinstance(envelope, RequestEnvelope) or not 0 < envelope.call_id <= self._call_id:
+        if isinstance(envelope, RequestEnvelope):
+            self._take_call(envelope)
+            return
+        if not 0 < envelope.call_id <= self._call_id:
             self._end(ScenarioFailed("the server sent a message that answers no call"))
             return
         # A small reply comes again if our acknowledgement was lost, so there may be no call.
         call = self._calls.get(envelope.call_id)
         if call and not call.answer.done():
             call.answer.set_result(envelope)
+
+    def _take_call(self, envelope: RequestEnvelope) -> None:
+        """A call of the server's own. Its numbers have nothing to do with ours."""
+        known = self._server_calls.setdefault(envelope.call_id, envelope)
+        if known != envelope:
+            self._end(ScenarioFailed("the server gave two of its calls the same number"))
+            return
+        try:
+            call = _read_call(envelope)
+        except ScenarioFailed as problem:
+            self._end(problem)
+            return
+        reply = ReplyEnvelope(envelope.protocol, envelope.call_id, envelope.method, b"")
+        self._unsent.append(
+            (_Message(f"the answer to {type(call).__name__}", 1), 0, reply.encode())
+        )
+        self._fill_window()
+        if known is not envelope:
+            return  # it comes again if our acknowledgement was lost
+        for listener in self._listeners:
+            if isinstance(call, listener.kind) and not listener.call.done():
+                listener.call.set_result(call)
+                return
+        self._not_handed_out.append(call)
 
     def _unsealed(self, packet: Packet) -> bytes:
         try:
@@ -401,8 +478,13 @@ class SimulatedClient:
         for call in self._calls.values():
             if not call.answer.done():
                 call.answer.set_exception(ScenarioFailed(f"{call.name}: {problem}"))
+        for listener in self._listeners:
+            if not listener.call.done():
+                name = listener.kind.__name__
+                listener.call.set_exception(ScenarioFailed(f"{name}: {problem}"))
         self._waiting.clear()
         self._calls.clear()
+        self._listeners.clear()
         self._unsent.clear()
         return problem
 
@@ -422,6 +504,19 @@ def _read(request: Request, envelope: ReplyEnvelope | ErrorEnvelope) -> Reply:
         return v1_00.BUILD.calls.reply_to(kind).decode(envelope.body)
     except DecodeError as error:
         raise ScenarioFailed(f"{kind.__name__}: the reply cannot be read: {error}") from None
+
+
+def _read_call(envelope: RequestEnvelope) -> ServerRequest:
+    numbers = f"protocol {envelope.protocol:#04x} method {envelope.method}"
+    kind = v1_00.BUILD.calls.find(envelope.protocol, envelope.method)
+    if kind is None or not issubclass(kind, ServerRequest):
+        raise ScenarioFailed(f"the server made a call that the game does not know, {numbers}")
+    try:
+        return kind.decode(envelope.body)
+    except DecodeError as error:
+        raise ScenarioFailed(
+            f"the server's call {kind.__name__} cannot be read, {numbers}: {error}"
+        ) from None
 
 
 class _Console:

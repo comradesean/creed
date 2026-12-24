@@ -106,9 +106,9 @@ def _check(settings: Path | None) -> None:
     print("the server can start")
 
 
-def _simulate(server: ServerAddress | None, loss: float, seed: int) -> None:
+def _simulate(server: ServerAddress | None, loss: float, seed: int, players: int) -> None:
     try:
-        asyncio.run(simulate(server, loss, seed, print))
+        asyncio.run(simulate(server, loss, seed, print, players=players))
     except (ScenarioFailed, StartError) as error:
         sys.exit(f"error: simulated player: {error}")
 
@@ -131,10 +131,11 @@ def main(argv: list[str] | None = None) -> None:
     )
     simulated = commands.add_parser(
         "simulate",
-        help="take a simulated player to the multiplayer menu; exit 1 if it does not get there",
-        description="Take a simulated player from the first request to the multiplayer menu, on "
-        "a network that loses, swaps and doubles datagrams. This does not show that the game "
-        "itself works.",
+        help="take a simulated player to the multiplayer menu, or two through a match; exit 1 if "
+        "that fails",
+        description="Take a simulated player from the first request to the multiplayer menu, or "
+        "two through a match, on a network that loses, swaps and doubles datagrams. This does not "
+        "show that the game itself works.",
     )
     simulated.add_argument(
         "--server",
@@ -152,6 +153,14 @@ def main(argv: list[str] | None = None) -> None:
     )
     simulated.add_argument(
         "--seed", type=int, default=1, help="another number, other losses (default: %(default)s)"
+    )
+    simulated.add_argument(
+        "--players",
+        type=int,
+        choices=(1, 2),
+        default=1,
+        help="1 goes to the menu; 2 share a match, and a third looks at it from outside (default: "
+        "%(default)s)",
     )
     decode = commands.add_parser(
         "decode",
@@ -171,7 +180,7 @@ def main(argv: list[str] | None = None) -> None:
         case "check":
             _check(arguments.config)
         case "simulate":
-            _simulate(arguments.server, arguments.loss, arguments.seed)
+            _simulate(arguments.server, arguments.loss, arguments.seed, arguments.players)
         case "docs":
             _docs(arguments.check)
         case _:

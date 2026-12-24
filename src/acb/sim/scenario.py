@@ -11,7 +11,7 @@ import http.client
 import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha1
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -79,22 +79,34 @@ class Player:
     principal: int
     name: str
     report: Report
+    #: Its addresses as a host publishes them, once it has registered: its own, and what the
+    #: server saw of it.
+    urls: list[Url] = field(default_factory=list)
+
+    @property
+    def url(self) -> Url:
+        """Its own address, as it registers it."""
+        host, port = self.client.address
+        params = {"address": host, "port": str(port), "sid": str(self.client.vport)}
+        return Url("prudp", params)
 
     async def ask[R: Reply](self, request: Request, kind: type[R]) -> R:
         return await _ask(self.client, request, kind)
 
     async def register(self) -> None:
-        host, port = self.client.address
-        url = Url("prudp", {"address": host, "port": str(port), "sid": "15"})
         # A real ticket cannot be made here, and the server registers a player without one too.
         login = AnyValue("SonyNPTicket", b"simulated, so this is no ticket")
-        reply = await self.ask(RegisterEx(urls=[url], login_data=login), RegisterExReply)
+        reply = await self.ask(RegisterEx(urls=[self.url], login_data=login), RegisterExReply)
         if is_error(reply.result) or not reply.connection_id:
             raise ScenarioFailed("RegisterEx: no connection id, so there is no NAT traversal")
         if not (reply.public_url.address and reply.public_url.port):
             raise ScenarioFailed("RegisterEx: a public URL without an address")
         if not reply.public_url.params.get("stream"):
             raise ScenarioFailed("RegisterEx: a public URL without a stream, which no peer reaches")
+        identity = {"PID": str(self.principal), "RVCID": str(reply.connection_id)}
+        own = {key: self.url.params[key] for key in ("address", "port")}
+        public = reply.public_url
+        self.urls = [Url("prudp", own | identity), Url(public.scheme, public.params | identity)]
         self.report("RegisterEx: registered")
 
     async def download(self) -> bytes:
@@ -203,10 +215,16 @@ async def _read_players(player: Player) -> None:
 
 @asynccontextmanager
 async def signed_in(
-    server: ServerAddress, link: LossyLink, report: Report, name: str = "testplayer1"
+    server: ServerAddress,
+    link: LossyLink,
+    report: Report,
+    name: str = "testplayer1",
+    *,
+    vport: int = 15,
 ) -> AsyncIterator[Player]:
-    """HTTP, then the login port, and a connection to the secure port. In the end the console
-    is gone without a word; `Player.client.close` before that says goodbye."""
+    """HTTP, then the login port, and a connection to the secure port, on the virtual port `vport`.
+    In the end the console is gone without a word; `Player.client.close` before that says
+    goodbye."""
     host, port = await asyncio.to_thread(_login_server, server)
     report(f"HTTP: the login server is {host} port {port}")
     # 14 stays open beside the player's own port, as in the captures.
@@ -217,7 +235,7 @@ async def signed_in(
         report("Login: Tracking, on virtual port 14")
         secure, ticket = await _get_ticket(telemetry, host, port, link, name)
         report(f"Login: {name} is {ticket.principal}, with a ticket for {secure[0]} {secure[1]}")
-        client = SimulatedClient(*secure, link)
+        client = SimulatedClient(*secure, link, vport)
         try:
             await client.connect(ticket)
             report("CONNECT: the secure server knows the ticket")
@@ -291,20 +309,37 @@ def _login_server(server: ServerAddress) -> Address:
     return url.address, url.port
 
 
-async def simulate(server: ServerAddress | None, loss: float, seed: int, report: Report) -> None:
-    """One player on a bad network: for each datagram that is lost, half of one is swapped and
-    a quarter of one doubled. Without a `server` it starts one of its own, which leaves nothing
-    behind."""
-    link = LossyLink(loss, duplicate=loss / 4, reorder=loss / 2, seed=seed)
+async def simulate(
+    server: ServerAddress | None, loss: float, seed: int, report: Report, *, players: int = 1
+) -> None:
+    """One player on the way to the menu, or two who share a match, on a bad network: for each
+    datagram that is lost, half of one is swapped and a quarter of one doubled. Without a `server`
+    it starts one of its own, which leaves nothing behind."""
+    from acb.sim.match import play_match  # it is made from the parts above
+
+    def link(number: int) -> LossyLink:
+        return LossyLink(loss, duplicate=loss / 4, reorder=loss / 2, seed=number)
+
+    # The numbers of a match are of no other seed's match.
+    links = [link(seed)] if players == 1 else [link(3 * seed + each) for each in range(3)]
+
+    async def play(server: ServerAddress) -> None:
+        if players == 1:
+            await reach_menu(server, links[0], report)
+        else:
+            one, two, three = links
+            await play_match(server, (one, two, three), report)
+
     try:
         if server:
-            await reach_menu(server, link, report)
+            await play(server)
             return
         with TemporaryDirectory(prefix="acb-simulate-") as runs:
             config = Config(
                 login_port=0, secure_port=0, http_port=0, runs=Path(runs), log_level="WARNING"
             )
             async with App(config) as own:
-                await reach_menu(ServerAddress(config.address, own.http_port), link, report)
+                await play(ServerAddress(config.address, own.http_port))
     finally:
-        report(f"simulated network: {link.lost} of {link.carried} datagrams lost, seed {seed}")
+        lost, carried = sum(each.lost for each in links), sum(each.carried for each in links)
+        report(f"simulated network: {lost} of {carried} datagrams lost, seed {seed}")

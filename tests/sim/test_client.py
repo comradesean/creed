@@ -13,8 +13,11 @@ from contextlib import suppress
 
 import pytest
 
+from acb.messages import Url
 from acb.messages.localization import SetLocaleCode, SetLocaleCodeReply
+from acb.messages.nat_traversal import InitiateProbe, RequestProbeInitiation
 from acb.messages.news import GetNumberOfNews, GetNumberOfNewsReply
+from acb.messages.notification import RemoteLog
 from acb.prudp import (
     Flag,
     Login,
@@ -27,7 +30,7 @@ from acb.prudp import (
     split,
     unseal,
 )
-from acb.rmc import ErrorEnvelope, ReplyEnvelope, RequestEnvelope, decode_envelope
+from acb.rmc import ErrorEnvelope, ReplyEnvelope, Request, RequestEnvelope, decode_envelope
 from acb.sim import client as client_module
 from acb.sim.client import Refused, ScenarioFailed, SimulatedClient, Ticket
 from acb.sim.link import LossyLink
@@ -520,6 +523,176 @@ def test_a_long_request_is_sent_in_fragments() -> None:
         assert texts == ["x" * 2000]
 
     play(reply, test)
+
+
+# Calls of the server's own
+
+
+def probe(number: int) -> InitiateProbe:
+    return InitiateProbe(url=Url("prudp", {"address": f"192.0.2.{number}", "port": "3074"}))
+
+
+def push(
+    server: Server,
+    sequence: int,
+    call_id: int,
+    request: Request,
+    *,
+    body: bytes | None = None,
+    method: int | None = None,
+) -> None:
+    """Send a call to the client, which has connected."""
+    connect = server.packets(PacketType.CONNECT)[-1]
+    envelope = RequestEnvelope(
+        request.protocol,
+        call_id,
+        request.method if method is None else method,
+        request.encode() if body is None else body,
+    )
+    server.send(server.data(connect, sequence, envelope.encode()))
+
+
+def acknowledge(server: Server, packet: Packet) -> None:
+    server.acknowledge(packet)
+
+
+def test_a_call_of_the_server_is_acknowledged_answered_and_handed_out() -> None:
+    async def test(server: Server, client: SimulatedClient) -> None:
+        early = asyncio.create_task(client.next_call(InitiateProbe))
+        await asyncio.sleep(0)
+        for number in 1, 2, 3:
+            push(server, number, number, probe(number))
+        assert await early == probe(1)
+        # Those that nobody waited for are kept, in their order.
+        await until(lambda: len(server.packets(PacketType.DATA)) == 3)
+        assert [await client.next_call(InitiateProbe) for _ in range(2)] == [probe(2), probe(3)]
+        assert server.acknowledged() == [(1, 0), (2, 0), (3, 0)]
+        replies = server.packets(PacketType.DATA)
+        assert [decode_envelope(unseal(reply)) for reply in replies] == [
+            ReplyEnvelope(InitiateProbe.protocol, number, InitiateProbe.method, b"")
+            for number in (1, 2, 3)
+        ]
+        # They share the counter of the requests, as in the captures.
+        assert [reply.sequence for reply in replies] == [2, 3, 4]
+        assert {reply.flags for reply in replies} == {Flag.RELIABLE | Flag.NEED_ACK}
+
+    play(acknowledge, test)
+
+
+def test_a_call_that_comes_twice_is_handed_out_once(short_limit: None) -> None:
+    """The server sends it again with a new number if our acknowledgement was lost."""
+
+    async def test(server: Server, client: SimulatedClient) -> None:
+        for sequence in 1, 1, 2, 3:
+            push(server, sequence, 1, probe(1))
+        assert await client.next_call(InitiateProbe) == probe(1)
+        with pytest.raises(ScenarioFailed, match="InitiateProbe.*1.5 seconds"):
+            await client.next_call(InitiateProbe)
+        # The first number came twice, and the second time it was dropped without a word.
+        assert server.acknowledged() == [(1, 0), (2, 0), (3, 0)]
+        assert len(server.packets(PacketType.DATA)) == 3
+        push(server, 4, 2, probe(2))
+        assert await client.next_call(InitiateProbe) == probe(2)
+
+    play(acknowledge, test)
+
+
+def test_a_call_of_another_kind_waits_for_its_own_turn() -> None:
+    async def test(server: Server, client: SimulatedClient) -> None:
+        push(server, 1, 1, RemoteLog(line="invented"))
+        push(server, 2, 2, probe(1))
+        assert await client.next_call(InitiateProbe) == probe(1)
+        assert await client.next_call(RemoteLog) == RemoteLog(line="invented")
+
+    play(acknowledge, test)
+
+
+def test_the_answer_to_a_call_is_sent_until_it_is_acknowledged(resends: None) -> None:
+    def second_time(server: Server, packet: Packet) -> None:
+        answers.append(packet)
+        if len(answers) == 2:
+            server.acknowledge(packet)
+
+    answers: list[Packet] = []
+
+    async def test(server: Server, client: SimulatedClient) -> None:
+        push(server, 1, 1, probe(1))
+        await until(lambda: len(answers) == 2)
+        await asyncio.sleep(1.0)  # the next would have come after 0.94
+        assert len(answers) == 2
+        assert answers[0] == answers[1]
+
+    play(second_time, test)
+
+
+def test_a_call_is_not_taken_for_an_answer() -> None:
+    """Both sides count their own calls from 1."""
+
+    def reply(server: Server, packet: Packet) -> None:
+        server.acknowledge(packet)
+        if isinstance(decode_envelope(unseal(packet)), RequestEnvelope):
+            push(server, 1, 1, probe(1))
+            server.send(server.data(packet, 2, answer(packet, 6)))
+
+    async def test(server: Server, client: SimulatedClient) -> None:
+        assert await news(client) == 6
+        assert await client.next_call(InitiateProbe) == probe(1)
+
+    play(reply, test)
+
+
+@pytest.mark.parametrize("fault", ["cut off", "too long", "unknown", "a client's", "same number"])
+def test_a_call_that_the_game_could_not_read_fails(fault: str) -> None:
+    async def test(server: Server, client: SimulatedClient) -> None:
+        whole = probe(1).encode()
+        waiting = asyncio.create_task(client.next_call(InitiateProbe))
+        await asyncio.sleep(0)
+        match fault:
+            case "cut off":
+                push(server, 1, 1, probe(1), body=whole[:-1])
+            case "too long":
+                push(server, 1, 1, probe(1), body=whole + b"\0")
+            case "unknown":
+                push(server, 1, 1, probe(1), method=99)
+            case "a client's":
+                push(server, 1, 1, RequestProbeInitiation(target_urls=[]))
+            case _:
+                push(server, 1, 1, probe(1))
+                assert await waiting == probe(1)
+                push(server, 2, 1, probe(2))
+                waiting = asyncio.create_task(client.next_call(InitiateProbe))
+        with pytest.raises(ScenarioFailed, match="InitiateProbe: .*server.*call") as caught:
+            await waiting
+        assert "192.0.2" not in str(caught.value)
+        # The connection is over, as after any other fault.
+        with pytest.raises(ScenarioFailed):
+            await news(client)
+
+    play(acknowledge, test)
+
+
+def test_whoever_waits_for_a_call_is_told_of_the_end() -> None:
+    async def test(server: Server, client: SimulatedClient) -> None:
+        waiting = asyncio.create_task(client.next_call(InitiateProbe))
+        await asyncio.sleep(0)
+        client.vanish()
+        with pytest.raises(ScenarioFailed, match="InitiateProbe: the client is gone"):
+            await waiting
+        with pytest.raises(ScenarioFailed, match="InitiateProbe: the client is gone"):
+            await client.next_call(InitiateProbe)
+
+    play(ignore, test)
+
+
+def test_a_new_connection_counts_the_calls_anew() -> None:
+    async def test(server: Server, client: SimulatedClient) -> None:
+        push(server, 1, 1, probe(1))
+        await until(lambda: server.packets(PacketType.DATA))
+        await client.connect()
+        push(server, 1, 1, probe(2))
+        assert await client.next_call(InitiateProbe) == probe(2)
+
+    play(acknowledge, test)
 
 
 # Two connections, and a server that goes away
