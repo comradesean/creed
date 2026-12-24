@@ -1,6 +1,7 @@
 """The dispatcher, with services made for the test."""
 
 import logging
+from typing import ClassVar
 
 import pytest
 
@@ -279,6 +280,36 @@ def test_two_handlers_of_one_call_are_an_error() -> None:
             @handles(LinkAccount)
             def two(self, request: LinkAccount, caller: Caller) -> Reply:
                 return LinkAccountReply()
+
+
+def test_a_call_that_cannot_be_read_gets_the_reply_named_for_it(
+    caller: Caller, caplog: pytest.LogCaptureFixture
+) -> None:
+    class Lenient(Echo):
+        if_unreadable: ClassVar = {SetLocaleCode: SetLocaleCodeReply()}
+
+    answer = ask(Dispatcher([Lenient()]), caller, SetLocaleCode, locale("en")[:-1])
+    assert answer == ReplyEnvelope(SetLocaleCode.protocol, 77, SetLocaleCode.method, b"")
+    assert "sent SetLocaleCode that cannot be read" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("entries", "problem"),
+    [
+        ({SetLocaleCode: LinkAccountReply()}, "LinkAccountReply is not the reply to SetLocaleCode"),
+        ({LinkAccount: LinkAccountReply()}, "Wrong does not handle LinkAccount"),
+        ({GetPrivileges: GetPrivilegesReply(privileges=[7])}, "GetPrivilegesReply"),
+    ],
+    ids=["another reply", "no handler", "cannot be encoded"],
+)
+def test_a_wrong_reply_to_an_unreadable_call_is_found_at_the_start(
+    entries: dict[type[Request], Reply], problem: str
+) -> None:
+    class Wrong(Echo):
+        if_unreadable = entries
+
+    with pytest.raises((TypeError, ValueError), match=problem):
+        Dispatcher([Accounts(), Wrong()])
 
 
 def test_a_build_is_found_by_its_archive() -> None:

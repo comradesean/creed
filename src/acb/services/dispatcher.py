@@ -77,7 +77,8 @@ class Service:
     """
 
     #: What a call is answered with that cannot be read, where an error would do harm. It is
-    #: logged all the same. Every other such call is refused.
+    #: logged all the same. Every other such call is refused, also one of a subclass, which has a
+    #: reply of its own. The `Dispatcher` checks the entries.
     if_unreadable: ClassVar[Mapping[type[Request], Reply]] = {}
 
     #: Names, not functions, so that a subclass can override a handler as usual.
@@ -101,15 +102,29 @@ def _own_handlers(klass: type) -> dict[type[Request], str]:
     return found
 
 
+def _unreadable_replies(service: Service) -> dict[type[Request], bytes]:
+    """The bodies of `Service.if_unreadable`. A wrong entry would otherwise show only when a
+    client sends such a call."""
+    name = type(service).__name__
+    bodies = {}
+    for kind, reply in service.if_unreadable.items():
+        if not any(base in service._handlers for base in kind.__mro__):
+            raise TypeError(f"{name} does not handle {kind.__name__}")
+        if type(reply).request is not kind:
+            raise TypeError(f"{name}: {type(reply).__name__} is not the reply to {kind.__name__}")
+        bodies[kind] = reply.encode()
+    return bodies
+
+
 class Dispatcher:
     """Gives each call to the service that handles its class or, failing that, its nearest
     base class: a later version of the game may replace a call by a subclass."""
 
     def __init__(self, services: Sequence[Service]) -> None:
         self._handlers: dict[type, Callable[[Request, Caller], Reply]] = {}
-        self._if_unreadable: dict[type, Reply] = {}
+        self._if_unreadable: dict[type, bytes] = {}
         for service in services:
-            self._if_unreadable |= service.if_unreadable
+            self._if_unreadable |= _unreadable_replies(service)
             for kind, name in service._handlers.items():
                 if kind in self._handlers:
                     raise TypeError(f"two services handle {kind.__name__}")
@@ -178,10 +193,8 @@ class Dispatcher:
             # The error names fields and sizes, but the rule for these protocols has no exception.
             why = "" if envelope.protocol in _SECRET else f" ({error})"
             refusal = _unanswered(f"{kind.__name__} that cannot be read{why}", envelope, caller)
-            instead = next(
-                (self._if_unreadable[b] for b in kind.__mro__ if b in self._if_unreadable), None
-            )
-            return refusal if instead is None else _reply(envelope, instead.encode())
+            body = self._if_unreadable.get(kind)
+            return refusal if body is None else _reply(envelope, body)
         if rest:
             _log.warning(
                 "%s sent %s with %d bytes left over: %s",
