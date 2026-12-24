@@ -9,8 +9,11 @@ How to read it:
   fields have no fixed length.
 - **Meaning** is `confirmed` if the purpose of the field is proven, `hypothesis` if it is
   inferred, and `unknown` if it is not known.
-- **Evidence** is an address in a program of the game, or a capture. A docstring says which
-  program where it is not the 1.0 multiplayer program.
+- **Evidence** says where the layout comes from. An address in a program of the game, a capture
+  and a body that a server logged show what the game does. A file of our Go server or a document
+  shows only what was worked out, or what our server does. A docstring says which program an
+  address belongs to where it is not the 1.0 multiplayer program.
+- The notes under a table are the remarks on its fields.
 - `String` is Latin-1 text behind a u16 length that counts its closing zero. `Buffer` and
   `QBuffer` are bytes behind a u32 and a u16 length. A list or map starts with a u32 count.
 - Each call says what backs its request. Every captured reply but that of `InitiateProbe` is
@@ -56,6 +59,8 @@ client → server. The request is in our captures.
 | --- | --- | --- | --- |
 | `target_urls` | list of StationUrl | hypothesis | capture 20260823-052809-rdv; internal/services/nattraversal.go |
 
+- `target_urls`: The peers to be introduced to; their `PID` says who they are.
+
 Reply: `RequestProbeInitiationReply`
 
 No results.
@@ -69,6 +74,8 @@ Sent by the server to each target, which answers with nothing.
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
 | `url` | StationUrl | hypothesis | capture 20260823-054755-rdv; cmd/acbserver/main.go |
+
+- `url`: The address of the peer that asked: what that peer registered with us.
 
 Reply: `InitiateProbeReply`
 
@@ -84,6 +91,8 @@ Never captured or logged. The name is that of Quazal's library in other games.
 | --- | --- | --- | --- |
 | `target_urls` | list of StationUrl | hypothesis | count 0x14c43a4, URLs 0x14c43cc |
 | `probe_url` | StationUrl | hypothesis | 0x14c43f4 |
+
+- `probe_url`: The peer that the targets are to probe.
 
 Reply: `RequestProbeInitiationExtReply`
 
@@ -119,6 +128,10 @@ Reply: `LoginReply`
 | `special_protocol_url` | String | hypothesis | RVConnectionData decoder 0x141d3c4; Login reply in capture 20260811-164152-auth |
 | `return_message` | String | hypothesis | reader 0x1ae783c; Login reply in capture 20260811-164152-auth |
 
+- `ticket`: Sealed; see docs/authentication.md.
+- `connection_url`: Where the secure server is.
+- `return_message`: Has to be there; nothing reads it.
+
 ### LoginEx (0x0a method 2)
 
 client → server. No capture and no logged body: the layout rests on the evidence below alone.
@@ -144,6 +157,10 @@ Reply: `LoginExReply`
 | `special_protocols` | list of U8 | hypothesis | RVConnectionData decoder 0x141d3c4; Login reply in capture 20260811-164152-auth |
 | `special_protocol_url` | String | hypothesis | RVConnectionData decoder 0x141d3c4; Login reply in capture 20260811-164152-auth |
 | `return_message` | String | hypothesis | reader 0x1ae783c; Login reply in capture 20260811-164152-auth |
+
+- `ticket`: Sealed; see docs/authentication.md.
+- `connection_url`: Where the secure server is.
+- `return_message`: Has to be there; nothing reads it.
 
 ### RequestTicket (0x0a method 3)
 
@@ -187,6 +204,9 @@ Reply: `RegisterReply`
 | `connection_id` | U32 | confirmed | Register reply decoder UPlayBrowser.ppu.elf 1.0 0x2eddf0; RegisterEx reply in capture 20260811-170559-rdv |
 | `public_url` | StationUrl | confirmed | Register reply decoder UPlayBrowser.ppu.elf 1.0 0x2eddf0; RegisterEx reply in capture 20260811-170559-rdv |
 
+- `connection_id`: Must not be 0: it becomes the RVCID, and at 0 NAT traversal is never attempted.
+- `public_url`: The client's own URL with only address and port corrected, as peers use the rest as sent. Without a `stream` no peer can reach it.
+
 ### RequestConnectionData (0x0b method 2)
 
 client → server. No capture and no logged body: the layout rests on the evidence below alone.
@@ -215,6 +235,8 @@ client → server. The request is in our captures.
 | `urls` | list of StationUrl | confirmed | capture 20260811-164942-rdv |
 | `login_data` | AnyData | confirmed | capture 20260811-164942-rdv; protos/npticket.ksy |
 
+- `login_data`: On PS3 the class is `SonyNPTicket`.
+
 Reply: `RegisterExReply`
 
 | Field | Type | Meaning | Evidence |
@@ -223,12 +245,12 @@ Reply: `RegisterExReply`
 | `connection_id` | U32 | confirmed | Register reply decoder UPlayBrowser.ppu.elf 1.0 0x2eddf0; RegisterEx reply in capture 20260811-170559-rdv |
 | `public_url` | StationUrl | confirmed | Register reply decoder UPlayBrowser.ppu.elf 1.0 0x2eddf0; RegisterEx reply in capture 20260811-170559-rdv |
 
+- `connection_id`: Must not be 0: it becomes the RVCID, and at 0 NAT traversal is never attempted.
+- `public_url`: The client's own URL with only address and port corrected, as peers use the rest as sent. Without a `stream` no peer can reach it.
+
 ## GLOBAL_NOTIFICATION_EVENT (0x0e)
 
-Protocols 0x0E and 0x01: what the server may tell a client of its own accord.
-
-Neither was ever captured, and our Go server sends neither. The layouts are those that the 1.0
-multiplayer program decodes; it holds no writer for a request of either.
+The notes under REMOTE_LOG_DEVICE (0x01) are about these calls too.
 
 ### ProcessNotificationEvent (0x0e method 1)
 
@@ -245,6 +267,8 @@ Decoded at 0x13f49b0 and handed to the listeners. The members follow ref/acb-rdv
 | `param2` | U32 | hypothesis | decoder 0x1417100 |
 | `text` | String | hypothesis | decoder 0x1417100 |
 | `param3` | U32 | hypothesis | decoder 0x1417100 |
+
+- `type`: Said to be a type times 1000 plus a subtype; 1002 is said to be MetaSession's type.
 
 Reply: `ProcessNotificationEventReply`
 
@@ -270,6 +294,8 @@ names are those of Quazal's library in other games.
 | `contents` | Buffer | hypothesis | request writer 0x13da474, 0x13da788 |
 | `replace` | Bool | hypothesis | request writer 0x13da474, 0x13da798 |
 
+- `replace`: The task always sends true (0x13cbae4).
+
 Reply: `InsertItemReply`
 
 | Field | Type | Meaning | Evidence |
@@ -287,12 +313,16 @@ How the game asks for the settings archive; its reply carries it.
 | `always_zero` | U32 | confirmed | request writer 0x13da310; read at 0x13cbac8 |
 | `name` | String | confirmed | request writer 0x13da310 |
 
+- `always_zero`: A zero-init at 0x13d71dc is its only writer.
+
 Reply: `GetItemReply`
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
 | `contents` | Buffer | confirmed | capture 20260811-172318-rdv; protos/cxb_archive.ksy |
 | `success` | Bool | hypothesis | stub 0x13da43c passes no place for it |
+
+- `success`: Thrown away: false does not stop a load. The size in the file list is the gate.
 
 ## ACCOUNT_MANAGEMENT (0x19)
 
@@ -449,6 +479,8 @@ Reply: `GetAccountReply`
 | `account` | UbiAccount | confirmed | dispatcher case 0x13ec950 |
 | `exists` | Bool | confirmed | read at 0x13ec950; UPlayBrowser.ppu.elf 1.0 0x13bb0c |
 
+- `exists`: Whether a Ubisoft account is linked. False is a normal reply, not an error: it is how the player reaches the sign-in screens.
+
 ### LinkAccount (0x1d method 4)
 
 client → server. In no capture; a server log holds whole bodies of the request.
@@ -459,6 +491,8 @@ Signs in.
 | --- | --- | --- | --- |
 | `login` | String | confirmed | UPlayBrowser.ppu.elf 1.0 stub 0x2fdb04; logged bodies |
 | `password` | String | confirmed | UPlayBrowser.ppu.elf 1.0 stub 0x2fdb04; logged bodies |
+
+- `login`: A username or an e-mail: the screen's field takes either.
 
 Reply: `LinkAccountReply`
 
@@ -479,6 +513,8 @@ Asks for the privacy statement shown before an account is created.
 | `language` | String | confirmed | UPlayBrowser.ppu.elf 1.0 stub 0x2fd5c0; logged bodies |
 | `html_version` | U8 | hypothesis | UPlayBrowser.ppu.elf 1.0 stub 0x2fd5c0; logged bodies |
 
+- `html_version`: Asks for HTML. Always 0 as logged, and no reader of it was found.
+
 Reply: `GetTOSReply`
 
 None of the three may be empty: three empty strings crashed a console.
@@ -488,6 +524,8 @@ None of the three may be empty: three empty strings crashed a console.
 | `locale_code` | String | hypothesis | UPlayBrowser.ppu.elf 1.0 decoder 0x2ff9b4 |
 | `content` | String | confirmed | UPlayBrowser.ppu.elf 1.0 decoder 0x2ff9b4; seen on screen, internal/services/ubiaccount.go |
 | `storing_info_question` | String | hypothesis | UPlayBrowser.ppu.elf 1.0 decoder 0x2ff9b4 |
+
+- `content`: The one the screen shows.
 
 ### ValidateUsername (0x1d method 6)
 
@@ -503,6 +541,8 @@ Reply: `ValidateUsernameReply`
 | --- | --- | --- | --- |
 | `suggestions` | list of String | confirmed | UPlayBrowser.ppu.elf 1.0 decoder 0x2ff9b4; read at 0x13adb0 |
 | `problems` | list of UbiAccountProblem | confirmed | UPlayBrowser.ppu.elf 1.0 decoder 0x2ff9b4 |
+
+- `suggestions`: Shown only when a problem has code 8.
 
 ### ValidatePassword (0x1d method 7)
 
@@ -572,6 +612,8 @@ channel in the reply would announce maintenance.
 | `types` | list of String | hypothesis | capture 20260811-192654-rdv |
 | `range` | ResultRange | hypothesis | capture 20260811-192654-rdv |
 
+- `range`: Every captured call asks for one.
+
 Reply: `GetChannelsByTypesReply`
 
 Only the empty list was captured. The element reader is that of `GetNewsChannel`'s
@@ -596,6 +638,8 @@ Reply: `GetNewsHeadersReply`
 | --- | --- | --- | --- |
 | `headers` | list of NewsHeader | confirmed | decoder 0x13e6bc0 over 0x1417378; EBOOT 1.0 0x75df44; capture 20260823-045319-rdv |
 
+- `headers`: In the order shown, whatever their dates.
+
 ### GetNewsMessages (0x1f method 9)
 
 client → server. The request is in our captures.
@@ -606,6 +650,8 @@ item, and only for bodies it does not hold, so the list can be empty.
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
 | `ids` | list of U32 | confirmed | encoder 0x13e82f0, list writer 0x1ad1fe8; capture 20260823-045319-rdv |
+
+- `ids`: `NewsHeader.id` values.
 
 Reply: `GetNewsMessagesReply`
 
@@ -626,6 +672,8 @@ Reply: `GetNumberOfNewsReply`
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
 | `count` | U32 | confirmed | dispatcher 0x13e78b4, docs/services.md; tested at EBOOT 1.0 0x2e2abc; capture 20260811-191544-rdv |
+
+- `count`: With 0 the client never asks for headers.
 
 ## UBI_NEWS (0x21)
 
@@ -810,6 +858,8 @@ The host is not in the new session until its `AddParticipants`.
 | `type_id` | U32 | hypothesis | capture 20260811-202043-rdv |
 | `properties` | list of SessionProperty | confirmed | addAttribute 0x15bd208; capture 20260811-202043-rdv |
 
+- `type_id`: Always 1. `SessionKey.type_id` then repeats it.
+
 Reply: `CreateSessionReply`
 
 | Field | Type | Meaning | Evidence |
@@ -879,6 +929,8 @@ Reply: `GetSessionReply`
 | --- | --- | --- | --- |
 | `session` | SessionSearchResult | hypothesis | decoder 0x14a3608, as for a search result; never captured |
 
+- `session`: One, with no count before it.
+
 ### SearchSessions (0x2a method 7)
 
 client → server. The request is in our captures.
@@ -891,11 +943,16 @@ A session matches if it satisfies every parameter.
 | `query_mode` | U32 | confirmed | 0x13b607c; capture 20260812-024337-rdv |
 | `parameters` | list of SessionProperty | confirmed | addAttribute 0x15bd208; encoder 0x14a4f58; capture 20260812-024337-rdv |
 
+- `type_id`: Always 1, as on `CreateSession`.
+- `query_mode`: Attribute 0, never 0 here: the client does not search while it is (0x13b49b8).
+
 Reply: `SearchSessionsReply`
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
 | `sessions` | list of SessionSearchResult | confirmed | decoder 0x14a3608; capture 20260823-052809-rdv |
+
+- `sessions`: Empty is the ordinary answer: the client goes on to its next search.
 
 ### AddParticipants (0x2a method 8)
 
@@ -908,6 +965,8 @@ The host sends it right after `CreateSession`, to place itself in the session.
 | `key` | SessionKey | confirmed | capture 20260811-202544-rdv |
 | `public_participants` | list of U32 | confirmed | ranked or public host: capture 20260823-074312-rdv |
 | `private_participants` | list of U32 | confirmed | private host: capture 20260811-202544-rdv |
+
+- `public_participants`: Principals for the public slots, and below for the private ones.
 
 Reply: `AddParticipantsReply`
 
@@ -956,11 +1015,15 @@ Inferred, and neither 1.0 program holds a writer for it.
 | `session_type` | U32 | hypothesis | internal/services/gamesession.go and ref/acb-rdv; never captured or logged |
 | `range` | ResultRange | hypothesis | internal/services/gamesession.go and ref/acb-rdv; never captured or logged |
 
+- `session_type`: 0 for any.
+
 Reply: `GetInvitationsReceivedReply`
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
 | `invitations` | list of Invitation | hypothesis | internal/services/gamesession.go and ref/acb-rdv; never captured or logged |
+
+- `invitations`: Most recent first.
 
 ### AcceptInvitation (0x2a method 17)
 
@@ -1032,6 +1095,8 @@ identity (medium confidence, docs/field-semantics.md).
 | --- | --- | --- | --- |
 | `npids` | map of U32 to QBuffer | confirmed | DDL, docs/ddl/mp_scimitar_fin.ddl.md; read at 0x13d4d50 |
 
+- `npids`: Principal to identity.
+
 ### LookupPrincipalIds (0x53 method 2)
 
 client → server. No capture and no logged body: the layout rests on the evidence below alone.
@@ -1047,6 +1112,8 @@ Reply: `LookupPrincipalIdsReply`
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
 | `pids` | map of QBuffer to U32 | confirmed | DDL, docs/ddl/mp_scimitar_fin.ddl.md |
+
+- `pids`: Identity to principal. Echo the identity byte for byte: our Go server takes it that the client looks the reply up by it.
 
 ## SINGLE_PLAYER_STATS (0x65)
 
@@ -1066,6 +1133,8 @@ The whole set as current totals, not as events.
 | `board_id` | I32 | hypothesis | DDL, docs/ddl/EBOOT.ddl.md; capture 20260812-020939-rdv |
 | `pid` | U32 | confirmed | DDL, docs/ddl/EBOOT.ddl.md; capture 20260812-020939-rdv |
 | `stats` | list of SpStatistic | confirmed | DDL, docs/ddl/EBOOT.ddl.md; capture 20260812-020939-rdv |
+
+- `pid`: The player reported on. The connection says who is calling; do not trust this.
 
 Reply: `WritePlayerStatsReply`
 
@@ -1126,6 +1195,8 @@ client → server. The request is in our captures.
 | `unknown_a` | I32 | unknown | 0 in the wrappers 0x13cf1b8, 0x13cf3fc |
 | `unknown_b` | I32 | unknown | 0 in the wrappers 0x13cf1b8, 0x13cf3fc |
 
+- `first_rank`: From 1. The window the screen caches, which is wider than the page it shows.
+
 Reply: `ReadLeaderboardByRangeReply`
 
 Fewer rows than were asked for is safe here. Ranks must be consecutive.
@@ -1139,6 +1210,8 @@ A row without one of its board's three column parts crashes the client (mp 01.05
 | --- | --- | --- | --- |
 | `rows` | list of StatContainer | confirmed | dispatch 0x14b2b88, decoder 0x14b377c; mp 01.05 0x14f1668 |
 | `board_total` | U32 | confirmed | decoder 0x14b2be4; read at mp 01.05 0x276e9c |
+
+- `board_total`: Rows on the whole board, except in `ReadLeaderboardByNamesReply`.
 
 ### ReadLeaderboardForPlayer (0x6c method 5)
 
@@ -1155,6 +1228,8 @@ page size plus 20 (mp 01.05 0x265508), for the rows around the player.
 | `unknown_a` | I32 | unknown | 0 in the wrappers 0x13cf1b8, 0x13cf3fc |
 | `unknown_b` | I32 | unknown | 0 in the wrappers 0x13cf1b8, 0x13cf3fc |
 
+- `player_name`: Only the caller's own name has been seen.
+
 Reply: `ReadLeaderboardForPlayerReply`
 
 For the ME button: consecutive ranks holding the player, from the start of their page or
@@ -1169,6 +1244,8 @@ A row without one of its board's three column parts crashes the client (mp 01.05
 | --- | --- | --- | --- |
 | `rows` | list of StatContainer | confirmed | dispatch 0x14b2b88, decoder 0x14b377c; mp 01.05 0x14f1668 |
 | `board_total` | U32 | confirmed | decoder 0x14b2be4; read at mp 01.05 0x276e9c |
+
+- `board_total`: Rows on the whole board, except in `ReadLeaderboardByNamesReply`.
 
 ### ReadLeaderboardByNames (0x6c method 6)
 
@@ -1197,6 +1274,8 @@ A row without one of its board's three column parts crashes the client (mp 01.05
 | `rows` | list of StatContainer | confirmed | dispatch 0x14b2b88, decoder 0x14b377c; mp 01.05 0x14f1668 |
 | `board_total` | U32 | confirmed | decoder 0x14b2be4; read at mp 01.05 0x276e9c |
 
+- `board_total`: Rows on the whole board, except in `ReadLeaderboardByNamesReply`.
+
 ## TRACKING_EXT (0x6f)
 
 Protocol 0x6F, TrackingExt. Only the single-player program registers it.
@@ -1211,11 +1290,15 @@ client → server. The request is in our captures.
 | --- | --- | --- | --- |
 | `pid` | String | confirmed | EBOOT 1.0 0x442718 |
 
+- `pid`: A 64-bit identifier, written as decimal text.
+
 Reply: `GetTagConfigurationReply`
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
 | `is_vip` | Bool | confirmed | EBOOT 1.0 stored at 0x45fdfc, read at 0x45f234 |
+
+- `is_vip`: When false, some telemetry tags are dropped.
 
 ## META_SESSION (0x70)
 
@@ -1415,6 +1498,8 @@ client → server. The request is in our captures.
 | `max_elements` | U32 | confirmed | literal 50 at 0x46eb9c |
 | `name` | String | confirmed | file name built at 0x4479dc |
 
+- `max_elements`: The client refuses to ask for more than 50 (0x13ca1d0): never claim more than that.
+
 Reply: `GetFileListOnGameStorageReply`
 
 | Field | Type | Meaning | Evidence |
@@ -1436,11 +1521,15 @@ client → server. The request is in our captures.
 | `session_type` | U32 | hypothesis | capture 20260823-051250-rdv; internal/services/contacts.go |
 | `names` | list of String | confirmed | capture 20260823-051250-rdv; internal/services/contacts.go |
 
+- `session_type`: Presumably a `SessionKey.type_id`. Always 1.
+
 Reply: `RetrieveGameSessionFromContactReply`
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
 | `contacts` | list of ContactSession | confirmed | 0x139f6a4; capture 20260823-051250-rdv |
+
+- `contacts`: Only contacts who are in a session.
 
 ## AC2_ROME_LEADERBOARD (0x73)
 
@@ -1462,6 +1551,10 @@ Returns nothing: the client does not look, whether the call failed or not.
 | `mission_type` | U32 | hypothesis | EBOOT 1.0 writer 0x6fff8; DDL; 12 byte bodies in server logs |
 | `friend_ids` | list of U32 | hypothesis | EBOOT 1.0 writer 0x6fff8; DDL; 12 byte bodies in server logs |
 | `time_in_milliseconds` | U32 | hypothesis | EBOOT 1.0 writer 0x6fff8; DDL; 12 byte bodies in server logs |
+
+- `mission_type`: Which board. No table of the values is known.
+- `friend_ids`: Empty in every logged call.
+- `time_in_milliseconds`: Not checked that every board holds a time and not a score.
 
 Reply: `SubmitStatsReply`
 
@@ -1514,6 +1607,8 @@ Reply: `GetRanksCountReply`
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
 | `count` | U32 | hypothesis | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; never seen |
+
+- `count`: How many players hold a score on the board.
 
 ### GetRanks (0x73 method 5)
 
@@ -1569,6 +1664,8 @@ The game asks at every start and waits for the answer.
 | `sort_expression` | String | hypothesis | capture 20260811-190203-rdv |
 | `culture_name` | String | confirmed | capture 20260811-190203-rdv |
 
+- `culture_name`: A culture code of the form xx-XX in every captured request.
+
 Reply: `GetRewardsReply`
 
 Only our server's empty list was captured; the game accepts it.
@@ -1613,6 +1710,8 @@ Reply: `SetActionCompletedReply`
 | --- | --- | --- | --- |
 | `action` | Action | confirmed | UPlayBrowser.ppu.elf 1.0 arm 0x13f624, reader 0x170710 |
 
+- `action`: One action, with no count before it.
+
 ### SetActionsCompleted (0x78 method 9)
 
 client → server. In no capture; a server log holds whole bodies of the request.
@@ -1624,6 +1723,8 @@ repeats.
 | --- | --- | --- | --- |
 | `action_codes` | list of String | confirmed | EBOOT 1.0 writer 0x4420b0; body in a server log, docs/uplay.md; constants at 0x1c6ab20 |
 | `culture_name` | String | hypothesis | EBOOT 1.0 writer 0x4420b0; body in a server log, docs/uplay.md |
+
+- `action_codes`: "1" to "4".
 
 Reply: `SetActionsCompletedReply`
 
@@ -1644,6 +1745,8 @@ Reply: `GetUserTokenReply`
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
 | `token` | String | hypothesis | UPlayBrowser.ppu.elf 1.0 arm 0x13f660, string reader 0x3046c0 |
+
+- `token`: Any string is accepted. What the overlay does with it is not known.
 
 ## ACB_PROXY_GAME_PROFILE (0x79)
 
@@ -1673,6 +1776,8 @@ Reply: `RegisterSaveGameReply`
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
 | `sgid` | U64 | confirmed | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; tested at EBOOT 1.0 0x9f2f44 and 0xa04814 |
+
+- `sgid`: Only tested for non-zero. With 0 the page stays unlinked and nothing else is sent.
 
 ### GetACPLAssassins (0x79 method 2)
 
@@ -1728,6 +1833,8 @@ Reply: `GetACPLContractsReply`
 | --- | --- | --- | --- |
 | `contracts` | U32 | confirmed | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; committed at EBOOT 1.0 0x9dd2c0 |
 
+- `contracts`: A bit for each entry of the contract table.
+
 ### GetACPLLandmarks (0x79 method 6)
 
 client → server. No capture and no logged body: the layout rests on the evidence below alone.
@@ -1739,6 +1846,8 @@ Reply: `GetACPLLandmarksReply`
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
 | `landmarks` | U32 | confirmed | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; tested at EBOOT 1.0 0xa04cc4, committed at 0x9dd284 |
+
+- `landmarks`: A bit for each entry of the landmark table.
 
 ### UpdateAssassins (0x79 method 7)
 
@@ -1794,6 +1903,9 @@ The records inside the calls above, and those that fill one of their buffers.
 | `id` | U32 | confirmed | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; matched at EBOOT 1.0 0xa04bc4 |
 | `xp` | U32 | confirmed | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; applied at EBOOT 1.0 0x9dd548 |
 
+- `id`: `ACFacebookAssassinEntry.Index`; an id that no entry has is ignored.
+- `xp`: The recruit's total, not an increment.
+
 ### Action
 
 Something a player can do to earn Uplay units: a `Reward` without its type name.
@@ -1814,6 +1926,8 @@ Something a player can do to earn Uplay units: a `Reward` without its type name.
 | `platform_code` | String | hypothesis | UPlayBrowser.ppu.elf 1.0 element reader 0x170940 |
 | `completed` | Bool | hypothesis | UPlayBrowser.ppu.elf 1.0 element reader 0x170940 |
 | `unknown_text` | String | unknown | UPlayBrowser.ppu.elf 1.0 element reader 0x170940 |
+
+- `unknown_text`: A third string that rewards do not have. We send it empty.
 
 ### AssassinType
 
@@ -1848,6 +1962,11 @@ Read at 0x1416ea0 of the 1.0 multiplayer program.
 | `unknown_flag` | Bool | unknown | copied at 0x1b0eb14 |
 | `session` | SessionSearchResult | confirmed | decoder 0x14a3608 |
 
+- `name`: The account name the client knows the contact by. Another name is dropped.
+- `principal`: Kept even with no session: it is how the client learns a contact's principal.
+- `has_session`: Whether to import `session`, which is sent either way. It is not is-friend, is-online or is-invitable, each of which it was once guessed to be.
+- `unknown_flag`: Never read, only copied.
+
 ### ContractType
 
 Two bit masks over the contract table.
@@ -1856,6 +1975,9 @@ Two bit masks over the contract table.
 | --- | --- | --- | --- |
 | `contract_unlock` | U32 | confirmed | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; built at EBOOT 1.0 0x9dcde4 |
 | `contract_success` | U32 | confirmed | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; built at EBOOT 1.0 0x9dcde4 |
+
+- `contract_unlock`: The assignment exists.
+- `contract_success`: Its state is 3, completed.
 
 ### CountryEntry
 
@@ -1885,6 +2007,8 @@ Both game programs read this shape. The overlay's reader was not read: try one t
 | `name` | String | confirmed | capture 20260811-171031-rdv; docs/services.md |
 | `size` | U32 | confirmed | download callback 0x46367c reads it at 0x4638b4 |
 
+- `size`: Must be the delivered size, or the checksum fails (0x46e7f4) as for a corrupt file. Never list a size for a file that cannot be served.
+
 ### Gathering
 
 Quazal's base for what players gather around: a news channel, a chat room, a session.
@@ -1901,6 +2025,9 @@ Quazal's base for what players gather around: a news channel, a chat room, a ses
 | `unknown_flags` | U32 | unknown | decoder 0x13d79a0, encoder 0x13d7af0; nothing in the program tests it |
 | `unknown_state` | U32 | unknown | decoder 0x13d79a0, encoder 0x13d7af0; nothing in the program tests it |
 | `description` | String | confirmed | decoder 0x13d79a0, encoder 0x13d7af0 |
+
+- `participation_policy`: A `ParticipationPolicy`, or a number we have no name for.
+- `unknown_flags`: bit 0 set by 0x13e6e78
 
 ### GroupPrivilege
 
@@ -1922,6 +2049,8 @@ A pending invitation, which `AcceptInvitation` sends back whole. Inferred.
 | `message` | String | hypothesis | internal/services/gamesession.go and ref/acb-rdv; never captured or logged |
 | `created` | DateTime | hypothesis | internal/services/gamesession.go and ref/acb-rdv; never captured or logged |
 
+- `created`: Orders the list; nothing else is known to read it.
+
 ### Leaderboard
 
 The results of the three leaderboard reads. No reply to them was captured.
@@ -1934,6 +2063,8 @@ A row without one of its board's three column parts crashes the client (mp 01.05
 | `rows` | list of StatContainer | confirmed | dispatch 0x14b2b88, decoder 0x14b377c; mp 01.05 0x14f1668 |
 | `board_total` | U32 | confirmed | decoder 0x14b2be4; read at mp 01.05 0x276e9c |
 
+- `board_total`: Rows on the whole board, except in `ReadLeaderboardByNamesReply`.
+
 ### LeaderboardBoard
 
 What a leaderboard ranks: there is no board number.
@@ -1942,6 +2073,9 @@ What a leaderboard ranks: there is no board number.
 | --- | --- | --- | --- |
 | `statistic` | U32 | confirmed | written by marshallers 0x14b2320 (method 4), 0x14b2078 (5), element writer 0x14a2a60 (6); capture 20260812-024337-rdv (4, 5) |
 | `part` | U32 | confirmed | written by marshallers 0x14b2320 (method 4), 0x14b2078 (5), element writer 0x14a2a60 (6); capture 20260812-024337-rdv (4, 5) |
+
+- `statistic`: The menu: 11 ranked, 10 player, 3, 13, 23 and 33 templar grade.
+- `part`: The column ranked by. Sent wide, though a part is one byte elsewhere.
 
 ### LeaderboardEntry
 
@@ -2001,6 +2135,8 @@ reference server's.
 | `locale` | String | hypothesis | decoder 0x13e6eb4; docs/services.md, UbiNews; capture 20260811-191544-rdv |
 | `subscribable` | Bool | hypothesis | decoder 0x13e6eb4; docs/services.md, UbiNews; capture 20260811-191544-rdv |
 
+- `class_name`: The client may construct the object from this, so send the exact class name.
+
 ### NewsHeader
 
 A news item without its body. No string here should be empty: an empty one crashed
@@ -2019,6 +2155,14 @@ the console on UbiAccountManagement method 5.
 | `text` | String | confirmed | EBOOT 1.0 0x2e3628; capture 20260823-045319-rdv |
 | `publisher_name` | String | hypothesis | decoder 0x13e6bc0 over 0x1417378; EBOOT 1.0 0x75df44; capture 20260823-045319-rdv |
 | `link` | String | confirmed | EBOOT 1.0 0x2e3628; capture 20260823-045319-rdv |
+
+- `id`: What `GetNewsMessages` asks by.
+- `recipient_id`: The request's `NewsRecipient`, sent back. Said to be matched on; no address is given.
+- `parent_id`: This name and the three like it are another project's (`UserMessage` of acb-docs).
+- `published`: Shown as the item's date (seen on console). The game is believed, not shown, to hide an item that it takes for not yet published. Our server's choice, so that clock skew cannot hide one (internal/services/news.go): an item without a date is backdated a day, and its news file refuses a future date.
+- `text`: The line the player sees.
+- `publisher_name`: Read and never drawn by the title menu.
+- `link`: Opened by the menu's `LinkNewsItem` event.
 
 ### NewsMessage
 
@@ -2042,6 +2186,15 @@ the console on UbiAccountManagement method 5.
 | `link` | String | confirmed | EBOOT 1.0 0x2e3628; capture 20260823-045319-rdv |
 | `body` | String | confirmed | decoder 0x13e6c14; capture 20260823-101632-rdv |
 
+- `id`: What `GetNewsMessages` asks by.
+- `recipient_id`: The request's `NewsRecipient`, sent back. Said to be matched on; no address is given.
+- `parent_id`: This name and the three like it are another project's (`UserMessage` of acb-docs).
+- `published`: Shown as the item's date (seen on console). The game is believed, not shown, to hide an item that it takes for not yet published. Our server's choice, so that clock skew cannot hide one (internal/services/news.go): an item without a date is backdated a day, and its news file refuses a future date.
+- `text`: The line the player sees.
+- `publisher_name`: Read and never drawn by the title menu.
+- `link`: Opened by the menu's `LinkNewsItem` event.
+- `body`: Seen on the news screen on console; its drawing code was not found. Not to be empty.
+
 ### NewsRecipient
 
 Whom news is for. Every captured one is the channel's gathering, type 2.
@@ -2051,6 +2204,8 @@ Whom news is for. Every captured one is the channel's gathering, type 2.
 | `id` | U32 | confirmed | captures 20260811-191544-rdv, 20260812-093921-rdv |
 | `recipient_type` | U32 | hypothesis | captures 20260811-191544-rdv, 20260812-093921-rdv |
 
+- `id`: The channel's `Gathering.id`: the client asks about whichever we published.
+
 ### Privilege
 
 | Field | Type | Meaning | Evidence |
@@ -2058,6 +2213,9 @@ Whom news is for. Every captured one is the channel's gathering, type 2.
 | `key` | U32 | confirmed | capture 20260811-190203-rdv; internal/services/privileges.go |
 | `id` | U32 | confirmed | capture 20260811-190203-rdv; internal/services/privileges.go; KeyIDs at 0x2234b08 |
 | `description` | String | hypothesis | capture 20260811-190203-rdv; internal/services/privileges.go; nothing displays it |
+
+- `key`: The key of the collection; the same number as `id`.
+- `id`: A `PrivilegeKey`, or a number we have no name for.
 
 ### PrivilegeGroup
 
@@ -2089,12 +2247,16 @@ The game reads the code and the platforms, and nothing else.
 | `game_code` | String | hypothesis | UPlayBrowser.ppu.elf 1.0 element reader 0x1709ac |
 | `platforms` | list of RewardPlatform | confirmed | UPlayBrowser.ppu.elf 1.0 element reader 0x1709ac; EBOOT 1.0 0x4548c8 |
 
+- `code`: `ACBREWARD02` to `ACBREWARD06` are believed to each unlock something in single player.
+
 ### RewardPlatform
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
 | `platform_code` | String | confirmed | UPlayBrowser.ppu.elf 1.0 element reader 0x1709ac; EBOOT 1.0 compared at 0x454968 |
 | `purchased` | Bool | confirmed | UPlayBrowser.ppu.elf 1.0 element reader 0x1709ac; EBOOT 1.0 read at 0x45497c |
+
+- `platform_code`: The game takes only "PS3".
 
 ### SceNpId
 
@@ -2109,6 +2271,9 @@ The names are Sony's, by way of RPCS3; the game reads none of them one by one.
 | `padding` | Bytes[3] | hypothesis | 0x13d4d50 copies 36 bytes; internal/services/sonynp.go; no identity captured |
 | `opt` | Bytes[8] | unknown | 0x13d4d50 copies 36 bytes; internal/services/sonynp.go; no identity captured |
 | `reserved` | Bytes[8] | unknown | 0x13d4d50 copies 36 bytes; internal/services/sonynp.go; no identity captured |
+
+- `name`: the online ID, zero padded
+- `opt`: Sony's `opt`. RPCS3 takes the second half for a platform type.
 
 ### SessionKey
 
@@ -2126,6 +2291,9 @@ A numbered property of a session: all that matchmaking has to go on.
 | `id` | U32 | confirmed | addAttribute 0x15bd208; 0x13b607c |
 | `value` | U32 | confirmed | result reader 0x11afd0; level bands at 0x20d1520 |
 
+- `id`: A `SessionAttribute`, or a number we have no name for.
+- `value`: What it means depends on `id`. A session that lacks one the client reads crashes it.
+
 ### SessionSearchResult
 
 A session as `SearchSessions`, `GetSession` and `ContactsExtensions` describe it.
@@ -2141,6 +2309,8 @@ missing one is logged (in 0x13aa0f4, from 0x13aa7dc on).
 | `urls` | list of StationUrl | confirmed | decoder 0x14a3608; capture 20260823-052809-rdv |
 | `properties` | list of SessionProperty | confirmed | decoder 0x14a3608; capture 20260823-052809-rdv |
 
+- `urls`: Where the host can be reached.
+
 ### SpStatistic
 
 One property. Which of the three values counts is not known.
@@ -2154,6 +2324,8 @@ One property. Which of the three values counts is not known.
 | `type_value` | I8 | unknown | DDL, docs/ddl/EBOOT.ddl.md; capture 20260812-020939-rdv |
 | `write_policy` | I8 | unknown | DDL, docs/ddl/EBOOT.ddl.md; capture 20260812-020939-rdv |
 
+- `type_value`: Constant per property. Unlike `StatValue.type_tag`, 1 seems to go with the float.
+
 ### StatContainer
 
 One player's statistics.
@@ -2164,6 +2336,8 @@ One player's statistics.
 | `player_name` | String | confirmed | decoder 0x14b377c; capture 20260811-193009-rdv; mp 01.05 0x276ec8 |
 | `statistics` | list of StatEntry | confirmed | decoder 0x14b377c; capture 20260811-193009-rdv |
 
+- `principal`: The client looks up each non-zero one with SonyNP (0x13d4870); 0 asks for nothing.
+
 ### StatEntry
 
 | Field | Type | Meaning | Evidence |
@@ -2173,6 +2347,8 @@ One player's statistics.
 | `ratio` | F32 | hypothesis | loaded at 0x13d316c and never read again |
 | `parts` | list of StatPart | confirmed | decoder 0x14b3c30; capture 20260811-193009-rdv |
 | `updated` | DateTime | hypothesis | decoder 0x14b3c30; capture 20260811-193009-rdv |
+
+- `rank`: The row's own rank, from 1. A leaderboard needs it; 0 in `ReadPlayerStats`.
 
 ### StatPart
 
@@ -2186,6 +2362,9 @@ The client adds its next match to the `value` it is sent and submits the sum
 | `write_policy` | I8 | hypothesis | decoder 0x14b44f8; capture 20260811-193009-rdv |
 | `value2` | StatValue | confirmed | decoder 0x14b44f8; capture 20260811-193009-rdv |
 | `value3` | StatValue | confirmed | decoder 0x14b44f8; capture 20260811-193009-rdv |
+
+- `write_policy`: Never read on this path. The name is the single-player DDL's: docs/field-semantics.md.
+- `value2`: Neither this nor `value3` is ever read.
 
 ### StatQuery
 
@@ -2206,6 +2385,9 @@ A variant: all four members are sent, and `type_tag` says which one is live.
 | `string` | String | confirmed | decoder 0x14b459c, read by 0x13ccff4 |
 | `type_tag` | U8 | confirmed | decoder 0x14b459c, read by 0x13ccff4; getter 0x1397544 |
 
+- `double_bits`: raw, as a float would not keep every NaN
+- `type_tag`: A `VariantType`. The getter at 0x1397544 reads nothing unless it is 1.
+
 ### StatboardEntry
 
 | Field | Type | Meaning | Evidence |
@@ -2213,6 +2395,8 @@ A variant: all four members are sent, and `type_tag` says which one is live.
 | `player_id` | U32 | hypothesis | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; never seen |
 | `player_name` | String | hypothesis | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; never seen |
 | `score` | U32 | hypothesis | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; never seen |
+
+- `player_name`: Never send it empty: the client resolves the principal through SonyNP, and a row it cannot resolve is a known crash.
 
 ### SubSessionChange
 
@@ -2233,6 +2417,8 @@ leftover stack bytes.
 | `part` | U8 | confirmed | built by 0x13cdc38; capture 20260823-074312-rdv |
 | `value` | StatValue | confirmed | built by 0x13cdc38; capture 20260823-074312-rdv |
 | `write_policy` | U8 | hypothesis | 2 at 0x23caa0, 0 at 0x266310 |
+
+- `write_policy`: 2, or 0 for experience (0x266310). Believed: replace the total, or add to it.
 
 ### SubmittedStatistic
 
@@ -2272,6 +2458,8 @@ Decoded at 0x13eb1fc.
 | `preferred_language` | String | hypothesis | 0x13eb36c |
 | `external_accounts` | list of ExternalAccount | hypothesis | 0x13eb3d4 |
 
+- `country_code`: Two letters. The console's form has no field for it, so the player does not type it.
+
 ### UbiAccountProblem
 
 One thing wrong with what the player typed. `code` picks the message: 0 or 9 username,
@@ -2281,6 +2469,8 @@ One thing wrong with what the player typed. `code` picks the message: 0 or 9 use
 | --- | --- | --- | --- |
 | `code` | U32 | confirmed | UPlayBrowser.ppu.elf 1.0 accessor 0x2faf7c, switch 0x13ad48 |
 | `description` | String | hypothesis | UPlayBrowser.ppu.elf 1.0 decoder 0x2ff9b4 |
+
+- `description`: Read by nothing; only the destructor touches it.
 
 ### UbiAccountStatus
 
@@ -2299,72 +2489,72 @@ Numbers that some fields hold. Another number is allowed on the wire.
 
 The `id` of a `SessionProperty`. A search never carries the slot counts or `LEVEL_BAND`.
 
-| Value | Name |
-| --- | --- |
-| 0 | `QUERY_MODE` |
-| 3 | `MAX_PUBLIC_SLOTS` |
-| 4 | `MAX_PRIVATE_SLOTS` |
-| 5 | `CURRENT_PUBLIC_SLOTS` |
-| 6 | `CURRENT_PRIVATE_SLOTS` |
-| 7 | `IS_PRIVATE` |
-| 50 | `FREE_PUBLIC_SLOTS` |
-| 51 | `FREE_PRIVATE_SLOTS` |
-| 100 | `OPAQUE_CALLER_VALUE` |
-| 101 | `MAP` |
-| 102 | `LEVEL_BAND` |
-| 103 | `LANGUAGE` |
-| 104 | `COUNTRY_INDEX` |
-| 105 | `LEVEL_BAND_MINIMUM` |
-| 106 | `LEVEL_BAND_MAXIMUM` |
-| 107 | `CONSTANT_ONE` |
-| 108 | `GAME_MODE` |
-| 109 | `REQUIRED_FREE_SLOTS` |
-| 110 | `SESSION_TYPE` |
-| 111 | `SESSION_FLAGS` |
-| 112 | `OPAQUE_CALLER_VALUE_2` |
+| Value | Name | Notes |
+| --- | --- | --- |
+| 0 | `QUERY_MODE` | never on a session: the client moves it to the search header (0x13b607c) |
+| 3 | `MAX_PUBLIC_SLOTS` |  |
+| 4 | `MAX_PRIVATE_SLOTS` | a private session has only these |
+| 5 | `CURRENT_PUBLIC_SLOTS` |  |
+| 6 | `CURRENT_PRIVATE_SLOTS` |  |
+| 7 | `IS_PRIVATE` | 1 when SESSION_TYPE is 2, in captures; the name is a hypothesis |
+| 50 | `FREE_PUBLIC_SLOTS` |  |
+| 51 | `FREE_PRIVATE_SLOTS` |  |
+| 100 | `OPAQUE_CALLER_VALUE` | echo what the client sent |
+| 101 | `MAP` | not proven: docs/findings-log.md saw it differ on one map |
+| 102 | `LEVEL_BAND` | an index into 0x20d1520, not a level |
+| 103 | `LANGUAGE` | the PS3 system language id |
+| 104 | `COUNTRY_INDEX` | into the table at 0x21aa12c; 0 is no country |
+| 105 | `LEVEL_BAND_MINIMUM` | search only: bounds LEVEL_BAND; 0xffffffff was captured |
+| 106 | `LEVEL_BAND_MAXIMUM` | search only: 6 is no upper limit |
+| 107 | `CONSTANT_ONE` | always 1, and matched in every search |
+| 108 | `GAME_MODE` |  |
+| 109 | `REQUIRED_FREE_SLOTS` | search only; the sense of the name may be inverted |
+| 110 | `SESSION_TYPE` | 0 ranked, 1 public, 2 private |
+| 111 | `SESSION_FLAGS` | A byte of host flags; bit 0 is unexplained (0x13a3b68). The server must echo what the host last sent; absent, it reads as 0. |
+| 112 | `OPAQUE_CALLER_VALUE_2` | 0 on 1.0, 4 on 1.05: echo it |
 
 ### ParticipationPolicy
 
 The names are the reference server's: hypotheses. The program has no such enum.
 
-| Value | Name |
-| --- | --- |
-| 1 | `OPEN` |
-| 2 | `GROUP` |
-| 3 | `ON_INVITATION` |
-| 4 | `PASSWORD_PROTECTED` |
-| 5 | `CAPABILITY_BASED` |
-| 9 | `NEWS_CHANNEL_DEFAULT` |
+| Value | Name | Notes |
+| --- | --- | --- |
+| 1 | `OPEN` | what the client's SetDefaults stores (0x13d7774) |
+| 2 | `GROUP` |  |
+| 3 | `ON_INVITATION` |  |
+| 4 | `PASSWORD_PROTECTED` |  |
+| 5 | `CAPABILITY_BASED` |  |
+| 9 | `NEWS_CHANNEL_DEFAULT` | what NewsChannel::Reset stores (0x13e6e8c) |
 
 ### VariantType
 
 Which member of a `StatValue` is live (jump table 0x13cd030).
 
-| Value | Name |
-| --- | --- |
-| 0 | `EMPTY` |
-| 1 | `INT32` |
-| 2 | `INT64` |
-| 3 | `DOUBLE` |
-| 4 | `DOUBLE_TOO` |
-| 5 | `STRING` |
+| Value | Name | Notes |
+| --- | --- | --- |
+| 0 | `EMPTY` |  |
+| 1 | `INT32` |  |
+| 2 | `INT64` |  |
+| 3 | `DOUBLE` |  |
+| 4 | `DOUBLE_TOO` | read as DOUBLE is |
+| 5 | `STRING` |  |
 
 ### PrivilegeKey
 
 `PlayerProgressionManager::KeyIDs`, 1.0 multiplayer program, 0x2234b08.
 
-| Value | Name |
-| --- | --- |
-| 1 | `PLAY_ONLINE` |
-| 1000 | `LGS01` |
-| 1001 | `LGS02` |
-| 1002 | `LGS03` |
-| 1003 | `LGS04` |
-| 1004 | `SKIN01` |
-| 1005 | `SKIN02` |
-| 1006 | `SKIN03` |
-| 1007 | `SKIN04` |
-| 1008 | `UPLAY` |
+| Value | Name | Notes |
+| --- | --- | --- |
+| 1 | `PLAY_ONLINE` |  |
+| 1000 | `LGS01` |  |
+| 1001 | `LGS02` |  |
+| 1002 | `LGS03` |  |
+| 1003 | `LGS04` |  |
+| 1004 | `SKIN01` |  |
+| 1005 | `SKIN02` |  |
+| 1006 | `SKIN03` |  |
+| 1007 | `SKIN04` |  |
+| 1008 | `UPLAY` |  |
 
 ## Calls of other versions
 
@@ -2396,6 +2586,12 @@ with the same `pid` and `session_id`. Nothing in the game reads any of it back.
 | `platform` | I8 | unknown | logged bodies of 01.05, internal/services/testdata/virgin_bodies.hex; always 0 |
 | `score` | I32 | hypothesis | logged bodies of 01.05, internal/services/testdata/virgin_bodies.hex |
 | `kill_number` | I32 | hypothesis | logged bodies of 01.05, internal/services/testdata/virgin_bodies.hex |
+
+- `pid`: The caller's own principal.
+- `session_id`: Small numbers, the same from both consoles of a match; reused after a server restart.
+- `has_quit`: Seen on closing reports only.
+- `game_mode`: 2, 7, 8 and 13; with `has_quit` it reads 4 and `unique_player_max` 0, unexplained.
+- `score`: Neither this nor `kill_number` was checked against a figure seen in game.
 
 Reply: `SendInformationReply`
 

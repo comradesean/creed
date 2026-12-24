@@ -18,7 +18,7 @@ from acb.builds import v1_00
 from acb.capture import Call
 from acb.messages.common import Gathering
 from acb.messages.news import GetNewsMessages, NewsHeader, NewsRecipient
-from acb.rmc import Protocol, ReplyEnvelope, RequestEnvelope
+from acb.rmc import ReplyEnvelope, RequestEnvelope
 from acb.wire import (
     U32,
     AnyData,
@@ -37,27 +37,6 @@ from acb.wire.fields import Field
 
 _ROOT = Path(__file__).parents[2]
 _FIXTURES = json.loads((_ROOT / "tests" / "fixtures" / "calls.json").read_text(encoding="utf-8"))
-
-#: The calls whose request we captured, as (protocol, method).
-CAPTURED = [
-    *((Protocol.AUTHENTICATION, method) for method in (1, 3)),
-    (Protocol.SECURE, 4),
-    (Protocol.PERSISTENT_STORE, 4),
-    (Protocol.UBI_ACCOUNT_MANAGEMENT, 3),
-    (Protocol.PRIVILEGES, 1),
-    (Protocol.LOCALIZATION, 2),
-    (Protocol.TRACKING_EXT, 1),
-    (Protocol.GAME_INFO, 5),
-    *((Protocol.NAT_TRAVERSAL_RELAY, method) for method in (1, 2)),
-    *((Protocol.GAME_SESSION, method) for method in (1, 2, 4, 5, 7, 8, 9, 21, 23)),
-    (Protocol.CONTACTS_EXTENSIONS, 3),
-    (Protocol.SONY_NP, 1),
-    *((Protocol.NEWS, method) for method in (2, 8, 9, 10)),
-    (Protocol.UBI_NEWS, 1),
-    (Protocol.SINGLE_PLAYER_STATS, 1),
-    *((Protocol.HERMES_PLAYER_STATS, method) for method in (2, 3, 4, 5)),
-    (Protocol.UPLAY_WIN, 5),
-]
 
 #: Strings of the captures that a fixture may hold, because every console sends them.
 ALLOWED = {
@@ -189,9 +168,8 @@ def _decoded() -> list[tuple[str, bytes, Record]]:
 
 
 def test_every_captured_call_has_a_fixture() -> None:
-    assert len(set(CAPTURED)) == 33
-    assert {(entry["protocol"], entry["method"]) for entry in _FIXTURES} == set(CAPTURED)
-    assert {(call.protocol, call.method) for call in v1_00.BUILD.captured} == set(CAPTURED)
+    captured = {(call.protocol, call.method) for call in v1_00.BUILD.captured}
+    assert {(entry["protocol"], entry["method"]) for entry in _FIXTURES} == captured
 
 
 def test_fixtures_replay() -> None:
@@ -211,8 +189,9 @@ def _make_fixtures() -> ModuleType:
     return module
 
 
-def test_every_value_of_a_fixture_is_the_invented_one() -> None:
-    """Replacing the values of a fixture again changes nothing, so none of them is left over."""
+def test_inventing_again_changes_nothing() -> None:
+    """Every field with a rule that invents holds what that rule gives. It says nothing of the
+    fields that a rule keeps: those pass whatever they hold."""
     tool = _make_fixtures()
     changed = [where for where, _, record in _decoded() if tool.invent(record) != record]
     assert not changed

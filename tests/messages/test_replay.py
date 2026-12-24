@@ -22,28 +22,8 @@ from acb.rmc import (
 )
 from acb.wire import U32, DecodeError, EncodeError, Record, String
 
-#: Calls that must have a class and be in the captures.
-EXPECTED_CALLS: set[tuple[Protocol, int]] = {
-    (Protocol.AUTHENTICATION, 1),
-    (Protocol.AUTHENTICATION, 3),
-    (Protocol.SECURE, 4),
-    (Protocol.PERSISTENT_STORE, 4),
-    (Protocol.UBI_ACCOUNT_MANAGEMENT, 3),
-    (Protocol.PRIVILEGES, 1),
-    (Protocol.LOCALIZATION, 2),
-    (Protocol.TRACKING_EXT, 1),
-    (Protocol.GAME_INFO, 5),
-    (Protocol.NAT_TRAVERSAL_RELAY, 1),
-    (Protocol.NAT_TRAVERSAL_RELAY, 2),
-    *((Protocol.GAME_SESSION, method) for method in (1, 2, 4, 5, 7, 8, 9, 21, 23)),
-    (Protocol.CONTACTS_EXTENSIONS, 3),
-    (Protocol.SONY_NP, 1),
-    *((Protocol.NEWS, method) for method in (2, 8, 9, 10)),
-    (Protocol.UBI_NEWS, 1),
-    (Protocol.SINGLE_PLAYER_STATS, 1),
-    *((Protocol.HERMES_PLAYER_STATS, method) for method in (2, 3, 4, 5)),
-    (Protocol.UPLAY_WIN, 5),
-}
+#: The calls that the build says are in the captures.
+EXPECTED_CALLS = {(call.protocol, call.method) for call in v1_00.BUILD.captured}
 
 #: (capture file name, protocol, method) -> why our own server's reply there is wrong.
 #: A request, and anything else the game sent, is never excused.
@@ -152,9 +132,16 @@ def test_expected_calls_have_a_class() -> None:
     assert not missing
 
 
-def test_expected_calls_were_captured(captured_calls: list[Call]) -> None:
+def test_the_build_lists_exactly_the_captured_calls(captured_calls: list[Call]) -> None:
     missing = _not_captured(EXPECTED_CALLS, captured_calls)
     assert not missing
+    seen = {
+        (call.envelope.protocol, call.envelope.method)
+        for call in captured_calls
+        if isinstance(call.envelope, RequestEnvelope)
+    }
+    # A call captured for the first time has to be added to the build.
+    assert not sorted(seen - EXPECTED_CALLS)
 
 
 def test_captured_requests_replay(captures: list[tuple[str, list[Call]]]) -> None:

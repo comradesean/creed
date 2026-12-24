@@ -36,7 +36,9 @@ class SessionAttribute(IntEnum):
     GAME_MODE = 0x6C
     REQUIRED_FREE_SLOTS = 0x6D  # search only; the sense of the name may be inverted
     SESSION_TYPE = 0x6E  # 0 ranked, 1 public, 2 private
-    SESSION_FLAGS = 0x6F  # a byte of host flags; bit 0 is unexplained (0x13a3b68)
+    #: A byte of host flags; bit 0 is unexplained (0x13a3b68). The server must echo what the
+    #: host last sent; absent, it reads as 0.
+    SESSION_FLAGS = 0x6F
     OPAQUE_CALLER_VALUE_2 = 0x70  # 0 on 1.0, 4 on 1.05: echo it
 
 

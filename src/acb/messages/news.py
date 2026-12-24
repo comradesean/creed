@@ -34,7 +34,10 @@ class NewsHeader(Record):
     #: This name and the three like it are another project's (`UserMessage` of acb-docs).
     parent_id = U32(evidence=_HEADER, meaning="hypothesis")
     sender_principal = U32(evidence=_HEADER, meaning="hypothesis")
-    #: Shown as the item's date. An item dated in the future is believed to be hidden.
+    #: Shown as the item's date (seen on console). The game is believed, not shown, to hide an
+    #: item that it takes for not yet published. Our server's choice, so that clock skew cannot
+    #: hide one (internal/services/news.go): an item without a date is backdated a day, and its
+    #: news file refuses a future date.
     published = DateTime(evidence=f"{_HEADER}; drawn on console 2026-08-24")
     life_time = U32(evidence=_HEADER, meaning="hypothesis")
     flags = U32(evidence=_HEADER, meaning="hypothesis")
