@@ -33,8 +33,8 @@ On 2026-12-24, over the captures in `ref/captures`. Task 2 records it in `resear
 | A host always creates, adds itself, then publishes its URLs (58 times) | The host is not in its session until it says so |
 | Every `AddParticipants` came from the host. Every `UpdateSession` came from the host, once from one that had taken over | A stranger may be refused |
 | All 4 `MigrateSession` calls came from the player who takes over, before the old host left | The caller becomes the host at once |
-| No player created a session while in another one (61 times) | Creating a session may end what the player had before |
-| 5 times a player registered again while still in a session, and never used that session again. For 311 of 453 registrations the player could not be told | A registration may end what the player had before. The Go server kept it, which leaves a dead host in the list |
+| No player created a session while in another one (60 times) | Creating a session may end what the player had before |
+| 5 times a player registered again while still in a session, and never used that session again. For 46 of 142 registrations the player could not be told | A registration may end what the player had before. The Go server kept it, which leaves a dead host in the list |
 | All 36 registrations that led to a search or a session had the archive download in between | The build is known in time, also after a server restart |
 | A search asks for type 0 or 1 only, and always names the mode | A private session is never found by a search |
 
