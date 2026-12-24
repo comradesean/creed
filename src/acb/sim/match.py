@@ -124,7 +124,7 @@ class Match:
         self.host.report(f"UpdateSession: property {number:#x} is {value}")
 
     async def migrate(self, successor: Player) -> None:
-        """The successor asks, and only then the old host leaves."""
+        """The successor asks and removes the old host, which has yet to `abandon` the session."""
         old = self.host
         reply = await successor.ask(MigrateSession(key=self.key), MigrateSessionReply)
         if reply.key != self.key:
@@ -135,9 +135,13 @@ class Match:
         await self.update(SessionAttribute.SESSION_FLAGS, _FLAGS_OF_THE_SUCCESSOR)
         remove = RemoveParticipants(key=self.key, participants=[old.principal])
         await successor.ask(remove, RemoveParticipantsReply)
-        await old.ask(AbandonSession(key=self.key), AbandonSessionReply)
         self.players.remove(old)
-        old.report("AbandonSession: left")
+        successor.report(f"RemoveParticipants: {old.name} is out of the session")
+
+    async def abandon(self, player: Player) -> None:
+        """What a player does who was removed. It changes nothing for the others."""
+        await player.ask(AbandonSession(key=self.key), AbandonSessionReply)
+        player.report("AbandonSession: left")
 
     async def find(self, seeker: Player) -> SessionSearchResult:
         """A search that must find this session, as it is now, and nothing else."""
@@ -247,6 +251,8 @@ async def play_match(
         await match.find(third)
 
         await match.migrate(guest)
+        await match.find(third)  # before the old host leaves by itself
+        await match.abandon(host)
         await match.find(third)
 
         await guest.client.close()
