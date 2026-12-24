@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import AsyncExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import count
 from pathlib import Path
 from types import TracebackType
 from typing import Self
@@ -21,10 +22,12 @@ from acb.capture import RunFolder, TrafficLog, start_event_log, stop_event_log
 from acb.config import Config
 from acb.formats.npticket import BadTicket, TicketChecker, Trust
 from acb.formats.settings_archive import build_settings_archive
-from acb.game import Matchmaking
+from acb.game import Matchmaking, OnlinePlayer
 from acb.prudp import Address, Connection, TicketOffice, Transport, UdpPort
+from acb.rmc import ServerRequest
 from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
 from acb.services.account import AccountService
+from acb.services.dispatcher import encode_call
 from acb.storage import Database, Players, StorageError
 from acb.web import PATH, HttpListener, Route, online_config, online_config_route
 
@@ -32,6 +35,9 @@ _TICK = 0.1  # seconds between two calls of `Transport.tick`
 # Datagrams that wait for the event loop. More are dropped, as a full socket would do, and the
 # client sends them again.
 _MOST_WAITING = 1024
+
+# How a connection ends when nothing went wrong.
+_QUIET_ENDS = ("disconnected", "the server stopped")
 
 _log = logging.getLogger("acb.app")
 
@@ -138,6 +144,8 @@ class App:
     http_port: int
     #: Where this run's logs are.
     run_folder: Path
+    #: Who is online, and their sessions.
+    matchmaking: Matchmaking
 
     def __init__(self, config: Config) -> None:
         self._config = config
@@ -223,10 +231,11 @@ class App:
 
         # One for both ports: a ticket from the login port is shown at the other.
         tickets = TicketOffice()
+        self.matchmaking = Matchmaking(cross_mode=config.cross_mode)
         dispatcher = Dispatcher(
             game_services(
                 database=database,
-                matchmaking=Matchmaking(cross_mode=config.cross_mode),
+                matchmaking=self.matchmaking,
                 secure_server=SecureServer(config.address, self.secure_port),
                 issue_ticket=tickets.issue,
                 checker=checker,
@@ -238,14 +247,16 @@ class App:
         )
         ports = []
         for udp in (login, secure):
+            calls = _Calls(dispatcher, database.players, self.matchmaking)
             transport = Transport(
-                _Calls(dispatcher, database.players),
+                calls,
                 udp,
                 address=config.address,
                 port=udp.number,
                 tickets=tickets,
                 enforce=config.ticket_trust == Trust.ENFORCE,
             )
+            calls.send = transport.push
             port = _Port(udp, transport, asyncio.get_running_loop())
             parts.callback(port.close)
             ports.append(port)
@@ -342,18 +353,27 @@ class _Shared:
 
 
 class _Calls:
-    """The `Handler` of one port: knows the `Caller` of each connection, and has its calls
-    answered."""
+    """The `Handler` of one port: knows the `Caller` of each connection, has its calls answered,
+    and tells the matchmaking when its player is gone."""
 
-    def __init__(self, dispatcher: Dispatcher, players: Players) -> None:
+    #: `Transport.push`. The transport is made with its handler, so this is set after it.
+    send: Callable[[Connection, bytes], bool]
+
+    def __init__(self, dispatcher: Dispatcher, players: Players, matchmaking: Matchmaking) -> None:
         self._dispatcher = dispatcher
         self._players = players
+        self._matchmaking = matchmaking
         self._shared: dict[Address, _Shared] = {}
 
     def opened(self, connection: Connection) -> None:
         shared = self._shared.setdefault(connection.address, _Shared(Session()))
         shared.connections += 1
-        connection.context = Caller(connection.address, shared.session)
+        numbers = count(1)
+
+        def push(request: ServerRequest) -> bool:
+            return self.send(connection, encode_call(request, next(numbers)))
+
+        connection.context = Caller(connection.address, shared.session, push=push)
 
     def identified(self, connection: Connection) -> None:
         # Without a ticket there is only a number, and the name is that of the player who has it.
@@ -374,6 +394,24 @@ class _Calls:
         shared.connections -= 1
         if not shared.connections:
             del self._shared[connection.address]
+        caller: Caller = connection.context
+        # Only a registration makes a player, so the login connection and Tracking have none.
+        if caller.player is not None:
+            self._depart(caller.player, reason)
+
+    def _depart(self, player: OnlinePlayer, reason: str) -> None:
+        """Most ends cost nobody a session, and those are not logged: a warning for each would
+        hide the ones that matter."""
+        gone = self._matchmaking.depart(player)
+        if gone.ended or gone.left:
+            _log.log(
+                logging.INFO if reason in _QUIET_ENDS else logging.WARNING,
+                "player %d is gone, %s: sessions ended %s, left %s",
+                player.principal,
+                reason,
+                gone.ended,
+                gone.left,
+            )
 
 
 async def serve(config: Config) -> None:

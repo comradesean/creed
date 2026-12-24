@@ -10,8 +10,8 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Awaitable, Callable, Iterator
-from contextlib import closing
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager, closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -22,9 +22,27 @@ from acb.app import App, StartError
 from acb.builds import v1_00
 from acb.capture import Direction, Replay, read_capture, stop_event_log
 from acb.config import Config
-from acb.game import Matchmaking
+from acb.game import Matchmaking, OnlinePlayer
+from acb.messages import Url
 from acb.messages.authentication import Login, LoginReply
+from acb.messages.common import SessionKey, SessionProperty
 from acb.messages.game_info import GetFileListOnGameStorage, GetFileListOnGameStorageReply
+from acb.messages.game_session import (
+    AddParticipants,
+    AddParticipantsReply,
+    CreateSession,
+    CreateSessionReply,
+    MigrateSession,
+    MigrateSessionReply,
+    SearchSessions,
+    SearchSessionsReply,
+    SessionSearchResult,
+)
+from acb.messages.nat_traversal import (
+    InitiateProbe,
+    RequestProbeInitiation,
+    RequestProbeInitiationReply,
+)
 from acb.messages.player_stats import ReadPlayerStats, ReadPlayerStatsReply, StatQuery
 from acb.messages.secure import Register, RegisterReply
 from acb.prudp import (
@@ -42,6 +60,9 @@ from acb.prudp import (
 from acb.prudp import Login as Ticket
 from acb.rmc import Reply, ReplyEnvelope, Request, RequestEnvelope, decode_envelope
 from acb.services import Caller, Dispatcher
+from acb.sim import scenario
+from acb.sim.client import SimulatedClient
+from acb.sim.link import LossyLink
 from acb.storage import Database
 
 ARCHIVE = v1_00.BUILD.settings_archive
@@ -444,6 +465,259 @@ def test_a_thread_that_cannot_start_is_a_start_error(
     assert set(threading.enumerate()) == before
 
 
+# Who is online
+
+
+#: Public, with eight slots.
+PROPERTIES = {3: 8, 4: 0, 0x65: 7, 0x66: 0, 0x67: 1, 0x6B: 1, 0x6C: 4, 0x6E: 1, 0x70: 0}
+LISTED = [SessionProperty(id=key, value=value) for key, value in PROPERTIES.items()]
+
+
+@pytest.fixture
+def silence(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
+    """Makes one second of silence the end of a connection, from the call on. Not from the start,
+    or a slow sign-in of the next player would end those who wait for it."""
+    monkeypatch.setattr("acb.prudp.transport._SILENCE_CHECK", 0.2)
+    return lambda: monkeypatch.setattr("acb.prudp.transport._MAX_SILENCE", 1.0)
+
+
+@asynccontextmanager
+async def console(server: App, name: str) -> AsyncIterator[scenario.Player]:
+    """A simulated player who is registered and has its settings archive."""
+    address = scenario.ServerAddress("127.0.0.1", server.http_port)
+    async with scenario.signed_in(address, good_link(), lambda _: None, name) as player:
+        await player.register()
+        await player.download()
+        yield player
+
+
+def good_link() -> LossyLink:
+    return LossyLink(0, duplicate=0, reorder=0, seed=1)
+
+
+async def host_session(host: scenario.Player, *others: scenario.Player) -> SessionKey:
+    key = (await host.ask(CreateSession(type_id=1, properties=LISTED), CreateSessionReply)).key
+    everybody = [player.principal for player in (host, *others)]
+    await host.ask(AddParticipants(key=key, public_participants=everybody), AddParticipantsReply)
+    return key
+
+
+async def search(player: scenario.Player) -> list[SessionSearchResult]:
+    request = SearchSessions(type_id=1, query_mode=1)
+    return (await player.ask(request, SearchSessionsReply)).sessions
+
+
+async def until(condition: Callable[[], bool], *alive: scenario.Player) -> None:
+    """Waits, while these players go on talking to the server."""
+    while not condition():
+        for player in alive:
+            await search(player)
+        await asyncio.sleep(0.05)
+
+
+def is_closed(server: App, client: SimulatedClient, vport: int, reason: str) -> bool:
+    start = f"127.0.0.1:{client.address[1]} port {vport}"
+    return any(
+        start in line and f"closed, {reason}" in line
+        for line in events(server.run_folder).splitlines()
+    )
+
+
+def problems(folder: Path) -> list[str]:
+    """The warnings and errors, without the one of each start and those of the simulated ticket."""
+    expected = "are not kept", "PSN ticket of 31 bytes cannot be read"
+    return [
+        line
+        for line in events(folder).splitlines()
+        if ("WARNING" in line or "ERROR" in line) and not any(text in line for text in expected)
+    ]
+
+
+def test_a_silent_host_disappears_from_the_search(
+    config: Config, silence: Callable[[], None]
+) -> None:
+    async def test() -> None:
+        async with (
+            App(config) as server,
+            console(server, "testplayer1") as host,
+            console(server, "testplayer2") as guest,
+        ):
+            key = await host_session(host)
+            assert [found.key for found in await search(guest)] == [key]
+            host.client.vanish()
+            silence()
+            await until(lambda: not list(server.matchmaking.sessions), guest)
+            assert await search(guest) == []
+            assert server.matchmaking.players.find(host.principal) is None
+            assert server.matchmaking.players.find(guest.principal) is not None
+            [line] = problems(server.run_folder)
+            assert "WARNING" in line
+            assert f"player {host.principal} is gone, silent" in line
+            assert f"ended [{key.session_id}], left []" in line
+
+    run(test)
+
+
+def test_a_goodbye_ends_the_session_at_once(config: Config) -> None:
+    async def test() -> None:
+        async with (
+            App(config) as server,
+            console(server, "testplayer1") as host,
+            console(server, "testplayer2") as guest,
+        ):
+            await host_session(host)
+            assert len(await search(guest)) == 1
+            await host.client.close()
+            assert await search(guest) == []
+            assert problems(server.run_folder) == []
+            assert "is gone, disconnected" in events(server.run_folder)
+
+    run(test)
+
+
+def test_a_guest_takes_over_from_a_silent_host(config: Config, silence: Callable[[], None]) -> None:
+    async def test() -> None:
+        async with (
+            App(config) as server,
+            console(server, "testplayer1") as host,
+            console(server, "testplayer2") as guest,
+            console(server, "testplayer3") as third,
+        ):
+            key = await host_session(host, guest)
+            [session] = server.matchmaking.sessions
+            host.client.vanish()
+            silence()
+            await until(lambda: session.host is None, guest, third)
+            assert await search(third) == []
+            await guest.ask(MigrateSession(key=key), MigrateSessionReply)
+            [found] = await search(third)
+            assert (found.key, found.host_principal) == (key, guest.principal)
+            assert session.public == [guest.principal]
+
+    run(test)
+
+
+def test_the_end_of_the_old_connection_leaves_the_new_session(
+    config: Config, silence: Callable[[], None]
+) -> None:
+    async def test() -> None:
+        async with (
+            App(config) as server,
+            console(server, "testplayer1") as old,
+            console(server, "testplayer2") as guest,
+        ):
+            await host_session(old)
+            old.client.vanish()
+            async with console(server, "testplayer1") as new:
+                assert new.principal == old.principal
+                assert new.client.address != old.client.address
+                assert await search(guest) == []
+                key = await host_session(new)
+                before = problems(server.run_folder)
+                silence()
+                await until(lambda: is_closed(server, old.client, 15, "silent"), new, guest)
+                assert [found.key for found in await search(guest)] == [key]
+                assert problems(server.run_folder) == before
+                assert "is gone" not in events(server.run_folder)
+                player = server.matchmaking.players.find(new.principal)
+                assert player is not None
+                assert player.public_url.port == new.client.address[1]
+
+    run(test)
+
+
+def test_the_login_port_does_not_touch_sessions(
+    config: Config, silence: Callable[[], None]
+) -> None:
+    async def test() -> None:
+        async with (
+            App(config) as server,
+            console(server, "testplayer1") as host,
+            console(server, "testplayer2") as guest,
+        ):
+            await host_session(host, guest)
+            [session] = server.matchmaking.sessions
+            tracking = SimulatedClient("127.0.0.1", server.login_port, good_link(), 14)
+            await tracking.connect()
+            await tracking.call(Login(username="Tracking"))
+            again = SimulatedClient("127.0.0.1", server.login_port, good_link(), beside=tracking)
+            await again.connect()
+            await again.call(Login(username="testplayer1"))
+            await again.close()
+            tracking.vanish()
+            silence()
+            await until(lambda: is_closed(server, tracking, 14, "silent"), host, guest)
+            assert is_closed(server, again, 15, "disconnected")
+            assert list(server.matchmaking.sessions) == [session]
+            assert session.host == host.principal
+            assert session.public == [host.principal, guest.principal]
+            assert problems(server.run_folder) == []
+
+    run(test)
+
+
+def test_stopping_the_server_closes_everything_quietly(config: Config) -> None:
+    folder = Path()
+
+    async def test() -> None:
+        async with App(config) as server:
+            nonlocal folder
+            folder = server.run_folder
+            async with (
+                console(server, "testplayer1") as host,
+                console(server, "testplayer2") as guest,
+            ):
+                await host_session(host, guest)
+                await asyncio.sleep(0.2)  # for the last acknowledgements
+                await server.__aexit__(None, None, None)
+                assert list(server.matchmaking.sessions) == []
+
+    run(test)
+    assert problems(folder) == []
+    text = events(folder)
+    assert text.count("is gone, the server stopped") == 2
+    assert text.splitlines()[-1].endswith("server stopped")
+
+
+def test_the_server_calls_a_player_and_numbers_its_calls(config: Config) -> None:
+    def introduce(caller: Player, principal: int) -> None:
+        target = Url("prudp", {"PID": str(principal)})
+        caller.call(RequestProbeInitiation(target_urls=[target]), RequestProbeInitiationReply)
+
+    def next_call(player: Player, number: int) -> InitiateProbe:
+        """Those before it, and the replies, come again, as this client acknowledges nothing."""
+        while True:
+            envelope = decode_envelope(player.receive(PacketType.DATA, ack=False))
+            if isinstance(envelope, RequestEnvelope) and envelope.call_id >= number:
+                assert (envelope.call_id, envelope.protocol, envelope.method) == (number, 3, 2)
+                return InitiateProbe.decode(envelope.body)
+
+    def talk(login_port: int, port: int) -> None:
+        one, two, three = (Player(port) for _ in range(3))
+        with one.socket, two.socket, three.socket:
+            principals = []
+            for number, player in enumerate((one, two, three), 1):
+                name = f"testplayer{number}"
+                login = sign_in(login_port, name)
+                principals.append(login.principal)
+                player.connect(challenge(login, name))
+                address = Url("prudp", {"address": f"192.0.2.{number}", "port": "3074"})
+                player.call(Register(urls=[address]), RegisterReply)
+            introduce(one, principals[1])
+            assert next_call(two, 1).url.address == "192.0.2.1"
+            introduce(three, principals[1])
+            assert next_call(two, 2).url.address == "192.0.2.3"
+            introduce(one, principals[2])
+            assert next_call(three, 1).url.address == "192.0.2.1"
+
+    async def test() -> None:
+        async with App(config) as server:
+            await asyncio.to_thread(talk, server.login_port, server.secure_port)
+            assert "ERROR" not in events(server.run_folder)
+
+    run(test)
+
+
 # What a connection's caller is
 
 
@@ -451,8 +725,9 @@ def connection(vport: int, address: tuple[str, int] = ("192.0.2.7", 3074)) -> Co
     return Connection(address, VPort(3, vport), 1, 0.0)
 
 
-def calls(database: Database) -> app._Calls:
-    return app._Calls(Dispatcher([]), database.players)
+def calls(database: Database, matchmaking: Matchmaking | None = None) -> app._Calls:
+    matchmaking = matchmaking or Matchmaking(cross_mode=False)
+    return app._Calls(Dispatcher([]), database.players, matchmaking)
 
 
 def caller(connection: Connection) -> Caller:
@@ -493,6 +768,40 @@ def test_the_name_of_an_identified_connection(given: str, known: bool, expected:
         handler.identified(one)
         assert (caller(one).principal, caller(one).name) == (principal, expected)
         assert one.name == expected
+
+
+@pytest.mark.parametrize(
+    ("reason", "level"),
+    [
+        ("silent", logging.WARNING),
+        ("restarted", logging.WARNING),
+        ("a reply was never acknowledged", logging.WARNING),
+        ("disconnected", logging.INFO),
+        ("the server stopped", logging.INFO),
+    ],
+)
+@pytest.mark.parametrize("in_session", [True, False])
+def test_how_a_departure_is_logged(
+    caplog: pytest.LogCaptureFixture, reason: str, level: int, in_session: bool
+) -> None:
+    caplog.set_level(logging.INFO, "acb")
+    matchmaking = Matchmaking(cross_mode=False)
+    player = OnlinePlayer(65536, "testplayer1", [], Url("prudp", {}), lambda _: False)
+    with closing(Database(None)) as database:
+        handler = calls(database, matchmaking)
+        one = connection(15)
+        handler.opened(one)
+        caller(one).player = player
+        matchmaking.arrive(player)
+        if in_session:
+            matchmaking.sessions.create(player, v1_00.BUILD, 1, LISTED)
+        caplog.clear()
+        handler.closed(one, reason)
+    assert matchmaking.players.find(65536) is None
+    assert list(matchmaking.sessions) == []
+    shown = [(r.levelno, r.getMessage()) for r in caplog.records if r.name == "acb.app"]
+    text = f"player 65536 is gone, {reason}: sessions ended [1], left []"
+    assert shown == ([(level, text)] if in_session else [])
 
 
 # What stops a start
