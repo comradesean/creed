@@ -390,6 +390,8 @@ def test_bad_packets_are_reported() -> None:
     assert rebuild([wrong_sum]) == ([REPLY], [Cause.BAD_CHECKSUM])  # still used
     short = Datagram(0, IN, "peer:1", good.data[:-3])
     assert rebuild([short]) == ([], [Cause.BAD_PACKET])
+    no_method = struct.pack("<IB", 1, 0x8B)  # a request that stops after its protocol
+    assert rebuild([packet(IN, no_method)]) == ([], [Cause.BAD_CALL])
 
 
 def test_the_packets_before_a_bad_tail_are_used() -> None:
@@ -397,8 +399,6 @@ def test_the_packets_before_a_bad_tail_are_used() -> None:
     replay = Replay([Datagram(0, IN, "peer:1", good.data + tail)])
     assert [call.envelope for call in replay] == [REQUEST]
     assert [(p.cause, p.size) for p in replay.problems] == [(Cause.BAD_PACKET, len(tail))]
-    no_method = struct.pack("<IB", 1, 0x8B)  # a request that stops after its protocol
-    assert rebuild([packet(IN, no_method)]) == ([], [Cause.BAD_CALL])
 
 
 def test_a_resent_call_counts_once_until_a_syn() -> None:

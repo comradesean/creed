@@ -714,7 +714,8 @@ the same shape when one player hosts a private match: the host's `CreateSession`
 session, and then the friend's client asks this server nothing further about it — no
 `SearchSessions` for that mode and type, no `GetSession`, no `RequestProbeInitiation`, no
 `AddParticipants`. `GetSession` was recorded here as never called in any log or capture; one log
-holds two calls of it, of another run ([port note](../research/notes/2026-12-24-message-port.md)); `SearchSessions` is the only discovery method a client has ever used, and decoding every
+holds two calls of it, of another run ([port note](../research/notes/2026-12-24-message-port.md)); `SearchSessions` is the only
+discovery method they used, and decoding every
 `GameSession.7` body in `ref/captures/*-rdv.acbcap` shows `AttrSessionType` is always 0 or 1 and
 never the 2 a private match carries. A verdict reached with no server call to blame is a verdict
 about the client.

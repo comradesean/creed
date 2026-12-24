@@ -423,8 +423,9 @@ second rung actually does: **it is not a widening at all**. `[+4] = −1` makes 
 around them. The widening happens in one step, at rung 3, which drops banding entirely.
 
 The wire agrees independently: bytes `+1` and `+2` are zero in all four entries, so the plan never
-emits `0x67` or the country attribute `0x68` — and no search this server has logged has ever carried
-either. Two records taken by completely different means, agreeing field for field.
+emits `0x67` or the country attribute `0x68` — and no 01.05 search this server has logged has ever
+carried either. (1.0 does search on `0x67`: 967 of 2,815 captured searches carry it, see the
+[port note](../research/notes/2026-12-24-message-port.md).) Two records taken by completely different means, agreeing field for field.
 
 ### Where the plan comes from — this server sends it
 
@@ -465,8 +466,8 @@ descriptor:
 | `LevelRangeMinus` | word `+4` | lower bound is `band − this` |
 | `LevelRangePlus` | word `+8` | upper bound is `band + this` |
 
-Every served step sets `Language="false"` and `Region="false"`, which is exactly why no search this
-project has captured has ever carried `0x67` or `0x68`.
+Every served step sets `Language="false"` and `Region="false"`, which is exactly why no 01.05
+search has ever carried `0x67` or `0x68`. 1.0 does not read these steps, and does send `0x67`.
 
 **How it was found (2026-08-25).** A write breakpoint on the plan stopped in a routine holding
 `GBrick_Matchmaking` on its stack, in a family of functions at `0x1713b10`–`0x1713f60` operating on a
