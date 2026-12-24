@@ -542,6 +542,21 @@ def test_statistics_for_nobody_are_the_callers(menu: Menu) -> None:
     assert player.statistics[0].parts[0].value == number(1000)
 
 
+def test_a_caller_without_a_name_is_looked_up(menu: Menu) -> None:
+    principal = menu.sign_in()
+    menu.caller.name = ""
+    request = ReadPlayerStats(queries=[StatQuery(statistic=1, parts=[1])])
+    [player] = menu.ask(request, ReadPlayerStatsReply).containers
+    assert (player.principal, player.player_name) == (principal, "testplayer1")
+    assert player.statistics[0].parts[0].value == number(1000)
+
+
+def test_statistics_for_a_caller_nobody_knows(menu: Menu) -> None:
+    request = ReadPlayerStats(queries=[StatQuery(statistic=1, parts=[1])])
+    [player] = menu.ask(request, ReadPlayerStatsReply).containers
+    assert (player.principal, player.player_name) == (0, "Player")
+
+
 def test_statistics_of_others(menu: Menu) -> None:
     other = menu.sign_in("testplayer2")
     menu.sign_in("testplayer1")

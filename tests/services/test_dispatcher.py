@@ -8,7 +8,8 @@ from acb.builds import v1_00
 from acb.builds.all import ALL_BUILDS, UNIDENTIFIED, build_for_archive
 from acb.messages.localization import SetLocaleCode, SetLocaleCodeReply
 from acb.messages.nat_traversal import InitiateProbe
-from acb.messages.privileges import ActivateKey, GetPrivileges, GetPrivilegesReply
+from acb.messages.persistent_store import GetItem
+from acb.messages.privileges import GetPrivileges, GetPrivilegesReply
 from acb.messages.secure import Register, RegisterEx, RegisterReply
 from acb.messages.ubi_account import LinkAccount, LinkAccountReply
 from acb.messages.virgin import SendInformation, SendInformationReply
@@ -149,10 +150,10 @@ def test_an_unknown_call_is_logged_with_its_body(
 def test_a_call_without_a_handler_is_logged_with_its_body(
     dispatcher: Dispatcher, caller: Caller, caplog: pytest.LogCaptureFixture
 ) -> None:
-    assert not dispatcher.handles(ActivateKey)
-    body = ActivateKey(unique_key="k", locale_code="en").encode()
-    assert ask(dispatcher, caller, ActivateKey, body) == error(ActivateKey)
-    assert "ActivateKey" in caplog.text
+    assert not dispatcher.handles(GetItem)
+    body = GetItem(name="a file").encode()
+    assert ask(dispatcher, caller, GetItem, body) == error(GetItem)
+    assert "GetItem" in caplog.text
     assert body.hex() in caplog.text
 
 
@@ -203,7 +204,7 @@ def test_what_is_no_call_is_logged_and_not_answered(
     assert f"{len(data)} bytes that are no call" in caplog.text
 
 
-@pytest.mark.parametrize("protocol", [0x0A, 0x0B, 0x1D])
+@pytest.mark.parametrize("protocol", [0x0A, 0x0B, 0x19, 0x1D, 0x23])
 @pytest.mark.parametrize("method", [1, 2, 3, 4, 77])
 def test_of_a_secret_protocol_only_the_size_is_logged(
     dispatcher: Dispatcher,

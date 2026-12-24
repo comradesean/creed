@@ -52,7 +52,8 @@ class PlayersService(Service):
             _log.warning("%s asks for statistics of %d parts in all", caller, total)
             raise CallRefused(ACCESS_DENIED)
         now = Moment.from_datetime(datetime.now(UTC))
-        names = names or [caller.name or "Player"]
+        if not names:
+            names = [caller.name or self._players.name_of(caller.principal) or "Player"]
         return ReadPlayerStatsReply(
             containers=[self._container(name, queries, caller, now) for name in names]
         )

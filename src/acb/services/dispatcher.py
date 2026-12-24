@@ -31,8 +31,17 @@ SUCCESS = 0x00010001
 #: reply forever, so there always is one.
 ACCESS_DENIED = 0x80010009
 
-#: Their calls hold names, tickets and passwords: of these only sizes are logged.
-_SECRET = frozenset({Protocol.AUTHENTICATION, Protocol.SECURE, Protocol.UBI_ACCOUNT_MANAGEMENT})
+#: Their calls hold passwords, tickets or codes to redeem: of these only sizes are logged.
+#: tests/services/test_secrets.py finds a message class that needs its protocol here.
+_SECRET = frozenset(
+    {
+        Protocol.AUTHENTICATION,
+        Protocol.SECURE,
+        Protocol.ACCOUNT_MANAGEMENT,
+        Protocol.UBI_ACCOUNT_MANAGEMENT,
+        Protocol.PRIVILEGES,
+    }
+)
 
 _MARK = "_acb_handles"
 _MOST_FRAMES = 20

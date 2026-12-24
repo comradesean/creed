@@ -87,7 +87,9 @@ DIFFERENCES: dict[type[Reply], dict[str, str]] = {
         "privileges[].description": _GRANTED,
     },
     LookupSceNpIdsReply: {
-        "npids": "the Go server knew no names on the secure port until 15771df: always empty",
+        # The replies since 2026-08-12 are empty. Four of 2026-08-11 hold one entry, in what looks
+        # like an older encoding: see KNOWN_BAD_REPLIES in tests/messages/test_replay.py.
+        "npids": "the Go server knew no names on the secure port until 15771df",
     },
     GetAccountReply: {
         "account.username": _ACCOUNT,
