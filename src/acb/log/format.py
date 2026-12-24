@@ -52,8 +52,11 @@ def as_line(entry: Mapping[str, object]) -> str:
     who = []
     if connection := entry.get("connection"):
         who.append(f"#{connection}")
+    # The first that is known is enough here. The file has all of them.
     if player := entry.get("player"):
         who.append(_name(str(player)))
+    elif known := entry.get("principal") or entry.get("address"):
+        who.append(str(known))
     line = f"{when:%H:%M:%S}.{when.microsecond // 1000:03d} {entry['level']!s:7} "
     line += "  ".join([f"{entry['area']!s:11}", *([" ".join(who)] if who else []), ""])
     return _one_line(line + str(entry["text"]))
@@ -93,7 +96,8 @@ def _error_of(record: logging.LogRecord) -> tuple[str, str]:
 
 def _name(player: str) -> str:
     """A player's name, in quotes if it could look like another part of the line."""
-    if _SIMPLE_NAME.fullmatch(player):
+    # A number would pass for a principal.
+    if _SIMPLE_NAME.fullmatch(player) and not player.isdecimal():
         return player
     escaped = player.replace("\\", r"\\").replace('"', r"\"")
     return f'"{_one_line(escaped)}"'

@@ -80,6 +80,10 @@ def test_an_event_as_a_line(caplog: pytest.LogCaptureFixture) -> None:
         (Who(), "matchmaking  text"),
         (Who(connection=4), "matchmaking  #4  text"),
         (Who(player="testplayer1"), "matchmaking  testplayer1  text"),
+        (Who(4, "192.0.2.1:3074"), "matchmaking  #4 192.0.2.1:3074  text"),
+        (Who(4, "192.0.2.1:3074", "", 65536), "matchmaking  #4 65536  text"),
+        (Who(4, "192.0.2.1:3074", "testplayer1"), "matchmaking  #4 testplayer1  text"),
+        (Who(address="192.0.2.1:3074"), "matchmaking  192.0.2.1:3074  text"),
     ],
 )
 def test_a_line_has_what_is_known_of_who(
@@ -87,6 +91,11 @@ def test_a_line_has_what_is_known_of_who(
 ) -> None:
     EVENTS.warning("a.b", "text", who=who)
     assert as_line(written(caplog)) == f"17:23:01.722 WARNING {shown}"
+
+
+def test_a_line_has_a_principal_without_who(caplog: pytest.LogCaptureFixture) -> None:
+    EVENTS.info("a.b", "text", principal=65536)
+    assert as_line(written(caplog)) == "17:23:01.722 INFO    matchmaking  65536  text"
 
 
 def test_the_text_of_every_area_starts_in_the_same_column(caplog: pytest.LogCaptureFixture) -> None:
@@ -112,6 +121,8 @@ def test_text_from_outside_cannot_fake_a_line(caplog: pytest.LogCaptureFixture) 
         ('a"  b', r'"a\"  b"'),
         ("a\\", r'"a\\"'),
         ("#5", '"#5"'),
+        ("65536", '"65536"'),
+        ("192.0.2.1:3074", '"192.0.2.1:3074"'),
         ("a\n", r'"a\n"'),
         ("\u00e9", r'"\xe9"'),
     ],
