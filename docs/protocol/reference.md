@@ -921,7 +921,7 @@ host's addresses.
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `key` | SessionKey | hypothesis | request encoder 0x14a2a60; internal/services/gamesession.go; never captured |
+| `key` | SessionKey | confirmed | writer 0x14a6320, which writes it as LeaveSession 0x14a6e08 does; log acbserver-20260824-070907, where it named a live session; never captured |
 
 Reply: `GetSessionReply`
 

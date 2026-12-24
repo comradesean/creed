@@ -11,7 +11,10 @@ from acb.wire import U32, DateTime, List, Nested, Record, StationUrl, String
 _RESULT = "decoder 0x14a3608; capture 20260823-052809-rdv"
 _PROPERTIES = "addAttribute 0x15bd208"
 _INVITATION = "internal/services/gamesession.go and ref/acb-rdv; never captured or logged"
-_GET = "request encoder 0x14a2a60; internal/services/gamesession.go; never captured"
+_GET = (
+    "writer 0x14a6320, which writes it as LeaveSession 0x14a6e08 does; log "
+    "acbserver-20260824-070907, where it named a live session; never captured"
+)
 _GET_REPLY = "decoder 0x14a3608, as for a search result; never captured"
 
 
@@ -88,7 +91,7 @@ class GetSession(Request, protocol=Protocol.GAME_SESSION, method=6):
     """In no capture, but our server logged it twice. A search result already carries the
     host's addresses."""
 
-    key = Nested(SessionKey, evidence=_GET, meaning="hypothesis")
+    key = Nested(SessionKey, evidence=_GET)
 
 
 class GetSessionReply(Reply, to=GetSession):
