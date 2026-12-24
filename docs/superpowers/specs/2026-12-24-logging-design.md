@@ -1,6 +1,7 @@
 # Logging: design
 
-Status: waits for the owner's approval. It belongs between step 3 and live test 2 of the
+Status: decided on 2026-12-24; the owner left the choice to us. It belongs between step 3 and live
+test 2 of the
 [rewrite](2026-12-24-python-rewrite-design.md).
 
 ## Why
