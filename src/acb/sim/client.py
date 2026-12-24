@@ -5,8 +5,10 @@ that code, they would share its mistakes. It forgives nothing. What the game dis
 discards without a word, and where the game would wait forever a call fails.
 
 What was not in the notes comes from our captures: the flags of each packet, and that a repeated
-fragment is acknowledged again. So does the answer to a call of the server's own, an empty reply. No
-captured call came twice. That it is then answered twice, but counts once, is our choice.
+fragment is acknowledged again. So does the answer to a call of the server's own, an empty reply.
+Two rules about such calls are our choice. One that comes twice is answered twice but counts once:
+no captured one did. One in a reliable packet fails: all 772 captured ones were small packets, and
+what the game does with another is not known.
 
 What it leaves out:
 
@@ -171,6 +173,11 @@ class SimulatedClient:
     @property
     def vport(self) -> int:
         return self._vport.port
+
+    @property
+    def not_handed_out(self) -> list[ServerRequest]:
+        """The calls of the server that nobody asked for with `next_call`."""
+        return list(self._not_handed_out)
 
     def _start_again(self) -> None:
         self._problem = None
@@ -378,7 +385,7 @@ class SimulatedClient:
         elif packet.sequence >= self._next_small:
             self._next_small = packet.sequence + 1
             self._acknowledge(packet)
-            self._take_message(self._unsealed(packet))
+            self._take_message(self._unsealed(packet), reliable=False)
 
     def _acknowledged(self, packet: Packet) -> None:
         key = packet.type, packet.sequence
@@ -416,16 +423,19 @@ class SimulatedClient:
         if packet.part == 0:
             message = b"".join(self._pieces)
             self._pieces.clear()
-            self._take_message(message)
+            self._take_message(message, reliable=True)
 
-    def _take_message(self, message: bytes) -> None:
+    def _take_message(self, message: bytes, *, reliable: bool) -> None:
         try:
             envelope = decode_envelope(message)
         except DecodeError as error:
             self._end(ScenarioFailed(f"the server sent {len(message)} bytes, no reply: {error}"))
             return
         if isinstance(envelope, RequestEnvelope):
-            self._take_call(envelope)
+            if reliable:
+                self._end(ScenarioFailed("the server made a call in a reliable packet"))
+            else:
+                self._take_call(envelope)
             return
         if not 0 < envelope.call_id <= self._call_id:
             self._end(ScenarioFailed("the server sent a message that answers no call"))

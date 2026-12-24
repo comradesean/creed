@@ -36,7 +36,7 @@ the package ([below](#the-python-package)), from the repository folder:
 
 At 20 % loss a `simulate` run fails by chance about once in 1,300 runs, and with `--players 2`, where
 three players sign in, about once in 550. On a server given by `--server`, nobody else may have a public
-match of mode 4 meanwhile.
+match of mode 4 meanwhile, or of any mode if `cross_mode_matchmaking` is on.
 
 ## Status
 

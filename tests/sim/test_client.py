@@ -540,6 +540,7 @@ def push(
     *,
     body: bytes | None = None,
     method: int | None = None,
+    flags: Flag = SMALL,
 ) -> None:
     """Send a call to the client, which has connected."""
     connect = server.packets(PacketType.CONNECT)[-1]
@@ -549,7 +550,7 @@ def push(
         request.method if method is None else method,
         request.encode() if body is None else body,
     )
-    server.send(server.data(connect, sequence, envelope.encode()))
+    server.send(server.data(connect, sequence, envelope.encode(), flags=flags))
 
 
 def acknowledge(server: Server, packet: Packet) -> None:
@@ -565,6 +566,7 @@ def test_a_call_of_the_server_is_acknowledged_answered_and_handed_out() -> None:
         assert await early == probe(1)
         # Those that nobody waited for are kept, in their order.
         await until(lambda: len(server.packets(PacketType.DATA)) == 3)
+        assert client.not_handed_out == [probe(2), probe(3)]
         assert [await client.next_call(InitiateProbe) for _ in range(2)] == [probe(2), probe(3)]
         assert server.acknowledged() == [(1, 0), (2, 0), (3, 0)]
         replies = server.packets(PacketType.DATA)
@@ -572,6 +574,7 @@ def test_a_call_of_the_server_is_acknowledged_answered_and_handed_out() -> None:
             ReplyEnvelope(InitiateProbe.protocol, number, InitiateProbe.method, b"")
             for number in (1, 2, 3)
         ]
+        assert client.not_handed_out == []
         # They share the counter of the requests, as in the captures.
         assert [reply.sequence for reply in replies] == [2, 3, 4]
         assert {reply.flags for reply in replies} == {Flag.RELIABLE | Flag.NEED_ACK}
@@ -641,7 +644,9 @@ def test_a_call_is_not_taken_for_an_answer() -> None:
     play(reply, test)
 
 
-@pytest.mark.parametrize("fault", ["cut off", "too long", "unknown", "a client's", "same number"])
+@pytest.mark.parametrize(
+    "fault", ["cut off", "too long", "unknown", "a client's", "same number", "reliable"]
+)
 def test_a_call_that_the_game_could_not_read_fails(fault: str) -> None:
     async def test(server: Server, client: SimulatedClient) -> None:
         whole = probe(1).encode()
@@ -656,6 +661,8 @@ def test_a_call_that_the_game_could_not_read_fails(fault: str) -> None:
                 push(server, 1, 1, probe(1), method=99)
             case "a client's":
                 push(server, 1, 1, RequestProbeInitiation(target_urls=[]))
+            case "reliable":
+                push(server, 1, 1, probe(1), flags=RELIABLE)
             case _:
                 push(server, 1, 1, probe(1))
                 assert await waiting == probe(1)

@@ -3,7 +3,8 @@
 The session calls and their order are those of our captures: the host creates, adds itself,
 publishes its addresses and adds the guest, and a successor migrates, publishes, updates and removes
 the old host (20260823-095535-rdv). What the third player does is ours, to see the match as a
-stranger does.
+stranger does. That `AbandonSession` does anything is not shown: the old host is out by then, and
+the guest ends the session with its goodbye.
 
 Everything is judged by what the clients are told, as the server may be another one. A failure is a
 `ScenarioFailed` that names the call.
@@ -255,11 +256,20 @@ async def play_match(
         await match.abandon(host)
         await match.find(third)
 
-        await guest.client.close()
+        await _say_goodbye(guest)
         await find_nothing(third, mode)
-        await host.client.close()
-        await third.client.close()
+        await _say_goodbye(host)
+        await _say_goodbye(third)
     report(f"simulated: {host.name} and {guest.name} shared a match, and nothing is left of it")
+
+
+async def _say_goodbye(player: Player) -> None:
+    """Only the host is called, and only once. A call that comes again under its number is no second
+    one, so a lost acknowledgement does not matter here. The Go server calls the host twice, once
+    for each address it is asked about, so it does not pass."""
+    for call in player.client.not_handed_out:
+        raise ScenarioFailed(f"{type(call).__name__}: a call that {player.name} should not get")
+    await player.client.close()
 
 
 def _named(name: str, report: Report) -> Report:

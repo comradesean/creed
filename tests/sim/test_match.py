@@ -19,7 +19,10 @@ from acb.capture import stop_event_log
 from acb.config import Config
 from acb.game import GameSession, Sessions
 from acb.messages.game_session import SessionSearchResult
+from acb.messages.nat_traversal import InitiateProbe
 from acb.prudp import Transport
+from acb.services import Caller
+from acb.services.nat_traversal import NatTraversalService
 from acb.sim import client as client_module
 from acb.sim.client import ScenarioFailed
 from acb.sim.link import LossyLink
@@ -230,6 +233,41 @@ def test_a_server_that_sends_no_probe_fails_the_scenario(
     async def test() -> None:
         async with App(config) as server:
             with pytest.raises(ScenarioFailed, match="InitiateProbe: the server did not call"):
+                await play_match(address(server), perfect_links(), print)
+
+    run(test)
+
+
+HOST, GUEST, THIRD = 65536, 65537, 65538  # in the order in which they sign in
+
+
+@pytest.mark.parametrize(
+    ("told", "surprised"),
+    [
+        ((HOST, HOST), "testplayer1"),
+        ((HOST, GUEST), "testplayer2"),
+        ((HOST, THIRD), "testplayer3"),
+        ((HOST, GUEST, THIRD), "testplayer2"),
+    ],
+    ids=["twice", "to the guest too", "to a stranger too", "to everybody"],
+)
+def test_a_probe_that_nobody_should_get_fails_the_scenario(
+    config: Config, monkeypatch: pytest.MonkeyPatch, told: tuple[int, ...], surprised: str
+) -> None:
+    def introduce(
+        self: NatTraversalService, probe: InitiateProbe, principal: int, caller: Caller
+    ) -> None:
+        assert principal == HOST
+        for each in told:
+            original(self, probe, each, caller)
+
+    original = NatTraversalService._introduce
+    monkeypatch.setattr(NatTraversalService, "_introduce", introduce)
+
+    async def test() -> None:
+        async with App(config) as server:
+            problem = f"InitiateProbe: a call that {surprised} should not get"
+            with pytest.raises(ScenarioFailed, match=problem):
                 await play_match(address(server), perfect_links(), print)
 
     run(test)
