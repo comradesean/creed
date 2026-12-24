@@ -12,7 +12,11 @@ then one of
 
 Everything is little endian, as protos/rmc_message.ksy describes. The reply bit shows in
 the game's dispatchers, which compare the method with 0x8001 for method 1 (0x78aec0 in
-title update 01.05). Input that `encode` could not give back byte for byte is refused.
+title update 01.05).
+
+These also read live traffic, so decoding accepts what internal/rmc/message.go accepts:
+any success byte but 1 is an error, the reply bit need not be set, bytes after an error
+are ignored and a small protocol may use the 16-bit form. `encode` writes the usual form.
 """
 
 import struct
@@ -86,8 +90,6 @@ def decode_envelope(data: bytes) -> RequestEnvelope | ReplyEnvelope | ErrorEnvel
     protocol = first & 0x7F
     if protocol == _LONG_PROTOCOL:
         protocol = _read_int(reader, 2)
-        if protocol < _LONG_PROTOCOL:
-            raise DecodeError(f"protocol {protocol:#x} written in the 16-bit form")
     if first & _REQUEST:
         call_id = _read_int(reader, 4)
         method = _read_int(reader, 4)
@@ -96,14 +98,8 @@ def decode_envelope(data: bytes) -> RequestEnvelope | ReplyEnvelope | ErrorEnvel
     if success == 1:
         call_id = _read_int(reader, 4)
         method = _read_int(reader, 4)
-        if not method & _REPLY_METHOD:
-            raise DecodeError(f"reply method {method:#x} lacks the reply bit")
         body = reader.take(reader.remaining)
         return ReplyEnvelope(protocol, call_id, method & ~_REPLY_METHOD, body)
-    if success == 0:
-        code = _read_int(reader, 4)
-        call_id = _read_int(reader, 4)
-        if reader.remaining:
-            raise DecodeError(f"{reader.remaining} bytes after an error")
-        return ErrorEnvelope(protocol, call_id, code)
-    raise DecodeError(f"success byte {success} is neither 0 nor 1")
+    code = _read_int(reader, 4)
+    call_id = _read_int(reader, 4)
+    return ErrorEnvelope(protocol, call_id, code)

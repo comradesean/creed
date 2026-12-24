@@ -99,21 +99,30 @@ def test_a_cut_envelope_is_a_decode_error(
 
 
 @pytest.mark.parametrize(
-    "inner",
+    ("inner", "expected"),
     [
-        # A success byte that is neither 0 nor 1.
-        b"\x0a\x02" + struct.pack("<II", 1, 0x8001),
-        # A reply whose method lacks the reply bit.
-        b"\x0a\x01" + struct.pack("<II", 1, 1),
-        # Bytes after an error.
-        b"\x0a\x00" + struct.pack("<II", 0x80010009, 1) + b"x",
-        # The 16-bit form for a protocol that fits in one byte.
-        b"\xff" + struct.pack("<HII", 0x0A, 1, 1),
+        # Only a success byte of 1 means success.
+        (b"\x0a\x02" + struct.pack("<II", 0x80010009, 5), ErrorEnvelope(0x0A, 5, 0x80010009)),
+        # The reply bit is cleared if present, not required.
+        (b"\x0a\x01" + struct.pack("<II", 5, 7) + b"x", ReplyEnvelope(0x0A, 5, 7, b"x")),
+        # Bytes after an error are ignored.
+        (
+            b"\x0a\x00" + struct.pack("<II", 0x80010009, 5) + b"x",
+            ErrorEnvelope(0x0A, 5, 0x80010009),
+        ),
+        # The 16-bit form is read for a small protocol too.
+        (b"\xff" + struct.pack("<HII", 0x0A, 5, 7), RequestEnvelope(0x0A, 5, 7, b"")),
     ],
 )
-def test_what_would_not_encode_back_is_a_decode_error(inner: bytes) -> None:
-    with pytest.raises(DecodeError):
-        decode_envelope(framed(inner))
+def test_what_the_go_server_accepts(
+    inner: bytes, expected: RequestEnvelope | ReplyEnvelope | ErrorEnvelope
+) -> None:
+    assert decode_envelope(framed(inner)) == expected
+
+
+def test_a_small_protocol_is_written_back_in_the_short_form() -> None:
+    long_form = framed(b"\xff" + struct.pack("<HII", 0x0A, 5, 7))
+    assert decode_envelope(long_form).encode() == framed(b"\x8a" + struct.pack("<II", 5, 7))
 
 
 def test_is_error() -> None:

@@ -191,6 +191,7 @@ def _inflate(data: bytes) -> bytes:
         raise DecodeError(f"bad zlib data: {error}") from error
     if len(plain) > _MAX_PAYLOAD:
         raise DecodeError(f"payload decompresses to more than {_MAX_PAYLOAD} bytes")
-    if not stream.eof or stream.unused_data:
-        raise DecodeError("payload is not exactly one zlib stream")
+    # Anything after the end of the stream is ignored, as the Go server does.
+    if not stream.eof:
+        raise DecodeError("unfinished zlib stream")
     return plain

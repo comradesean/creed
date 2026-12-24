@@ -229,13 +229,17 @@ def test_a_cut_second_packet_is_a_decode_error() -> None:
         b"\x01",
         b"\x01not zlib",
         b"\x01" + zlib.compress(b"cut short" * 20)[:-5],
-        b"\x01" + zlib.compress(b"whole") + b"extra",
     ],
 )
 def test_bad_compressed_data_is_a_decode_error(body: bytes) -> None:
     packet = one(build(PacketType.DATA, rc4(body)))
     with pytest.raises(DecodeError):
         unseal(packet)
+
+
+def test_data_after_the_zlib_stream_is_ignored() -> None:
+    packet = one(build(PacketType.DATA, rc4(b"\x01" + zlib.compress(b"whole") + b"extra")))
+    assert unseal(packet) == b"whole"
 
 
 def test_decompressed_output_is_limited_to_one_mib() -> None:
