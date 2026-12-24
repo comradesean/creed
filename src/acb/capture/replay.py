@@ -52,7 +52,7 @@ class Call:
     """One request, reply or error."""
 
     direction: Direction
-    peer: str
+    peer: str = field(repr=False)  # an address
     envelope: Envelope
     request: RequestEnvelope | None  # what a reply or error answers, if it was recorded
 
@@ -76,7 +76,7 @@ class Problem:
 
     cause: Cause
     direction: Direction
-    peer: str
+    peer: str = field(repr=False)  # an address
     size: int  # bytes concerned
     expected: int | None = None  # length of the whole message, where it is known
 
@@ -88,7 +88,7 @@ class _Message:
     length: int
     part: int = 0
     size: int = 0
-    data: bytearray = field(default_factory=bytearray)
+    data: bytearray = field(default_factory=bytearray, repr=False)
 
     def takes(self, part: int, payload: bytes) -> bool:
         size = self.size + len(payload)
@@ -197,7 +197,8 @@ class _Order:
     """Where the reliable sequence numbers of one port pair have got to."""
 
     next: int | None = None  # None until a reliable packet is seen
-    early: _Item | None = None  # a server's packet, waiting for the one before it
+    # a server's packet, waiting for the one before it
+    early: _Item | None = field(default=None, repr=False)
     unreliable: set[int] = field(default_factory=set)  # the server's, until then
     before_syn: int | None = None  # `next` as the last SYN found it
 

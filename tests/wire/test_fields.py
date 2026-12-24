@@ -140,11 +140,14 @@ def test_a_field_that_needs_arguments_cannot_be_an_element(item: Any) -> None:
         List(item, evidence="test")
 
 
-def test_a_huge_count_is_refused_first() -> None:
-    with pytest.raises(DecodeError, match="count 4294967295"):
-        List(U32, evidence="test").read(Reader(bytes.fromhex("ffffffff")))
-    with pytest.raises(DecodeError, match="count 4294967295"):
-        Map(U32, U32, evidence="test").read(Reader(bytes.fromhex("ffffffff")))
+@pytest.mark.parametrize(
+    "field", [List(U32, evidence="test"), Map(U32, U32, evidence="test")], ids=["list", "map"]
+)
+def test_a_huge_count_is_refused_first(field: Field[Any]) -> None:
+    with pytest.raises(DecodeError, match="count is too large") as caught:
+        field.read(Reader(bytes.fromhex("ffffffff")))
+    # A count read from the wrong place can be part of a name.
+    assert not any(part in str(caught.value) for part in ("4294967295", "17179869180"))
 
 
 def test_text_outside_latin_1_is_an_encode_error() -> None:

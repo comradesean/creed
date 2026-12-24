@@ -17,6 +17,8 @@ title update 01.05).
 These also read live traffic, so decoding accepts what internal/rmc/message.go accepts:
 any success byte but 1 is an error, the reply bit need not be set, bytes after an error
 are ignored and a small protocol may use the 16-bit form. `encode` writes the usual form.
+
+A body can hold a login, so the reprs give only its size: a failing test prints them.
 """
 
 import struct
@@ -36,6 +38,12 @@ class RequestEnvelope:
     method: int
     body: bytes
 
+    def __repr__(self) -> str:
+        return (
+            f"RequestEnvelope(protocol={self.protocol}, call_id={self.call_id}, "
+            f"method={self.method}, body=<{len(self.body)} bytes>)"
+        )
+
     def encode(self) -> bytes:
         header = struct.pack("<II", self.call_id, self.method)
         return _frame(self.protocol, _REQUEST, header + self.body)
@@ -47,6 +55,12 @@ class ReplyEnvelope:
     call_id: int
     method: int  # without the reply bit
     body: bytes
+
+    def __repr__(self) -> str:
+        return (
+            f"ReplyEnvelope(protocol={self.protocol}, call_id={self.call_id}, "
+            f"method={self.method}, body=<{len(self.body)} bytes>)"
+        )
 
     def encode(self) -> bytes:
         header = struct.pack("<BII", 1, self.call_id, self.method | _REPLY_METHOD)

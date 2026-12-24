@@ -14,7 +14,6 @@ from acb.builds import v1_00
 from acb.capture import Call, Direction
 from acb.rmc import (
     CallSet,
-    ErrorEnvelope,
     Protocol,
     Reply,
     ReplyEnvelope,
@@ -35,7 +34,10 @@ Captures = Iterable[tuple[str, list[Call]]]  # by file name
 
 
 def _replay(record: type[Record], body: bytes) -> str | None:
-    """What goes wrong when `body` is read as `record` and written again."""
+    """What goes wrong when `body` is read as `record` and written again.
+
+    The decoded record is never given a name, so no assertion or traceback can show it.
+    """
     try:
         encoded = record.decode(body).encode()
     except DecodeError as error:
@@ -76,6 +78,7 @@ def _check_replies(
     calls: CallSet, captures: Captures, excused: dict[tuple[str, Protocol, int], str]
 ) -> list[str]:
     failures: list[str] = []
+    used: set[tuple[str, Protocol, int]] = set()
     for capture, captured in captures:
         for call in captured:
             envelope = call.envelope
@@ -85,18 +88,32 @@ def _check_replies(
             if request is None:
                 continue
             key = (capture, request.protocol, request.method)
-            if call.direction == Direction.OUTBOUND and key in excused:
-                continue
             reply = calls.reply_to(request)
             if problem := _replay(reply, envelope.body):
+                if call.direction == Direction.OUTBOUND and key in excused:
+                    used.add(key)
+                    continue
                 where = f"{capture} {reply.__name__} (method {envelope.method})"
                 failures.append(f"{where}: {problem}")
+    for capture, protocol, method in sorted(excused.keys() - used):
+        where = f"{capture} {_number(protocol, method)}"
+        failures.append(f"{where}: KNOWN_BAD_REPLIES excuses no failing reply")
     return failures
 
 
 def _number(protocol: int, method: int) -> str:
     name = Protocol(protocol).name if protocol in set(Protocol) else f"{protocol:#04x}"
     return f"{name}/{method}"
+
+
+def _not_captured(expected: set[tuple[Protocol, int]], captured: list[Call]) -> list[str]:
+    """The expected calls of which no request was captured. A reply alone does not show one."""
+    seen = {
+        (call.envelope.protocol, call.envelope.method)
+        for call in captured
+        if isinstance(call.envelope, RequestEnvelope)
+    }
+    return [_number(*call) for call in sorted(expected - seen)]
 
 
 @pytest.fixture(scope="module")
@@ -112,12 +129,7 @@ def test_expected_calls_have_a_class() -> None:
 
 
 def test_expected_calls_were_captured(captured_calls: list[Call]) -> None:
-    seen = {
-        (call.envelope.protocol, call.envelope.method)
-        for call in captured_calls
-        if not isinstance(call.envelope, ErrorEnvelope)
-    }
-    missing = [_number(*call) for call in sorted(EXPECTED_CALLS - seen)]
+    missing = _not_captured(EXPECTED_CALLS, captured_calls)
     assert not missing
 
 
@@ -187,10 +199,26 @@ def test_a_bad_request_is_reported_without_its_contents() -> None:
     ]
 
 
+def test_only_a_request_shows_that_a_call_was_captured() -> None:
+    expected = {(Protocol.SECURE, 1), (Protocol.SECURE, 2)}
+    captured = [_reply(b""), _request(b"", method=2, direction=Direction.OUTBOUND)]
+    assert _not_captured(expected, captured) == ["SECURE/1"]
+
+
+def test_an_entry_that_excuses_nothing_is_reported() -> None:
+    excused = {("a", Protocol.SECURE, 1): "test"}
+    stale = "a SECURE/1: KNOWN_BAD_REPLIES excuses no failing reply"
+    good = _reply(b"\0\0\0\0")
+    assert _check_replies(_MADE_UP, [("a", [good])], excused) == [stale]
+    assert _check_replies(_MADE_UP, [], excused) == [stale]
+    assert _check_replies(_MADE_UP, [("a", [good, _reply(b"")])], excused) == []
+
+
 def test_only_a_reply_of_our_server_can_be_excused() -> None:
     excused = {("a", Protocol.SECURE, 1): "test"}
+    ours = _reply(b"")
     theirs = _reply(b"", direction=Direction.INBOUND)
-    assert _check_replies(_MADE_UP, [("a", [_reply(b"")])], excused) == []
-    assert len(_check_replies(_MADE_UP, [("a", [theirs])], excused)) == 1
-    assert len(_check_replies(_MADE_UP, [("b", [_reply(b"")])], excused)) == 1
-    assert _check_replies(_MADE_UP, [("b", [_reply(b"\0\0\0\0")])], excused) == []
+    assert _check_replies(_MADE_UP, [("a", [ours])], excused) == []
+    assert len(_check_replies(_MADE_UP, [("a", [ours, theirs])], excused)) == 1
+    assert len(_check_replies(_MADE_UP, [("a", [ours]), ("b", [ours])], excused)) == 1
+    assert len(_check_replies(_MADE_UP, [("b", [ours])], {})) == 1

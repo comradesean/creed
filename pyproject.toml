@@ -26,7 +26,8 @@ python_version = "3.12"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # Test files in different folders may share a name.
-addopts = "--import-mode=importlib"
+# The long traceback prints every argument of a test, and they can be captured traffic.
+addopts = "--import-mode=importlib --tb=short"
 
 [tool.ruff]
 include = [

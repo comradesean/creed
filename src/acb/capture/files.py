@@ -28,6 +28,13 @@ class Datagram:
     peer: str
     data: bytes
 
+    def __repr__(self) -> str:
+        # Neither the peer's address nor the contents: a failing test prints this.
+        return (
+            f"Datagram(time_ns={self.time_ns}, direction={self.direction!r}, "
+            f"data=<{len(self.data)} bytes>)"
+        )
+
 
 @dataclass(frozen=True)
 class CaptureFile:

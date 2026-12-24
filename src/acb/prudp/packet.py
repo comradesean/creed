@@ -81,6 +81,13 @@ class Packet:
     raw_payload: bytes  # as it travelled; see `unseal`
     checksum: int  # as received, not verified
 
+    def __repr__(self) -> str:
+        # The payload is only sized: a failing test prints this.
+        shown = ", ".join(
+            f"{name}={value!r}" for name, value in vars(self).items() if name != "raw_payload"
+        )
+        return f"Packet({shown}, raw_payload=<{len(self.raw_payload)} bytes>)"
+
 
 def split(datagram: bytes) -> list[tuple[Packet, bytes]]:
     """Every packet in a datagram, each with its own bytes."""

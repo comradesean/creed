@@ -19,7 +19,6 @@ MAY_USE: dict[str, set[str]] = {
     "storage": set(),
     "web": {"game", "storage", "formats"},
     "formats": set(),
-    # `wire` is not in the design's row, but prudp and rmc raise its DecodeError.
     "capture": {"prudp", "rmc", "wire"},
 }
 # "everything except services"

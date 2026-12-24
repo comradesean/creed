@@ -344,9 +344,8 @@ def _read_count(reader: Reader, element_size: int) -> int:
     """A u32 count, refused before anything is built if the bytes cannot hold it."""
     count = _read_uint(reader, 4)
     if count * element_size > reader.remaining:
-        raise DecodeError(
-            f"count {count} needs at least {count * element_size} bytes, {reader.remaining} left"
-        )
+        # Not the count itself: read from the wrong place, it can be part of a name.
+        raise DecodeError(f"count is too large for the {reader.remaining} bytes left")
     return count
 
 
