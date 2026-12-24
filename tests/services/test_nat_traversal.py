@@ -3,15 +3,10 @@
 import logging
 
 import pytest
-from consoles import Console, Lobby
+from consoles import Console, Lobby, match, messages
 
 from acb.messages import Url
-from acb.messages.common import SessionProperty
 from acb.messages.game_session import (
-    AddParticipants,
-    AddParticipantsReply,
-    CreateSession,
-    CreateSessionReply,
     RegisterUrls,
     RegisterUrlsReply,
     SearchSessions,
@@ -28,9 +23,6 @@ from acb.services import Caller, Session
 DENIED = 0x80010009
 OFFLINE = 65539
 
-#: Public, with eight slots.
-PROPERTIES = {3: 8, 4: 0, 0x65: 7, 0x66: 0, 0x67: 1, 0x6B: 1, 0x6C: 4, 0x6E: 1, 0x70: 0}
-
 
 def url(last: int, port: int) -> Url:
     return Url("prudp", {"address": f"192.0.2.{last}", "port": str(port), "sid": "15", "odd": "1"})
@@ -45,18 +37,6 @@ def request(*principals: int) -> RequestProbeInitiation:
 def probe(console: Console, *principals: int) -> None:
     reply = console.ask(request(*principals), RequestProbeInitiationReply)
     assert reply == RequestProbeInitiationReply()
-
-
-def create(lobby: Lobby) -> None:
-    """A session of the host, with the guest in it too."""
-    properties = [SessionProperty(id=key, value=value) for key, value in PROPERTIES.items()]
-    key = lobby.host.ask(CreateSession(type_id=1, properties=properties), CreateSessionReply).key
-    both = [lobby.host.principal, lobby.guest.principal]
-    lobby.host.ask(AddParticipants(key=key, public_participants=both), AddParticipantsReply)
-
-
-def messages(caplog: pytest.LogCaptureFixture, level: int) -> list[str]:
-    return [record.getMessage() for record in caplog.records if record.levelno == level]
 
 
 def test_a_probe_reaches_the_target(lobby: Lobby) -> None:
@@ -141,7 +121,7 @@ def test_the_port_other_players_get(lobby: Lobby, remap: bool, port: str) -> Non
     probe(lobby.host, lobby.guest.principal)
     assert lobby.guest.pushed == [InitiateProbe(url=url(101, int(port)))]
 
-    create(lobby)
+    match(lobby, {3: 8})  # with room for the one who searches
     assert ports(lobby) == [port, "3074", "3074"]  # the last is the public one
     urls = [url(102, 3074), url(101, 3658)]
     lobby.host.ask(RegisterUrls(urls=urls), RegisterUrlsReply)
@@ -166,7 +146,7 @@ def test_the_port_we_saw_is_not_corrected(lobby: Lobby, remap: bool) -> None:
 def test_registering_again_ends_the_old_session(
     lobby: Lobby, caplog: pytest.LogCaptureFixture
 ) -> None:
-    create(lobby)
+    match(lobby)
     [session] = lobby.matchmaking.sessions
     old = lobby.host.player
     lobby.host.register(url(101, 3658))
@@ -183,7 +163,7 @@ def test_registering_again_ends_the_old_session(
 
 
 def test_a_connection_that_changes_its_player_leaves_no_session(lobby: Lobby) -> None:
-    create(lobby)
+    match(lobby)
     [session] = lobby.matchmaking.sessions
     first = lobby.host.principal
     lobby.host.caller.principal = OFFLINE

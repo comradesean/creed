@@ -4,18 +4,17 @@ import logging
 from dataclasses import replace
 
 import pytest
-from consoles import Console, Lobby
+from consoles import PROPERTIES, Console, Lobby, add, create, listed, match, messages
 
 from acb.builds import GameBuild, v1_00
 from acb.messages import Moment, Url, game_session
-from acb.messages.common import ResultRange, SessionKey, SessionProperty
+from acb.messages.common import ResultRange, SessionKey
 from acb.messages.game_session import (
     AbandonSession,
     AbandonSessionReply,
     AcceptInvitation,
     AcceptInvitationReply,
     AddParticipants,
-    AddParticipantsReply,
     CreateSession,
     CreateSessionReply,
     GetInvitationsReceived,
@@ -49,40 +48,11 @@ NO_PUBLIC_SLOT = 0x80120006
 NO_PRIVATE_SLOT = 0x80120007
 NOT_IN_SESSION = 0x8012000A
 
-#: Public, with two slots, mode 4.
-PROPERTIES = {3: 2, 4: 0, 0x64: 9, 0x65: 7, 0x66: 0, 0x67: 1, 0x6B: 1, 0x6C: 4, 0x6E: 1, 0x70: 0}
 PRIVATE = {3: 0, 4: 2, 0x6E: 2}
 SEARCH = {0x6B: 1, 0x6C: 4, 0x6D: 1, 0x6E: 1, 0x70: 0}
 MISSING = SessionKey(type_id=1, session_id=99)
 OTHER_BUILD = replace(v1_00.BUILD, name="other")
 PUBLISHED = Url("prudp", {"address": "192.0.2.50", "port": "3658"})
-
-
-def listed(properties: dict[int, int]) -> list[SessionProperty]:
-    return [SessionProperty(id=key, value=value) for key, value in properties.items()]
-
-
-def create(console: Console, changes: dict[int, int] | None = None) -> SessionKey:
-    request = CreateSession(type_id=1, properties=listed(PROPERTIES | (changes or {})))
-    return console.ask(request, CreateSessionReply).key
-
-
-def add(
-    console: Console, key: SessionKey, *public: Console, private: tuple[Console, ...] = ()
-) -> None:
-    request = AddParticipants(
-        key=key,
-        public_participants=[one.principal for one in public],
-        private_participants=[one.principal for one in private],
-    )
-    assert console.ask(request, AddParticipantsReply) == AddParticipantsReply()
-
-
-def match(lobby: Lobby) -> SessionKey:
-    """A session with its host and the guest in it."""
-    key = create(lobby.host)
-    add(lobby.host, key, lobby.host, lobby.guest)
-    return key
 
 
 def search(console: Console) -> list[SessionSearchResult]:
@@ -92,10 +62,6 @@ def search(console: Console) -> list[SessionSearchResult]:
 
 def values(result: SessionSearchResult) -> dict[int, int]:
     return {each.id: each.value for each in result.properties}
-
-
-def messages(caplog: pytest.LogCaptureFixture, level: int) -> list[str]:
-    return [record.getMessage() for record in caplog.records if record.levelno == level]
 
 
 def test_every_game_session_call_has_a_handler(lobby: Lobby) -> None:

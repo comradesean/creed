@@ -1,11 +1,20 @@
-"""A lobby: players who are signed in and registered, on one dispatcher."""
+"""A lobby: players who are signed in and registered, on one dispatcher. And their sessions."""
 
 from pathlib import Path
+
+import pytest
 
 from acb.builds import v1_00
 from acb.formats.npticket import TicketChecker, Trust
 from acb.game import Matchmaking, OnlinePlayer
 from acb.messages import Url
+from acb.messages.common import SessionKey, SessionProperty
+from acb.messages.game_session import (
+    AddParticipants,
+    AddParticipantsReply,
+    CreateSession,
+    CreateSessionReply,
+)
 from acb.messages.secure import Register, RegisterReply
 from acb.rmc import (
     ErrorEnvelope,
@@ -18,6 +27,9 @@ from acb.rmc import (
 )
 from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
 from acb.storage import Database
+
+#: Public, with two slots, mode 4.
+PROPERTIES = {3: 2, 4: 0, 0x64: 9, 0x65: 7, 0x66: 0, 0x67: 1, 0x6B: 1, 0x6C: 4, 0x6E: 1, 0x70: 0}
 
 
 class Console:
@@ -87,3 +99,34 @@ class Lobby:
             )
         )
         self.host, self.guest, self.other = (Console(self, number) for number in (1, 2, 3))
+
+
+def listed(properties: dict[int, int]) -> list[SessionProperty]:
+    return [SessionProperty(id=key, value=value) for key, value in properties.items()]
+
+
+def create(console: Console, changes: dict[int, int] | None = None) -> SessionKey:
+    request = CreateSession(type_id=1, properties=listed(PROPERTIES | (changes or {})))
+    return console.ask(request, CreateSessionReply).key
+
+
+def add(
+    console: Console, key: SessionKey, *public: Console, private: tuple[Console, ...] = ()
+) -> None:
+    request = AddParticipants(
+        key=key,
+        public_participants=[one.principal for one in public],
+        private_participants=[one.principal for one in private],
+    )
+    assert console.ask(request, AddParticipantsReply) == AddParticipantsReply()
+
+
+def match(lobby: Lobby, changes: dict[int, int] | None = None) -> SessionKey:
+    """A session with its host and the guest in it."""
+    key = create(lobby.host, changes)
+    add(lobby.host, key, lobby.host, lobby.guest)
+    return key
+
+
+def messages(caplog: pytest.LogCaptureFixture, level: int) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.levelno == level]
