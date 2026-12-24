@@ -33,13 +33,7 @@ class ContactsService(Service):
     def _contact(self, name: str, caller: Caller) -> ContactSession | None:
         principal = self._players.principal_of(name)
         session = None if principal is None else self._sessions.with_player(principal)
-        if (
-            principal is None
-            or session is None
-            or not session.complete
-            or session.build is None
-            or session.build != caller.session.build
-        ):
+        if principal is None or session is None or not session.may_be_told_to(caller.session.build):
             return None
         return ContactSession(
             name=name,  # as the client spelled it, which it compares

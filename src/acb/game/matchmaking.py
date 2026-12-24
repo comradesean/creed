@@ -56,22 +56,18 @@ class Matchmaking:
     ) -> list[GameSession]:
         """The fullest first, then the oldest: the client tries only the first few."""
         wanted = [(each.id, each.value) for each in parameters]
-        if self._cross_mode:
+        # Only of who is online, as `depart` is what forgets a player's searches.
+        if self._cross_mode and self.players.find(caller) is not None:
             mode = dict(wanted).get(SessionAttribute.GAME_MODE, 0)
             # Odd before the player has a session, even from then on: 1 and 2 in 1.0, 3 and 4 in
             # 1.05 (docs/matchmaking.md).
             in_session = query_mode % 2 == 0
             if self._streaks.widened(caller, mode, in_session, self._clock()):
                 wanted = [each for each in wanted if each[0] != SessionAttribute.GAME_MODE]
-        if build is None:
-            return []
         found = [
             session
             for session in self.sessions
-            if session.complete
-            and session.build == build
-            and caller not in session
-            and _matches(session, wanted)
+            if session.may_be_told_to(build) and caller not in session and _matches(session, wanted)
         ]
         found.sort(key=lambda session: len(session.public) + len(session.private), reverse=True)
         return found[:_MOST_RESULTS]

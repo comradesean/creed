@@ -19,7 +19,7 @@ folder instead.
 ## Known limits for this test
 
 - Uplay's overlay does not work. It comes with step 5 of the rewrite.
-- Hosting, joining and searching for matches do not work. They come with step 3.
+- Hosting, joining and searching for matches are not part of this test. Live test 2 covers them.
 - Nothing is kept: players and statistics are gone when the server stops.
 - A new player starts with 1000 XP (the setting `starting_xp`).
 

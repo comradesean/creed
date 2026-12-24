@@ -246,6 +246,15 @@ def test_other_modes_are_not_found_unless_it_is_on(lobby: Lobby) -> None:
     assert [lobby.search(query_mode=mode) for mode in (1, 1, 1, 2)] == [[], [], [], []]
 
 
+def test_the_searches_of_who_is_not_online_are_not_counted() -> None:
+    """Nothing would forget them."""
+    lobby = Lobby(cross_mode=True)
+    lobby.create({0x6C: 12})
+    lobby.search(query_mode=1)
+    lobby.matchmaking.depart(lobby.seeker)
+    assert [lobby.search(query_mode=1) for _ in range(3)] == [[], [], []]
+
+
 def test_nothing_but_the_mode_is_widened() -> None:
     lobby = Lobby(cross_mode=True)
     session = lobby.create({0x6C: 12})

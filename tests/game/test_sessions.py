@@ -1,6 +1,7 @@
 """The life of sessions, without a network."""
 
 import logging
+from dataclasses import replace
 
 import pytest
 
@@ -209,6 +210,19 @@ def test_a_session_without_a_url_is_not_complete(game: Game) -> None:
     session = game.create()
     game.sessions.publish(HOST, [])
     assert not session.complete
+
+
+def test_who_may_be_told_of_a_session(game: Game) -> None:
+    session = game.match()
+    other = replace(v1_00.BUILD, name="other")
+    assert session.may_be_told_to(v1_00.BUILD)
+    assert not session.may_be_told_to(other)
+    assert not session.may_be_told_to(None)
+    session.build = None
+    assert not session.may_be_told_to(None)
+    session.build = v1_00.BUILD
+    game.sessions.leave(session.key, HOST)
+    assert not session.may_be_told_to(v1_00.BUILD)
 
 
 def test_describe_finds_a_session_with_room(game: Game) -> None:

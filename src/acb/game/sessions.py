@@ -92,6 +92,11 @@ class GameSession:
         """Whether it may be handed to a client."""
         return self.host is not None and bool(self.urls) and self.properties.keys() >= _REQUIRED
 
+    def may_be_told_to(self, build: GameBuild | None) -> bool:
+        """Whether a client of this build may be told of it. Builds do not mix, and an unknown one
+        does not match another unknown one."""
+        return self.complete and build is not None and self.build == build
+
     def result(self) -> SessionSearchResult:
         """How a client is told of it. Only for a session that is complete."""
         if self.host is None:
@@ -248,8 +253,8 @@ class Sessions:
     def describe(self, key: SessionKey, build: GameBuild | None) -> GameSession:
         """A session that a client of this build may be told of and that has room."""
         session = self._get(key)
-        # As in a search, builds do not mix. Another build is not even told that it is full.
-        if session.build is None or session.build != build or not session.complete:
+        # Another build is not even told that it is full.
+        if not session.may_be_told_to(build):
             raise UnknownSession
         most_public, most_private = _slots(session)
         if len(session.public) >= most_public and len(session.private) >= most_private:

@@ -289,7 +289,8 @@ not a failure.
 
 1. Quit the game on both and wait two minutes.
 2. Press Ctrl-C in the server's window. The last line must be `... INFO acb.app: server stopped`.
-3. Press Ctrl-C in the second window too. The commands below are typed there, as it knows `$run`.
+3. Press Ctrl-C in the second window too. The commands below are typed there, all in
+   this one window.
 4. RPCS3: copy `RPCS3.log` of both consoles into the newest run folder, as `RPCS3-A-end.log` and
    `RPCS3-B-end.log`.
 5. Put the saved settings back. If there were none, delete `acb.toml` instead.
