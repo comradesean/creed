@@ -1,0 +1,360 @@
+"""`App`: starts all parts of the server and stops them again."""
+
+import asyncio
+import errno
+import logging
+import signal
+import time
+import traceback
+from collections import deque
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AsyncExitStack, contextmanager
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from types import TracebackType
+from typing import Self
+
+from acb.builds.all import ALL_BUILDS
+from acb.capture import RunFolder, TrafficLog, start_event_log, stop_event_log
+from acb.config import Config
+from acb.formats.npticket import BadTicket, TicketChecker, Trust
+from acb.formats.settings_archive import build_settings_archive
+from acb.prudp import Address, Connection, TicketOffice, Transport, UdpPort
+from acb.services import Caller, Dispatcher, SecureServer, Session, menu_services
+from acb.services.account import AccountService
+from acb.storage import Database, Players, StorageError
+from acb.web import PATH, HttpListener, Route, online_config, online_config_route
+
+_TICK = 0.1  # seconds between two calls of `Transport.tick`
+# Datagrams that wait for the event loop. Beyond it the oldest is dropped, as a full socket
+# would do, and the client sends it again.
+_MOST_WAITING = 1024
+
+_log = logging.getLogger("acb.app")
+
+
+class StartError(Exception):
+    """The server cannot start; the message says why, in one line."""
+
+
+# What a start needs. `check` tries each of these too.
+
+
+def settings_archives(config: Config) -> dict[str, bytes]:
+    """The settings archive of every build, by the name the game asks for."""
+    archives = {}
+    for build in ALL_BUILDS:
+        folder = config.assets / "gamesettings" / Path(build.settings_archive).stem
+        try:
+            archives[build.settings_archive] = build_settings_archive(folder)
+        except (OSError, ValueError) as error:
+            raise StartError(
+                f"server.assets: no settings archive from {folder}: {_reason(error)}"
+            ) from error
+    return archives
+
+
+def privacy_text(config: Config) -> str:
+    """The privacy statement. Without the file there is none, which is no error."""
+    path = config.assets / "privacy.txt"
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+        AccountService(text)  # refuses one that does not fit
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError) as error:
+        raise StartError(f"server.assets: {path}: {_reason(error)}") from error
+    return text
+
+
+def ticket_checker(config: Config) -> TicketChecker:
+    try:
+        return TicketChecker(Trust(config.ticket_trust), config.assets / "ticket_public.pem")
+    except BadTicket as error:
+        raise StartError(f"server.ticket_trust: {error}") from error
+
+
+def open_udp(
+    config: Config, setting: str, tap: Callable[[bool, Address, bytes], None] | None = None
+) -> UdpPort:
+    """The port that `setting` names, `login_port` or `secure_port`."""
+    port = getattr(config, setting)
+    try:
+        return UdpPort(config.listen, port, pace=config.fragment_pace_ms / 1000, tap=tap)
+    except OSError as error:
+        raise _port_error(config, setting, error) from error
+
+
+def open_http(config: Config, routes: Mapping[str, Route]) -> HttpListener:
+    try:
+        return HttpListener(config.listen, config.http_port, routes)
+    except OSError as error:
+        raise _port_error(config, "http_port", error) from error
+
+
+def _port_error(config: Config, setting: str, error: OSError) -> StartError:
+    where = f"{config.listen} port {getattr(config, setting)}"
+    name = "server.listen" if error.errno == errno.EADDRNOTAVAIL else f"server.{setting}"
+    return StartError(f"{name}: cannot listen on {where}: {_reason(error)}")
+
+
+def _reason(error: Exception) -> str:
+    """Without the error number and the path that `str` adds to an `OSError`."""
+    return (isinstance(error, OSError) and error.strerror) or str(error)
+
+
+class App:
+    """The whole server, while its `async with` block runs.
+
+    Entering raises `StartError`, and then nothing is left open.
+    """
+
+    #: The ports in use, also if the settings say 0.
+    login_port: int
+    secure_port: int
+    http_port: int
+    #: Where this run's logs are.
+    run_folder: Path
+
+    def __init__(self, config: Config) -> None:
+        self._config = config
+        self._parts: AsyncExitStack[bool | None] = AsyncExitStack()
+        self._started = False
+
+    async def __aenter__(self) -> Self:
+        async with AsyncExitStack() as parts:
+            self._start(parts)
+            self._parts = parts.pop_all()
+        return self
+
+    async def __aexit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        trace: TracebackType | None,
+    ) -> None:
+        await self._parts.__aexit__(kind, error, trace)
+
+    def _start(self, parts: AsyncExitStack[bool | None]) -> None:
+        """Everything put in `parts` is closed in reverse, whether or not the start succeeds."""
+        config = self._config
+        self._open_logs(parts)
+        try:
+            self._open_parts(parts)
+        except StartError as error:
+            # For the file. The command prints the error itself.
+            _log.debug("the server did not start: %s", error)
+            raise
+        _log.info(
+            "server started: login on UDP %d, secure server on UDP %d, HTTP on %d; "
+            "listening on %s, the game is told %s; logs in %s",
+            self.login_port,
+            self.secure_port,
+            self.http_port,
+            config.listen,
+            config.address,
+            self.run_folder,
+        )
+        self._started = True
+        _log.warning("players and statistics are not kept: they are gone when the server stops")
+
+    def _open_logs(self, parts: AsyncExitStack[bool | None]) -> None:
+        config = self._config
+        try:
+            self.run_folder = RunFolder.create(config.runs, now=datetime.now()).path
+            parts.callback(stop_event_log)
+            start_event_log(self.run_folder, config.log_level)
+            parts.callback(self._log_end)
+        except OSError as error:
+            raise StartError(f"server.runs: no logs in {config.runs}: {_reason(error)}") from error
+
+    def _open_parts(self, parts: AsyncExitStack[bool | None]) -> None:
+        config = self._config
+        archives = settings_archives(config)
+        privacy = privacy_text(config)
+        checker = ticket_checker(config)
+        tap = None
+        if config.traffic_log:
+            path = self.run_folder / "traffic.acbcap"
+            try:
+                traffic = TrafficLog(path)
+            except OSError as error:
+                raise StartError(f"server.traffic_log: {path}: {_reason(error)}") from error
+            parts.callback(traffic.close)
+            tap = traffic.record
+        try:
+            database = Database(None)
+        except StorageError as error:
+            raise StartError(str(error)) from error
+        parts.callback(database.close)
+
+        login = open_udp(config, "login_port", tap)
+        parts.callback(login.close)
+        secure = open_udp(config, "secure_port", tap)
+        parts.callback(secure.close)
+        self.login_port, self.secure_port = login.number, secure.number
+        route = online_config_route(online_config(config.address, self.login_port))
+        http = open_http(config, {PATH: route})
+        parts.callback(http.stop)
+        self.http_port = http.port
+
+        # One for both ports: a ticket from the login port is shown at the other.
+        tickets = TicketOffice()
+        dispatcher = Dispatcher(
+            menu_services(
+                database=database,
+                secure_server=SecureServer(config.address, self.secure_port),
+                issue_ticket=tickets.issue,
+                checker=checker,
+                archives=archives,
+                privacy=privacy,
+                starting_xp=config.starting_xp,
+                remap_peer_port=config.peer_port_remap,
+            )
+        )
+        ports = []
+        for udp in (login, secure):
+            transport = Transport(
+                _Calls(dispatcher, database.players),
+                udp,
+                address=config.address,
+                port=udp.number,
+                tickets=tickets,
+                enforce=config.ticket_trust == Trust.ENFORCE,
+            )
+            port = _Port(udp, transport, asyncio.get_running_loop())
+            parts.callback(port.close)
+            ports.append(port)
+        parts.push_async_callback(_cancel, asyncio.create_task(_tick(ports)))
+        for port in ports:
+            port.start()
+        http.start()
+
+    def _log_end(self) -> None:
+        if self._started:
+            _log.info("server stopped")
+
+
+class _Port:
+    """Brings the datagrams of one UDP port from its receiver thread to the event loop, where
+    its `Transport` runs, and with it the services and the database."""
+
+    def __init__(self, udp: UdpPort, transport: Transport, loop: asyncio.AbstractEventLoop) -> None:
+        self._udp = udp
+        self._transport = transport
+        self._loop = loop
+        self._waiting: deque[tuple[bytes, Address]] = deque(maxlen=_MOST_WAITING)
+
+    def start(self) -> None:
+        self._udp.start(self._deliver)
+
+    def close(self) -> None:
+        self._udp.close()
+        self._waiting.clear()  # calls of `_take` may still come, and find nothing
+
+    def _deliver(self, data: bytes, address: Address) -> None:
+        # Not as an argument of the callback, which asyncio shows in its error messages.
+        self._waiting.append((data, address))
+        self._loop.call_soon_threadsafe(self._take)
+
+    def _take(self) -> None:
+        if self._waiting:
+            data, address = self._waiting.popleft()
+            with _logged_errors("a datagram"):
+                self._transport.receive(data, address, time.monotonic())
+
+    def tick(self) -> None:
+        with _logged_errors("sending again"):
+            self._transport.tick(time.monotonic())
+
+
+async def _tick(ports: list[_Port]) -> None:
+    while True:
+        await asyncio.sleep(_TICK)
+        for port in ports:
+            port.tick()
+
+
+async def _cancel(task: asyncio.Task[None]) -> None:
+    task.cancel()
+    await asyncio.wait([task])
+
+
+@contextmanager
+def _logged_errors(what: str) -> Iterator[None]:
+    """Keeps one failure from stopping a port."""
+    try:
+        yield
+    except Exception as error:  # noqa: BLE001 - the port must go on
+        # Without its message, which may quote what a client sent.
+        trace = "".join(traceback.format_tb(error.__traceback__))
+        _log.error("%s failed: %s\n%s", what, type(error).__name__, trace)
+
+
+@dataclass
+class _Shared:
+    """What the open connections of one address have in common."""
+
+    session: Session
+    connections: int = 0
+
+
+class _Calls:
+    """The `Handler` of one port: knows the `Caller` of each connection, and has its calls
+    answered."""
+
+    def __init__(self, dispatcher: Dispatcher, players: Players) -> None:
+        self._dispatcher = dispatcher
+        self._players = players
+        self._shared: dict[Address, _Shared] = {}
+
+    def opened(self, connection: Connection) -> None:
+        shared = self._shared.setdefault(connection.address, _Shared(Session()))
+        shared.connections += 1
+        connection.context = Caller(connection.address, shared.session)
+
+    def identified(self, connection: Connection) -> None:
+        # Without a ticket there is only a number, and the name is that of the player who has it.
+        if not connection.name:
+            connection.name = self._players.name_of(connection.principal) or ""
+        caller: Caller = connection.context
+        caller.principal, caller.name = connection.principal, connection.name
+
+    def message(self, connection: Connection, data: bytes) -> bytes | None:
+        caller: Caller = connection.context
+        reply = self._dispatcher.answer(data, caller)
+        # After a Login they are known, and the transport logs them.
+        connection.principal, connection.name = caller.principal, caller.name
+        return reply
+
+    def closed(self, connection: Connection, reason: str) -> None:
+        shared = self._shared[connection.address]
+        shared.connections -= 1
+        if not shared.connections:
+            del self._shared[connection.address]
+
+
+async def serve(config: Config) -> None:
+    """Runs the server until Ctrl-C, Ctrl-Break or SIGTERM. Raises like `App`."""
+    stop = asyncio.Event()
+    with _on_signals(stop):
+        async with App(config):
+            await stop.wait()
+
+
+@contextmanager
+def _on_signals(stop: asyncio.Event) -> Iterator[None]:
+    """Sets `stop`, instead of ending the program at once."""
+    loop = asyncio.get_running_loop()
+    names = ("SIGINT", "SIGTERM", "SIGBREAK")  # The last one is only on Windows.
+    numbers = [getattr(signal, name) for name in names if hasattr(signal, name)]
+    earlier = [
+        (number, signal.signal(number, lambda *_: loop.call_soon_threadsafe(stop.set)))
+        for number in numbers
+    ]
+    try:
+        yield
+    finally:
+        for number, handler in earlier:
+            signal.signal(number, handler)

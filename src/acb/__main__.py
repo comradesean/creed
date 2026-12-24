@@ -1,12 +1,17 @@
 """Command line: python -m acb."""
 
 import argparse
+import asyncio
+import io
 import sys
 from pathlib import Path
 
 from acb import docs, evidence
+from acb.app import StartError, serve
 from acb.builds import v1_00
 from acb.capture import Call, Direction, Replay, read_capture
+from acb.check import ERROR, check
+from acb.config import ConfigError, load_config
 from acb.rmc import ErrorEnvelope, Protocol, ReplyEnvelope, RequestEnvelope
 
 
@@ -66,9 +71,41 @@ def _docs(check: bool) -> None:
         sys.exit(f"{docs.REFERENCE} is out of date: run python -m acb docs")
 
 
+def _serve(settings: Path | None) -> None:
+    try:
+        asyncio.run(serve(load_config(settings)))
+    except (ConfigError, StartError) as error:
+        sys.exit(f"error: {error}")
+
+
+def _check(settings: Path | None) -> None:
+    try:
+        lines = check(load_config(settings))
+    except ConfigError as error:
+        sys.exit(f"error: {error}")
+    for line in lines:
+        print(line)
+    if any(line.startswith(ERROR) for line in lines):
+        sys.exit(1)
+    print("the server can start")
+
+
 def main(argv: list[str] | None = None) -> None:
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        # A path may have characters that the console cannot show.
+        sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(prog="python -m acb")
     commands = parser.add_subparsers(dest="command", required=True)
+    settings = argparse.ArgumentParser(add_help=False)
+    settings.add_argument(
+        "--config", type=Path, help="the settings file (default: acb.toml, if there is one)"
+    )
+    commands.add_parser("serve", parents=[settings], help="run the server, until Ctrl-C")
+    commands.add_parser(
+        "check",
+        parents=[settings],
+        help="say what would stop the server from starting; exit 1 if anything would",
+    )
     decode = commands.add_parser(
         "decode",
         help="list the calls in a capture, with their private contents",
@@ -81,10 +118,15 @@ def main(argv: list[str] | None = None) -> None:
     reference = commands.add_parser("docs", help="write the protocol reference from the classes")
     reference.add_argument("--check", action="store_true", help="exit 1 if it is out of date")
     arguments = parser.parse_args(argv)
-    if arguments.command == "docs":
-        _docs(arguments.check)
-    else:
-        _decode(arguments.file, arguments.protocol, arguments.method)
+    match arguments.command:
+        case "serve":
+            _serve(arguments.config)
+        case "check":
+            _check(arguments.config)
+        case "docs":
+            _docs(arguments.check)
+        case _:
+            _decode(arguments.file, arguments.protocol, arguments.method)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,121 @@
+"""`check` says what would stop `serve`, and what the owner should know."""
+
+import socket
+import threading
+from contextlib import closing
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from acb.__main__ import main
+from acb.check import check
+from acb.config import Config
+from acb.prudp import UdpPort
+
+ASSETS = Path(__file__).parents[1] / "runtime" / "assets"
+
+
+@pytest.fixture
+def config() -> Config:
+    """The files in git are enough for a server."""
+    return Config(login_port=0, secure_port=0, http_port=0, assets=ASSETS)
+
+
+def errors(config: Config) -> list[str]:
+    lines = check(config)
+    assert all(line.startswith(("error: ", "note: ")) and "\n" not in line for line in lines)
+    return [line for line in lines if line.startswith("error: ")]
+
+
+@pytest.mark.parametrize("trust", ["off", "log"])
+def test_without_enforcing_anyone_can_log_in(config: Config, trust: str) -> None:
+    [note] = check(replace(config, ticket_trust=trust))
+    assert note.startswith(f'note: server.ticket_trust is "{trust}"')
+    assert "anyone can log in under any name" in note
+
+
+def test_enforcing_does_not_stop_a_foreign_issuer(config: Config) -> None:
+    [note] = check(replace(config, ticket_trust="enforce"))
+    assert note.startswith('note: server.ticket_trust is "enforce"')
+    assert "issuers other than RPCN" in note
+
+
+@pytest.mark.parametrize("trust", ["log", "enforce"])
+def test_a_key_that_is_needed_and_missing(config: Config, tmp_path: Path, trust: str) -> None:
+    found = errors(replace(config, assets=tmp_path, ticket_trust=trust))
+    [line] = [line for line in found if "server.ticket_trust" in line]
+    assert "ticket_public.pem" in line
+
+
+def test_a_missing_settings_tree(config: Config, tmp_path: Path) -> None:
+    [line] = errors(replace(config, assets=tmp_path))
+    assert "server.assets" in line
+    assert "gamesettings_C50049_D50041_S6155" in line
+
+
+def test_a_privacy_text_that_does_not_fit(config: Config, tmp_path: Path) -> None:
+    (tmp_path / "privacy.txt").write_text("x" * 65535, encoding="utf-8")
+    [_, line] = errors(replace(config, assets=tmp_path))
+    assert "server.assets" in line
+    assert "privacy.txt" in line
+
+
+def test_every_port_in_use_is_reported(config: Config) -> None:
+    before = set(threading.enumerate())
+    with (
+        closing(UdpPort("127.0.0.1", 0)) as login,
+        closing(UdpPort("127.0.0.1", 0)) as secure,
+        socket.create_server(("127.0.0.1", 0)) as web,
+    ):
+        taken = replace(
+            config,
+            login_port=login.number,
+            secure_port=secure.number,
+            http_port=web.getsockname()[1],
+        )
+        found = errors(taken)
+        assert len(found) == 3
+        for setting, line in zip(("login_port", "secure_port", "http_port"), found, strict=True):
+            assert f"server.{setting}" in line
+            assert str(getattr(taken, setting)) in line
+    # The same ports, now free: it does not report its own, nor keeps one.
+    assert errors(taken) == []
+    assert errors(taken) == []
+    assert set(threading.enumerate()) == before
+
+
+def write(folder: Path, text: str) -> list[str]:
+    path = folder / "acb.toml"
+    path.write_text(text, encoding="utf-8")
+    return ["check", "--config", str(path)]
+
+
+def test_the_command_fails_only_for_what_stops_the_server(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with (
+        closing(UdpPort("127.0.0.1", 0)) as one,
+        closing(UdpPort("127.0.0.1", 0)) as two,
+        socket.create_server(("127.0.0.1", 0)) as web,
+    ):
+        ports = (one.number, two.number, web.getsockname()[1])
+    login, secure, http = ports
+    text = (
+        f"[server]\nlogin_port = {login}\nsecure_port = {secure}\nhttp_port = {http}\n"
+        f"assets = '{ASSETS}'\n"
+    )
+    main(write(tmp_path, text))
+    assert capsys.readouterr().out.startswith("note: ")
+    assert not (tmp_path / "runs").exists()
+    with pytest.raises(SystemExit) as caught:
+        main(write(tmp_path, text.replace(str(ASSETS), "nothing")))
+    assert caught.value.code == 1
+    assert "error: server.assets" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("command", ["check", "serve"])
+def test_settings_that_cannot_be_read(tmp_path: Path, command: str) -> None:
+    arguments = write(tmp_path, "[server]\nport = 1\n")
+    with pytest.raises(SystemExit, match=r"error: .*acb\.toml.*server\.port"):
+        main([command, *arguments[1:]])

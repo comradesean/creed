@@ -1,0 +1,49 @@
+"""The `check` command: what would stop `serve`, and what the owner should know."""
+
+from collections.abc import Callable
+
+from acb.app import (
+    StartError,
+    open_http,
+    open_udp,
+    privacy_text,
+    settings_archives,
+    ticket_checker,
+)
+from acb.config import Config
+from acb.formats.npticket import Trust
+
+ERROR = "error: "
+NOTE = "note: "
+
+_TRUST_NOTES = {
+    Trust.OFF: "PSN tickets are not checked, so anyone can log in under any name",
+    Trust.LOG: "a PSN ticket with a wrong signature is only logged, so anyone can log in under "
+    "any name",
+    Trust.ENFORCE: "tickets of issuers other than RPCN are admitted unchecked, so a forged one can "
+    "name any player. So far a refused ticket is only logged, and does not stop the login",
+}
+
+
+def check(config: Config) -> list[str]:
+    """The problems found, one line each. Those that begin with `ERROR` would stop `serve`.
+
+    It opens each port for a moment, so a server that is running has its own reported as in use.
+    """
+    attempts: tuple[Callable[[], object], ...] = (
+        lambda: settings_archives(config),
+        lambda: privacy_text(config),
+        lambda: ticket_checker(config),
+        lambda: open_udp(config, "login_port").close(),
+        lambda: open_udp(config, "secure_port").close(),
+        lambda: open_http(config, {}).stop(),
+    )
+    lines = []
+    for attempt in attempts:
+        try:
+            attempt()
+        except StartError as error:
+            lines.append(f"{ERROR}{error}")
+    trust = Trust(config.ticket_trust)
+    lines.append(f'{NOTE}server.ticket_trust is "{trust}": {_TRUST_NOTES[trust]}')
+    return lines
