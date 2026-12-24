@@ -1,8 +1,9 @@
 """Protocol 0x73, AC2RomeLeaderboard: the boards of the single-player timed challenges.
 
 The single-player program (EBOOT 1.0, 0x275abc) registers it. Names and types are its own DDL
-(docs/ddl/EBOOT.ddl.md). Only `SubmitStats` was ever seen, in server logs; the other five lay
-out the DDL as 0x6C and 0x79 do, which was never tried here. No encoder or decoder was read.
+(docs/ddl/EBOOT.ddl.md). Only `SubmitStats` was ever seen, in server logs. The writers of
+methods 1, 3, 4 and 5 were read and agree with the DDL; there is none for 2 and 6, so the
+program cannot send those. The reply decoders (dispatcher 0x705f0) were not read field by field.
 """
 
 from acb.messages.common import ResultRange
@@ -10,7 +11,10 @@ from acb.rmc import Protocol, Reply, Request
 from acb.wire import U32, List, Nested, Record, String
 
 _DDL = "DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; never seen"
-_SUBMIT = "DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; 12 byte bodies in server logs"
+_SUBMIT = "EBOOT 1.0 writer 0x6fff8; DDL; 12 byte bodies in server logs"
+_PLAYER_RANKS = "EBOOT 1.0 writer 0x6fa1c; DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md"
+_COUNT = "EBOOT 1.0 writer 0x73fd4; DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md"
+_RANKS = "EBOOT 1.0 writer 0x74a68; DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md"
 
 
 class StatboardEntry(Record):
@@ -42,6 +46,8 @@ class SubmitStatsReply(Reply, to=SubmitStats):
 
 
 class GetFriendScores(Request, protocol=Protocol.AC2_ROME_LEADERBOARD, method=2):
+    """The 1.0 program holds no writer for it."""
+
     mission_type = U32(evidence=_DDL, meaning="hypothesis")
     friend_ids = List(U32, evidence=_DDL, meaning="hypothesis")
 
@@ -53,8 +59,8 @@ class GetFriendScoresReply(Reply, to=GetFriendScores):
 
 
 class GetPlayerRanks(Request, protocol=Protocol.AC2_ROME_LEADERBOARD, method=3):
-    mission_type = U32(evidence=_DDL, meaning="hypothesis")
-    player_ids = List(U32, evidence=_DDL, meaning="hypothesis")
+    mission_type = U32(evidence=_PLAYER_RANKS)
+    player_ids = List(U32, evidence=_PLAYER_RANKS)
 
 
 class GetPlayerRanksReply(Reply, to=GetPlayerRanks):
@@ -62,7 +68,7 @@ class GetPlayerRanksReply(Reply, to=GetPlayerRanks):
 
 
 class GetRanksCount(Request, protocol=Protocol.AC2_ROME_LEADERBOARD, method=4):
-    mission_type = U32(evidence=_DDL, meaning="hypothesis")
+    mission_type = U32(evidence=_COUNT)
 
 
 class GetRanksCountReply(Reply, to=GetRanksCount):
@@ -71,8 +77,8 @@ class GetRanksCountReply(Reply, to=GetRanksCount):
 
 
 class GetRanks(Request, protocol=Protocol.AC2_ROME_LEADERBOARD, method=5):
-    mission_type = U32(evidence=_DDL, meaning="hypothesis")
-    range = Nested(ResultRange, evidence=_DDL, meaning="hypothesis")
+    mission_type = U32(evidence=_RANKS)
+    range = Nested(ResultRange, evidence=f"{_RANKS}; encoder 0x603c4")
 
 
 class GetRanksReply(Reply, to=GetRanks):
@@ -80,6 +86,8 @@ class GetRanksReply(Reply, to=GetRanks):
 
 
 class GetRanksNearPlayer(Request, protocol=Protocol.AC2_ROME_LEADERBOARD, method=6):
+    """The 1.0 program holds no writer for it."""
+
     mission_type = U32(evidence=_DDL, meaning="hypothesis")
     player_id = U32(evidence=_DDL, meaning="hypothesis")
     count = U32(evidence=_DDL, meaning="hypothesis")

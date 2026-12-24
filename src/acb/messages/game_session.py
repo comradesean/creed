@@ -20,7 +20,7 @@ class SessionSearchResult(Record):
 
     Without a property that the reader at 0x11afd0 looks for, the client crashes (list in
     research/notes/2026-12-24-message-port.md). A result must carry slot counts 3 to 6; a
-    missing one is logged (0x13aa0f4).
+    missing one is logged (in 0x13aa0f4, from 0x13aa7dc on).
     """
 
     key = Nested(SessionKey, evidence=_RESULT)
@@ -70,14 +70,10 @@ class MigrateSession(Request, protocol=Protocol.GAME_SESSION, method=4):
 
 
 class MigrateSessionReply(Reply, to=MigrateSession):
-    """Only our server's reply was captured, and whether the client reads it is unsettled:
-    its dispatcher 0x14a3db0 was never followed for this method."""
+    """The client does read it: the call registers one result (0x14a69bc), and the dispatcher
+    0x14a3db0 decodes it as it decodes `CreateSession`'s."""
 
-    key = Nested(
-        SessionKey,
-        evidence="ref/acb-rdv; capture 20260823-095535-rdv",
-        meaning="hypothesis",
-    )
+    key = Nested(SessionKey, evidence="0x14a4040, decoder 0x14a2b78")
 
 
 class LeaveSession(Request, protocol=Protocol.GAME_SESSION, method=5):
@@ -143,8 +139,8 @@ class RemoveParticipantsReply(Reply, to=RemoveParticipants):
 
 
 class SendInvitation(Request, protocol=Protocol.GAME_SESSION, method=12):
-    """Inferred. Never captured or logged: the game's Invite button sends through PSN
-    (`sceNpBasicSendMessageGui`, docs/services.md) and not this call."""
+    """Inferred. Neither 1.0 program holds a writer for it: the game's Invite button sends
+    through PSN (`sceNpBasicSendMessageGui`, docs/services.md)."""
 
     key = Nested(SessionKey, evidence=_INVITATION, meaning="hypothesis")
     recipients = List(U32, evidence=_INVITATION, meaning="hypothesis")
@@ -156,7 +152,7 @@ class SendInvitationReply(Reply, to=SendInvitation):
 
 
 class GetInvitationsReceived(Request, protocol=Protocol.GAME_SESSION, method=14):
-    """Inferred. Our server holds invitations and pushes none: a recipient learns of one here."""
+    """Inferred, and neither 1.0 program holds a writer for it."""
 
     #: 0 for any.
     session_type = U32(evidence=_INVITATION, meaning="hypothesis")
@@ -169,7 +165,7 @@ class GetInvitationsReceivedReply(Reply, to=GetInvitationsReceived):
 
 
 class AcceptInvitation(Request, protocol=Protocol.GAME_SESSION, method=17):
-    """Inferred. It only clears the invitation: the client still has to ask for the session."""
+    """Inferred, and neither 1.0 program holds a writer for it."""
 
     invitation = Nested(Invitation, evidence=_INVITATION, meaning="hypothesis")
 

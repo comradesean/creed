@@ -1,10 +1,10 @@
 """Protocol 0x79, ACBProxyGameProfile: the link to Project Legacy, a Facebook game.
 
 Single-player only, and sent from title update 01.01 on. Names and types are the program's own
-DDL (docs/ddl/EBOOT.ddl.md); the addresses are from docs/facebook.md, whose section 2 puts all
-below it in version 1.0. No capture holds a call. All nine were seen live through our Go
-handlers, but only `RegisterSaveGame` has a logged body. Every figure in a reply is a lifetime
-total: the game acts only on the rise over the figure in the save.
+DDL (docs/ddl/EBOOT.ddl.md). The addresses are from docs/facebook.md and were checked against
+EBOOT 1.0 (research/notes/2026-12-24-call-audit.md). No capture holds a call. All nine were seen
+live through our Go handlers, but only `RegisterSaveGame` has a logged body. Every figure in a
+reply is a lifetime total: the game acts only on the rise over the figure in the save.
 """
 
 from acb.rmc import Protocol, Reply, Request

@@ -4,7 +4,7 @@ A client publishes the addresses that peers can reach it on, and learns the one 
 """
 
 from acb.rmc import Protocol, Reply, Request
-from acb.wire import U32, AnyData, List, StationUrl
+from acb.wire import U32, AnyData, Bool, List, Record, StationUrl
 
 _DECODER = (
     "Register reply decoder UPlayBrowser.ppu.elf 1.0 0x2eddf0; "
@@ -13,15 +13,9 @@ _DECODER = (
 
 
 class Register(Request, protocol=Protocol.SECURE, method=1):
-    """Not in any capture: the layout is what our Go server reads."""
+    """Not in any capture. All three programs of 1.0 can send it."""
 
-    urls = List(
-        StationUrl,
-        evidence=(
-            "UPlayBrowser.ppu.elf 1.0 0x2d0fcc calls it or RegisterEx; internal/services/secure.go"
-        ),
-        meaning="hypothesis",
-    )
+    urls = List(StationUrl, evidence="mp_scimitar_fin.elf 1.0 count 0x141f694, URLs 0x141f6bc")
 
 
 class RegisterReply(Reply, to=Register):
@@ -43,4 +37,24 @@ class RegisterExReply(RegisterReply, to=RegisterEx):
     pass
 
 
-CALLS = (Register, RegisterEx)
+class ConnectionData(Record):
+    """Read at 0x1416ea0 of the 1.0 multiplayer program."""
+
+    url = StationUrl(evidence="mp_scimitar_fin.elf 1.0 0x1416ec8")
+    connection_id = U32(evidence="mp_scimitar_fin.elf 1.0 0x1416ee0", meaning="hypothesis")
+
+
+class RequestConnectionData(Request, protocol=Protocol.SECURE, method=2):
+    """Never captured or logged. Both 1.0 programs hold a writer; the name is that of its step
+    in the program (`StRequestConnectionData`)."""
+
+    connection_id = U32(evidence="mp_scimitar_fin.elf 1.0 0x141f39c", meaning="hypothesis")
+    principal = U32(evidence="mp_scimitar_fin.elf 1.0 0x141f3b4", meaning="hypothesis")
+
+
+class RequestConnectionDataReply(Reply, to=RequestConnectionData):
+    success = Bool(evidence="mp_scimitar_fin.elf 1.0 0x141c7ac", meaning="hypothesis")
+    connections = List(ConnectionData, evidence="mp_scimitar_fin.elf 1.0 0x141c864, 0x141c920")
+
+
+CALLS = (Register, RequestConnectionData, RegisterEx)

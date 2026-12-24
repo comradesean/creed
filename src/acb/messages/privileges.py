@@ -3,9 +3,10 @@
 from enum import IntEnum
 
 from acb.rmc import Protocol, Reply, Request
-from acb.wire import U32, List, Record, String
+from acb.wire import U32, List, Nested, Record, String
 
 _REPLY = "capture 20260811-190203-rdv; internal/services/privileges.go"
+_GROUP = "EBOOT 1.0 group reader 0x763914, element reader 0x761ee8"
 
 
 class PrivilegeKey(IntEnum):
@@ -31,6 +32,13 @@ class Privilege(Record):
     description = String(evidence=f"{_REPLY}; nothing displays it", meaning="hypothesis")
 
 
+class GroupPrivilege(Record):
+    """A `Privilege` without the key of the collection."""
+
+    id = U32(evidence=_GROUP, meaning="hypothesis")
+    description = String(evidence=_GROUP, meaning="hypothesis")
+
+
 class GetPrivileges(Request, protocol=Protocol.PRIVILEGES, method=1):
     """Refusing it strands the client."""
 
@@ -45,4 +53,35 @@ class GetPrivilegesReply(Reply, to=GetPrivileges):
     privileges = List(Privilege, evidence=_REPLY)
 
 
-CALLS = (GetPrivileges,)
+class PrivilegeGroup(Record):
+    description = String(evidence=_GROUP, meaning="hypothesis")
+    privileges = List(GroupPrivilege, evidence=_GROUP)
+
+
+class ActivateKey(Request, protocol=Protocol.PRIVILEGES, method=2):
+    """Redeems a code. Only the single-player program sends it; never captured or logged. The
+    names are those of Quazal's library in other games."""
+
+    unique_key = String(evidence="EBOOT 1.0 0x76297c", meaning="hypothesis")
+    locale_code = String(evidence="EBOOT 1.0 0x762988", meaning="hypothesis")
+
+
+class ActivateKeyReply(Reply, to=ActivateKey):
+    group = Nested(PrivilegeGroup, evidence="EBOOT 1.0 0x764c38", meaning="hypothesis")
+
+
+class ActivateKeyWithExpectedPrivileges(Request, protocol=Protocol.PRIVILEGES, method=3):
+    """`ActivateKey` when the caller expects certain privileges (EBOOT 1.0 0x762aac)."""
+
+    unique_key = String(evidence="EBOOT 1.0 0x7627a0", meaning="hypothesis")
+    locale_code = String(evidence="EBOOT 1.0 0x7627ac", meaning="hypothesis")
+    expected_privilege_ids = List(
+        U32, evidence="EBOOT 1.0 count 0x7627cc, elements 0x7627fc", meaning="hypothesis"
+    )
+
+
+class ActivateKeyWithExpectedPrivilegesReply(Reply, to=ActivateKeyWithExpectedPrivileges):
+    group = Nested(PrivilegeGroup, evidence="EBOOT 1.0 0x764c38", meaning="hypothesis")
+
+
+CALLS = (GetPrivileges, ActivateKey, ActivateKeyWithExpectedPrivileges)

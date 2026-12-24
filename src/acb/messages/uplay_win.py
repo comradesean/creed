@@ -14,6 +14,8 @@ _ACTION = "UPlayBrowser.ppu.elf 1.0 element reader 0x170710"
 _PLATFORM = "UPlayBrowser.ppu.elf 1.0 element reader 0x170940"
 _LIST = "UPlayBrowser.ppu.elf 1.0 list reader 0x3f898c"
 _LOGGED = "body in a server log, docs/uplay.md"
+_COMPLETED = f"EBOOT 1.0 writer 0x4422b8; {_LOGGED}"
+_ALL_COMPLETED = f"EBOOT 1.0 writer 0x4420b0; {_LOGGED}"
 
 
 class RewardPlatform(Record):
@@ -85,8 +87,8 @@ class GetActionsReply(Reply, to=GetActions):
 class SetActionCompleted(Request, protocol=Protocol.UPLAY_WIN, method=8):
     """The game reports an action as the player earns it. The overlay has no stub for it."""
 
-    action_code = String(evidence=_LOGGED)
-    culture_name = String(evidence=_LOGGED, meaning="hypothesis")
+    action_code = String(evidence=_COMPLETED)
+    culture_name = String(evidence=_COMPLETED, meaning="hypothesis")
 
 
 class SetActionCompletedReply(Reply, to=SetActionCompleted):
@@ -99,8 +101,8 @@ class SetActionsCompleted(Request, protocol=Protocol.UPLAY_WIN, method=9):
     repeats."""
 
     #: "1" to "4".
-    action_codes = List(String, evidence=f"{_LOGGED}; EBOOT 1.0 constants at 0x1c6ab20")
-    culture_name = String(evidence=_LOGGED, meaning="hypothesis")
+    action_codes = List(String, evidence=f"{_ALL_COMPLETED}; constants at 0x1c6ab20")
+    culture_name = String(evidence=_ALL_COMPLETED, meaning="hypothesis")
 
 
 class SetActionsCompletedReply(Reply, to=SetActionsCompleted):

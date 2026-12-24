@@ -2,14 +2,17 @@
 
 from acb.builds.base import GameBuild
 from acb.messages import (
+    account_management,
     authentication,
     contacts,
     game_info,
     game_profile,
     game_session,
     localization,
+    meta_session,
     nat_traversal,
     news,
+    notification,
     persistent_store,
     player_stats,
     privileges,
@@ -17,6 +20,7 @@ from acb.messages import (
     secure,
     single_player_stats,
     sony_np,
+    tracking,
     tracking_ext,
     ubi_account,
     ubi_news,
@@ -48,6 +52,10 @@ BUILD = GameBuild(
         *uplay_win.CALLS,
         *rome_leaderboard.CALLS,
         *game_profile.CALLS,
+        *notification.CALLS,
+        *account_management.CALLS,
+        *tracking.CALLS,
+        *meta_session.CALLS,
     ),
     programs={
         "EBOOT.elf": "d26ad03546e70e81793ded4887f95bcb",

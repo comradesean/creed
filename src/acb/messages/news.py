@@ -63,13 +63,10 @@ class GetChannelsByTypes(Request, protocol=Protocol.NEWS, method=2):
 
 
 class GetChannelsByTypesReply(Reply, to=GetChannelsByTypes):
-    """Only the empty list was captured, so that the elements are `NewsChannel` is untested."""
+    """Only the empty list was captured. The element reader is that of `GetNewsChannel`'s
+    reply."""
 
-    channels = List(
-        NewsChannel,
-        evidence="dispatch 0x13e78b4; docs/services.md, Method 9",
-        meaning="hypothesis",
-    )
+    channels = List(NewsChannel, evidence="list reader 0x1ad2cc4, element reader 0x13e6eb4")
 
 
 class GetNewsHeaders(Request, protocol=Protocol.NEWS, method=8):
@@ -105,9 +102,9 @@ class GetNumberOfNews(Request, protocol=Protocol.NEWS, method=10):
 
 
 class GetNumberOfNewsReply(Reply, to=GetNumberOfNews):
-    #: With 0 the client never asks for headers (0x2e2a64, program not named).
+    #: With 0 the client never asks for headers.
     count = U32(
-        evidence="dispatcher 0x13e78b4, docs/services.md; read at 0x2e2a64, program not named; "
+        evidence="dispatcher 0x13e78b4, docs/services.md; tested at EBOOT 1.0 0x2e2abc; "
         "capture 20260811-191544-rdv"
     )
 

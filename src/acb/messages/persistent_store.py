@@ -3,6 +3,7 @@
 from acb.rmc import Protocol, Reply, Request
 from acb.wire import U32, Bool, Buffer, String
 
+_INSERT = "request writer 0x13da474"
 _WRITER = "request writer 0x13da310"
 
 
@@ -20,4 +21,19 @@ class GetItemReply(Reply, to=GetItem):
     success = Bool(evidence="stub 0x13da43c passes no place for it", meaning="hypothesis")
 
 
-CALLS = (GetItem,)
+class InsertItem(Request, protocol=Protocol.PERSISTENT_STORE, method=2):
+    """Never captured or logged, though the program has a task that sends it (0x13cba64). The
+    names are those of Quazal's library in other games."""
+
+    group = U32(evidence=f"{_INSERT}, 0x13da768", meaning="hypothesis")
+    name = String(evidence=f"{_INSERT}, 0x13da778", meaning="hypothesis")
+    contents = Buffer(evidence=f"{_INSERT}, 0x13da788", meaning="hypothesis")
+    #: The task always sends true (0x13cbae4).
+    replace = Bool(evidence=f"{_INSERT}, 0x13da798", meaning="hypothesis")
+
+
+class InsertItemReply(Reply, to=InsertItem):
+    success = Bool(evidence="dispatcher 0x13d8910, 0x13d8b58", meaning="hypothesis")
+
+
+CALLS = (InsertItem, GetItem)

@@ -40,11 +40,19 @@ _ROOT = Path(__file__).parents[2]
 _DDL = "the DDL embedded in EBOOT.elf, docs/ddl/EBOOT.ddl.md"
 _STUB = "UPlayBrowser.ppu.elf 1.0 stub"
 _INVITATION = "internal/services/gamesession.go and ref/acb-rdv only"
+_HANDLER = "the client's handler for calls of the server"
+_READ = "read from the 1.0 programs, research/notes/2026-12-24-call-audit.md"
 
 #: (protocol, method) -> where the layout comes from.
 UNCAPTURED: dict[tuple[int, int], str] = {
+    (0x01, 1): _HANDLER,
+    (0x03, 3): _READ,
     (0x0A, 2): "protos/rmc_bodies.ksy login_ex_request; the reply of Login",
-    (0x0B, 1): "internal/services/secure.go; the reply decoder UPlayBrowser.ppu.elf 1.0 0x2eddf0",
+    (0x0B, 1): "writer 0x141f49c; the reply decoder UPlayBrowser.ppu.elf 1.0 0x2eddf0",
+    (0x0B, 2): _READ,
+    (0x0E, 1): _HANDLER,
+    (0x18, 2): _READ,
+    **{(0x19, method): _READ for method in (1, 4, 21, 23, 24, 26)},
     (0x1D, 1): f"{_STUB} 0x2fe3e0; two logged bodies, docs/auth-model.md",
     (0x1D, 4): f"{_STUB} 0x2fdb04; logged bodies",
     (0x1D, 5): f"{_STUB} 0x2fd5c0; logged bodies",
@@ -52,12 +60,16 @@ UNCAPTURED: dict[tuple[int, int], str] = {
     (0x1D, 7): f"{_STUB} 0x2fd0a4, docs/auth-model.md",
     (0x1D, 8): f"{_STUB} 0x2fcc20, docs/auth-model.md",
     (0x1D, 9): f"{_STUB} 0x2fc79c, docs/auth-model.md",
+    (0x23, 2): _READ,
+    (0x23, 3): _READ,
+    **{(0x24, method): _READ for method in range(1, 5)},
     (0x2A, 6): "request encoder 0x14a2a60; search result decoder 0x14a3608",
     (0x2A, 12): _INVITATION,
     (0x2A, 14): _INVITATION,
     (0x2A, 17): _INVITATION,
-    (0x53, 2): "the DDL embedded in the program, docs/ddl/mp_scimitar_fin.ddl.md",
+    (0x53, 2): "EBOOT 1.0 writer 0x740440; the DDL, docs/ddl/mp_scimitar_fin.ddl.md",
     (0x6C, 6): "marshaller 0x14b1da0 and element writer 0x14a2a60, docs/leaderboards.md",
+    **{(0x70, method): _READ for method in (1, 2, 5, 6, 7, *range(9, 16))},
     (0x73, 1): f"{_DDL}; logged bodies",
     **{(0x73, method): _DDL for method in range(2, 7)},
     (0x78, 7): "UPlayBrowser.ppu.elf 1.0 stub 0x13fb84 and list reader 0x3f898c",

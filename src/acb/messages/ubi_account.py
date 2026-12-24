@@ -16,7 +16,7 @@ empty string in `GetTOSReply` crashes it: see research/notes/2026-12-24-message-
 from acb.rmc import Protocol, Reply, Request
 from acb.wire import U8, U32, Bool, DateTime, List, Nested, Record, String
 
-_ELEMENT = "element decoder 0x13ead98; never seen with an element"
+_ELEMENT = "decoder 0x13ead98, in the loop at 0x13eb484; EBOOT 1.0 0x767bd8"
 _FORM = "internal/services/ubiaccount.go: a registration sent it as typed"
 _BOXES = "docs/accounts.md: a box on the registration screen"
 _DECODER = "UPlayBrowser.ppu.elf 1.0 decoder 0x2ff9b4"
@@ -34,9 +34,9 @@ class UbiAccountStatus(Record):
 
 
 class ExternalAccount(Record):
-    """A link to another platform's account.
+    """A link to another platform's account. Every list captured was empty.
 
-    Do not send one before its shape is settled: the sources disagree.
+    Both game programs read this shape. The overlay's reader was not read: try one there first.
     """
 
     unknown_number = U32(evidence=_ELEMENT, meaning="unknown")
@@ -54,7 +54,8 @@ class UbiAccount(Record):
     email = String(evidence=f"0x13eb2a0; {_FORM}")
     date_of_birth = DateTime(evidence="0x13eb2bc", meaning="hypothesis")
     gender = U32(evidence="0x13eb2f4", meaning="hypothesis")
-    country_code = String(evidence=f"0x13eb308; {_FORM}")
+    #: Two letters. The console's form has no field for it, so the player does not type it.
+    country_code = String(evidence="0x13eb308; two logged CreateAccount bodies")
     opt_in = Bool(evidence=f"0x13eb31c; {_BOXES}")
     third_party_opt_in = Bool(evidence=f"0x13eb330; {_BOXES}")
     first_name = String(evidence="0x13eb344", meaning="hypothesis")
@@ -161,8 +162,9 @@ class ValidateEmailReply(Reply, to=ValidateEmail):
 
 
 class GetCountryList(Request, protocol=Protocol.UBI_ACCOUNT_MANAGEMENT, method=9):
-    """Never captured or logged, although the console's registration does send a country code
-    (docs/accounts.md)."""
+    """Never captured or logged. The console's create form has no country field
+    (docs/discfeu-map.md, section 1.3), yet the logged `GetTOS` and `CreateAccount` bodies hold
+    a two-letter code. docs/accounts.md, which lists country in the form, is wrong there."""
 
     unknown_text = String(
         evidence="UPlayBrowser.ppu.elf 1.0 stub 0x2fc79c, docs/auth-model.md",

@@ -35,4 +35,16 @@ class InitiateProbeReply(Reply, to=InitiateProbe):
     pass
 
 
-CALLS = (RequestProbeInitiation, InitiateProbe)
+class RequestProbeInitiationExt(Request, protocol=Protocol.NAT_TRAVERSAL_RELAY, method=3):
+    """Never captured or logged. The name is that of Quazal's library in other games."""
+
+    target_urls = List(StationUrl, evidence="count 0x14c43a4, URLs 0x14c43cc", meaning="hypothesis")
+    #: The peer that the targets are to probe.
+    probe_url = StationUrl(evidence="0x14c43f4", meaning="hypothesis")
+
+
+class RequestProbeInitiationExtReply(Reply, to=RequestProbeInitiationExt):
+    """The writer registers no place for a result."""
+
+
+CALLS = (RequestProbeInitiation, InitiateProbe, RequestProbeInitiationExt)

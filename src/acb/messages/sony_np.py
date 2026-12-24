@@ -42,9 +42,9 @@ class LookupSceNpIdsReply(Reply, to=LookupSceNpIds):
 
 
 class LookupPrincipalIds(Request, protocol=Protocol.SONY_NP, method=2):
-    """Never captured."""
+    """Never captured. Only the single-player program sends it."""
 
-    npids = List(QBuffer, evidence=_DDL)
+    npids = List(QBuffer, evidence=f"{_DDL}; EBOOT 1.0 writer 0x740440, element 0x7503f8")
 
 
 class LookupPrincipalIdsReply(Reply, to=LookupPrincipalIds):

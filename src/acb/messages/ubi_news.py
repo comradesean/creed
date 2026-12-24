@@ -8,7 +8,7 @@ from acb.messages.common import Gathering
 from acb.rmc import Protocol, Reply, Request
 from acb.wire import Bool, Nested, Record, String
 
-_CHANNEL = "docs/services.md, UbiNews; capture 20260811-191544-rdv"
+_CHANNEL = "decoder 0x13e6eb4; docs/services.md, UbiNews; capture 20260811-191544-rdv"
 
 
 class NewsChannel(Record):
