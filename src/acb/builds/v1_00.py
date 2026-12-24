@@ -3,11 +3,15 @@
 from acb.builds.base import GameBuild
 from acb.messages import (
     authentication,
+    contacts,
     game_info,
+    game_session,
     localization,
+    nat_traversal,
     persistent_store,
     privileges,
     secure,
+    sony_np,
     tracking_ext,
     ubi_account,
 )
@@ -26,6 +30,10 @@ BUILD = GameBuild(
         *privileges.CALLS,
         *localization.CALLS,
         *tracking_ext.CALLS,
+        *game_session.CALLS,
+        *nat_traversal.CALLS,
+        *contacts.CALLS,
+        *sony_np.CALLS,
     ),
     programs={
         "EBOOT.elf": "d26ad03546e70e81793ded4887f95bcb",

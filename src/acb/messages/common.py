@@ -16,13 +16,14 @@ _RANGE = "captures of News 0x1F GetNewsHeaders"
 
 
 class SessionAttribute(IntEnum):
-    """The `id` of a `SessionProperty`. Session and search carry nearly disjoint sets."""
+    """The `id` of a `SessionProperty`. A search never carries the slot counts or `LEVEL_BAND`."""
 
     QUERY_MODE = 0  # never on a session: the client moves it to the search header (0x13b607c)
     MAX_PUBLIC_SLOTS = 3
-    MAX_PRIVATE_SLOTS = 4  # there is no privacy flag: a private session has only these
+    MAX_PRIVATE_SLOTS = 4  # a private session has only these
     CURRENT_PUBLIC_SLOTS = 5
     CURRENT_PRIVATE_SLOTS = 6
+    IS_PRIVATE = 7  # 1 when SESSION_TYPE is 2, in captures; the name is a hypothesis
     FREE_PUBLIC_SLOTS = 0x32
     FREE_PRIVATE_SLOTS = 0x33
     OPAQUE_CALLER_VALUE = 0x64  # echo what the client sent
@@ -30,7 +31,7 @@ class SessionAttribute(IntEnum):
     LEVEL_BAND = 0x66  # an index into 0x20d1520, not a level
     LANGUAGE = 0x67  # the PS3 system language id
     COUNTRY_INDEX = 0x68  # into the table at 0x21aa12c; 0 is no country
-    LEVEL_BAND_MINIMUM = 0x69  # search only: bounds the session's LEVEL_BAND
+    LEVEL_BAND_MINIMUM = 0x69  # search only: bounds LEVEL_BAND; 0xffffffff was captured
     LEVEL_BAND_MAXIMUM = 0x6A  # search only: 6 is no upper limit
     CONSTANT_ONE = 0x6B  # always 1, and matched in every search
     GAME_MODE = 0x6C

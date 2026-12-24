@@ -35,9 +35,9 @@ satisfy every attribute of a search.
   joining (`0x15f7fc`). It differs between builds, so 1.0 and 1.05 never match each other.
 - `0x65`: the `.ksy` calls it the map. docs/findings-log.md saw two values during one map's
   queue, so the name is not proven.
-- 7, `0x62` and `0x72`, listed by the PC community server, have no write site in the disc
-  build. 01.05 sends `0x72` with the value 2 (docs/play-now-lifecycle.md), so `id` stays a
-  plain `U32`.
+- `0x62` and `0x72`, listed by the PC community server, have no write site in the disc build.
+  01.05 sends `0x72` with the value 2 (docs/play-now-lifecycle.md), so `id` stays a plain
+  `U32`. That list's `7` is sent after all: see "Sessions, probes and contacts".
 
 ## Gathering
 
@@ -84,7 +84,7 @@ reply has a count of 0. The decoder was identified by its call site only.
 `Register` (`0x0B` method 1) and `LoginEx` (`0x0A` method 2) were never captured.
 
 - `Register` takes the station URL list that `readStationURLs` in internal/services/secure.go
-  reads, so it is a hypothesis. UPlayBrowser.ppu.elf calls it from `0x2d0fcc`
+  reads, so it is a hypothesis. UPlayBrowser.ppu.elf calls it or `RegisterEx` from `0x2d0fcc`
   (docs/uplay.md) and decodes three values at `0x2eddf0`.
 - `LoginEx` follows the `.ksy`: a name and an `AnyData`. Its reply is that of `Login`.
 
@@ -143,3 +143,71 @@ it read only the multiplayer program, and the consumer is UPlayBrowser.ppu.elf 1
 - Station URLs: unrecognised keys must survive, as the URL is passed on to peers, and a wrong
   or missing key fails silently. `type=3` (public and behind NAT) on the observed address is
   not a defect, although it was once recorded as one.
+
+## Sessions, probes and contacts
+
+Every captured request of these calls decodes and encodes to the same bytes, and so does every
+reply but the four below. All station URLs in them come back byte for byte. Every captured
+reply here is our own Go server's (`InitiateProbe`'s is the game's).
+
+### Settled by the captures
+
+- **Attribute 7 exists.** The `.ksy` (`session_property`), docs/services.md and our earlier
+  reading say that `7` ("is private") appears at no write site. All 62 `CreateSession`
+  requests send it, 1 when `0x6e` is 2 (24 calls) and 0 otherwise (38). The write site has
+  not been found. So "there is no privacy flag" is wrong too, although the slot split stands.
+- **The language filter is searched on.** The `.ksy` (`session_attribute`) and docs/services.md
+  say `0x67` is never on a search. 967 of 2,815 captured searches carry it.
+- **`0x69` can be `0xffffffff`.** 412 searches send it with a maximum of 1. That is what own
+  band 0 less a `LevelRangeMinus` of 1 gives (inferred). A matcher that compares it unsigned
+  matches nothing.
+- **A host does not send its current slots.** Every `CreateSession` sends 3, 4, 7, `0x64` to
+  `0x68`, `0x6b`, `0x6c`, `0x6e`, `0x6f` and `0x70`: not 5 or 6, which a search result must
+  hold.
+- **The sets are not nearly disjoint.** `0x64`, `0x67`, `0x68`, `0x6b`, `0x6c`, `0x6e` and
+  `0x70` are on both a session and a search.
+- **`AddParticipants`** puts the host in the first list on a ranked or public session and in the
+  second on a private one, which is what names the two lists.
+
+### Search
+
+Every captured search carries `0x64`, `0x69`, `0x6a`, `0x6b`, `0x6c`, `0x6e` and `0x70`, and 7
+to 10 parameters in all, as the search relaxes. `0x6d` is on the 2,706 searches with
+`query_mode` 2 and on none of the 109 with 1. `query_mode` is odd for a caller without a
+session and even for one with: 01.05 computes `base + 2 * SearchStrategy`
+(docs/play-now-lifecycle.md), so compare the parity and not the value. Modes 3 and 4 were never
+captured here.
+
+The search relaxes through levels loaded at `0x14d030`: 4 emits `0x67` and pins the band to the
+searcher's own, 3 widens it, 1 and 2 open it to 0-6, 0 also drops the country. The bounds come
+from the `<SearchParams>` steps of the settings archive: own band less `LevelRangeMinus` to own
+band plus `LevelRangePlus`, or 0 and 6 for a step without a level filter.
+
+`0x64` was once named a checksum of the settings archive. It is not one. `0x6b` is never
+relaxed, so a client that stopped sending it would match nothing.
+
+### Other points of the calls
+
+- `LeaveSession` (9 calls) and `AbandonSession` (49) share a body and a Go handler.
+- `MigrateSession`: the four captured callers name only the session. The reply with the key
+  back is `ref/acb-rdv`'s; it was chosen because a decoder that reads nothing ignores eight
+  bytes, and one that expects a key would read past an empty body.
+- `GetSession` (`0x2A` method 6) and `LookupPrincipalIds` (`0x53` method 2) were never
+  captured. They are in `tests/messages/test_uncaptured.py`.
+- `Invitation` is inferred from our Go server and `ref/acb-rdv`. No capture invites anybody.
+  `created` is what orders the list, most recent first.
+- `InitiateProbe`: the 1,106 captured URLs are our server's, and hold only `address`, `port`
+  and `sid`. The `.ksy` says that a peer URL without `stream` reaches nothing; the game's empty
+  answer does not show what it did with these. docs/services.md has the live record.
+
+### SonyNP
+
+No capture holds an identity. 42 replies are empty, and the other four are wrong: captures
+20260811-202043, -202544, -202901 and -203313 (all `-rdv`) are from before `sonynp.go` was
+written, when a probe handler sent each principal with a `u32` 0 where the `QBuffer` belongs
+(commit `da056d6`). `KNOWN_BAD_REPLIES` excuses them. So the entry layout of
+`LookupSceNpIds` rests on the embedded DDL and the client code at `0x13d4d50`, not on bytes.
+
+The names inside `SceNpId` are Sony's structure as RPCS3 reconstructs it
+(`rpcs3/Emu/Cell/Modules/sceNp.h`), an outside source. The client copies nine words and reads
+none of the members on its own.

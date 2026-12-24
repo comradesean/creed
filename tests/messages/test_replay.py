@@ -34,11 +34,21 @@ EXPECTED_CALLS: set[tuple[Protocol, int]] = {
     (Protocol.LOCALIZATION, 2),
     (Protocol.TRACKING_EXT, 1),
     (Protocol.GAME_INFO, 5),
+    (Protocol.NAT_TRAVERSAL_RELAY, 1),
+    (Protocol.NAT_TRAVERSAL_RELAY, 2),
+    *((Protocol.GAME_SESSION, method) for method in (1, 2, 4, 5, 7, 8, 9, 21, 23)),
+    (Protocol.CONTACTS_EXTENSIONS, 3),
+    (Protocol.SONY_NP, 1),
 }
 
 #: (capture file name, protocol, method) -> why our own server's reply there is wrong.
 #: A request, and anything else the game sent, is never excused.
-KNOWN_BAD_REPLIES: dict[tuple[str, Protocol, int], str] = {}
+KNOWN_BAD_REPLIES: dict[tuple[str, Protocol, int], str] = {
+    # Our server was still guessing the shape of this reply: it sent each principal
+    # with a u32 0 where the identity, a QBuffer, belongs.
+    (f"{capture}-rdv.acbcap", Protocol.SONY_NP, 1): "a guessed reply shape"
+    for capture in ("20260811-202043", "20260811-202544", "20260811-202901", "20260811-203313")
+}
 
 Captures = Iterable[tuple[str, list[Call]]]  # by file name
 
