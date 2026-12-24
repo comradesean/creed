@@ -32,6 +32,9 @@ still delay packets.
 | 2. Readable file with a structured copy | Opens anywhere | Everything is written twice, and the two can differ |
 | 3. Better text only | Least work | Searching stays guesswork |
 
+A writer for each output was considered too. It would keep the file up to date while a window is stuck, for a
+second queue and thread. The owner asked for one, and nothing is lost by it except after a kill.
+
 The owner left the choice to us and asked for current practice. It agrees on three things: events with
 names and fields instead of sentences, writing on another thread, and one summary for each unit of work. The
 standard library has what this needs, so there is no new dependency, as the rewrite demands.
@@ -91,14 +94,15 @@ A test goes through the message handlers and fails if a call can be answered wit
 
 ## Rules
 
-1. **Two writers, each with its own thread and a queue of 10,000 events**, one for the console and one for the
-   file. A stuck window therefore stops neither the game nor the file.
+1. **One writer for everything**: one queue of 10,000 events and one thread, which writes each batch to the file
+   first and then to the console. A stuck window makes the writer wait, never the game. What comes meanwhile
+   stays in the queue and is written when the window moves again.
 2. **A full queue drops the new event and counts it.** When there is room again, one `log.dropped` warning
    gives the number.
 3. **The level is checked first.** Nothing is formatted, copied or turned to hex for an event that nobody
    takes. A fixed limit in a test guards this.
-4. **When the server stops**, the writers have 2 seconds to finish. If the process is killed, the last events
-   may be missing.
+4. **When the server stops**, the writer has 2 seconds to finish. If the window is still stuck then, the rest goes
+   to the file only. If the process is killed, what was in the queue is missing.
 5. **Private things stay out at every level**: tickets, keys, passwords, tokens and codes. The rules of today
    about sizes instead of contents stay, with their tests. Online IDs and addresses are in the log, so it is
    private too.
@@ -122,7 +126,7 @@ A line that is damaged, such as the last one after a crash, is counted and skipp
 
 ## Done when
 
-- With the console's output blocked, the simulated match passes, and the file has every event.
+- With the console's output blocked, the simulated match passes, and after the stop the file has every event.
 - The time of a switched-off event and of a written one is measured before and after, and recorded.
 - Both live test guides use the viewer, and their warning about the server's window is gone.
 - The rewrite's design names this document, and puts the live numbers into step 6.
