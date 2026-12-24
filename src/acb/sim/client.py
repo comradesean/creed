@@ -5,8 +5,14 @@ that code, they would share its mistakes. It forgives nothing. What the game dis
 discards without a word, and where the game would wait forever a call fails.
 
 What was not in the notes comes from our captures: the flags of each packet, and that a repeated
-fragment is acknowledged again. What it leaves out: the keepalive every 10 seconds, the
-compression of long requests, and adapting its waits to the measured round trip.
+fragment is acknowledged again.
+
+What it leaves out:
+
+- The keepalive. It sends no PING, so a server may close it after a minute without a call.
+- The end after 5000 ms of silence (0x146b9e0). docs/field-semantics.md has it with medium
+  confidence, and the 10 seconds between two PINGs in our captures speak against it.
+- The compression of long requests, and adapting its waits to the measured round trip.
 
 Addresses are in the 1.0 multiplayer program.
 """
@@ -194,9 +200,12 @@ class SimulatedClient:
             async with asyncio.timeout(_LIMIT):
                 envelope = await call.answer
         except TimeoutError:
-            fate = "never" if call.unacknowledged else "was"
+            if any(waiting is call for waiting, _, _ in self._unsent):
+                fate = "never sent, as an earlier one still waits for its acknowledgement"
+            else:
+                fate = "never acknowledged" if call.unacknowledged else "acknowledged"
             raise ScenarioFailed(
-                f"{name}: no reply after {_LIMIT:g} seconds, and the request {fate} acknowledged"
+                f"{name}: no reply after {_LIMIT:g} seconds, and the request was {fate}"
             ) from None
         finally:
             self._calls.pop(call_id, None)

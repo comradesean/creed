@@ -16,10 +16,12 @@ from pathlib import Path
 
 import pytest
 
+from acb import app
 from acb.app import App
 from acb.builds import v1_00
 from acb.capture import Direction, Replay, read_capture, stop_event_log
 from acb.config import Config
+from acb.formats import cxb
 from acb.messages.authentication import Login, RequestTicket
 from acb.messages.contacts import RetrieveGameSessionFromContact
 from acb.messages.game_info import GetFileListOnGameStorage, GetFileListOnGameStorageReply
@@ -107,8 +109,16 @@ def perfect() -> LossyLink:
     return LossyLink(0, 0, 0, seed=1)
 
 
+# A test on such a link can fail by chance: ten attempts in a row are lost, and the server gives
+# up, or the client reaches its limit of 15 seconds. At 20 % loss that was 15 of 20,000 ways to
+# the menu, in virtual time, so nearly 1 % for ten seeds. At 10 % it was none of 20,000, and by
+# the odds of ten lost attempts it is below 1 in 100,000. The command is what runs at 20 %.
+#
+# It is chance only if the client says "no answer", "never sent" or "never acknowledged", and the
+# datagrams show ten attempts, or if the server's log has "a reply was never acknowledged" for
+# this connection. Anything else is a bug, above all "the request was acknowledged" without that.
 def bad(seed: int) -> LossyLink:
-    return LossyLink(loss=0.2, duplicate=0.05, reorder=0.1, seed=seed)
+    return LossyLink(loss=0.1, duplicate=0.05, reorder=0.1, seed=seed)
 
 
 def address(server: App) -> ServerAddress:
@@ -154,6 +164,28 @@ class Outcome:
     problem: ScenarioFailed | None = None
 
 
+type Play = Callable[[ServerAddress, LossyLink, Callable[[str], None], str], Awaitable[None]]
+
+
+def play_at_once(folder: Path, play: Play, seeds: int) -> list[Outcome]:
+    """One player for each seed, all on one server, as each mostly waits."""
+
+    async def one(server: App, seed: int, outcome: Outcome) -> None:
+        name = f"testplayer{seed % 3 + 1}"
+        try:
+            await play(address(server), outcome.link, outcome.lines.append, name)
+        except ScenarioFailed as problem:
+            outcome.problem = problem
+
+    async def test() -> None:
+        async with App(server_config(folder)) as server:
+            await asyncio.gather(*(one(server, seed, each) for seed, each in enumerate(found)))
+
+    found = [Outcome(bad(seed), []) for seed in range(seeds)]
+    run(test)
+    return found
+
+
 @pytest.fixture(scope="module")
 def loss_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return tmp_path_factory.mktemp("loss")
@@ -161,22 +193,7 @@ def loss_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="module")
 def outcomes(loss_folder: Path) -> list[Outcome]:
-    """Of a player for each seed. All play at once, as each mostly waits."""
-
-    async def play(server: App, seed: int, outcome: Outcome) -> None:
-        name = f"testplayer{seed % 3 + 1}"
-        try:
-            await reach_menu(address(server), outcome.link, outcome.lines.append, name)
-        except ScenarioFailed as problem:
-            outcome.problem = problem
-
-    async def test() -> None:
-        async with App(server_config(loss_folder)) as server:
-            await asyncio.gather(*(play(server, seed, each) for seed, each in enumerate(found)))
-
-    found = [Outcome(bad(seed), []) for seed in range(10)]
-    run(test)
-    return found
+    return play_at_once(loss_folder, reach_menu, 10)
 
 
 @pytest.mark.parametrize("seed", range(10))
@@ -185,7 +202,7 @@ def test_reach_menu_under_loss(outcomes: list[Outcome], seed: int) -> None:
     assert outcome.problem is None
     assert ARCHIVE_SHA1 in said(outcome.lines, "GetItem")
     assert "reached the multiplayer menu" in outcome.lines[-1]
-    assert outcome.link.lost > 10
+    assert outcome.link.lost > 0
 
 
 def test_no_call_runs_twice_under_loss(outcomes: list[Outcome], loss_folder: Path) -> None:
@@ -195,6 +212,33 @@ def test_no_call_runs_twice_under_loss(outcomes: list[Outcome], loss_folder: Pat
     arrived = sum(outcome.problem is None for outcome in outcomes)
     assert calls.count(str(len(MENU))) == arrived
     assert set(calls) == {"2", str(len(MENU))}  # Login and RequestTicket on the other port
+
+
+async def ask_twice(
+    server: ServerAddress, link: LossyLink, report: Callable[[str], None], name: str
+) -> None:
+    """Two downloads and some small calls, so that several replies wait at the same time."""
+
+    async def small_calls(player: Player) -> None:
+        for _ in range(3):
+            await asyncio.gather(*(player.ask(*each) for each in SINGLE_PLAYER))
+
+    async with signed_in(server, link, report, name) as player:
+        await player.register()
+        await asyncio.gather(player.download(), player.download(), small_calls(player))
+
+
+@pytest.fixture(scope="module")
+def asked_twice(tmp_path_factory: pytest.TempPathFactory) -> list[Outcome]:
+    return play_at_once(tmp_path_factory.mktemp("twice"), ask_twice, 6)
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_several_replies_wait_under_loss(asked_twice: list[Outcome], seed: int) -> None:
+    outcome = asked_twice[seed]
+    assert outcome.problem is None
+    assert sum(ARCHIVE_SHA1 in line for line in outcome.lines) == 2
+    assert outcome.link.lost > 0
 
 
 def test_the_calls_of_the_single_player_program(config: Config) -> None:
@@ -231,8 +275,15 @@ def test_two_players_download_at_once(config: Config) -> None:
     run(test)
 
 
+def slowly(config: Config) -> Config:
+    """A server that takes 2 seconds for the archive, so that a slow machine keeps up too."""
+    slow = replace(config)
+    object.__setattr__(slow, "fragment_pace_ms", 60)  # more than the settings allow
+    return slow
+
+
 async def under_way(player: Player, link: LossyLink) -> "asyncio.Task[bytes]":
-    """A download of which some fragments have come. For a server that sends slowly."""
+    """A download of which some fragments have come, from a server that sends `slowly`."""
     before = link.carried
     download = asyncio.create_task(player.download())
     while link.carried < before + 14:
@@ -245,7 +296,7 @@ def test_asking_for_the_archive_twice(config: Config) -> None:
     async def test() -> None:
         link = perfect()
         async with (
-            App(replace(config, fragment_pace_ms=20)) as server,
+            App(slowly(config)) as server,
             signed_in(address(server), link, print) as player,
         ):
             await player.register()
@@ -265,7 +316,7 @@ def test_a_player_that_vanishes_does_not_disturb_the_other(config: Config) -> No
             return links[-1]
 
         async with (
-            App(replace(config, fragment_pace_ms=20)) as server,
+            App(slowly(config)) as server,
             AsyncExitStack[bool | None]() as stack,
         ):
             one, other = await two(server, stack, link)
@@ -322,6 +373,39 @@ def test_an_unknown_version_is_refused(config: Config) -> None:
             assert caught.value.code == DENIED
             assert sha1(await player.download()).hexdigest() == ARCHIVE_SHA1
 
+    run(test)
+
+
+def changed(archive: bytes) -> bytes:
+    at = len(archive) // 2
+    return archive[:at] + bytes((archive[at] ^ 1,)) + archive[at + 1 :]
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        lambda archive: b"\xaa" * len(archive),
+        changed,
+        lambda archive: cxb.build([("globalparams", bytes(100))]),
+        lambda archive: cxb.build([]),
+    ],
+    ids=["garbage", "one byte", "a block that cannot be unpacked", "no block"],
+)
+def test_a_damaged_archive_does_not_reach_the_menu(
+    config: Config, monkeypatch: pytest.MonkeyPatch, damage: Callable[[bytes], bytes]
+) -> None:
+    """It has the listed size: the list is made from it."""
+
+    def damaged(config: Config) -> dict[str, bytes]:
+        return {name: damage(archive) for name, archive in original(config).items()}
+
+    async def test() -> None:
+        async with App(config) as server:
+            with pytest.raises(ScenarioFailed, match="GetItem: the settings archive"):
+                await reach_menu(address(server), perfect(), print)
+
+    original = app.settings_archives
+    monkeypatch.setattr(app, "settings_archives", damaged)
     run(test)
 
 

@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 from acb.app import App
 from acb.builds import v1_00
 from acb.config import Config
+from acb.formats import BadArchive, cxb, scimitar
 from acb.messages import Url
 from acb.messages.authentication import Login, LoginReply, RequestTicket, RequestTicketReply
 from acb.messages.common import ResultRange
@@ -108,8 +109,26 @@ class Player:
         contents: bytes = (await self.ask(GetItem(name=_ARCHIVE), GetItemReply)).contents
         if len(contents) != sizes[0]:
             raise ScenarioFailed(f"GetItem: {len(contents)} bytes, but {sizes[0]} were listed")
-        self.report(f"GetItem: {len(contents)} bytes, sha1 {sha1(contents).hexdigest()}")
+        blocks = _unpacked_blocks(contents)
+        digest = sha1(contents).hexdigest()
+        self.report(f"GetItem: {len(contents)} bytes in {blocks} blocks, sha1 {digest}")
         return contents
+
+
+def _unpacked_blocks(archive: bytes) -> int:
+    """How many blocks the settings archive has, each of which can be unpacked.
+
+    What the documents say is not checked, as the owner of a server may change them.
+    """
+    try:
+        blocks = cxb.parse(archive)
+        for _, block in blocks:
+            scimitar.unpack(block)
+    except BadArchive as error:
+        raise ScenarioFailed(f"GetItem: the settings archive cannot be read: {error}") from None
+    if not blocks:
+        raise ScenarioFailed("GetItem: the settings archive is empty")
+    return len(blocks)
 
 
 async def reach_menu(

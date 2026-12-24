@@ -8,7 +8,7 @@ import asyncio
 import socket
 import threading
 import time
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 
 import pytest
@@ -32,6 +32,7 @@ from acb.sim import client as client_module
 from acb.sim.client import Refused, ScenarioFailed, SimulatedClient, Ticket
 from acb.sim.link import LossyLink
 
+GAME_WAIT = client_module._FIRST_WAIT
 OFFERED = 0x01020304
 RELIABLE = Flag.RELIABLE | Flag.NEED_ACK | Flag.HAS_SIZE
 SMALL = Flag.NEED_ACK | Flag.HAS_SIZE
@@ -180,10 +181,20 @@ def ignore(server: Server, request: Packet) -> None:
     pass
 
 
+@pytest.fixture(autouse=True)
+def _nothing_twice(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No packet is sent again because this machine is slow. `resends` undoes it."""
+    monkeypatch.setattr(client_module, "_FIRST_WAIT", 60.0)
+
+
 @pytest.fixture
-def short_limit(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setattr(client_module, "_LIMIT", 0.7)
-    yield
+def resends(_nothing_twice: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(client_module, "_FIRST_WAIT", GAME_WAIT)
+
+
+@pytest.fixture
+def short_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(client_module, "_LIMIT", 1.5)
 
 
 # The handshake
@@ -244,7 +255,9 @@ def test_the_answer_to_the_challenge_is_checked(wrong: bool) -> None:
 
 
 @pytest.mark.parametrize("kind", [PacketType.SYN, PacketType.CONNECT])
-def test_a_handshake_without_an_answer_fails(kind: PacketType, short_limit: None) -> None:
+def test_a_handshake_without_an_answer_fails(
+    kind: PacketType, short_limit: None, resends: None
+) -> None:
     async def test(server: Server, client: SimulatedClient) -> None:
         server.silent_to = {kind}
         with pytest.raises(ScenarioFailed, match=kind.name):
@@ -436,7 +449,18 @@ def test_eight_requests_wait_at_most() -> None:
     play(lambda server, request: requests.append(request), test)
 
 
-def test_a_request_is_sent_again_until_it_is_acknowledged_and_never_after() -> None:
+def test_a_request_that_finds_no_room_says_so(short_limit: None) -> None:
+    """With bad luck one lost acknowledgement after the other holds up all that comes later."""
+
+    async def test(server: Server, client: SimulatedClient) -> None:
+        *_, last = await asyncio.gather(*(news(client) for _ in range(9)), return_exceptions=True)
+        assert isinstance(last, ScenarioFailed)
+        assert "never sent" in str(last)
+
+    play(ignore, test)
+
+
+def test_a_request_is_sent_again_until_it_is_acknowledged_and_never_after(resends: None) -> None:
     def reply(server: Server, request: Packet) -> None:
         times.append(server.received[-1][0])
         if len(times) == 3:
@@ -447,8 +471,9 @@ def test_a_request_is_sent_again_until_it_is_acknowledged_and_never_after() -> N
     async def test(server: Server, client: SimulatedClient) -> None:
         call = asyncio.create_task(news(client))
         await until(lambda: len(times) == 3)
-        assert times[1] - times[0] >= 0.2
-        assert times[2] - times[1] >= 0.55  # later each time
+        # After 0.25 and 0.625 seconds. An arrival may be late, so both can look shorter.
+        assert times[1] - times[0] >= 0.1
+        assert times[2] - times[1] >= 0.35
         await asyncio.sleep(1.3)  # the next would have come after 0.94
         assert len(times) == 3
         raws = {raw for _, p, raw in server.received if p.type == PacketType.DATA}
@@ -521,7 +546,7 @@ def test_two_connections_of_one_console_are_apart() -> None:
     play(reply, test)
 
 
-def test_it_still_receives_after_the_server_was_gone() -> None:
+def test_it_still_receives_after_the_server_was_gone(resends: None) -> None:
     """On Windows the socket then reports an error, after which asyncio's endpoint is deaf."""
 
     def reply(server: Server, request: Packet) -> None:
