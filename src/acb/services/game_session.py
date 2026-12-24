@@ -116,9 +116,7 @@ class GameSessionService(Service):
     @handles(GetSession)
     def describe(self, request: GetSession, caller: Caller) -> GetSessionReply:
         with _refusals():
-            session = self._sessions.describe(request.key)
-            if session.build is None or session.build != caller.session.build:
-                raise UnknownSession  # as in a search, builds do not mix
+            session = self._sessions.describe(request.key, caller.session.build)
             return GetSessionReply(session=session.result())
 
     @handles(SearchSessions)

@@ -199,7 +199,7 @@ def test_a_session_with_a_missing_property_is_not_complete(game: Game, missing: 
     session = game.create(properties={k: v for k, v in PROPERTIES.items() if k != missing})
     assert not session.complete
     with pytest.raises(UnknownSession):
-        game.sessions.describe(session.key)
+        game.sessions.describe(session.key, v1_00.BUILD)
     game.sessions.update(session.key, HOST, listed({missing: 1}))
     assert session.complete
 
@@ -212,7 +212,7 @@ def test_a_session_without_a_url_is_not_complete(game: Game) -> None:
 
 def test_describe_finds_a_session_with_room(game: Game) -> None:
     session = game.match()
-    assert game.sessions.describe(session.key) is session
+    assert game.sessions.describe(session.key, v1_00.BUILD) is session
 
 
 @pytest.mark.parametrize(
@@ -230,14 +230,14 @@ def test_a_full_session_is_not_described(
     session = game.create(properties=PROPERTIES | slots)
     game.sessions.add(session.key, HOST, public, private)
     with pytest.raises(SessionFull) as caught:
-        game.sessions.describe(session.key)
+        game.sessions.describe(session.key, v1_00.BUILD)
     assert caught.value.private is is_private
 
 
 def test_room_in_one_list_is_enough(game: Game) -> None:
     session = game.create(properties=PROPERTIES | {3: 1, 4: 1})
     game.sessions.add(session.key, HOST, [HOST], [])
-    assert game.sessions.describe(session.key) is session
+    assert game.sessions.describe(session.key, v1_00.BUILD) is session
 
 
 # Changing
@@ -331,7 +331,7 @@ def test_a_key_that_is_not_there(game: Game, wrong: dict[str, int]) -> None:
     with pytest.raises(UnknownSession):
         sessions.migrate(key, game.guest)
     with pytest.raises(UnknownSession):
-        sessions.describe(key)
+        sessions.describe(key, v1_00.BUILD)
     sessions.remove(key, HOST, [GUEST])
     sessions.leave(key, HOST)
     assert (session.host, session.public) == (HOST, [HOST, GUEST])
@@ -355,7 +355,7 @@ def test_a_host_that_goes_leaves_the_session_to_the_others(game: Game) -> None:
     sessions.drop(HOST)
     assert session.host is None and not session.complete
     with pytest.raises(UnknownSession):
-        sessions.describe(session.key)
+        sessions.describe(session.key, v1_00.BUILD)
     sessions.migrate(session.key, guest)
     assert session.host == GUEST and session.urls == [*guest.urls, guest.public_url]
     assert session.complete

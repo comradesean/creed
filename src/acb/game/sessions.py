@@ -231,10 +231,11 @@ class Sessions:
         if session is not None:
             self._take_out(session, [caller])
 
-    def describe(self, key: SessionKey) -> GameSession:
-        """A session that a client may be told of and that has room."""
+    def describe(self, key: SessionKey, build: GameBuild | None) -> GameSession:
+        """A session that a client of this build may be told of and that has room."""
         session = self._get(key)
-        if not session.complete:
+        # As in a search, builds do not mix. Another build is not even told that it is full.
+        if session.build is None or session.build != build or not session.complete:
             raise UnknownSession
         most_public, most_private = _slots(session)
         if len(session.public) >= most_public and len(session.private) >= most_private:

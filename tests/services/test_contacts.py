@@ -1,11 +1,12 @@
 """Which contacts are in a session (protocol 0x72)."""
 
 from dataclasses import replace
-from typing import Any
 
 import pytest
+from consoles import Lobby
 
-from acb.builds import v1_00
+from acb.builds import GameBuild, v1_00
+from acb.game import GameSession
 from acb.messages.common import SessionProperty
 from acb.messages.contacts import (
     ContactSession,
@@ -17,7 +18,9 @@ from acb.messages.contacts import (
 PROPERTIES = {3: 0, 4: 2, 0x65: 7, 0x66: 0, 0x67: 1, 0x6B: 1, 0x6C: 4, 0x6E: 2, 0x70: 0}
 
 
-def host(lobby: Any, build: Any = v1_00.BUILD, without: int | None = None) -> Any:
+def host(
+    lobby: Lobby, build: GameBuild | None = v1_00.BUILD, without: int | None = None
+) -> GameSession:
     """A private session of the host, with the guest in it."""
     sessions = lobby.matchmaking.sessions
     session = sessions.create(
@@ -31,15 +34,12 @@ def host(lobby: Any, build: Any = v1_00.BUILD, without: int | None = None) -> An
     return session
 
 
-def ask(lobby: Any, *names: str) -> list[ContactSession]:
+def ask(lobby: Lobby, *names: str) -> list[ContactSession]:
     request = RetrieveGameSessionFromContact(session_type=1, names=list(names))
-    found: list[ContactSession] = lobby.other.ask(
-        request, RetrieveGameSessionFromContactReply
-    ).contacts
-    return found
+    return lobby.other.ask(request, RetrieveGameSessionFromContactReply).contacts
 
 
-def test_friends_in_a_private_session(lobby: Any) -> None:
+def test_friends_in_a_private_session(lobby: Lobby) -> None:
     session = host(lobby)
     assert ask(lobby, "testplayer2", "nobody", "testplayer3", "testplayer1") == [
         ContactSession(
@@ -53,35 +53,37 @@ def test_friends_in_a_private_session(lobby: Any) -> None:
     ]
 
 
-def test_a_name_asked_for_twice_is_answered_once(lobby: Any) -> None:
+def test_a_name_asked_for_twice_is_answered_once(lobby: Lobby) -> None:
     host(lobby)
     assert len(ask(lobby, "testplayer1", "testplayer1")) == 1
 
 
 @pytest.mark.parametrize("build", [replace(v1_00.BUILD, name="other"), None])
-def test_a_friends_session_of_another_build_is_not_shown(lobby: Any, build: Any) -> None:
+def test_a_friends_session_of_another_build_is_not_shown(
+    lobby: Lobby, build: GameBuild | None
+) -> None:
     host(lobby, build)
     assert ask(lobby, "testplayer1") == []
 
 
-def test_who_has_no_build_is_shown_nothing(lobby: Any) -> None:
+def test_who_has_no_build_is_shown_nothing(lobby: Lobby) -> None:
     host(lobby, None)
     lobby.other.caller.session.build = None
     assert ask(lobby, "testplayer1") == []
 
 
-def test_a_session_that_is_not_complete_is_not_shown(lobby: Any) -> None:
+def test_a_session_that_is_not_complete_is_not_shown(lobby: Lobby) -> None:
     host(lobby, without=0x65)
     assert ask(lobby, "testplayer1") == []
 
 
-def test_a_session_without_a_host_is_not_shown(lobby: Any) -> None:
+def test_a_session_without_a_host_is_not_shown(lobby: Lobby) -> None:
     host(lobby)
     lobby.matchmaking.depart(lobby.host.player)
     assert ask(lobby, "testplayer1", "testplayer2") == []
 
 
-def test_too_many_names_are_refused(lobby: Any) -> None:
+def test_too_many_names_are_refused(lobby: Lobby) -> None:
     host(lobby)
     names = [f"player{number}" for number in range(255)]
     assert len(ask(lobby, *names, "testplayer1")) == 1
