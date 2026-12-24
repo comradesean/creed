@@ -64,6 +64,12 @@ def test_a_recipient_who_is_offline_gets_none(invitations: Invitations) -> None:
     assert messages(invitations) == ["join"]
 
 
+def test_a_recipient_named_twice_gets_one(invitations: Invitations) -> None:
+    invitations.send(SENDER, KEY, [RECIPIENT, OTHER, RECIPIENT], "join", Moment(1))
+    assert messages(invitations) == ["join"]
+    assert len(invitations.received(OTHER, 0, 0, 0)) == 1
+
+
 def test_the_newest_20_are_kept_newest_first(invitations: Invitations) -> None:
     for number in range(25):
         send(invitations, number)

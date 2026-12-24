@@ -24,7 +24,7 @@ class Invitations:
         self, sender: int, key: SessionKey, recipients: list[int], message: str, created: Moment
     ) -> None:
         invitation = Invitation(key=key, sender_principal=sender, message=message, created=created)
-        for recipient in recipients:
+        for recipient in dict.fromkeys(recipients):  # one each, also if named twice
             if self._players.find(recipient) is None:
                 # Nobody would remove it.
                 _log.info("player %d is not online and is not invited", recipient)

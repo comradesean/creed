@@ -207,11 +207,12 @@ def test_level_bands_are_ignored(lobby: Lobby) -> None:
 
 
 def test_the_fullest_comes_first_then_the_oldest(lobby: Lobby) -> None:
-    sizes = [1, 3, 2, 3, 1]
+    sizes = [(1, 0), (3, 0), (2, 0), (3, 0), (1, 0), (1, 3)]  # public and private players
     made = [
-        lobby.create(host=player(66000 + number), public=size) for number, size in enumerate(sizes)
+        lobby.create(host=player(66000 + number), public=public, private=private)
+        for number, (public, private) in enumerate(sizes)
     ]
-    assert lobby.search() == [made[1], made[3], made[2], made[0], made[4]]
+    assert lobby.search() == [made[5], made[1], made[3], made[2], made[0], made[4]]
 
 
 def test_at_most_100_are_returned(lobby: Lobby) -> None:
@@ -304,7 +305,7 @@ def test_who_departs_leaves_no_searches_and_no_invitations() -> None:
     matchmaking.invitations.send(HOST, key, [SEEKER], "join", Moment(1))
 
     again = player(SEEKER)
-    matchmaking.players.add(again)
+    matchmaking.arrive(again)
     matchmaking.depart(lobby.seeker)
     assert len(matchmaking.invitations.received(SEEKER, 0, 0, 0)) == 1  # it is still online
 

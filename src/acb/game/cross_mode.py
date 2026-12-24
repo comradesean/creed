@@ -4,9 +4,11 @@ Play Now draws a mode and asks for it until the player leaves the menu. So two p
 different modes never meet, which with few players is most of the time. The client takes over the
 mode of the session it joins without comparing the two (0x155604 in the 1.0 multiplayer program).
 
-In Player Match the player chose the mode, and that must be kept. The two menus send the same
-searches (docs/matchmaking.md), so only their number tells them apart: Player Match searches once
-and hosts, Play Now goes on to its next search. Hence the first search is always answered exactly.
+In Player Match the player chose the mode. The two menus send the same searches
+(docs/matchmaking.md), so only their number tells them apart: Player Match searches once and hosts,
+Play Now goes on to its next search. Hence the first search is always answered exactly. That is all
+that is promised: a player who backs out of Player Match and queues again for the same mode within
+`_LONGEST_PAUSE` looks like Play Now, and the new search is widened.
 
 This rests on two things that the server sends:
 
