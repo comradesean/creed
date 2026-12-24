@@ -1,0 +1,39 @@
+# Settings of the server. Copy this file to acb.toml and change what you need.
+# Every value shown is the default, so a setting you remove keeps it.
+# Relative paths start at the folder this file is in.
+
+[server]
+# The IPv4 address the game is told to use. For a PS3, or RPCS3 on another PC, give
+# this PC's address on your network, such as "192.168.1.50".
+address = "127.0.0.1"
+# The address the server listens on. Without it: 127.0.0.1 if `address` is this
+# machine only, else 0.0.0.0 (every network).
+# listen = "127.0.0.1"
+# The UDP ports for signing in and for everything else, and the HTTP port, for
+# which the game always asks on 80. The three must differ.
+login_port = 21030
+secure_port = 21031
+http_port = 80
+# The folder with the settings trees, the privacy text and the public key.
+assets = "runtime/assets"
+# How much the console shows: DEBUG, INFO, WARNING, ERROR or CRITICAL.
+# events.log in the run's folder gets everything.
+log_level = "INFO"
+# Each run gets its own folder in here.
+runs = "runs"
+# Records every datagram in the run's folder. The file holds login tickets and
+# passwords: never share it.
+traffic_log = false
+# What to do with the signature of a PSN ticket: "off", "log" or "enforce".
+ticket_trust = "off"
+# Milliseconds between the fragments of a long reply, 1 to 20.
+fragment_pace_ms = 2
+
+[rpcs3]
+# RPCS3 says port 3658 and listens on 3659. true corrects what other players are
+# told. Leave it false for real consoles.
+peer_port_remap = false
+
+[game]
+# Experience that a new player starts with.
+starting_xp = 1000

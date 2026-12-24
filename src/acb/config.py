@@ -1,0 +1,167 @@
+"""The server's settings, read from `acb.toml`. `acb.example.toml` describes each one."""
+
+import ipaddress
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+_TRUST = ("off", "log", "enforce")
+_TYPE_NAMES = {str: "text", int: "a whole number", bool: "true or false"}
+
+
+class ConfigError(ValueError):
+    """The settings cannot be used; the message says why."""
+
+
+@dataclass(frozen=True)
+class Config:
+    """Every setting. The values a file may give are checked here and in `load_config`."""
+
+    #: The address the game is told to use.
+    address: str = "127.0.0.1"
+    #: The address the server's sockets bind. Left empty, it follows `address`.
+    listen: str = ""
+    #: A port of 0 takes a free one, which only code can ask for.
+    login_port: int = 21030
+    secure_port: int = 21031
+    http_port: int = 80
+    assets: Path = Path("runtime/assets")
+    log_level: str = "INFO"
+    runs: Path = Path("runs")
+    traffic_log: bool = False
+    ticket_trust: str = "off"
+    fragment_pace_ms: int = 2
+    peer_port_remap: bool = False
+    starting_xp: int = 1000
+
+    def __post_init__(self) -> None:
+        address = _ipv4("server.address", self.address)
+        if address.is_unspecified:
+            raise ConfigError(f"server.address is what the game connects to; {address} will not do")
+        if not self.listen:
+            listen = "127.0.0.1" if address.is_loopback else "0.0.0.0"
+            object.__setattr__(self, "listen", listen)
+        _ipv4("server.listen", self.listen)
+        taken: dict[int, str] = {}
+        for name in ("login_port", "secure_port", "http_port"):
+            port = getattr(self, name)
+            _within(f"server.{name}", port, 0, 65535)
+            if port in taken:
+                raise ConfigError(f"server.{name} and {taken[port]} both use port {port}")
+            if port:
+                taken[port] = f"server.{name}"
+        if self.log_level not in _LEVELS:
+            raise ConfigError(f"server.log_level must be one of {', '.join(_LEVELS)}")
+        if self.ticket_trust not in _TRUST:
+            raise ConfigError(f"server.ticket_trust must be one of {', '.join(_TRUST)}")
+        _within("server.fragment_pace_ms", self.fragment_pace_ms, 1, 20)
+        # A statistic is four bytes on the wire.
+        _within("game.starting_xp", self.starting_xp, 0, 0xFFFF_FFFF)
+
+
+def _ipv4(name: str, value: str) -> ipaddress.IPv4Address:
+    try:
+        return ipaddress.IPv4Address(value)
+    except ValueError:
+        raise ConfigError(
+            f'{name} must be an IPv4 address such as "192.168.1.50", not "{value}"'
+        ) from None
+
+
+def _within(name: str, value: int, lowest: int, highest: int) -> None:
+    if not lowest <= value <= highest:
+        raise ConfigError(f"{name} must be from {lowest} to {highest}, not {value}")
+
+
+class _Table:
+    """One table of the file. Each setting is taken once, so what is left is unknown."""
+
+    def __init__(self, name: str, content: object) -> None:
+        if not isinstance(content, dict):
+            raise ConfigError(f"{name} must be a table, written as [{name}]")
+        self.name = name
+        self.left: dict[str, Any] = dict(content)
+
+    def take[T: (str, int, bool)](self, key: str, default: T) -> T:
+        value = self.left.pop(key, default)
+        # Not isinstance: to Python, `true` is also an int.
+        if type(value) is not type(default):
+            raise ConfigError(f"{self.name}.{key} must be {_TYPE_NAMES[type(default)]}")
+        return value
+
+    def filled(self, key: str, default: str) -> str:
+        """Text that may be left out, but not left empty."""
+        given = key in self.left
+        value = self.take(key, default)
+        if given and not value:
+            raise ConfigError(f"{self.name}.{key} must not be empty")
+        return value
+
+    def port(self, key: str, default: int) -> int:
+        value = self.take(key, default)
+        _within(f"{self.name}.{key}", value, 1, 65535)
+        return value
+
+    def finish(self) -> None:
+        if self.left:
+            names = ", ".join(f"{self.name}.{key}" for key in self.left)
+            raise ConfigError(f"unknown setting: {names}")
+
+
+def _read(path: Path) -> dict[str, Any]:
+    try:
+        # Notepad may put a byte order mark first.
+        text = path.read_text(encoding="utf-8-sig")
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        # An error at the very end comes without a line number.
+        last = f"at line {text.count(chr(10)) + 1}, the end of the file"
+        raise ConfigError(f"{path}: {str(error).replace('at end of document', last)}") from None
+    except (OSError, UnicodeDecodeError) as error:
+        raise ConfigError(f"{path}: {error}") from None
+
+
+def load_config(path: Path | None) -> Config:
+    """The settings in `path`, with defaults for what it leaves out.
+
+    `None` reads `acb.toml` in the current folder, and gives the defaults if there is none.
+    Relative paths in the file start at its folder.
+    """
+    if path is None:
+        path = Path("acb.toml")
+        if not path.exists():
+            return Config()
+    content = _read(path)
+    try:
+        return _config(content, path.parent)
+    except ConfigError as error:
+        raise ConfigError(f"{path}: {error}") from None
+
+
+def _config(content: dict[str, Any], folder: Path) -> Config:
+    server = _Table("server", content.pop("server", {}))
+    rpcs3 = _Table("rpcs3", content.pop("rpcs3", {}))
+    game = _Table("game", content.pop("game", {}))
+    if content:
+        raise ConfigError(f"unknown setting: {', '.join(content)}")
+    usual = Config()
+    config = Config(
+        address=server.take("address", usual.address),
+        listen=server.filled("listen", ""),
+        login_port=server.port("login_port", usual.login_port),
+        secure_port=server.port("secure_port", usual.secure_port),
+        http_port=server.port("http_port", usual.http_port),
+        assets=folder / server.filled("assets", str(usual.assets)),
+        log_level=server.take("log_level", usual.log_level).upper(),
+        runs=folder / server.filled("runs", str(usual.runs)),
+        traffic_log=server.take("traffic_log", usual.traffic_log),
+        ticket_trust=server.take("ticket_trust", usual.ticket_trust),
+        fragment_pace_ms=server.take("fragment_pace_ms", usual.fragment_pace_ms),
+        peer_port_remap=rpcs3.take("peer_port_remap", usual.peer_port_remap),
+        starting_xp=game.take("starting_xp", usual.starting_xp),
+    )
+    for table in (server, rpcs3, game):
+        table.finish()
+    return config
