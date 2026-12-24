@@ -84,8 +84,26 @@ def test_a_whole_message_passes_a_gap() -> None:
     assert inbox.receive(5, 0, message(20)) == message(20)
 
 
-def test_a_message_without_a_body_is_whole() -> None:
-    assert Inbox().receive(2, 0, bytes(4)) == bytes(4)
+def test_a_prefix_alone_is_not_a_whole_message() -> None:
+    assert Inbox().receive(2, 0, bytes(4)) is None
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+def test_a_request_that_ends_in_four_zero_bytes(order: tuple[int, int]) -> None:
+    """Its last fragment is a prefix that says 0 and has nothing after it."""
+    data = message(FRAGMENT_SIZE + 4)[:-4] + bytes(4)
+    packets = fragments(data)
+    inbox = Inbox()
+    assert [inbox.receive(*packets[i]) for i in order] == [None, data]
+
+
+@pytest.mark.parametrize("first", [2, 65535])
+def test_a_last_fragment_that_looks_whole_goes_with_the_one_before_it(first: int) -> None:
+    data = message(FRAGMENT_SIZE + 10)[:-10] + message(10)
+    [one, last] = fragments(data)
+    inbox = Inbox()
+    assert inbox.receive(first, *one[1:]) is None
+    assert inbox.receive(first % 65535 + 1, *last[1:]) == data
 
 
 def test_a_repeat_is_recognised_across_the_wrap() -> None:

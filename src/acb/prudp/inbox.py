@@ -23,6 +23,10 @@ def _length(data: bytes) -> int | None:
     return int.from_bytes(data[:4], "little") + 4 if len(data) >= 4 else None
 
 
+def _before(sequence: int) -> int:
+    return sequence - 1 or _LAST_SEQUENCE
+
+
 class Inbox:
     def __init__(self) -> None:
         self._seen: dict[int, None] = {}  # in the order of arrival
@@ -40,14 +44,26 @@ class Inbox:
         if self.is_repeat(sequence):
             return None
         self._remember(sequence)
-        # A whole message and a last fragment both have part 0. Only the length tells.
-        if part == 0 and _length(payload) == len(payload):
+        if part == 0 and self._is_whole(sequence, payload):
             return payload
         self._held[sequence] = part, payload
         held = sum(len(piece) for _, piece in self._held.values())
         if held > MAX_REQUEST:
             raise self._give_up(f"{held} bytes of unfinished messages, above {MAX_REQUEST}")
         return self._complete(sequence)
+
+    def _is_whole(self, sequence: int, payload: bytes) -> bool:
+        """Whether a payload with part 0 is a message of its own and not a last fragment.
+
+        No request is nothing but its prefix. After a fragment that is not the last, the next
+        number is always part of the same message, whatever it looks like. One risk remains
+        and is accepted: a last fragment that overtakes the one before it, and whose first
+        bytes happen to be its own length, comes out as a message.
+        """
+        before = self._held.get(_before(sequence))
+        if before is not None and before[0] != 0:
+            return False
+        return len(payload) > 4 and _length(payload) == len(payload)
 
     def _remember(self, sequence: int) -> None:
         self._seen[sequence] = None
@@ -62,7 +78,7 @@ class Inbox:
         # Back to part 1. A message within MAX_REQUEST has 18 fragments at most, so its part
         # numbers do not start again.
         while self._held[sequence][0] != 1:
-            sequence = sequence - 1 or _LAST_SEQUENCE
+            sequence = _before(sequence)
             if sequence not in self._held:
                 return None
         used: list[int] = []
