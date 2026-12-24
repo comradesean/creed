@@ -4,19 +4,21 @@
 
 Needs ACB_EBOOT and ACB_MP (see program.py). Two scans do the work:
 
-- *Registrations*: calls of `SetProtocolID` and of the helper for custom services with a
+- *Registrations*: calls of `SetProtocolID` and of the two helpers that call it, with a
   constant protocol number.
 - *Writers*: calls of the one library function that writes a method number into a request, with
   a constant number. Each call of the game has a function of its own that holds one such site.
 
 Every request is sent by a function that holds such a site, and nothing takes the address of the
 library function, so a method without a writer cannot be sent, not even through a function
-pointer (research/notes/2026-12-24-call-audit.md). A writer does not say its protocol, which it
-reads from its object. `MP` and `EBOOT` assign it, with the reason, and the tool stops at a
-writer or a registration they do not name.
+pointer. `prove` checks this on every run (research/notes/2026-12-24-call-audit.md). A writer does
+not say its protocol, which it reads from its object. `MP` and `EBOOT` assign it, with the reason,
+and the tool stops at a writer, a registration or a call without a constant they do not explain.
 
 The overlay, UPlayBrowser.ppu.elf, is a third program that this tool cannot read, and the calls
-the server makes have no writer in a client. `_ELSEWHERE` lists both, each with its source.
+the server makes have no writer in a client. `_ELSEWHERE` lists both, each with its source. A
+protocol that the overlay registers without a known call has one row with the method null and the
+status `open`: it may send something there, and nobody has looked.
 """
 
 from __future__ import annotations
@@ -25,12 +27,12 @@ import json
 import re
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from program import Program, ProgramError
+from program import Program, ProgramError, register_set
 
 from acb.builds import v1_00
 
@@ -64,8 +66,17 @@ class Source:
     ddl: str
     write_method: int  # the number is in r4
     get_method: int  # what a decoder calls first
+    send: int  # what sends a request
     streams: tuple[int, int]  # what every value is written and read with
     registrations: dict[int, int]  # helper -> the register with the number
+    #: Constructors of clients. They register the number they are given, and all are given 0.
+    constructors: frozenset[int]
+    #: What else calls a helper without a constant -> why that registers nothing new.
+    copies: dict[int, str]
+    #: Two library functions call `write_method` with a number they are given: one for a reply,
+    #: after the result, and one that writes the number again from the object a writer filled.
+    write_reply: int
+    write_again: int
     clients: dict[int, Client]
 
 
@@ -74,8 +85,20 @@ MP = Source(
     ddl="mp_scimitar_fin",
     write_method=0x1416C30,
     get_method=0x1416F00,
+    send=0x141E7DC,
     streams=(0x1432608, 0x1446898),
-    registrations={0x1413914: 4, 0x1407DA8: 5},
+    registrations={0x1413914: 4, 0x1407DA8: 5, 0x1407AB8: 4},
+    constructors=frozenset(
+        [0x13D9D08, 0x13E0A68, 0x13E5C20, 0x13E7FC8, 0x13E97C0, 0x13EB938, 0x1407B08, 0x1407C58]
+        + [0x141BCAC, 0x141BF0C, 0x14A31B4, 0x14ABC90, 0x14AC834, 0x14ADE38, 0x14B1B18, 0x14B4BD0]
+        + [0x14B5FA8, 0x14B75D0, 0x14B7C84, 0x14BB734, 0x14C020C, 0x14C44C8]
+    ),
+    copies={
+        0x141E27C: "gives a protocol made on demand the number of the one it is made from",
+        0x1407E70: "passes the number that its object has already",
+    },
+    write_reply=0x1416C68,
+    write_again=0x1416D18,
     clients={
         0x01: Client(None, {}, "handles a call of the server only"),
         0x03: Client(0x14C3720, {1: 0x14C3CFC, 3: 0x14C40D4}, "wrappers load the same field"),
@@ -166,8 +189,20 @@ EBOOT = Source(
     ddl="EBOOT",
     write_method=0x7485C8,
     get_method=0x7487C4,
+    send=0x74EB3C,
     streams=(0x6E7F48, 0x6F6E58),
-    registrations={0x745E50: 4, 0x7410A8: 5},
+    registrations={0x745E50: 4, 0x7410A8: 5, 0x7359DC: 4},
+    constructors=frozenset(
+        [0x6EEC4, 0x70408, 0x346AF0, 0x442C28, 0x442D00, 0x740E60, 0x740F84, 0x74C584, 0x74C79C]
+        + [0x755EA8, 0x759BE4, 0x75C2A0, 0x75C4B0, 0x75EC88, 0x7611A0, 0x762390, 0x765384]
+        + [0x7684F8]
+    ),
+    copies={
+        0x74E6C4: "gives a protocol made on demand the number of the one it is made from",
+        0x741134: "passes the number that its object has already",
+    },
+    write_reply=0x7485FC,
+    write_again=0x748684,
     clients={
         0x01: Client(None, {}, "handles a call of the server only"),
         0x0A: Client(0x74DBE4, {1: 0x74FD68, 2: 0x74F9B4, 3: 0x74BDE4}, _CAPTURED),
@@ -226,23 +261,20 @@ EBOOT = Source(
     },
 )
 
-#: The four-line functions of the library that pass a number on: replies, and a generic request.
-_GENERIC = {"ACB_MP": range(0x1416C30, 0x1417375), "ACB_EBOOT": range(0x7485C8, 0x748A78)}
-
 
 @dataclass(frozen=True)
 class Elsewhere:
     program: str
     protocol: int
     registered_at: int | None
-    sent_at: dict[int, int | None]  # method -> function
+    sent_at: dict[int | None, int | None]  # method, or None if not listed -> function
     why: str
 
 
 _ELSEWHERE = (
     # The overlay's decrypted ELF is not on the PC the tool ran on. docs/uplay.md, "What the
     # login job asks for" and "Protocol ids"; docs/auth-model.md, section 4.
-    Elsewhere(_OVERLAY, 0x0A, 0x2E4748, {1: 0x2CCC18, 2: 0x2CCC18}, "jobs, docs/uplay.md"),
+    Elsewhere(_OVERLAY, 0x0A, 0x2E4748, {1: 0x2CCC18, 2: 0x2CCC18, 3: None}, "jobs, docs/uplay.md"),
     Elsewhere(_OVERLAY, 0x0B, 0x2E45EC, {1: 0x2D0FCC, 4: 0x2D0FCC}, "jobs, docs/uplay.md"),
     Elsewhere(
         _OVERLAY,
@@ -262,6 +294,12 @@ _ELSEWHERE = (
     ),
     # Only the stub of 7 has a recorded address.
     Elsewhere(_OVERLAY, 0x78, 0x13BC30, {7: 0x13FB84, 9: None, 11: None}, "stubs, docs/uplay.md"),
+    # Registered (docs/uplay.md, "Protocol ids"), and what the overlay sends on them was never read.
+    Elsewhere(_OVERLAY, 0x0E, 0x2DC274, {None: None}, "not listed"),
+    Elsewhere(_OVERLAY, 0x15, 0x302A7C, {None: None}, "not listed"),
+    Elsewhere(_OVERLAY, 0x19, 0x2E3628, {None: None}, "not listed"),
+    Elsewhere(_OVERLAY, 0x24, 0x2F4A5C, {None: None}, "not listed"),
+    Elsewhere(_OVERLAY, 0x32, 0x302A8C, {None: None}, "not listed"),
     # Calls of the server, by where the multiplayer program registers their handler.
     Elsewhere(_SERVER, 0x01, 0x13F1048, {1: None}, "handler 0x1416f38 takes method 1"),
     Elsewhere(_SERVER, 0x03, 0x14C478C, {2: None}, "handler 0x14c49e4; captured"),
@@ -272,29 +310,33 @@ _LOAD_IMMEDIATE = 14
 
 
 def constant_before(program: Program, call: int, register: int) -> int | None:
-    """The constant that an `li` puts in a register shortly before a call, if nothing else
-    writes the register in between. Only `li`, `addi`, loads and moves are looked at."""
+    """The constant that an `li` puts in a register shortly before a call, if nothing else sets
+    the register in between."""
     for address in range(call - 4, max(call - 64, program.function_at(call)) - 4, -4):
         word = program.u32(address)
-        opcode, target, base = word >> 26, word >> 21 & 31, word >> 16 & 31
-        if opcode == 18 and word & 1:
+        if word >> 26 == 18 and word & 1:
             return None  # an earlier call: the register does not survive it
-        if opcode == _LOAD_IMMEDIATE and target == register:
-            return word & 0xFFFF if base == 0 and not word & 0x8000 else None
-        if opcode in (15, 32, 34, 40, 58) and target == register:
-            return None
-        if opcode in (24, 30, 31) and base == register:  # these name the target second
-            return None
+        if register_set(word) == register:
+            is_li = word >> 26 == _LOAD_IMMEDIATE and not word >> 16 & 31 and not word & 0x8000
+            return word & 0xFFFF if is_li else None
     return None
 
 
 def registrations(program: Program, source: Source) -> dict[int, list[int]]:
-    """Protocol -> where it is registered. Number 0 is the constructor's default."""
+    """Protocol -> where it is registered. A call of a helper without a constant has to be one
+    that is explained in `source`."""
+    explained = source.registrations.keys() | source.constructors | source.copies.keys()
     found: dict[int, list[int]] = defaultdict(list)
     for helper, register in source.registrations.items():
-        for call in program.callers.get(helper, []):
+        for call in program.callers.get(helper, []) + program.branches.get(helper, []):
             if number := constant_before(program, call, register):
                 found[number].append(call)
+            elif program.function_at(call) not in explained:
+                raise ProgramError(f"{program.name}: no constant protocol number at {call:#x}")
+    for function in source.constructors:
+        for call in program.callers.get(function, []):
+            if constant_before(program, call, 4) != 0:
+                raise ProgramError(f"{program.name}: a constructor gets a number at {call:#x}")
     return dict(found)
 
 
@@ -308,9 +350,34 @@ def writers(program: Program, source: Source) -> dict[int, int]:
             if function in found:
                 raise ProgramError(f"{program.name}: {function:#x} writes two method numbers")
             found[function] = method
-        elif function not in _GENERIC[source.variable] and not _is_handler(program, source, call):
+        elif function not in (source.write_reply, source.write_again) and not _is_handler(
+            program, source, call
+        ):
             raise ProgramError(f"{program.name}: no constant method number at {call:#x}")
     return found
+
+
+def prove(program: Program, source: Source) -> None:
+    """Checks what makes a method without a writer impossible to send, and a protocol that the
+    scan did not find impossible to register: nothing uses the functions that the scans look for
+    in a way the scans do not see, and only functions that write a method number send."""
+    for function in (source.send, source.write_method, source.write_reply, source.write_again):
+        if uses := program.other_uses(function):
+            raise ProgramError(f"{program.name}: {function:#x} is also used at {uses[0]:#x}")
+    described = set(program.descriptors.values())
+    for function in (*source.registrations, *source.constructors, *source.copies):
+        # `registrations` looks at jumps to the helpers. For the others there must be none.
+        jumps = function not in source.registrations and program.branches.get(function)
+        if function in described or jumps:
+            raise ProgramError(f"{program.name}: {function:#x} is not only called directly")
+    senders, numbering, again = (
+        {program.function_at(call) for call in program.callers.get(function, [])}
+        for function in (source.send, source.write_method, source.write_again)
+    )
+    if odd := senders - numbering:
+        raise ProgramError(f"{program.name}: {min(odd):#x} sends and writes no method number")
+    if odd := again - writers(program, source).keys():
+        raise ProgramError(f"{program.name}: {min(odd):#x} writes a number of unknown origin")
 
 
 def _is_handler(program: Program, source: Source, call: int) -> bool:
@@ -365,13 +432,13 @@ def ddl_methods(name: str) -> dict[str, list[str]]:
 def _row(
     program: str,
     protocol: int,
-    method: int,
+    method: int | None,
     registered_at: int | None,
     sent_at: int | None,
     status: str,
     name: str | None = None,
 ) -> dict[str, Any]:
-    call = v1_00.BUILD.calls.find(protocol, method)
+    call = None if method is None else v1_00.BUILD.calls.find(protocol, method)
     return {
         "program": program,
         "protocol": f"{protocol:#04x}",
@@ -383,12 +450,14 @@ def _row(
     }
 
 
-def _status(protocol: int, method: int) -> str:
-    return DESCRIBED if v1_00.BUILD.calls.find(protocol, method) else OPEN
+def _status(protocol: int, method: int | None) -> str:
+    described = method is not None and v1_00.BUILD.calls.find(protocol, method)
+    return DESCRIBED if described else OPEN
 
 
 def scan(program: Program, source: Source) -> Iterator[dict[str, Any]]:
     """The rows of one program: every method it can send, and every other one it knows."""
+    prove(program, source)
     registered = registrations(program, source)
     if registered.keys() != source.clients.keys():
         odd = sorted(map(hex, registered.keys() ^ source.clients.keys()))
@@ -427,46 +496,14 @@ def elsewhere() -> Iterator[dict[str, Any]]:
             yield _row(entry.program, entry.protocol, method, entry.registered_at, sent_at, status)
 
 
-#: The client's calls in our captures (tests/messages/test_replay.py, EXPECTED_CALLS).
-CAPTURED = {
-    0x03: (1,),
-    0x0A: (1, 3),
-    0x0B: (4,),
-    0x18: (4,),
-    0x1D: (3,),
-    0x1F: (2, 8, 9, 10),
-    0x21: (1,),
-    0x23: (1,),
-    0x27: (2,),
-    0x2A: (1, 2, 4, 5, 7, 8, 9, 21, 23),
-    0x53: (1,),
-    0x65: (1,),
-    0x6C: (2, 3, 4, 5),
-    0x6F: (1,),
-    0x71: (5,),
-    0x72: (3,),
-    0x78: (5,),
-}
-
-
-def check(rows: Iterable[dict[str, Any]], multiplayer: int) -> str:
-    """Compares what the scans found, without `_ELSEWHERE`, with what is known to be there.
-    `multiplayer` is the number of protocols the multiplayer program registers."""
-    sent = {(int(row["protocol"], 16), row["method"]) for row in rows if row["sent_at"]}
-    captured = {(protocol, method) for protocol, all_ in CAPTURED.items() for method in all_}
-    if missing := sorted(captured - sent):
-        raise ProgramError(f"captured calls that no scan found: {missing}")
-    if multiplayer != 24:
-        raise ProgramError(f"{multiplayer} multiplayer registrations, expected 24")
-    return f"found all {len(captured)} captured client calls and 24 multiplayer registrations"
-
-
 def main(arguments: Sequence[str]) -> None:
     output = Path(arguments[0]) if arguments else _ROOT / "research" / "calls-1.00.json"
-    eboot, mp = (Program.from_environment(source.variable) for source in (EBOOT, MP))
-    scanned = [*scan(eboot, EBOOT), *scan(mp, MP)]
-    print(check(scanned, len(registrations(mp, MP))))
-    rows = scanned + list(elsewhere())
+    rows = []
+    for source in (EBOOT, MP):
+        program = Program.from_environment(source.variable)
+        rows += scan(program, source)
+        print(f"{program.name}: {len(source.clients)} protocols registered")
+    rows += elsewhere()
     output.write_text(
         "[\n" + ",\n".join(f"  {json.dumps(row)}" for row in rows) + "\n]\n", "utf-8", newline="\n"
     )
@@ -474,6 +511,8 @@ def main(arguments: Sequence[str]) -> None:
     for (program, status), count in sorted(counts.items()):
         print(f"{program}: {count} {status}")
     print(f"{len(rows)} rows, {dict(Counter(row['status'] for row in rows))}")
+    gaps = ", ".join(row["protocol"] for row in rows if row["method"] is None)
+    print(f"NOT LISTED: what {_OVERLAY} sends on {gaps}, which it registers")
 
 
 if __name__ == "__main__":

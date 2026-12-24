@@ -12,22 +12,35 @@ Each request has a function of its own, its *writer*, that calls one library fun
 method number as a constant: MP `0x1416c30`, EBOOT `0x7485c8`, the number in `r4`. MP has 55
 writers and EBOOT 44. The protocol is not in the writer, which reads it from its object, so the
 tool holds a table that assigns each writer, with the reason. It stops at a writer or a
-registration that the table does not name.
+registered protocol that the table does not name.
 
-Registrations are the calls of `SetProtocolID` (MP `0x1413914`, EBOOT `0x745e50`) and of the
-helper for custom services (MP `0x1407da8`, EBOOT `0x7410a8`) with a constant number.
+Registrations are the calls of `SetProtocolID` (MP `0x1413914`, EBOOT `0x745e50`) and of the two
+helpers around it (custom services: MP `0x1407da8`, EBOOT `0x7410a8`; the library's own: MP
+`0x1407ab8`, EBOOT `0x7359dc`) with a constant number. Many calls of the three have no constant.
+The tool stops at one that is not of these kinds:
+
+- **Constructors of clients** (22 in MP, 18 in EBOOT) register the number they are given. The tool
+  checks that every caller gives them 0, which registers nothing.
+- **The helpers themselves** pass their number on to the next one.
+- **Copies.** MP `0x141e27c` and EBOOT `0x74e6c4` give a protocol object made on demand the number of
+  the one it is made from. MP `0x1407e70` and EBOOT `0x741134` pass the number their object has.
 
 ### Why "never sent" holds for indirect calls
 
 A writer may be reached through a table of functions, so the tool does not ask who calls it. It
-asks whether a writer exists. Checked in both programs:
+asks whether a writer exists. The tool checks these points on every run and stops if one fails:
 
 - Every function that calls the send function (MP `0x141e7dc`, EBOOT `0x74eb3c`) also calls the
   library function for method numbers.
-- Nothing can reach that library function except by a direct call: it has no function
-  descriptor, no pointer to it in the data, and no plain jump leads to it.
-- One caller passes a number on instead of holding its own (MP `0x13fada4`, EBOOT `0x734a78`).
-  It is the ticket request, protocol `0x0A` method 3.
+- Nothing uses either of the two except by a direct call: no function descriptor, no aligned word
+  with the address, no jump.
+- A call of the library function has a constant number, or is in a function that answers calls, or
+  in one of two library functions. One writes replies (MP `0x1416c68`, EBOOT `0x7485fc`). The other
+  writes the number again from the object that a writer filled (MP `0x1416d18`, EBOOT `0x748684`),
+  and only writers call it.
+
+The ticket request, `0x0A` method 3, is a writer that leaves sending to its caller (MP `0x13fada4`,
+EBOOT `0x734a78`).
 
 So a method without a writer cannot be sent. That is the meaning of `never sent`.
 
@@ -37,25 +50,29 @@ but it reaches about nine tenths of all functions too, so it proves nothing abou
 
 ## The check against what was known
 
-The tool finds all 32 captured client calls and all 24 protocols that MP registers, `0x72` and
-`0x03` included: neither had to be added by hand. Every call that our Go server ever logged is
-in the table as sent, except `0x76` method 1, which only 1.05 has.
+The scans find all 32 captured client calls and all 24 protocols that MP registers, `0x72` and
+`0x03` included: neither had to be added by hand. `tests/builds/test_audit.py` checks the table
+against the captures. Every call that our Go server ever logged is in the table as sent, except
+`0x76` method 1, which only 1.05 has.
 
 ## The table
 
-370 rows: 117 `described`, 253 `never sent`, none `open`.
+376 rows: 118 `described`, 253 `never sent`, 5 `open`. The open ones are all the overlay's.
 
-| Program | Described | Never sent |
-|---|---|---|
-| EBOOT | 44 | 116 |
-| MP | 55 | 137 |
-| UPlayBrowser.ppu.elf (the overlay) | 15 | not listed |
-| the server | 3 | |
+| Program | Described | Never sent | Open |
+|---|---|---|---|
+| EBOOT | 44 | 116 | |
+| MP | 55 | 137 | |
+| UPlayBrowser.ppu.elf (the overlay) | 16 | not listed | 5 |
+| the server | 3 | | |
 
 - The methods that a program knows are those of its embedded DDL or, without one, the cases of
   its reply decoder.
 - The overlay's program is not on this PC in readable form. Its rows come from docs/uplay.md and
   docs/auth-model.md, so they are what was found there and not everything it can send.
+- **The gap:** the overlay also registers `0x0E`, `0x15`, `0x19`, `0x24` and `0x32`, and nobody listed
+  what it sends there. Each has one row with the method `null` and the status `open`, so a reader of
+  the table sees it. `never sent` is a statement about the two game programs only.
 - The server's rows are calls that a client answers: `0x03` 2, `0x0E` 1 and `0x01` 1.
 - `described` does not mean understood. The layout is known; many meanings are not.
 

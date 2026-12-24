@@ -37,9 +37,39 @@ _PROGBITS = 1
 _SECTION_EXECUTABLE = 4
 _EXECUTABLE = 1
 
+# The opcodes that set their first register: arithmetic with a constant, and loads.
+_SET_TARGET = {7, 8, 12, 13, 14, 15, 32, 33, 34, 35, 40, 41, 42, 43, 58}
+# The extended opcodes of 31 that set their second register, and those that set none.
+_SET_BASE = {24, 26, 27, 28, 60, 124, 284, 316, 412, 444, 476, 536, 539, 792, 794, 824, 922, 954}
+_SET_BASE |= {826, 827, 986}  # shifts and sign extensions of 64 bits
+_SET_NONE = {0, 4, 32, 54, 86, 149, 150, 151, 183, 214, 215, 246, 278, 407, 467, 598, 662, 1014}
+
 
 class ProgramError(Exception):
     pass
+
+
+def branch_target(address: int, word: int) -> int:
+    """Where the relative jump or call at an address goes: `b`, `bl` (opcode 18) or `bc` (16)."""
+    if word >> 26 == 18:
+        return address + ((word & 0x3FFFFFC) ^ 0x2000000) - 0x2000000
+    return address + ((word & 0xFFFC) ^ 0x8000) - 0x8000
+
+
+def register_set(word: int) -> int | None:
+    """The general register that an instruction sets, if any. A call and the update of an address
+    register (`lwzu`, `stdu`) are not looked at."""
+    opcode, target, base = word >> 26, word >> 21 & 31, word >> 16 & 31
+    if opcode in _SET_TARGET:
+        return target
+    if opcode in range(20, 31):  # shifts and logic with a constant name it second
+        return base
+    if opcode == 31:
+        extended = word >> 1 & 0x3FF
+        if extended in _SET_NONE:
+            return None
+        return base if extended in _SET_BASE else target
+    return None
 
 
 class Program:
@@ -176,10 +206,27 @@ class Program:
             for index, word in enumerate(words):
                 if word >> 26 == 18 and word & 3 == linked:
                     at = start + 4 * index
-                    target = at + ((word & 0x3FFFFFC) ^ 0x2000000) - 0x2000000
+                    target = branch_target(at, word)
                     if self.is_code(target):
                         found[target].append(at)
         return dict(found)
+
+    def other_uses(self, function: int) -> list[int]:
+        """Where a function is named other than by a direct call: its descriptors, any aligned
+        word that holds its address, and jumps to it."""
+        found = [at for at, code in self.descriptors.items() if code == function]
+        for start, size, _, _ in self.segments:
+            words = self.instructions(start, size)
+            if function in words:
+                found += [start + 4 * i for i, word in enumerate(words) if word == function]
+        found += self.branches.get(function, [])
+        for start, end in self.code:  # `bc` reaches 32 KiB either way
+            near = range(max(start, function - 0x8000), min(end, function + 0x8000), 4)
+            for at in near:
+                word = self.u32(at)
+                if word >> 26 == 16 and not word & 2 and branch_target(at, word) == function:
+                    found.append(at)
+        return sorted(set(found))
 
     def function_at(self, address: int) -> int:
         """The start of the function that holds an address."""

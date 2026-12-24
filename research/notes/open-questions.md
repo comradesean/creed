@@ -8,13 +8,14 @@ Every test runs against our own server with one of our own consoles or an emulat
 on. "1.0" and "1.05" are versions of the game. "The audit" is
 [2026-12-24-call-audit.md](2026-12-24-call-audit.md).
 
-**Calls without a known layout: none.** Every call that the 1.0 game programs can send has a class.
+**Calls without a known layout:** none in the two game programs, where every call that can be sent has
+a class. The overlay may have some: see the first row.
 
 ## Calls: does the game make them, and with what
 
 | Question | Tried | Live test and what to look for |
 |---|---|---|
-| Which calls can the overlay (UPlayBrowser.ppu.elf) send on `0x19` and `0x24`? It registers both | docs/uplay.md lists its registrations but only the stubs of `0x1D` and `0x78`. The decrypted program is not on this PC | Decrypt it again and list the callers of its method writer `0x2e870c`. Or open every Uplay screen from the main menu and look for `0x19` or `0x24` in the capture |
+| Which calls can the overlay (UPlayBrowser.ppu.elf) send on `0x0E`, `0x15`, `0x19`, `0x24` and `0x32`? It registers all five | docs/uplay.md lists its registrations but only the stubs of `0x1D` and `0x78`. A job named `CallChangePasswordByGuest` points to `0x19` 24. The decrypted program is not on this PC | Decrypt it again and list the callers of its method writer `0x2e870c`. Or open every Uplay screen from the main menu, the forgotten password included, and look for these protocols in the capture |
 | When does the game send `0x24` Tracking 1 to 4, and what do the tags hold? | The writers exist in both programs; no capture or log has a call | Answer `0x6F` 1 `GetTagConfiguration` with true, play one mission, and look for `0x24`. Then the same with false |
 | When does the game send `0x70` MetaSession, and what do its values mean? | Layouts and task names were read; no value was traced | Make a group of two, play two matches in a row and leave. Look for `0x70` 5 or 6 when the group forms and 7 between matches. Compare the ten numbers of 5 with the session key and principals |
 | When does the game send `0x18` 2 `InsertItem`? | The task `0x13cba64` was read, not what starts it | Look for it in every capture. Compare `name` and `contents` with the files of `0x71` |

@@ -13,7 +13,8 @@ _EVENT = "decoder 0x1417100"
 class ProcessNotificationEvent(
     ServerRequest, protocol=Protocol.GLOBAL_NOTIFICATION_EVENT, method=1
 ):
-    """Decoded at 0x13f49b0 and handed to the listeners. The names are ref/acb-rdv's."""
+    """Decoded at 0x13f49b0 and handed to the listeners. The members follow ref/acb-rdv's
+    `NotificationEvent`, where `text` is `ParamStr`."""
 
     source_principal = U32(evidence=_EVENT, meaning="hypothesis")
     #: Said to be a type times 1000 plus a subtype; 1002 is said to be MetaSession's type.

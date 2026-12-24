@@ -30,18 +30,13 @@ from functools import cached_property
 
 import list_calls
 from list_calls import Client, Source
-from program import Program
+from program import Program, branch_target, register_set
 
 _PADDING = {0, 0x60000000, 0x48000000}  # zero, `nop`, a jump to itself
 _RETURN = 0x4E800020  # `blr`
 _STACK = 1
 _TABLE = 2  # r2, the table-of-contents pointer
 _RESULT = 3  # r3, the one register that a call sets and the code after it reads
-# The extended opcodes of 31 that set their second register, and those that set none.
-_SET_BASE = {24, 26, 27, 28, 60, 124, 284, 316, 412, 444, 476, 536, 539, 792, 794, 824, 922, 954}
-_SET_BASE |= {826, 827, 986}  # shifts and sign extensions of 64 bits
-_SET_NONE = {0, 4, 32, 54, 86, 149, 150, 151, 183, 214, 215, 246, 278, 407, 467, 598, 662, 1014}
-_LOADS = {32, 33, 34, 35, 40, 41, 42, 43, 58}
 _WITH_OFFSET = {14, *range(32, 56), 58, 62}
 
 
@@ -78,7 +73,7 @@ def shape(program: Program, function: int) -> Shape:
     for address, word in words:
         opcode, target, base = word >> 26, word >> 21 & 31, word >> 16 & 31
         if opcode == 18:
-            to = address + ((word & 0x3FFFFFC) ^ 0x2000000) - 0x2000000
+            to = branch_target(address, word)
             if word & 1:
                 halves.discard(_RESULT)
             if word & 1 or to not in place:
@@ -87,8 +82,7 @@ def shape(program: Program, function: int) -> Shape:
             else:
                 word = opcode << 26 | place[to]
         elif opcode == 16:
-            to = address + ((word & 0xFFFC) ^ 0x8000) - 0x8000
-            word = word & 0xFFFF0000 | place.get(to, 0xFFFF)
+            word = word & 0xFFFF0000 | place.get(branch_target(address, word), 0xFFFF)
         elif opcode == 15 and base == 0:
             halves.add(target)
             word &= 0xFFFF0000
@@ -97,19 +91,12 @@ def shape(program: Program, function: int) -> Shape:
                 (saved.add if target in halves else saved.discard)(word & 0xFFFC)
             else:
                 (halves.add if word & 0xFFFC in saved else halves.discard)(target)
-        elif opcode in _WITH_OFFSET:
-            if base == _TABLE or base in halves:
+        else:
+            changed = register_set(word)
+            if opcode in _WITH_OFFSET and (base == _TABLE or base in halves):
                 word &= 0xFFFF0000
-            if opcode == 14 or opcode in _LOADS:
-                halves.discard(target)
-        elif opcode in range(20, 31):
-            halves.discard(base)  # these name the register they set second
-        elif opcode == 31:
-            extended = word >> 1 & 0x3FF
-            if extended not in _SET_NONE:
-                halves.discard(base if extended in _SET_BASE else target)
-        elif opcode in (7, 8, 12, 13):
-            halves.discard(target)
+            if changed is not None:
+                halves.discard(changed)
         masked.append(word)
     return Shape(tuple(masked), tuple(calls))
 

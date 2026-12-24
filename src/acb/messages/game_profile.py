@@ -115,7 +115,7 @@ class UpdateAssassinsReply(Reply, to=UpdateAssassins):
 
 class UpdateContracts(Request, protocol=Protocol.ACB_PROXY_GAME_PROFILE, method=8):
     sgid = U64(evidence=_ECHO, meaning="hypothesis")
-    contracts = Nested(ContractType, evidence=f"{_DDL}; writer EBOOT 1.0 0x6033c4")
+    contracts = Nested(ContractType, evidence=f"{_DDL}; writer EBOOT 1.0 0x603c4")
 
 
 class UpdateContractsReply(Reply, to=UpdateContracts):

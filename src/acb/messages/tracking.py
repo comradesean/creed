@@ -44,12 +44,12 @@ class SendTagAndUpdateUserInfoReply(Reply, to=SendTagAndUpdateUserInfo):
 
 
 class SendUserInfo(Request, protocol=Protocol.TRACKING, method=3):
-    tracking_info = Nested(TrackingInformation, evidence=f"written at 0x13e1548; {_DDL}")
+    user_info = Nested(TrackingInformation, evidence=f"written at 0x13e1548; {_DDL}")
     delta_time = U32(evidence=f"written at 0x13e155c; {_DDL}")
 
 
 class SendUserInfoReply(Reply, to=SendUserInfo):
-    tracking_info = Nested(TrackingInformation, evidence=f"0x13de8b8; {_DDL}")
+    user_info = Nested(TrackingInformation, evidence=f"0x13de8b8; {_DDL}")
     tracking_id = U32(evidence=f"0x13de8e8; {_DDL}")
 
 

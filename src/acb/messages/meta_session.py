@@ -2,8 +2,8 @@
 
 No call was ever captured or logged. Every layout was read from the 1.0 multiplayer program:
 requests from their writers, replies from the dispatcher 0x14b0b8c. No DDL survives, so the
-names are those of the tasks that make the calls, such as `TaskRDV_JoinMetaSession`. What the
-values mean was not traced (research/notes/2026-12-24-call-audit.md, "MetaSession").
+names follow the tasks that make the calls, such as `TaskRDV_JoinMetaSession`; `ById` and
+`WithInformation` are ours, to tell two calls of one task apart. What the values mean was not traced (research/notes/2026-12-24-call-audit.md, "MetaSession").
 """
 
 from acb.rmc import Protocol, Reply, Request
