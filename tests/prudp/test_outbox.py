@@ -189,15 +189,92 @@ def test_given_up_after_ten_attempts(size: int) -> None:
     assert not outbox.acknowledge(packet.sequence, 0)
 
 
-def test_a_given_up_small_reply_no_longer_makes_a_number_ambiguous() -> None:
+def small_sent_as_3_and_4(outbox: Outbox) -> Outgoing:
+    """A small reply that waits, and whose numbers 3 and 4 have both left."""
+    for sequence in (1, 2):
+        outbox.queue(b"settled")
+        assert outbox.acknowledge(sequence, 0)
+    [small] = outbox.queue(b"reply")
+    assert small.sequence == 3
+    leave([small], 0.0)
+    assert outbox.due(LATE) == ([small], [])
+    assert small.sequence == 4
+    leave([small], LATE)
+    return small
+
+
+def fragment_3(outbox: Outbox) -> Outgoing:
+    """The last fragment of a long reply, alone in waiting under number 3."""
+    packets = outbox.queue(bytes(2000))
+    leave(packets, LATE)
+    assert outbox.acknowledge(1, 1)
+    assert outbox.acknowledge(2, 2)
+    assert (packets[2].sequence, packets[2].part) == (3, 0)
+    return packets[2]
+
+
+def test_a_late_acknowledgement_of_an_old_number_does_not_retire_the_fragment() -> None:
+    outbox = Outbox()
+    small_sent_as_3_and_4(outbox)
+    fragment = fragment_3(outbox)
+    assert outbox.acknowledge(4, 0)
+    assert not outbox.acknowledge(3, 0)  # may be the small reply's, overtaken on the way
+    assert outbox.due(1.0) == ([fragment], [])
+    assert outbox.acknowledge(3, 0)
+    assert outbox.waiting == 0
+
+
+def test_the_same_when_the_fragment_is_queued_after_the_small_reply_was_settled() -> None:
+    outbox = Outbox()
+    small_sent_as_3_and_4(outbox)
+    assert outbox.acknowledge(4, 0)
+    fragment_3(outbox)
+    assert not outbox.acknowledge(3, 0)
+    assert outbox.waiting == 1
+    assert outbox.acknowledge(3, 0)
+    assert outbox.waiting == 0
+
+
+def test_an_acknowledgement_that_came_already_is_not_awaited_again() -> None:
+    outbox = Outbox()
+    small_sent_as_3_and_4(outbox)
+    fragment_3(outbox)
+    assert not outbox.acknowledge(3, 0)  # fits both
+    assert outbox.acknowledge(4, 0)
+    assert outbox.acknowledge(3, 0)
+    assert outbox.waiting == 0
+
+
+def test_a_late_acknowledgement_before_the_fragment_exists_is_used_up() -> None:
+    outbox = Outbox()
+    small_sent_as_3_and_4(outbox)
+    assert outbox.acknowledge(4, 0)
+    assert not outbox.acknowledge(3, 0)
+    fragment_3(outbox)
+    assert outbox.acknowledge(3, 0)
+
+
+def test_a_given_up_small_reply_may_still_be_acknowledged_late() -> None:
     outbox = Outbox()
     [small] = outbox.queue(b"reply")
     [long] = outbox.queue(bytes(963))
     small.attempts = 10
     leave([small, long], 0.0)
     assert outbox.due(LATE) == ([long], [small])
+    assert not outbox.acknowledge(1, 0)
     assert outbox.acknowledge(1, 0)
     assert outbox.waiting == 0
+
+
+def test_a_new_small_reply_takes_over_a_number_with_what_it_was_owed() -> None:
+    outbox = Outbox()
+    small_sent_as_3_and_4(outbox)
+    assert outbox.acknowledge(4, 0)
+    for sequence in [*range(5, 65536), 1, 2, 3]:  # 3 comes round again
+        outbox.queue(b"reply")
+        assert outbox.acknowledge(sequence, 0)
+    fragment_3(outbox)
+    assert outbox.acknowledge(3, 0)
 
 
 def test_at_most_eight_per_pass_and_only_those_count_as_attempts() -> None:

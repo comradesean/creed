@@ -39,6 +39,9 @@ class Outbox:
         self._waiting: list[Outgoing] = []
         # Every number that a waiting small reply has used.
         self._small: dict[int, Outgoing] = {}
+        # Every number that a small reply used, waiting or not, until it is acknowledged or
+        # another small reply takes it over. So there are never more than there are numbers.
+        self._unanswered: set[int] = set()
         self._last = {False: 0, True: 0}  # the last number used, by `reliable`
 
     @property
@@ -48,8 +51,8 @@ class Outbox:
     def queue(self, message: bytes) -> list[Outgoing]:
         """The packets that carry a message, in the order to send them."""
         if len(message) < FRAGMENT_SIZE:
-            packet = Outgoing(False, 0, self._next(False), message)
-            self._small[packet.sequence] = packet
+            packet = Outgoing(False, 0, 0, message)
+            self._number_small(packet)
             packets = [packet]
         else:
             pieces = [
@@ -69,14 +72,22 @@ class Outbox:
         It does not say which of the two counters its number is from. If it fits both a
         fragment and a small reply, neither is retired, because the other one may be lost.
         Both are sent again, and the small reply's new number tells them apart.
+
+        The acknowledgement of its old number may come after that, late. A small reply uses a
+        number once, so the first acknowledgement of one that it left unanswered is taken as
+        its own and retires no fragment. That costs a resend, but a fragment that is retired
+        and was lost stops the connection.
         """
         fragment = next(
             (p for p in self._waiting if p.reliable and (p.sequence, p.part) == (sequence, part)),
             None,
         )
         small = self._small.get(sequence) if part == 0 else None
+        unanswered = part == 0 and sequence in self._unanswered
+        if unanswered:
+            self._unanswered.remove(sequence)
         packet = fragment or small
-        if packet is None or (fragment and small):
+        if packet is None or (fragment and (small or unanswered)):
             return False
         self._forget(packet)
         return True
@@ -103,9 +114,13 @@ class Outbox:
             packet.sent_at = None
             if not packet.reliable:
                 # The client drops an unreliable number that is behind (0x146c664).
-                packet.sequence = self._next(False)
-                self._small[packet.sequence] = packet
+                self._number_small(packet)
         return again, given_up
+
+    def _number_small(self, packet: Outgoing) -> None:
+        packet.sequence = self._next(False)
+        self._small[packet.sequence] = packet
+        self._unanswered.add(packet.sequence)
 
     def _next(self, reliable: bool) -> int:
         self._last[reliable] = self._last[reliable] % _LAST_SEQUENCE + 1
