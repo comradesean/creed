@@ -1,0 +1,290 @@
+"""The way of the multiplayer program from its first request to its menu, simulated.
+
+The calls and their order are those of our captures. Each reply is checked for what the game is
+known to need of it; the message classes have the evidence. A failure is a `ScenarioFailed` that
+names the call.
+"""
+
+import asyncio
+import http.client
+import re
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, closing
+from dataclasses import dataclass
+from hashlib import sha1
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urlencode
+
+from acb.app import App
+from acb.builds import v1_00
+from acb.config import Config
+from acb.messages import Url
+from acb.messages.authentication import Login, LoginReply, RequestTicket, RequestTicketReply
+from acb.messages.common import ResultRange
+from acb.messages.contacts import (
+    RetrieveGameSessionFromContact,
+    RetrieveGameSessionFromContactReply,
+)
+from acb.messages.game_info import GetFileListOnGameStorage, GetFileListOnGameStorageReply
+from acb.messages.localization import SetLocaleCode, SetLocaleCodeReply
+from acb.messages.news import (
+    GetChannelsByTypes,
+    GetChannelsByTypesReply,
+    GetNewsHeaders,
+    GetNewsHeadersReply,
+    GetNewsMessages,
+    GetNewsMessagesReply,
+    NewsRecipient,
+)
+from acb.messages.persistent_store import GetItem, GetItemReply
+from acb.messages.player_stats import ReadPlayerStats, ReadPlayerStatsReply, StatQuery
+from acb.messages.secure import RegisterEx, RegisterExReply
+from acb.messages.sony_np import LookupSceNpIds, LookupSceNpIdsReply
+from acb.messages.ubi_news import GetNewsChannel, GetNewsChannelReply
+from acb.prudp import Address
+from acb.rmc import Reply, Request, is_error
+from acb.sim.client import ScenarioFailed, SimulatedClient, Ticket
+from acb.sim.link import LossyLink
+from acb.wire import AnyValue
+
+Report = Callable[[str], None]
+
+_CONFIG_HOST = "onlineconfigservice.ubi.com"
+_CONFIG_PATH = "/OnlineConfigService.svc/GetOnlineConfig"
+_MULTIPLAYER = "1ebebc7e4d514f60a3f15f90029adf1e"  # docs/bootstrap.md
+_HTTP_LIMIT = 10.0  # seconds
+_ARCHIVE = v1_00.BUILD.settings_archive
+_CHANNEL_TYPE = 2  # of a `NewsRecipient`
+_IDENTITY_SIZE = 36  # what the game copies of an identity, 0x13d4d50
+# As many as the game asks for. Which ones is our choice: the reply only has to match.
+_STATISTICS = [StatQuery(statistic=number, parts=list(range(1, 10))) for number in (1, 10, 11)]
+
+
+@dataclass(frozen=True)
+class ServerAddress:
+    """Where the game's first request goes. The reply names the other ports."""
+
+    host: str
+    http_port: int = 80
+
+
+@dataclass
+class Player:
+    """A signed-in player on the secure port."""
+
+    client: SimulatedClient
+    principal: int
+    name: str
+    report: Report
+
+    async def ask[R: Reply](self, request: Request, kind: type[R]) -> R:
+        return await _ask(self.client, request, kind)
+
+    async def register(self) -> None:
+        host, port = self.client.address
+        url = Url("prudp", {"address": host, "port": str(port), "sid": "15"})
+        # A real ticket cannot be made here, and the server registers a player without one too.
+        login = AnyValue("SonyNPTicket", b"simulated, so this is no ticket")
+        reply = await self.ask(RegisterEx(urls=[url], login_data=login), RegisterExReply)
+        if is_error(reply.result) or not reply.connection_id:
+            raise ScenarioFailed("RegisterEx: no connection id, so there is no NAT traversal")
+        if not (reply.public_url.address and reply.public_url.port):
+            raise ScenarioFailed("RegisterEx: a public URL without an address")
+        if not reply.public_url.params.get("stream"):
+            raise ScenarioFailed("RegisterEx: a public URL without a stream, which no peer reaches")
+        self.report("RegisterEx: registered")
+
+    async def download(self) -> bytes:
+        """The settings archive, first its size and then its contents."""
+        listing = await self.ask(
+            GetFileListOnGameStorage(min_elements=0, max_elements=50, name=_ARCHIVE),
+            GetFileListOnGameStorageReply,
+        )
+        sizes = [file.size for file in listing.files if file.name == _ARCHIVE]
+        if len(sizes) != 1 or not sizes[0]:
+            raise ScenarioFailed("GetFileListOnGameStorage: the settings archive is not listed")
+        self.report(f"GetFileListOnGameStorage: {sizes[0]} bytes to download")
+        contents: bytes = (await self.ask(GetItem(name=_ARCHIVE), GetItemReply)).contents
+        if len(contents) != sizes[0]:
+            raise ScenarioFailed(f"GetItem: {len(contents)} bytes, but {sizes[0]} were listed")
+        self.report(f"GetItem: {len(contents)} bytes, sha1 {sha1(contents).hexdigest()}")
+        return contents
+
+
+async def reach_menu(
+    server: ServerAddress, link: LossyLink, report: Report, name: str = "testplayer1"
+) -> None:
+    """Sign in, and make every call up to the multiplayer menu. `report` gets a line per step."""
+    async with signed_in(server, link, report, name) as player:
+        await player.register()
+        await player.download()
+        await player.ask(SetLocaleCode(locale_code="en-US"), SetLocaleCodeReply)
+        report("SetLocaleCode: accepted")
+        await _read_news(player)
+        await _read_players(player)
+        contacts = await player.ask(
+            RetrieveGameSessionFromContact(session_type=1, names=["testplayer3"]),
+            RetrieveGameSessionFromContactReply,
+        )
+        report(f"RetrieveGameSessionFromContact: {len(contacts.contacts)} in a session")
+        await player.client.close()
+    report(f"simulated: {name} reached the multiplayer menu")
+
+
+async def _read_news(player: Player) -> None:
+    channel = (await player.ask(GetNewsChannel(), GetNewsChannelReply)).channel
+    player.report(f"GetNewsChannel: channel {channel.gathering.id}")
+    maintenance = await player.ask(
+        GetChannelsByTypes(types=["Maintenance"], range=ResultRange(offset=0, size=1)),
+        GetChannelsByTypesReply,
+    )
+    if maintenance.channels:
+        raise ScenarioFailed("GetChannelsByTypes: the server announces maintenance")
+    player.report("GetChannelsByTypes: no maintenance")
+    recipient = NewsRecipient(id=channel.gathering.id, recipient_type=_CHANNEL_TYPE)
+    headers = (
+        await player.ask(
+            GetNewsHeaders(recipient=recipient, range=ResultRange(offset=0, size=10)),
+            GetNewsHeadersReply,
+        )
+    ).headers
+    player.report(f"GetNewsHeaders: {len(headers)} items")
+    if not headers:
+        return  # then the game does not ask for messages
+    ids = [header.id for header in headers]
+    messages = (await player.ask(GetNewsMessages(ids=ids), GetNewsMessagesReply)).messages
+    if [message.id for message in messages] != ids:
+        raise ScenarioFailed("GetNewsMessages: not the items that were asked for")
+    if not all(message.text and message.body for message in messages):
+        raise ScenarioFailed("GetNewsMessages: an item with an empty text")
+    player.report(f"GetNewsMessages: {len(messages)} items")
+
+
+async def _read_players(player: Player) -> None:
+    request = ReadPlayerStats(queries=_STATISTICS, players=[player.name])
+    containers = (await player.ask(request, ReadPlayerStatsReply)).containers
+    shape = [
+        (c.player_name, [(e.statistic, [p.part for p in e.parts]) for e in c.statistics])
+        for c in containers
+    ]
+    if shape != [(player.name, [(query.statistic, query.parts) for query in _STATISTICS])]:
+        raise ScenarioFailed("ReadPlayerStats: the reply does not mirror the request")
+    if containers[0].principal != player.principal:
+        raise ScenarioFailed("ReadPlayerStats: the statistics are of another player")
+    player.report("ReadPlayerStats: as asked")
+    pids = [player.principal]
+    npids = (await player.ask(LookupSceNpIds(pids=pids), LookupSceNpIdsReply)).npids
+    identity = npids.get(player.principal, b"")
+    if len(identity) != _IDENTITY_SIZE or identity[:16].rstrip(b"\0") != player.name.encode():
+        raise ScenarioFailed("LookupSceNpIds: not the identity of the player")
+    player.report("LookupSceNpIds: the identity of the player")
+
+
+@asynccontextmanager
+async def signed_in(
+    server: ServerAddress, link: LossyLink, report: Report, name: str = "testplayer1"
+) -> AsyncIterator[Player]:
+    """HTTP, then the login port, and a connection to the secure port. In the end the console
+    is gone without a word; `Player.client.close` before that says goodbye."""
+    host, port = await asyncio.to_thread(_login_server, server)
+    report(f"HTTP: the login server is {host} port {port}")
+    # 14 stays open beside the player's own port, as in the captures.
+    telemetry = SimulatedClient(host, port, link, 14)
+    try:
+        await telemetry.connect()
+        await _sign_in(telemetry, "Tracking")
+        report("Login: Tracking, on virtual port 14")
+        secure, ticket = await _get_ticket(telemetry, host, port, link, name)
+        report(f"Login: {name} is {ticket.principal}, with a ticket for {secure[0]} {secure[1]}")
+        client = SimulatedClient(*secure, link)
+        try:
+            await client.connect(ticket)
+            report("CONNECT: the secure server knows the ticket")
+            yield Player(client, ticket.principal, name, report)
+        finally:
+            client.vanish()
+    finally:
+        telemetry.vanish()
+
+
+async def _get_ticket(
+    telemetry: SimulatedClient, host: str, port: int, link: LossyLink, name: str
+) -> tuple[Address, Ticket]:
+    """The secure server's address and a ticket for it, for a player."""
+    client = SimulatedClient(host, port, link, beside=telemetry)
+    try:
+        await client.connect()
+        login = await _sign_in(client, name)
+        url = login.connection_url
+        if not (url.address and url.port):
+            raise ScenarioFailed("Login: no address of the secure server")
+        reply = await _ask(
+            client,
+            RequestTicket(source_principal=login.principal, target_principal=url.pid),
+            RequestTicketReply,
+        )
+        if is_error(reply.result):
+            raise ScenarioFailed("RequestTicket: refused")
+        ticket = Ticket.open(reply.ticket, login.principal)
+        if ticket.target != url.pid:
+            raise ScenarioFailed("RequestTicket: a ticket for another server")
+        await client.close()
+    finally:
+        client.vanish()
+    return (url.address, url.port), ticket
+
+
+async def _sign_in(client: SimulatedClient, name: str) -> LoginReply:
+    reply = await _ask(client, Login(username=name), LoginReply)
+    if is_error(reply.result) or not reply.principal:
+        raise ScenarioFailed(f"Login: {name} was refused")
+    Ticket.open(reply.ticket, reply.principal)
+    return reply
+
+
+async def _ask[R: Reply](client: SimulatedClient, request: Request, kind: type[R]) -> R:
+    reply = await client.call(request)
+    if not isinstance(reply, kind):
+        raise TypeError(f"{type(reply).__name__} is not {kind.__name__}")
+    return reply
+
+
+def _login_server(server: ServerAddress) -> Address:
+    query = urlencode({"onlineConfigID": _MULTIPLAYER, "target": "client", "psnTicket": "none"})
+    connection = http.client.HTTPConnection(server.host, server.http_port, timeout=_HTTP_LIMIT)
+    try:
+        with closing(connection):
+            connection.request("GET", f"{_CONFIG_PATH}?{query}", headers={"Host": _CONFIG_HOST})
+            response = connection.getresponse()
+            body = response.read().decode("latin-1")
+    except (OSError, http.client.HTTPException) as error:
+        where = f"{server.host} port {server.http_port}"
+        raise ScenarioFailed(f"HTTP: no answer from {where}: {error}") from None
+    if response.status != 200:
+        raise ScenarioFailed(f"HTTP: status {response.status}")
+    # The game looks for this very text, and knows no other JSON.
+    found = re.search(r'"Name":"SandboxUrlPS3","Values":\["([^"]*)"', body)
+    url = Url.parse(found[1]) if found and ":/" in found[1] else None
+    if not (url and url.address and url.port):
+        raise ScenarioFailed("HTTP: the reply does not name the login server")
+    return url.address, url.port
+
+
+async def simulate(server: ServerAddress | None, loss: float, seed: int, report: Report) -> None:
+    """One player on a bad network: for each datagram that is lost, half of one is swapped and
+    a quarter of one doubled. Without a `server` it starts one of its own, which leaves nothing
+    behind."""
+    link = LossyLink(loss, duplicate=loss / 4, reorder=loss / 2, seed=seed)
+    try:
+        if server:
+            await reach_menu(server, link, report)
+            return
+        with TemporaryDirectory(prefix="acb-simulate-") as runs:
+            config = Config(
+                login_port=0, secure_port=0, http_port=0, runs=Path(runs), log_level="WARNING"
+            )
+            async with App(config) as own:
+                await reach_menu(ServerAddress(config.address, own.http_port), link, report)
+    finally:
+        report(f"simulated network: {link.lost} of {link.carried} datagrams lost, seed {seed}")

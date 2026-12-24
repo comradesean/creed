@@ -1,0 +1,375 @@
+"""Simulated players and the whole server, over real UDP on loopback.
+
+Nothing here shows that the game itself works: that takes a live test.
+"""
+
+import asyncio
+import re
+import subprocess
+import sys
+import tempfile
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import AsyncExitStack
+from dataclasses import dataclass, replace
+from hashlib import sha1
+from pathlib import Path
+
+import pytest
+
+from acb.app import App
+from acb.builds import v1_00
+from acb.capture import Direction, Replay, read_capture, stop_event_log
+from acb.config import Config
+from acb.messages.authentication import Login, RequestTicket
+from acb.messages.contacts import RetrieveGameSessionFromContact
+from acb.messages.game_info import GetFileListOnGameStorage, GetFileListOnGameStorageReply
+from acb.messages.localization import SetLocaleCode, SetLocaleCodeReply
+from acb.messages.news import (
+    GetChannelsByTypes,
+    GetNewsHeaders,
+    GetNewsMessages,
+    GetNumberOfNews,
+    GetNumberOfNewsReply,
+    NewsRecipient,
+)
+from acb.messages.persistent_store import GetItem
+from acb.messages.player_stats import ReadPlayerStats
+from acb.messages.privileges import GetPrivileges, GetPrivilegesReply
+from acb.messages.secure import RegisterEx
+from acb.messages.sony_np import LookupSceNpIds
+from acb.messages.tracking_ext import GetTagConfiguration, GetTagConfigurationReply
+from acb.messages.ubi_account import GetAccount, GetAccountReply
+from acb.messages.ubi_news import GetNewsChannel
+from acb.messages.uplay_win import GetRewards, GetRewardsReply
+from acb.rmc import Reply, Request, RequestEnvelope
+from acb.sim import client as client_module
+from acb.sim.client import Refused, ScenarioFailed
+from acb.sim.link import LossyLink
+from acb.sim.scenario import Player, ServerAddress, reach_menu, signed_in, simulate
+
+ROOT = Path(__file__).parents[2]
+ARCHIVE_SHA1 = "aae1a90c17b767f47fb05fd3329c754fc001ee9f"  # as in test_settings_archive.py
+DENIED = 0x80010009
+
+# The multiplayer program, in captured order.
+MENU: list[type[Request]] = [
+    RegisterEx,
+    GetFileListOnGameStorage,
+    GetItem,
+    SetLocaleCode,
+    GetNewsChannel,
+    GetChannelsByTypes,
+    GetNewsHeaders,
+    GetNewsMessages,
+    ReadPlayerStats,
+    LookupSceNpIds,
+    RetrieveGameSessionFromContact,
+]
+SINGLE_PLAYER: list[tuple[Request, type[Reply]]] = [
+    (GetAccount(), GetAccountReply),
+    (GetPrivileges(locale_code="en-US"), GetPrivilegesReply),
+    (GetRewards(count=10, culture_name="en-US"), GetRewardsReply),
+    (GetTagConfiguration(pid="65536"), GetTagConfigurationReply),
+    (GetNumberOfNews(recipient=NewsRecipient(id=2, recipient_type=2)), GetNumberOfNewsReply),
+]
+
+
+@pytest.fixture(autouse=True)
+def _no_log_left_open() -> Iterator[None]:
+    yield
+    stop_event_log()
+
+
+@pytest.fixture
+def config(tmp_path: Path) -> Config:
+    return server_config(tmp_path)
+
+
+def server_config(folder: Path) -> Config:
+    return Config(
+        login_port=0,
+        secure_port=0,
+        http_port=0,
+        assets=ROOT / "runtime" / "assets",
+        runs=folder / "runs",
+    )
+
+
+def run(test: Callable[[], Awaitable[None]]) -> None:
+    async def limited() -> None:
+        async with asyncio.timeout(60):
+            await test()
+
+    asyncio.run(limited())
+
+
+def perfect() -> LossyLink:
+    return LossyLink(0, 0, 0, seed=1)
+
+
+def bad(seed: int) -> LossyLink:
+    return LossyLink(loss=0.2, duplicate=0.05, reorder=0.1, seed=seed)
+
+
+def address(server: App) -> ServerAddress:
+    return ServerAddress("127.0.0.1", server.http_port)
+
+
+def said(lines: list[str], what: str) -> str:
+    [line] = [line for line in lines if what in line]
+    return line
+
+
+def test_reach_menu(config: Config) -> None:
+    lines: list[str] = []
+    folder = Path()
+
+    async def test() -> None:
+        async with App(replace(config, traffic_log=True)) as server:
+            nonlocal folder
+            folder = server.run_folder
+            await reach_menu(address(server), perfect(), lines.append)
+
+    run(test)
+    assert ARCHIVE_SHA1 in said(lines, "GetItem")
+    assert "33499 bytes" in said(lines, "GetItem")
+    asked: list[tuple[type[Request] | None, str]] = []
+    for call in Replay(read_capture(folder / "traffic.acbcap").records):
+        envelope = call.envelope
+        if call.direction == Direction.INBOUND and isinstance(envelope, RequestEnvelope):
+            kind = v1_00.BUILD.calls.find(envelope.protocol, envelope.method)
+            name = Login.decode(envelope.body).username if kind is Login else ""
+            asked.append((kind, name))
+    login = [(Login, "Tracking"), (Login, "testplayer1"), (RequestTicket, "")]
+    assert asked == login + [(kind, "") for kind in MENU]
+    log = (folder / "events.log").read_text(encoding="utf-8")
+    assert log.count("port 15 (testplayer1) closed, disconnected") == 2
+    assert "ERROR" not in log
+
+
+@dataclass
+class Outcome:
+    link: LossyLink
+    lines: list[str]
+    problem: ScenarioFailed | None = None
+
+
+@pytest.fixture(scope="module")
+def loss_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("loss")
+
+
+@pytest.fixture(scope="module")
+def outcomes(loss_folder: Path) -> list[Outcome]:
+    """Of a player for each seed. All play at once, as each mostly waits."""
+
+    async def play(server: App, seed: int, outcome: Outcome) -> None:
+        name = f"testplayer{seed % 3 + 1}"
+        try:
+            await reach_menu(address(server), outcome.link, outcome.lines.append, name)
+        except ScenarioFailed as problem:
+            outcome.problem = problem
+
+    async def test() -> None:
+        async with App(server_config(loss_folder)) as server:
+            await asyncio.gather(*(play(server, seed, each) for seed, each in enumerate(found)))
+
+    found = [Outcome(bad(seed), []) for seed in range(10)]
+    run(test)
+    return found
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_reach_menu_under_loss(outcomes: list[Outcome], seed: int) -> None:
+    outcome = outcomes[seed]
+    assert outcome.problem is None
+    assert ARCHIVE_SHA1 in said(outcome.lines, "GetItem")
+    assert "reached the multiplayer menu" in outcome.lines[-1]
+    assert outcome.link.lost > 10
+
+
+def test_no_call_runs_twice_under_loss(outcomes: list[Outcome], loss_folder: Path) -> None:
+    """A client cannot see this, but the server's log can."""
+    [path] = loss_folder.glob("runs/*/events.log")
+    calls = re.findall(r"closed, disconnected[^:]*: (\d+) calls", path.read_text(encoding="utf-8"))
+    arrived = sum(outcome.problem is None for outcome in outcomes)
+    assert calls.count(str(len(MENU))) == arrived
+    assert set(calls) == {"2", str(len(MENU))}  # Login and RequestTicket on the other port
+
+
+def test_the_calls_of_the_single_player_program(config: Config) -> None:
+    async def test() -> None:
+        async with App(config) as server, signed_in(address(server), bad(1), print) as player:
+            await player.register()
+            for request, reply in SINGLE_PLAYER:
+                await player.ask(request, reply)
+
+    run(test)
+
+
+async def two(
+    server: App, stack: AsyncExitStack[bool | None], link: Callable[[], LossyLink]
+) -> list[Player]:
+    names = "testplayer1", "testplayer2"
+    players = [
+        await stack.enter_async_context(signed_in(address(server), link(), print, name))
+        for name in names
+    ]
+    for player in players:
+        await player.register()
+    return players
+
+
+def test_two_players_download_at_once(config: Config) -> None:
+    async def test() -> None:
+        async with App(config) as server, AsyncExitStack[bool | None]() as stack:
+            one, other = await two(server, stack, lambda: bad(1))
+            assert one.principal != other.principal
+            for archive in await asyncio.gather(one.download(), other.download()):
+                assert sha1(archive).hexdigest() == ARCHIVE_SHA1
+
+    run(test)
+
+
+async def under_way(player: Player, link: LossyLink) -> "asyncio.Task[bytes]":
+    """A download of which some fragments have come. For a server that sends slowly."""
+    before = link.carried
+    download = asyncio.create_task(player.download())
+    while link.carried < before + 14:
+        await asyncio.sleep(0.005)
+    assert not download.done()
+    return download
+
+
+def test_asking_for_the_archive_twice(config: Config) -> None:
+    async def test() -> None:
+        link = perfect()
+        async with (
+            App(replace(config, fragment_pace_ms=20)) as server,
+            signed_in(address(server), link, print) as player,
+        ):
+            await player.register()
+            first = await under_way(player, link)
+            for archive in await asyncio.gather(first, player.download()):
+                assert sha1(archive).hexdigest() == ARCHIVE_SHA1
+
+    run(test)
+
+
+def test_a_player_that_vanishes_does_not_disturb_the_other(config: Config) -> None:
+    async def test() -> None:
+        links: list[LossyLink] = []
+
+        def link() -> LossyLink:
+            links.append(perfect())
+            return links[-1]
+
+        async with (
+            App(replace(config, fragment_pace_ms=20)) as server,
+            AsyncExitStack[bool | None]() as stack,
+        ):
+            one, other = await two(server, stack, link)
+            lost = await under_way(one, links[0])
+            kept = await under_way(other, links[1])
+            one.client.vanish()
+            with pytest.raises(ScenarioFailed, match="GetItem"):
+                await lost
+            assert sha1(await kept).hexdigest() == ARCHIVE_SHA1
+            # Whoever comes next is served too.
+            await reach_menu(address(server), perfect(), print, "testplayer3")
+
+    run(test)
+
+
+def test_a_restarted_server_does_not_acknowledge_the_old_connection(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def test() -> None:
+        async with AsyncExitStack[bool | None]() as stack:
+            async with App(config) as server:
+                player = await stack.enter_async_context(
+                    signed_in(address(server), perfect(), print)
+                )
+                await player.register()
+                ports = {
+                    "login_port": server.login_port,
+                    "secure_port": server.secure_port,
+                    "http_port": server.http_port,
+                }
+            async with App(replace(config, **ports)) as server:  # type: ignore[arg-type]
+                with monkeypatch.context() as faster:
+                    faster.setattr(client_module, "_FIRST_WAIT", 0.005)
+                    with pytest.raises(ScenarioFailed, match="SetLocaleCode.*20 attempts"):
+                        await player.ask(SetLocaleCode(), SetLocaleCodeReply)
+                await reach_menu(address(server), perfect(), print)
+
+    run(test)
+
+
+def test_an_unknown_version_is_refused(config: Config) -> None:
+    unknown = "gamesettings_C60257_D50041_S6155.cxb"
+
+    async def test() -> None:
+        async with App(config) as server, signed_in(address(server), perfect(), print) as player:
+            await player.register()
+            listing = await player.ask(
+                GetFileListOnGameStorage(max_elements=50, name=unknown),
+                GetFileListOnGameStorageReply,
+            )
+            assert [file.size for file in listing.files] == [0]
+            with pytest.raises(Refused, match="GetItem") as caught:
+                await player.client.call(GetItem(name=unknown))
+            assert caught.value.code == DENIED
+            assert sha1(await player.download()).hexdigest() == ARCHIVE_SHA1
+
+    run(test)
+
+
+def test_a_server_that_is_not_there() -> None:
+    async def test() -> None:
+        with pytest.raises(ScenarioFailed, match="HTTP"):
+            await reach_menu(ServerAddress("127.0.0.1", 1), perfect(), print)
+
+    run(test)
+
+
+# The command
+
+
+def test_a_simulation_leaves_nothing_behind(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(ROOT)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    lines: list[str] = []
+    run(lambda: simulate(None, 0.0, 1, lines.append))
+    assert ARCHIVE_SHA1 in said(lines, "GetItem")
+    assert "simulated" in lines[-1]
+    assert list(tmp_path.iterdir()) == []
+
+
+def simulate_command(*arguments: str) -> "subprocess.CompletedProcess[str]":
+    return subprocess.run(
+        [sys.executable, "-m", "acb", "simulate", *arguments],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def test_the_command() -> None:
+    done = simulate_command("--loss", "0.1", "--seed", "3")
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.splitlines()
+    assert len(lines) > len(MENU)
+    assert "simulated" in lines[-1]
+    assert "seed 3" in lines[-1]
+
+
+@pytest.mark.parametrize("wrong", [("--loss", "1.5"), ("--server", "nowhere.invalid")])
+def test_the_command_refuses_what_makes_no_sense(wrong: tuple[str, str]) -> None:
+    done = simulate_command(*wrong)
+    assert done.returncode == 2
+    assert wrong[1] in done.stderr

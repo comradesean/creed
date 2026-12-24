@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import io
 import sys
+from ipaddress import AddressValueError, IPv4Address
 from pathlib import Path
 
 from acb import docs, evidence
@@ -13,10 +14,25 @@ from acb.capture import Call, Direction, Replay, read_capture
 from acb.check import ERROR, check
 from acb.config import ConfigError, load_config
 from acb.rmc import ErrorEnvelope, Protocol, ReplyEnvelope, RequestEnvelope
+from acb.sim import ScenarioFailed, ServerAddress, simulate
 
 
 def _number(text: str) -> int:
     return int(text, 0)
+
+
+def _share(text: str) -> float:
+    share = float(text)
+    if not 0 <= share < 1:
+        raise argparse.ArgumentTypeError(f"{text} is not from 0 to below 1")
+    return share
+
+
+def _server(text: str) -> ServerAddress:
+    try:
+        return ServerAddress(str(IPv4Address(text)))
+    except AddressValueError:
+        raise argparse.ArgumentTypeError(f"{text} is not an IPv4 address") from None
 
 
 def _line(call: Call, method: int | None) -> str:
@@ -90,6 +106,13 @@ def _check(settings: Path | None) -> None:
     print("the server can start")
 
 
+def _simulate(server: ServerAddress | None, loss: float, seed: int) -> None:
+    try:
+        asyncio.run(simulate(server, loss, seed, print))
+    except (ScenarioFailed, StartError) as error:
+        sys.exit(f"error: simulated player: {error}")
+
+
 def main(argv: list[str] | None = None) -> None:
     if isinstance(sys.stdout, io.TextIOWrapper):
         # A path may have characters that the console cannot show.
@@ -105,6 +128,30 @@ def main(argv: list[str] | None = None) -> None:
         "check",
         parents=[settings],
         help="say what would stop the server from starting; exit 1 if anything would",
+    )
+    simulated = commands.add_parser(
+        "simulate",
+        help="take a simulated player to the multiplayer menu; exit 1 if it does not get there",
+        description="Take a simulated player from the first request to the multiplayer menu, on "
+        "a network that loses, swaps and doubles datagrams. This does not show that the game "
+        "itself works.",
+    )
+    simulated.add_argument(
+        "--server",
+        type=_server,
+        metavar="ADDRESS",
+        help="the IPv4 address of a running server with HTTP on port 80 (default: a server of "
+        "its own, which is gone afterwards)",
+    )
+    simulated.add_argument(
+        "--loss",
+        type=_share,
+        default=0.2,
+        help="the share of datagrams that is lost each way, from 0 to below 1; half as many are "
+        "swapped and a quarter doubled (default: %(default)s)",
+    )
+    simulated.add_argument(
+        "--seed", type=int, default=1, help="another number, other losses (default: %(default)s)"
     )
     decode = commands.add_parser(
         "decode",
@@ -123,6 +170,8 @@ def main(argv: list[str] | None = None) -> None:
             _serve(arguments.config)
         case "check":
             _check(arguments.config)
+        case "simulate":
+            _simulate(arguments.server, arguments.loss, arguments.seed)
         case "docs":
             _docs(arguments.check)
         case _:
