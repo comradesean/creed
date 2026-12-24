@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
 
-_MAGIC = b"ACBCAP01"
+MAGIC = b"ACBCAP01"
 
 
 class Direction(IntEnum):
@@ -46,9 +46,9 @@ def read_capture(path: Path) -> CaptureFile:
     """Every complete record. A damaged file gives the records before the damage."""
     data = path.read_bytes()
     records: list[Datagram] = []
-    if not data.startswith(_MAGIC):
-        return CaptureFile(records, f"{path.name}: no {_MAGIC.decode()} header")
-    offset = len(_MAGIC)
+    if not data.startswith(MAGIC):
+        return CaptureFile(records, f"{path.name}: no {MAGIC.decode()} header")
+    offset = len(MAGIC)
     while offset < len(data):
         start = offset
         try:
