@@ -30,7 +30,7 @@ class RegisterReply(Reply, to=Register):
 class RegisterEx(Register, protocol=Protocol.SECURE, method=4):
     urls = List(StationUrl, evidence="capture 20260811-164942-rdv")
     #: On PS3 the class is `SonyNPTicket`.
-    login_data = AnyData(evidence="capture 20260811-164942-rdv; protos/npticket.ksy")
+    login_data = AnyData(evidence="capture 20260811-164942-rdv; src/acb/formats/npticket.py")
 
 
 class RegisterExReply(RegisterReply, to=RegisterEx):

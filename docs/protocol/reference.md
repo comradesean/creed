@@ -233,7 +233,7 @@ client → server. The request is in our captures.
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
 | `urls` | list of StationUrl | confirmed | capture 20260811-164942-rdv |
-| `login_data` | AnyData | confirmed | capture 20260811-164942-rdv; protos/npticket.ksy |
+| `login_data` | AnyData | confirmed | capture 20260811-164942-rdv; src/acb/formats/npticket.py |
 
 - `login_data`: On PS3 the class is `SonyNPTicket`.
 

@@ -52,7 +52,6 @@ rather than reading order — reach for them when a question is about what the *
 Machine-readable companions:
 
 - [`protocol/reference.md`](protocol/reference.md) — the calls and their layouts, from `python -m acb docs`
-- [`../protos/`](../protos) — Kaitai Struct descriptions of the file formats and the PSN ticket
 - [`ddl/`](ddl) — RMC method signatures extracted from the game binaries
 - [`client-schema.txt`](client-schema.txt) — the client's reflection table: 44 classes, every member
 - [`client-gamebricks.txt`](client-gamebricks.txt) — the 84 game bricks this build knows

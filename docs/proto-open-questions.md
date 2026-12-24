@@ -3,7 +3,8 @@
 **Historical.** The rows that were still open are in
 [`../research/notes/open-questions.md`](../research/notes/open-questions.md), and the layouts are in
 [`protocol/reference.md`](protocol/reference.md). `rmc_bodies.ksy`, `rmc_message.ksy`,
-`quazal_types.ksy`, `prudp_packet.ksy` and `proto-coverage.md`, named below, were removed on
+`quazal_types.ksy`, `prudp_packet.ksy`, `npticket.ksy` and `proto-coverage.md`, named below, were
+removed on
 2026-12-24; git history has them.
 
 Two working lists, written 2026-08-25 against the state of `protos/*.ksy` on that day.
