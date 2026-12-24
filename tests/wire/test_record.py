@@ -82,7 +82,7 @@ def test_an_unknown_keyword_is_an_error() -> None:
 def test_equality_and_repr() -> None:
     assert Privilege(key=1) != Privilege(key=2)
     assert Privilege(key=1) != Longer(key=1)
-    assert repr(Privilege(key=1, name="a")) == "Privilege(key=1, name='a')"
+    assert repr(Privilege(key=1, name="a")) == "Privilege(key=1, name=<str of 1>)"
 
 
 def test_leftover_bytes_are_an_error() -> None:

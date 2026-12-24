@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, get_args, overlo
 
 from acb.wire.errors import DecodeError, EncodeError, SchemaError
 from acb.wire.reader import Reader
-from acb.wire.values import AnyValue, Moment, Url
+from acb.wire.values import AnyValue, Moment, Url, sized
 
 if TYPE_CHECKING:
     from acb.wire.record import Record
@@ -68,18 +68,15 @@ class Field[T](ABC):
         """Encode one value, or raise `EncodeError`."""
 
 
-def _pack_int(value: object, size: int, *, signed: bool = False) -> bytes:
+def pack_int(value: object, size: int, *, signed: bool = False) -> bytes:
+    """An integer of `size` bytes, or `EncodeError` for anything that does not fit."""
     if not isinstance(value, int):
-        raise EncodeError(f"{value!r} is not an integer")
+        raise EncodeError(f"{sized(value)} is not an integer")
     try:
         return value.to_bytes(size, "little", signed=signed)
     except OverflowError:
         kind = "signed" if signed else "unsigned"
         raise EncodeError(f"{value} does not fit in {size} {kind} bytes") from None
-
-
-def _read_uint(reader: Reader, size: int) -> int:
-    return int.from_bytes(reader.take(size), "little")
 
 
 class _Integer(Field[int]):
@@ -94,10 +91,10 @@ class _Integer(Field[int]):
         return 0
 
     def read(self, reader: Reader) -> int:
-        return int.from_bytes(reader.take(self.width), "little", signed=self.signed)
+        return reader.take_int(self.width, signed=self.signed)
 
     def write(self, value: int) -> bytes:
-        return _pack_int(value, self.width, signed=self.signed)
+        return pack_int(value, self.width, signed=self.signed)
 
 
 class U8(_Integer):
@@ -139,7 +136,7 @@ class Bool(Field[bool]):
 
     def write(self, value: bool) -> bytes:
         if value not in (False, True):
-            raise EncodeError(f"{value!r} is not a boolean")
+            raise EncodeError(f"{sized(value)} is not a boolean")
         return b"\x01" if value else b"\x00"
 
 
@@ -161,7 +158,7 @@ class _Float(Field[float]):
         try:
             return struct.pack(self.format, value)
         except (struct.error, OverflowError):
-            raise EncodeError(f"{value!r} is not a {self.min_size} byte float") from None
+            raise EncodeError(f"{sized(value)} is not a {self.min_size} byte float") from None
 
 
 class F32(_Float):
@@ -181,7 +178,7 @@ class String(Field[str]):
         return ""
 
     def read(self, reader: Reader) -> str:
-        length = _read_uint(reader, 2)
+        length = reader.take_int(2)
         if length == 0:
             raise DecodeError("string has length 0")  # even empty text has its zero
         block = reader.take(length)
@@ -191,12 +188,12 @@ class String(Field[str]):
 
     def write(self, value: str) -> bytes:
         if not isinstance(value, str):
-            raise EncodeError(f"{value!r} is not text")
+            raise EncodeError(f"{sized(value)} is not text")
         try:
             block = value.encode("latin-1") + b"\0"
         except UnicodeEncodeError:
-            raise EncodeError(f"{value!r} is not Latin-1 text") from None
-        return _pack_int(len(block), 2) + block
+            raise EncodeError(f"{sized(value)} is not Latin-1 text") from None
+        return pack_int(len(block), 2) + block
 
 
 class _Prefixed(Field[bytes]):
@@ -212,12 +209,12 @@ class _Prefixed(Field[bytes]):
         return b""
 
     def read(self, reader: Reader) -> bytes:
-        return reader.take(_read_uint(reader, self.prefix))
+        return reader.take(reader.take_int(self.prefix))
 
     def write(self, value: bytes) -> bytes:
         if not isinstance(value, bytes):
-            raise EncodeError(f"{value!r} is not bytes")
-        return _pack_int(len(value), self.prefix) + value
+            raise EncodeError(f"{sized(value)} is not bytes")
+        return pack_int(len(value), self.prefix) + value
 
 
 class Buffer(_Prefixed):
@@ -245,7 +242,7 @@ class Bytes(Field[bytes]):
 
     def write(self, value: bytes) -> bytes:
         if not isinstance(value, bytes) or len(value) != self.min_size:
-            raise EncodeError(f"{value!r} is not {self.min_size} bytes")
+            raise EncodeError(f"{sized(value)} is not {self.min_size} bytes")
         return value
 
 
@@ -256,12 +253,12 @@ class DateTime(Field[Moment]):
         return Moment(0)
 
     def read(self, reader: Reader) -> Moment:
-        return Moment(_read_uint(reader, 8))
+        return Moment(reader.take_int(8))
 
     def write(self, value: Moment) -> bytes:
         if not isinstance(value, Moment):
-            raise EncodeError(f"{value!r} is not a Moment")
-        return _pack_int(value.packed, 8)
+            raise EncodeError(f"{sized(value)} is not a Moment")
+        return pack_int(value.packed, 8)
 
 
 class StationUrl(Field[Url]):
@@ -280,11 +277,11 @@ class StationUrl(Field[Url]):
         return Url.parse(self._text.read(reader))
 
     def write(self, value: Url) -> bytes:
-        if not isinstance(value, Url):
-            raise EncodeError(f"{value!r} is not a Url")
+        if not isinstance(value, Url) or not isinstance(value.params, dict):
+            raise EncodeError(f"{sized(value)} is not a Url")
         text = str(value)
         if Url.parse(text) != value:  # a separator inside a key or a value
-            raise EncodeError(f"{value!r} would be read back differently")
+            raise EncodeError(f"{sized(value)} would be read back differently")
         return self._text.write(text)
 
 
@@ -306,7 +303,7 @@ class AnyData(Field[AnyValue]):
 
     def write(self, value: AnyValue) -> bytes:
         if not isinstance(value, AnyValue):
-            raise EncodeError(f"{value!r} is not an AnyValue")
+            raise EncodeError(f"{sized(value)} is not an AnyValue")
         return self._name.write(value.class_name) + self._data.write(value.contents)
 
 
@@ -327,7 +324,7 @@ class Nested[R: Record](Field[R]):
     def write(self, value: R) -> bytes:
         # A subclass has more fields, which the other side would not expect.
         if type(value) is not self.record:
-            raise EncodeError(f"{value!r} is not a {self.record.__name__}")
+            raise EncodeError(f"{sized(value)} is not a {self.record.__name__}")
         return value._write_fields()
 
 
@@ -342,7 +339,7 @@ def _element(item: type[Any], evidence: str, meaning: Meaning) -> Field[Any]:
 
 def _read_count(reader: Reader, element_size: int) -> int:
     """A u32 count, refused before anything is built if the bytes cannot hold it."""
-    count = _read_uint(reader, 4)
+    count = reader.take_int(4)
     if count * element_size > reader.remaining:
         # Not the count itself: read from the wrong place, it can be part of a name.
         raise DecodeError(f"count is too large for the {reader.remaining} bytes left")
@@ -382,8 +379,8 @@ class List[E](Field[list[E]]):
 
     def write(self, value: list[E]) -> bytes:
         if not isinstance(value, list):
-            raise EncodeError(f"{value!r} is not a list")
-        out = bytearray(_pack_int(len(value), 4))
+            raise EncodeError(f"{sized(value)} is not a list")
+        out = bytearray(pack_int(len(value), 4))
         for index, item in enumerate(value):
             try:
                 out += self.item.write(item)
@@ -448,8 +445,8 @@ class Map[K, V](Field[dict[K, V]]):
 
     def write(self, value: dict[K, V]) -> bytes:
         if not isinstance(value, dict):
-            raise EncodeError(f"{value!r} is not a dict")
-        out = bytearray(_pack_int(len(value), 4))
+            raise EncodeError(f"{sized(value)} is not a dict")
+        out = bytearray(pack_int(len(value), 4))
         for index, (key, item) in enumerate(value.items()):
             try:
                 out += _write_part(self.key, key, "key")

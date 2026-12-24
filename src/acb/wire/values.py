@@ -3,11 +3,23 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sized
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Self
 
 from acb.wire.errors import DecodeError
+
+
+def sized(value: object) -> str:
+    """How a repr or an error shows a value: a number as it is, anything else by type and size.
+
+    Text and bytes can hold a password, a ticket or an address, and both end up in logs.
+    """
+    if value is None or isinstance(value, int | float | AnyValue | Moment | Url):
+        return repr(value)  # the last three keep to this rule themselves
+    kind = type(value).__name__
+    return f"<{kind} of {len(value)}>" if isinstance(value, Sized) else f"<{kind}>"
 
 
 @dataclass(frozen=True)
@@ -18,6 +30,9 @@ class Moment:
     """
 
     packed: int
+
+    def __repr__(self) -> str:
+        return f"Moment(packed={sized(self.packed)})"
 
     @classmethod
     def from_datetime(cls, when: datetime) -> Self:
@@ -71,6 +86,9 @@ class Url:
         pairs = [part.partition("=") for part in rest.split(";") if part]
         return cls(scheme, {key: value for key, _, value in pairs})
 
+    def __repr__(self) -> str:
+        return f"Url(scheme={sized(self.scheme)}, params={sized(self.params)})"
+
     def __str__(self) -> str:
         return f"{self.scheme}:/" + ";".join(f"{k}={v}" for k, v in self.params.items())
 
@@ -104,3 +122,6 @@ class AnyValue:
 
     class_name: str
     contents: bytes
+
+    def __repr__(self) -> str:
+        return f"AnyValue(class_name={sized(self.class_name)}, contents={sized(self.contents)})"

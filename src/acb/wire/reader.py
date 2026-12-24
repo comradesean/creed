@@ -21,3 +21,7 @@ class Reader:
         block = self._data[self._at : self._at + n]
         self._at += n
         return block
+
+    def take_int(self, size: int, *, signed: bool = False) -> int:
+        """The next `size` bytes as an integer."""
+        return int.from_bytes(self.take(size), "little", signed=signed)

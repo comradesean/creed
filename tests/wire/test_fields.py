@@ -1,3 +1,4 @@
+import contextlib
 from datetime import UTC, datetime
 from typing import Any
 
@@ -205,6 +206,33 @@ def test_any_data_has_named_parts() -> None:
 def test_a_value_that_does_not_fit_is_an_encode_error(field: Field[Any], value: object) -> None:
     with pytest.raises(EncodeError):
         field.write(value)
+
+
+@pytest.mark.parametrize("value", [None, "1", b"1", -1, 2**70, 1.5, [1], {1: 1}, object()])
+def test_encoding_any_other_value_raises_nothing_else(value: Any) -> None:
+    fields: list[Field[Any]] = [
+        U8(evidence="t"),
+        U64(evidence="t"),
+        Bool(evidence="t"),
+        F32(evidence="t"),
+        F64(evidence="t"),
+        String(evidence="t"),
+        Buffer(evidence="t"),
+        QBuffer(evidence="t"),
+        Bytes(4, evidence="t"),
+        DateTime(evidence="t"),
+        StationUrl(evidence="t"),
+        AnyData(evidence="t"),
+        Nested(Pair, evidence="t"),
+        List(U8, evidence="t"),
+        Map(U8, U8, evidence="t"),
+    ]
+    values = [value, [value], {1: value}, Moment(value), Url("prudp", value), Url(value, {})]
+    values += [AnyValue(value, b""), AnyValue("", value), Pair(key=value), Pair(name=value)]
+    for field in fields:
+        for wrong in values:
+            with contextlib.suppress(EncodeError):
+                field.write(wrong)
 
 
 def test_errors_are_wire_errors() -> None:

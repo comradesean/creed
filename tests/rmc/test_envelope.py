@@ -1,6 +1,8 @@
 """The call envelope, ported from internal/rmc/message_test.go."""
 
+import dataclasses
 import struct
+from typing import Any
 
 import pytest
 
@@ -12,7 +14,7 @@ from acb.rmc import (
     decode_envelope,
     is_error,
 )
-from acb.wire import DecodeError
+from acb.wire import DecodeError, EncodeError
 
 
 def framed(inner: bytes) -> bytes:
@@ -123,6 +125,35 @@ def test_what_the_go_server_accepts(
 def test_a_small_protocol_is_written_back_in_the_short_form() -> None:
     long_form = framed(b"\xff" + struct.pack("<HII", 0x0A, 5, 7))
     assert decode_envelope(long_form).encode() == framed(b"\x8a" + struct.pack("<II", 5, 7))
+
+
+Envelope = type[RequestEnvelope] | type[ReplyEnvelope] | type[ErrorEnvelope]
+GOOD: dict[str, object] = {"protocol": 10, "call_id": 1, "method": 1, "code": 1, "body": b""}
+WRONG: dict[str, list[object]] = {
+    "protocol": [70000, -1, "10", None],
+    "call_id": [2**33, -1, 1.0],
+    "method": [2**32, -1, "1"],
+    "code": [2**32, -1, None],
+    "body": ["testplayer1", None, 5],
+}
+
+
+@pytest.mark.parametrize(
+    ("kind", "field", "value"),
+    [
+        (kind, field.name, value)
+        for kind in (RequestEnvelope, ReplyEnvelope, ErrorEnvelope)
+        for field in dataclasses.fields(kind)
+        for value in WRONG[field.name]
+    ],
+)
+def test_a_wrong_value_is_an_encode_error(kind: Envelope, field: str, value: object) -> None:
+    values: dict[str, Any] = {f.name: GOOD[f.name] for f in dataclasses.fields(kind)}
+    kind(**values).encode()
+    with pytest.raises(EncodeError) as caught:
+        kind(**values | {field: value}).encode()
+    assert caught.value.path == (kind.__name__, field)
+    assert "testplayer1" not in str(caught.value)
 
 
 def test_is_error() -> None:

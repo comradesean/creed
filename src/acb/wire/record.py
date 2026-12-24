@@ -7,6 +7,7 @@ from typing import Any, ClassVar, Self
 from acb.wire.errors import DecodeError, EncodeError, SchemaError
 from acb.wire.fields import Field
 from acb.wire.reader import Reader
+from acb.wire.values import sized
 
 
 class Record:
@@ -100,5 +101,17 @@ class Record:
         return all(getattr(self, f.name) == getattr(other, f.name) for f in self._fields)
 
     def __repr__(self) -> str:
-        values = ", ".join(f"{f.name}={getattr(self, f.name)!r}" for f in self._fields)
+        """Text and bytes by their size only: a record can hold a password."""
+        values = ", ".join(f"{f.name}={_shown(getattr(self, f.name))}" for f in self._fields)
         return f"{type(self).__name__}({values})"
+
+
+def _shown(value: object) -> str:
+    """`sized`, but for each part of a list, a map or a record inside a record."""
+    if isinstance(value, Record):
+        return repr(value)
+    if isinstance(value, list):
+        return f"[{', '.join(_shown(item) for item in value)}]"
+    if isinstance(value, dict):
+        return f"{{{', '.join(f'{_shown(k)}: {_shown(v)}' for k, v in value.items())}}}"
+    return sized(value)

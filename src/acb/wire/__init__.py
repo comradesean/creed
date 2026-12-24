@@ -23,10 +23,11 @@ from acb.wire.fields import (
     QBuffer,
     StationUrl,
     String,
+    pack_int,
 )
 from acb.wire.reader import Reader
 from acb.wire.record import Record
-from acb.wire.values import AnyValue, Moment, Url
+from acb.wire.values import AnyValue, Moment, Url, sized
 
 __all__ = [
     "F32",
@@ -59,4 +60,6 @@ __all__ = [
     "String",
     "Url",
     "WireError",
+    "pack_int",
+    "sized",
 ]

@@ -21,10 +21,9 @@ are ignored and a small protocol may use the 16-bit form. `encode` writes the us
 A body can hold a login, so the reprs give only its size: a failing test prints them.
 """
 
-import struct
 from dataclasses import dataclass
 
-from acb.wire import DecodeError, Reader
+from acb.wire import DecodeError, EncodeError, Reader, pack_int, sized
 
 _REQUEST = 0x80
 _LONG_PROTOCOL = 0x7F
@@ -45,8 +44,8 @@ class RequestEnvelope:
         )
 
     def encode(self) -> bytes:
-        header = struct.pack("<II", self.call_id, self.method)
-        return _frame(self.protocol, _REQUEST, header + self.body)
+        header = _pack(self, "call_id", 4) + _pack(self, "method", 4)
+        return _frame(self, _REQUEST, header, self.body)
 
 
 @dataclass(frozen=True)
@@ -63,8 +62,8 @@ class ReplyEnvelope:
         )
 
     def encode(self) -> bytes:
-        header = struct.pack("<BII", 1, self.call_id, self.method | _REPLY_METHOD)
-        return _frame(self.protocol, 0, header + self.body)
+        header = _pack(self, "call_id", 4) + _pack(self, "method", 4, _REPLY_METHOD)
+        return _frame(self, 0, b"\1" + header, self.body)
 
 
 @dataclass(frozen=True)
@@ -74,7 +73,8 @@ class ErrorEnvelope:
     code: int
 
     def encode(self) -> bytes:
-        return _frame(self.protocol, 0, struct.pack("<BII", 0, self.code, self.call_id))
+        header = _pack(self, "code", 4) + _pack(self, "call_id", 4)
+        return _frame(self, 0, b"\0" + header, b"")
 
 
 def is_error(code: int) -> bool:
@@ -82,38 +82,52 @@ def is_error(code: int) -> bool:
     return bool(code & 0x80000000)
 
 
-def _frame(protocol: int, request: int, rest: bytes) -> bytes:
-    if protocol < _LONG_PROTOCOL:
-        head = bytes([protocol | request])
+def _pack(message: object, name: str, size: int, bits: int = 0) -> bytes:
+    """A number of the message, with `bits` set, or an `EncodeError` that names it."""
+    value = getattr(message, name)
+    try:
+        pack_int(value, size)  # before the bits, which could hide a wrong value
+    except EncodeError as error:
+        raise error.under(name).under(type(message).__name__) from None
+    return pack_int(value | bits, size)
+
+
+def _frame(
+    message: RequestEnvelope | ReplyEnvelope | ErrorEnvelope,
+    request: int,
+    header: bytes,
+    body: bytes,
+) -> bytes:
+    head = _pack(message, "protocol", 2)
+    if message.protocol < _LONG_PROTOCOL:
+        head = bytes([message.protocol | request])
     else:
-        head = struct.pack("<BH", _LONG_PROTOCOL | request, protocol)
-    return struct.pack("<I", len(head) + len(rest)) + head + rest
-
-
-def _read_int(reader: Reader, size: int) -> int:
-    return int.from_bytes(reader.take(size), "little")
+        head = bytes([_LONG_PROTOCOL | request]) + head
+    if not isinstance(body, bytes):
+        raise EncodeError(f"{sized(body)} is not bytes", (type(message).__name__, "body"))
+    return pack_int(len(head) + len(header) + len(body), 4) + head + header + body
 
 
 def decode_envelope(data: bytes) -> RequestEnvelope | ReplyEnvelope | ErrorEnvelope:
     """One whole message, its length prefix included."""
     reader = Reader(data)
-    length = _read_int(reader, 4)
+    length = reader.take_int(4)
     if length != reader.remaining:
         raise DecodeError(f"length prefix says {length}, {reader.remaining} bytes follow")
-    first = _read_int(reader, 1)
+    first = reader.take_int(1)
     protocol = first & 0x7F
     if protocol == _LONG_PROTOCOL:
-        protocol = _read_int(reader, 2)
+        protocol = reader.take_int(2)
     if first & _REQUEST:
-        call_id = _read_int(reader, 4)
-        method = _read_int(reader, 4)
+        call_id = reader.take_int(4)
+        method = reader.take_int(4)
         return RequestEnvelope(protocol, call_id, method, reader.take(reader.remaining))
-    success = _read_int(reader, 1)
+    success = reader.take_int(1)
     if success == 1:
-        call_id = _read_int(reader, 4)
-        method = _read_int(reader, 4)
+        call_id = reader.take_int(4)
+        method = reader.take_int(4)
         body = reader.take(reader.remaining)
         return ReplyEnvelope(protocol, call_id, method & ~_REPLY_METHOD, body)
-    code = _read_int(reader, 4)
-    call_id = _read_int(reader, 4)
+    code = reader.take_int(4)
+    call_id = reader.take_int(4)
     return ErrorEnvelope(protocol, call_id, code)

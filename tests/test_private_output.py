@@ -6,17 +6,78 @@ Everything here is made up.
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from acb.capture import Call, Cause, Datagram, Direction, Problem
+from acb.messages.ubi_account import LinkAccount
 from acb.prudp import split
-from acb.rmc import ErrorEnvelope, ReplyEnvelope, RequestEnvelope
+from acb.rmc import ErrorEnvelope, Protocol, ReplyEnvelope, RequestEnvelope
+from acb.wire import (
+    F64,
+    U8,
+    U32,
+    AnyData,
+    AnyValue,
+    Bool,
+    Buffer,
+    Bytes,
+    DateTime,
+    EncodeError,
+    Field,
+    List,
+    Map,
+    Moment,
+    Nested,
+    Record,
+    StationUrl,
+    String,
+    Url,
+)
 
 PEER = "192.0.2.7:3074"
 TEXT = b"testplayer1"
 # source, destination, DATA, session, signature, sequence, part, payload, checksum
 PACKET = bytes.fromhex("31 3f 02 00 00000000 0100 00") + TEXT + b"\0"
+
+[(DECODED, _)] = split(PACKET)
+PASSWORD = "invented-password"
+SECRETS = (PASSWORD, PASSWORD.encode().hex(), "192.0.2.7")
+
+
+class Account(Record):
+    name = String(evidence="test")
+    password = Buffer(evidence="test")
+
+
+class Everything(Record):
+    number = U32(evidence="test")
+    protocol = U8(evidence="test")
+    flag = Bool(evidence="test")
+    account = Nested(Account, evidence="test")
+    accounts = List(Account, evidence="test")
+    names = List(String, evidence="test")
+    by_name = Map(String, Account, evidence="test")
+    data = AnyData(evidence="test")
+    url = StationUrl(evidence="test")
+    when = DateTime(evidence="test")
+
+
+ACCOUNT = Account(name=PASSWORD, password=PASSWORD.encode())
+URL = Url("prudp", {"address": "192.0.2.7", PASSWORD: PASSWORD})
+EVERYTHING = Everything(
+    number=5,
+    protocol=Protocol.SECURE,
+    flag=True,
+    account=ACCOUNT,
+    accounts=[ACCOUNT],
+    names=[PASSWORD],
+    by_name={PASSWORD: ACCOUNT},
+    data=AnyValue(PASSWORD, PASSWORD.encode()),
+    url=URL,
+    when=Moment(1),
+)
 
 REQUEST = RequestEnvelope(protocol=10, call_id=1, method=1, body=TEXT)
 REPLY = ReplyEnvelope(protocol=10, call_id=1, method=1, body=TEXT)
@@ -30,7 +91,7 @@ REPLY = ReplyEnvelope(protocol=10, call_id=1, method=1, body=TEXT)
         Datagram(1, Direction.INBOUND, PEER, TEXT),
         Call(Direction.OUTBOUND, PEER, REPLY, REQUEST),
         Problem(Cause.BAD_CALL, Direction.INBOUND, PEER, 11),
-        split(PACKET)[0][0],
+        DECODED,
     ],
     ids=lambda value: type(value).__name__,
 )
@@ -42,8 +103,92 @@ def test_a_repr_holds_no_contents_and_no_peer(value: object) -> None:
 def test_a_repr_still_says_how_much_there_was() -> None:
     assert repr(REQUEST) == "RequestEnvelope(protocol=10, call_id=1, method=1, body=<11 bytes>)"
     assert "data=<11 bytes>" in repr(Datagram(1, Direction.INBOUND, PEER, TEXT))
-    assert "raw_payload=<11 bytes>" in repr(split(PACKET)[0][0])
+    assert "raw_payload=<11 bytes>" in repr(DECODED)
     assert "code=5" in repr(ErrorEnvelope(protocol=10, call_id=1, code=5))
+
+
+def test_the_repr_of_a_record_shows_text_and_bytes_by_size_only() -> None:
+    shown = "Account(name=<str of 17>, password=<bytes of 17>)"
+    assert repr(EVERYTHING) == (
+        f"Everything(number=5, protocol=<Protocol.SECURE: 11>, flag=True, account={shown}, "
+        f"accounts=[{shown}], names=[<str of 17>], by_name={{<str of 17>: {shown}}}, "
+        "data=AnyValue(class_name=<str of 17>, contents=<bytes of 17>), "
+        "url=Url(scheme=<str of 5>, params=<dict of 2>), when=Moment(packed=1))"
+    )
+    assert EVERYTHING.encode()  # the values are all valid
+
+
+def test_the_repr_of_a_real_request_holds_no_password() -> None:
+    values = {field.name: PASSWORD for field in LinkAccount.fields() if isinstance(field, String)}
+    assert "password" in values
+    request = LinkAccount(**values)
+    for shown in repr(request), repr(LinkAccount.decode(request.encode())), f"{[request]}":
+        assert PASSWORD not in shown
+        assert "password=<str of 17>" in shown
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        PASSWORD,
+        PASSWORD + "\u20ac",
+        PASSWORD.encode(),
+        bytearray(PASSWORD.encode()),
+        [PASSWORD],
+        (PASSWORD,),
+        {PASSWORD: PASSWORD},
+        {PASSWORD},
+        ACCOUNT,
+        Account(name=PASSWORD.encode()),
+        Account(password=PASSWORD),
+        AnyValue(PASSWORD, PASSWORD),  # type: ignore[arg-type]
+        AnyValue(PASSWORD.encode(), b""),  # type: ignore[arg-type]
+        URL,
+        Url("prudp", {"a": f"1;{PASSWORD}=2"}),
+        Url("prudp", PASSWORD),  # type: ignore[arg-type]
+        Moment(PASSWORD),  # type: ignore[arg-type]
+        Path(PASSWORD),
+    ],
+    ids=lambda value: type(value).__name__,
+)
+def test_neither_repr_nor_encode_error_shows_a_value(value: Any) -> None:
+    fields: list[Field[Any]] = [
+        U32(evidence="test"),
+        F64(evidence="test"),
+        Bool(evidence="test"),
+        String(evidence="test"),
+        Buffer(evidence="test"),
+        Bytes(4, evidence="test"),
+        DateTime(evidence="test"),
+        StationUrl(evidence="test"),
+        AnyData(evidence="test"),
+        Nested(Account, evidence="test"),
+        List(Account, evidence="test"),
+        List(U8, evidence="test"),
+        Map(U8, String, evidence="test"),
+        Map(String, U8, evidence="test"),
+    ]
+    errors = 0
+    for field in fields:
+        for wrong in value, [value], {1: value}:
+            try:
+                field.write(wrong)
+            except EncodeError as error:
+                errors += 1
+                for secret in SECRETS:
+                    assert secret not in f"{error} {error!r}"
+    assert errors > len(fields)
+    for secret in SECRETS:
+        assert secret not in repr(Everything(number=value, names=[value], by_name={1: value}))
+
+
+def test_an_encode_error_names_the_type_and_the_size() -> None:
+    with pytest.raises(EncodeError) as caught:
+        Account(password=PASSWORD).encode()
+    assert str(caught.value) == "Account.password: <str of 17> is not bytes"
+    with pytest.raises(EncodeError) as caught:
+        Everything(number=-1).encode()
+    assert str(caught.value) == "Everything.number: -1 does not fit in 4 unsigned bytes"
 
 
 def test_equality_still_sees_what_the_repr_leaves_out() -> None:
@@ -57,6 +202,7 @@ _CONFTEST = """
 import pytest
 
 from acb.capture import Call, Datagram, Direction
+from acb.messages.ubi_account import LinkAccount
 from acb.rmc import ReplyEnvelope, RequestEnvelope
 
 
@@ -65,7 +211,8 @@ def traffic():
     peer, body = "192.0.2.7:3074", b"testplayer1"
     request = RequestEnvelope(10, 1, 1, body)
     calls = [Call(Direction.OUTBOUND, peer, ReplyEnvelope(10, 1, 1, body), request)]
-    return [("a.acbcap", calls)], [Datagram(1, Direction.INBOUND, peer, body)]
+    login = LinkAccount(password=body.decode())
+    return [("a.acbcap", calls)], [Datagram(1, Direction.INBOUND, peer, body)], [login]
 """
 
 _FAILING = """

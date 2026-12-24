@@ -109,6 +109,11 @@ class CallSet:
         return iter(self._requests.values())
 
     def find(self, protocol: int, method: int) -> type[Request] | None:
+        """The class with these numbers, whichever side makes the call.
+
+        So this finds a `ServerRequest` too. A dispatcher of what clients send must refuse one:
+        no client makes such a call.
+        """
         return self._requests.get((protocol, method))
 
     def reply_to(self, request: type[Request]) -> type[Reply]:
