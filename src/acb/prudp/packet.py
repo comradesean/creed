@@ -1,4 +1,4 @@
-"""One PRUDP packet: header, checksum and unsealing.
+"""One PRUDP packet: header, checksum, sealing and unsealing.
 
 A datagram holds one or more packets end to end, each little endian:
 
@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from enum import IntEnum, IntFlag
 from typing import Self
 
-from acb.wire import DecodeError, Reader
+from acb.wire import DecodeError, EncodeError, Reader, pack_int
 
 _SECURE_STREAM = 3  # RVSec, which carries the calls and alone is encrypted
 _NAT_STREAM = 5
@@ -35,6 +35,9 @@ _CHECKSUM_BASE = sum(b"HgBfd54p") & 0xFF  # the title's access key
 #: Our limit on an inflated payload: `unseal` refuses more, so a sender must not compress more
 #: into one packet. The largest in our captures has 963 bytes, where long messages are cut.
 MAX_INFLATED = 8192
+
+#: The most plain payload one packet carries: longer messages are cut there, as in our captures.
+FRAGMENT_SIZE = 963
 
 
 class PacketType(IntEnum):
@@ -66,6 +69,11 @@ class VPort:
     @classmethod
     def from_byte(cls, byte: int) -> Self:
         return cls(byte >> 4, byte & 0x0F)
+
+    def to_byte(self) -> int:
+        if not (0 <= self.stream <= 0x0F and 0 <= self.port <= 0x0F):
+            raise EncodeError(f"{self} does not fit in one byte")
+        return self.stream << 4 | self.port
 
 
 @dataclass(frozen=True)
@@ -133,6 +141,47 @@ def _read_packet(reader: Reader) -> Packet:
     )
 
 
+def encode_packet(
+    source: VPort,
+    dest: VPort,
+    type: PacketType,
+    flags: Flag,
+    *,
+    session_id: int = 0,
+    signature: int = 0,
+    sequence: int = 0,
+    connection_signature: int = 0,
+    part: int = 0,
+    payload: bytes = b"",
+) -> bytes:
+    """One packet, with its checksum. `payload` is plain: it is sealed here.
+
+    The connection signature is written only for SYN and CONNECT, and the fragment number only
+    for DATA. Without HAS_SIZE the packet must be the last of its datagram.
+    """
+    if len(payload) > FRAGMENT_SIZE:
+        raise EncodeError(f"a payload of {len(payload)} bytes, above {FRAGMENT_SIZE}")
+    body = _seal(source, type, payload)
+    head = bytes((source.to_byte(), dest.to_byte(), type | flags << 3))
+    head += pack_int(session_id, 1) + pack_int(signature, 4) + pack_int(sequence, 2)
+    # Both are checked even where they are not written.
+    connection = pack_int(connection_signature, 4)
+    fragment = pack_int(part, 1)
+    if type in (PacketType.SYN, PacketType.CONNECT):
+        head += connection
+    if type == PacketType.DATA:
+        head += fragment
+    if Flag.HAS_SIZE in flags:
+        head += pack_int(len(body), 2)
+    data = head + body
+    return data + bytes((checksum(data),))
+
+
+def checksum_matches(raw: bytes) -> bool:
+    """Whether one packet's own bytes end in the checksum of those before it."""
+    return bool(raw) and checksum(raw[:-1]) == raw[-1]
+
+
 def checksum(data: bytes) -> int:
     """The checksum of a packet's bytes, all of them up to but not including the checksum.
 
@@ -164,26 +213,48 @@ def _rc4_stream(key: bytes, length: int) -> bytes:
     return bytes(stream)
 
 
+def _xor(data: bytes, stream: bytes) -> bytes:
+    """`data` mixed with the start of a key stream at least as long."""
+    mixed = int.from_bytes(data, "little") ^ int.from_bytes(stream[: len(data)], "little")
+    return mixed.to_bytes(len(data), "little")
+
+
+def rc4(key: bytes, data: bytes) -> bytes:
+    """RC4, which encrypts and decrypts alike."""
+    return _xor(data, _rc4_stream(key, len(data)))
+
+
 # Every packet starts the RC4 key stream again, so it is made once, for the largest payload
 # that a size field can name.
 _KEY_STREAM = _rc4_stream(b"CD&ML", 0xFFFF)
 
 
-def _decrypt(data: bytes) -> bytes:
+def _packet_cipher(data: bytes) -> bytes:
     if len(data) > len(_KEY_STREAM):
         raise DecodeError(f"an encrypted payload of {len(data)} bytes")
-    mixed = int.from_bytes(data, "little") ^ int.from_bytes(_KEY_STREAM[: len(data)], "little")
-    return mixed.to_bytes(len(data), "little")
+    return _xor(data, _KEY_STREAM)
+
+
+def _is_sealed(source: VPort, type: PacketType) -> bool:
+    # No key exists yet at SYN, and NAT probes are the transport's own.
+    return type != PacketType.SYN and source.stream != _NAT_STREAM
+
+
+def _seal(source: VPort, type: PacketType, payload: bytes) -> bytes:
+    if not payload or not _is_sealed(source, type):
+        return payload
+    # Stored, never compressed: the settings archive, our largest reply, does not shrink.
+    body = b"\x00" + payload
+    return _packet_cipher(body) if source.stream == _SECURE_STREAM else body
 
 
 def unseal(packet: Packet) -> bytes:
     """The payload, decrypted and decompressed."""
     body = packet.raw_payload
-    # No key exists yet at SYN, and NAT probes are the transport's own.
-    if not body or packet.type == PacketType.SYN or packet.source.stream == _NAT_STREAM:
+    if not body or not _is_sealed(packet.source, packet.type):
         return body
     if packet.source.stream == _SECURE_STREAM:
-        body = _decrypt(body)
+        body = _packet_cipher(body)
     # The first byte is 0 for a stored body, anything else for one zlib stream.
     return _inflate(body[1:]) if body[0] else body[1:]
 
