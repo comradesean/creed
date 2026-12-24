@@ -115,11 +115,16 @@ In the server window you should see, in this order: a line from `acb.web` ending
 game fetched its configuration), `signed in as principal ...` for `Tracking` and for your name, and
 `registered as connection ...`. While you wait at the menu, no new `signed in` line should appear.
 
-**If a Uplay sign-in or account screen appears.** The Python server says that no Ubisoft account is
-linked. With the Go server that answer opened this screen. Here there is no overlay behind it, so
-what happens is a guess. Note what you see. If you try the screen, type **made-up values only**,
-never a real e-mail address or password: the traffic log records what is sent. Signing in should be
-refused as an unknown account, and creating an account should fail. Then back out.
+**Uplay.** The Python server says that a Ubisoft account is linked to you, so no sign-in or account
+screen should come. The overlay may try to load instead and find nothing, because the server has none
+of its files. That is a guess. What to note:
+
+- **The overlay tries to load** (`acb.web` lines ending in `404`, or a Uplay panel on screen that is
+  empty or shows an error): the paths in those lines, what the screen showed, and whether you could
+  get back to the menu. A line `which has no handler` after it goes into the results too.
+- **A sign-in or account screen comes all the same:** that it did, and at what point. If you try the
+  screen, type **made-up values only**, never a real e-mail address or password: the traffic log
+  records what is sent. Signing in and creating an account are refused. Then back out.
 
 ### 5. Restart the server under the game
 
@@ -160,7 +165,8 @@ All of these, in the runs of steps 4 to 6:
   your name is shown.
 - **Calls with no captured reply:** `LoginEx`, `Register`, `CreateAccount`, `LinkAccount`, `GetTOS`,
   `ValidateUsername`, `ValidatePassword`, `ValidateEmail` and `GetCountryList`. If the game makes one,
-  this is the first real check of our reply. The account calls come from the Uplay screens.
+  this is the first real check of our reply. The account calls come from the Uplay sign-in screen, which
+  should not come up.
 - **Given up packets.** The slowest acknowledgement in our captures took 2.5 s, and the server gives a
   packet up after 10 attempts, about 3 s. Any `given up` that is not 0 matters; note it even if the
   game went on.
@@ -212,7 +218,7 @@ then to 3. Restart the server each time, and write down each result before you c
 |---|---|
 | 2. `check` and `serve` | |
 | 4. Menu, two minutes of waiting | |
-| 4. Uplay screen, if one appeared | |
+| 4. Uplay: a sign-in screen, or the overlay loading (`404` lines), and what followed | |
 | 5. Server restart: did the game come back, after how long | |
 | 6. Leaving and quitting | |
 | 7. `starting_xp = 0` | |
