@@ -35,8 +35,8 @@ class Matchmaking:
         return gone
 
     def depart(self, player: OnlinePlayer) -> Departure:
-        """A registration ended. If the player has another one, its game was restarted, and the
-        sessions are those of the new game."""
+        """A registration ended. If a newer one replaced it, the game was restarted, and the
+        sessions are those of the new game: nothing changes."""
         if not self.players.remove(player):
             return Departure(ended=[], left=[])
         self._streaks.forget(player.principal)

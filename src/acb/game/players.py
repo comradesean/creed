@@ -19,25 +19,26 @@ class OnlinePlayer:
 
 
 class OnlinePlayers:
-    """Every registration. A player has two for a while when its game crashed and it signs in
-    again before the old connection is given up."""
+    """The registration of each player that is online, one for each principal.
+
+    A game that crashed and signs in again registers before its old connection is given up. The
+    new registration replaces the old one, which then counts no more.
+    """
 
     def __init__(self) -> None:
-        self._registrations: dict[int, list[OnlinePlayer]] = {}  # the newest last
+        self._registrations: dict[int, OnlinePlayer] = {}  # by principal
 
     def add(self, player: OnlinePlayer) -> None:
-        self._registrations.setdefault(player.principal, []).append(player)
+        """Replaces an older registration of the same principal."""
+        self._registrations[player.principal] = player
 
     def remove(self, player: OnlinePlayer) -> bool:
-        """Whether the principal is now offline."""
-        left = [one for one in self._registrations.get(player.principal, []) if one is not player]
-        if left:
-            self._registrations[player.principal] = left
-        else:
-            self._registrations.pop(player.principal, None)
-        return not left
+        """Whether the principal is now offline. A registration that was replaced or removed
+        before changes nothing."""
+        if self._registrations.get(player.principal) is not player:
+            return False
+        del self._registrations[player.principal]
+        return True
 
     def find(self, principal: int) -> OnlinePlayer | None:
-        """The newest registration."""
-        registrations = self._registrations.get(principal)
-        return registrations[-1] if registrations else None
+        return self._registrations.get(principal)

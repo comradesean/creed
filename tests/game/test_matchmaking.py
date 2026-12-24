@@ -278,6 +278,22 @@ def test_a_restarted_game_leaves_its_old_session(lobby: Lobby) -> None:
     assert matchmaking.players.find(HOST) is None
 
 
+def test_a_restarted_game_that_quits_before_the_old_connection_ends(lobby: Lobby) -> None:
+    matchmaking, first, second = lobby.matchmaking, lobby.host, player(HOST)
+    matchmaking.arrive(second)
+    session = matchmaking.sessions.create(second, V1, 1, PROPERTIES)
+    matchmaking.sessions.add(session.key, HOST, [HOST], [])
+    assert lobby.search() == [session]
+    assert matchmaking.depart(second) == Departure([session.key.session_id], [])
+    assert lobby.search() == []
+    assert matchmaking.players.find(HOST) is None
+
+    other = lobby.create(host=lobby.guest)
+    assert matchmaking.depart(first) == NOTHING
+    assert list(matchmaking.sessions) == [other]
+    assert matchmaking.players.find(HOST) is None
+
+
 def test_a_guest_who_goes_frees_its_place(lobby: Lobby) -> None:
     session = lobby.match()
     assert lobby.matchmaking.depart(lobby.guest) == Departure([], [session.key.session_id])

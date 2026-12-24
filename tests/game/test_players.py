@@ -21,7 +21,7 @@ def test_a_player_is_found_until_it_is_removed() -> None:
     assert players.find(PLAYER) is None
 
 
-def test_the_older_registration_goes_and_the_player_stays() -> None:
+def test_a_newer_registration_replaces_the_older_one() -> None:
     players, old, new = OnlinePlayers(), registration(), registration()
     players.add(old)
     players.add(new)
@@ -29,14 +29,16 @@ def test_the_older_registration_goes_and_the_player_stays() -> None:
     assert players.remove(old) is False
     assert players.find(PLAYER) is new
     assert players.remove(new) is True
+    assert players.find(PLAYER) is None
 
 
-def test_the_newer_registration_goes_and_the_older_one_counts_again() -> None:
+def test_the_older_registration_does_not_come_back() -> None:
     players, old, new = OnlinePlayers(), registration(), registration()
     players.add(old)
     players.add(new)
-    assert players.remove(new) is False
-    assert players.find(PLAYER) is old
+    assert players.remove(new) is True
+    assert players.find(PLAYER) is None
+    assert players.remove(old) is False
 
 
 def test_a_registration_removed_twice_does_not_touch_another() -> None:

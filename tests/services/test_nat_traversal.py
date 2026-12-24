@@ -178,9 +178,8 @@ def test_registering_again_ends_the_old_session(
     assert str(lobby.host.principal) in left and "left [1]" in left
     assert str(lobby.guest.principal) in ended and "ended [1]" in ended
 
-    # The old registration went with the new one, not only behind it.
     assert lobby.host.player is not old
-    assert lobby.matchmaking.players.remove(lobby.host.player)
+    assert lobby.matchmaking.players.find(lobby.host.principal) is lobby.host.player
 
 
 def test_a_connection_that_changes_its_player_leaves_no_session(lobby: Lobby) -> None:
