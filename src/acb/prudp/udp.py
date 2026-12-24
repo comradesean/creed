@@ -190,9 +190,10 @@ def _bind(host: str, port: int) -> socket.socket:
             _bind_exclusively("0.0.0.0", port).close()
         return _bind_exclusively(host, port)
     except OSError as error:
-        denied = getattr(error, "winerror", None) == 10013  # taken by an exclusive socket
+        # Another exclusive socket has it, or it is in a range that Windows reserved.
+        denied = getattr(error, "winerror", None) == 10013
         if error.errno == errno.EADDRINUSE or denied:
-            raise PortBusy(error.errno, f"UDP port {port} is in use") from error
+            raise PortBusy(error.errno, f"UDP port {port} is in use or reserved") from error
         raise
 
 

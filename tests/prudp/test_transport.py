@@ -663,6 +663,7 @@ def test_an_unknown_connection_is_never_acknowledged(
         assert server.give(raw) == []
     assert not server.handler.messages
     assert [record.levelno for record in caplog.records] == [logging.WARNING]
+    assert "the server was restarted or closed the connection" in caplog.text
     server.give(plain(PacketType.PING, TRACKING))
     assert len(caplog.records) == 2
 
@@ -855,17 +856,27 @@ def test_an_exception_from_the_handler_does_not_stop_the_port(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     server = Server()
+    server.connect(TRACKING)
+    server.handler.events.clear()
     server.handler.error = RuntimeError("hunter2 secret")
     server.connect(payload=challenge(105))
+    assert not server.handler.reasons  # `opened` and `identified` failed, and it is still open
     assert [is_ack(packet) for packet in server.give(data(2))] == [True]
-    server.give(plain(PacketType.DISCONNECT))
     assert server.handler.events == ["opened", "identified 105 ", "message", "closed"]
+    # The request was acknowledged, so without this the client would wait for its reply forever.
+    assert server.handler.reasons == ["a request failed"]
+    assert server.link.dropped == [(ADDRESS, PLAYER)]
+    [last] = [r for r in caplog.records if "closed, a request failed" in r.getMessage()]
+    assert last.levelno == logging.WARNING
+    assert server.give(data(2)) == []
+    assert server.give(plain(PacketType.PING)) == []
     errors = [record for record in caplog.records if record.levelno == logging.ERROR]
     assert len(errors) == 4
     assert "RuntimeError" in caplog.text
     assert "_note" in caplog.text  # where it happened
     assert "hunter2" not in caplog.text
     server.handler.error = None
+    assert len(server.give(data(2, vport=TRACKING))) == 2
     server.connect()
     assert len(server.give(data(2))) == 2
 

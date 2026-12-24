@@ -91,7 +91,10 @@ class Connection:
 
 
 class Handler(Protocol):
-    """What the transport tells the layer above. An exception is logged and goes no further."""
+    """What the transport tells the layer above.
+
+    An exception is logged and goes no further. One from `message` also closes the connection.
+    """
 
     def opened(self, connection: Connection) -> None:
         """After each SYN, and after a CONNECT that came without one."""
@@ -241,7 +244,8 @@ class Transport:
             del self._reported[next(iter(self._reported))]
         _log.warning(
             "%s sent %s on a connection that is not open here, dropped. "
-            "This is usual after a server restart: the game signs in again by itself",
+            "Either the server was restarted or closed the connection itself, see above. "
+            "The game signs in again by itself",
             _place(address, packet.source),
             packet.type.name,
         )
@@ -267,11 +271,11 @@ class Transport:
             self._handler.opened(connection)
         return connection
 
-    def _close(self, connection: Connection, reason: str, error: DecodeError | None = None) -> None:
+    def _close(self, connection: Connection, reason: str, problem: str = "") -> None:
         del self._connections[connection.address, connection.vport]
         self._link.drop(connection.address, connection.vport)
         waiting = connection._outbox.waiting
-        if error or connection._given_up or waiting:
+        if problem or connection._given_up or waiting:
             level = logging.WARNING
         elif reason == "restarted" and not connection._connect:
             level = logging.DEBUG  # a SYN that was repeated
@@ -282,7 +286,7 @@ class Transport:
             "%s closed, %s%s: %d calls, %d packets sent again, %d given up, %d still waiting",
             connection,
             reason,
-            f" ({error})" if error else "",
+            f" ({problem})" if problem else "",
             connection._calls,
             connection._sent_again,
             connection._given_up,
@@ -406,14 +410,17 @@ class Transport:
             if reliable:
                 data = connection._inbox.receive(packet.sequence, packet.part, data or b"")
         except DecodeError as error:
-            self._close(connection, "a request could not be read", error)
+            self._close(connection, "a request could not be read", str(error))
             return
         if data is None:
             return
         connection._calls += 1
-        reply = None
-        with _logged_errors(connection):
+        try:
             reply = self._handler.message(connection, data)
+        except Exception as error:  # noqa: BLE001 - whatever the handler raises
+            _log_error(connection, error)
+            self._close(connection, "a request failed", type(error).__name__)
+            return
         if reply is not None:
             self._send(connection, connection._outbox.queue(reply))
 
@@ -467,16 +474,18 @@ def _place(address: Address, vport: VPort) -> str:
 
 @contextmanager
 def _logged_errors(connection: Connection) -> Iterator[None]:
-    """Keep an exception of the handler away from the port.
-
-    Its message is not logged, because it may quote what the client sent.
-    """
+    """Keep an exception of the handler away from the port."""
     try:
         yield
     except Exception as error:  # noqa: BLE001 - whatever the handler raises
-        _log.error(
-            "%s: %s in the handler\n%s",
-            connection,
-            type(error).__name__,
-            "".join(traceback.format_tb(error.__traceback__)),
-        )
+        _log_error(connection, error)
+
+
+def _log_error(connection: Connection, error: Exception) -> None:
+    """Without the message of the exception, which may quote what the client sent."""
+    _log.error(
+        "%s: %s in the handler\n%s",
+        connection,
+        type(error).__name__,
+        "".join(traceback.format_tb(error.__traceback__)),
+    )

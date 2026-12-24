@@ -1,5 +1,6 @@
 """The socket of a port and its two threads, on loopback."""
 
+import errno
 import queue
 import socket
 import sys
@@ -191,6 +192,18 @@ def test_a_taken_port_raises_port_busy_with_its_number(taken_by: str) -> None:
         with pytest.raises(PortBusy, match=str(number)):
             UdpPort("127.0.0.1", number)
     UdpPort("127.0.0.1", number).close()
+
+
+def test_a_reserved_port_is_busy_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    denied = PermissionError(errno.EACCES, "denied")
+    monkeypatch.setattr(denied, "winerror", 10013, raising=False)
+
+    def refuse(host: str, port: int) -> socket.socket:
+        raise denied
+
+    monkeypatch.setattr("acb.prudp.udp._bind_exclusively", refuse)
+    with pytest.raises(PortBusy, match="UDP port 21030 is in use or reserved"):
+        UdpPort("127.0.0.1", 21030)
 
 
 def test_an_address_that_is_not_ours_is_another_error() -> None:
