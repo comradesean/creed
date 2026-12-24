@@ -64,8 +64,8 @@ a class. The overlay may have some: see the first row.
 |---|---|---|
 | Does the game accept a notification (`0x0E` 1), and what does each type do? | Decoder and listeners found. ref/acb-rdv says the type is a kind times 1000, and that 1002 is MetaSession's | Send one with type 1002 and param1 of 1 to a console in a lobby. The empty success comes back if it was decoded. Then watch for a new call |
 | Can the game send a text of length 0, which our `String` refuses? | The writer (`0x149463c`) writes a bare 0 for a text object without a buffer. Not in any capture | Count the decode errors of the new server. One that names an empty text settles it, and `String` must then accept 0 |
-| Should removing a player from an unknown session fail, as adding one does? | Our Go server succeeds for one and refuses the other | End a match while the host's session is gone. Does the client retry or go back to the menu? |
-| What does the client do with the reply when a session is full? | `0x2A` 6 was called twice, with no body kept | Fill a session of two, join from a friend's profile and look at the error shown |
+| Should removing a player from an unknown session fail, as adding one does? | The Go server and the Python server both succeed for one and refuse the other, with `0x80120003`. The five captures on which the two are compared hold no such call | End a match while the host's session is gone. Does the client retry or go back to the menu? |
+| What does the client do with the reply when a session is full? | `0x2A` 6 was called twice, with no body kept. The Python server refuses it as the Go server does: `0x80120007` for a session with private slots only, else `0x80120006` | Fill a session of two, join from a friend's profile and look at the error shown |
 
 ## The new server on the way to the menu
 

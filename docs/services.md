@@ -741,6 +741,13 @@ Only contacts actually in a session appear, so a shorter reply than the request 
 
 ## GameSession, 0x2A
 
+**This section describes the Go server.** The Python server decides six things otherwise, such as
+what becomes of a session whose host goes. They are listed in the
+[plan of step 3](superpowers/plans/2026-12-24-step-3-lobby-and-matchmaking.md), under "Decisions that
+differ from the Go server", and what the captures say about them is in
+[the measurements](../research/notes/2026-12-24-session-measurements.md).
+`tests/services/test_sessions_against_go.py` answers whole captures again and compares the replies.
+
 Matchmaking. A session is described entirely by numbered properties rather than named fields, so
 those identifiers are its vocabulary:
 
