@@ -577,6 +577,32 @@ def test_too_many_statistics_are_refused(menu: Menu) -> None:
         assert menu.refusal(request) == DENIED
 
 
+def test_the_whole_reply_has_a_limit(
+    menu: Menu, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    query = StatQuery(statistic=1, parts=[1] * 200)
+    most = ReadPlayerStats(queries=[query], players=["testplayer1"] * 50)
+    assert len(menu.ask(most, ReadPlayerStatsReply).containers) == 50
+    assert not caplog.records
+
+    def looked_up(*_: object) -> None:
+        raise AssertionError("looked up")
+
+    monkeypatch.setattr(menu.database.players, "principal_of", looked_up)
+    monkeypatch.setattr(menu.database.statistics, "of", looked_up)
+    one = StatQuery(statistic=1, parts=[1])
+    spread = [StatQuery(statistic=1, parts=[1] * 250)] * 40
+    for above, count in (
+        (ReadPlayerStats(queries=[query] * 50 + [one]), 10001),  # for the caller
+        (ReadPlayerStats(queries=[*spread, one], players=["testplayer1"]), 10001),
+        (ReadPlayerStats(queries=[query, one], players=["testplayer1"] * 50), 10050),
+    ):
+        caplog.clear()
+        assert menu.refusal(above) == DENIED
+        assert not [r for r in caplog.records if r.levelno > logging.WARNING]
+        assert f"{count} parts" in caplog.text
+
+
 def test_identities(menu: Menu) -> None:
     first = menu.sign_in("testplayer123456")
     second = menu.sign_in("testplayer2")

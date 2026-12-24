@@ -1,5 +1,6 @@
 """Protocols 0x6C and 0x53: the statistics and the PSN identities of players."""
 
+import logging
 from datetime import UTC, datetime
 
 from acb.messages import Moment
@@ -17,12 +18,17 @@ from acb.services.caller import Caller
 from acb.services.dispatcher import ACCESS_DENIED, CallRefused, Service, handles
 from acb.storage import Database
 
+_log = logging.getLogger("acb.services")
+
 _EXPERIENCE = 1
 
 # As in the Go server. The game asks for one player, three statistics and 27 parts.
 _MOST_PLAYERS = 64
 _MOST_QUERIES = 256
 _MOST_PARTS = 256
+# In the whole reply, which the Go server does not limit. Within the limits above a request of
+# 16 KB asked for 245,760, and the server stood still for 3 seconds.
+_MOST_PARTS_IN_ALL = 10_000
 
 
 class PlayersService(Service):
@@ -39,6 +45,11 @@ class PlayersService(Service):
             or len(queries) > _MOST_QUERIES
             or any(len(query.parts) > _MOST_PARTS for query in queries)
         ):
+            raise CallRefused(ACCESS_DENIED)
+        # Without a name the request is about the caller.
+        total = max(len(names), 1) * sum(len(query.parts) for query in queries)
+        if total > _MOST_PARTS_IN_ALL:
+            _log.warning("%s asks for statistics of %d parts in all", caller, total)
             raise CallRefused(ACCESS_DENIED)
         now = Moment.from_datetime(datetime.now(UTC))
         names = names or [caller.name or "Player"]

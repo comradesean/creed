@@ -46,7 +46,7 @@ def menu_services(
     `issue_ticket` takes a principal, its name and the principal the ticket is for. `archives`
     holds the settings archives by name, and `privacy` the text of the statement, or nothing.
 
-    `remap_peer_port` changes no reply here: it corrects the addresses that other players are
+    `remap_peer_port` is not used until step 3. It corrects the addresses that other players are
     given, and those are handed out with the sessions. The reply to a registration has the port
     that we saw.
     """
