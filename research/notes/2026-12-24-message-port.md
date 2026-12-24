@@ -152,15 +152,18 @@ reply here is our own Go server's (`InitiateProbe`'s is the game's).
 
 ### Settled by the captures
 
-- **Attribute 7 exists.** The `.ksy` (`session_property`), docs/services.md and our earlier
-  reading say that `7` ("is private") appears at no write site. All 62 `CreateSession`
-  requests send it, 1 when `0x6e` is 2 (24 calls) and 0 otherwise (38). The write site has
-  not been found. So "there is no privacy flag" is wrong too, although the slot split stands.
+- **Attribute 7 exists.** The `.ksy` (`session_property`) and docs/services.md say that `7`
+  ("is private") appears at no write site, and our earlier reading here followed them. All 62
+  `CreateSession` requests send it, 1 when `0x6e` is 2 (24 calls) and 0 otherwise (38).
+  docs/matchmaking.md (menu entry table) and docs/findings-log.md had already recorded `0x7` as
+  the privacy flag. The write site has not been found. So "there is no privacy flag" is wrong
+  too, although the slot split stands: docs/services.md, docs/play-now-lifecycle.md (attribute
+  table) and docs/proto-coverage.md (`0x6e`) still say it.
 - **The language filter is searched on.** The `.ksy` (`session_attribute`) and docs/services.md
   say `0x67` is never on a search. 967 of 2,815 captured searches carry it.
 - **`0x69` can be `0xffffffff`.** 412 searches send it with a maximum of 1. That is what own
-  band 0 less a `LevelRangeMinus` of 1 gives (inferred). A matcher that compares it unsigned
-  matches nothing.
+  band 0 less the compiled ladder's radius of 1 gives (inferred, see "Search"). A matcher that
+  compares it unsigned matches nothing.
 - **A host does not send its current slots.** Every `CreateSession` sends 3, 4, 7, `0x64` to
   `0x68`, `0x6b`, `0x6c`, `0x6e`, `0x6f` and `0x70`: not 5 or 6, which a search result must
   hold.
@@ -178,10 +181,29 @@ session and even for one with: 01.05 computes `base + 2 * SearchStrategy`
 (docs/play-now-lifecycle.md), so compare the parity and not the value. Modes 3 and 4 were never
 captured here.
 
-The search relaxes through levels loaded at `0x14d030`: 4 emits `0x67` and pins the band to the
-searcher's own, 3 widens it, 1 and 2 open it to 0-6, 0 also drops the country. The bounds come
-from the `<SearchParams>` steps of the settings archive: own band less `LevelRangeMinus` to own
-band plus `LevelRangePlus`, or 0 and 6 for a step without a level filter.
+The captured searches all have `0x70` = 0, so they are 1.0's. The 1.0 search relaxes through a
+compiled ladder of six passes, counted down from 5 (docs/matchmaking.md,
+docs/play-now-lifecycle.md):
+
+| Pass | `0x69`/`0x6a` | `0x68` country | `0x67` language |
+|---|---|---|---|
+| 5, 4 | own band exactly (`0x14d590`) | yes | yes |
+| 3 | own band ± the radius (`0x14d7a0`) | yes | no |
+| 2, 1 | 0 and 6 (`0x14d730`, `0x14d760`) | yes | no |
+| 0 | 0 and 6 | no | no |
+
+The radius is 1 in the object that the constructor at `0x16b0334` fills (global `0x2321b40`);
+docs/matchmaking.md leaves open whether anything overwrites it. The captures agree: the 967
+searches with equal bounds are the 967 with `0x67`, and the widened ones are 3 to 5 and
+`0xffffffff` to 1.
+
+**The `.ksy` comment on `0x69`/`0x6a` is wrong for 1.0.** It takes the bounds from the
+`<SearchParams>` steps of the settings archive (own band less `LevelRangeMinus` to own band
+plus `LevelRangePlus`). That is 01.05 only: the 1.0 program has no parser for the block
+(docs/play-now-lifecycle.md, "The disc build cannot read any of this"). docs/matchmaking.md
+("The rung shape is served, not compiled in") and docs/game-data.md ("Game bricks") state it
+without limiting it to 01.05, as does the decision table of docs/play-now-lifecycle.md; its
+section 5 does limit it.
 
 `0x64` was once named a checksum of the settings archive. It is not one. `0x6b` is never
 relaxed, so a client that stopped sending it would match nothing.
@@ -192,6 +214,8 @@ relaxed, so a client that stopped sending it would match nothing.
 - `MigrateSession`: the four captured callers name only the session. The reply with the key
   back is `ref/acb-rdv`'s; it was chosen because a decoder that reads nothing ignores eight
   bytes, and one that expects a key would read past an empty body.
+- docs/services.md says that the body of `RequestProbeInitiation` was never decoded byte for
+  byte against a capture. The replay settles it: all 795 are a list of station URLs.
 - `GetSession` (`0x2A` method 6) and `LookupPrincipalIds` (`0x53` method 2) were never
   captured. They are in `tests/messages/test_uncaptured.py`.
 - `Invitation` is inferred from our Go server and `ref/acb-rdv`. No capture invites anybody.

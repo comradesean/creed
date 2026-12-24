@@ -12,13 +12,14 @@ _RESULT = "decoder 0x14a3608; capture 20260823-052809-rdv"
 _PROPERTIES = "addAttribute 0x15bd208"
 _INVITATION = "internal/services/gamesession.go and ref/acb-rdv; never captured"
 _GET = "request encoder 0x14a2a60; internal/services/gamesession.go; never captured"
+_GET_REPLY = "decoder 0x14a3608, as for a search result; never captured"
 
 
 class SessionSearchResult(Record):
     """A session as `SearchSessions`, `GetSession` and `ContactsExtensions` describe it.
 
-    It must carry slot counts 3 to 6 (0x13aa0f4) and every property that the client reads
-    (`common.SessionProperty`), or the client crashes.
+    Without a property that the reader at 0x11afd0 looks for, the client crashes (list in
+    research/notes/2026-12-24-message-port.md). A missing slot count 3 to 6 is logged (0x13aa0f4).
     """
 
     key = Nested(SessionKey, evidence=_RESULT)
@@ -93,7 +94,7 @@ class GetSession(Request, protocol=Protocol.GAME_SESSION, method=6):
 
 class GetSessionReply(Reply, to=GetSession):
     #: One, with no count before it.
-    session = Nested(SessionSearchResult, evidence=_GET, meaning="hypothesis")
+    session = Nested(SessionSearchResult, evidence=_GET_REPLY, meaning="hypothesis")
 
 
 class SearchSessions(Request, protocol=Protocol.GAME_SESSION, method=7):
@@ -119,8 +120,8 @@ class AddParticipants(Request, protocol=Protocol.GAME_SESSION, method=8):
 
     key = Nested(SessionKey, evidence="capture 20260811-202544-rdv")
     #: Principals for the public slots, and below for the private ones.
-    public_participants = List(U32, evidence="0x14b7c8; capture 20260823-074312-rdv")
-    private_participants = List(U32, evidence="0x14b7c8; capture 20260811-202544-rdv")
+    public_participants = List(U32, evidence="ranked or public host: capture 20260823-074312-rdv")
+    private_participants = List(U32, evidence="private host: capture 20260811-202544-rdv")
 
 
 class AddParticipantsReply(Reply, to=AddParticipants):

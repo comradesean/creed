@@ -34,7 +34,8 @@ class LookupSceNpIds(Request, protocol=Protocol.SONY_NP, method=1):
 
 
 class LookupSceNpIdsReply(Reply, to=LookupSceNpIds):
-    """No capture holds an identity. A principal may be left out: the client then zeroes it."""
+    """No capture holds an identity. A principal may be left out: the client then zeroes its
+    identity (medium confidence, docs/field-semantics.md)."""
 
     #: Principal to identity.
     npids = Map(U32, QBuffer, evidence=f"{_DDL}; read at 0x13d4d50")
@@ -47,7 +48,8 @@ class LookupPrincipalIds(Request, protocol=Protocol.SONY_NP, method=2):
 
 
 class LookupPrincipalIdsReply(Reply, to=LookupPrincipalIds):
-    #: Identity to principal. Echo the identity byte for byte: the client looks it up.
+    #: Identity to principal. Echo the identity byte for byte: our Go server takes it that the
+    #: client looks the reply up by it.
     pids = Map(QBuffer, U32, evidence=_DDL)
 
 

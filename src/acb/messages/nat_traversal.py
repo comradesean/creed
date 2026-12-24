@@ -1,6 +1,7 @@
 """Protocol 0x03, NATTraversalRelay: the server introduces two peers to each other.
 
-The names are ref/acb-rdv's.
+The protocol's name is in the program (0x14c47a4). The method and parameter names are
+ref/acb-rdv's.
 """
 
 from acb.rmc import Protocol, Reply, Request, ServerRequest

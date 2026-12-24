@@ -15,7 +15,8 @@ class ContactSession(Record):
     name = String(evidence="compared at 0x154ef10; capture 20260823-051250-rdv")
     #: Kept even with no session: it is how the client learns a contact's principal.
     principal = U32(evidence="stored at 0x139f6a4")
-    #: Whether to import `session`, which is sent either way.
+    #: Whether to import `session`, which is sent either way. It is not is-friend, is-online or
+    #: is-invitable, each of which it was once guessed to be.
     has_session = Bool(evidence="tested at 0x139f698")
     #: Never read, only copied.
     unknown_flag = Bool(evidence="copied at 0x1b0eb14", meaning="unknown")
