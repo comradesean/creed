@@ -9,6 +9,13 @@ multiplayer menu. So far only a simulated player has done that (`python -m acb s
 simulated player follows our captures, so this test is the first proof that the game accepts the
 new server.
 
+## Do not click in the server's window
+
+Do not click or select text in the window where `serve` runs. Go to it with Alt+Tab. It was measured that
+the server stops answering everybody while nobody reads its console output. Selecting text in a Windows
+console may do the same; that was not tried. To read or copy the log, open `events.log` in the run's
+folder instead.
+
 ## Known limits for this test
 
 - Uplay's overlay does not work. It comes with step 5 of the rewrite.

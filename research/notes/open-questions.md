@@ -17,11 +17,11 @@ a class. The overlay may have some: see the first row.
 |---|---|---|
 | Which calls can the overlay (UPlayBrowser.ppu.elf) send on `0x0E`, `0x15`, `0x19`, `0x24` and `0x32`? It registers all five | docs/uplay.md lists its registrations but only the stubs of `0x1D` and `0x78`. A job named `CallChangePasswordByGuest` points to `0x19` 24. The decrypted program is not on this PC | Decrypt it again and list the callers of its method writer `0x2e870c`. Or open every Uplay screen from the main menu, the forgotten password included, and look for these protocols in the capture |
 | When does the game send `0x24` Tracking 1 to 4, and what do the tags hold? | The writers exist in both programs; no capture or log has a call | Answer `0x6F` 1 `GetTagConfiguration` with true, play one mission, and look for `0x24`. Then the same with false |
-| When does the game send `0x70` MetaSession, and what do its values mean? | Layouts and task names were read; no value was traced | Make a group of two, play two matches in a row and leave. Look for `0x70` 5 or 6 when the group forms and 7 between matches. Compare the ten numbers of 5 with the session key and principals |
+| When does the game send `0x70` MetaSession, and what do its values mean? | Layouts and task names were read; no value was traced | [Live test 2](live-test-2.md) is the first look. Then make a group of two, play two matches in a row and leave. Look for `0x70` 5 or 6 when the group forms and 7 between matches. Compare the ten numbers of 5 with the session key and principals |
 | When does the game send `0x18` 2 `InsertItem`? | The task `0x13cba64` was read, not what starts it | Look for it in every capture. Compare `name` and `contents` with the files of `0x71` |
 | Does EBOOT use `0x19` at all, or only Uplay accounts (`0x1D`)? | Six writers exist | Start single player with a new PSN user that has no Uplay account yet, sign in, and look for `0x19` |
 | What starts `0x23` 2 and 3, and what may a code look like? | EBOOT only; the writers and the reply were read | Redeem a made-up code in the single-player menu, if there is an entry for it. Look for `unique_key` and compare it with what was typed |
-| When are `0x0B` 2 and `0x03` 3 sent? | Writers only | Look for them in a match of three or more consoles where one is behind a second router |
+| When are `0x0B` 2 and `0x03` 3 sent? | Writers only | [Live test 2](live-test-2.md) is the first look, with two consoles on one network. Then a match of three or more where one is behind a second router |
 
 ## Values and meanings: accounts, news and Uplay
 
@@ -77,6 +77,19 @@ a class. The overlay may have some: see the first row.
 | Does the game accept our `LookupSceNpIds` (`0x53` 1) reply that holds an identity? | No captured reply holds one. The layout is from the program | Live test 1: the menu and wherever the own name is shown. A hang or a wrong name after the call means the layout |
 | Are 10 attempts, about 3 s, enough before a packet is given up? | The slowest acknowledgement of a fragment in the captures took 2.5 s ([measurements](2026-12-24-transport-measurements.md)) | Live test 1: count `given up` in the closing lines of `events.log` |
 | What does the game do when `GetAccount` says an account is linked and no overlay is served? | All captured replies said so, with the overlay's files there (Go server). The Python server has none until step 5 | Live test 1: look for `404` lines from `acb.web` and calls without a handler, and note whether the menu is reached and what the screen shows |
+
+## The new server in a match
+
+[live-test-2.md](live-test-2.md) has the steps.
+
+| Question | Tried | Live test and what to look for |
+|---|---|---|
+| What does the game do at the end of a match when `SendPlayerStats` (`0x6C` 2) is refused? | The Python server has no handler for it until step 4. docs/services.md says that the game then treats the end of the match as a failure, without a capture of it. In the captured match both consoles sent it | Live test 2, step 3: the line `sent SendPlayerStats, which has no handler`, and what both screens show after it |
+| Is one introduction (`0x03` 2) for each request enough? | The Go server sent the host two in the captured match, one for each address of the host. The Python server sends one | Live test 2, step 3: after `is introduced to player`, the host's `AddParticipants` |
+| Does the other player take over when the host leaves the lobby? | All 4 captured `MigrateSession` came before the old host left ([measurements](2026-12-24-session-measurements.md)). That the game goes on with our reply is not shown | Live test 2, step 4: `taken over by player`, and whether the other console stays |
+| Does a player take over from a host that vanished, and how soon? | Never captured. The server keeps such a session without a host until one of its players calls `MigrateSession` or `RegisterUrls`, or the last one leaves | Live test 2, step 5: `taken over by player` or `ended` within two minutes |
+| Do two lone hosts merge on this server? | Seen once, with the Go server (docs/play-now-lifecycle.md, section 8) | Live test 2, step 6: with the same mode, one session ends after 20 to 30 s and its player is in the other |
+| Does the RPCS3 patch for two players work? | Checked against the program; our notes record no run of it (docs/client-patches.md, 1.9) | Live test 2, step 3: the lobby counter says `(2/2)` and the match starts |
 
 ## Not work
 
