@@ -67,7 +67,7 @@ class Url:
         """
         scheme, separator, rest = text.partition(":/")
         if not separator:
-            raise DecodeError(f"{text!r} is not a station URL")
+            raise DecodeError("not a station URL")  # the text may hold an address
         pairs = [part.partition("=") for part in rest.split(";") if part]
         return cls(scheme, {key: value for key, _, value in pairs})
 

@@ -287,3 +287,16 @@ def test_a_meaning_must_be_one_we_know() -> None:
 def test_url_numbers_are_read_as_go_reads_them(text: str, number: int) -> None:
     url = Url("prudp", {"port": text, "PID": text})
     assert (url.port, url.pid) == (number, number)
+
+
+@pytest.mark.parametrize(
+    "field, data",
+    [
+        (Map(String, U8, evidence="test"), b"\x02\0\0\0" + b"\x04\0bob\0\x01" * 2),
+        (StationUrl(evidence="test"), b"\x04\0bob\0"),
+    ],
+)
+def test_a_decode_error_does_not_quote_what_was_received(field: Field[Any], data: bytes) -> None:
+    with pytest.raises(DecodeError) as caught:
+        field.read(Reader(data))
+    assert "bob" not in str(caught.value)

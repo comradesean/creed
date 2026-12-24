@@ -441,7 +441,7 @@ class Map[K, V](Field[dict[K, V]]):
             try:
                 key = _read_part(self.key, reader, "key")
                 if key in entries:
-                    raise DecodeError(f"key {key!r} is sent twice")
+                    raise DecodeError("a key is sent twice")  # it may be a name
                 entries[key] = _read_part(self.value, reader, "value")
             except DecodeError as error:
                 raise error.under(f"[{index}]") from None
