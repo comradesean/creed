@@ -47,7 +47,7 @@ _READ = "read from the 1.0 programs, research/notes/2026-12-24-call-audit.md"
 UNCAPTURED: dict[tuple[int, int], str] = {
     (0x01, 1): _HANDLER,
     (0x03, 3): _READ,
-    (0x0A, 2): "protos/rmc_bodies.ksy login_ex_request; the reply of Login",
+    (0x0A, 2): "LoginEx marshaller 0x141f8e8; the reply of Login",
     (0x0B, 1): "writer 0x141f49c; the reply decoder UPlayBrowser.ppu.elf 1.0 0x2eddf0",
     (0x0B, 2): _READ,
     (0x0E, 1): _HANDLER,
@@ -171,6 +171,10 @@ def test_virgin_messages_survive_a_round_trip() -> None:
 # What the Go server logged.
 
 
+def test_the_build_marks_as_logged_only_calls_that_no_capture_holds() -> None:
+    assert {(call.protocol, call.method) for call in v1_00.BUILD.logged} <= UNCAPTURED.keys()
+
+
 def _bodies_from_logs() -> ModuleType:
     path = _ROOT / "research" / "tools" / "bodies_from_logs.py"
     spec = importlib.util.spec_from_file_location("bodies_from_logs", path)
@@ -208,6 +212,10 @@ def test_logged_bodies_replay() -> None:
         pytest.skip("no logged bodies: set ACB_LOGS")
     failures = _check_logged(logged)
     assert not failures, "\n".join(failures)
+    # The reference says which calls a log backs: a new one has to be added to the build.
+    whole = {(entry.protocol, entry.method) for entry in logged if entry.body is not None}
+    marked = {(call.protocol, call.method) for call in v1_00.BUILD.captured | v1_00.BUILD.logged}
+    assert not sorted((whole & {(c.protocol, c.method) for c in v1_00.BUILD.calls}) - marked)
 
 
 _LINE = "time=t level=WARN msg=UNIMPLEMENTED protocol={} method={} body={}\n"
