@@ -4,7 +4,7 @@ notice nothing."""
 import logging
 
 import pytest
-from consoles import PROPERTIES, Lobby, create, listed, match
+from consoles import PROPERTIES, Lobby, add, create, listed, match
 
 from acb.messages.game_session import (
     AddParticipants,
@@ -34,6 +34,15 @@ def test_many_properties(lobby: Lobby) -> None:
     [found] = lobby.guest.ask(search, SearchSessionsReply).sessions
     # Its own, the two level bands that it left out, one update and the two counts.
     assert len(found.properties) == len(PROPERTIES) + 2 + 40 + 2
+
+
+def test_many_sessions_around_one_player(lobby: Lobby) -> None:
+    for _ in range(50):
+        key = create(lobby.host)
+        add(lobby.host, key, lobby.host, lobby.guest)
+    sessions = list(lobby.matchmaking.sessions)
+    assert [session.host for session in sessions] == [None, lobby.host.principal]
+    assert all(lobby.guest.principal in session for session in sessions)
 
 
 @pytest.mark.parametrize("count", [64, 4000])

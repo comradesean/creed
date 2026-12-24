@@ -202,8 +202,8 @@ the test.
 4. Go back to the menu on both.
 
 **Pass:** one of the two came, taken over or ended. Whether the other console stays is the question, not
-a condition. If neither came, write that down: the session then waits without a host and is offered to
-nobody.
+a condition. If neither came, write that down: the session then waits without a host, for 5 minutes at
+most, and is offered to nobody.
 
 ### 5. The host's emulator is closed in a match
 

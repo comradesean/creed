@@ -416,6 +416,23 @@ def test_a_failing_pass_does_not_end_the_passes(
     assert times[-1] - times[0] >= 0.15  # two passes later, for two ports
 
 
+def test_a_failing_look_at_the_sessions_does_not_end_the_passes(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def test() -> None:
+        async with App(config):
+            while len(passes) < 2:
+                await asyncio.sleep(0.01)
+
+    def tick(self: Matchmaking) -> None:
+        passes.append(None)
+        raise RuntimeError(SECRET)
+
+    passes: list[None] = []
+    monkeypatch.setattr(Matchmaking, "tick", tick)
+    run(test)
+
+
 def test_datagrams_that_find_no_room_are_counted(
     config: Config, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -593,6 +610,30 @@ def test_a_guest_takes_over_from_a_silent_host(config: Config, silence: Callable
             [found] = await search(third)
             assert (found.key, found.host_principal) == (key, guest.principal)
             assert session.public == [guest.principal]
+
+    run(test)
+
+
+def test_a_session_that_nobody_takes_over_ends_by_itself(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def test() -> None:
+        async with (
+            App(config) as server,
+            console(server, "testplayer1") as host,
+            console(server, "testplayer2") as guest,
+        ):
+            await host_session(host, guest)
+            [session] = server.matchmaking.sessions
+            await host.client.close()
+            assert list(server.matchmaking.sessions) == [session]
+            assert session.host is None
+            monkeypatch.setattr("acb.game.sessions.LONGEST_WAIT", 0.3)
+            # Nobody calls anything from here on.
+            while list(server.matchmaking.sessions):
+                await asyncio.sleep(0.05)
+            assert server.matchmaking.players.find(guest.principal) is not None
+            assert problems(server.run_folder) == []
 
     run(test)
 

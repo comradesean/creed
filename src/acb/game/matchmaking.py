@@ -21,7 +21,7 @@ _IGNORED = frozenset({SessionAttribute.LEVEL_BAND_MINIMUM, SessionAttribute.LEVE
 class Matchmaking:
     def __init__(self, *, cross_mode: bool, clock: Callable[[], float] = time.monotonic) -> None:
         self.players = OnlinePlayers()
-        self.sessions = Sessions(self.players)
+        self.sessions = Sessions(self.players, clock)
         self.invitations = Invitations(self.players)
         self._cross_mode = cross_mode
         self._streaks = SearchStreaks()
@@ -42,6 +42,10 @@ class Matchmaking:
         self._streaks.forget(player.principal)
         self.invitations.forget(player.principal)
         return self.sessions.drop(player.principal)
+
+    def tick(self) -> None:
+        """What happens without a call. To be called every 100 ms or so."""
+        self.sessions.tick()
 
     def search(
         self,

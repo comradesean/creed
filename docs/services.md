@@ -751,6 +751,9 @@ differ from the Go server", and what the captures say about them is in
 replies. They do not prove the check for a full session, `RemoveParticipants`, `UpdateSession` or the
 takeover by `MigrateSession`: only unit tests cover those.
 
+A session without a host waits 5 minutes for a player in it to take it over, then it ends. A player
+leaves only one such session behind: when it leaves a second one, the first ends.
+
 The Python server also sets limits (`acb.game.limits`): a session has at most 64 properties, and one
 `AddParticipants`, `RemoveParticipants` or `SendInvitation` names at most 64 players. More is refused
 with `0x80010009` and changes nothing. The largest in our captures are 13 properties and one player.

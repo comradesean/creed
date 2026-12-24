@@ -37,7 +37,8 @@ Read in `internal/services/gamesession.go`:
   was set by a `MigrateSession` from somebody who was not in it. A successor that asked after the old
   host was cleaned up found nothing. Now the session waits without a host, and is not shown to
   anybody, until one of its players calls `MigrateSession` or `RegisterUrls`. It ends with its last
-  player.
+  player, or after 5 minutes, or when the same player leaves another session without a host (added
+  after the review of step 3).
 - **Who may change a session.** The Go server did not ask. By the rows above, only a host was ever
   seen to change one.
 - **The counts.** The Go server stored properties 5 and 6 from an `UpdateSession`, and seated

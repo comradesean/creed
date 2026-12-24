@@ -4,11 +4,12 @@ What the captures show of their life is in research/notes/2026-12-24-session-mea
 """
 
 import logging
-from collections.abc import Collection, Iterable, Iterator
+import time
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 
 from acb.builds import GameBuild
-from acb.game.limits import MOST_PROPERTIES
+from acb.game.limits import LONGEST_WAIT, MOST_PROPERTIES
 from acb.game.players import OnlinePlayer, OnlinePlayers
 from acb.messages import Url
 from acb.messages.common import SessionAttribute, SessionKey, SessionProperty
@@ -79,6 +80,9 @@ class GameSession:
     private: list[int] = field(default_factory=list)
     #: By principal, a number that grows with each time anybody joins any session.
     joined: dict[int, int] = field(default_factory=dict, repr=False)
+    #: Who hosted it last and when that player went. They count only while there is no host.
+    left_by: int | None = None
+    left_at: float = 0.0
 
     def __contains__(self, principal: int) -> bool:
         return principal == self.host or principal in self.public or principal in self.private
@@ -111,13 +115,16 @@ class GameSession:
 class Departure:
     """What changed when a player went."""
 
-    ended: list[int]  # session ids
+    ended: list[int]  # session ids, also of one that it had left before without a host
     left: list[int]
 
 
 class Sessions:
-    def __init__(self, players: OnlinePlayers) -> None:
+    """`clock` tells how long a session waits for a new host, in seconds."""
+
+    def __init__(self, players: OnlinePlayers, clock: Callable[[], float] = time.monotonic) -> None:
         self._players = players
+        self._clock = clock
         self._sessions: dict[int, GameSession] = {}  # by id, so the oldest first
         self._last_id = 0
         self._joins = 0
@@ -223,10 +230,10 @@ class Sessions:
     def publish(self, caller: int, urls: list[Url]) -> GameSession | None:
         """The addresses come without a key. They are for the session that the caller hosts, or
         else for one without a host that it is in, which it then hosts."""
-        mine = [session for session in self if caller in session]
-        session = _joined_last(caller, [one for one in mine if one.host == caller])
+        session = self._hosted_by(caller)
         if session is None:
-            session = _joined_last(caller, [one for one in mine if one.host is None])
+            waiting = [one for one in self if one.host is None and caller in one]
+            session = _joined_last(caller, waiting)
         if session is not None:
             _take_over(session, caller)
             session.urls = list(urls)
@@ -251,17 +258,35 @@ class Sessions:
         return session
 
     def with_player(self, principal: int) -> GameSession | None:
-        """The one it joined last."""
+        """The one it hosts, or else the one it joined last. Any host can seat a player in its
+        session, and that must not hide the player's own."""
+        hosted = self._hosted_by(principal)
+        if hosted is not None:
+            return hosted
         return _joined_last(principal, [session for session in self if principal in session])
 
     def drop(self, principal: int) -> Departure:
         """Take a player out of every session."""
-        gone = Departure(ended=[], left=[])
+        before = set(self._sessions)
+        mine = [session for session in self if principal in session]
+        for session in mine:
+            # The one before it may have ended this one.
+            if session.key.session_id in self._sessions:
+                self._take_out(session, [principal])
+        return Departure(
+            ended=sorted(before - self._sessions.keys()),
+            left=[one.key.session_id for one in mine if one.key.session_id in self._sessions],
+        )
+
+    def tick(self) -> None:
+        """End the sessions that waited too long for a new host. To be called again and again."""
+        now = self._clock()
         for session in self:
-            if principal in session:
-                ended = self._take_out(session, [principal])
-                (gone.ended if ended else gone.left).append(session.key.session_id)
-        return gone
+            if session.host is None and now - session.left_at >= LONGEST_WAIT:
+                self._end(session, ", as nobody took it over")
+
+    def _hosted_by(self, principal: int) -> GameSession | None:
+        return _joined_last(principal, [session for session in self if session.host == principal])
 
     def _find(self, key: SessionKey) -> GameSession | None:
         session = self._sessions.get(key.session_id)
@@ -277,24 +302,36 @@ class Sessions:
         self._joins += 1
         session.joined[principal] = self._joins
 
-    def _take_out(self, session: GameSession, principals: Collection[int]) -> bool:
-        """The one way out of a session. Whether the session ended.
+    def _take_out(self, session: GameSession, principals: Collection[int]) -> None:
+        """The one way out of a session.
 
         Without its host it waits for one of the others to take over, and nobody is told of it
-        meanwhile. It ends with its last player.
+        meanwhile. It ends with its last player, or when nobody took it over in time.
         """
         session.public[:] = [one for one in session.public if one not in principals]
         session.private[:] = [one for one in session.private if one not in principals]
         for principal in principals:
             session.joined.pop(principal, None)
-        if session.host in principals:
+        host = session.host
+        if host in principals:
             session.host = None
             session.urls = []
-        if session.host is not None or session.public or session.private:
-            return False
+        if session.host is None and not session.public and not session.private:
+            self._end(session)
+        elif host is not None and session.host is None:
+            self._note_left(session, host)
+
+    def _note_left(self, session: GameSession, host: int) -> None:
+        """A player leaves only one session behind without a host. Else one who makes a session,
+        seats somebody and makes the next would fill the server."""
+        for other in self:
+            if other.host is None and other.left_by == host and other is not session:
+                self._end(other, ", as its host left another one")
+        session.left_by, session.left_at = host, self._clock()
+
+    def _end(self, session: GameSession, why: str = "") -> None:
         del self._sessions[session.key.session_id]
-        _log.info("%s ended", _named(session))
-        return True
+        _log.info("%s ended%s", _named(session), why)
 
 
 def _stored(properties: Iterable[SessionProperty]) -> dict[int, int]:

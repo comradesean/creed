@@ -31,7 +31,7 @@ from acb.services.dispatcher import encode_call
 from acb.storage import Database, Players, StorageError
 from acb.web import PATH, HttpListener, Route, online_config, online_config_route
 
-_TICK = 0.1  # seconds between two calls of `Transport.tick`
+_TICK = 0.1  # seconds between two calls of `Transport.tick` and of `Matchmaking.tick`
 # Datagrams that wait for the event loop. More are dropped, as a full socket would do, and the
 # client sends them again.
 _MOST_WAITING = 1024
@@ -260,7 +260,7 @@ class App:
             port = _Port(udp, transport, asyncio.get_running_loop())
             parts.callback(port.close)
             ports.append(port)
-        parts.push_async_callback(_cancel, asyncio.create_task(_tick(ports)))
+        parts.push_async_callback(_cancel, asyncio.create_task(_tick(ports, self.matchmaking)))
         try:
             for port in ports:
                 port.start()
@@ -321,11 +321,13 @@ class _Port:
             self._transport.tick(time.monotonic())
 
 
-async def _tick(ports: list[_Port]) -> None:
+async def _tick(ports: list[_Port], matchmaking: Matchmaking) -> None:
     while True:
         await asyncio.sleep(_TICK)
         for port in ports:
             port.tick()
+        with _logged_errors("looking after the sessions"):
+            matchmaking.tick()
 
 
 async def _cancel(task: asyncio.Task[None]) -> None:

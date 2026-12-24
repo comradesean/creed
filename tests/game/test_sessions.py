@@ -50,14 +50,15 @@ def player(principal: int) -> OnlinePlayer:
 
 
 class Game:
-    """Three players online, and the sessions."""
+    """Three players online, the sessions, and a clock that stands still."""
 
     def __init__(self) -> None:
+        self.now = 1000.0
         self.host, self.guest, self.stranger = player(HOST), player(GUEST), player(STRANGER)
         self.players = OnlinePlayers()
         for one in (self.host, self.guest, self.stranger):
             self.players.add(one)
-        self.sessions = Sessions(self.players)
+        self.sessions = Sessions(self.players, clock=lambda: self.now)
 
     def create(
         self, host: OnlinePlayer | None = None, properties: dict[int, int] | None = None
@@ -431,7 +432,145 @@ def test_a_host_leaves_or_is_removed_as_it_is_dropped(game: Game, way: str) -> N
     assert list(game.sessions) == []
 
 
+# Without a host
+
+
+@pytest.mark.parametrize("way", ["leave", "remove", "drop"])
+def test_a_session_waits_5_minutes_for_a_host(
+    game: Game, caplog: pytest.LogCaptureFixture, way: str
+) -> None:
+    session = game.match()
+    game.now += 1000
+    if way == "leave":
+        game.sessions.leave(session.key, HOST)
+    elif way == "remove":
+        game.sessions.remove(session.key, GUEST, [HOST])
+    else:
+        game.sessions.drop(HOST)
+    game.now += 299
+    game.sessions.tick()
+    assert list(game.sessions) == [session]
+    game.now += 1
+    caplog.set_level(logging.INFO, "acb")
+    game.sessions.tick()
+    assert list(game.sessions) == []
+    [record] = caplog.records
+    assert record.levelno == logging.INFO
+    assert "session 1 (mode 4, type 1) ended" in record.getMessage()
+    game.sessions.tick()
+    game.sessions.leave(session.key, GUEST)
+    assert game.sessions.drop(GUEST) == Departure(ended=[], left=[])
+
+
+def test_a_session_with_a_host_does_not_end_by_itself(game: Game) -> None:
+    session = game.match()
+    game.now += 100_000
+    game.sessions.tick()
+    assert list(game.sessions) == [session]
+
+
+@pytest.mark.parametrize("way", ["migrate", "publish"])
+def test_a_new_host_ends_the_wait(game: Game, way: str) -> None:
+    session = game.match()
+    game.sessions.leave(session.key, HOST)
+    game.now += 299
+    if way == "migrate":
+        game.sessions.migrate(session.key, game.guest)
+    else:
+        game.sessions.publish(GUEST, [url(60)])
+    game.now += 299
+    game.sessions.tick()
+    assert list(game.sessions) == [session]
+
+    # It is not what the first host left behind any more.
+    second = game.create()
+    game.sessions.add(second.key, HOST, [STRANGER], [])
+    game.sessions.leave(second.key, HOST)
+    assert list(game.sessions) == [session, second]
+
+    # The next wait starts when the new host goes.
+    game.sessions.add(session.key, GUEST, [STRANGER], [])
+    game.sessions.leave(session.key, GUEST)
+    game.now += 299
+    game.sessions.tick()
+    assert session in list(game.sessions)
+    game.now += 1
+    game.sessions.tick()
+    assert list(game.sessions) == []
+
+
+@pytest.mark.parametrize("first", ["leave", "remove", "drop"])
+@pytest.mark.parametrize("second", ["leave", "remove", "drop", "create"])
+def test_a_player_leaves_one_session_without_a_host(
+    game: Game, caplog: pytest.LogCaptureFixture, first: str, second: str
+) -> None:
+    def go(way: str, session: GameSession) -> None:
+        if way == "leave":
+            game.sessions.leave(session.key, HOST)
+        elif way == "remove":
+            game.sessions.remove(session.key, GUEST, [HOST])
+        elif way == "drop":
+            game.sessions.drop(HOST)
+        else:
+            game.create()
+
+    old = game.match()
+    go(first, old)
+    new = game.match()
+    assert list(game.sessions) == [old, new]
+    assert GUEST in old and GUEST in new  # a guest stays in both
+    caplog.set_level(logging.INFO, "acb")
+    go(second, new)
+    assert next(iter(game.sessions)) is new
+    assert (new.host, new.public) == (None, [GUEST])
+    ended = [one.getMessage() for one in caplog.records if " ended" in one.getMessage()]
+    assert len(ended) == 1
+    assert ended[0].startswith("session 1 ")
+
+
+def test_a_departure_tells_what_became_of_each_session(game: Game) -> None:
+    """The guest hosts three that others made, and is a guest in what it left before."""
+    sessions = []
+    for host in (game.host, game.stranger, player(OFFLINE)):
+        game.players.add(host)
+        session = game.create(host)
+        game.sessions.add(session.key, host.principal, [host.principal, GUEST], [])
+        game.sessions.migrate(session.key, game.guest)
+        sessions.append(session)
+    first, second, third = sessions
+    game.sessions.leave(third.key, GUEST)
+    game.sessions.add(third.key, OFFLINE, [GUEST], [])
+    assert third.host is None and GUEST in third
+    assert game.sessions.drop(GUEST) == Departure(
+        ended=[first.key.session_id, third.key.session_id], left=[second.key.session_id]
+    )
+    assert list(game.sessions) == [second]
+    assert second.host is None
+
+
+def test_what_one_player_left_does_not_count_for_another(game: Game) -> None:
+    first, second = game.match(), game.create(game.stranger)
+    game.sessions.add(second.key, STRANGER, [GUEST], [])
+    game.sessions.leave(first.key, HOST)
+    game.sessions.leave(second.key, STRANGER)
+    assert list(game.sessions) == [first, second]
+    # A guest that goes does not leave it without a host: it had none.
+    game.sessions.add(first.key, GUEST, [STRANGER], [])
+    game.sessions.add(second.key, GUEST, [HOST], [])
+    game.sessions.drop(GUEST)
+    assert list(game.sessions) == [first, second]
+
+
 # Looking up
+
+
+def test_the_session_a_player_hosts_comes_before_one_it_joined_later(game: Game) -> None:
+    own, other = game.match(), game.create(game.stranger)
+    game.sessions.add(other.key, STRANGER, [HOST, GUEST], [])
+    assert game.sessions.with_player(HOST) is own
+    assert game.sessions.with_player(GUEST) is other
+    game.sessions.leave(own.key, HOST)
+    assert game.sessions.with_player(HOST) is other
 
 
 def test_the_session_a_player_joined_last(game: Game) -> None:

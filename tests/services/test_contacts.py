@@ -53,6 +53,16 @@ def test_friends_in_a_private_session(lobby: Lobby) -> None:
     ]
 
 
+def test_a_stranger_who_seats_a_host_does_not_hide_its_session(lobby: Lobby) -> None:
+    sessions = lobby.matchmaking.sessions
+    own = host(lobby)
+    listed = [SessionProperty(id=k, value=v) for k, v in PROPERTIES.items()]
+    other = sessions.create(lobby.other.player, v1_00.BUILD, 1, listed)
+    sessions.add(other.key, lobby.other.principal, [], [lobby.host.principal])
+    [found] = ask(lobby, "testplayer1")
+    assert found.session.key == own.key
+
+
 def test_a_name_asked_for_twice_is_answered_once(lobby: Lobby) -> None:
     host(lobby)
     assert len(ask(lobby, "testplayer1", "testplayer1")) == 1
