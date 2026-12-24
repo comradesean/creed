@@ -2508,7 +2508,7 @@ The `id` of a `SessionProperty`. A search never carries the slot counts or `LEVE
 | 106 | `LEVEL_BAND_MAXIMUM` | search only: 6 is no upper limit |
 | 107 | `CONSTANT_ONE` | always 1, and matched in every search |
 | 108 | `GAME_MODE` |  |
-| 109 | `REQUIRED_FREE_SLOTS` | search only; the sense of the name may be inverted |
+| 109 | `MAX_CURRENT_SLOTS` | Search only: the most players that the session may hold. It is the capacity of the mode less the players in the caller's own party (0x14d4f8 to 0x14d51c). |
 | 110 | `SESSION_TYPE` | 0 ranked, 1 public, 2 private |
 | 111 | `SESSION_FLAGS` | A byte of host flags; bit 0 is unexplained (0x13a3b68). The server must echo what the host last sent; absent, it reads as 0. |
 | 112 | `OPAQUE_CALLER_VALUE_2` | 0 on 1.0, 4 on 1.05: echo it |

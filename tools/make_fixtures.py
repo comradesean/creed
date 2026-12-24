@@ -180,7 +180,7 @@ _KEPT_ATTRIBUTES = {
     SessionAttribute.FREE_PRIVATE_SLOTS,
     SessionAttribute.CONSTANT_ONE,
     SessionAttribute.GAME_MODE,
-    SessionAttribute.REQUIRED_FREE_SLOTS,
+    SessionAttribute.MAX_CURRENT_SLOTS,
     SessionAttribute.SESSION_TYPE,
     SessionAttribute.SESSION_FLAGS,
 }

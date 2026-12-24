@@ -34,7 +34,9 @@ class SessionAttribute(IntEnum):
     LEVEL_BAND_MAXIMUM = 0x6A  # search only: 6 is no upper limit
     CONSTANT_ONE = 0x6B  # always 1, and matched in every search
     GAME_MODE = 0x6C
-    REQUIRED_FREE_SLOTS = 0x6D  # search only; the sense of the name may be inverted
+    #: Search only: the most players that the session may hold. It is the capacity of the mode less
+    #: the players in the caller's own party (0x14d4f8 to 0x14d51c).
+    MAX_CURRENT_SLOTS = 0x6D
     SESSION_TYPE = 0x6E  # 0 ranked, 1 public, 2 private
     #: A byte of host flags; bit 0 is unexplained (0x13a3b68). The server must echo what the
     #: host last sent; absent, it reads as 0.

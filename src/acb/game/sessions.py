@@ -1,0 +1,307 @@
+"""The sessions, and who is in them.
+
+What the captures show of their life is in research/notes/2026-12-24-session-measurements.md.
+"""
+
+import logging
+from collections.abc import Collection, Iterable, Iterator
+from dataclasses import dataclass, field
+
+from acb.builds import GameBuild
+from acb.game.players import OnlinePlayer, OnlinePlayers
+from acb.messages import Url
+from acb.messages.common import SessionAttribute, SessionKey, SessionProperty
+from acb.messages.game_session import SessionSearchResult
+
+_log = logging.getLogger("acb.game")
+
+#: Never taken from a client. The query mode belongs to a search, and the server counts.
+_NOT_STORED = frozenset(
+    {
+        SessionAttribute.QUERY_MODE,
+        SessionAttribute.CURRENT_PUBLIC_SLOTS,
+        SessionAttribute.CURRENT_PRIVATE_SLOTS,
+    }
+)
+
+#: For what the host left out. The level bands are those of a search without a limit, and the
+#: client logs a missing slot count (in 0x13aa0f4).
+_DEFAULTS = {
+    SessionAttribute.LEVEL_BAND_MINIMUM: 0,
+    SessionAttribute.LEVEL_BAND_MAXIMUM: 6,
+    SessionAttribute.MAX_PUBLIC_SLOTS: 0,
+    SessionAttribute.MAX_PRIVATE_SLOTS: 0,
+}
+
+#: The client crashes when it reads a session without one of these (0x11afd0). It also looks for
+#: 5, which `result` always has, and for 0x32, which it works out from 3 to 6 (0x13aa0f4).
+_REQUIRED = frozenset(
+    {
+        SessionAttribute.MAP,
+        SessionAttribute.LEVEL_BAND,
+        SessionAttribute.LANGUAGE,
+        SessionAttribute.CONSTANT_ONE,
+        SessionAttribute.GAME_MODE,
+        SessionAttribute.SESSION_TYPE,
+    }
+)
+
+
+class UnknownSession(Exception):
+    """No session has this key, or it cannot be described."""
+
+
+class NotInSession(Exception):
+    """The caller may not change a session that it is not in."""
+
+
+class SessionFull(Exception):
+    def __init__(self, private: bool) -> None:
+        super().__init__("no private slot is left" if private else "no public slot is left")
+        self.private = private
+
+
+@dataclass(eq=False)
+class GameSession:
+    """A match, or the lobby before it. The host counts as in it before it adds itself."""
+
+    key: SessionKey
+    build: GameBuild | None
+    host: int | None  # None: waits for a successor
+    urls: list[Url]
+    properties: dict[int, int]  # without 0, 5 and 6
+    public: list[int] = field(default_factory=list)
+    private: list[int] = field(default_factory=list)
+    #: By principal, a number that grows with each time anybody joins any session.
+    joined: dict[int, int] = field(default_factory=dict, repr=False)
+
+    def __contains__(self, principal: int) -> bool:
+        return principal == self.host or principal in self.public or principal in self.private
+
+    @property
+    def complete(self) -> bool:
+        """Whether it may be handed to a client."""
+        return self.host is not None and bool(self.urls) and self.properties.keys() >= _REQUIRED
+
+    def result(self) -> SessionSearchResult:
+        """How a client is told of it. Only for a session that is complete."""
+        if self.host is None:
+            raise ValueError("a session without a host cannot be described")
+        counted = {
+            SessionAttribute.CURRENT_PUBLIC_SLOTS: len(self.public),
+            SessionAttribute.CURRENT_PRIVATE_SLOTS: len(self.private),
+        }
+        return SessionSearchResult(
+            key=self.key,
+            host_principal=self.host,
+            urls=list(self.urls),
+            properties=[
+                SessionProperty(id=int(number), value=value)
+                for number, value in [*self.properties.items(), *counted.items()]
+            ],
+        )
+
+
+@dataclass(frozen=True)
+class Departure:
+    """What changed when a player went."""
+
+    ended: list[int]  # session ids
+    left: list[int]
+
+
+class Sessions:
+    def __init__(self, players: OnlinePlayers) -> None:
+        self._players = players
+        self._sessions: dict[int, GameSession] = {}  # by id, so the oldest first
+        self._last_id = 0
+        self._joins = 0
+
+    def __iter__(self) -> Iterator[GameSession]:
+        """The oldest first. Sessions may end meanwhile."""
+        return iter(list(self._sessions.values()))
+
+    def create(
+        self,
+        host: OnlinePlayer,
+        build: GameBuild | None,
+        type_id: int,
+        properties: Iterable[SessionProperty],
+    ) -> GameSession:
+        """The host is not in either list until its `add`, which always follows. Counted here
+        too, it would be there twice."""
+        self.drop(host.principal)
+        self._last_id += 1
+        stored = _stored(properties)
+        for number, value in _DEFAULTS.items():
+            stored.setdefault(int(number), value)
+        session = GameSession(
+            key=SessionKey(type_id=type_id, session_id=self._last_id),
+            build=build,
+            host=host.principal,
+            urls=_urls(host),
+            properties=stored,
+        )
+        self._sessions[self._last_id] = session
+        self._note_join(session, host.principal)
+        return session
+
+    def update(self, key: SessionKey, caller: int, properties: Iterable[SessionProperty]) -> None:
+        session = self._get(key)
+        if caller not in session:
+            raise NotInSession
+        session.properties.update(_stored(properties))
+
+    def add(self, key: SessionKey, caller: int, public: list[int], private: list[int]) -> None:
+        """A caller that is not in the session may add itself and nobody else."""
+        session = self._get(key)
+        if caller not in session and {*public, *private} != {caller}:
+            raise NotInSession
+        for principals, slots, others in (
+            (public, session.public, session.private),
+            (private, session.private, session.public),
+        ):
+            for principal in principals:
+                if self._players.find(principal) is None:
+                    # It may have gone while the host was adding it, and nobody would remove it.
+                    _log.warning(
+                        "session %d: player %d is not online and is not added",
+                        key.session_id,
+                        principal,
+                    )
+                    continue
+                if principal in slots:
+                    continue
+                if principal in others:
+                    others.remove(principal)
+                else:
+                    self._note_join(session, principal)
+                slots.append(principal)
+        most_public, most_private = _slots(session)
+        if len(session.public) > most_public or len(session.private) > most_private:
+            # The host decides who plays.
+            _log.warning(
+                "session %d has more players than slots: %d of %d public, %d of %d private",
+                key.session_id,
+                len(session.public),
+                most_public,
+                len(session.private),
+                most_private,
+            )
+
+    def remove(self, key: SessionKey, caller: int, principals: list[int]) -> None:
+        session = self._find(key)
+        if session is None:
+            return
+        if caller not in session:
+            raise NotInSession
+        self._take_out(session, principals)
+
+    def migrate(self, key: SessionKey, caller: OnlinePlayer) -> SessionKey:
+        """The caller is the successor, and it asks before the old host leaves. So it is the host
+        at once. A stranger gets the same reply, and nothing changes."""
+        session = self._get(key)
+        if caller.principal in session:
+            session.host = caller.principal
+            # Until it publishes its own. The old host's would lead to a player who is leaving.
+            session.urls = _urls(caller)
+        else:
+            _log.warning(
+                "session %d: player %d is not in it and does not become its host",
+                key.session_id,
+                caller.principal,
+            )
+        return session.key
+
+    def publish(self, caller: int, urls: list[Url]) -> GameSession | None:
+        """The addresses come without a key. They are for the session that the caller hosts, or
+        else for one without a host that it is in, which it then hosts."""
+        mine = [session for session in self if caller in session]
+        session = _joined_last(caller, [one for one in mine if one.host == caller])
+        if session is None:
+            session = _joined_last(caller, [one for one in mine if one.host is None])
+        if session is not None:
+            session.host = caller
+            session.urls = list(urls)
+        return session
+
+    def leave(self, key: SessionKey, caller: int) -> None:
+        session = self._find(key)
+        if session is not None:
+            self._take_out(session, [caller])
+
+    def describe(self, key: SessionKey) -> GameSession:
+        """A session that a client may be told of and that has room."""
+        session = self._get(key)
+        if not session.complete:
+            raise UnknownSession
+        most_public, most_private = _slots(session)
+        if len(session.public) >= most_public and len(session.private) >= most_private:
+            # The request does not say which kind of slot it wants. A private session has only
+            # private ones.
+            raise SessionFull(private=most_private > 0 and most_public == 0)
+        return session
+
+    def with_player(self, principal: int) -> GameSession | None:
+        """The one it joined last."""
+        return _joined_last(principal, [session for session in self if principal in session])
+
+    def drop(self, principal: int) -> Departure:
+        """Take a player out of every session."""
+        gone = Departure(ended=[], left=[])
+        for session in self:
+            if principal in session:
+                ended = self._take_out(session, [principal])
+                (gone.ended if ended else gone.left).append(session.key.session_id)
+        return gone
+
+    def _find(self, key: SessionKey) -> GameSession | None:
+        session = self._sessions.get(key.session_id)
+        return session if session is not None and session.key == key else None
+
+    def _get(self, key: SessionKey) -> GameSession:
+        session = self._find(key)
+        if session is None:
+            raise UnknownSession
+        return session
+
+    def _note_join(self, session: GameSession, principal: int) -> None:
+        self._joins += 1
+        session.joined[principal] = self._joins
+
+    def _take_out(self, session: GameSession, principals: Collection[int]) -> bool:
+        """The one way out of a session. Whether the session ended.
+
+        Without its host it waits for one of the others to take over, and nobody is told of it
+        meanwhile. It ends with its last player.
+        """
+        session.public[:] = [one for one in session.public if one not in principals]
+        session.private[:] = [one for one in session.private if one not in principals]
+        if session.host in principals:
+            session.host = None
+            session.urls = []
+        if session.host is not None or session.public or session.private:
+            return False
+        del self._sessions[session.key.session_id]
+        return True
+
+
+def _stored(properties: Iterable[SessionProperty]) -> dict[int, int]:
+    return {each.id: each.value for each in properties if each.id not in _NOT_STORED}
+
+
+def _slots(session: GameSession) -> tuple[int, int]:
+    """How many public and private slots there are."""
+    properties = session.properties
+    return (
+        properties[SessionAttribute.MAX_PUBLIC_SLOTS],
+        properties[SessionAttribute.MAX_PRIVATE_SLOTS],
+    )
+
+
+def _urls(player: OnlinePlayer) -> list[Url]:
+    return [*player.urls, player.public_url]
+
+
+def _joined_last(principal: int, sessions: Iterable[GameSession]) -> GameSession | None:
+    return max(sessions, key=lambda session: session.joined[principal], default=None)
