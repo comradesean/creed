@@ -299,8 +299,9 @@ visible and fixable.
 
 Nothing is invented at serving time. Every field the overlay reads exists from the moment the account
 does, so an empty value is a value the player has not set rather than a gap something downstream
-fills in. The registration screen asks for none of these — username, e-mail, password, country,
-language and two checkboxes is the whole form — which is how the same field came to be served as
+fills in. The registration screen asks for none of these — username, e-mail, password and two
+checkboxes is the whole form; the country and language that arrive with it are the console's own, not
+fields of the form ([port note](../research/notes/2026-12-24-message-port.md), "The account calls") — which is how the same field came to be served as
 `"UTC"` from one document and `"0"` from another.
 
 | Field | Seeded | Why |
@@ -321,7 +322,8 @@ reads the field.
 
 ## Constraints that shaped this
 
-1. **A `0x1D` handler must never return a non-nil error.** The gateway turns it into `EncodeError`, and
+1. **A `0x1D` handler must not return a non-nil error, except to refuse a sign-in.** Method 4's reply is
+   empty, so its refusal is the error `0x80090004` ([port note](../research/notes/2026-12-24-message-port.md), "The account calls"). For the others: the gateway turns it into `EncodeError`, and
    an unhandled `0x1D` error kills the client's sequencer. Every method answers with a well-formed
    body, including on failure — and a failure reply still writes a complete, zeroed `ACCOUNT` before
    the problems list, because the client decodes the structure before it reaches them.

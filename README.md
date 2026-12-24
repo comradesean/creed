@@ -16,6 +16,9 @@ this game, so it runs separately; the two share nothing in memory, only the play
 `internal/store`) and an agreement on the game server's advertise address and auth port, which
 `uplayserver` needs in order to hand out `acbserver`'s station URL in its bootstrap replies.
 
+A **rewrite in Python** is under way in `src/acb`. So far it holds the message classes, the packet and
+call layers and the reader of captures, and no server: **the Go server is still the working one**.
+
 ## Status
 
 A full lobby flow works end to end against a real console: register an account, sign in, log in,
@@ -74,7 +77,12 @@ patches/               RPCS3 patches applied in memory at boot (see patches/READ
 ref/                   reference material (the PC community server, for comparison)
 runtime/               what the running server reads and writes: assets, logs, the player database
 
-tools/                 standalone Python, no Go dependency: cxb_toolkit.py (pure-Python
+src/acb/               the Python rewrite; the rules for it are in CONVENTIONS.md
+tests/                 its tests
+research/              notes, the list of the calls the game can make, and the tools that found them
+
+tools/                 make_fixtures.py (anonymous test messages, from private captures), and
+                        standalone Python with no Go dependency: cxb_toolkit.py (pure-Python
                         settings-archive round trip, for verifying internal/cxb+internal/scimitar
                         against an independent implementation), grant.py (an operator's tool for
                         granting an existing player a privilege, reward or unit balance directly
@@ -123,6 +131,22 @@ Requires Go 1.26 or newer.
 ```
 go build ./...
 ```
+
+### The Python package
+
+Requires Python 3.12 or newer. It has no runtime dependencies; `dev` brings the test tools and
+`research` the disassembler. On Windows:
+
+```
+py -m venv .venv
+.venv\Scripts\python -m pip install -e ".[dev,research]"
+.venv\Scripts\python -m pytest
+.venv\Scripts\python -m acb --help
+```
+
+The tests that replay recorded traffic read it from `ref/captures` and `runtime/logs`, or from the
+folders that `ACB_CAPTURES` and `ACB_LOGS` name, and are skipped without it. Captures and logs hold
+names, tickets and passwords: keep them private.
 
 ## Running
 

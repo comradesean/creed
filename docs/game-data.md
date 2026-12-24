@@ -500,7 +500,8 @@ member, same order. So the reflection blocks are portable between those builds.
 ## Game bricks
 
 **One brick is not just parameters: `GBrick_Matchmaking` in `gamemode_wanted_2` has a child element,
-`<SearchParams>`, and it is the client's entire matchmaking expansion ladder** — one `<step>` per
+`<SearchParams>`, and in 01.05 it is the client's entire matchmaking expansion ladder** (1.0 cannot read
+it and uses a compiled one: [call audit](../research/notes/2026-12-24-call-audit.md), point c) — one `<step>` per
 search a client makes before it gives up and hosts its own session. Every other mode's
 `GBrick_Matchmaking` is self-closing, and one block sets the ladder globally. This is the largest
 behavioural lever in the whole archive; it is described in

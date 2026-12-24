@@ -3,6 +3,10 @@
 Every call the client makes before matchmaking, in roughly the order it makes them, with the layout
 of each request and response.
 
+**[protocol/reference.md](protocol/reference.md) is the authority for layouts.** It is generated from
+the classes that the Python server and its tests use. The tables below were written by hand for the
+Go server; where the two differ, the reference is right.
+
 Types are as defined in [rmc.md](rmc.md). A response of "nothing" means an empty body, not an error.
 
 ## The order
@@ -106,7 +110,8 @@ immediately after being created produces "Uplay could not be initialized".
 
 None of the account's own fields is tested by the multiplayer executable — it decodes the whole
 structure into a temporary and destroys it. See [field-semantics.md](field-semantics.md) for the
-decode addresses and for the one field, `exists`, whose consumer was not found.
+decode addresses. The consumer of `exists` is in the overlay, `UPlayBrowser.ppu.elf` 1.0 `0x13bb0c`:
+false is an ordinary answer, and how the registration screens are reached ([port note](../research/notes/2026-12-24-message-port.md)).
 
 ## GameInfo, 0x71
 
@@ -136,15 +141,19 @@ This is the settings archive, around 41–58 KB, so it fragments. See [game-data
 
 ## Privileges, 0x23
 
-**GetPrivileges()** returns a collection keyed by identifier:
+**GetPrivileges(string locale)** returns a collection keyed by identifier. It was once recorded as
+without arguments; every captured request holds a locale code ([port note](../research/notes/2026-12-24-message-port.md)):
 
 ```
 u32  count
      per entry: u32 key, u32 identifier, string description
 ```
 
-**Cannot be empty.** Privilege 1, "Allow to play online", is what permits online play at all. The
-rest are downloadable content, and granting them makes that content available to everyone:
+**No entry has been shown to permit online play.** Privilege 1 is named "Allow to play online", but
+`PLAY_ONLINE` is never tested in either program, and the code behind 1000 to 1008 reads the local save
+and not this reply. An earlier text here said that 1 permits online play and that the list cannot be
+empty; the first is refuted and nothing backs the second ([port note](../research/notes/2026-12-24-message-port.md), "Privileges do not
+permit online play"). The rest are named after downloadable content:
 
 ```
 1     Allow to play online          1004  Helmschmied Drachen Armor
@@ -155,7 +164,7 @@ rest are downloadable content, and granting them makes that content available to
 The identifiers are an enum in the multiplayer binary, `PlayerProgressionManager::KeyIDs` at
 `0x2234b08`: `PLAY_ONLINE` 1, `LGS01`–`LGS04` 1000–1003, `SKIN01`–`SKIN04` 1004–1007, `UPLAY` 1008.
 So **1002, 1003, 1007 and 1008 exist and we do not grant them.** No comparison against any privilege
-identifier could be found in the code, so what privilege 1 gates and when is *not* established; see
+identifier could be found in the code; see
 [field-semantics.md](field-semantics.md).
 
 1000, 1001, 1004, 1005 and 1006 are Animus Project Update 3.0 / The Da Vinci Disappearance content —
@@ -175,9 +184,10 @@ This is the **title menu's** news, not only the multiplayer lobby's. `EBOOT.elf`
 `RequestNewsItem`, and the engine answers with `DisplayNewsItem`. Both binaries consume the same reply,
 so one correct header serves the title menu and the lobby's news page together.
 
-**One feed, every reader, and they cannot be told apart.** Every news request carries
-`recipient=2 recipientType=2` — the single channel `UbiNews.GetNewsChannel` publishes — and nothing
-in the request names which screen is asking. The surfaces cannot be served different items, and
+**One feed, every reader, and they cannot be told apart.** News requests name the channel that
+`UbiNews.GetNewsChannel` published, with type 2: 277 captured ones name recipient 2, and 6 name
+recipient 1, from when channel 1 was published ([port note](../research/notes/2026-12-24-message-port.md), "News, statistics and Uplay").
+Nothing in the request names which screen is asking. The surfaces cannot be served different items, and
 **every screen receives every item**. What each one does with them differs, and that is the client's
 own presentation:
 
@@ -320,7 +330,8 @@ CapabilityBased, three unknowns, then NewsChannelDefault at 9.
 
 ## UplayWin, 0x78
 
-**GetRewards()** returns redeemable items:
+**GetRewards(u32 offset, u32 count, string sortExpression, string cultureName)** returns redeemable
+items. It was once recorded as without arguments; all 58 captured requests carry them ([port note](../research/notes/2026-12-24-message-port.md)):
 
 ```
 u32  count
@@ -596,7 +607,11 @@ Played, 13 and 14 are All-Time Kills and Deaths, and part 1 is experience on sta
 time on statistics 10 and 11. Eight of the twenty-five are derived figures the interface recomputes
 and never displays.
 
-**Set the present flag to 1 and return non-zero figures.** Zeros throughout appear to read as the
+**What the layout above calls unknown is known since.** The two zeros of an entry are its leaderboard
+rank and a float that is never stored, and the "present flag" is the write policy, which nothing reads
+on receipt ([leaderboards.md](leaderboards.md), [field-semantics.md](field-semantics.md), [port note](../research/notes/2026-12-24-message-port.md)).
+
+**Return non-zero figures.** Zeros throughout appear to read as the
 player having no statistics at all rather than statistics that are zero, and the client responds by
 restarting the entire lobby load. Part 1 means experience on one statistic and elapsed time on
 another, distinguished by which statistic is being read — though the part identifiers overall are
@@ -744,7 +759,7 @@ helper at `0x15bd208` and reading back the identifier each passes.
 | 0x64 | opaque caller value; not a checksum despite the old name -- echoed back unexamined | id only |
 | 0x65 | map | id only |
 | 0x66 | the local player's level **band** | established |
-| 0x67 | the language filter, beside country and level band — the PS3 system language id (`1` English US, `2` French, …). Emitted only when a search rung sets its `Language` flag, which no served rung does, so it appears on created sessions and never on searches | id only |
+| 0x67 | the language filter, beside country and level band — the PS3 system language id (`1` English US, `2` French, …). A search carries it when its rung asks for it: 967 of 2,815 captured searches do, all from 1.0's compiled ladder. In 01.05 no served rung sets the `Language` flag | id only |
 | 0x68 | ISO-3166 country index, into the 111-pointer table at `0x21aa12c` ([0] is the empty string; 110 countries) | established |
 | 0x69, 0x6A | minimum and maximum level **band** | established |
 | 0x6B | constant 1 | value only |
@@ -754,17 +769,20 @@ helper at `0x15bd208` and reading back the identifier each passes.
 | 0x6F | a boolean owned by Hermes | type only |
 | 0x70 | — | id only |
 
-**Three identifiers previously listed here do not exist.** `7` ("is private"), `0x62` ("currently
-occupied slots") and `0x72` ("NAT type") appear at no attribute write site and in no read loop. They
-came from the PC community server. `0x72` is almost certainly a protocol identifier misread as an
-attribute — `0x72` is `ContactsExtensions`.
+**Attribute `7` is the privacy flag, and it is sent.** All 62 captured `CreateSession` requests carry it:
+1 on a private session, 0 on any other. An earlier text here said that it does not exist and that
+there is no privacy flag; that is refuted, although the write site was not found
+([port note](../research/notes/2026-12-24-message-port.md), "Settled by the captures"). `0x62` ("currently occupied slots") and `0x72` ("NAT
+type"), also from the PC community server's list, have no write site in the disc build; 01.05 sends
+`0x72` with the value 2, purpose unknown.
 
-**There is no privacy flag.** Privacy is the slot split: a private session puts its capacity in the
+**Privacy is the slot split too.** A private session puts its capacity in the
 private pool (4) and leaves the public one (3) at zero. The client's own writer has three branches,
 logging `PUBLIC`, `RANKED` and `PRIVATE`, and the only difference between them is which of 3 and 4
 receives the count.
 
-**All four of 3, 4, 5 and 6 must be present.** `0x13aa680` scans for each and logs a specific
+**All four of 3, 4, 5 and 6 must be present.** The function `0x13aa0f4` scans for each and,
+from `0x13aa7dc` on ([call audit](../research/notes/2026-12-24-call-audit.md)), logs a specific
 complaint per miss — "max public slot not found", "max private slot not found", and so on — before
 deriving `0x32` and `0x33` from them.
 
@@ -983,7 +1001,9 @@ message itself carries no addressing a peer could use.
 ### Discovery — GetSession and SearchSessions, implemented
 
 The response dispatcher is `0x14a3db0`, whose 23-entry jump table at `0x014a3e44` is indexed by
-method − 1. The request encoders are `0x14a2a60` (method 6) and `0x14a4f58` (method 7).
+method − 1. The request writers are `0x14a6320` (method 6) and
+`0x14a5f70` (method 7), from [calls-1.00.json](../research/calls-1.00.json). `0x14a2a60`, once given here for
+method 6, writes any two `u32`s and is shared by many calls.
 
 This section is the wire shape and what this server does with it.
 [`matchmaking.md`](matchmaking.md) is the client's side of the same calls: where the criteria come
@@ -1077,8 +1097,8 @@ symptoms, not just an inference from the binary.
 
 **The full shape is still `ref/acb-rdv`'s alone.** No DDL tree exists for this protocol in any of the
 three binaries (checked all three; see §2.2's limit), so there is no packet-free way to recover method
-IDs or bodies the way there was for `SonyNP`, and the request body's exact contents beyond "some
-target URLs" have not been decoded byte-for-byte against the capture. `ref/acb-rdv`'s
+IDs or bodies the way there was for `SonyNP`. The request body is settled since: all 795 captured ones
+are a list of station URLs, byte for byte ([port note](../research/notes/2026-12-24-message-port.md)). `ref/acb-rdv`'s
 `NATTraversalService.cs` describes a two-method introduction handshake, now implemented here as
 described:
 
@@ -1226,8 +1246,9 @@ is always an ordinary matchmaking ladder for a *different* mode and type
 `…-093904.log` 09:44:10→09:44:21, `…-095535.log` 10:02:00 and 10:03:24). The client decides the
 friend is unreachable before it ever asks this server anything about them.
 
-**`GameSession.GetSession` has never been called once**, in any capture or log on disk — the only
-discovery method a client has ever used is `SearchSessions`. And `SearchSessions` is not how a friend's
+**`GameSession.GetSession` is in no capture, and one log holds it**: acbserver-20260824-070907, two
+calls. An earlier text here said it was never called ([port note](../research/notes/2026-12-24-message-port.md)). In the runs above it was not: the only
+discovery method they used is `SearchSessions`. And `SearchSessions` is not how a friend's
 private session could be found either: decoding every `GameSession.7` request body in
 `ref/captures/*-rdv.acbcap` shows `AttrSessionType` (`0x6E`) is **always 0 or 1, never 2**, and
 `AttrGameMode` always 4 or 0x0D, never the 1 a private match carries. So the earlier note that "Join

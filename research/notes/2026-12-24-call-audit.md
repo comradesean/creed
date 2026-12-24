@@ -201,6 +201,8 @@ EBOOT's `0x6f5b2c` differs in one address, which the mask misses. None is in the
 
 ## Documents that say otherwise
 
+These were corrected afterwards, and so were those named under "The five points that were in doubt".
+
 - docs/protocol-inventory.md counts five registrations in EBOOT. It missed `SetProtocolID`, through
   which EBOOT also registers `0x01`, `0x0A`, `0x0B`, `0x0E`, `0x14`, `0x15`, `0x19`, `0x1D`, `0x1F`, `0x21`,
   `0x23`, `0x24`, `0x27`, `0x32` and `0x53`. docs/field-semantics.md has them. So `0x15` is not inert

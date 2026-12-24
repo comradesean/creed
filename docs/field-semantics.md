@@ -1017,7 +1017,8 @@ Per field:
 - **preferred language / country code** — read at `0x13eb36c` and `0x13eb308`; feed nothing. The
   client's locale comes from its own `Localization.SetLocaleCode` call instead.
 - **exists** — read into out-parameter 1 at `0x13ec950`. **Whether anything binds a variable to that
-  out-parameter could not be determined**, so what `false` would do is unknown. Confidence **low**.
+  out-parameter could not be determined** in this program. The overlay does: `UPlayBrowser.ppu.elf` 1.0
+  `0x13bb0c`, where `false` leads to the registration screens ([port note](../research/notes/2026-12-24-message-port.md)).
 
 ### What could not be found
 
@@ -1190,10 +1191,10 @@ by `li r27,0` two instructions earlier) — a plain zero-initialisation, never w
 the `GetItem` call reads it back. So `unknown` is a genuine argument slot (the field exists and is
 plumbed all the way to the wire), but on this build it is provably always zero — no code path
 sets it to anything else. Confidence **high** that it is a constant zero by construction; **none**
-on what a nonzero value would mean, because nothing here ever sends one. This also lines up with
-`get_item_response.contents`' existing note that the real archive transfer runs over
-`TaskRDV_GetFile`, not `GetItem` — `GetItem` itself appears to be a secondary/legacy path on this
-build, which would explain why its one argument was never wired to anything meaningful.
+on what a nonzero value would mean, because nothing here ever sends one. An earlier text here
+said that the real archive transfer runs over `TaskRDV_GetFile` and that `GetItem` is a legacy path.
+The captures refute it: all 77 requests of the game name a settings archive, and the replies carry it
+([port note](../research/notes/2026-12-24-message-port.md), "The settings archive travels in the GetItem reply").
 
 ## `SceNpId` tail (`unknown_opt`, `padding`, `reserved`)
 

@@ -857,7 +857,7 @@ unroutable range fail faster than real addresses.
 | `SearchStrategy` | `<GameMode>` attribute | Shifts the `queryMode` word the client sends |
 | `SearchExpirationTime`, `MaxSessionToTry`, blacklist times | `<GameMode>` attributes | How long the join phase lasts and how many candidates it tries |
 | `TimeBeforeMergingSession`, `BaseTimeBetweenSearch`, `PlayerDelayBetweenSearch`, `RandomMaxTime` | `GBrick_Matchmaking` | The merge cadence |
-| **The whole expansion ladder** | `<SearchParams>` inside `GBrick_Matchmaking`, in `gamemode_wanted_2.xml` | One `<step>` per rung. Sets how many searches a burst makes, how wide each one's level window is, and whether country and language are filtered at all (§5). **The single largest lever here, and the last one found** |
+| **The whole expansion ladder** (01.05 only; 1.0's is compiled in, see the [call audit](../research/notes/2026-12-24-call-audit.md), point c) | `<SearchParams>` inside `GBrick_Matchmaking`, in `gamemode_wanted_2.xml` | One `<step>` per rung. Sets how many searches a burst makes, how wide each one's level window is, and whether country and language are filtered at all (§5). **The single largest lever here, and the last one found** |
 | Which **band** a player searches in | `levelxpmanager.xml`, the XP-to-level curve | Not the band boundaries, which are compiled in — but the level a given XP maps to, and so the band that player advertises in `0x66`/`0x69`/`0x6A`. See [`game-data.md`](game-data.md) |
 | Which sessions a search returns | `matchesQuery`, `internal/services/gamesession.go` | The only lever that is code rather than content |
 
@@ -939,7 +939,8 @@ publishing the addresses peers will actually send to.
 
 | id | Name | What it is for |
 |---|---|---|
-| 3 / 4 | max public / private slots | Capacity. **Privacy is the split, not a flag**: a private session puts all capacity in the private pool |
+| 3 / 4 | max public / private slots | Capacity. A private session puts all capacity in the private pool |
+| 7 | privacy flag | 1 on a private session, 0 on any other, in every captured `CreateSession`. This table once said that there is no such flag ([port note](../research/notes/2026-12-24-message-port.md)) |
 | 5 / 6 | current public / private slots | Occupancy, one per pool |
 | `0x64` | opaque caller value | Chosen by whoever created the session; the server echoes it |
 | `0x65` | map | Never a search criterion |
@@ -1479,7 +1480,7 @@ Kept as pointers because earlier revisions of this document listed them as unkno
 
 | Was open | Answer | Where |
 |---|---|---|
-| What fills the rung plan | The served `<SearchParams>` block | §5 |
+| What fills the rung plan | In 01.05 the served `<SearchParams>` block; in 1.0 nothing does | §5 |
 | Why 01.05 runs four rungs and the disc build six | Only 01.05 has the parser; the disc plan stays empty and falls back to the counter ladder | §5 |
 | Why rung 2 searches a different band, not a wider one | `LevelRangeMinus="-1"` | §5 |
 | `0x67` | The language filter; the value is the PS3 system language id | §5, Appendix A |

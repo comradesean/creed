@@ -12,6 +12,12 @@ is the distinction this document adds and the reason it is worth keeping: it sep
 protocols that exist on this build from the eleven identifiers that are either compiled-in-but-inert
 or pure invention.
 
+> **Corrected on 2026-12-24.** The count for `EBOOT.elf` below is too low: it also registers through
+> `SetProtocolID` (`0x745e50`), which this inventory missed: `0x01`, `0x0A`, `0x0B`, `0x0E`, `0x14`, `0x15`,
+> `0x19`, `0x1D`, `0x1F`, `0x21`, `0x23`, `0x24`, `0x27`, `0x32` and `0x53`. See the
+> [call audit](../research/notes/2026-12-24-call-audit.md), "Documents that say otherwise". The "Where" column below is therefore not
+> complete for single player, and the counts of 29, 8 and 2 are the inventory's own.
+
 ## Which build, and why it matters
 
 There are two builds and they do not have the same protocols. The disc executables are `APP_VER
@@ -29,7 +35,7 @@ the registration call, which is what makes them readable at all:
 
 | Binary | Helper | Signature | Sites | Literal in |
 |---|---|---|---:|---|
-| `EBOOT.elf` | `0x7410a8` | `(connection, protocolObject, protocolID)` | 5 of 5 | `r5` |
+| `EBOOT.elf` | `0x7410a8` | `(connection, protocolObject, protocolID)` | 5 of 5, but `0x745e50` registers more | `r5` |
 | `mp_scimitar_fin.elf` | `0x1413914` (`SetProtocolID`) | `(protocolObject, protocolID)` | 16 of 42 | `r4` |
 | `mp_scimitar_fin.elf` | `0x1407da8` (custom services) | `(…, protocolObject, protocolID)` | 8 of 9 | `r5` |
 
@@ -104,7 +110,7 @@ code, not a gap.
 |---|---|
 | `0x12` | Health |
 | `0x13` | Monitoring |
-| `0x15` | MatchMaking |
+| `0x15` | MatchMaking (registered by `EBOOT.elf`, `0x75c724`, which sends nothing on it) |
 | `0x17` | Messaging |
 | `0x1B` | MessageDelivery |
 | `0x20` | NewsAdmin |
@@ -117,12 +123,13 @@ now has an explanation rather than being a curiosity.
 
 ## Not present at all — 2
 
-No class name, no DDL header, no registration, in any of the four binaries. These identifiers come
+No class name, no DDL header, no registration, in any of the four binaries; `0x32` is an exception, as
+its row says. These identifiers come
 from `ref/acb-rdv`'s enum and describe something other than this title.
 
 | ID | Name in the reference enum |
 |---|---|
-| `0x32` | MatchMakingExt |
+| `0x32` | MatchMakingExt. Wrong here: `EBOOT.elf` registers it at `0x75c730` and sends nothing on it |
 | `0x7A` | ShopRenting |
 
 `0x77` was in this class too until `AC2RomeLeaderboard` was moved to `0x73`; nothing registers 119.

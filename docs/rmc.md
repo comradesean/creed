@@ -163,7 +163,7 @@ Observed on the wire or taken from the PC community server, where no definition 
 | Friends (0x14) | 4, 5, 6, 7, 9, 12 `GetDetailedList`, 13 `GetRelationships` |
 | Messaging (0x17) | 3 `GetMessagesHeaders`, 5 `RetrieveMessages` |
 | PersistentStore (0x18) | 4 `GetItem` |
-| UbiAccountManagement (0x1D) | all nine: 1 `CreateUbiAccount`, 2, 3 `GetAccount`, 4 `UbiSignin`, 5, 6, 7, 8, 9. Only 1, 3 and 4 have recovered names; 6/7/8 are the registration validation cascade (username, password with username, e-mail) and 5 and 9 are answered by shape. **No handler here may return an error** -- an unhandled `0x1D` error is fatal to the client's sequencer. |
+| UbiAccountManagement (0x1D) | all nine: 1 `CreateUbiAccount`, 2, 3 `GetAccount`, 4 `UbiSignin`, 5, 6, 7, 8, 9. Only 1, 3 and 4 have recovered names; 6/7/8 are the registration validation cascade (username, password with username, e-mail) and 5 and 9 are answered by shape. **No handler here may return an error, except method 4**, which refuses a sign-in with `0x80090004` ([port note](../research/notes/2026-12-24-message-port.md)) -- an unhandled `0x1D` error is fatal to the client's sequencer. |
 | News (0x1F) | 2 `GetChannelsByTypes`, 8 `GetNewsHeaders`, 10 `GetNumberOfNews`. Called by **both** binaries; `EBOOT.elf` registers it at `0x75EEE8` and it drives the title-menu news. |
 | UbiNews (0x21) | 1 `GetNewsChannel` |
 | Privileges (0x23) | 1 `GetPrivileges` |

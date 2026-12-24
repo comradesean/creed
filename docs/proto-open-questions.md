@@ -105,7 +105,7 @@ what was gained:
 | `ubi_privacy_response.locale_code` (was `first`) | `TOS` | Any reader |
 | `ubi_privacy_response.storing_info_question` (was `third`) | `TOS` | Any reader |
 | `get_rewards_request.sort_expression` (was `kind`) | `GetRewards` | Any server-side effect. Only ever `"Code"` |
-| `get_rewards_request.culture_name` (was `identifier`) | `GetRewards` | The value it carries was never characterised at all |
+| `get_rewards_request.culture_name` (was `identifier`) | `GetRewards` | A culture code, `xx-XX`, in all 58 captured requests ([port note](../research/notes/2026-12-24-message-port.md)). No effect on the reply was seen |
 
 (The other two renames are not open. `ubi_privacy_response.content` was already established by
 experiment as the rendered string — which is what makes the other two `TOS` names credible — and
@@ -224,10 +224,11 @@ there, but they are not work.
   through `UbiCredit`, the path a real credit takes. Removing it turned up a stale passage in
   `uplay.md` describing the identity strategy the session token replaced -- the same lesson as
   before, twice in one sweep.
-- **`GameSession.GetSession` (method 6) is never called by this client.** Not one request in the 62
-  rdv captures. `internal/services/gamesession.go` implements it in full, including a refusal for a
+- **`GameSession.GetSession` (method 6) is rarely called by this client.** Not one request in the
+  captures, but two in the log acbserver-20260824-070907 ([port note](../research/notes/2026-12-24-message-port.md)), so "never", said here
+  before, was wrong. `internal/services/gamesession.go` implements it in full, including a refusal for a
   session that is already full and an inferred choice between the public and private error codes --
-  and none of that has ever run. Its `.ksy` bodies are read off the implementation and
+  and neither of those has ever run. Its `.ksy` bodies are read off the implementation and
   `ref/acb-rdv`, not off the wire. Nothing is broken; it is simply unexercised, and worth knowing
   before anyone treats its behaviour as load-bearing. The joiner has no reason to call it: the
   search result it picked already carries the whole session.
@@ -242,6 +243,10 @@ there, but they are not work.
 ---
 
 ## 2. Known to exist but completely unmapped
+
+**Superseded on 2026-12-24.** Every call in this section that a 1.0 program can send has a layout in
+[`protocol/reference.md`](protocol/reference.md) now, and the [call audit](../research/notes/2026-12-24-call-audit.md) says which calls none can
+send. What the audit or the captures refuted is corrected in the rows below.
 
 Calls with **no body description in any `.ksy` file**. Grouped by how we know they exist, strongest
 evidence first.
@@ -264,12 +269,14 @@ not describe them.
 | `0x6F` TrackingExt | 1 `GetTagConfiguration` | Named by `EBOOT.elf`'s DDL, implemented in `internal/services/trackingext.go`, and the argument builder is cited (`0x442718`, `"%llu"`) | A two-field type — request `string pid`, reply `bool isVIP`. Fully understood and simply never written down in Kaitai |
 | `0x27` Localization | 2 `SetLocaleCode` | Implemented in `internal/services/lobby.go` | Request. Returns nothing |
 | `0x14` Friends | 12 `GetDetailedList`, 13 `GetRelationships` | Implemented in `internal/services/lobby.go` as empty-list stubs | Both. The stubs answer empty, so the element shape has never been exercised |
-| `0x71` GameInfo | the file transfer itself (`TaskRDV_GetFile`) | `game_file.size`'s doc traces the whole download path (`0x46367c`, `0x4638b4`, `0x46e7f4`) and states outright that the transfer runs over GameInfo's `TaskRDV_GetFile`, not `PersistentStore.GetItem` | Whatever method carries a file's *bytes*. `get_file_list_request`/`_response` describe the directory; nothing describes the fetch |
+| `0x71` GameInfo | the file transfer itself (`TaskRDV_GetFile`) | `game_file.size`'s doc said that the transfer runs over GameInfo's `TaskRDV_GetFile`, not `PersistentStore.GetItem` | Nothing: that was wrong. The replies to `GetItem` carry the archive ([port note](../research/notes/2026-12-24-message-port.md)) |
 
 ### 2.2 Registered by the client, never observed, no body
 
 The client constructs these protocols and hands their identifiers to a registration helper, so they
-*can* appear on the wire; none ever has, and none has a `.ksy` type. Registration sites are in
+*can* appear on the wire; none ever has, and none has a `.ksy` type. The audit found that `0x01`, `0x0E`,
+`0x6D`, `0x6E`, `0x74` and `0x75` send nothing (the server calls the first two), and read the layouts of
+`0x19`, `0x24` and `0x70` ([call audit](../research/notes/2026-12-24-call-audit.md), "The table"). Registration sites are in
 [`protocol-inventory.md`](protocol-inventory.md).
 
 | Protocol | Registered at | Note |
@@ -294,8 +301,11 @@ code, not coverage. (`0x17` Messaging is the one to keep straight: this server *
 `internal/services/lobby.go`, and it has never been called — which now has an explanation rather than
 being a curiosity.)
 
-Two more are absent from all four binaries entirely and exist only in `ref/acb-rdv`'s enum, which
-described a different title's build: `0x32` MatchMakingExt and `0x7A` ShopRenting. `0x77` joined them
+**Two of this section's claims are wrong for `EBOOT.elf`**: it registers `0x15` (`0x75c724`) and `0x32`
+(`0x75c730`), and sends nothing on either ([call audit](../research/notes/2026-12-24-call-audit.md)).
+
+One more, `0x7A` ShopRenting, is absent from all four binaries and exists only in `ref/acb-rdv`'s enum,
+which described a different title's build. `0x77` joined them
 on 2026-08-25 when `AC2RomeLeaderboard` was read out of `EBOOT.elf` at `0x73`; nothing registers 119.
 
 ---

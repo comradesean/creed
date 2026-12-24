@@ -337,7 +337,7 @@ Composite types (placeholder names — the DDL class-name strings are **not** in
 
 | # | stub | request | reply |
 |---|---|---|---|
-| 1 | `0x2FE3E0` | one `BASE` struct | `ACCOUNT`, then qList&lt;`PAIR`&gt; |
+| 1 | `0x2FE3E0` | all of `ACCOUNT`, not one `BASE` as first read ([port note](../research/notes/2026-12-24-message-port.md)) | `ACCOUNT`, then qList&lt;`PAIR`&gt; |
 | 2 | **no stub exists** | **unrecoverable** | `ACCOUNT`, then qList&lt;`PAIR`&gt; (handler `0x2FFEC8`, identical to m1's) |
 | 3 | `0x2FDFB8` | **none** | `ACCOUNT`, then **bool** ← the flag that drives `+0x88` |
 | 4 | `0x2FDB04` | String, String (`UplayUbiSignin`) | **empty** |
@@ -453,8 +453,9 @@ All four steps were carried out. Recorded here because the predictions are worth
 2. **Log every `0x1D` call to learn which methods the link app uses.** This was the step that paid.
    The registration screen made exactly one call before dying — method 6 with a single string, the
    username — which identified 6 as the availability check and, with 7 and 8, the validation cascade.
-   It also disproved the guess that 6 was the country-list call: the console's create page never sends
-   a country or a date of birth at all. That is the PC branch.
+   It also disproved the guess that 6 was the country-list call: the console's create page has
+   no field for a country or a date of birth. That is the PC branch. The console does send its own
+   two-letter country, in methods 1 and 5; only the date of birth is 0 ([port note](../research/notes/2026-12-24-message-port.md)).
 3. **Implement them before relying on the screen.** The warning was right and was learned the hard
    way first — the unhandled error at method 6 was fatal exactly as predicted.
 4. **Leave `Authentication.Login` alone.** Still untouched. Option A has not been needed.

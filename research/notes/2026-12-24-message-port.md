@@ -5,6 +5,9 @@ otherwise. The sources are the `.ksy` files and the documents named; nothing her
 the programs again. The program audit later the same day did read them, and what it settled is
 corrected here with a pointer to [its note](2026-12-24-call-audit.md), "the audit" below.
 
+The documents that are named here for a refuted claim were corrected afterwards, so "still says"
+is about the text before that.
+
 ## Session attributes (`acb.messages.common.SessionAttribute`)
 
 The identifiers were recovered from the call sites of `addAttribute` (`0x15bd208`,

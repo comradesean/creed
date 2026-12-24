@@ -206,17 +206,20 @@ Passes 5/4 and 2/1 produce byte-identical queries, which is why a burst looks li
 order: the `0x67` axis, then the level band, then country. **Never relaxed: game mode, session type,
 `0x64`, `0x6B`, `0x6D`, `0x70`.**
 
-**The rung shape is served, not compiled in.** It comes from the `<SearchParams>` block inside
+**In 01.05 the rung shape is served. In 1.0 it is compiled in:** the table above is the disc build's own
+ladder, and that program cannot read the block described next ([call audit](../research/notes/2026-12-24-call-audit.md), point c). In 01.05
+the shape comes from the `<SearchParams>` block inside
 `<GBrick_Matchmaking>` in `gamemode_wanted_2.xml` — one `<step>` element per rung, carrying
 `Language`, `Region`, `Level`, `LevelRangeMinus`, `LevelRangePlus` and `UseNat`. The client parses
 those into a vector of 12-byte descriptors and walks one per search. See
 [`play-now-lifecycle.md`](play-now-lifecycle.md) §5, "Where the plan comes from".
 
-*An earlier version of this passage said the shape was compiled in* — from the constructor at
+*An earlier version of this passage said the shape was compiled in*, which is right for 1.0 — from the
+constructor at
 `0x16b0334`, which fills a config object (global `0x2321b40`, getter `0x5ae188`) with `li`
 immediates: radius `+20` = 1, rung-enable bytes `+21` = `+22` = 1, `+16` = `0xFFFF`, `+18` = 400.
-That object is real, but it feeds the **fallback** ladder the client uses only when the served plan
-is empty, which on this server it never is.
+That object is real, but in 01.05 it feeds the **fallback** ladder the client uses only when the served
+plan is empty, which on this server it never is. In 1.0 it is the only ladder.
 
 The on-screen strings "EXPANDING SEARCH CRITERIA" and "SEARCHING FOR ABSTERGO AGENTS" are **not in
 the binary** in any encoding (`strings -a -n 4`, ASCII and UTF-16BE, both cases). They are Oasis

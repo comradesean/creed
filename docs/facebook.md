@@ -233,7 +233,8 @@ Facebook UI state, and nothing on the wire is consulted before `FacebookIsEnable
 
 Everything is flat: primitives go straight into the stream (`0x6E7F48`), a `qlist<T>` is a `u32` count
 then that many elements with **no per-element header** (`0x15E6060`), and a DDL structure is just its
-fields (`ContractType` at `0x6033C4` writes two `u32`s and nothing else).
+fields (`ContractType` at `0x603C4` writes two `u32`s and nothing else; `0x6033C4`, given here before, was a
+misprint). The addresses of this section are in `EBOOT.elf` 1.0 ([call audit](../research/notes/2026-12-24-call-audit.md), point e).
 
 ### The call order, which is fixed
 
