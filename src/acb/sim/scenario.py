@@ -1,6 +1,7 @@
 """The way of the multiplayer program from its first request to its menu, simulated.
 
-The calls and their order are those of our captures. Each reply is checked for what the game is
+The calls are those of our captures, and so is their order, except that Tracking signs in before the
+player here, while in the captures either can be first. Each reply is checked for what the game is
 known to need of it; the message classes have the evidence. A failure is a `ScenarioFailed` that
 names the call.
 """

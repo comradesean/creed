@@ -92,7 +92,8 @@ warning is expected.
 ... WARNING acb.app: players and statistics are not kept: they are gone when the server stops
 ```
 
-Leave this window open. Ctrl-C in it stops the server, which then prints `server stopped`.
+Leave this window open. Ctrl-C in it stops the server. It then prints a line that contains `closed, the
+server stopped:` for each connection that is still open, and `server stopped` as the last line.
 
 ### 3. Set up RPCS3
 
@@ -111,9 +112,18 @@ its own custom configuration in RPCS3, make the change there.
 
 Start 1.0 and open multiplayer. When the menu is there, **wait at it for two minutes**.
 
-In the server window you should see, in this order: a line from `acb.web` ending in `200, ...` (the
-game fetched its configuration), `signed in as principal ...` for `Tracking` and for your name, and
-`registered as connection ...`. While you wait at the menu, no new `signed in` line should appear.
+The game is two programs, and **each signs in on its own**. The single-player program comes first and
+asks `GetAccount`. When you open multiplayer, the multiplayer program signs in again and asks `GetItem`.
+For each of the two you should see in the server window:
+
+- a line from `acb.web` ending in `200, single-player program` or `200, multiplayer program`: the
+  program fetched its configuration;
+- one pair of `signed in as principal ...` lines, for your name and for `Tracking`, in either order,
+  usually your name first;
+- `registered as connection ...`.
+
+So one pair for each program is normal. What counts is a `signed in` line that comes **while you wait at
+the menu**: there should be none.
 
 **Uplay.** The Python server says that a Ubisoft account is linked to you, so no sign-in or account
 screen should come. The overlay may try to load instead and find nothing, because the server has none
@@ -128,8 +138,14 @@ of its files. That is a guess. What to note:
 
 ### 5. Restart the server under the game
 
-With the game still at the menu, press Ctrl-C in the server window, wait ten seconds and run
-`serve` again. Watch whether the game finds the server again. Our notes say the client takes about
+With the game still at the menu, press Ctrl-C in the server window. Each open connection leaves a line
+like this one (from a simulated player); its counts say how the time at the menu went:
+
+```
+... INFO acb.prudp: 127.0.0.1:54137 port 15 (testplayer1) closed, the server stopped: 9 calls, 0 packets sent again, 0 given up, 0 still waiting
+```
+
+Wait ten seconds and run `serve` again. Watch whether the game finds the server again. Our notes say the client takes about
 40 seconds to give up and sign in again; wait at least two minutes and note the time it took.
 
 The new run has its own folder. A warning that the game sent something `on a connection that is not
@@ -137,8 +153,16 @@ open here` is expected.
 
 ### 6. Leave multiplayer, then quit the game
 
-Wait a minute after quitting, then stop the server with Ctrl-C. Each closed connection leaves a line
-that ends in `... given up, ... still waiting`.
+Leaving multiplayer starts the single-player program again, which signs in once more: another pair of
+`signed in` lines, which is normal.
+
+Wait two minutes after quitting, then stop the server with Ctrl-C. A program that ends without a word is
+noticed only after 60 seconds of silence, and the server looks every 10 seconds. Each connection that
+closes leaves a line with the reason, such as `closed, disconnected:`, `closed, silent:` or `closed, the
+server stopped:`, that ends in `... given up, ... still waiting`.
+
+About 3 seconds after a program ends, when you switch between the two or quit, a line may say `a reply
+was never acknowledged`, with packets given up: nobody was left to acknowledge it. That is normal.
 
 ### 7. Optional: the question about zeros
 
@@ -153,10 +177,14 @@ All of these, in the runs of steps 4 to 6:
 - The multiplayer menu opens.
 - `GetItem` was answered in full: `events.log` has `GetItem of 43 bytes answered with 33504` (other
   sizes if you edited the settings documents), and calls such as `GetNewsChannel` come after it.
-- No packet was given up: every closing line says `0 given up`, and none says
-  `a reply was never acknowledged`.
-- No known call was without a handler: no line says `which has no handler`.
-- The game did not sign in again by itself. The restart of step 5 is ours and does not count.
+- No packet was given up during the download or at the menu: the closing lines of that time say
+  `0 given up`, and none says `a reply was never acknowledged`. About 3 seconds after a program ended (a
+  switch or quitting) such a line does not count.
+- No known call was without a handler: no line says `which has no handler`. Until step 5 of the rewrite,
+  the Uplay calls of protocol 0x78 do not count: `GetUserToken`, `GetActions`, `SetActionCompleted` and
+  `SetActionsCompleted`. Write them down in the results if they come.
+- The game did not sign in again by itself while it waited at the menu. The pair of each program, also
+  after leaving multiplayer, does not count, nor does the restart of step 5, which is ours.
 
 ## What to watch
 
@@ -168,17 +196,18 @@ All of these, in the runs of steps 4 to 6:
   this is the first real check of our reply. The account calls come from the Uplay sign-in screen, which
   should not come up.
 - **Given up packets.** The slowest acknowledgement in our captures took 2.5 s, and the server gives a
-  packet up after 10 attempts, about 3 s. Any `given up` that is not 0 matters; note it even if the
-  game went on.
+  packet up after 10 attempts, about 3 s. Any `given up` that is not 0 during the download or at the menu
+  matters; note it even if the game went on.
 
 ## When it fails
 
-The logs of each start of `serve` are in their own folder under `runs\`:
+The logs of each start of `serve` are in their own folder under `runs\`. **Both files are private**:
+never share or commit them.
 
 | File | Holds |
 |---|---|
-| `events.log` | Everything the server says, also the `DEBUG` lines that name each answered call |
-| `traffic.acbcap` | Every datagram. It holds tickets: **never share it and never commit it** |
+| `events.log` | Everything the server says, also the `DEBUG` lines that name each answered call. It holds your online ID and network addresses, as the server window does |
+| `traffic.acbcap` | Every datagram. It also holds tickets |
 
 To look at the newest run:
 
@@ -227,11 +256,11 @@ then to 3. Restart the server each time, and write down each result before you c
 |---|---|
 | The menu opens | |
 | `GetItem` answered in full | |
-| No packet given up | |
-| No known call without a handler | |
-| No sign-in again by itself | |
+| No packet given up, during the download or at the menu | |
+| No known call without a handler, except 0x78 | |
+| No sign-in while waiting at the menu | |
 
-Unknown or unhandled calls:
+Unknown or unhandled calls, also those of 0x78:
 
 `fragment_pace_ms` values tried and their results:
 

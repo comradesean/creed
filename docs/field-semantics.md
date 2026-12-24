@@ -1224,7 +1224,8 @@ own field roles on top of it:
   rather than an artefact of this project's read of the struct.
 
 This is external corroboration (an outside, independent reconstruction of the Sony SDK layout),
-the same evidentiary class as the RPCN citations already used for `npticket.ksy`'s ticket body —
+the same evidentiary class as the RPCN citations already used for the ticket body in
+`src/acb/formats/npticket.py` —
 capped at "believed to be understood" per this project's convention, not "fully understood",
 because no instruction in *this game's* binaries was found consuming either half.
 
