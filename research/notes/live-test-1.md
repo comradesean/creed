@@ -1,0 +1,232 @@
+# Live test 1: the game reaches the multiplayer menu on the Python server
+
+Not run yet. Fill in [Results](#results) at the end.
+
+## Goal
+
+`python -m acb serve` takes the real game, version 1.0 under RPCS3, from its first request to the
+multiplayer menu. So far only a simulated player has done that (`python -m acb simulate`). The
+simulated player follows our captures, so this test is the first proof that the game accepts the
+new server.
+
+## Known limits for this test
+
+- Uplay's overlay does not work. It comes with step 5 of the rewrite.
+- Hosting, joining and searching for matches do not work. They come with step 3.
+- Nothing is kept: players and statistics are gone when the server stops.
+- A new player starts with 1000 XP (the setting `starting_xp`).
+
+## Preparation
+
+1. **Stop the Go server**, both `acbserver` and `uplayserver`: close their windows, or press Ctrl-C in
+   each. With Docker, `docker compose down`.
+2. **Have version 1.0 without title updates.** RPCS3 starts an installed update in place of the disc.
+   If the game list shows a version above 01.00 for the game, move the folder
+   `dev_hdd0\game\BLUS30537` out of `dev_hdd0\game` for the test, and move it back afterwards. It
+   holds the update; anything else installed there is away for the test too.
+3. **Open PowerShell in the repository folder.** Every command below is typed there.
+4. **Write `acb.toml`** in the repository folder (`notepad acb.toml`). If you already have one, keep
+   a copy of it. This is all it needs for RPCS3 on the same PC; everything left out keeps its
+   default, and `acb.example.toml` lists the settings.
+
+```toml
+[server]
+# The address the game is told to use. RPCS3 on this PC: leave 127.0.0.1.
+address = "127.0.0.1"
+# Records every datagram in the run's folder. The file holds tickets: never share it.
+traffic_log = true
+
+[game]
+starting_xp = 1000
+```
+
+### If the address is not 127.0.0.1
+
+You need another address only if RPCS3 runs on another PC. `ipconfig` shows this PC's "IPv4
+Address" on your network. Put it in `address`, for example (**replace it, this one is an example**):
+
+```toml
+address = "192.0.2.10"
+```
+
+- Enter the same address in RPCS3's IP swap list (step 3 below). That also holds when RPCS3 is on
+  this same PC and you chose a network address anyway.
+- `address` is what the game is told to connect to. `listen` is where the server accepts
+  connections. Leave `listen` out: with a network address the server then listens on every network
+  of the PC.
+- Windows may ask to allow Python through the firewall when `serve` starts. Allow it on private
+  networks. If you decline, the game on another PC cannot reach the server.
+
+## Steps
+
+### 1. Stop the Go servers
+
+See Preparation.
+
+### 2. Check, then start the server
+
+```powershell
+.venv\Scripts\python.exe -m acb check
+```
+
+When all is well, it prints:
+
+```
+note: server.ticket_trust is "off": PSN tickets are not checked, so anyone can log in under any name
+the server can start
+```
+
+A line that begins with `error:` names what is in the way. `UDP port 21030 is in use or reserved` or
+`HTTP port 80 is in use` usually means that the Go server still runs. `netstat -ano | findstr ":80 "`
+shows the number of the process that holds port 80.
+
+```powershell
+.venv\Scripts\python.exe -m acb serve
+```
+
+When all is well, it prints these two lines and then waits (with your date, time and folder). The
+warning is expected.
+
+```
+... INFO acb.app: server started: login on UDP 21030, secure server on UDP 21031, HTTP on 80; listening on 127.0.0.1, the game is told 127.0.0.1; logs in ...\runs\<date and time>
+... WARNING acb.app: players and statistics are not kept: they are gone when the server stops
+```
+
+Leave this window open. Ctrl-C in it stops the server, which then prints `server stopped`.
+
+### 3. Set up RPCS3
+
+Settings, Network:
+
+| Setting | Value |
+|---|---|
+| Internet (network status) | `Connected` |
+| PSN status | `RPCN` |
+| IP swap list | `onlineconfigservice.ubi.com=127.0.0.1` |
+
+If `address` in `acb.toml` is not 127.0.0.1, put that address after the `=` instead. If the game has
+its own custom configuration in RPCS3, make the change there.
+
+### 4. Start the game and open multiplayer
+
+Start 1.0 and open multiplayer. When the menu is there, **wait at it for two minutes**.
+
+In the server window you should see, in this order: a line from `acb.web` ending in `200, ...` (the
+game fetched its configuration), `signed in as principal ...` for `Tracking` and for your name, and
+`registered as connection ...`. While you wait at the menu, no new `signed in` line should appear.
+
+**If a Uplay sign-in or account screen appears.** The Python server says that no Ubisoft account is
+linked. With the Go server that answer opened this screen. Here there is no overlay behind it, so
+what happens is a guess. Note what you see. If you try the screen, type **made-up values only**,
+never a real e-mail address or password: the traffic log records what is sent. Signing in should be
+refused as an unknown account, and creating an account should fail. Then back out.
+
+### 5. Restart the server under the game
+
+With the game still at the menu, press Ctrl-C in the server window, wait ten seconds and run
+`serve` again. Watch whether the game finds the server again. Our notes say the client takes about
+40 seconds to give up and sign in again; wait at least two minutes and note the time it took.
+
+The new run has its own folder. A warning that the game sent something `on a connection that is not
+open here` is expected.
+
+### 6. Leave multiplayer, then quit the game
+
+Wait a minute after quitting, then stop the server with Ctrl-C. Each closed connection leaves a line
+that ends in `... given up, ... still waiting`.
+
+### 7. Optional: the question about zeros
+
+In `acb.toml` set `starting_xp = 0`, start `serve` again and open multiplayer again. Note whether the
+menu opens as before, or whether the game loads the lobby over and over. Afterwards set it back to
+1000.
+
+## What passes
+
+All of these, in the runs of steps 4 to 6:
+
+- The multiplayer menu opens.
+- `GetItem` was answered in full: `events.log` has `GetItem of 43 bytes answered with 33504` (other
+  sizes if you edited the settings documents), and calls such as `GetNewsChannel` come after it.
+- No packet was given up: every closing line says `0 given up`, and none says
+  `a reply was never acknowledged`.
+- No known call was without a handler: no line says `which has no handler`.
+- The game did not sign in again by itself. The restart of step 5 is ours and does not count.
+
+## What to watch
+
+- **`LookupSceNpIds`.** No reply that we captured from a server holds an identity, so the game has
+  not been seen to read ours. Watch for a hang, a crash or a wrong name right after it, or anywhere
+  your name is shown.
+- **Calls with no captured reply:** `LoginEx`, `Register`, `CreateAccount`, `LinkAccount`, `GetTOS`,
+  `ValidateUsername`, `ValidatePassword`, `ValidateEmail` and `GetCountryList`. If the game makes one,
+  this is the first real check of our reply. The account calls come from the Uplay screens.
+- **Given up packets.** The slowest acknowledgement in our captures took 2.5 s, and the server gives a
+  packet up after 10 attempts, about 3 s. Any `given up` that is not 0 matters; note it even if the
+  game went on.
+
+## When it fails
+
+The logs of each start of `serve` are in their own folder under `runs\`:
+
+| File | Holds |
+|---|---|
+| `events.log` | Everything the server says, also the `DEBUG` lines that name each answered call |
+| `traffic.acbcap` | Every datagram. It holds tickets: **never share it and never commit it** |
+
+To look at the newest run:
+
+```powershell
+$run = (Get-ChildItem runs -Directory | Sort-Object Name | Select-Object -Last 1).FullName
+Select-String -Path "$run\events.log" -Pattern " WARNING | ERROR "
+Select-String -Path "$run\events.log" -Pattern "DEBUG acb.services"
+.venv\Scripts\python.exe -m acb decode "$run\traffic.acbcap"
+```
+
+The first search finds what went wrong, the second the order of the calls with their names. `decode`
+lists every call with its protocol, method number and full contents. Its output is as private as the
+file.
+
+| What you see | Look at |
+|---|---|
+| No `acb.web` line | The game never reached the server: the IP swap list, `Connected`, and whether `serve` runs |
+| An `acb.web` line, then nothing | The firewall, and the address in `acb.toml` against the one in the IP swap list |
+| `expects the signature ...` | `address` is not the address by which the game reaches the server |
+| `sent an unknown call`, `which has no handler`, `which only a server sends`, `cannot be read`, `bytes left over`, `refused with`, or an `ERROR` | The call named in the line. Copy its protocol and method to [open-questions.md](open-questions.md) if it is unknown or unhandled |
+| `404` in an `acb.web` line | A file or page the server does not serve, which is expected for Uplay |
+| The download fails (no `GetNewsChannel` after `GetItem`, or `given up` there) | See below |
+
+**If the download fails**, change only `fragment_pace_ms` under `[server]` in `acb.toml`: first to 1,
+then to 3. Restart the server each time, and write down each result before you change anything else.
+
+## Results
+
+| | |
+|---|---|
+| Date | |
+| Commit (`git log -1 --oneline`) | |
+| RPCS3 version | |
+| `address` used | loopback / network |
+
+| Step | What happened |
+|---|---|
+| 2. `check` and `serve` | |
+| 4. Menu, two minutes of waiting | |
+| 4. Uplay screen, if one appeared | |
+| 5. Server restart: did the game come back, after how long | |
+| 6. Leaving and quitting | |
+| 7. `starting_xp = 0` | |
+
+| Pass criterion | Met? |
+|---|---|
+| The menu opens | |
+| `GetItem` answered in full | |
+| No packet given up | |
+| No known call without a handler | |
+| No sign-in again by itself | |
+
+Unknown or unhandled calls:
+
+`fragment_pace_ms` values tried and their results:
+
+What was not tried:

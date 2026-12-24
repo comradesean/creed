@@ -67,6 +67,17 @@ a class. The overlay may have some: see the first row.
 | Should removing a player from an unknown session fail, as adding one does? | Our Go server succeeds for one and refuses the other | End a match while the host's session is gone. Does the client retry or go back to the menu? |
 | What does the client do with the reply when a session is full? | `0x2A` 6 was called twice, with no body kept | Fill a session of two, join from a friend's profile and look at the error shown |
 
+## The new server on the way to the menu
+
+[live-test-1.md](live-test-1.md) has the steps.
+
+| Question | Tried | Live test and what to look for |
+|---|---|---|
+| Do starting statistics that are all zero make the game load the lobby again and again? | docs/services.md says they appear to, from the Go server. New players start with 1000 XP | Set `game.starting_xp` to 0, restart and open multiplayer. Look for the same calls coming round again |
+| Does the game accept our `LookupSceNpIds` (`0x53` 1) reply that holds an identity? | No captured reply holds one. The layout is from the program | Live test 1: the menu and wherever the own name is shown. A hang or a wrong name after the call means the layout |
+| Are 10 attempts, about 3 s, enough before a packet is given up? | The slowest acknowledgement of a fragment in the captures took 2.5 s ([measurements](2026-12-24-transport-measurements.md)) | Live test 1: count `given up` in the closing lines of `events.log` |
+| Does the game reach the menu when `GetAccount` says no account is linked and there is no overlay? | With the Go server, which has the overlay's files, that reply opened the sign-in screen (docs/auth-model.md) | Live test 1: note whether a Uplay screen appears, and whether backing out of it leads to the menu |
+
 ## Not work
 
 These cannot be settled from the game, so do not try again: the four zeroed numbers of the leaderboard

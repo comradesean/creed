@@ -16,8 +16,24 @@ this game, so it runs separately; the two share nothing in memory, only the play
 `internal/store`) and an agreement on the game server's advertise address and auth port, which
 `uplayserver` needs in order to hand out `acbserver`'s station URL in its bootstrap replies.
 
-A **rewrite in Python** is under way in `src/acb`. So far it holds the message classes, the packet and
-call layers and the reader of captures, and no server: **the Go server is still the working one**.
+A **rewrite in Python** is under way in `src/acb`; see [The Python server](#the-python-server). It is
+not finished: **the Go server is still the one to play on**.
+
+## The Python server
+
+Not finished. It aims to take version 1.0 from its first request to the multiplayer menu. A simulated
+player gets there; the real game has not been tried yet
+([live test 1](research/notes/live-test-1.md)). It has no Uplay overlay and no matches, and it keeps
+nothing after it stops. Settings go in `acb.toml`, described in `acb.example.toml`. After installing
+the package ([below](#the-python-package)), from the repository folder:
+
+```
+.venv\Scripts\python -m acb check      # says what would stop the server from starting
+.venv\Scripts\python -m acb serve      # runs the server until Ctrl-C
+.venv\Scripts\python -m acb simulate   # takes a simulated player to the menu, losing 20 % of datagrams
+```
+
+At 20 % loss a `simulate` run fails by chance about once in 1,300 runs.
 
 ## Status
 
