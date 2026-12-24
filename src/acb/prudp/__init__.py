@@ -27,21 +27,30 @@ from acb.prudp.tickets import (
     open_ticket,
     seal_challenge,
 )
+from acb.prudp.transport import Address, Connection, Handler, Link, Transport
+from acb.prudp.udp import PortBusy, UdpPort
 
 __all__ = [
     "FALLBACK_KEY",
     "FRAGMENT_SIZE",
     "MAX_INFLATED",
     "MAX_REQUEST",
+    "Address",
     "Challenge",
+    "Connection",
     "Flag",
+    "Handler",
     "Inbox",
+    "Link",
     "Login",
     "Outbox",
     "Outgoing",
     "Packet",
     "PacketType",
+    "PortBusy",
     "TicketOffice",
+    "Transport",
+    "UdpPort",
     "VPort",
     "challenge_answer",
     "checksum",

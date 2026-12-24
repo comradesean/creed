@@ -1,0 +1,861 @@
+"""The rules of a connection, from SYN to the end, with a fake link and an explicit clock.
+
+The cases of handshake_test.go, reap_test.go and principal_test.go are here where they apply.
+"""
+
+import logging
+import struct
+from dataclasses import dataclass, field
+
+import pytest
+
+from acb.prudp import (
+    FALLBACK_KEY,
+    Address,
+    Connection,
+    Flag,
+    Login,
+    Outgoing,
+    Packet,
+    PacketType,
+    TicketOffice,
+    Transport,
+    VPort,
+    checksum,
+    checksum_matches,
+    encode_packet,
+    open_ticket,
+    seal_challenge,
+    split,
+    unseal,
+)
+
+ADDRESS: Address = ("192.0.2.1", 3074)
+OTHER_ADDRESS: Address = ("192.0.2.2", 3074)
+SERVER = VPort(3, 1)
+PLAYER = VPort(3, 15)
+TRACKING = VPort(3, 14)
+SESSION = 0x66
+
+#: What the client derives from the server's address, and offers in its CONNECT.
+SIGNATURE = 21031 << 16 | 0xC000020A
+
+_ASK = Flag.RELIABLE | Flag.NEED_ACK
+
+
+@dataclass
+class FakeLink:
+    sent: list[tuple[Address, bytes, Outgoing | None]] = field(default_factory=list)
+    paced: list[tuple[Address, VPort, bytes, Outgoing]] = field(default_factory=list)
+    dropped: list[tuple[Address, VPort]] = field(default_factory=list)
+
+    def send(self, address: Address, data: bytes, packet: Outgoing | None = None) -> None:
+        self.sent.append((address, data, packet))
+
+    def send_paced(
+        self, address: Address, vport: VPort, packets: list[tuple[bytes, Outgoing]]
+    ) -> None:
+        self.paced += [(address, vport, data, packet) for data, packet in packets]
+
+    def drop(self, address: Address, vport: VPort) -> int:
+        self.dropped.append((address, vport))
+        kept = [item for item in self.paced if item[:2] != (address, vport)]
+        count = len(self.paced) - len(kept)
+        self.paced = kept
+        return count
+
+    def take(self) -> list[Packet]:
+        """Everything sent since the last time, small packets first."""
+        raws = [data for _, data, _ in self.sent] + [data for _, _, data, _ in self.paced]
+        self.sent.clear()
+        self.paced.clear()
+        packets = []
+        for raw in raws:
+            [(packet, own)] = split(raw)
+            assert checksum_matches(own)
+            packets.append(packet)
+        return packets
+
+    def leave(self, now: float) -> None:
+        """What the sender thread does when the packets leave the socket."""
+        for packet in [p for _, _, p in self.sent] + [p for _, _, _, p in self.paced]:
+            if packet and packet.sent_at is None:
+                packet.sent_at = now
+
+
+class FakeHandler:
+    def __init__(self) -> None:
+        self.events: list[str] = []
+        self.opened_connections: list[Connection] = []
+        self.messages: list[tuple[Connection, bytes]] = []
+        self.reasons: list[str] = []
+        self.reply: bytes | None = b"reply"
+        self.error: Exception | None = None
+
+    def _note(self, event: str) -> None:
+        self.events.append(event)
+        if self.error:
+            raise self.error
+
+    def opened(self, connection: Connection) -> None:
+        self.opened_connections.append(connection)
+        self._note("opened")
+
+    def identified(self, connection: Connection) -> None:
+        self._note(f"identified {connection.principal} {connection.name}")
+
+    def message(self, connection: Connection, data: bytes) -> bytes | None:
+        self.messages.append((connection, data))
+        self._note("message")
+        return self.reply
+
+    def closed(self, connection: Connection, reason: str) -> None:
+        self.reasons.append(reason)
+        self._note("closed")
+
+
+class Server:
+    """A `Transport` with everything around it that a test looks at."""
+
+    def __init__(self, enforce: bool = False) -> None:
+        self.link = FakeLink()
+        self.handler = FakeHandler()
+        self.tickets = TicketOffice()
+        self.now = 1000.0
+        self.transport = Transport(
+            self.handler,
+            self.link,
+            address="192.0.2.10",
+            port=21031,
+            tickets=self.tickets,
+            enforce=enforce,
+        )
+
+    def give(self, *raws: bytes, address: Address = ADDRESS) -> list[Packet]:
+        """The answers to one datagram that holds these packets."""
+        self.transport.receive(b"".join(raws), address, self.now)
+        return self.link.take()
+
+    def connect(
+        self, vport: VPort = PLAYER, payload: bytes = b"", address: Address = ADDRESS
+    ) -> Connection:
+        self.give(syn(vport), address=address)
+        self.give(connect(vport, payload=payload), address=address)
+        return self.handler.opened_connections[-1]
+
+    def tick_until(self, end: float) -> None:
+        """Every pass of 100 ms until then. Everything leaves at once and is lost."""
+        while self.now < end:
+            self.now += 0.1
+            self.transport.tick(self.now)
+            self.link.leave(self.now)
+
+
+def syn(vport: VPort = PLAYER) -> bytes:
+    return encode_packet(vport, SERVER, PacketType.SYN, Flag.NEED_ACK)
+
+
+def connect(vport: VPort = PLAYER, signature: int = SIGNATURE, payload: bytes = b"") -> bytes:
+    return encode_packet(
+        vport,
+        SERVER,
+        PacketType.CONNECT,
+        _ASK | Flag.HAS_SIZE,
+        session_id=SESSION,
+        sequence=1,
+        connection_signature=signature,
+        payload=payload,
+    )
+
+
+def framed(body: bytes) -> bytes:
+    return struct.pack("<I", len(body)) + body
+
+
+def data(
+    sequence: int,
+    payload: bytes | None = None,
+    vport: VPort = PLAYER,
+    part: int = 0,
+    flags: Flag = _ASK,
+) -> bytes:
+    return encode_packet(
+        vport,
+        SERVER,
+        PacketType.DATA,
+        flags | Flag.HAS_SIZE,
+        session_id=SESSION,
+        sequence=sequence,
+        part=part,
+        payload=framed(b"call") if payload is None else payload,
+    )
+
+
+def plain(kind: PacketType, vport: VPort = PLAYER, sequence: int = 9) -> bytes:
+    return encode_packet(
+        vport, SERVER, kind, Flag.NEED_ACK | Flag.HAS_SIZE, session_id=SESSION, sequence=sequence
+    )
+
+
+def ack(sequence: int, part: int = 0, vport: VPort = PLAYER) -> bytes:
+    return encode_packet(
+        vport,
+        SERVER,
+        PacketType.DATA,
+        Flag.ACK | Flag.HAS_SIZE,
+        session_id=SESSION,
+        sequence=sequence,
+        part=part,
+    )
+
+
+def challenge(claimed: int, key: bytes = FALLBACK_KEY, body: bytes = b"") -> bytes:
+    return seal_challenge(Login(claimed, "", key), body, connection_id=7, number=0xAABBCCDD)
+
+
+def is_ack(packet: Packet) -> bool:
+    return Flag.ACK in packet.flags
+
+
+# The handshake
+
+
+@pytest.mark.parametrize(
+    ("captured", "port"),
+    [("3f3120000000000000000000000024", 15), ("3e3120000000000000000000000023", 14)],
+)
+def test_a_real_syn_is_answered(captured: str, port: int) -> None:
+    server = Server()
+    [reply] = server.give(bytes.fromhex(captured))
+    assert (reply.type, reply.flags) == (PacketType.SYN, Flag.ACK)
+    assert (reply.source, reply.dest) == (SERVER, VPort(3, port))
+    assert (reply.session_id, reply.sequence) == (0, 0)
+    assert reply.signature == SIGNATURE
+    assert reply.connection_signature == 0x12345678
+    assert server.handler.events == ["opened"]
+
+
+def test_signatures_count_up_by_address() -> None:
+    server = Server()
+    offered = [
+        server.give(syn(vport), address=address)[0].connection_signature
+        for address, vport in [
+            (ADDRESS, PLAYER),
+            (ADDRESS, PLAYER),  # the client repeats its SYN: the offer stays, as in Go
+            (ADDRESS, TRACKING),
+            (OTHER_ADDRESS, PLAYER),
+        ]
+    ]
+    assert offered == [0x12345678, 0x12345678, 0x12345678, 0x12345679]
+
+
+def test_a_connect_without_a_payload_has_no_challenge() -> None:
+    server = Server()
+    server.give(syn())
+    [reply] = server.give(connect())
+    assert (reply.type, reply.flags) == (PacketType.CONNECT, Flag.ACK)
+    assert (reply.source, reply.dest) == (SERVER, PLAYER)
+    assert (reply.session_id, reply.sequence) == (SESSION, 1)
+    assert reply.signature == SIGNATURE
+    assert reply.connection_signature == 0x12345678
+    assert reply.raw_payload == b""
+    assert server.handler.events == ["opened"]
+
+
+@pytest.mark.parametrize("port", [14, 15])
+def test_both_ports_can_be_the_player(port: int) -> None:
+    server = Server()
+    connection = server.connect(VPort(3, port), challenge(0x1234))
+    assert connection.principal == 0x1234
+    assert connection.vport == VPort(3, port)
+
+
+def test_the_challenge_is_answered() -> None:
+    server = Server()
+    server.give(syn())
+    [reply] = server.give(connect(payload=challenge(0x1234)))
+    assert unseal(reply) == struct.pack("<II", 4, 0xAABBCCDE)
+
+
+@pytest.mark.parametrize("payload", [b"\xff\xff\xff\xff\x01", b"\x00"])
+def test_an_unreadable_connect_is_still_answered(
+    payload: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
+    server = Server()
+    server.give(syn())
+    [reply] = server.give(connect(payload=payload))
+    assert (reply.type, reply.raw_payload) == (PacketType.CONNECT, b"")
+    assert "could not be read" in caplog.text
+    assert [is_ack(packet) for packet in server.give(data(2))] == [True, False]
+
+
+def test_a_connect_for_an_unknown_connection_opens_one() -> None:
+    server = Server()
+    [reply] = server.give(connect())
+    assert reply.connection_signature == 0x12345678
+    assert server.handler.events == ["opened"]
+    assert len(server.give(data(2))) == 2
+
+
+def test_a_repeated_connect_does_not_reset() -> None:
+    server = Server()
+    connection = server.connect(payload=challenge(105))
+    connection.principal, connection.name = 65536, "testplayer1"
+    server.give(data(2))
+    before = list(server.handler.events)
+    server.transport.receive(connect(payload=challenge(105)), ADDRESS, server.now)
+    server.transport.receive(connect(payload=challenge(105)), ADDRESS, server.now)
+    assert server.link.sent[0] == server.link.sent[1]
+    assert all(unseal(reply) == struct.pack("<II", 4, 0xAABBCCDE) for reply in server.link.take())
+    assert server.handler.events == before
+    assert (connection.principal, connection.name) == (65536, "testplayer1")
+    # Request 2 is still known, and the next reply is number 2.
+    assert len(server.give(data(2))) == 1
+    assert server.give(data(3))[1].sequence == 2
+
+
+@pytest.mark.parametrize(
+    ("address", "port", "expected"),
+    [
+        ("127.0.0.1", 21030, 0x7F260001),  # captured
+        ("127.0.0.1", 21031, 0x7F270001),  # captured
+        ("192.0.2.10", 21031, SIGNATURE),
+    ],
+)
+def test_the_signature_is_derived_from_our_address(
+    address: str, port: int, expected: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    link = FakeLink()
+    transport = Transport(
+        FakeHandler(), link, address=address, port=port, tickets=TicketOffice(), enforce=False
+    )
+    transport.receive(syn(), ADDRESS, 0.0)
+    assert link.take()[0].signature == expected
+    transport.receive(connect(signature=expected), ADDRESS, 0.0)
+    assert not caplog.records
+
+
+def test_another_signature_is_used_and_logged(caplog: pytest.LogCaptureFixture) -> None:
+    server = Server()
+    server.give(syn())
+    [reply] = server.give(connect(signature=0x11223344))
+    assert reply.signature == 0x11223344
+    assert [record.levelno for record in caplog.records] == [logging.WARNING]
+    assert "0x11223344" in caplog.text
+    assert {packet.signature for packet in server.give(data(2))} == {0x11223344}
+
+
+# Identity
+
+
+@pytest.mark.parametrize(
+    ("enforce", "ticket", "claimed", "expected"),
+    [
+        (False, True, 65537, (65537, "testplayer1")),
+        (True, True, 65537, (65537, "testplayer1")),
+        (False, True, 70000, (70000, "")),
+        (True, True, 70000, (65537, "testplayer1")),
+        (False, False, 70000, (70000, "")),
+        (True, False, 70000, (0, "")),
+        # As in Go, a client that names nobody is nobody, and no warning is due.
+        (True, True, 0, (0, "")),
+        (True, False, 0, (0, "")),
+    ],
+)
+def test_identity(
+    enforce: bool,
+    ticket: bool,
+    claimed: int,
+    expected: tuple[int, str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    server = Server(enforce)
+    key, body = FALLBACK_KEY, bytes(32)
+    if ticket:
+        key, _, body = open_ticket(server.tickets.issue(65537, "testplayer1", 4096), 65537)
+    server.give(syn())
+    [reply] = server.give(connect(payload=challenge(claimed, key, body)))
+    assert unseal(reply) == struct.pack("<II", 4, 0xAABBCCDE)
+    [connection] = server.handler.opened_connections
+    assert (connection.principal, connection.name) == expected
+    identified = [f"identified {expected[0]} {expected[1]}"] if expected[0] else []
+    assert server.handler.events == ["opened", *identified]
+    agrees = claimed == 0 or (ticket and claimed == 65537)
+    assert [r.levelno for r in caplog.records] == ([] if agrees else [logging.WARNING])
+
+
+def test_tracking_and_player_at_one_address_keep_their_own_names() -> None:
+    server = Server()
+    tracking = server.connect(TRACKING)
+    player = server.connect(PLAYER)
+    # As the handler of a Login does.
+    tracking.principal, tracking.name, tracking.context = 105, "Tracking", "a"
+    player.principal, player.name, player.context = 65536, "testplayer1", "b"
+    server.give(data(2, vport=TRACKING))
+    server.give(data(2, vport=PLAYER))
+    seen = [(c.principal, c.name, c.context) for c, _ in server.handler.messages]
+    assert seen == [(105, "Tracking", "a"), (65536, "testplayer1", "b")]
+
+
+# Requests and replies
+
+
+def test_a_request_is_acknowledged_then_answered() -> None:
+    server = Server()
+    connection = server.connect()
+    first, reply = server.give(data(2))
+    assert (first.type, first.flags) == (PacketType.DATA, Flag.ACK)
+    assert (first.sequence, first.part, first.raw_payload) == (2, 0, b"")
+    assert (reply.type, reply.flags) == (PacketType.DATA, Flag.NEED_ACK | Flag.HAS_SIZE)
+    assert (reply.sequence, reply.part, unseal(reply)) == (1, 0, b"reply")
+    for packet in (first, reply):
+        assert (packet.source, packet.dest) == (SERVER, PLAYER)
+        assert (packet.session_id, packet.signature) == (SESSION, SIGNATURE)
+    assert server.handler.messages == [(connection, framed(b"call"))]
+
+
+def test_a_long_reply_is_paced() -> None:
+    server = Server()
+    server.connect()
+    server.handler.reply = bytes(2000)
+    server.transport.receive(data(2), ADDRESS, server.now)
+    assert len(server.link.sent) == 1
+    assert {(address, vport) for address, vport, _, _ in server.link.paced} == {(ADDRESS, PLAYER)}
+    fragments = server.link.take()[1:]
+    assert [(p.sequence, p.part) for p in fragments] == [(1, 1), (2, 2), (3, 0)]
+    assert {p.flags for p in fragments} == {Flag.RELIABLE | Flag.NEED_ACK | Flag.HAS_SIZE}
+    assert b"".join(unseal(p) for p in fragments) == bytes(2000)
+
+
+def test_no_reply_is_only_an_acknowledgement() -> None:
+    server = Server()
+    server.connect()
+    server.handler.reply = None
+    assert [is_ack(packet) for packet in server.give(data(2))] == [True]
+
+
+def test_a_repeated_request_runs_once() -> None:
+    server = Server()
+    server.connect()
+    assert len(server.give(data(2))) == 2
+    [again] = server.give(data(2))
+    assert (is_ack(again), again.sequence) == (True, 2)
+    assert len(server.handler.messages) == 1
+
+
+def test_an_acknowledgement_repeats_the_part() -> None:
+    server = Server()
+    server.connect()
+    request = framed(bytes(1000))
+    [first] = server.give(data(2, request[:963], part=1))
+    assert (is_ack(first), first.sequence, first.part) == (True, 2, 1)
+    assert not server.handler.messages
+    [last, _] = server.give(data(3, request[963:]))
+    assert (last.sequence, last.part) == (3, 0)
+    assert [message for _, message in server.handler.messages] == [request]
+
+
+def test_an_unreliable_request_does_not_use_up_a_reliable_number() -> None:
+    server = Server()
+    server.connect()
+    server.give(data(2, framed(b"small"), flags=Flag.NEED_ACK))
+    server.give(data(2, framed(b"other")))
+    assert [m for _, m in server.handler.messages] == [framed(b"small"), framed(b"other")]
+
+
+def test_an_acknowledgement_is_never_answered() -> None:
+    server = Server()
+    acknowledgements = [
+        encode_packet(PLAYER, SERVER, kind, Flag.ACK | Flag.HAS_SIZE) for kind in PacketType
+    ]
+    for raw in acknowledgements:
+        assert server.give(raw) == []
+    assert not server.handler.events
+    server.connect()
+    for raw in acknowledgements:
+        assert server.give(raw) == []
+
+
+def test_only_an_acknowledgement_of_data_retires_a_reply() -> None:
+    server = Server()
+    server.connect()
+    server.transport.receive(data(2), ADDRESS, server.now)
+    server.link.leave(server.now)
+    server.link.take()
+    server.give(encode_packet(PLAYER, SERVER, PacketType.PING, Flag.ACK, sequence=1))
+    server.now += 0.3
+    server.transport.tick(server.now)
+    assert len(server.link.take()) == 1
+
+
+def test_a_late_acknowledgement_of_the_last_session_does_not_count() -> None:
+    server = Server()
+    server.connect()
+    server.give(syn())
+    server.give(ack(1))
+    server.give(connect())
+    server.transport.receive(data(2), ADDRESS, server.now)
+    server.link.leave(server.now)
+    server.link.take()
+    server.now += 0.3
+    server.transport.tick(server.now)
+    assert len(server.link.take()) == 1
+
+
+def test_a_reply_goes_out_again_without_running_the_request() -> None:
+    server = Server()
+    server.connect()
+    server.transport.receive(data(2), ADDRESS, server.now)
+    server.link.leave(server.now)
+    server.link.take()
+    server.now += 0.2
+    server.transport.tick(server.now)
+    assert server.link.take() == []
+    server.now += 0.2
+    server.transport.tick(server.now)
+    # Ruling 5: through `send`, or a newer small reply could overtake it.
+    assert not server.link.paced
+    assert server.link.sent[0][2] is not None
+    [again] = server.link.take()
+    assert (unseal(again), again.sequence) == (b"reply", 2)
+    assert (again.session_id, again.signature) == (SESSION, SIGNATURE)
+    assert len(server.handler.messages) == 1
+    # It has not left yet, so it cannot be late.
+    server.now += 5
+    server.transport.tick(server.now)
+    assert server.link.take() == []
+
+
+def test_an_acknowledged_reply_is_not_sent_again() -> None:
+    server = Server()
+    server.connect()
+    server.transport.receive(data(2), ADDRESS, server.now)
+    server.link.leave(server.now)
+    server.link.take()
+    server.give(ack(1))
+    server.tick_until(server.now + 1)
+    assert server.link.take() == []
+
+
+def test_an_acknowledgement_is_for_its_own_port() -> None:
+    server = Server()
+    server.connect(TRACKING)
+    server.connect(PLAYER)
+    server.transport.receive(data(2), ADDRESS, server.now)
+    server.link.leave(server.now)
+    server.link.take()
+    server.give(ack(1, vport=TRACKING))
+    server.now += 0.3
+    server.transport.tick(server.now)
+    assert [packet.dest for packet in server.link.take()] == [PLAYER]
+
+
+def test_a_lost_fragment_goes_out_again_paced_and_unchanged() -> None:
+    server = Server()
+    server.connect()
+    server.handler.reply = bytes(2000)
+    server.transport.receive(data(2), ADDRESS, server.now)
+    server.link.leave(server.now)
+    second = server.link.paced[1][2]
+    server.link.take()
+    server.give(ack(1, 1))
+    server.give(ack(3, 0))
+    server.now += 0.3
+    server.transport.tick(server.now)
+    assert not server.link.sent
+    assert [item[:3] for item in server.link.paced] == [(ADDRESS, PLAYER, second)]
+
+
+def test_eight_packets_per_pass_are_shared_by_an_address() -> None:
+    server = Server()
+    server.handler.reply = bytes(963 * 20)
+    for vport, address in [(TRACKING, ADDRESS), (PLAYER, ADDRESS), (PLAYER, OTHER_ADDRESS)]:
+        server.connect(vport, address=address)
+        server.transport.receive(data(2, vport=vport), address, server.now)
+        server.link.leave(server.now)
+        server.link.take()
+    server.now += 0.3
+    seen = []
+    for _ in range(2):
+        server.transport.tick(server.now)
+        paced = [(address, vport) for address, vport, _, _ in server.link.paced]
+        assert paced.count((OTHER_ADDRESS, PLAYER)) == 8
+        seen.append([vport for address, vport in paced if address == ADDRESS])
+        server.link.take()
+        server.now += 0.1
+    # Neither port takes every pass.
+    assert seen == [[TRACKING] * 8, [PLAYER] * 8]
+
+
+# Restarts and the end of a connection
+
+
+def test_a_syn_resets_only_its_own_port() -> None:
+    server = Server()
+    old = server.connect(TRACKING)
+    server.connect(PLAYER)
+    server.handler.reply = bytes(1000)
+    for vport in (TRACKING, PLAYER):
+        server.transport.receive(data(2, vport=vport), ADDRESS, server.now)
+    server.transport.receive(syn(TRACKING), ADDRESS, server.now)
+    assert server.link.dropped == [(ADDRESS, TRACKING)]
+    assert {vport for _, vport, _, _ in server.link.paced} == {PLAYER}
+    assert server.handler.reasons == ["restarted"]
+    new = server.handler.opened_connections[-1]
+    assert (new is old, new.vport, new.principal, new.context) == (False, TRACKING, 0, None)
+    server.link.take()
+
+    server.give(connect(TRACKING))
+    server.handler.reply = b"reply"
+    # 14 starts again: request 2 is a new one, and its reply has number 1.
+    assert [packet.sequence for packet in server.give(data(2, vport=TRACKING))] == [2, 1]
+    # 15 keeps what it knew: request 2 is a repeat, and reliable numbers go on from 2.
+    assert len(server.give(data(2))) == 1
+    server.handler.reply = bytes(1000)
+    assert [packet.sequence for packet in server.give(data(3))] == [3, 3, 4]
+
+
+@pytest.mark.parametrize("connected", [False, True])
+def test_the_log_level_of_a_restart(connected: bool, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    server = Server()
+    server.give(syn())
+    if connected:
+        server.give(connect())
+    server.give(syn())
+    [record] = [r for r in caplog.records if "restarted" in r.getMessage()]
+    assert record.levelno == (logging.INFO if connected else logging.DEBUG)
+    assert server.handler.events == ["opened", "closed", "opened"]
+
+
+@pytest.mark.parametrize("kind", [PacketType.DATA, PacketType.PING])
+@pytest.mark.parametrize("after_syn", [False, True])
+def test_an_unknown_connection_is_never_acknowledged(
+    kind: PacketType, after_syn: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    server = Server()
+    if after_syn:
+        server.give(syn())
+    raw = data(5) if kind == PacketType.DATA else plain(kind)
+    for _ in range(20):
+        assert server.give(raw) == []
+    assert not server.handler.messages
+    assert [record.levelno for record in caplog.records] == [logging.WARNING]
+    server.give(plain(PacketType.PING, TRACKING))
+    assert len(caplog.records) == 2
+
+
+def test_a_ping_is_answered() -> None:
+    server = Server()
+    server.connect()
+    [reply] = server.give(plain(PacketType.PING))
+    assert (reply.type, reply.flags) == (PacketType.PING, Flag.ACK)
+    assert (reply.session_id, reply.sequence, reply.signature) == (SESSION, 9, SIGNATURE)
+
+
+def test_a_disconnect_is_answered_and_closes_only_its_port() -> None:
+    server = Server()
+    server.connect(TRACKING)
+    server.connect(PLAYER)
+    [reply] = server.give(plain(PacketType.DISCONNECT))
+    assert (reply.type, reply.flags) == (PacketType.DISCONNECT, Flag.ACK)
+    assert (reply.session_id, reply.sequence, reply.signature) == (SESSION, 9, SIGNATURE)
+    assert server.handler.reasons == ["disconnected"]
+    assert server.link.dropped == [(ADDRESS, PLAYER)]
+    assert server.give(data(2)) == []
+    assert len(server.give(data(2, vport=TRACKING))) == 2
+
+
+def test_an_unknown_disconnect_is_answered() -> None:
+    server = Server()
+    [reply] = server.give(plain(PacketType.DISCONNECT))
+    assert (reply.type, reply.signature) == (PacketType.DISCONNECT, SIGNATURE)
+    assert not server.handler.events
+
+
+def test_what_follows_a_disconnect_does_no_harm() -> None:
+    server = Server()
+    server.connect()
+    server.transport.receive(data(2), ADDRESS, server.now)
+    server.link.leave(server.now)
+    server.link.take()
+    server.give(plain(PacketType.DISCONNECT), data(3), ack(1))
+    server.tick_until(server.now + 5)
+    assert server.link.take() == []
+    assert len(server.handler.messages) == 1
+
+
+def test_silence_closes_a_connection(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    server = Server()
+    server.transport.tick(server.now)
+    server.connect(TRACKING)
+    server.connect(PLAYER)
+    server.now += 20  # the longest silence that a live connection had in our captures
+    server.transport.tick(server.now)
+    server.give(plain(PacketType.PING))
+    server.now += 39.9
+    server.transport.tick(server.now)
+    assert not server.handler.reasons
+    server.now += 0.1
+    server.transport.tick(server.now)
+    assert not server.handler.reasons  # the next check is due 10 s after the last
+    server.now += 10
+    caplog.clear()
+    server.transport.tick(server.now)
+    assert server.handler.reasons == ["silent"]
+    assert server.link.dropped == [(ADDRESS, TRACKING)]
+    assert [record.levelno for record in caplog.records] == [logging.INFO]
+    assert len(server.give(plain(PacketType.PING))) == 1
+
+
+@pytest.mark.parametrize("size", [5, 2000])
+def test_a_packet_that_is_given_up_closes_its_connection(
+    size: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    server = Server()
+    server.connect(TRACKING)
+    server.connect(PLAYER)
+    server.handler.reply = bytes(size)
+    server.transport.receive(data(2), ADDRESS, server.now)
+    server.link.leave(server.now)
+    server.tick_until(server.now + 6)
+    assert server.handler.reasons == ["a reply was never acknowledged"]
+    assert server.link.dropped == [(ADDRESS, PLAYER)]
+    [record] = caplog.records
+    assert record.levelno == logging.WARNING
+    given_up = 1 if size == 5 else 3
+    assert f"1 calls, {10 * given_up} packets sent again, {given_up} given up" in caplog.text
+    server.link.take()
+    assert server.give(data(3)) == []
+    assert len(server.give(plain(PacketType.PING, TRACKING))) == 1
+
+
+@pytest.mark.parametrize(
+    "request_", [framed(bytes(5)) + b"x", b"\xff\xff\xff\x7f" + bytes(20)], ids=["long", "huge"]
+)
+def test_a_request_that_cannot_be_put_together_closes_its_connection(
+    request_: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
+    server = Server()
+    server.connect()
+    [only] = server.give(data(2, request_, part=1))
+    assert is_ack(only)
+    assert server.handler.reasons == ["a request could not be read"]
+    assert server.link.dropped == [(ADDRESS, PLAYER)]
+    assert [record.levelno for record in caplog.records] == [logging.WARNING]
+    assert server.give(data(3)) == []
+
+
+def test_a_payload_that_cannot_be_unsealed_closes_its_connection() -> None:
+    server = Server()
+    server.connect()
+    raw = bytearray(data(2, b"nonsense"))
+    # The first byte of the body then says that it is compressed, which it is not.
+    raw[-1 - len(b"\0nonsense")] ^= 1
+    raw[-1] = checksum(bytes(raw[:-1]))
+    [only] = server.give(bytes(raw))
+    assert is_ack(only)
+    assert server.handler.reasons == ["a request could not be read"]
+
+
+def test_a_reply_still_waiting_makes_the_last_line_a_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    server = Server()
+    server.connect()
+    server.give(data(2))
+    server.give(plain(PacketType.DISCONNECT))
+    [record] = caplog.records
+    assert record.levelno == logging.WARNING
+    assert "1 calls, 0 packets sent again, 0 given up, 1 still waiting" in caplog.text
+
+
+# Datagrams
+
+
+def test_a_datagram_of_nine_packets_runs_eight() -> None:
+    server = Server()
+    server.connect()
+    server.handler.reply = None
+    replies = server.give(*(data(2 + i) for i in range(9)))
+    assert [packet.sequence for packet in replies] == list(range(2, 10))
+    assert len(server.handler.messages) == 8
+
+
+@pytest.mark.parametrize(("size", "answers"), [(4096, 1), (4097, 0)])
+def test_a_datagram_above_4096_bytes_is_dropped(size: int, answers: int) -> None:
+    server = Server()
+    raw = encode_packet(PLAYER, SERVER, PacketType.SYN, Flag.NEED_ACK | Flag.HAS_SIZE)
+    # What follows it cannot be read.
+    assert len(server.give(raw, b"\xff" * (size - len(raw)))) == answers
+
+
+def test_the_good_packets_before_a_bad_one_count() -> None:
+    server = Server()
+    server.connect()
+    server.handler.reply = None
+    assert len(server.give(data(2), data(3), b"\x3f\x31")) == 2
+
+
+@pytest.mark.parametrize("raw", [b"", b"\x3f", bytes(9), b"\xff" * 40])
+def test_nonsense_is_dropped(raw: bytes) -> None:
+    server = Server()
+    assert server.give(raw) == []
+    assert not server.handler.events
+
+
+def test_a_wrong_checksum_drops_only_that_packet() -> None:
+    server = Server()
+    server.connect()
+    server.handler.reply = None
+    bad = data(2)
+    bad = bad[:-1] + bytes((bad[-1] ^ 1,))
+    assert [packet.sequence for packet in server.give(bad, data(3))] == [3]
+    assert [packet.sequence for packet in server.give(data(2))] == [2]
+    assert len(server.handler.messages) == 2
+
+
+@pytest.mark.parametrize("kind", [PacketType.USER, PacketType.ROUTE, PacketType.RAW])
+def test_other_types_are_dropped_and_logged(
+    kind: PacketType, caplog: pytest.LogCaptureFixture
+) -> None:
+    server = Server()
+    server.connect()
+    assert server.give(plain(kind)) == []
+    assert kind.name in caplog.text
+
+
+# The handler
+
+
+def test_an_exception_from_the_handler_does_not_stop_the_port(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    server = Server()
+    server.handler.error = RuntimeError("hunter2 secret")
+    server.connect(payload=challenge(105))
+    assert [is_ack(packet) for packet in server.give(data(2))] == [True]
+    server.give(plain(PacketType.DISCONNECT))
+    assert server.handler.events == ["opened", "identified 105 ", "message", "closed"]
+    errors = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert len(errors) == 4
+    assert "RuntimeError" in caplog.text
+    assert "_note" in caplog.text  # where it happened
+    assert "hunter2" not in caplog.text
+    server.handler.error = None
+    server.connect()
+    assert len(server.give(data(2))) == 2
+
+
+def test_nothing_secret_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    server = Server()
+    key, _, body = open_ticket(server.tickets.issue(65537, "testplayer1", 4096), 65537)
+    server.connect(payload=challenge(70000, key, body))
+    server.give(data(2, framed(b"hunter2 secret")))
+    server.give(data(3, b"hunter2 secret", part=1))
+    assert caplog.records
+    for secret in (b"hunter2", key, body):
+        assert repr(secret)[2:-1] not in caplog.text
+        assert secret.hex() not in caplog.text

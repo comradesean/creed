@@ -1,0 +1,241 @@
+"""The socket of a port and its two threads, on loopback."""
+
+import queue
+import socket
+import sys
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import closing
+
+import pytest
+
+from acb.prudp import Address, Outgoing, PortBusy, UdpPort, VPort
+
+PLAYER = VPort(3, 15)
+TRACKING = VPort(3, 14)
+
+Received = queue.Queue[tuple[bytes, Address]]
+
+
+@pytest.fixture
+def received() -> Received:
+    return queue.Queue()
+
+
+@pytest.fixture
+def port(received: Received) -> Iterator[UdpPort]:
+    with closing(UdpPort("127.0.0.1", 0)) as port:
+        port.start(lambda data, address: received.put((data, address)))
+        yield port
+
+
+@pytest.fixture
+def client() -> Iterator[socket.socket]:
+    with new_client() as client:
+        yield client
+
+
+def new_client() -> socket.socket:
+    client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    client.bind(("127.0.0.1", 0))
+    client.settimeout(5)
+    return client
+
+
+def packets(count: int, prefix: bytes = b"") -> list[tuple[bytes, Outgoing]]:
+    return [(prefix + bytes((i,)), Outgoing(True, 1, i + 1, b"")) for i in range(count)]
+
+
+def eventually(condition: object) -> None:
+    assert callable(condition)
+    end = time.perf_counter() + 5
+    while not condition():
+        assert time.perf_counter() < end, "it did not happen within 5 seconds"
+        time.sleep(0.001)
+
+
+def test_it_receives_and_sends(port: UdpPort, received: Received, client: socket.socket) -> None:
+    client.sendto(b"hello", ("127.0.0.1", port.number))
+    assert received.get(timeout=5) == (b"hello", client.getsockname())
+    packet = Outgoing(False, 0, 1, b"")
+    before = time.monotonic()
+    port.send(client.getsockname(), b"answer", packet)
+    assert client.recvfrom(100) == (b"answer", ("127.0.0.1", port.number))
+    eventually(lambda: packet.sent_at is not None)
+    assert packet.sent_at is not None
+    assert before <= packet.sent_at <= time.monotonic()
+
+
+def test_it_still_receives_after_a_client_is_gone(port: UdpPort, received: Received) -> None:
+    # On Windows, asyncio's endpoint receives nothing more after the first of these.
+    for _ in range(3):
+        with new_client() as gone:
+            gone.sendto(b"hello", ("127.0.0.1", port.number))
+            _, address = received.get(timeout=5)
+        last = Outgoing(False, 0, 1, b"")
+        port.send(address, b"1")
+        port.send(address, b"2")
+        port.send(address, b"3", last)
+        eventually(lambda last=last: last.sent_at is not None)
+    with new_client() as client:
+        client.sendto(b"still there?", ("127.0.0.1", port.number))
+        assert received.get(timeout=5) == (b"still there?", client.getsockname())
+    if sys.platform == "win32":
+        assert port.errors > 0  # so the failure did happen
+
+
+def test_an_oversized_datagram_does_not_stop_it(
+    port: UdpPort, received: Received, client: socket.socket
+) -> None:
+    client.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 17)
+    for size in (5000, 65507):
+        client.sendto(bytes(size), ("127.0.0.1", port.number))
+        assert len(received.get(timeout=5)[0]) == size
+    client.sendto(b"small", ("127.0.0.1", port.number))
+    assert received.get(timeout=5)[0] == b"small"
+
+
+def test_a_failing_receiver_does_not_stop_it(
+    client: socket.socket, received: Received, caplog: pytest.LogCaptureFixture
+) -> None:
+    def deliver(data: bytes, address: Address) -> None:
+        received.put((data, address))
+        raise RuntimeError("hunter2 secret")
+
+    with closing(UdpPort("127.0.0.1", 0)) as port:
+        port.start(deliver)
+        for _ in range(2):
+            client.sendto(b"hello", ("127.0.0.1", port.number))
+            received.get(timeout=5)
+    assert "RuntimeError" in caplog.text
+    assert "hunter2" not in caplog.text
+
+
+def test_43_paced_packets_take_at_least_80_ms_and_keep_their_order(
+    port: UdpPort, client: socket.socket
+) -> None:
+    download = packets(43)
+    start = time.perf_counter()
+    port.send_paced(client.getsockname(), PLAYER, download)
+    arrived = [client.recv(100) for _ in download]
+    assert time.perf_counter() - start >= 0.080
+    assert arrived == [data for data, _ in download]
+    eventually(lambda: all(packet.sent_at is not None for _, packet in download))
+
+
+def test_an_acknowledgement_passes_a_download(port: UdpPort, client: socket.socket) -> None:
+    port.send_paced(client.getsockname(), PLAYER, packets(43))
+    client.recv(100)
+    port.send(client.getsockname(), b"ack")
+    arrived = [client.recv(100) for _ in range(43)]
+    assert arrived.index(b"ack") < 40
+
+
+def test_two_addresses_download_side_by_side(port: UdpPort) -> None:
+    order: list[str] = []
+
+    def download(name: str, client: socket.socket) -> None:
+        for _ in range(43):
+            client.recv(100)
+            order.append(name)
+
+    with new_client() as one, new_client() as two:
+        threads = [
+            threading.Thread(target=download, args=args) for args in (("one", one), ("two", two))
+        ]
+        for thread in threads:
+            thread.start()
+        port.send_paced(one.getsockname(), PLAYER, packets(43))
+        port.send_paced(two.getsockname(), PLAYER, packets(43))
+        for thread in threads:
+            thread.join(10)
+    assert len(order) == 86
+    # Each had its first packet long before the other had its last.
+    assert max(order.index("one"), order.index("two")) < 43
+
+
+def test_two_ports_of_one_address_take_turns_as_queued(
+    port: UdpPort, client: socket.socket
+) -> None:
+    port.send_paced(client.getsockname(), PLAYER, packets(10, b"a"))
+    port.send_paced(client.getsockname(), TRACKING, packets(10, b"b"))
+    arrived = b"".join(client.recv(100)[:1] for _ in range(20))
+    assert arrived == b"a" * 10 + b"b" * 10
+
+
+def test_drop_forgets_what_is_queued(port: UdpPort, client: socket.socket) -> None:
+    address = client.getsockname()
+    with new_client() as other:
+        port.send_paced(address, PLAYER, packets(200, b"a"))
+        port.send_paced(address, TRACKING, packets(3, b"b"))
+        port.send_paced(other.getsockname(), PLAYER, packets(3, b"c"))
+        client.recv(100)
+        dropped = port.drop(address, PLAYER)
+        assert 0 < dropped < 200
+        assert port.drop(address, PLAYER) == 0
+        arrived = [client.recv(100)[:1] for _ in range(200 - dropped - 1 + 3)]
+        assert arrived[-3:] == [b"b"] * 3
+        assert b"b" not in arrived[:-3]
+        assert [other.recv(100)[:1] for _ in range(3)] == [b"c"] * 3
+        client.settimeout(0.05)
+        with pytest.raises(TimeoutError):
+            client.recv(100)
+
+
+@pytest.mark.parametrize("taken_by", ["127.0.0.1", "0.0.0.0"])
+def test_a_taken_port_raises_port_busy_with_its_number(taken_by: str) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+        other.bind((taken_by, 0))
+        number = other.getsockname()[1]
+        with pytest.raises(PortBusy, match=str(number)):
+            UdpPort("127.0.0.1", number)
+    UdpPort("127.0.0.1", number).close()
+
+
+def test_an_address_that_is_not_ours_is_another_error() -> None:
+    with pytest.raises(OSError) as caught:
+        UdpPort("192.0.2.1", 0)
+    assert not isinstance(caught.value, PortBusy)
+
+
+def test_close_ends_both_threads(client: socket.socket) -> None:
+    before = set(threading.enumerate())
+    port = UdpPort("127.0.0.1", 0)
+    port.start(lambda data, address: None)
+    started = set(threading.enumerate()) - before
+    assert len(started) == 2
+    port.send_paced(client.getsockname(), PLAYER, packets(200))
+    start = time.perf_counter()
+    port.close()
+    assert time.perf_counter() - start < 1
+    assert not any(thread.is_alive() for thread in started)
+    port.close()
+    # Late calls do no harm, and the number is free again.
+    port.send(client.getsockname(), b"late")
+    port.send_paced(client.getsockname(), PLAYER, packets(1))
+    assert port.drop(client.getsockname(), PLAYER) == 0
+    UdpPort("127.0.0.1", port.number).close()
+
+
+def test_the_tap_sees_both_directions_and_may_fail(
+    client: socket.socket, received: Received, caplog: pytest.LogCaptureFixture
+) -> None:
+    seen: list[tuple[bool, Address, bytes]] = []
+
+    def tap(inbound: bool, address: Address, data: bytes) -> None:
+        seen.append((inbound, address, data))
+        if len(seen) == 2:
+            raise OSError("the disk is full")
+
+    with closing(UdpPort("127.0.0.1", 0, tap=tap)) as port:
+        port.start(lambda data, address: received.put((data, address)))
+        address = client.getsockname()
+        client.sendto(b"in", ("127.0.0.1", port.number))
+        received.get(timeout=5)
+        port.send(address, b"out")
+        assert client.recv(100) == b"out"
+        port.send(address, b"more")
+        assert client.recv(100) == b"more"
+    assert seen == [(True, address, b"in"), (False, address, b"out")]
+    assert "OSError" in caplog.text

@@ -1,0 +1,209 @@
+"""One UDP port: its socket, a thread that receives and a thread that sends.
+
+Threads, and not asyncio's endpoint: on Windows that one receives nothing more after the first
+client that closed its socket, and its shortest pause is far above 2 ms. Both are measured, in
+research/notes/2026-12-24-transport-measurements.md and in the design.
+"""
+
+import errno
+import logging
+import socket
+import sys
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from contextlib import suppress
+
+from acb.prudp.outbox import Outgoing
+from acb.prudp.packet import VPort
+from acb.prudp.transport import Address
+
+_BUFFER = 65535  # the largest datagram, so that none is cut off or an error
+
+_log = logging.getLogger("acb.prudp")
+
+
+class PortBusy(OSError):
+    """Another program, or another socket of ours, has the port."""
+
+
+class UdpPort:
+    """A `Link` over a real socket. Its methods can be called from any thread.
+
+    `tap` is given every datagram, with whether it came in, on the thread that has it. `errors`
+    counts what the socket reported. The usual one is a client that is gone. `Outgoing.sent_at`
+    is by `time.monotonic`.
+    """
+
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        *,
+        pace: float = 0.002,
+        tap: Callable[[bool, Address, bytes], None] | None = None,
+    ) -> None:
+        self._socket = _bind(host, port)
+        self.number: int = self._socket.getsockname()[1]
+        self.errors = 0
+        self._pace = pace
+        self._tap = tap
+        self._receiver: threading.Thread | None = None
+        self._sender: threading.Thread | None = None
+        # Guards everything below, and `errors`. Told when there is something to send.
+        self._changed = threading.Condition()
+        self._closing = False
+        self._urgent: deque[tuple[Address, bytes, Outgoing | None]] = deque()
+        self._paced: dict[Address, deque[tuple[VPort, bytes, Outgoing]]] = {}
+
+    def start(self, deliver: Callable[[bytes, Address], None]) -> None:
+        """Start both threads. `deliver` is called on the receiver thread."""
+        self._receiver = threading.Thread(
+            target=self._receive, args=(deliver,), name=f"udp-{self.number}-in", daemon=True
+        )
+        self._sender = threading.Thread(
+            target=self._send_queued, name=f"udp-{self.number}-out", daemon=True
+        )
+        self._receiver.start()
+        self._sender.start()
+
+    def close(self) -> None:
+        """End both threads. What still waits is not sent."""
+        with self._changed:
+            if self._closing:
+                return
+            self._closing = True
+            self._urgent.clear()
+            self._paced.clear()
+            self._changed.notify()
+        if self._sender:
+            self._sender.join()
+        # On Linux only this wakes a thread in `recvfrom`, although it also reports an error,
+        # as the socket has no peer. On Windows closing is what wakes it.
+        with suppress(OSError):
+            self._socket.shutdown(socket.SHUT_RDWR)
+        self._socket.close()
+        if self._receiver:
+            self._receiver.join()
+        if self.errors:
+            _log.info("UDP port %d had %d socket errors", self.number, self.errors)
+
+    def send(self, address: Address, data: bytes, packet: Outgoing | None = None) -> None:
+        with self._changed:
+            if not self._closing:
+                self._urgent.append((address, data, packet))
+                self._changed.notify()
+
+    def send_paced(
+        self, address: Address, vport: VPort, packets: list[tuple[bytes, Outgoing]]
+    ) -> None:
+        with self._changed:
+            if packets and not self._closing:
+                waiting = self._paced.setdefault(address, deque())
+                waiting.extend((vport, data, packet) for data, packet in packets)
+                self._changed.notify()
+
+    def drop(self, address: Address, vport: VPort) -> int:
+        with self._changed:
+            waiting = self._paced.pop(address, None)
+            if not waiting:
+                return 0
+            kept = deque(item for item in waiting if item[0] != vport)
+            if kept:
+                self._paced[address] = kept
+            return len(waiting) - len(kept)
+
+    def _receive(self, deliver: Callable[[bytes, Address], None]) -> None:
+        while True:
+            try:
+                data, address = self._socket.recvfrom(_BUFFER)
+            except OSError:
+                # On Windows also the news that an earlier packet found nobody.
+                if self._count_error():
+                    continue
+                return
+            if self._closing:
+                return
+            self._record(True, address, data)
+            try:
+                deliver(data, address)
+            except Exception as error:  # noqa: BLE001 - the port must go on
+                if not self._closing:
+                    # Without its message, which may quote what the client sent.
+                    _log.error("%s while handing on a datagram", type(error).__name__)
+
+    def _send_queued(self) -> None:
+        while True:
+            with self._changed:
+                while not (self._urgent or self._paced or self._closing):
+                    self._changed.wait()
+                if self._closing:
+                    return
+                batch = list(self._urgent)
+                self._urgent.clear()
+                paced = bool(self._paced)
+                for address, waiting in list(self._paced.items()):
+                    _, data, packet = waiting.popleft()
+                    batch.append((address, data, packet))
+                    if not waiting:
+                        del self._paced[address]
+            for address, data, outgoing in batch:
+                self._transmit(address, data, outgoing)
+            if paced:
+                time.sleep(self._pace)
+
+    def _transmit(self, address: Address, data: bytes, packet: Outgoing | None) -> None:
+        self._record(False, address, data)
+        try:
+            self._socket.sendto(data, address)
+        except OSError:
+            self._count_error()
+        if packet:
+            # After an error too: then it is late in time and is sent again.
+            packet.sent_at = time.monotonic()
+
+    def _count_error(self) -> bool:
+        """Count a socket error. False if it only means that we are closing."""
+        with self._changed:
+            if self._closing:
+                return False
+            self.errors += 1
+            return True
+
+    def _record(self, inbound: bool, address: Address, data: bytes) -> None:
+        tap = self._tap
+        if tap is None:
+            return
+        try:
+            tap(inbound, address, data)
+        except Exception as error:  # noqa: BLE001 - the port must go on
+            self._tap = None
+            _log.error("%s: no more datagrams are recorded", type(error).__name__)
+
+
+def _bind(host: str, port: int) -> socket.socket:
+    try:
+        if sys.platform == "win32" and port:
+            # Windows lets one program have a port on 127.0.0.1 and another on 0.0.0.0. The Go
+            # server listens on 0.0.0.0, so ask for all addresses first.
+            _bind_exclusively("0.0.0.0", port).close()
+        return _bind_exclusively(host, port)
+    except OSError as error:
+        denied = getattr(error, "winerror", None) == 10013  # taken by an exclusive socket
+        if error.errno == errno.EADDRINUSE or denied:
+            raise PortBusy(error.errno, f"UDP port {port} is in use") from error
+        raise
+
+
+def _bind_exclusively(host: str, port: int) -> socket.socket:
+    # Never with SO_REUSEADDR: on Windows two programs could then share the port.
+    bound = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        if sys.platform == "win32":
+            bound.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        bound.bind((host, port))
+    except BaseException:
+        bound.close()
+        raise
+    return bound
