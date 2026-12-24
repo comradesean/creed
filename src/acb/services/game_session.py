@@ -5,7 +5,16 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 
-from acb.game import Matchmaking, NotInSession, OnlinePlayer, SessionFull, UnknownSession
+from acb.game import (
+    MOST_PLAYERS,
+    MOST_URLS,
+    Matchmaking,
+    NotInSession,
+    OnlinePlayer,
+    SessionFull,
+    TooManyProperties,
+    UnknownSession,
+)
 from acb.messages import Moment, Url
 from acb.messages.common import SessionAttribute
 from acb.messages.game_session import (
@@ -36,7 +45,7 @@ from acb.messages.game_session import (
     UpdateSession,
     UpdateSessionReply,
 )
-from acb.services.caller import MOST_URLS, Caller
+from acb.services.caller import Caller
 from acb.services.dispatcher import ACCESS_DENIED, CallRefused, Service, handles
 
 _log = logging.getLogger("acb.services")
@@ -60,6 +69,13 @@ def _refusals() -> Iterator[None]:
         raise CallRefused(code) from None
     except NotInSession:
         raise CallRefused(_NOT_A_PARTICIPANT) from None
+    except TooManyProperties:
+        raise CallRefused(ACCESS_DENIED) from None
+
+
+def _refuse_a_crowd(*principals: list[int]) -> None:
+    if sum(map(len, principals)) > MOST_PLAYERS:
+        raise CallRefused(ACCESS_DENIED)
 
 
 class GameSessionService(Service):
@@ -75,6 +91,8 @@ class GameSessionService(Service):
     def create(self, request: CreateSession, caller: Caller) -> CreateSessionReply:
         host = self._registered(caller)
         build = caller.session.build
+        with _refusals():
+            session = self._sessions.create(host, build, request.type_id, request.properties)
         marker = {each.id: each.value for each in request.properties}.get(
             SessionAttribute.OPAQUE_CALLER_VALUE_2
         )
@@ -88,7 +106,6 @@ class GameSessionService(Service):
                 build.name,
                 build.session_marker,
             )
-        session = self._sessions.create(host, build, request.type_id, request.properties)
         return CreateSessionReply(key=session.key)
 
     @handles(UpdateSession)
@@ -129,6 +146,7 @@ class GameSessionService(Service):
 
     @handles(AddParticipants)
     def add(self, request: AddParticipants, caller: Caller) -> AddParticipantsReply:
+        _refuse_a_crowd(request.public_participants, request.private_participants)
         with _refusals():
             self._sessions.add(
                 request.key,
@@ -140,6 +158,7 @@ class GameSessionService(Service):
 
     @handles(RemoveParticipants)
     def remove(self, request: RemoveParticipants, caller: Caller) -> RemoveParticipantsReply:
+        _refuse_a_crowd(request.participants)
         with _refusals():
             self._sessions.remove(request.key, caller.principal, request.participants)
         return RemoveParticipantsReply()
@@ -155,6 +174,7 @@ class GameSessionService(Service):
 
     @handles(SendInvitation)
     def invite(self, request: SendInvitation, caller: Caller) -> SendInvitationReply:
+        _refuse_a_crowd(request.recipients)
         self._invitations.send(
             caller.principal,
             request.key,

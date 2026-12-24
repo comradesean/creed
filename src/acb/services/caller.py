@@ -7,10 +7,6 @@ from acb.builds import GameBuild
 from acb.game import OnlinePlayer
 from acb.rmc import ServerRequest
 
-#: How many addresses a client may register or publish at once, as in the Go server. Each
-#: is kept and sent to other players.
-MOST_URLS = 64
-
 _LONGEST_NAME = 16  # an online ID, as a `SceNpId` holds it
 
 

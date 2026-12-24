@@ -24,14 +24,17 @@ class Invitations:
         self, sender: int, key: SessionKey, recipients: list[int], message: str, created: Moment
     ) -> None:
         invitation = Invitation(key=key, sender_principal=sender, message=message, created=created)
+        offline = 0
         for recipient in dict.fromkeys(recipients):  # one each, also if named twice
             if self._players.find(recipient) is None:
                 # Nobody would remove it.
-                _log.info("player %d is not online and is not invited", recipient)
+                offline += 1
                 continue
             waiting = self._waiting.setdefault(recipient, [])
             waiting.append(invitation)
             del waiting[:-_KEPT]
+        if offline:
+            _log.info("%d players are not online and are not invited", offline)
 
     def received(
         self, principal: int, session_type: int, offset: int, size: int

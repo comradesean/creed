@@ -751,6 +751,10 @@ differ from the Go server", and what the captures say about them is in
 replies. They do not prove the check for a full session, `RemoveParticipants`, `UpdateSession` or the
 takeover by `MigrateSession`: only unit tests cover those.
 
+The Python server also sets limits (`acb.game.limits`): a session has at most 64 properties, and one
+`AddParticipants`, `RemoveParticipants` or `SendInvitation` names at most 64 players. More is refused
+with `0x80010009` and changes nothing. The largest in our captures are 13 properties and one player.
+
 Matchmaking. A session is described entirely by numbered properties rather than named fields, so
 those identifiers are its vocabulary:
 

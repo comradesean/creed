@@ -15,6 +15,7 @@ from acb.messages.game_session import (
     AcceptInvitation,
     AcceptInvitationReply,
     AddParticipants,
+    AddParticipantsReply,
     CreateSession,
     CreateSessionReply,
     GetInvitationsReceived,
@@ -244,6 +245,73 @@ def test_too_many_addresses_are_refused(lobby: Lobby) -> None:
     assert lobby.host.refusal(RegisterUrls(urls=[PUBLISHED] * 65)) == DENIED
     [session] = lobby.matchmaking.sessions
     assert session.urls == [PUBLISHED] * 64
+
+
+def test_a_session_has_at_most_64_properties(lobby: Lobby) -> None:
+    """The refused call leaves the session as it was."""
+    key = create(lobby.host)
+    [session] = lobby.matchmaking.sessions
+    room = 64 - len(session.properties)
+    more = {1000 + number: number for number in range(room + 1)}
+    before = dict(session.properties)
+    too_many = UpdateSession(key=key, properties=listed(more | {0x65: 8}))
+    assert lobby.host.refusal(too_many) == DENIED
+    assert session.properties == before
+
+    del more[1000]
+    lobby.host.ask(UpdateSession(key=key, properties=listed(more)), UpdateSessionReply)
+    assert len(session.properties) == 64
+    # A number that is there, that comes twice or that is never stored takes no place.
+    again = [*listed({0x65: 9}) * 70, *listed({0: 1, 5: 1, 6: 1})]
+    lobby.host.ask(UpdateSession(key=key, properties=again), UpdateSessionReply)
+    assert (len(session.properties), session.properties[0x65]) == (64, 9)
+
+
+def test_a_session_is_not_created_with_more_than_64_properties(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The host keeps the session that it has."""
+    match(lobby)
+    [old] = lobby.matchmaking.sessions
+    # The two level bands are added to them. The marker would be another warning.
+    many = PROPERTIES | {0x70: 4} | {1000 + n: 0 for n in range(63 - len(PROPERTIES))}
+    caplog.clear()
+    assert lobby.host.refusal(CreateSession(type_id=1, properties=listed(many))) == DENIED
+    assert len(messages(caplog, logging.WARNING)) == 1
+    assert list(lobby.matchmaking.sessions) == [old]
+    assert old.public == [lobby.host.principal, lobby.guest.principal]
+
+    del many[1000]
+    lobby.host.ask(CreateSession(type_id=1, properties=listed(many)), CreateSessionReply)
+    assert [len(one.properties) for one in lobby.matchmaking.sessions if one is not old] == [64]
+
+
+def test_at_most_64_players_in_one_call(lobby: Lobby) -> None:
+    key = match(lobby)
+    [session] = lobby.matchmaking.sessions
+    host, guest, other = (one.principal for one in (lobby.host, lobby.guest, lobby.other))
+    for request in (
+        AddParticipants(
+            key=key, public_participants=[other] * 32, private_participants=[guest] * 33
+        ),
+        RemoveParticipants(key=key, participants=[guest] * 65),
+        SendInvitation(key=key, recipients=[other] * 65, message="join"),
+    ):
+        assert lobby.host.refusal(request) == DENIED
+    assert (session.public, session.private) == ([host, guest], [])
+    assert received(lobby.other) == []
+
+    invite = SendInvitation(key=key, recipients=[other] * 64, message="join")
+    lobby.host.ask(invite, SendInvitationReply)
+    assert len(received(lobby.other)) == 1
+    remove = RemoveParticipants(key=key, participants=[guest] * 64)
+    lobby.host.ask(remove, RemoveParticipantsReply)
+    assert session.public == [host]
+    both = AddParticipants(
+        key=key, public_participants=[other] * 32, private_participants=[guest] * 32
+    )
+    lobby.host.ask(both, AddParticipantsReply)
+    assert (session.public, session.private) == ([host, other], [guest])
 
 
 def test_addresses_without_a_session(lobby: Lobby, caplog: pytest.LogCaptureFixture) -> None:

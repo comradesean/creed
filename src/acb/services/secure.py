@@ -6,10 +6,10 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from acb.formats.npticket import BadTicket, NpTicket, Signature, TicketChecker
-from acb.game import Departure, Matchmaking, OnlinePlayer
+from acb.game import MOST_URLS, Departure, Matchmaking, OnlinePlayer
 from acb.messages import Url
 from acb.messages.secure import Register, RegisterEx, RegisterExReply, RegisterReply
-from acb.services.caller import MOST_URLS, Caller, is_player_name
+from acb.services.caller import Caller, is_player_name
 from acb.services.dispatcher import ACCESS_DENIED, SUCCESS, CallRefused, Service, handles
 
 _log = logging.getLogger("acb.services")

@@ -8,6 +8,7 @@ from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 
 from acb.builds import GameBuild
+from acb.game.limits import MOST_PROPERTIES
 from acb.game.players import OnlinePlayer, OnlinePlayers
 from acb.messages import Url
 from acb.messages.common import SessionAttribute, SessionKey, SessionProperty
@@ -53,6 +54,10 @@ class UnknownSession(Exception):
 
 class NotInSession(Exception):
     """The caller may not change a session that it is not in."""
+
+
+class TooManyProperties(Exception):
+    """The session would have more than `MOST_PROPERTIES`."""
 
 
 class SessionFull(Exception):
@@ -130,11 +135,12 @@ class Sessions:
     ) -> GameSession:
         """The host is not in either list until its `add`, which always follows. Counted here
         too, it would be there twice."""
-        self.drop(host.principal)
-        self._last_id += 1
         stored = _stored(properties)
         for number, value in _DEFAULTS.items():
             stored.setdefault(int(number), value)
+        _check_size(stored)  # before anything changes
+        self.drop(host.principal)
+        self._last_id += 1
         session = GameSession(
             key=SessionKey(type_id=type_id, session_id=self._last_id),
             build=build,
@@ -151,13 +157,16 @@ class Sessions:
         session = self._get(key)
         if caller not in session:
             raise NotInSession
-        session.properties.update(_stored(properties))
+        changed = session.properties | _stored(properties)
+        _check_size(changed)
+        session.properties = changed
 
     def add(self, key: SessionKey, caller: int, public: list[int], private: list[int]) -> None:
         """A caller that is not in the session may add itself and nobody else."""
         session = self._get(key)
         if caller not in session and {*public, *private} != {caller}:
             raise NotInSession
+        offline = 0
         for principals, slots, others in (
             (public, session.public, session.private),
             (private, session.private, session.public),
@@ -165,11 +174,7 @@ class Sessions:
             for principal in principals:
                 if self._players.find(principal) is None:
                     # It may have gone while the host was adding it, and nobody would remove it.
-                    _log.warning(
-                        "session %d: player %d is not online and is not added",
-                        key.session_id,
-                        principal,
-                    )
+                    offline += 1
                     continue
                 if principal in slots:
                     continue
@@ -178,17 +183,18 @@ class Sessions:
                 else:
                     self._note_join(session, principal)
                 slots.append(principal)
+        problems = []
+        if offline:
+            problems.append(f"{offline} players are not online and are not added")
         most_public, most_private = _slots(session)
         if len(session.public) > most_public or len(session.private) > most_private:
             # The host decides who plays.
-            _log.warning(
-                "session %d has more players than slots: %d of %d public, %d of %d private",
-                key.session_id,
-                len(session.public),
-                most_public,
-                len(session.private),
-                most_private,
+            problems.append(
+                f"more players than slots: {len(session.public)} of {most_public} public, "
+                f"{len(session.private)} of {most_private} private"
             )
+        if problems:
+            _log.warning("session %d: %s", key.session_id, "; ".join(problems))
 
     def remove(self, key: SessionKey, caller: int, principals: list[int]) -> None:
         session = self._find(key)
@@ -293,6 +299,11 @@ class Sessions:
 
 def _stored(properties: Iterable[SessionProperty]) -> dict[int, int]:
     return {each.id: each.value for each in properties if each.id not in _NOT_STORED}
+
+
+def _check_size(properties: dict[int, int]) -> None:
+    if len(properties) > MOST_PROPERTIES:
+        raise TooManyProperties
 
 
 def _take_over(session: GameSession, principal: int) -> None:

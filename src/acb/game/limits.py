@@ -1,0 +1,14 @@
+"""How much one client may ask for or leave here.
+
+What a session holds goes out in every search result, so one player could make each search of the
+others slow. The largest in our captures are 3 addresses, 13 properties and 1 player.
+"""
+
+#: Addresses that a client registers or publishes at once, as in the Go server.
+MOST_URLS = 64
+
+#: Properties that a session has, with those that are added to it but without the two counts.
+MOST_PROPERTIES = 64
+
+#: Players that one request adds, removes or invites.
+MOST_PLAYERS = 64

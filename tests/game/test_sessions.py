@@ -295,6 +295,14 @@ def test_more_players_than_slots_are_accepted(game: Game, caplog: pytest.LogCapt
     assert warnings(caplog) == 1
 
 
+def test_one_call_logs_one_line(game: Game, caplog: pytest.LogCaptureFixture) -> None:
+    session = game.create(properties=PROPERTIES | {3: 0})
+    game.sessions.add(session.key, HOST, [HOST, OFFLINE, OFFLINE + 1], [OFFLINE + 2])
+    [record] = caplog.records
+    assert "3 players are not online" in record.getMessage()
+    assert "1 of 0 public, 0 of 0 private" in record.getMessage()
+
+
 def test_a_stranger_changes_nothing(game: Game) -> None:
     sessions, session = game.sessions, game.match()
     before = dict(session.properties)

@@ -5,6 +5,7 @@ No bytes, sockets or SQL. Everything here runs on the one thread that `acb.servi
 
 from acb.game.cross_mode import SearchStreaks
 from acb.game.invitations import Invitations
+from acb.game.limits import MOST_PLAYERS, MOST_URLS
 from acb.game.matchmaking import Matchmaking
 from acb.game.players import OnlinePlayer, OnlinePlayers
 from acb.game.sessions import (
@@ -13,10 +14,13 @@ from acb.game.sessions import (
     NotInSession,
     SessionFull,
     Sessions,
+    TooManyProperties,
     UnknownSession,
 )
 
 __all__ = [
+    "MOST_PLAYERS",
+    "MOST_URLS",
     "Departure",
     "GameSession",
     "Invitations",
@@ -27,5 +31,6 @@ __all__ = [
     "SearchStreaks",
     "SessionFull",
     "Sessions",
+    "TooManyProperties",
     "UnknownSession",
 ]
