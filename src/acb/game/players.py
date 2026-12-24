@@ -1,7 +1,7 @@
 """The players that are online."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from acb.messages import Url
 from acb.messages.nat_traversal import InitiateProbe
@@ -12,7 +12,7 @@ class OnlinePlayer:
     """One registration on the secure port."""
 
     principal: int
-    name: str
+    name: str = field(repr=False)
     urls: list[Url]  # as registered, with the port corrected
     public_url: Url
     push: Callable[[InitiateProbe], bool]  # sends to the player; whether that was possible

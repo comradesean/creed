@@ -5,6 +5,15 @@ who made it, so each reply depends on all that came before it. A reply may diffe
 server's only as `DIFFERENCES` says. A failure names calls and fields, never what is in them:
 captures hold names, tickets and addresses.
 
+These captures do not prove every rule. Without one of these the comparison still passes, so only
+the unit tests cover them:
+
+- the check for a full session: no captured session was full;
+- `RemoveParticipants`: the removed player leaves by itself, or the session ends, before anybody
+  looks;
+- `UpdateSession`: nobody is told of the session after its change;
+- that `MigrateSession` makes the caller the host.
+
 The end of a connection is no call, so it is not made again. The Go server of these captures did
 nothing about it either: b3d2947 came later.
 """
@@ -163,6 +172,8 @@ class _Comparison:
             if kind is RequestProbeInitiation:
                 theirs = _introductions(self._calls[number + 1 :], self._callers)
                 wrong += _compare_probes(self._pushed, theirs)
+            elif self._pushed:
+                wrong.append("a probe is sent, which only RequestProbeInitiation may cause")
             self.failures += [f"call {number}, {kind.__name__}: {what}" for what in wrong]
         self._database.close()
 
@@ -230,10 +241,14 @@ def test_a_capture_goes_as_with_the_go_server(
 ) -> None:
     # pytest shows what a failing test logged, and that has names and addresses.
     caplog.set_level(logging.CRITICAL + 1, "acb")
-    found = [each.calls for each in captured_files if each.path.stem == name]
+    found = [each for each in captured_files if each.path.stem == name]
     if not found:
         pytest.skip("this capture is not in the folder")
-    comparison = _Comparison(found[0], remap_peer_port=remap)
+    [replayed] = found
+    # A call that was not rebuilt would be missing from the comparison without a word.
+    assert replayed.file.problem is None
+    assert replayed.problems == []
+    comparison = _Comparison(replayed.calls, remap_peer_port=remap)
     comparison.run()
     assert not comparison.failures, "\n".join(comparison.failures)
     assert comparison.sessions, "nobody saw a session, so little was compared"

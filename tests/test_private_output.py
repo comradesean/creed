@@ -11,9 +11,11 @@ from typing import Any
 import pytest
 
 from acb.capture import Call, Cause, Datagram, Direction, Problem
+from acb.game import OnlinePlayer
 from acb.messages.ubi_account import LinkAccount
 from acb.prudp import split
 from acb.rmc import ErrorEnvelope, Protocol, ReplyEnvelope, RequestEnvelope
+from acb.services import Caller, Session
 from acb.wire import (
     F64,
     U8,
@@ -81,6 +83,8 @@ EVERYTHING = Everything(
 
 REQUEST = RequestEnvelope(protocol=10, call_id=1, method=1, body=TEXT)
 REPLY = ReplyEnvelope(protocol=10, call_id=1, method=1, body=TEXT)
+STATION = Url("prudp", {"address": "192.0.2.7", "port": "3074"})
+PLAYER = OnlinePlayer(65536, "testplayer1", [STATION], STATION, push=lambda probe: True)
 
 
 @pytest.mark.parametrize(
@@ -92,6 +96,8 @@ REPLY = ReplyEnvelope(protocol=10, call_id=1, method=1, body=TEXT)
         Call(Direction.OUTBOUND, PEER, REPLY, REQUEST),
         Problem(Cause.BAD_CALL, Direction.INBOUND, PEER, 11),
         DECODED,
+        PLAYER,
+        Caller(("192.0.2.7", 3074), Session(), 65536, "testplayer1", player=PLAYER),
     ],
     ids=lambda value: type(value).__name__,
 )

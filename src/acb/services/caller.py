@@ -1,7 +1,7 @@
 """Who makes a call."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from acb.builds import GameBuild
 from acb.game import OnlinePlayer
@@ -29,10 +29,10 @@ def _no_connection(request: ServerRequest) -> bool:
 class Caller:
     """One connection. Its player is known from the Login, or from the CONNECT."""
 
-    address: tuple[str, int]
+    address: tuple[str, int] = field(repr=False)
     session: Session
     principal: int = 0
-    name: str = ""
+    name: str = field(default="", repr=False)
     #: Sends a call of the server's own to this client; whether that was possible.
     push: Callable[[ServerRequest], bool] = _no_connection
     player: OnlinePlayer | None = None  # its registration
