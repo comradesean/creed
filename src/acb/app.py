@@ -78,11 +78,14 @@ def ticket_checker(config: Config) -> TicketChecker:
 
 def try_runs(config: Config) -> None:
     """Whether a run could have its folder. For `check`, so it leaves nothing behind."""
-    folder = next(path for path in (config.runs, *config.runs.parents) if path.exists())
-    if not folder.is_dir():
-        raise _runs_error(config, f"{folder} is not a folder")
-    trial = folder / f".acb-check-{os.getpid()}"
+    places = (config.runs, *config.runs.parents)
     try:
+        folder = next((path for path in places if path.exists()), None)
+        if folder is None:  # such as a drive that is not there
+            raise _runs_error(config, f"{places[-1]} does not exist")
+        if not folder.is_dir():
+            raise _runs_error(config, f"{folder} is not a folder")
+        trial = folder / f".acb-check-{os.getpid()}"
         trial.mkdir()
         trial.rmdir()
     except OSError as error:
@@ -272,6 +275,8 @@ class _Port:
         self._udp.start(self._deliver)
 
     def close(self) -> None:
+        with _logged_errors("closing the connections"):
+            self._transport.close()
         self._udp.close()
         self._waiting.clear()  # calls of `_take` may still come, and find nothing
         if self._dropped:

@@ -157,9 +157,12 @@ class Transport:
         self._next_offer = _FIRST_SIGNATURE
         self._next_check = 0.0
         self._reported: dict[_Key, None] = {}  # the oldest first
+        self._stopped = False
 
     def receive(self, data: bytes, address: Address, now: float) -> None:
         """Take one datagram."""
+        if self._stopped:
+            return
         if len(data) > _MAX_DATAGRAM:
             _log.warning("%s:%d sent a datagram of %d bytes, dropped", *address, len(data))
             return
@@ -193,6 +196,13 @@ class Transport:
             by_address.setdefault(connection.address, []).append(connection)
         for connections in by_address.values():
             self._send_again(connections, now)
+
+    def close(self) -> None:
+        """Close every connection, for a server that stops. The clients are told nothing, and
+        what still comes is ignored."""
+        self._stopped = True
+        for connection in list(self._connections.values()):
+            self._close(connection, "the server stopped")
 
     def _take(self, packet: Packet, address: Address, now: float) -> None:
         connection = self._connections.get((address, packet.source))

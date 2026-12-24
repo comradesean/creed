@@ -275,6 +275,29 @@ def test_a_ticket_from_the_login_port_opens_the_secure_port(config: Config) -> N
     run(test)
 
 
+def test_a_stop_logs_what_became_of_each_connection(config: Config) -> None:
+    async def test() -> None:
+        async with App(config) as server:
+            nonlocal folder
+            folder = server.run_folder
+            login = await asyncio.to_thread(sign_in, server.login_port)
+            secure = Player(server.secure_port)
+            with secure.socket:
+                await asyncio.to_thread(secure.connect, challenge(login))
+
+    folder = Path()
+    run(test)
+    lines = events(folder).splitlines()
+    closed = [line.split(" port ")[1] for line in lines if "closed, the server stopped" in line]
+    counts = "calls, 0 packets sent again, 0 given up"
+    # The client here acknowledges nothing.
+    assert sorted(closed) == [
+        f"15 (testplayer1) closed, the server stopped: 0 {counts}, 0 still waiting",
+        f"15 (testplayer1) closed, the server stopped: 1 {counts}, 1 still waiting",
+    ]
+    assert lines[-1].endswith("server stopped")
+
+
 def test_the_traffic_log_replays(config: Config) -> None:
     folder = Path()
 

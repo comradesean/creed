@@ -794,6 +794,55 @@ def test_a_reply_still_waiting_makes_the_last_line_a_warning(
     assert "1 calls, 0 packets sent again, 0 given up, 1 still waiting" in caplog.text
 
 
+def test_closing_the_transport_closes_every_connection_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+    server = Server()
+    server.connect(TRACKING)
+    server.connect(PLAYER)
+    server.connect(address=OTHER_ADDRESS)
+    server.give(data(2))  # its reply is never acknowledged
+    server.link.dropped.clear()
+    caplog.clear()
+    server.transport.close()
+    server.transport.close()
+    assert server.handler.reasons == ["the server stopped"] * 3
+    assert server.link.dropped == [(ADDRESS, TRACKING), (ADDRESS, PLAYER), (OTHER_ADDRESS, PLAYER)]
+    assert server.link.take() == []
+    counts = "calls, 0 packets sent again, 0 given up"
+    assert [(r.levelno, r.getMessage().split(" port ")[1]) for r in caplog.records] == [
+        (logging.INFO, f"14 closed, the server stopped: 0 {counts}, 0 still waiting"),
+        (logging.WARNING, f"15 closed, the server stopped: 1 {counts}, 1 still waiting"),
+        (logging.INFO, f"15 closed, the server stopped: 0 {counts}, 0 still waiting"),
+    ]
+
+
+def test_a_closed_transport_opens_and_sends_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    server = Server()
+    server.connect()
+    server.give(data(2))
+    server.transport.close()
+    server.handler.events.clear()
+    caplog.clear()
+    assert server.give(syn()) == []
+    assert server.give(connect(TRACKING)) == []
+    assert server.give(data(3), plain(PacketType.PING), plain(PacketType.DISCONNECT)) == []
+    server.tick_until(server.now + 70)
+    assert server.link.take() == []
+    assert server.handler.events == []
+    assert not caplog.records
+
+
+def test_a_handler_that_fails_does_not_keep_the_others_from_closing() -> None:
+    server = Server()
+    server.connect(TRACKING)
+    server.connect(PLAYER)
+    server.handler.error = RuntimeError("no")
+    server.transport.close()
+    assert server.handler.reasons == ["the server stopped"] * 2
+
+
 # Datagrams
 
 

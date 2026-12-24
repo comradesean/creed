@@ -81,6 +81,23 @@ def test_runs_that_is_not_writable(config: Config, monkeypatch: pytest.MonkeyPat
     assert "denied" in line
 
 
+def test_runs_on_a_drive_that_is_not_there(config: Config, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "exists", lambda self: False)
+    [line] = errors(config)
+    assert "server.runs" in line
+    assert "does not exist" in line
+
+
+def test_runs_that_cannot_be_looked_at(config: Config, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(self: Path) -> bool:
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(Path, "exists", refuse)
+    [line] = errors(config)
+    assert "server.runs" in line
+    assert "denied" in line
+
+
 def test_nothing_is_left_in_or_for_runs(config: Config) -> None:
     folder = config.runs.parent
     assert errors(config) == []
