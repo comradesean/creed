@@ -9,9 +9,11 @@ from acb.rmc.envelope import (
     is_error,
 )
 from acb.rmc.protocols import Protocol
+from acb.wire import DecodeError
 
 __all__ = [
     "CallSet",
+    "DecodeError",
     "ErrorEnvelope",
     "Protocol",
     "Reply",
