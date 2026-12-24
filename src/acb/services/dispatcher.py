@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import traceback
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, ClassVar
 
 from acb.builds.all import UNIDENTIFIED
@@ -76,6 +76,10 @@ class Service:
     request, or raises `CallRefused`.
     """
 
+    #: What a call is answered with that cannot be read, where an error would do harm. It is
+    #: logged all the same. Every other such call is refused.
+    if_unreadable: ClassVar[Mapping[type[Request], Reply]] = {}
+
     #: Names, not functions, so that a subclass can override a handler as usual.
     _handlers: ClassVar[dict[type[Request], str]] = {}
 
@@ -103,7 +107,9 @@ class Dispatcher:
 
     def __init__(self, services: Sequence[Service]) -> None:
         self._handlers: dict[type, Callable[[Request, Caller], Reply]] = {}
+        self._if_unreadable: dict[type, Reply] = {}
         for service in services:
+            self._if_unreadable |= service.if_unreadable
             for kind, name in service._handlers.items():
                 if kind in self._handlers:
                     raise TypeError(f"two services handle {kind.__name__}")
@@ -171,7 +177,11 @@ class Dispatcher:
         except DecodeError as error:
             # The error names fields and sizes, but the rule for these protocols has no exception.
             why = "" if envelope.protocol in _SECRET else f" ({error})"
-            return _unanswered(f"{kind.__name__} that cannot be read{why}", envelope, caller)
+            refusal = _unanswered(f"{kind.__name__} that cannot be read{why}", envelope, caller)
+            instead = next(
+                (self._if_unreadable[b] for b in kind.__mro__ if b in self._if_unreadable), None
+            )
+            return refusal if instead is None else _reply(envelope, instead.encode())
         if rest:
             _log.warning(
                 "%s sent %s with %d bytes left over: %s",
@@ -194,7 +204,7 @@ class Dispatcher:
             len(envelope.body),
             len(body),
         )
-        return ReplyEnvelope(envelope.protocol, envelope.call_id, envelope.method, body).encode()
+        return _reply(envelope, body)
 
 
 def encode_call(request: ServerRequest, call_id: int) -> bytes:
@@ -202,12 +212,16 @@ def encode_call(request: ServerRequest, call_id: int) -> bytes:
     return RequestEnvelope(request.protocol, call_id, request.method, request.encode()).encode()
 
 
+def _reply(envelope: RequestEnvelope, body: bytes) -> bytes:
+    return ReplyEnvelope(envelope.protocol, envelope.call_id, envelope.method, body).encode()
+
+
 def _error(envelope: RequestEnvelope, code: int) -> bytes:
     return ErrorEnvelope(envelope.protocol, envelope.call_id, code).encode()
 
 
 def _unanswered(what: str, envelope: RequestEnvelope, caller: Caller) -> bytes:
-    """Logs a call that no handler gets, and refuses it."""
+    """Logs a call that no handler gets. The bytes that refuse it."""
     _log.warning("%s sent %s: %s, %s", caller, what, _numbers(envelope), _body(envelope))
     return _error(envelope, ACCESS_DENIED)
 

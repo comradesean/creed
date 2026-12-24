@@ -30,7 +30,7 @@ from acb.messages.news import (
     NewsMessage,
 )
 from acb.messages.persistent_store import GetItem, GetItemReply
-from acb.messages.player_stats import ReadPlayerStats, ReadPlayerStatsReply
+from acb.messages.player_stats import ReadPlayerStats, ReadPlayerStatsReply, SendPlayerStats
 from acb.messages.privileges import GetPrivileges, GetPrivilegesReply
 from acb.messages.secure import RegisterEx, RegisterExReply
 from acb.messages.sony_np import LookupSceNpIds, LookupSceNpIdsReply
@@ -118,6 +118,7 @@ CASES: list[tuple[str, type[Request], Callable[[Any], bool]]] = [
             GetNewsHeaders,
             GetNewsMessages,
             ReadPlayerStats,
+            SendPlayerStats,
             GetPrivileges,
             GetRewards,
             RetrieveGameSessionFromContact,

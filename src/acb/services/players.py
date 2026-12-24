@@ -1,19 +1,24 @@
 """Protocols 0x6C and 0x53: the statistics and the PSN identities of players."""
 
 import logging
+from collections.abc import Mapping
 from datetime import UTC, datetime
+from typing import ClassVar
 
 from acb.messages import Moment
 from acb.messages.common import StatValue, VariantType
 from acb.messages.player_stats import (
     ReadPlayerStats,
     ReadPlayerStatsReply,
+    SendPlayerStats,
+    SendPlayerStatsReply,
     StatContainer,
     StatEntry,
     StatPart,
     StatQuery,
 )
 from acb.messages.sony_np import LookupSceNpIds, LookupSceNpIdsReply, SceNpId
+from acb.rmc import Reply, Request
 from acb.services.caller import Caller
 from acb.services.dispatcher import ACCESS_DENIED, CallRefused, Service, handles
 from acb.storage import Database
@@ -32,6 +37,12 @@ _MOST_PARTS_IN_ALL = 10_000
 
 
 class PlayersService(Service):
+    # As in the Go server: by its notes an error makes the game treat the end of the match as
+    # a failure (docs/services.md).
+    if_unreadable: ClassVar[Mapping[type[Request], Reply]] = {
+        SendPlayerStats: SendPlayerStatsReply()
+    }
+
     def __init__(self, database: Database) -> None:
         self._players = database.players
         self._statistics = database.statistics
@@ -57,6 +68,17 @@ class PlayersService(Service):
         return ReadPlayerStatsReply(
             containers=[self._container(name, queries, caller, now) for name in names]
         )
+
+    @handles(SendPlayerStats)
+    def accept_statistics(self, request: SendPlayerStats, caller: Caller) -> SendPlayerStatsReply:
+        """Accepted and dropped: step 4 of the rewrite stores them."""
+        _log.info(
+            "%s sent %d statistics with %d parts after a match, not kept until step 4",
+            caller,
+            len(request.statistics),
+            sum(len(each.parts) for each in request.statistics),
+        )
+        return SendPlayerStatsReply()
 
     def _container(
         self, name: str, queries: list[StatQuery], caller: Caller, now: Moment

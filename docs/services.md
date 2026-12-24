@@ -618,7 +618,8 @@ another, distinguished by which statistic is being read — though the part iden
 the reference author's inference and are *not* corroborated by the PS3 binary.
 
 **SendPlayerStats** should be accepted even if discarded; refusing it makes the client treat the end
-of a match as a failure.
+of a match as a failure. One that cannot be read is accepted too. The Python server accepts it and
+drops it until step 4 of the rewrite, which stores it.
 
 ### The leaderboard reads, methods 4–6
 

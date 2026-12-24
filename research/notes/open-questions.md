@@ -84,7 +84,6 @@ a class. The overlay may have some: see the first row.
 
 | Question | Tried | Live test and what to look for |
 |---|---|---|
-| What does the game do at the end of a match when `SendPlayerStats` (`0x6C` 2) is refused? | The Python server has no handler for it until step 4. docs/services.md says that the game then treats the end of the match as a failure, without a capture of it. In the captured match both consoles sent it | Live test 2, step 3: the line `sent SendPlayerStats, which has no handler`, and what both screens show after it |
 | Is one introduction (`0x03` 2) for each request enough? | The Go server sent the host two in the captured match, one for each address of the host. The Python server sends one | Live test 2, step 3: after `is introduced to player`, the host's `AddParticipants` |
 | Does the other player take over when the host leaves the lobby? | All 4 captured `MigrateSession` came before the old host left ([measurements](2026-12-24-session-measurements.md)). That the game goes on with our reply is not shown | Live test 2, step 4: `taken over by player`, and whether the other console stays |
 | Does a player take over from a host that vanished, and how soon? | Never captured. The server keeps such a session without a host until one of its players calls `MigrateSession` or `RegisterUrls`, or the last one leaves | Live test 2, step 5: `taken over by player` or `ended` within two minutes |

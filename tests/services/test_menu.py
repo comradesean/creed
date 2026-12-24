@@ -48,8 +48,12 @@ from acb.messages.persistent_store import GetItem, GetItemReply
 from acb.messages.player_stats import (
     ReadPlayerStats,
     ReadPlayerStatsReply,
+    SendPlayerStats,
+    SendPlayerStatsReply,
     StatPart,
     StatQuery,
+    SubmittedPart,
+    SubmittedStatistic,
 )
 from acb.messages.privileges import GetPrivileges, GetPrivilegesReply
 from acb.messages.secure import Register, RegisterEx, RegisterExReply, RegisterReply
@@ -636,6 +640,52 @@ def test_a_part_or_a_value_with_its_top_bit_set(menu: Menu) -> None:
     first, second = player.statistics[0].parts
     assert first.value == number(-2)
     assert second.part == 200 - 256
+
+
+def submission() -> SendPlayerStats:
+    """Two statistics with three parts in all."""
+
+    def part(which: int) -> SubmittedPart:
+        return SubmittedPart(part=which, value=number(4711), write_policy=2)
+
+    return SendPlayerStats(
+        statistics=[
+            SubmittedStatistic(statistic=1, parts=[part(1)]),
+            SubmittedStatistic(statistic=11, parts=[part(1), part(5)]),
+        ]
+    )
+
+
+def test_statistics_after_a_match_are_accepted_and_not_kept(
+    menu: Menu, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, "acb.services")
+    principal = menu.sign_in()
+    before = menu.database.statistics.of(principal)
+    caplog.clear()
+    assert menu.ask(submission(), SendPlayerStatsReply) == SendPlayerStatsReply()
+    assert menu.database.statistics.of(principal) == before
+    [record] = caplog.records
+    assert record.levelno == logging.INFO
+    assert "(testplayer1) sent 2 statistics with 3 parts" in record.getMessage()
+    assert "not kept until step 4" in record.getMessage()
+    assert "4711" not in caplog.text
+
+
+@pytest.mark.parametrize("cut", [1, 40])
+def test_statistics_that_cannot_be_read_are_accepted_too(
+    menu: Menu, caplog: pytest.LogCaptureFixture, cut: int
+) -> None:
+    """An error would make the game treat the end of the match as a failure."""
+    menu.sign_in()
+    call = RequestEnvelope(
+        SendPlayerStats.protocol, 7, SendPlayerStats.method, submission().encode()[:-cut]
+    )
+    answer = menu.dispatcher.answer(call.encode(), menu.caller)
+    assert answer is not None
+    assert decode_envelope(answer) == ReplyEnvelope(call.protocol, 7, call.method, b"")
+    [record] = [each for each in caplog.records if each.levelno == logging.WARNING]
+    assert "sent SendPlayerStats that cannot be read" in record.getMessage()
 
 
 def test_too_many_statistics_are_refused(menu: Menu) -> None:
