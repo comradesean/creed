@@ -6,7 +6,7 @@ from enum import IntEnum
 
 import pytest
 
-from acb.log import Event, EventLog, Who
+from acb.log import AREAS, Event, EventLog, Who
 
 EVENTS = EventLog("matchmaking")
 CREATED = "session {session} created: mode {mode}, type {type}"
@@ -124,7 +124,8 @@ def test_a_value_of_another_type_is_refused(value: object) -> None:
 
 @pytest.mark.parametrize(
     "name",
-    ["time", "level", "area", "event", "text", "connection", "address", "player", "trace"],
+    ["time", "level", "area", "event", "text", "connection", "address", "player", "trace"]
+    + ["error", "messages"],
 )
 def test_a_field_may_not_have_a_name_of_the_entry(name: str) -> None:
     fields: dict[str, object] = {name: 1}
@@ -141,9 +142,55 @@ def test_principal_is_a_field_only_without_who(caplog: pytest.LogCaptureFixture)
 
 def test_the_trace_is_taken_at_the_call(caplog: pytest.LogCaptureFixture) -> None:
     error = ValueError(["before"])
-    EVENTS.error("a.b", "failed", error=error)
+    EVENTS.error("a.b", "failed", error=error, messages=True)
     error.args = ("after",)
     event = logged(caplog)
     assert "before" in event.trace
     assert "after" not in event.trace
     assert str(event) == "failed"
+
+
+def test_every_method_takes_an_error(caplog: pytest.LogCaptureFixture) -> None:
+    error = ValueError("the message")
+    for method in (EVENTS.debug, EVENTS.info, EVENTS.warning, EVENTS.error):
+        method("a.b", "", error=error)
+        method("a.b", "", error=error, messages=True)
+    EVENTS.log(logging.INFO, "a.b", "", error=error)
+    EVENTS.log(logging.INFO, "a.b", "", error=error, messages=True)
+    events = [record.msg for record in caplog.records]
+    assert [event.trace for event in events] == ["ValueError", "ValueError: the message"] * 5
+    assert {event.error for event in events} == {"ValueError"}
+
+
+def test_who_is_kept_as_plain_values(caplog: pytest.LogCaptureFixture) -> None:
+    class Name(str):
+        pass
+
+    EVENTS.info("a.b", "", who=Who(connection=Mode.WANTED, player=Name("testplayer1")))
+    who = logged(caplog).who
+    assert who == Who(connection=5, player="testplayer1")
+    assert (type(who.connection), type(who.player)) == (int, str)
+
+
+@pytest.mark.parametrize(
+    "who",
+    [
+        Who(connection="4"),  # type: ignore[arg-type]
+        Who(address=("192.0.2.7", 3658)),  # type: ignore[arg-type]
+        Who(player=b"secret"),  # type: ignore[arg-type]
+        Who(principal=None),  # type: ignore[arg-type]
+        "testplayer1",
+    ],
+)
+def test_a_wrong_who_is_refused(who: Who) -> None:
+    with pytest.raises(TypeError) as caught:
+        EVENTS.info("a.b", "", who=who)
+    assert "secret" not in str(caught.value)
+
+
+def test_an_unknown_area_is_refused() -> None:
+    assert AREAS == ("server", "web", "connection", "call", "matchmaking", "player")
+    for area in AREAS:
+        EventLog(area)
+    with pytest.raises(ValueError, match="matchmakng"):
+        EventLog("matchmakng")

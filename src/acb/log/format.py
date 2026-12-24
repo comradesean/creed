@@ -5,14 +5,15 @@ No line holds a control character, whoever supplied its text.
 
 import json
 import logging
+import math
 import re
-import traceback
 from collections.abc import Mapping
 from datetime import UTC, datetime
 
-from acb.log.event import Event
+from acb.log.event import Event, Value, trace_of
 
 _UNPRINTABLE = re.compile(r"[^ -~]")
+_SIMPLE_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def area_of(record: logging.LogRecord) -> str:
@@ -39,10 +40,10 @@ def as_json(record: logging.LogRecord) -> str:
     }
     if event:
         entry |= _known(event)
-        entry |= {name: value for name, value in event.fields.items() if name != "principal"}
+        entry |= {name: _valid(value) for name, value in event.fields.items()}
     if trace:
         entry["trace"] = trace
-    return json.dumps(entry)
+    return json.dumps(entry, allow_nan=False)
 
 
 def as_line(entry: Mapping[str, object]) -> str:
@@ -52,7 +53,7 @@ def as_line(entry: Mapping[str, object]) -> str:
     if connection := entry.get("connection"):
         who.append(f"#{connection}")
     if player := entry.get("player"):
-        who.append(str(player))
+        who.append(_name(str(player)))
     line = f"{when:%H:%M:%S}.{when.microsecond // 1000:03d} {entry['level']!s:7} "
     line += "  ".join([f"{entry['area']!s:11}", *([" ".join(who)] if who else []), ""])
     return _one_line(line + str(entry["text"]))
@@ -61,25 +62,41 @@ def as_line(entry: Mapping[str, object]) -> str:
 def _known(event: Event) -> dict[str, object]:
     """What is known of whom the event is about. Without `who`, a field can tell the principal."""
     who = event.who
-    known: dict[str, object] = (
-        {
-            "connection": who.connection,
-            "address": who.address,
-            "player": who.player,
-            "principal": who.principal,
-        }
-        if who
-        else {"principal": event.fields.get("principal")}
-    )
+    if who is None:
+        return {name: event.fields[name] for name in ("principal",) if name in event.fields}
+    known = {
+        "connection": who.connection,
+        "address": who.address,
+        "player": who.player,
+        "principal": who.principal,
+    }
     return {name: value for name, value in known.items() if value}
+
+
+def _valid(value: Value) -> object:
+    """`value` as JSON can hold it, which has no number for NaN and the infinite."""
+    if isinstance(value, tuple):
+        return [_valid(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    return value
 
 
 def _error_of(record: logging.LogRecord) -> tuple[str, str]:
     """The type and the trace of the exception of a plain record, or two empty texts."""
-    if not record.exc_info or record.exc_info[0] is None:
+    error = record.exc_info[1] if record.exc_info else None
+    if error is None:
         return "", ""
-    trace = "".join(traceback.format_exception(*record.exc_info)).rstrip("\n")
-    return record.exc_info[0].__name__, trace
+    # Whoever reports it, such as asyncio, cannot know what its message holds.
+    return type(error).__name__, trace_of(error, messages=False)
+
+
+def _name(player: str) -> str:
+    """A player's name, in quotes if it could look like another part of the line."""
+    if _SIMPLE_NAME.fullmatch(player):
+        return player
+    escaped = player.replace("\\", r"\\").replace('"', r"\"")
+    return f'"{_one_line(escaped)}"'
 
 
 def _one_line(text: str) -> str:

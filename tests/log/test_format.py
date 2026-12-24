@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import sys
 from datetime import UTC, datetime
 from typing import Any
@@ -99,7 +100,44 @@ def test_text_from_outside_cannot_fake_a_line(caplog: pytest.LogCaptureFixture) 
     entry = written(caplog)
     assert entry["player"] == entry["title"] == name  # nothing is lost in the file
     escaped = r"test\r\nplayer\x1b[2J" + "\\u202e\\x7f\\u2028"
-    assert as_line(entry) == (f"17:23:01.722 INFO    matchmaking  {escaped}  {escaped} is online")
+    assert as_line(entry) == (f'17:23:01.722 INFO    matchmaking  "{escaped}"  {escaped} is online')
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("Test_player-1", "Test_player-1"),
+        ("test player", '"test player"'),
+        ("a  session 1 ended", '"a  session 1 ended"'),
+        ('a"  b', r'"a\"  b"'),
+        ("a\\", r'"a\\"'),
+        ("#5", '"#5"'),
+        ("a\n", r'"a\n"'),
+        ("\u00e9", r'"\xe9"'),
+    ],
+)
+def test_a_name_cannot_look_like_the_rest_of_the_line(
+    name: str, shown: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    EVENTS.info("a.b", "text", who=Who(connection=4, player=name))
+    assert as_line(written(caplog)) == f"17:23:01.722 INFO    matchmaking  #4 {shown}  text"
+
+
+@pytest.mark.parametrize("principal", [0, None])
+def test_an_empty_principal_that_was_given_is_kept(
+    principal: int | None, caplog: pytest.LogCaptureFixture
+) -> None:
+    EVENTS.info("a.b", "", principal=principal, session=1)
+    entry = written(caplog)
+    assert list(entry)[5:] == ["principal", "session"]
+    assert entry["principal"] == principal
+
+
+def test_every_number_is_valid_json(caplog: pytest.LogCaptureFixture) -> None:
+    numbers = [float("nan"), [float("inf"), 1.5]]
+    EVENTS.info("a.b", "{low}", low=float("-inf"), numbers=numbers)
+    entry = written(caplog)
+    assert (entry["low"], entry["numbers"]) == ("-inf", ["nan", ["inf", 1.5]])
 
 
 def test_a_plain_record_becomes_a_message(caplog: pytest.LogCaptureFixture) -> None:
@@ -121,21 +159,71 @@ def test_the_area_of_a_record(logger: str, area: str) -> None:
     assert area_of(logging.makeLogRecord({"name": logger})) == area
 
 
-@pytest.mark.parametrize("plain", [False, True])
-def test_a_trace_is_in_the_json_only(plain: bool, caplog: pytest.LogCaptureFixture) -> None:
+def test_messages_are_written_when_the_call_says_so(caplog: pytest.LogCaptureFixture) -> None:
     try:
         raise ValueError("first\nsecond")
     except ValueError as error:
-        if plain:
-            logging.getLogger("asyncio").exception("failed")
-        else:
-            EVENTS.error("a.b", "failed", error=error)
+        EVENTS.error("a.b", "failed", error=error, messages=True)
     entry = written(caplog)
     assert entry["trace"].startswith("Traceback (most recent call last):\n")
     assert entry["trace"].endswith("ValueError: first\nsecond")
     line = as_line(entry)
     assert line.endswith("  failed: ValueError")
     assert "Traceback" not in line
+
+
+def _fail() -> None:
+    try:
+        try:
+            raise KeyError("secret-context")
+        except KeyError:
+            raise OSError("secret-cause")  # secret-source
+    except OSError as cause:
+        group = ExceptionGroup("secret-group", [TypeError("secret-part")])
+        group.add_note("secret-note")
+        raise group from cause
+
+
+@pytest.mark.parametrize("plain", [False, True])
+def test_an_error_has_types_and_places_only(plain: bool, caplog: pytest.LogCaptureFixture) -> None:
+    try:
+        _fail()
+    except ExceptionGroup as error:
+        if plain:
+            logging.getLogger("asyncio").exception("failed")
+        else:
+            EVENTS.error("a.b", "failed", error=error)
+    entry = written(caplog)
+    assert "secret" not in as_json(caplog.records[0])
+    kinds = [line.split(" at ")[0] for line in entry["trace"].split("\n")]
+    assert kinds == ["ExceptionGroup", "part TypeError", "after OSError", "after KeyError"]
+    assert re.search(r"test_format\.py:\d+ in _fail$", entry["trace"].split("\n")[0])
+    assert as_line(entry).endswith("  failed: ExceptionGroup")
+
+
+def test_a_cause_does_not_hide_the_context(caplog: pytest.LogCaptureFixture) -> None:
+    error = ValueError()
+    error.__context__ = KeyError()
+    error.__cause__ = OSError()
+    error.__cause__.__context__ = error  # a circle ends
+    EVENTS.error("a.b", "failed", error=error)
+    assert written(caplog)["trace"] == "ValueError\nafter OSError\nafter KeyError"
+
+
+def test_a_trace_has_a_limit(caplog: pytest.LogCaptureFixture) -> None:
+    def deeper(depth: int) -> None:
+        if depth:
+            deeper(depth - 1)
+        raise ExceptionGroup("", [ValueError() for _ in range(1000)])
+
+    try:
+        deeper(200)
+    except ExceptionGroup as error:
+        EVENTS.error("a.b", "failed", error=error)
+    first, *_, last = written(caplog)["trace"].split("\n")
+    assert len(first) < 10_000
+    assert first.endswith("in deeper")  # where it was raised is kept
+    assert last == "and more"
 
 
 def test_a_record_without_an_error_has_no_trace(caplog: pytest.LogCaptureFixture) -> None:
