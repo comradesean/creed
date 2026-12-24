@@ -197,6 +197,11 @@ class Dispatcher:
         return ReplyEnvelope(envelope.protocol, envelope.call_id, envelope.method, body).encode()
 
 
+def encode_call(request: ServerRequest, call_id: int) -> bytes:
+    """The bytes of a call that the server makes."""
+    return RequestEnvelope(request.protocol, call_id, request.method, request.encode()).encode()
+
+
 def _error(envelope: RequestEnvelope, code: int) -> bytes:
     return ErrorEnvelope(envelope.protocol, envelope.call_id, code).encode()
 

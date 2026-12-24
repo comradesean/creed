@@ -33,7 +33,7 @@ class Config:
     traffic_log: bool = False
     ticket_trust: str = "off"
     fragment_pace_ms: int = 2
-    #: Has no effect yet: step 3 applies it to the addresses that other players are given.
+    #: `rpcs3.peer_port_remap` in the file: corrects the addresses that other players are given.
     peer_port_remap: bool = False
     starting_xp: int = 1000
     #: `cross_mode_matchmaking` in the file.

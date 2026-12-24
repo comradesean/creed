@@ -119,10 +119,11 @@ class Menu:
         self.database = Database(None)
         self.issued: list[tuple[int, str, int]] = []
         self.checker = Checker()
+        self.matchmaking = Matchmaking(cross_mode=False)
         self.dispatcher = Dispatcher(
             game_services(
                 database=self.database,
-                matchmaking=Matchmaking(cross_mode=False),
+                matchmaking=self.matchmaking,
                 secure_server=SecureServer("192.0.2.10", 21031),
                 issue_ticket=self.issue,
                 checker=self.checker,  # type: ignore[arg-type]
@@ -289,6 +290,47 @@ def test_connection_ids_are_random(menu: Menu) -> None:
     ids = {menu.ask(Register(), RegisterReply).connection_id for _ in range(20)}
     assert len(ids) == 20
     assert 0 not in ids
+
+
+def test_a_registration_makes_the_player_known(menu: Menu) -> None:
+    principal = menu.sign_in()
+    second = Url.parse("prudp:/address=192.168.1.101;port=1")
+    reply = menu.ask(Register(urls=[Url.parse(CLIENT_URL), second]), RegisterReply)
+    player = menu.matchmaking.players.find(principal)
+    assert player is not None and player is menu.caller.player
+    assert (player.principal, player.name) == (principal, "testplayer1")
+    assert player.urls == [Url.parse(CLIENT_URL), second]
+    assert player.public_url == reply.public_url
+
+
+def test_a_registration_without_a_player(menu: Menu) -> None:
+    assert menu.caller.principal == 0
+    request = RegisterEx(urls=[Url.parse(CLIENT_URL)], login_data=login_data())
+    reply = menu.ask(request, RegisterExReply)
+    assert menu.caller.player is None
+    assert menu.matchmaking.players.find(0) is None
+
+    menu.sign_in()
+    known = menu.ask(request, RegisterExReply)
+    assert (reply.result, reply.public_url) == (known.result, known.public_url)
+    assert reply.connection_id != 0
+
+
+def test_a_connection_has_one_registration(menu: Menu) -> None:
+    first = menu.sign_in("testplayer1")
+    menu.ask(Register(), RegisterReply)
+    menu.ask(Register(), RegisterReply)
+    players = menu.matchmaking.players
+    second = menu.sign_in("testplayer2")
+    menu.ask(Register(), RegisterReply)
+    assert players.find(first) is None
+    assert menu.caller.player is not None
+    assert players.find(second) is menu.caller.player
+
+    menu.caller.principal = 0
+    menu.ask(Register(), RegisterReply)
+    assert players.find(second) is None
+    assert menu.caller.player is None
 
 
 def entry(kind: int, data: bytes) -> bytes:

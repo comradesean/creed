@@ -13,7 +13,13 @@ from consoles import Lobby
 
 
 @pytest.fixture
-def lobby() -> Iterator[Lobby]:
-    lobby = Lobby()
+def remap() -> bool:
+    """The setting `rpcs3.peer_port_remap`, for a test to parametrize."""
+    return False
+
+
+@pytest.fixture
+def lobby(remap: bool) -> Iterator[Lobby]:
+    lobby = Lobby(remap)
     yield lobby
     lobby.database.close()

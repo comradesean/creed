@@ -1,8 +1,11 @@
 """Who makes a call."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from acb.builds import GameBuild
+from acb.game import OnlinePlayer
+from acb.rmc import ServerRequest
 
 _LONGEST_NAME = 16  # an online ID, as a `SceNpId` holds it
 
@@ -14,6 +17,10 @@ class Session:
     build: GameBuild | None = None  # until the settings archive is asked for
 
 
+def _no_connection(request: ServerRequest) -> bool:
+    return False
+
+
 @dataclass
 class Caller:
     """One connection. Its player is known from the Login, or from the CONNECT."""
@@ -22,6 +29,9 @@ class Caller:
     session: Session
     principal: int = 0
     name: str = ""
+    #: Sends a call of the server's own to this client; whether that was possible.
+    push: Callable[[ServerRequest], bool] = _no_connection
+    player: OnlinePlayer | None = None  # its registration
 
     def __str__(self) -> str:
         who = f" ({self.name or self.principal})" if self.principal else ""

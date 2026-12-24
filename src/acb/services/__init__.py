@@ -8,7 +8,6 @@ from collections.abc import Callable, Mapping
 
 from acb.formats.npticket import TicketChecker
 from acb.game import Matchmaking
-from acb.messages import Url
 from acb.services.account import AccountService
 from acb.services.authentication import AuthenticationService, SecureServer
 from acb.services.caller import Caller, Session
@@ -16,9 +15,10 @@ from acb.services.contacts import ContactsService
 from acb.services.dispatcher import CallRefused, Dispatcher, Service, handles
 from acb.services.game_session import GameSessionService
 from acb.services.lobby import LobbyService
+from acb.services.nat_traversal import NatTraversalService
 from acb.services.news import NewsService
 from acb.services.players import PlayersService
-from acb.services.secure import SecureService
+from acb.services.secure import SecureService, port_correction
 from acb.services.settings import SettingsService
 from acb.storage import Database
 
@@ -51,22 +51,19 @@ def game_services(
     `issue_ticket` takes a principal, its name and the principal the ticket is for. `archives`
     holds the settings archives by name, and `privacy` the text of the statement, or nothing.
 
-    `remap_peer_port` is not used until step 3. It corrects the addresses that other players are
-    given, and those are handed out with the sessions. The reply to a registration has the port
-    that we saw.
+    `remap_peer_port` corrects the port that RPCS3 gets wrong in the addresses that other players
+    are given. The reply to a registration has the port that we saw.
     """
+    correct_port = port_correction(remap_peer_port)
     return [
         AuthenticationService(database.players, secure_server, issue_ticket, starting_xp),
-        SecureService(checker),
+        SecureService(checker, matchmaking, correct_port),
         SettingsService(archives),
         AccountService(privacy),
         NewsService(),
         PlayersService(database),
         LobbyService(),
-        GameSessionService(matchmaking, _unchanged),
+        GameSessionService(matchmaking, correct_port),
+        NatTraversalService(matchmaking.players),
         ContactsService(matchmaking, database.players),
     ]
-
-
-def _unchanged(url: Url) -> Url:
-    return url

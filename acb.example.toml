@@ -32,7 +32,6 @@ fragment_pace_ms = 2
 [rpcs3]
 # RPCS3 says port 3658 and listens on 3659. true corrects what other players are
 # told. Leave it false for real consoles.
-# It has no effect yet: the server does not hand out those addresses so far.
 peer_port_remap = false
 
 [game]

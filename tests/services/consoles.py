@@ -6,14 +6,22 @@ from acb.builds import v1_00
 from acb.formats.npticket import TicketChecker, Trust
 from acb.game import Matchmaking, OnlinePlayer
 from acb.messages import Url
-from acb.messages.nat_traversal import InitiateProbe
-from acb.rmc import ErrorEnvelope, Reply, ReplyEnvelope, Request, RequestEnvelope, decode_envelope
+from acb.messages.secure import Register, RegisterReply
+from acb.rmc import (
+    ErrorEnvelope,
+    Reply,
+    ReplyEnvelope,
+    Request,
+    RequestEnvelope,
+    ServerRequest,
+    decode_envelope,
+)
 from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
 from acb.storage import Database
 
 
 class Console:
-    """One caller, and what the server pushed to it."""
+    """One connection of a registered player, and what the server pushed to it."""
 
     def __init__(self, lobby: "Lobby", number: int) -> None:
         self._lobby = lobby
@@ -22,18 +30,23 @@ class Console:
         self.caller = Caller(
             (f"192.0.2.{number}", 3074), Session(v1_00.BUILD), self.principal, name
         )
-        self.pushed: list[InitiateProbe] = []
-        self.player = OnlinePlayer(
-            self.principal,
-            name,
-            urls=[Url("prudp", {"address": f"192.0.2.{100 + number}", "port": "3658"})],
-            public_url=Url("prudp", {"address": f"192.0.2.{number}", "port": "3074"}),
-            push=self._push,
-        )
+        self.pushed: list[ServerRequest] = []
+        self.caller.push = self._push
+        self.register(Url("prudp", {"address": f"192.0.2.{100 + number}", "port": "3658"}))
 
-    def _push(self, probe: InitiateProbe) -> bool:
-        self.pushed.append(probe)
+    def _push(self, request: ServerRequest) -> bool:
+        self.pushed.append(request)
         return True
+
+    @property
+    def player(self) -> OnlinePlayer:
+        assert self.caller.player is not None
+        return self.caller.player
+
+    def register(self, *urls: Url) -> None:
+        self.ask(Register(urls=list(urls)), RegisterReply)
+        # The registration forgets it, and the download of the settings archive tells it again.
+        self.caller.session.build = v1_00.BUILD
 
     def envelope(self, request: Request) -> ReplyEnvelope | ErrorEnvelope:
         call = RequestEnvelope(request.protocol, 3, request.method, request.encode())
@@ -57,7 +70,7 @@ class Console:
 class Lobby:
     """testplayer1 to testplayer3, all registered and on 1.0."""
 
-    def __init__(self) -> None:
+    def __init__(self, remap_peer_port: bool = False) -> None:
         self.database = Database(None)
         self.matchmaking = Matchmaking(cross_mode=False)
         self.dispatcher = Dispatcher(
@@ -70,9 +83,7 @@ class Lobby:
                 archives={},
                 privacy="",
                 starting_xp=1000,
-                remap_peer_port=False,
+                remap_peer_port=remap_peer_port,
             )
         )
         self.host, self.guest, self.other = (Console(self, number) for number in (1, 2, 3))
-        for console in (self.host, self.guest, self.other):
-            self.matchmaking.arrive(console.player)

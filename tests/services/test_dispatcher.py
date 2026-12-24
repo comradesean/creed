@@ -6,6 +6,7 @@ import pytest
 
 from acb.builds import v1_00
 from acb.builds.all import ALL_BUILDS, UNIDENTIFIED, build_for_archive
+from acb.messages import Url
 from acb.messages.localization import SetLocaleCode, SetLocaleCodeReply
 from acb.messages.nat_traversal import InitiateProbe
 from acb.messages.persistent_store import GetItem
@@ -23,6 +24,7 @@ from acb.rmc import (
     decode_envelope,
 )
 from acb.services import Caller, CallRefused, Dispatcher, Service, Session, handles
+from acb.services.dispatcher import encode_call
 
 PASSWORD = "hunter2 secret"
 FAILED = 0x80010009
@@ -289,3 +291,9 @@ def test_a_build_is_found_by_its_archive() -> None:
 def test_an_unidentified_client_may_make_the_calls_of_every_build() -> None:
     assert set(v1_00.BUILD.calls) < set(UNIDENTIFIED)
     assert SendInformation in set(UNIDENTIFIED)
+
+
+def test_a_call_of_the_server() -> None:
+    probe = InitiateProbe(url=Url("prudp", {"address": "192.0.2.1", "port": "3658"}))
+    call = decode_envelope(encode_call(probe, 7))
+    assert call == RequestEnvelope(Protocol.NAT_TRAVERSAL_RELAY, 7, 2, probe.encode())
