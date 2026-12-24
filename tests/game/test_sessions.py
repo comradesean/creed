@@ -277,16 +277,6 @@ def test_a_player_who_is_offline_is_not_added(game: Game, caplog: pytest.LogCapt
     assert warnings(caplog) == 1
 
 
-def test_a_stranger_who_is_offline_does_not_get_in(
-    game: Game, caplog: pytest.LogCaptureFixture
-) -> None:
-    session = game.match()
-    game.sessions.add(session.key, OFFLINE, [OFFLINE], [])
-    assert OFFLINE not in session
-    assert (session.public, session.private) == ([HOST, GUEST], [])
-    assert warnings(caplog) == 1
-
-
 def test_more_players_than_slots_are_accepted(game: Game, caplog: pytest.LogCaptureFixture) -> None:
     session = game.create(properties=PROPERTIES | {3: 1})
     game.sessions.add(session.key, HOST, [HOST], [])
@@ -314,11 +304,10 @@ def test_a_stranger_changes_nothing(game: Game) -> None:
     with pytest.raises(NotInSession):
         sessions.add(session.key, STRANGER, [], [])
     with pytest.raises(NotInSession):
+        sessions.add(session.key, STRANGER, [STRANGER], [])
+    with pytest.raises(NotInSession):
         sessions.remove(session.key, STRANGER, [GUEST])
     assert (session.properties, session.public, session.private) == (before, [HOST, GUEST], [])
-
-    sessions.add(session.key, STRANGER, [STRANGER], [])
-    assert session.public == [HOST, GUEST, STRANGER]
 
 
 def test_a_guest_may_change_the_session(game: Game) -> None:

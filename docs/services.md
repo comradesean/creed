@@ -751,6 +751,10 @@ differ from the Go server", and what the captures say about them is in
 replies. They do not prove the check for a full session, `RemoveParticipants`, `UpdateSession` or the
 takeover by `MigrateSession`: only unit tests cover those.
 
+`UpdateSession`, `AddParticipants` and `RemoveParticipants` are only for the host and the players in the
+session. A player cannot add itself, as a stranger could then take any session over. All 72 captured
+`AddParticipants` came from the host.
+
 A session without a host waits 5 minutes for a player in it to take it over, then it ends. A player
 leaves only one such session behind: when it leaves a second one, the first ends.
 

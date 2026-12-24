@@ -169,9 +169,10 @@ class Sessions:
         session.properties = changed
 
     def add(self, key: SessionKey, caller: int, public: list[int], private: list[int]) -> None:
-        """A caller that is not in the session may add itself and nobody else."""
+        """Only for a caller that is in the session, also if it names only itself. A stranger that
+        joined by itself could take the session over and end it."""
         session = self._get(key)
-        if caller not in session and {*public, *private} != {caller}:
+        if caller not in session:
             raise NotInSession
         offline = 0
         for principals, slots, others in (

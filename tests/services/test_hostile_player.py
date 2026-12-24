@@ -9,6 +9,11 @@ from consoles import PROPERTIES, Lobby, add, create, listed, match
 from acb.messages.game_session import (
     AddParticipants,
     AddParticipantsReply,
+    LeaveSession,
+    LeaveSessionReply,
+    MigrateSession,
+    MigrateSessionReply,
+    RemoveParticipants,
     SearchSessions,
     SearchSessionsReply,
     SendInvitation,
@@ -18,6 +23,7 @@ from acb.messages.game_session import (
 from acb.rmc import ErrorEnvelope
 
 DENIED = 0x80010009
+NOT_IN_SESSION = 0x8012000A
 OFFLINE = 70000
 
 
@@ -43,6 +49,20 @@ def test_many_sessions_around_one_player(lobby: Lobby) -> None:
     sessions = list(lobby.matchmaking.sessions)
     assert [session.host for session in sessions] == [None, lobby.host.principal]
     assert all(lobby.guest.principal in session for session in sessions)
+
+
+def test_a_stranger_does_not_end_a_session(lobby: Lobby) -> None:
+    """It joined by itself, took the session over and removed the others."""
+    key = match(lobby)
+    stranger, both = lobby.other, [lobby.host.principal, lobby.guest.principal]
+    [session] = lobby.matchmaking.sessions
+    join = AddParticipants(key=key, public_participants=[stranger.principal])
+    assert stranger.refusal(join) == NOT_IN_SESSION
+    stranger.ask(MigrateSession(key=key), MigrateSessionReply)
+    assert stranger.refusal(RemoveParticipants(key=key, participants=both)) == NOT_IN_SESSION
+    stranger.ask(LeaveSession(key=key), LeaveSessionReply)
+    assert list(lobby.matchmaking.sessions) == [session]
+    assert (session.host, session.public) == (lobby.host.principal, both)
 
 
 @pytest.mark.parametrize("count", [64, 4000])

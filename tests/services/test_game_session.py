@@ -84,7 +84,7 @@ def test_host_search_join(lobby: Lobby) -> None:
     )
     assert values(result) == PROPERTIES | {0x69: 0, 0x6A: 6, 5: 1, 6: 0}
 
-    add(lobby.guest, key, lobby.guest)
+    add(lobby.host, key, lobby.guest)
     [session] = lobby.matchmaking.sessions
     assert session.public == [lobby.host.principal, lobby.guest.principal]
     assert search(lobby.other) == []  # it is full
@@ -139,6 +139,7 @@ def test_a_stranger_changes_nothing(lobby: Lobby) -> None:
     for request in (
         UpdateSession(key=key, properties=listed({0x65: 8})),
         AddParticipants(key=key, public_participants=[lobby.guest.principal]),
+        AddParticipants(key=key, public_participants=[lobby.other.principal]),
         RemoveParticipants(key=key, participants=[lobby.guest.principal]),
     ):
         assert lobby.other.refusal(request) == NOT_IN_SESSION
