@@ -22,11 +22,9 @@ selecting is harmless.
 
 ## Known limits for this test
 
-- **The end of a match is sent to a server that refuses it.** Each console sends its statistics
-  (`SendPlayerStats`), and the Python server handles them only from step 4 of the rewrite on. Our notes
-  say that the game treats a refusal as a failed end of the match. What the screen then shows is not
-  known, so write it down.
-- Leaderboards do not work either. Do not open them.
+- **A match gives no lasting experience.** Each console sends its statistics at the end. The server
+  accepts them and drops them until step 4 of the rewrite.
+- Leaderboards do not work. Do not open them.
 - "UNREACHABLE" under Join Friends is decided in the game, not by the server. It is not a failure.
 - The game wants six players. The RPCS3 patch in `patches` lowers that to two; our notes have
   no run of it yet. There is none for real consoles, where a ranked match needs six players. Whether a
@@ -104,7 +102,7 @@ There is nothing in `events.log` yet. **Pass:** both are set up. Do not start th
 
    ```powershell
    $run = (Get-ChildItem runs -Directory | Sort-Object Name | Select-Object -Last 1).FullName
-   $shown = "acb\.game|signed in as|registered as|found [1-9]|introduced|answered call|Participants|MigrateSession|AbandonSession|LeaveSession|FromContact|closed, (silent|disconnected)|is gone| WARNING | ERROR "
+   $shown = "acb\.game|signed in as|registered as|found [1-9]|introduced|answered call|Participants|MigrateSession|AbandonSession|LeaveSession|FromContact|after a match|closed, (silent|disconnected)|is gone| WARNING | ERROR "
    Get-Content "$run\events.log" -Wait -Tail 50 | Select-String $shown
    ```
 
@@ -142,11 +140,11 @@ There is nothing in `events.log` yet. **Pass:** both are set up. Do not start th
    ```
 
 4. Look at the lobby on both. With the patch the counter should say `(2/2)`; without it, `(2/6)`.
-5. Play to the end of the match and wait for the results screen on both. Note what each shows. Expect
-   this line from each console. It is the known limit above; the rest of the line is the statistics:
+5. Play to the end of the match and wait for the results screen on both. Note what each shows. Look for
+   this line from each console. The two numbers are those of our captured match:
 
    ```
-   ... WARNING acb.services: ... (<A>) sent SendPlayerStats, which has no handler: protocol 0x6c method 2, ...
+   ... INFO acb.services: ... (<A>) sent 2 statistics with 26 parts after a match, not kept until step 4
    ```
 
 6. Go back to the multiplayer menu on both. In our captured match, B took over the session on the way
@@ -285,8 +283,8 @@ The test passes when both hold:
   Select-String -Path "$run\events.log" -Pattern "has no handler"
   ```
 
-  `SendPlayerStats` does not count until step 4 of the rewrite, and the calls of protocol 0x78 not until
-  step 5. Every other line counts.
+  Only the Uplay calls of protocol 0x78 do not count, until step 5 of the rewrite: `GetUserToken`,
+  `GetActions`, `SetActionCompleted` and `SetActionsCompleted`. Every other line does.
 
 Steps 4 to 7 answer questions. A result other than the hoped-for one there is worth as much as a pass,
 if it is written down.
@@ -358,7 +356,7 @@ Select-String -Path "$run\events.log" -Pattern " WARNING | ERROR "
 | Pass criterion | Met? |
 |---|---|
 | Both consoles on the results screen of one match | |
-| No known call without a handler, except `SendPlayerStats` and 0x78 | |
+| No known call without a handler, except 0x78 | |
 
 `0x70`, `0x0B` 2 and `0x03` 3: came or not, and in which step:
 
