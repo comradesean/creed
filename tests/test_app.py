@@ -193,9 +193,14 @@ def free_ports() -> tuple[int, int, int]:
         return one.getsockname()[1], two.getsockname()[1], three.getsockname()[1]
 
 
+@pytest.mark.parametrize("taken_by", ["127.0.0.1", "::"])
 @pytest.mark.parametrize("which", ["login_port", "secure_port", "http_port"])
 def test_a_busy_port_is_named_and_nothing_stays_open(
-    config: Config, which: str, capfd: pytest.CaptureFixture[str]
+    config: Config,
+    hold_port: Callable[..., socket.socket],
+    which: str,
+    taken_by: str,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     async def test() -> None:
         with pytest.raises(StartError) as caught:
@@ -208,10 +213,7 @@ def test_a_busy_port_is_named_and_nothing_stays_open(
     taken = replace(config, login_port=login, secure_port=secure, http_port=web)
     before = set(threading.enumerate())
     kind = socket.SOCK_STREAM if which == "http_port" else socket.SOCK_DGRAM
-    with socket.socket(socket.AF_INET, kind) as other:
-        other.bind(("127.0.0.1", getattr(taken, which)))
-        if which == "http_port":
-            other.listen()
+    with hold_port(kind, taken_by, getattr(taken, which)):
         run(test)
         assert set(threading.enumerate()) == before
         assert not logging.getLogger("acb").handlers
@@ -349,6 +351,55 @@ def test_a_failing_pass_does_not_end_the_passes(
     run(test)
     assert before <= times[0] <= times[-1] <= time.monotonic()
     assert times[-1] - times[0] >= 0.15  # two passes later, for two ports
+
+
+def test_datagrams_that_find_no_room_are_counted(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def test() -> None:
+        async with App(config) as server:
+            nonlocal folder
+            folder = server.run_folder
+            send_five(server.login_port)
+            while len(taken) < 2:
+                await asyncio.sleep(0.01)
+
+    def send_five(port: int) -> None:
+        """Keeps the event loop busy meanwhile."""
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+            for number in range(5):
+                client.sendto(bytes((number,)), ("127.0.0.1", port))
+                time.sleep(0.05)
+
+    folder = Path()
+    taken: list[bytes] = []
+    monkeypatch.setattr(app, "_MOST_WAITING", 2)
+    monkeypatch.setattr(Transport, "receive", lambda self, data, *_: taken.append(data))
+    run(test)
+    assert taken == [b"\0", b"\1"]
+    lines = [line for line in events(folder).splitlines() if "dropped" in line]
+    assert len(lines) == 2
+    assert "WARNING" in lines[0]
+    assert "3 datagrams" in lines[1]
+
+
+def test_a_thread_that_cannot_start_is_a_start_error(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def test() -> None:
+        def start(thread: threading.Thread) -> None:
+            if thread.name.startswith("http-"):
+                raise RuntimeError("can't start new thread")
+            original(thread)
+
+        monkeypatch.setattr(threading.Thread, "start", start)
+        with pytest.raises(StartError, match="can't start new thread"):
+            await App(config).__aenter__()
+
+    original = threading.Thread.start
+    before = set(threading.enumerate())
+    run(test)
+    assert set(threading.enumerate()) == before
 
 
 # What a connection's caller is

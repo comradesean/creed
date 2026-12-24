@@ -65,10 +65,11 @@ class HttpListener:
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
-        self._thread = threading.Thread(
+        thread = threading.Thread(
             target=self._server.serve_forever, args=(0.05,), name=f"http-{self.port}", daemon=True
         )
-        self._thread.start()
+        thread.start()
+        self._thread = thread  # only once it runs, as `stop` waits for it
 
     def stop(self) -> None:
         """Ends all threads. A client that is still sending its request gets no answer."""
@@ -95,6 +96,38 @@ def _explained(error: OSError, port: int) -> OSError:
     return OSError(error.errno, text)
 
 
+def _probe(port: int) -> None:
+    """Raises an `OSError` if another program has the port, on whatever address.
+
+    Windows lets a socket on 127.0.0.1 have a port that another has on all addresses. The Go
+    servers listen on [::], which receives IPv4 too, and beside that even 0.0.0.0 can be had. So
+    ask for both. `_probe` in acb/prudp/udp.py is the same for UDP: keep the two alike, as
+    neither package may import the other.
+    """
+    _bind_exclusively("0.0.0.0", port).close()
+    try:
+        _bind_exclusively("::", port).close()
+    except OSError as error:
+        if error.errno in (errno.EADDRINUSE, errno.EACCES):
+            raise
+        # Otherwise this machine has no IPv6, and nobody listens there.
+
+
+def _bind_exclusively(host: str, port: int) -> socket.socket:
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    bound = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        if family == socket.AF_INET6:
+            bound.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        if sys.platform == "win32":
+            bound.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        bound.bind((host, port))
+    except BaseException:
+        bound.close()
+        raise
+    return bound
+
+
 class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
     # `server_close` waits only for threads that are not daemons.
     daemon_threads = False
@@ -112,10 +145,7 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
         if sys.platform == "win32":
             port = self.server_address[1]
             if port:
-                # Windows lets one program have a port on 127.0.0.1 and another on 0.0.0.0.
-                with socket.socket() as probe:
-                    probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-                    probe.bind(("0.0.0.0", port))
+                _probe(port)
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
 
@@ -212,6 +242,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
         self.send_response_only(response.status, http.client.responses.get(response.status, ""))
         for name, value in response.headers.items():
             self.send_header(name, value)
+        self.send_header("Date", self.date_time_string())
         self.send_header("Content-Length", str(len(response.body)))
         self.send_header("Connection", "close")
         self.end_headers()

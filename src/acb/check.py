@@ -9,6 +9,7 @@ from acb.app import (
     privacy_text,
     settings_archives,
     ticket_checker,
+    try_runs,
 )
 from acb.config import Config
 from acb.formats.npticket import Trust
@@ -31,6 +32,7 @@ def check(config: Config) -> list[str]:
     It opens each port for a moment, so a server that is running has its own reported as in use.
     """
     attempts: tuple[Callable[[], object], ...] = (
+        lambda: try_runs(config),
         lambda: settings_archives(config),
         lambda: privacy_text(config),
         lambda: ticket_checker(config),

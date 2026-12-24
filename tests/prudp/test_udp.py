@@ -6,7 +6,7 @@ import socket
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing
 
 import pytest
@@ -184,10 +184,11 @@ def test_drop_forgets_what_is_queued(port: UdpPort, client: socket.socket) -> No
             client.recv(100)
 
 
-@pytest.mark.parametrize("taken_by", ["127.0.0.1", "0.0.0.0"])
-def test_a_taken_port_raises_port_busy_with_its_number(taken_by: str) -> None:
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
-        other.bind((taken_by, 0))
+@pytest.mark.parametrize("taken_by", ["127.0.0.1", "0.0.0.0", "::"])
+def test_a_taken_port_raises_port_busy_with_its_number(
+    hold_port: Callable[..., socket.socket], taken_by: str
+) -> None:
+    with hold_port(socket.SOCK_DGRAM, taken_by) as other:
         number = other.getsockname()[1]
         with pytest.raises(PortBusy, match=str(number)):
             UdpPort("127.0.0.1", number)
@@ -229,6 +230,43 @@ def test_close_ends_both_threads(client: socket.socket) -> None:
     port.send_paced(client.getsockname(), PLAYER, packets(1))
     assert port.drop(client.getsockname(), PLAYER) == 0
     UdpPort("127.0.0.1", port.number).close()
+
+
+@pytest.mark.parametrize("which", [1, 2])
+def test_a_thread_that_cannot_start_leaves_nothing(
+    monkeypatch: pytest.MonkeyPatch, which: int
+) -> None:
+    def start(thread: threading.Thread) -> None:
+        started.append(thread)
+        if len(started) == which:
+            raise RuntimeError("can't start new thread")
+        original(thread)
+
+    before = set(threading.enumerate())
+    started: list[threading.Thread] = []
+    original = threading.Thread.start
+    port = UdpPort("127.0.0.1", 0)
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", start)
+        with pytest.raises(RuntimeError):
+            port.start(lambda data, address: None)
+    port.close()
+    assert set(threading.enumerate()) == before
+    UdpPort("127.0.0.1", port.number).close()
+
+
+def test_without_ipv6_a_port_can_still_be_had(monkeypatch: pytest.MonkeyPatch) -> None:
+    original = socket.socket
+
+    def only_ipv4(family: int = socket.AF_INET, *rest: int) -> socket.socket:
+        if family == socket.AF_INET6:
+            raise OSError(errno.EAFNOSUPPORT, "not supported")
+        return original(family, *rest)
+
+    with new_client() as free:
+        number = free.getsockname()[1]
+    monkeypatch.setattr("acb.prudp.udp.socket.socket", only_ipv4)
+    UdpPort("127.0.0.1", number).close()
 
 
 def test_the_tap_sees_both_directions_and_may_fail(

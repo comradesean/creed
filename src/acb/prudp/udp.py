@@ -59,14 +59,17 @@ class UdpPort:
 
     def start(self, deliver: Callable[[bytes, Address], None]) -> None:
         """Start both threads. `deliver` is called on the receiver thread."""
-        self._receiver = threading.Thread(
+        receiver = threading.Thread(
             target=self._receive, args=(deliver,), name=f"udp-{self.number}-in", daemon=True
         )
-        self._sender = threading.Thread(
+        sender = threading.Thread(
             target=self._send_queued, name=f"udp-{self.number}-out", daemon=True
         )
-        self._receiver.start()
-        self._sender.start()
+        # `close` waits for these, so each is noted only once it runs.
+        receiver.start()
+        self._receiver = receiver
+        sender.start()
+        self._sender = sender
 
     def close(self) -> None:
         """End both threads. What still waits is not sent."""
@@ -185,9 +188,7 @@ class UdpPort:
 def _bind(host: str, port: int) -> socket.socket:
     try:
         if sys.platform == "win32" and port:
-            # Windows lets one program have a port on 127.0.0.1 and another on 0.0.0.0. The Go
-            # server listens on 0.0.0.0, so ask for all addresses first.
-            _bind_exclusively("0.0.0.0", port).close()
+            _probe(port)
         return _bind_exclusively(host, port)
     except OSError as error:
         # Another exclusive socket has it, or it is in a range that Windows reserved.
@@ -197,10 +198,30 @@ def _bind(host: str, port: int) -> socket.socket:
         raise
 
 
+def _probe(port: int) -> None:
+    """Raises an `OSError` if another program has the port, on whatever address.
+
+    Windows lets a socket on 127.0.0.1 have a port that another has on all addresses. The Go
+    servers listen on [::], which receives IPv4 too, and beside that even 0.0.0.0 can be had. So
+    ask for both. `_probe` in acb/web/listener.py is the same for TCP: keep the two alike, as
+    neither package may import the other.
+    """
+    _bind_exclusively("0.0.0.0", port).close()
+    try:
+        _bind_exclusively("::", port).close()
+    except OSError as error:
+        if error.errno in (errno.EADDRINUSE, errno.EACCES):
+            raise
+        # Otherwise this machine has no IPv6, and nobody listens there.
+
+
 def _bind_exclusively(host: str, port: int) -> socket.socket:
     # Never with SO_REUSEADDR: on Windows two programs could then share the port.
-    bound = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    bound = socket.socket(family, socket.SOCK_DGRAM)
     try:
+        if family == socket.AF_INET6:
+            bound.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
         if sys.platform == "win32":
             bound.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         bound.bind((host, port))

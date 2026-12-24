@@ -2,6 +2,7 @@
 
 import socket
 import threading
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -17,9 +18,10 @@ ASSETS = Path(__file__).parents[1] / "runtime" / "assets"
 
 
 @pytest.fixture
-def config() -> Config:
+def config(tmp_path: Path) -> Config:
     """The files in git are enough for a server."""
-    return Config(login_port=0, secure_port=0, http_port=0, assets=ASSETS)
+    runs = tmp_path / "runs"
+    return Config(login_port=0, secure_port=0, http_port=0, assets=ASSETS, runs=runs)
 
 
 def errors(config: Config) -> list[str]:
@@ -61,17 +63,47 @@ def test_a_privacy_text_that_does_not_fit(config: Config, tmp_path: Path) -> Non
     assert "privacy.txt" in line
 
 
-def test_every_port_in_use_is_reported(config: Config) -> None:
+def test_runs_that_is_a_file(config: Config) -> None:
+    config.runs.write_text("", encoding="utf-8")
+    for runs in (config.runs, config.runs / "deeper"):
+        [line] = errors(replace(config, runs=runs))
+        assert "server.runs" in line
+        assert str(config.runs) in line
+
+
+def test_runs_that_is_not_writable(config: Config, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(self: Path, *args: object, **kwargs: object) -> None:
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(Path, "mkdir", refuse)
+    [line] = errors(config)
+    assert "server.runs" in line
+    assert "denied" in line
+
+
+def test_nothing_is_left_in_or_for_runs(config: Config) -> None:
+    folder = config.runs.parent
+    assert errors(config) == []
+    assert list(folder.iterdir()) == []
+    config.runs.mkdir()
+    assert errors(config) == []
+    assert list(folder.rglob("*")) == [config.runs]
+
+
+@pytest.mark.parametrize("taken_by", ["127.0.0.1", "::"])
+def test_every_port_in_use_is_reported(
+    config: Config, hold_port: Callable[..., socket.socket], taken_by: str
+) -> None:
     before = set(threading.enumerate())
     with (
-        closing(UdpPort("127.0.0.1", 0)) as login,
-        closing(UdpPort("127.0.0.1", 0)) as secure,
-        socket.create_server(("127.0.0.1", 0)) as web,
+        hold_port(socket.SOCK_DGRAM, taken_by) as login,
+        hold_port(socket.SOCK_DGRAM, taken_by) as secure,
+        hold_port(socket.SOCK_STREAM, taken_by) as web,
     ):
         taken = replace(
             config,
-            login_port=login.number,
-            secure_port=secure.number,
+            login_port=login.getsockname()[1],
+            secure_port=secure.getsockname()[1],
             http_port=web.getsockname()[1],
         )
         found = errors(taken)

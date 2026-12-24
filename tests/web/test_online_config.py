@@ -1,13 +1,16 @@
 """The bootstrap reply over real HTTP, on loopback, and what the log says of it."""
 
+import errno
 import http.client
 import logging
 import socket
 import sys
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 
 import pytest
 
@@ -186,6 +189,40 @@ def test_stop_waits_for_nobody_and_leaves_no_thread() -> None:
     server.stop()
 
 
+def test_a_thread_that_cannot_start_leaves_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(self: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    server = HttpListener("127.0.0.1", 0, {})
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", refuse)
+        with pytest.raises(RuntimeError):
+            server.start()
+    server.stop()  # does not wait for the thread that never was
+    HttpListener("127.0.0.1", server.port, {}).stop()
+
+
+def test_without_ipv6_a_port_can_still_be_had(monkeypatch: pytest.MonkeyPatch) -> None:
+    original = socket.socket
+
+    def only_ipv4(family: int = socket.AF_INET, *rest: int) -> socket.socket:
+        if family == socket.AF_INET6:
+            raise OSError(errno.EAFNOSUPPORT, "not supported")
+        return original(family, *rest)
+
+    [number] = [free.getsockname()[1] for free in [socket.create_server(("127.0.0.1", 0))]]
+    monkeypatch.setattr(listener.socket, "socket", only_ipv4)
+    HttpListener("127.0.0.1", number, {}).stop()
+
+
+def test_every_answer_has_a_date(server: HttpListener) -> None:
+    for path in (PATH, "/nothing"):
+        head = send(server, f"GET {path} HTTP/1.1\r\n\r\n".encode()).split(b"\r\n\r\n")[0]
+        [date] = [line[6:] for line in head.split(b"\r\n") if line.startswith(b"Date: ")]
+        sent = parsedate_to_datetime(date.decode())
+        assert abs((datetime.now(UTC) - sent).total_seconds()) < 5
+
+
 def test_stop_without_start_frees_the_port() -> None:
     server = HttpListener("127.0.0.1", 0, {})
     server.stop()
@@ -201,11 +238,9 @@ def test_the_port_can_be_used_again_at_once(server: HttpListener) -> None:
     again.stop()
 
 
-@pytest.mark.parametrize("taken_by", ["127.0.0.1", "0.0.0.0"])
-def test_a_taken_port_is_named(taken_by: str) -> None:
-    with socket.socket() as other:
-        other.bind((taken_by, 0))
-        other.listen()
+@pytest.mark.parametrize("taken_by", ["127.0.0.1", "0.0.0.0", "::"])
+def test_a_taken_port_is_named(hold_port: Callable[..., socket.socket], taken_by: str) -> None:
+    with hold_port(socket.SOCK_STREAM, taken_by) as other:
         number = other.getsockname()[1]
         with pytest.raises(OSError, match=f"HTTP port {number} is in use"):
             HttpListener("127.0.0.1", number, {})

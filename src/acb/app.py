@@ -3,6 +3,7 @@
 import asyncio
 import errno
 import logging
+import os
 import signal
 import time
 import traceback
@@ -27,8 +28,8 @@ from acb.storage import Database, Players, StorageError
 from acb.web import PATH, HttpListener, Route, online_config, online_config_route
 
 _TICK = 0.1  # seconds between two calls of `Transport.tick`
-# Datagrams that wait for the event loop. Beyond it the oldest is dropped, as a full socket
-# would do, and the client sends it again.
+# Datagrams that wait for the event loop. More are dropped, as a full socket would do, and the
+# client sends them again.
 _MOST_WAITING = 1024
 
 _log = logging.getLogger("acb.app")
@@ -73,6 +74,23 @@ def ticket_checker(config: Config) -> TicketChecker:
         return TicketChecker(Trust(config.ticket_trust), config.assets / "ticket_public.pem")
     except BadTicket as error:
         raise StartError(f"server.ticket_trust: {error}") from error
+
+
+def try_runs(config: Config) -> None:
+    """Whether a run could have its folder. For `check`, so it leaves nothing behind."""
+    folder = next(path for path in (config.runs, *config.runs.parents) if path.exists())
+    if not folder.is_dir():
+        raise _runs_error(config, f"{folder} is not a folder")
+    trial = folder / f".acb-check-{os.getpid()}"
+    try:
+        trial.mkdir()
+        trial.rmdir()
+    except OSError as error:
+        raise _runs_error(config, _reason(error)) from error
+
+
+def _runs_error(config: Config, reason: str) -> StartError:
+    return StartError(f"server.runs: no logs in {config.runs}: {reason}")
 
 
 def open_udp(
@@ -167,7 +185,7 @@ class App:
             start_event_log(self.run_folder, config.log_level)
             parts.callback(self._log_end)
         except OSError as error:
-            raise StartError(f"server.runs: no logs in {config.runs}: {_reason(error)}") from error
+            raise _runs_error(config, _reason(error)) from error
 
     def _open_parts(self, parts: AsyncExitStack[bool | None]) -> None:
         config = self._config
@@ -227,9 +245,12 @@ class App:
             parts.callback(port.close)
             ports.append(port)
         parts.push_async_callback(_cancel, asyncio.create_task(_tick(ports)))
-        for port in ports:
-            port.start()
-        http.start()
+        try:
+            for port in ports:
+                port.start()
+            http.start()
+        except RuntimeError as error:  # the system gives no more threads
+            raise StartError(str(error)) from error
 
     def _log_end(self) -> None:
         if self._started:
@@ -244,7 +265,8 @@ class _Port:
         self._udp = udp
         self._transport = transport
         self._loop = loop
-        self._waiting: deque[tuple[bytes, Address]] = deque(maxlen=_MOST_WAITING)
+        self._waiting: deque[tuple[bytes, Address]] = deque()
+        self._dropped = 0
 
     def start(self) -> None:
         self._udp.start(self._deliver)
@@ -252,8 +274,20 @@ class _Port:
     def close(self) -> None:
         self._udp.close()
         self._waiting.clear()  # calls of `_take` may still come, and find nothing
+        if self._dropped:
+            _log.warning("UDP port %d dropped %d datagrams", self._udp.number, self._dropped)
 
     def _deliver(self, data: bytes, address: Address) -> None:
+        # Only this thread adds to them, so there cannot be more than that.
+        if len(self._waiting) >= _MOST_WAITING:
+            if not self._dropped:
+                _log.warning(
+                    "UDP port %d: %d datagrams wait already, so more are dropped",
+                    self._udp.number,
+                    len(self._waiting),
+                )
+            self._dropped += 1
+            return
         # Not as an argument of the callback, which asyncio shows in its error messages.
         self._waiting.append((data, address))
         self._loop.call_soon_threadsafe(self._take)

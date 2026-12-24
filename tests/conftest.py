@@ -5,6 +5,8 @@ ref/captures; without any, the tests that need them are skipped.
 """
 
 import os
+import socket
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,6 +28,38 @@ def _replay(path: Path) -> Replayed:
     replay = Replay(file.records)
     calls = list(replay)
     return Replayed(path, file, calls, replay.problems)
+
+
+type HoldPort = Callable[..., socket.socket]
+
+
+@pytest.fixture
+def hold_port() -> Iterator[HoldPort]:
+    """Lets another program have a port, as far as the server can tell.
+
+    On "::" it holds it for IPv4 too, as the Go servers do.
+    """
+    held: list[socket.socket] = []
+
+    def hold(kind: socket.SocketKind, address: str, port: int = 0) -> socket.socket:
+        family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        try:
+            other = socket.socket(family, kind)
+            held.append(other)
+            if family == socket.AF_INET6:
+                other.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+            other.bind((address, port))
+        except OSError:
+            if family == socket.AF_INET6 and not port:
+                pytest.skip("this machine has no IPv6")
+            raise
+        if kind == socket.SOCK_STREAM:
+            other.listen()
+        return other
+
+    yield hold
+    for other in held:
+        other.close()
 
 
 @pytest.fixture(scope="session")
