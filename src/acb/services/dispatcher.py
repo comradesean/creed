@@ -24,6 +24,9 @@ from acb.services.caller import Caller
 
 _log = logging.getLogger("acb.services")
 
+#: The `result` of the replies that have one.
+SUCCESS = 0x00010001
+
 #: Core::AccessDenied, the answer to a call that cannot be answered. The client waits for a
 #: reply forever, so there always is one.
 ACCESS_DENIED = 0x80010009

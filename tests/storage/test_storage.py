@@ -33,6 +33,12 @@ def test_a_name_keeps_its_number(database: Database) -> None:
     assert database.players.principal_for("testplayer3") == 65538
 
 
+def test_looking_for_a_name_makes_no_player(database: Database) -> None:
+    assert database.players.principal_of("testplayer1") is None
+    assert database.players.principal_for("testplayer1") == 65536
+    assert database.players.principal_of("testplayer1") == 65536
+
+
 def test_a_number_gives_back_its_name(database: Database) -> None:
     principal = database.players.principal_for("testplayer1")
     assert database.players.name_of(principal) == "testplayer1"

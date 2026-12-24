@@ -1,6 +1,61 @@
-"""One class per protocol, which turns messages into replies, and the dispatcher before them."""
+"""One class per protocol, or per group of small ones, which turns messages into replies, and
+the dispatcher in front of them.
 
+Everything here runs on the one thread that calls `Dispatcher.answer`.
+"""
+
+from collections.abc import Callable, Mapping
+
+from acb.formats.npticket import TicketChecker
+from acb.services.account import AccountService
+from acb.services.authentication import AuthenticationService, SecureServer
 from acb.services.caller import Caller, Session
 from acb.services.dispatcher import CallRefused, Dispatcher, Service, handles
+from acb.services.lobby import LobbyService
+from acb.services.news import NewsService
+from acb.services.players import PlayersService
+from acb.services.secure import SecureService
+from acb.services.settings import SettingsService
+from acb.storage import Database
 
-__all__ = ["CallRefused", "Caller", "Dispatcher", "Service", "Session", "handles"]
+__all__ = [
+    "CallRefused",
+    "Caller",
+    "Dispatcher",
+    "SecureServer",
+    "Service",
+    "Session",
+    "handles",
+    "menu_services",
+]
+
+
+def menu_services(
+    *,
+    database: Database,
+    secure_server: SecureServer,
+    issue_ticket: Callable[[int, str, int], bytes],
+    checker: TicketChecker,
+    archives: Mapping[str, bytes],
+    privacy: str,
+    starting_xp: int,
+    remap_peer_port: bool,
+) -> list[Service]:
+    """The services from the sign-in to the menu.
+
+    `issue_ticket` takes a principal, its name and the principal the ticket is for. `archives`
+    holds the settings archives by name, and `privacy` the text of the statement, or nothing.
+
+    `remap_peer_port` changes no reply here: it corrects the addresses that other players are
+    given, and those are handed out with the sessions. The reply to a registration has the port
+    that we saw.
+    """
+    return [
+        AuthenticationService(database.players, secure_server, issue_ticket, starting_xp),
+        SecureService(checker),
+        SettingsService(archives),
+        AccountService(privacy),
+        NewsService(),
+        PlayersService(database),
+        LobbyService(),
+    ]

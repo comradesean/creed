@@ -1,0 +1,680 @@
+"""Every call on the way to the menu, with the values of the reply. The names, addresses and
+tickets are invented."""
+
+import logging
+import struct
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from acb.builds import v1_00
+from acb.formats.npticket import NpTicket, Signature
+from acb.messages import Moment, Url
+from acb.messages.authentication import (
+    Login,
+    LoginEx,
+    LoginExReply,
+    LoginReply,
+    RequestTicket,
+    RequestTicketReply,
+)
+from acb.messages.common import Gathering, ResultRange, StatValue
+from acb.messages.contacts import (
+    RetrieveGameSessionFromContact,
+    RetrieveGameSessionFromContactReply,
+)
+from acb.messages.game_info import (
+    GameFile,
+    GetFileListOnGameStorage,
+    GetFileListOnGameStorageReply,
+)
+from acb.messages.localization import SetLocaleCode, SetLocaleCodeReply
+from acb.messages.news import (
+    GetChannelsByTypes,
+    GetChannelsByTypesReply,
+    GetNewsHeaders,
+    GetNewsHeadersReply,
+    GetNewsMessages,
+    GetNewsMessagesReply,
+    GetNumberOfNews,
+    GetNumberOfNewsReply,
+    NewsHeader,
+    NewsMessage,
+    NewsRecipient,
+)
+from acb.messages.persistent_store import GetItem, GetItemReply
+from acb.messages.player_stats import (
+    ReadPlayerStats,
+    ReadPlayerStatsReply,
+    StatPart,
+    StatQuery,
+)
+from acb.messages.privileges import GetPrivileges, GetPrivilegesReply
+from acb.messages.secure import Register, RegisterEx, RegisterExReply, RegisterReply
+from acb.messages.sony_np import LookupSceNpIds, LookupSceNpIdsReply
+from acb.messages.tracking_ext import GetTagConfiguration, GetTagConfigurationReply
+from acb.messages.ubi_account import (
+    CreateAccount,
+    CreateAccountReply,
+    GetAccount,
+    GetAccountReply,
+    GetCountryList,
+    GetCountryListReply,
+    GetTOS,
+    GetTOSReply,
+    LinkAccount,
+    UbiAccount,
+    ValidateEmail,
+    ValidateEmailReply,
+    ValidatePassword,
+    ValidatePasswordReply,
+    ValidateUsername,
+    ValidateUsernameReply,
+)
+from acb.messages.ubi_news import GetNewsChannel, GetNewsChannelReply, NewsChannel
+from acb.messages.uplay_win import GetRewards, GetRewardsReply
+from acb.rmc import (
+    ErrorEnvelope,
+    Protocol,
+    Reply,
+    ReplyEnvelope,
+    Request,
+    RequestEnvelope,
+    decode_envelope,
+)
+from acb.services import Caller, Dispatcher, SecureServer, Session, menu_services
+from acb.storage import Database
+from acb.wire import AnyValue
+
+ARCHIVE = v1_00.BUILD.settings_archive
+UNKNOWN_ARCHIVE = "gamesettings_C1_D2_S3.cxb"
+CONTENTS = b"an invented archive"
+SUCCESS = 0x00010001
+DENIED = 0x80010009
+
+
+class Checker:
+    """Stands in for the `TicketChecker`."""
+
+    def __init__(self) -> None:
+        self.result = Signature.VALID
+        self.admitted = True
+        self.checked = 0
+
+    def check(self, ticket: NpTicket) -> Signature:
+        self.checked += 1
+        return self.result
+
+    def admits(self, result: Signature) -> bool:
+        assert result is self.result
+        return self.admitted
+
+
+class Menu:
+    """The services, and a caller for them."""
+
+    def __init__(self, privacy: str = "") -> None:
+        self.database = Database(None)
+        self.issued: list[tuple[int, str, int]] = []
+        self.checker = Checker()
+        self.dispatcher = Dispatcher(
+            menu_services(
+                database=self.database,
+                secure_server=SecureServer("192.0.2.10", 21031),
+                issue_ticket=self.issue,
+                checker=self.checker,  # type: ignore[arg-type]
+                archives={ARCHIVE: CONTENTS},
+                privacy=privacy,
+                starting_xp=1000,
+                remap_peer_port=False,
+            )
+        )
+        self.caller = Caller(("192.0.2.7", 3074), Session())
+
+    def issue(self, principal: int, name: str, target: int) -> bytes:
+        self.issued.append((principal, name, target))
+        return b"ticket %d" % len(self.issued)
+
+    def envelope(self, request: Request) -> ReplyEnvelope | ErrorEnvelope:
+        call = RequestEnvelope(request.protocol, 3, request.method, request.encode())
+        answer = self.dispatcher.answer(call.encode(), self.caller)
+        assert answer is not None
+        envelope = decode_envelope(answer)
+        assert isinstance(envelope, ReplyEnvelope | ErrorEnvelope)
+        return envelope
+
+    def ask[R: Reply](self, request: Request, reply: type[R]) -> R:
+        envelope = self.envelope(request)
+        assert isinstance(envelope, ReplyEnvelope)
+        return reply.decode(envelope.body)
+
+    def refusal(self, request: Request) -> int:
+        envelope = self.envelope(request)
+        assert isinstance(envelope, ErrorEnvelope)
+        return envelope.code
+
+    def sign_in(self, name: str = "testplayer1") -> int:
+        self.ask(Login(username=name), LoginReply)
+        return self.caller.principal
+
+
+@pytest.fixture
+def menu() -> Iterator[Menu]:
+    menu = Menu()
+    yield menu
+    menu.database.close()
+
+
+def test_every_account_call_has_a_handler(menu: Menu) -> None:
+    calls = [c for c in v1_00.BUILD.calls if c.protocol == Protocol.UBI_ACCOUNT_MANAGEMENT]
+    assert len(calls) == 8
+    assert all(menu.dispatcher.handles(call) for call in calls)
+
+
+# Authentication
+
+
+@pytest.mark.parametrize(
+    ("request_", "reply"),
+    [
+        (Login(username="testplayer1"), LoginReply),
+        (
+            LoginEx(username="testplayer1", custom_data=AnyValue("Anything", b"")),
+            LoginExReply,
+        ),
+    ],
+    ids=["Login", "LoginEx"],
+)
+def test_login(menu: Menu, request_: Request, reply: type[LoginReply]) -> None:
+    answer = menu.ask(request_, reply)
+    assert answer == reply(
+        result=SUCCESS,
+        principal=65536,
+        ticket=b"ticket 1",
+        connection_url=Url.parse(
+            "prudps:/address=192.0.2.10;port=21031;CID=1;PID=4096;sid=1;stream=3;type=2"
+        ),
+        special_protocols=[],
+        special_protocol_url="",
+        return_message="",
+    )
+    assert str(answer.connection_url) == (
+        "prudps:/address=192.0.2.10;port=21031;CID=1;PID=4096;sid=1;stream=3;type=2"
+    )
+    assert menu.issued == [(65536, "testplayer1", 4096)]
+    assert (menu.caller.principal, menu.caller.name) == (65536, "testplayer1")
+    assert menu.database.statistics.of(65536) == {(1, 1): 1000}
+
+
+def test_the_telemetry_user_is_no_player(menu: Menu) -> None:
+    assert menu.ask(Login(username="Tracking"), LoginReply).principal == 105
+    assert menu.issued == [(105, "Tracking", 4096)]
+    assert (menu.caller.principal, menu.caller.name) == (105, "Tracking")
+    assert menu.database.players.principal_of("Tracking") is None
+
+
+@pytest.mark.parametrize("name", ["", "testplayer1234567", "test\nplayer", "test\0", "\x9b1m"])
+def test_a_name_no_player_can_have_is_refused(
+    menu: Menu, caplog: pytest.LogCaptureFixture, name: str
+) -> None:
+    for request in Login(username=name), LoginEx(username=name):
+        assert menu.refusal(request) == 0x80030064
+    assert menu.database.players.principal_of(name) is None
+    assert menu.database.players.name_of(65536) is None
+    assert not menu.issued
+    assert (menu.caller.principal, menu.caller.name) == (0, "")
+    assert not name or name not in caplog.text
+
+
+def test_a_name_of_sixteen_characters_is_accepted(menu: Menu) -> None:
+    assert menu.sign_in("testplayer123456") == 65536
+
+
+def test_a_ticket_for_the_caller(menu: Menu) -> None:
+    principal = menu.sign_in()
+    for source in principal, 0:
+        reply = menu.ask(
+            RequestTicket(source_principal=source, target_principal=4096), RequestTicketReply
+        )
+        assert reply.result == SUCCESS
+        assert reply.ticket == b"ticket %d" % len(menu.issued)
+        assert menu.issued[-1] == (principal, "testplayer1", 4096)
+    assert len(menu.issued) == 3
+
+
+def test_no_ticket_for_somebody_else_or_before_the_login(menu: Menu) -> None:
+    for source in 0, 65536:
+        assert menu.refusal(RequestTicket(source_principal=source, target_principal=4096)) == DENIED
+    principal = menu.sign_in()
+    other = RequestTicket(source_principal=principal + 1, target_principal=4096)
+    assert menu.refusal(other) == DENIED
+    assert len(menu.issued) == 1  # that of the login
+
+
+# Secure
+
+CLIENT_URL = "prudp:/address=192.168.1.100;port=3658;sid=15;odd=1"
+
+
+def test_register_corrects_the_first_url(menu: Menu) -> None:
+    menu.caller.session.build = v1_00.BUILD
+    urls = [Url.parse(CLIENT_URL), Url.parse("prudp:/address=192.168.1.101;port=1")]
+    reply = menu.ask(Register(urls=urls), RegisterReply)
+    assert reply.result == SUCCESS
+    assert reply.connection_id != 0
+    assert str(reply.public_url) == (
+        "prudp:/address=192.0.2.7;port=3074;sid=15;odd=1;stream=3;type=3"
+    )
+    assert menu.caller.session.build is None
+    assert (menu.caller.principal, menu.caller.name) == (0, "")  # it makes nobody up
+
+
+def test_a_stream_of_the_client_stays(menu: Menu) -> None:
+    url = Url.parse("prudps:/stream=5;address=192.168.1.100;type=2")
+    reply = menu.ask(Register(urls=[url]), RegisterReply)
+    assert str(reply.public_url) == "prudps:/stream=5;address=192.0.2.7;type=3;port=3074"
+    empty = Url.parse("prudp:/stream=")
+    assert menu.ask(Register(urls=[empty]), RegisterReply).public_url.params["stream"] == "3"
+
+
+def test_a_client_without_urls_still_gets_one(menu: Menu) -> None:
+    reply = menu.ask(Register(), RegisterReply)
+    assert str(reply.public_url) == "prudp:/sid=15;address=192.0.2.7;port=3074;stream=3;type=3"
+
+
+def test_connection_ids_are_random(menu: Menu) -> None:
+    ids = {menu.ask(Register(), RegisterReply).connection_id for _ in range(20)}
+    assert len(ids) == 20
+    assert 0 not in ids
+
+
+def entry(kind: int, data: bytes) -> bytes:
+    return struct.pack(">HH", kind, len(data)) + data
+
+
+def login_data(online_id: str = "testplayer1", expires: datetime | None = None) -> AnyValue:
+    """A `SonyNPTicket` with an invented ticket, which nobody has signed."""
+    milliseconds = 0 if expires is None else int(expires.timestamp() * 1000)
+    body = [b"1", b"", b"", struct.pack(">Q", milliseconds), struct.pack(">Q", 1234)]
+    body += [online_id.encode(), b"zz", b"un", b"XX0000-TEST00000_00"]
+    content = entry(0x3000, b"".join(entry(8, field) for field in body))
+    content += entry(0x3002, entry(8, b"RPCN") + entry(8, b"invented"))
+    ticket = struct.pack(">II", 0x21010000, len(content)) + content
+    wrapped = struct.pack("<IIH", len(ticket) + 6, len(ticket), len(ticket)) + ticket
+    return AnyValue("SonyNPTicket", wrapped)
+
+
+def register(menu: Menu, login: AnyValue) -> None:
+    """Registers as testplayer1, which succeeds whatever is wrong with the ticket."""
+    menu.caller.principal, menu.caller.name = 65536, "testplayer1"
+    request = RegisterEx(urls=[Url.parse(CLIENT_URL)], login_data=login)
+    assert menu.ask(request, RegisterExReply).result == SUCCESS
+    assert (menu.caller.principal, menu.caller.name) == (65536, "testplayer1")
+
+
+@pytest.mark.parametrize("result", list(Signature))
+@pytest.mark.parametrize("admitted", [True, False])
+def test_the_result_of_the_ticket_check_is_logged(
+    menu: Menu, caplog: pytest.LogCaptureFixture, result: Signature, admitted: bool
+) -> None:
+    caplog.set_level(logging.DEBUG, "acb.services")
+    menu.checker.result, menu.checker.admitted = result, admitted
+    register(menu, login_data())
+    assert menu.checker.checked == 1
+    [record] = [r for r in caplog.records if "signature" in r.getMessage()]
+    assert f"signature: {result}" in record.getMessage()
+    assert ("refused" in record.getMessage()) == (not admitted)
+    assert "expired" not in caplog.text
+    assert "another name" not in caplog.text
+
+
+def test_an_expired_ticket_is_logged(menu: Menu, caplog: pytest.LogCaptureFixture) -> None:
+    register(menu, login_data(expires=datetime.now(UTC) + timedelta(minutes=5)))
+    assert "expired" not in caplog.text
+    register(menu, login_data(expires=datetime.now(UTC) - timedelta(minutes=5)))
+    assert "expired" in caplog.text
+
+
+def test_a_ticket_of_somebody_else_is_logged(menu: Menu, caplog: pytest.LogCaptureFixture) -> None:
+    register(menu, login_data("testplayer2"))
+    assert "another name" in caplog.text
+    assert "testplayer2" not in caplog.text  # it is in the body of the call
+
+
+@pytest.mark.parametrize("name", ["", "testplayer1234567", "test\x1bplayer"])
+def test_a_ticket_with_an_impossible_name_is_refused(
+    menu: Menu, caplog: pytest.LogCaptureFixture, name: str
+) -> None:
+    register(menu, login_data(name))
+    assert menu.checker.checked == 0
+    assert "refused" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "login", [AnyValue("", b""), AnyValue("Other", b"abc"), AnyValue("SonyNPTicket", b"abc")]
+)
+def test_registration_without_a_readable_ticket(
+    menu: Menu, caplog: pytest.LogCaptureFixture, login: AnyValue
+) -> None:
+    register(menu, login)
+    assert menu.checker.checked == 0
+    assert f"{len(login.contents)} bytes" in caplog.text
+
+
+# The settings archive
+
+
+@pytest.mark.parametrize("name", [ARCHIVE, ARCHIVE.lower()])
+def test_the_listed_size_is_what_is_served(menu: Menu, name: str) -> None:
+    listing = menu.ask(
+        GetFileListOnGameStorage(max_elements=50, name=name), GetFileListOnGameStorageReply
+    )
+    assert listing.files == [GameFile(name=name, size=len(CONTENTS))]
+    assert menu.caller.session.build is v1_00.BUILD
+    menu.caller.session.build = None
+    item = menu.ask(GetItem(name=name), GetItemReply)
+    assert item == GetItemReply(contents=CONTENTS, success=True)
+    assert menu.caller.session.build is v1_00.BUILD
+
+
+@pytest.mark.parametrize("most", [0, 1])
+def test_a_limit_of_0_is_none(menu: Menu, most: int) -> None:
+    request = GetFileListOnGameStorage(max_elements=most, name=ARCHIVE)
+    assert len(menu.ask(request, GetFileListOnGameStorageReply).files) == 1
+
+
+def test_an_unknown_settings_archive(menu: Menu, caplog: pytest.LogCaptureFixture) -> None:
+    menu.caller.session.build = v1_00.BUILD
+    listing = menu.ask(
+        GetFileListOnGameStorage(max_elements=50, name=UNKNOWN_ARCHIVE),
+        GetFileListOnGameStorageReply,
+    )
+    assert listing.files == [GameFile(name=UNKNOWN_ARCHIVE, size=0)]
+    assert menu.caller.session.build is None
+    assert_an_error_names(caplog, UNKNOWN_ARCHIVE)
+    caplog.clear()
+    assert menu.refusal(GetItem(name=UNKNOWN_ARCHIVE)) == DENIED
+    assert_an_error_names(caplog, UNKNOWN_ARCHIVE)
+
+
+def assert_an_error_names(caplog: pytest.LogCaptureFixture, name: str) -> None:
+    [record] = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert name in record.getMessage()
+
+
+@pytest.mark.parametrize("name", ["", "other.cxb", "gamesettings_x.txt", "../secrets"])
+def test_any_other_file_is_empty(menu: Menu, name: str) -> None:
+    menu.caller.session.build = v1_00.BUILD
+    listing = menu.ask(
+        GetFileListOnGameStorage(max_elements=50, name=name), GetFileListOnGameStorageReply
+    )
+    assert listing.files == [GameFile(name=name, size=0)]
+    assert menu.ask(GetItem(name=name), GetItemReply) == GetItemReply(contents=b"", success=True)
+    assert menu.caller.session.build is v1_00.BUILD
+
+
+# News
+
+
+def test_the_news_channel(menu: Menu) -> None:
+    principal = menu.sign_in()
+    assert menu.ask(GetNewsChannel(), GetNewsChannelReply).channel == NewsChannel(
+        gathering=Gathering(
+            id=2,
+            owner_principal=principal,
+            host_principal=0,
+            min_participants=0,
+            max_participants=64,
+            participation_policy=9,
+            unknown_policy_argument=0,
+            unknown_flags=1,
+            unknown_state=0,
+            description="Description",
+        ),
+        name="Name",
+        class_name="UbiNews",
+        locale="en-US",
+        subscribable=False,
+    )
+
+
+def test_there_is_no_maintenance(menu: Menu) -> None:
+    request = GetChannelsByTypes(types=["Maintenance"], range=ResultRange(offset=0, size=1))
+    assert menu.ask(request, GetChannelsByTypesReply).channels == []
+
+
+def headers(menu: Menu, recipient: int, kind: int, offset: int, size: int) -> list[NewsHeader]:
+    request = GetNewsHeaders(
+        recipient=NewsRecipient(id=recipient, recipient_type=kind),
+        range=ResultRange(offset=offset, size=size),
+    )
+    return menu.ask(request, GetNewsHeadersReply).headers
+
+
+def test_the_one_news_item(menu: Menu) -> None:
+    principal = menu.sign_in()
+    recipient = NewsRecipient(id=2, recipient_type=2)
+    assert menu.ask(GetNumberOfNews(recipient=recipient), GetNumberOfNewsReply).count == 1
+    [header] = headers(menu, 2, 2, 0, 10)
+    values = {
+        "id": 1,
+        "recipient_id": 2,
+        "recipient_type": 2,
+        "parent_id": 0,
+        "sender_principal": principal,
+        "life_time": 0,
+        "flags": 0,
+        "text": "Welcome to Ubisoft news channel",
+        "publisher_name": "Ubisoft",
+        "link": "This server publishes no news link.",
+    }
+    assert header == NewsHeader(published=header.published, **values)
+    assert_a_day_old(header.published)
+    [message] = menu.ask(GetNewsMessages(ids=[7, 1, 1, 0]), GetNewsMessagesReply).messages
+    assert message == NewsMessage(
+        published=message.published, body="Welcome to Ubisoft news channel", **values
+    )
+    assert_a_day_old(message.published)
+
+
+def assert_a_day_old(published: Moment) -> None:
+    when = published.to_datetime()
+    assert when is not None
+    age = datetime.now(UTC) - when
+    assert timedelta(days=1) <= age < timedelta(days=1, minutes=1)
+
+
+@pytest.mark.parametrize(("recipient", "kind"), [(1, 2), (2, 1), (0, 0)])
+def test_no_news_for_anybody_else(menu: Menu, recipient: int, kind: int) -> None:
+    request = GetNumberOfNews(recipient=NewsRecipient(id=recipient, recipient_type=kind))
+    assert menu.ask(request, GetNumberOfNewsReply).count == 0
+    assert headers(menu, recipient, kind, 0, 10) == []
+
+
+def test_the_range_of_the_news(menu: Menu) -> None:
+    assert len(headers(menu, 2, 2, 0, 1)) == 1
+    assert headers(menu, 2, 2, 0, 0) == []
+    assert headers(menu, 2, 2, 1, 10) == []
+    assert menu.ask(GetNewsMessages(ids=[2]), GetNewsMessagesReply).messages == []
+
+
+# Players
+
+
+def number(value: int) -> StatValue:
+    return StatValue(int32=value, int64=0, double_bits=0, string="", type_tag=1)
+
+
+def test_the_statistics_mirror_the_request(menu: Menu) -> None:
+    principal = menu.sign_in()
+    queries = [StatQuery(statistic=1, parts=[2, 1]), StatQuery(statistic=11, parts=[5, 1])]
+    before = datetime.now(UTC).replace(microsecond=0)
+    [player] = menu.ask(
+        ReadPlayerStats(queries=queries, players=["testplayer1"]), ReadPlayerStatsReply
+    ).containers
+    assert (player.principal, player.player_name) == (principal, "testplayer1")
+    assert [entry.statistic for entry in player.statistics] == [1, 11]
+
+    def part(which: int, value: int, policy: int) -> StatPart:
+        return StatPart(
+            part=which,
+            value=number(value),
+            write_policy=policy,
+            value2=number(0),
+            value3=number(0),
+        )
+
+    assert player.statistics[0].parts == [part(2, 0, 0), part(1, 1000, 0)]
+    assert player.statistics[1].parts == [part(5, 0, 2), part(1, 0, 2)]
+    for entry_ in player.statistics:
+        assert (entry_.rank, entry_.ratio) == (0, 0.0)
+        when = entry_.updated.to_datetime()
+        assert when is not None
+        assert before <= when <= datetime.now(UTC)
+
+
+def test_statistics_for_nobody_are_the_callers(menu: Menu) -> None:
+    principal = menu.sign_in()
+    request = ReadPlayerStats(queries=[StatQuery(statistic=1, parts=[1])])
+    [player] = menu.ask(request, ReadPlayerStatsReply).containers
+    assert (player.principal, player.player_name) == (principal, "testplayer1")
+    assert player.statistics[0].parts[0].value == number(1000)
+
+
+def test_statistics_of_others(menu: Menu) -> None:
+    other = menu.sign_in("testplayer2")
+    menu.sign_in("testplayer1")
+    request = ReadPlayerStats(
+        queries=[StatQuery(statistic=1, parts=[1])], players=["testplayer2", "testplayer3"]
+    )
+    known, unknown = menu.ask(request, ReadPlayerStatsReply).containers
+    assert (known.principal, known.player_name) == (other, "testplayer2")
+    assert known.statistics[0].parts[0].value == number(1000)
+    assert (unknown.principal, unknown.player_name) == (0, "testplayer3")
+    assert unknown.statistics[0].parts[0].value == number(0)
+    assert menu.database.players.principal_of("testplayer3") is None  # asking makes no player
+
+
+def test_a_part_or_a_value_with_its_top_bit_set(menu: Menu) -> None:
+    """Both are signed in the reply, and as many bits as in the request and in the settings."""
+    menu.database.players.principal_for("testplayer1", starting_xp=0xFFFF_FFFE)
+    menu.sign_in()
+    request = ReadPlayerStats(queries=[StatQuery(statistic=1, parts=[1, 200])])
+    [player] = menu.ask(request, ReadPlayerStatsReply).containers
+    first, second = player.statistics[0].parts
+    assert first.value == number(-2)
+    assert second.part == 200 - 256
+
+
+def test_too_many_statistics_are_refused(menu: Menu) -> None:
+    query = StatQuery(statistic=1, parts=[1])
+    for request in (
+        ReadPlayerStats(queries=[query], players=["a"] * 65),
+        ReadPlayerStats(queries=[query] * 257),
+        ReadPlayerStats(queries=[StatQuery(statistic=1, parts=[1] * 257)]),
+    ):
+        assert menu.refusal(request) == DENIED
+
+
+def test_identities(menu: Menu) -> None:
+    first = menu.sign_in("testplayer123456")
+    second = menu.sign_in("testplayer2")
+    reply = menu.ask(LookupSceNpIds(pids=[second, 5, first, 0]), LookupSceNpIdsReply)
+    assert reply.npids == {
+        second: b"testplayer2" + bytes(25),
+        first: b"testplayer123456" + bytes(20),
+    }
+    assert list(reply.npids) == [second, first]
+
+
+def test_the_callers_own_identity_needs_no_database(menu: Menu) -> None:
+    menu.caller.principal, menu.caller.name = 70000, "testplayer1"
+    reply = menu.ask(LookupSceNpIds(pids=[70000]), LookupSceNpIdsReply)
+    assert reply.npids == {70000: b"testplayer1".ljust(36, b"\0")}
+
+
+# The lobby
+
+
+def test_the_calls_with_nothing_to_tell(menu: Menu) -> None:
+    assert menu.ask(SetLocaleCode(locale_code="en-US"), SetLocaleCodeReply).encode() == b""
+    assert menu.ask(GetPrivileges(locale_code="en-US"), GetPrivilegesReply).privileges == []
+    assert menu.ask(GetRewards(count=10, culture_name="en-US"), GetRewardsReply).rewards == []
+    contacts = RetrieveGameSessionFromContact(session_type=1, names=["testplayer2"])
+    assert menu.ask(contacts, RetrieveGameSessionFromContactReply).contacts == []
+
+
+def test_telemetry_is_wanted(menu: Menu) -> None:
+    assert menu.ask(GetTagConfiguration(pid="65536"), GetTagConfigurationReply).is_vip is True
+
+
+# The Ubisoft account
+
+
+def test_nobody_has_an_account(menu: Menu) -> None:
+    menu.sign_in()
+    reply = menu.ask(GetAccount(), GetAccountReply)
+    account_id = "00010000-0000-4000-8000-000000010000"
+    assert reply == GetAccountReply(account=UbiAccount(account_id=account_id), exists=False)
+
+
+def test_a_client_that_is_not_signed_in_gets_an_account_too(menu: Menu) -> None:
+    account = menu.ask(GetAccount(), GetAccountReply).account
+    assert account.account_id == "00000000-0000-4000-8000-000000000000"
+
+
+def test_signing_in_to_an_account_is_refused(menu: Menu) -> None:
+    assert menu.refusal(LinkAccount(login="testplayer1", password="invented1")) == 0x80090004
+
+
+def test_an_account_cannot_be_made_yet(menu: Menu) -> None:
+    form = UbiAccount(username="testplayer1", password="invented1", email="a@example.invalid")
+    reply = menu.ask(CreateAccount(account=form), CreateAccountReply)
+    assert reply.account == UbiAccount()
+    assert [problem.code for problem in reply.problems] == [5]
+    assert all(problem.description for problem in reply.problems)
+
+
+@pytest.mark.parametrize("privacy", ["", " \r\n", "\0", "\0 "])
+def test_the_privacy_statement_is_never_empty(privacy: str) -> None:
+    text = "This server publishes no privacy statement."
+    reply = Menu(privacy).ask(GetTOS(country_code="US", language="en"), GetTOSReply)
+    assert reply == GetTOSReply(locale_code=text, content=text, storing_info_question=text)
+
+
+def test_the_privacy_statement_is_sent_three_times() -> None:
+    reply = Menu("\nWe keep “nothing”.\n").ask(GetTOS(), GetTOSReply)
+    # The bytes of UTF-8, as the Go server sends them; a `String` reads them as Latin-1.
+    text = "We keep “nothing”.".encode().decode("latin-1")
+    assert reply == GetTOSReply(locale_code=text, content=text, storing_info_question=text)
+
+
+def test_a_privacy_statement_that_does_not_fit_is_found_at_the_start() -> None:
+    Menu("a" * 65534).ask(GetTOS(), GetTOSReply)
+    with pytest.raises(ValueError, match="65535"):
+        Menu("a" * 65535)
+
+
+def test_names_and_addresses_are_free(menu: Menu) -> None:
+    name = menu.ask(ValidateUsername(username="testplayer1"), ValidateUsernameReply)
+    assert name == ValidateUsernameReply(suggestions=[], problems=[])
+    assert menu.ask(ValidateEmail(email="a@example.invalid"), ValidateEmailReply).problems == []
+    assert menu.ask(GetCountryList(unknown_text="en"), GetCountryListReply).countries == []
+
+
+@pytest.mark.parametrize(
+    ("password", "username", "codes"),
+    [
+        ("my-TestPlayer1-word", "testplayer1", [7]),
+        ("invented1", "testplayer1", []),
+        ("invented1", "", []),
+    ],
+)
+def test_a_password_must_not_hold_the_name(
+    menu: Menu, password: str, username: str, codes: list[int]
+) -> None:
+    request = ValidatePassword(password=password, username=username)
+    problems = menu.ask(request, ValidatePasswordReply).problems
+    assert [problem.code for problem in problems] == codes
+    assert all(problem.description for problem in problems)

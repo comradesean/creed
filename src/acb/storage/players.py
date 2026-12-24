@@ -46,6 +46,13 @@ class Players:
                 self._statistics.start(principal, starting_xp)
             return int(principal)
 
+    def principal_of(self, name: str) -> int | None:
+        """The number of a player who has one. Unlike `principal_for` it makes nobody up."""
+        found = self._connection.execute(
+            "SELECT principal FROM players WHERE name = ?", (name,)
+        ).fetchone()
+        return None if found is None else int(found[0])
+
     def name_of(self, principal: int) -> str | None:
         found = self._connection.execute(
             "SELECT name FROM players WHERE principal = ?", (principal,)

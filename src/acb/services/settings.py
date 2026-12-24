@@ -1,0 +1,58 @@
+"""Protocols 0x71 and 0x18: the settings archive, first its size and then its contents.
+
+The name of the archive is what tells the versions of the game apart.
+"""
+
+import logging
+from collections.abc import Mapping
+
+from acb.builds.all import build_for_archive
+from acb.messages.game_info import (
+    GameFile,
+    GetFileListOnGameStorage,
+    GetFileListOnGameStorageReply,
+)
+from acb.messages.persistent_store import GetItem, GetItemReply
+from acb.services.caller import Caller
+from acb.services.dispatcher import ACCESS_DENIED, CallRefused, Service, handles
+
+_log = logging.getLogger("acb.services")
+
+
+class SettingsService(Service):
+    def __init__(self, archives: Mapping[str, bytes]) -> None:
+        self._archives = {name.lower(): contents for name, contents in archives.items()}
+
+    @handles(GetFileListOnGameStorage)
+    def file_list(
+        self, request: GetFileListOnGameStorage, caller: Caller
+    ) -> GetFileListOnGameStorageReply:
+        """An unknown file is listed with the size it will be served with, which is 0."""
+        contents = self._find(request.name, caller) or b""
+        files = [GameFile(name=request.name, size=len(contents))]
+        return GetFileListOnGameStorageReply(files=files[: request.max_elements or None])
+
+    @handles(GetItem)
+    def item(self, request: GetItem, caller: Caller) -> GetItemReply:
+        """An unknown version is refused and not given another version's archive, which would
+        hide that it is unknown."""
+        contents = self._find(request.name, caller)
+        if contents is None and _is_settings_archive(request.name):
+            raise CallRefused(ACCESS_DENIED)
+        return GetItemReply(contents=contents or b"", success=True)
+
+    def _find(self, name: str, caller: Caller) -> bytes | None:
+        """The archive of this name, if it is one. It also says which version the caller is."""
+        if not _is_settings_archive(name):
+            _log.warning("%s asks for the unknown file %r", caller, name)
+            return None
+        caller.session.build = build_for_archive(name)
+        contents = self._archives.get(name.lower())
+        if contents is None:
+            _log.error("%s asks for the settings archive %r, which is not here", caller, name)
+        return contents
+
+
+def _is_settings_archive(name: str) -> bool:
+    lower = name.lower()
+    return lower.startswith("gamesettings_") and lower.endswith(".cxb")
