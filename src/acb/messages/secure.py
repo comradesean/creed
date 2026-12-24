@@ -6,7 +6,10 @@ A client publishes the addresses that peers can reach it on, and learns the one 
 from acb.rmc import Protocol, Reply, Request
 from acb.wire import U32, AnyData, List, StationUrl
 
-_DECODER = "Register reply decoder UPlayBrowser.ppu.elf 0x2eddf0"
+_DECODER = (
+    "Register reply decoder UPlayBrowser.ppu.elf 1.0 0x2eddf0; "
+    "RegisterEx reply in capture 20260811-170559-rdv"
+)
 
 
 class Register(Request, protocol=Protocol.SECURE, method=1):
@@ -14,16 +17,19 @@ class Register(Request, protocol=Protocol.SECURE, method=1):
 
     urls = List(
         StationUrl,
-        evidence="caller UPlayBrowser.ppu.elf 0x2d0fcc; internal/services/secure.go",
+        evidence=(
+            "UPlayBrowser.ppu.elf 1.0 0x2d0fcc calls it or RegisterEx; internal/services/secure.go"
+        ),
         meaning="hypothesis",
     )
 
 
 class RegisterReply(Reply, to=Register):
     result = U32(evidence=_DECODER)
-    #: Becomes the client's RVCID. At 0 the client never attempts NAT traversal.
+    #: Must not be 0: it becomes the RVCID, and at 0 NAT traversal is never attempted.
     connection_id = U32(evidence=_DECODER)
-    #: The client's own URL with the observed address and port. It needs a `stream`.
+    #: The client's own URL with only address and port corrected, as peers use the rest
+    #: as sent. Without a `stream` no peer can reach it.
     public_url = StationUrl(evidence=_DECODER)
 
 

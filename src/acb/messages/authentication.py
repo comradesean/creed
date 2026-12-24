@@ -8,8 +8,8 @@ from acb.wire import U8, U32, AnyData, Buffer, List, StationUrl, String
 
 _LOGIN = "Login marshaller 0x141fd18"
 _LOGIN_EX = "LoginEx marshaller 0x141f8e8"
-_REPLY = "UPlayBrowser.ppu.elf 0x44ad84"
-_CONNECTION = "RVConnectionData decoder 0x141d3c4"
+_REPLY = "UPlayBrowser.ppu.elf 1.0 0x44ad84; Login reply in capture 20260811-164152-auth"
+_CONNECTION = "RVConnectionData decoder 0x141d3c4; Login reply in capture 20260811-164152-auth"
 
 
 class Login(Request, protocol=Protocol.AUTHENTICATION, method=1):
@@ -25,15 +25,23 @@ class LoginReply(Reply, to=Login):
     ticket = Buffer(evidence=f"{_REPLY}; the game reserves 1024 bytes at 0x13f146c")
     #: Where the secure server is.
     connection_url = StationUrl(evidence=_CONNECTION)
-    special_protocols = List(U8, evidence=_CONNECTION)
-    special_protocol_url = String(evidence=_CONNECTION)
+    special_protocols = List(U8, evidence=_CONNECTION, meaning="hypothesis")
+    special_protocol_url = String(evidence=_CONNECTION, meaning="hypothesis")
     #: Has to be there; nothing reads it.
-    return_message = String(evidence="reader 0x1ae783c")
+    return_message = String(
+        evidence="reader 0x1ae783c; Login reply in capture 20260811-164152-auth",
+        meaning="hypothesis",
+    )
 
 
 class LoginEx(Login, protocol=Protocol.AUTHENTICATION, method=2):
-    """The 1.0 game never sends it: the branch at 0x13fa8a4 always takes `Login`."""
+    """The 1.0 game never sends it: the branch at 0x13fa8a4 always takes `Login`.
 
+    No PSN ticket travels here (see `RegisterEx`), and `UbiAuthenticationLoginCustomData`
+    is dead code.
+    """
+
+    username = String(evidence=_LOGIN_EX)
     custom_data = AnyData(evidence=_LOGIN_EX)
 
 

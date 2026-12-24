@@ -92,3 +92,54 @@ reply has a count of 0. The decoder was identified by its call site only.
 
 `GetItem.always_zero` is 0, `GetFileListOnGameStorage` asks for 0 to 50, a `Privilege` has
 `key` equal to `id`, and a login reply has no special protocols and empty text after them.
+
+### Privileges do not permit online play
+
+`privileges_response` in the `.ksy`: identifier 1 was described as the one that permits online
+play. It does not: `PLAY_ONLINE` is never tested in either program. The entries that gate
+content are 1000 to 1008, and the code that consults them reads booleans out of the local save
+file, not out of this reply. Nothing has been shown to change what the client lets a player do.
+docs/services.md still states the refuted claim ("Cannot be empty", privilege 1 "is what
+permits online play at all").
+
+### The settings archive travels in the GetItem reply
+
+The `.ksy` (`get_item_request`, `game_file`) and docs/field-semantics.md say the archive is
+transferred by `TaskRDV_GetFile` and that `GetItem` is not the real fetch;
+docs/proto-open-questions.md lists that transfer as not described. Settled by the captures: all
+77 `GetItem` requests of the game name a settings archive, and the replies carry it, up to
+510854 bytes. In 273 of 274 replies the length is a size that the file list of the same capture
+gave for that name (capture 20260811-172318-rdv is the first with a reply).
+
+The `.ksy` points that stand: `success` is thrown away, so false does not stop a load, and the
+size in the file list is the gate. A size that differs from what is delivered fails the CRC
+check, which looks like a corrupt archive, so no size may be listed for a file that cannot be
+served. What a nonzero `always_zero` would select was never exercised.
+
+### Names of the account fields
+
+The program holds no names for them; ref/acb-rdv has a `UbiAccount` with these. So they are
+hypotheses, although docs/proto-coverage.md calls them fully understood: it rates what is done
+with the value. Confirmed are `username`, `password`, `email` and `country_code` (a live
+registration sent what was typed, internal/services/ubiaccount.go), `opt_in` and
+`third_party_opt_in` (the two boxes, docs/accounts.md) and `exists` (its consumer). The same
+rule makes hypotheses of the special protocols and `return_message` of the login reply,
+`GetItem.success`, `min_elements` (no code tests it as a window offset) and a privilege's
+`description`.
+
+`exists` false is an ordinary reply, and how the registration screens are reached. It was once
+recorded as "must be true". docs/field-semantics.md still says that what false does is unknown:
+it read only the multiplayer program, and the consumer is UPlayBrowser.ppu.elf 1.0 `0x13bb0c`.
+
+### Other warnings of the `.ksy`
+
+- Login: `UbiAuthenticationLoginCustomData` is dead code (no pointer to the class name in the
+  data), and the PSN ticket does not travel on login but on `RegisterEx`. `return_message` was
+  once called a server build the client does not require; it must be there, but is not read.
+  `RVConnectionData` (0x141d3c4) has exactly three fields, and each special protocol is one byte.
+- Register reply: the URL carries what the client chose (`prudp`, `sid`, `stream`), which a
+  peer uses as sent, so only address and port are corrected. Without `stream` it means stream
+  0, which is no transport. A random connection identifier has to reject 0.
+- Station URLs: unrecognised keys must survive, as the URL is passed on to peers, and a wrong
+  or missing key fails silently. `type=3` (public and behind NAT) on the observed address is
+  not a defect, although it was once recorded as one.

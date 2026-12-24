@@ -28,7 +28,7 @@ class Privilege(Record):
     key = U32(evidence=_REPLY)
     #: A `PrivilegeKey`, or a number we have no name for.
     id = U32(evidence=f"{_REPLY}; KeyIDs at 0x2234b08")
-    description = String(evidence=f"{_REPLY}; nothing displays it")
+    description = String(evidence=f"{_REPLY}; nothing displays it", meaning="hypothesis")
 
 
 class GetPrivileges(Request, protocol=Protocol.PRIVILEGES, method=1):
@@ -38,6 +38,10 @@ class GetPrivileges(Request, protocol=Protocol.PRIVILEGES, method=1):
 
 
 class GetPrivilegesReply(Reply, to=GetPrivileges):
+    """Nothing shows that it changes what a player can do: PLAY_ONLINE (1) is never tested,
+    and the gates of 1000-1008 read the local save file, not this reply.
+    """
+
     privileges = List(Privilege, evidence=_REPLY)
 
 
