@@ -224,17 +224,22 @@ class Replay:
 
     def __iter__(self) -> Iterator[Call]:
         for record in self._records:
-            try:
-                packets = split(record.data)
-            except DecodeError:
-                self._report(Cause.BAD_PACKET, record, len(record.data))
-                continue
-            for packet, raw in packets:
+            for packet, raw in self._split(record):
                 yield from self._packet(record, packet, raw)
         for ports in list(self._orders):
             yield from self._give_up(ports)
         for ports in list(self._streams):
             self._close(ports, Cause.UNFINISHED)
+
+    def _split(self, record: Datagram) -> Iterator[tuple[Packet, bytes]]:
+        """The packets of a datagram. What cannot be read at its end is reported."""
+        used = 0
+        try:
+            for packet, raw in split(record.data):
+                used += len(raw)
+                yield packet, raw
+        except DecodeError:
+            self._report(Cause.BAD_PACKET, record, len(record.data) - used)
 
     def _report(self, cause: Cause, record: Datagram, size: int) -> None:
         self.problems.append(Problem(cause, record.direction, record.peer, size))

@@ -390,6 +390,13 @@ def test_bad_packets_are_reported() -> None:
     assert rebuild([wrong_sum]) == ([REPLY], [Cause.BAD_CHECKSUM])  # still used
     short = Datagram(0, IN, "peer:1", good.data[:-3])
     assert rebuild([short]) == ([], [Cause.BAD_PACKET])
+
+
+def test_the_packets_before_a_bad_tail_are_used() -> None:
+    good, tail = packet(IN, REQUEST.encode()), packet(IN, REPLY.encode(), sequence=2).data[:-3]
+    replay = Replay([Datagram(0, IN, "peer:1", good.data + tail)])
+    assert [call.envelope for call in replay] == [REQUEST]
+    assert [(p.cause, p.size) for p in replay.problems] == [(Cause.BAD_PACKET, len(tail))]
     no_method = struct.pack("<IB", 1, 0x8B)  # a request that stops after its protocol
     assert rebuild([packet(IN, no_method)]) == ([], [Cause.BAD_CALL])
 
@@ -461,6 +468,15 @@ def test_decode_lists_the_calls(tmp_path: Path, capsys: pytest.CaptureFixture[st
     assert "reply" in listed[1] and listed[1].endswith(b"result".hex())
     assert "private" in output.err
     assert "problem: inbound peer:1: unfinished" in output.err
+
+
+def test_the_help_of_decode_says_that_it_prints_private_contents(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit):
+        main(["decode", "--help"])
+    shown = " ".join(capsys.readouterr().out.split())
+    assert "prints private contents: names, tickets and passwords" in shown
 
 
 def test_all_captures(captured_files: list["Replayed"]) -> None:

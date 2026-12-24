@@ -5,7 +5,7 @@ import zlib
 
 import pytest
 
-from acb.prudp import Flag, Packet, PacketType, VPort, checksum, split, unseal
+from acb.prudp import MAX_INFLATED, Flag, Packet, PacketType, VPort, checksum, split, unseal
 from acb.wire import DecodeError
 
 SECURE = 3
@@ -58,7 +58,7 @@ def build(
 
 
 def one(datagram: bytes) -> Packet:
-    packets = split(datagram)
+    packets = list(split(datagram))
     assert len(packets) == 1
     assert packets[0][1] == datagram
     return packets[0][0]
@@ -69,6 +69,15 @@ def test_checksum_base() -> None:
     assert checksum(bytes([CLIENT])) == (CLIENT + 0x94) & 0xFF
     for stream in (1, 2, NAT, 8):
         assert checksum(bytes([stream << 4])) == stream << 4
+
+
+@pytest.mark.parametrize(
+    "packet", ["3f3120000000000000000000000024", "3e3120000000000000000000000023"]
+)
+def test_checksum_of_what_the_console_sent(packet: str) -> None:
+    """realSyn and realSynTracking of internal/gateway/handshake_test.go: captured packets."""
+    raw = bytes.fromhex(packet)
+    assert checksum(raw[:-1]) == raw[-1]
 
 
 def test_checksum_sums_words_then_the_bytes_left_over() -> None:
@@ -168,11 +177,18 @@ def test_data_uncompressed() -> None:
     assert unseal(packet) == b"\x01\x02\x03\x04"
 
 
-def test_a_payload_longer_than_the_first_key_stream() -> None:
-    payload = bytes(range(256)) * 20
-    for length in (len(payload), 10, len(payload)):
+def test_payloads_of_any_size_are_decrypted() -> None:
+    payload = bytes(range(256)) * 256
+    for length in (0xFFFF - 1, 10, 5000):  # the first is all that a size field can say
         packet = one(build(PacketType.DATA, rc4(b"\x00" + payload[:length])))
         assert unseal(packet) == payload[:length]
+
+
+def test_a_payload_too_long_to_decrypt_is_a_decode_error() -> None:
+    """No datagram is as long, but a capture file could claim one."""
+    packet = one(build(PacketType.DATA, bytes(0x10000), flags=Flag(0)))
+    with pytest.raises(DecodeError, match="65536 bytes"):
+        unseal(packet)
 
 
 def test_an_unencrypted_stream_is_still_decompressed() -> None:
@@ -197,11 +213,11 @@ def test_nat_stream_is_not_transformed() -> None:
 
 def test_two_packets_in_one_datagram() -> None:
     parts = [build(PacketType.DATA, rc4(bytes([0, i])), sequence=i) for i in range(3)]
-    found = split(b"".join(parts))
+    found = list(split(b"".join(parts)))
     assert [raw for _, raw in found] == parts
     assert [packet.sequence for packet, _ in found] == [0, 1, 2]
     assert [unseal(packet) for packet, _ in found] == [b"\x00", b"\x01", b"\x02"]
-    assert split(b"") == []
+    assert list(split(b"")) == []
 
 
 def test_payload_without_a_size_runs_to_the_checksum() -> None:
@@ -214,13 +230,16 @@ def test_a_cut_packet_is_a_decode_error(kind: PacketType) -> None:
     raw = build(kind, b"abc")
     for length in range(1, len(raw)):
         with pytest.raises(DecodeError):
-            split(raw[:length])
+            list(split(raw[:length]))
 
 
-def test_a_cut_second_packet_is_a_decode_error() -> None:
+def test_the_packets_before_a_bad_one_are_kept() -> None:
+    """As the Go server keeps them."""
     raw = build(PacketType.PING)
+    packets = split(raw + raw + raw[:-1])
+    assert [next(packets)[1], next(packets)[1]] == [raw, raw]
     with pytest.raises(DecodeError):
-        split(raw + raw[:-1])
+        next(packets)
 
 
 @pytest.mark.parametrize(
@@ -242,10 +261,31 @@ def test_data_after_the_zlib_stream_is_ignored() -> None:
     assert unseal(packet) == b"whole"
 
 
-def test_decompressed_output_is_limited_to_one_mib() -> None:
-    limit = 1 << 20
-    fits = one(build(PacketType.DATA, rc4(b"\x01" + zlib.compress(bytes(limit)))))
-    assert len(unseal(fits)) == limit
-    over = one(build(PacketType.DATA, rc4(b"\x01" + zlib.compress(bytes(limit + 1)))))
-    with pytest.raises(DecodeError):
+def test_decompressed_output_is_limited() -> None:
+    assert MAX_INFLATED == 8192
+    fits = one(build(PacketType.DATA, rc4(b"\x01" + zlib.compress(bytes(MAX_INFLATED)))))
+    assert unseal(fits) == bytes(MAX_INFLATED)
+    over = one(build(PacketType.DATA, rc4(b"\x01" + zlib.compress(bytes(MAX_INFLATED + 1)))))
+    with pytest.raises(DecodeError, match="more than 8192 bytes"):
         unseal(over)
+
+
+def test_a_bomb_is_not_inflated(monkeypatch: pytest.MonkeyPatch) -> None:
+    bomb = one(build(PacketType.DATA, rc4(b"\x01" + zlib.compress(bytes(1 << 20), 9))))
+    assert len(bomb.raw_payload) < 1100
+    inflated = []
+
+    class Watched:
+        def __init__(self) -> None:
+            self._stream = zlib_decompressobj()
+
+        def decompress(self, data: bytes, limit: int = 0) -> bytes:
+            plain = self._stream.decompress(data, limit)
+            inflated.append(len(plain))
+            return plain
+
+    zlib_decompressobj = zlib.decompressobj
+    monkeypatch.setattr(zlib, "decompressobj", Watched)
+    with pytest.raises(DecodeError, match="more than 8192 bytes"):
+        unseal(bomb)
+    assert inflated == [MAX_INFLATED + 1]

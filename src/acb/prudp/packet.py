@@ -21,6 +21,7 @@ Addresses are in the 1.0 multiplayer program; docs/transport.md has what they sh
 """
 
 import zlib
+from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import IntEnum, IntFlag
 from typing import Self
@@ -30,8 +31,10 @@ from acb.wire import DecodeError, Reader
 _SECURE_STREAM = 3  # RVSec, which carries the calls and alone is encrypted
 _NAT_STREAM = 5
 _CHECKSUM_BASE = sum(b"HgBfd54p") & 0xFF  # the title's access key
-_RC4_KEY = b"CD&ML"
-_MAX_PAYLOAD = 1 << 20  # our limit on decompressed output, so a small packet stays small
+
+#: Our limit on an inflated payload: `unseal` refuses more, so a sender must not compress more
+#: into one packet. The largest in our captures has 963 bytes, where long messages are cut.
+MAX_INFLATED = 8192
 
 
 class PacketType(IntEnum):
@@ -89,34 +92,32 @@ class Packet:
         return f"Packet({shown}, raw_payload=<{len(self.raw_payload)} bytes>)"
 
 
-def split(datagram: bytes) -> list[tuple[Packet, bytes]]:
-    """Every packet in a datagram, each with its own bytes."""
+def split(datagram: bytes) -> Iterator[tuple[Packet, bytes]]:
+    """Each packet in a datagram, with its own bytes.
+
+    A packet that cannot be read raises `DecodeError` when its turn comes, after the good ones
+    before it: use those, as the Go server does. What follows the bad one cannot be found.
+    """
     reader = Reader(datagram)
-    packets = []
     while reader.remaining:
         start = len(datagram) - reader.remaining
         packet = _read_packet(reader)
-        packets.append((packet, datagram[start : len(datagram) - reader.remaining]))
-    return packets
-
-
-def _read_int(reader: Reader, size: int) -> int:
-    return int.from_bytes(reader.take(size), "little")
+        yield packet, datagram[start : len(datagram) - reader.remaining]
 
 
 def _read_packet(reader: Reader) -> Packet:
-    source = VPort.from_byte(_read_int(reader, 1))
-    dest = VPort.from_byte(_read_int(reader, 1))
-    type_and_flags = _read_int(reader, 1)
+    source = VPort.from_byte(reader.take_int(1))
+    dest = VPort.from_byte(reader.take_int(1))
+    type_and_flags = reader.take_int(1)
     kind = PacketType(type_and_flags & 0x07)
     flags = Flag(type_and_flags >> 3)
-    session_id = _read_int(reader, 1)
-    signature = _read_int(reader, 4)
-    sequence = _read_int(reader, 2)
+    session_id = reader.take_int(1)
+    signature = reader.take_int(4)
+    sequence = reader.take_int(2)
     handshake = kind in (PacketType.SYN, PacketType.CONNECT)
-    connection_signature = _read_int(reader, 4) if handshake else 0
-    part = _read_int(reader, 1) if kind == PacketType.DATA else 0
-    size = _read_int(reader, 2) if Flag.HAS_SIZE in flags else reader.remaining - 1
+    connection_signature = reader.take_int(4) if handshake else 0
+    part = reader.take_int(1) if kind == PacketType.DATA else 0
+    size = reader.take_int(2) if Flag.HAS_SIZE in flags else reader.remaining - 1
     return Packet(
         source,
         dest,
@@ -128,7 +129,7 @@ def _read_packet(reader: Reader) -> Packet:
         connection_signature,
         part,
         raw_payload=reader.take(size),
-        checksum=_read_int(reader, 1),
+        checksum=reader.take_int(1),
     )
 
 
@@ -147,35 +148,32 @@ def checksum(data: bytes) -> int:
     return (folded + sum(data[whole:]) + base) & 0xFF
 
 
-class _KeyStream:
-    """The RC4 key stream. Every packet starts it again, so it is kept and only extended."""
-
-    def __init__(self, key: bytes, length: int) -> None:
-        self._box = list(range(256))
-        j = 0
-        for i in range(256):
-            j = (j + self._box[i] + key[i % len(key)]) & 0xFF
-            self._box[i], self._box[j] = self._box[j], self._box[i]
-        self._i = self._j = 0
-        self._stream = bytearray()
-        self._extend(length)
-
-    def _extend(self, length: int) -> None:
-        box, i, j = self._box, self._i, self._j
-        while len(self._stream) < length:
-            i = (i + 1) & 0xFF
-            j = (j + box[i]) & 0xFF
-            box[i], box[j] = box[j], box[i]
-            self._stream.append(box[(box[i] + box[j]) & 0xFF])
-        self._i, self._j = i, j
-
-    def xor(self, data: bytes) -> bytes:
-        self._extend(len(data))
-        mixed = int.from_bytes(data, "little") ^ int.from_bytes(self._stream[: len(data)], "little")
-        return mixed.to_bytes(len(data), "little")
+def _rc4_stream(key: bytes, length: int) -> bytes:
+    box = list(range(256))
+    j = 0
+    for i in range(256):
+        j = (j + box[i] + key[i % len(key)]) & 0xFF
+        box[i], box[j] = box[j], box[i]
+    stream = bytearray()
+    i = j = 0
+    for _ in range(length):
+        i = (i + 1) & 0xFF
+        j = (j + box[i]) & 0xFF
+        box[i], box[j] = box[j], box[i]
+        stream.append(box[(box[i] + box[j]) & 0xFF])
+    return bytes(stream)
 
 
-_KEY_STREAM = _KeyStream(_RC4_KEY, 1024)
+# Every packet starts the RC4 key stream again, so it is made once, for the largest payload
+# that a size field can name.
+_KEY_STREAM = _rc4_stream(b"CD&ML", 0xFFFF)
+
+
+def _decrypt(data: bytes) -> bytes:
+    if len(data) > len(_KEY_STREAM):
+        raise DecodeError(f"an encrypted payload of {len(data)} bytes")
+    mixed = int.from_bytes(data, "little") ^ int.from_bytes(_KEY_STREAM[: len(data)], "little")
+    return mixed.to_bytes(len(data), "little")
 
 
 def unseal(packet: Packet) -> bytes:
@@ -185,7 +183,7 @@ def unseal(packet: Packet) -> bytes:
     if not body or packet.type == PacketType.SYN or packet.source.stream == _NAT_STREAM:
         return body
     if packet.source.stream == _SECURE_STREAM:
-        body = _KEY_STREAM.xor(body)
+        body = _decrypt(body)
     # The first byte is 0 for a stored body, anything else for one zlib stream.
     return _inflate(body[1:]) if body[0] else body[1:]
 
@@ -193,11 +191,11 @@ def unseal(packet: Packet) -> bytes:
 def _inflate(data: bytes) -> bytes:
     stream = zlib.decompressobj()
     try:
-        plain = stream.decompress(data, _MAX_PAYLOAD + 1)
+        plain = stream.decompress(data, MAX_INFLATED + 1)
     except zlib.error as error:
         raise DecodeError(f"bad zlib data: {error}") from error
-    if len(plain) > _MAX_PAYLOAD:
-        raise DecodeError(f"payload decompresses to more than {_MAX_PAYLOAD} bytes")
+    if len(plain) > MAX_INFLATED:
+        raise DecodeError(f"payload decompresses to more than {MAX_INFLATED} bytes")
     # Anything after the end of the stream is ignored, as the Go server does.
     if not stream.eof:
         raise DecodeError("unfinished zlib stream")
