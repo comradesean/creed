@@ -286,9 +286,21 @@ The `.ksy` (end of the `0x78` section) says the return type of method 11 is not 
 docs/uplay.md settles it since: one string.
 
 There is no DDL for `UplayWin`. The names of `Reward` and `Action` follow our Go server and the
-overlay's REST types, `sort_expression` and `culture_name` follow acb-docs' `GetRewards`, and
-`GetUserToken` is an outside name for the method, so they are hypotheses. A static search for
-what `culture_name` carries was made and found nothing (`.ksy`, `get_rewards_request`).
+overlay's REST types, `sort_expression` follows acb-docs' `GetRewards`, and `GetUserToken` is an
+outside name for the method, so they are hypotheses.
+
+### `GetRewards`, settled and open
+
+- **`culture_name` carries a culture code.** All 58 captured requests hold one of the form
+  xx-XX. The `.ksy` (`get_rewards_request`), docs/proto-open-questions.md ("The value it
+  carries was never characterised at all") and docs/proto-coverage.md (`get_rewards_request`)
+  call the value unknown. The name is acb-docs', and the captures bear it out. No capture varies
+  it, and no effect on the reply has been seen.
+- `sort_expression` is "Code" in all 58. It was never varied, so what a server should do with it
+  has not been observed; a live capture with it changed is the next step. A static search for it
+  and for the culture's source found nothing and is exhausted (`.ksy`, `get_rewards_request`).
+  `offset` 0 and `count` 100 are the only values seen.
+- "No arguments" was once recorded from an empty capture of method 11 put to the wrong method.
 
 ### Statistics
 
@@ -297,7 +309,14 @@ docs/field-semantics.md. What a server has to hold to:
 
 - The client requests 27 parts and submits 25: 6 and 7 are asked for and never submitted, 21
   the reverse.
-- The screens add statistics 10 and 11 together for totals and take the larger for records.
+- The screens add statistics 10 and 11 together for totals and take the larger for records. A
+  server that writes one value to both sees lifetime figures doubled.
+- In the client's 100-byte block a part sits in slot `part - 1` below 6 and `part - 4` above 8
+  (`.ksy`, `stat_part`).
+- A kill's score comes from the settings archive, so part 11 depends on the archive served.
+- `write_policy` is read by nothing on the receive path, and every submission call passes a
+  literal, so nothing we send changes it. The DDL names no values for 0 and 2. Submitting the
+  same experience figure twice would settle whether a server should add it.
 - Submitted figures are totals, except experience (statistic 1), which the byte 0 marks as
   believed to be one match's gain. The comment on `sendPlayerStats` in
   internal/services/playerstats.go calls every figure a total.
@@ -309,7 +328,38 @@ The leaderboard addresses in the classes and the `.ksy` are partly the update's:
 read the screens in `mp_scimitar_fin.elf` 01.05, where the menus exist, and the marshallers and
 dispatcher in 1.0.
 
+### Leaderboards
+
+- Methods 4 and 5 both need the rows to be consecutive ranks. For the ME button the first row
+  must be at or above the start of the player's page. A board shorter than a page cannot fill it
+  with real rows; our server pads it, which is its own convention (docs/leaderboards.md).
+- An empty reply to method 5 with count 1, for a player not on the board, is safe.
+- Method 6 was only ever observed with one query. What several would mean for the single
+  `board_total` is not determined. A named player with nothing on the board safely gets no row.
+  Its ranks need not be consecutive, only nonzero; whether the retail service sent ranks within
+  the named set or on the whole board was never observed. A `board_total` of 0 is safe only
+  with no rows.
+
+### Single-player values
+
+`board_id` was only ever 1, and what other values select is not established. No `value_string`
+was seen filled. Only two entries of the recorded body hold data, too few to say which field
+`type_value` selects (docs/proto-open-questions.md). Nothing shows that the 0x6C reading of
+`write_policy` (2 replaces, 0 adds) holds on 0x65.
+
 ### News
+
+- `GetNewsMessages` is issued only by the multiplayer program, once after every
+  `GetNewsHeaders` that returned an item (marshaller `0x13e82f0`).
+- **The PC reference server's header layout is wrong for this game.** It has four `u32`, a
+  string, then three `DateTime`. A reply in that shape is misread from the fifth field on.
+- **`recipient_id` is disputed.** The `.ksy` says the client matches on it, and
+  docs/field-semantics.md rates that high. Neither names the comparing code, and the `.ksy`
+  also says the title menu reads only `text` and `link`. It stays a hypothesis.
+- `parent_id` and `sender_principal` go out as 0, as do `life_time` and `flags`; the title menu
+  accepts that. No consumer of the four was found, and a sweep of the whole program for one
+  was never attempted. Before 2026-08-25 our server sent the caller's principal as the parent.
+- The count's reader `0x2e2a64` is given without a program in docs/field-semantics.md.
 
 An empty feed is an empty list, never an empty title. The `.ksy`, docs/field-semantics.md and
 internal/services/news.go hold the warning that a zero-length string in a text slot crashes the

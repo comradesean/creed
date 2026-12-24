@@ -28,7 +28,7 @@ class NewsHeader(Record):
 
     #: What `GetNewsMessages` asks by.
     id = U32(evidence=f"{_HEADER}; copied out at 0x4c4f80")
-    #: The request's `NewsRecipient`, sent back. No code that compares them was named.
+    #: The request's `NewsRecipient`, sent back. Said to be matched on; no address is given.
     recipient_id = U32(evidence=_HEADER, meaning="hypothesis")
     recipient_type = U32(evidence=_HEADER, meaning="hypothesis")
     #: This name and the three like it are another project's (`UserMessage` of acb-docs).
@@ -49,7 +49,7 @@ class NewsHeader(Record):
 class NewsMessage(NewsHeader):
     """A header with the body after it."""
 
-    #: Seen on the news screen on console; the code that draws it was not found.
+    #: Seen on the news screen on console; its drawing code was not found. Not to be empty.
     body = String(evidence="decoder 0x13e6c14; capture 20260823-101632-rdv")
 
 
@@ -83,7 +83,8 @@ class GetNewsHeadersReply(Reply, to=GetNewsHeaders):
 
 
 class GetNewsMessages(Request, protocol=Protocol.NEWS, method=9):
-    """The client asks only for bodies it does not hold, so the list can be empty."""
+    """Only the multiplayer program asks, once after each `GetNewsHeaders` that returned an
+    item, and only for bodies it does not hold, so the list can be empty."""
 
     #: `NewsHeader.id` values.
     ids = List(
@@ -104,8 +105,11 @@ class GetNumberOfNews(Request, protocol=Protocol.NEWS, method=10):
 
 
 class GetNumberOfNewsReply(Reply, to=GetNumberOfNews):
-    #: With 0 the client never asks for headers (EBOOT 1.0 0x2e2a64).
-    count = U32(evidence="EBOOT 1.0 0x2e2a64; capture 20260811-191544-rdv")
+    #: With 0 the client never asks for headers (0x2e2a64, program not named).
+    count = U32(
+        evidence="dispatcher 0x13e78b4, docs/services.md; read at 0x2e2a64, program not named; "
+        "capture 20260811-191544-rdv"
+    )
 
 
 CALLS = (GetChannelsByTypes, GetNewsHeaders, GetNewsMessages, GetNumberOfNews)

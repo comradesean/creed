@@ -25,7 +25,7 @@ class RewardPlatform(Record):
 class Reward(Record):
     """The game reads the code and the platforms, and nothing else."""
 
-    #: `ACBREWARD02` to `ACBREWARD06` each unlock something in single player.
+    #: `ACBREWARD02` to `ACBREWARD06` are believed to each unlock something in single player.
     code = String(evidence=f"{_REWARD}; EBOOT 1.0 read at 0x45498c")
     name = String(evidence=_REWARD, meaning="hypothesis")
     description = String(evidence=_REWARD, meaning="hypothesis")
@@ -59,7 +59,8 @@ class GetRewards(Request, protocol=Protocol.UPLAY_WIN, method=5):
     offset = U32(evidence=_REWARDS, meaning="hypothesis")
     count = U32(evidence=_REWARDS, meaning="hypothesis")
     sort_expression = String(evidence=_REWARDS, meaning="hypothesis")
-    culture_name = String(evidence=_REWARDS, meaning="hypothesis")
+    #: A culture code of the form xx-XX in every captured request.
+    culture_name = String(evidence=_REWARDS)
 
 
 class GetRewardsReply(Reply, to=GetRewards):
