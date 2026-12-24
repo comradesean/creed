@@ -6,7 +6,8 @@ The field names are not in the program: a name is `confirmed` only where somethi
 what the value is.
 
 Only `GetAccount` is captured. The requests of `CreateAccount`, `LinkAccount`, `GetTOS` and
-`ValidateUsername` are in server logs; those of the rest are read off the overlay's stubs.
+`ValidateUsername` have logged bodies. Those of `ValidatePassword` and `ValidateEmail` were seen
+live through our Go handlers, without a body; `GetCountryList` was never captured or logged.
 Every reply but `GetAccountReply` rests on the overlay's decoder and our Go server, whose
 method names (hypotheses) these are. An RMC error to `GetAccount` stops the client, and an
 empty string in `GetTOSReply` crashes it: see research/notes/2026-12-24-message-port.md.
@@ -137,7 +138,9 @@ class ValidateUsernameReply(Reply, to=ValidateUsername):
 class ValidatePassword(Request, protocol=Protocol.UBI_ACCOUNT_MANAGEMENT, method=7):
     """The password comes first, against what the names suggest (seen live)."""
 
-    password = String(evidence="UPlayBrowser.ppu.elf 1.0 stub 0x2fd0a4, docs/auth-model.md")
+    password = String(
+        evidence="UPlayBrowser.ppu.elf 1.0 stub 0x2fd0a4; internal/services/ubiaccount.go"
+    )
     username = String(
         evidence="UPlayBrowser.ppu.elf 1.0 stub 0x2fd0a4; internal/services/ubiaccount.go"
     )
@@ -158,7 +161,8 @@ class ValidateEmailReply(Reply, to=ValidateEmail):
 
 
 class GetCountryList(Request, protocol=Protocol.UBI_ACCOUNT_MANAGEMENT, method=9):
-    """Never seen: the console's registration page sends no country."""
+    """Never captured or logged, although the console's registration does send a country code
+    (docs/accounts.md)."""
 
     unknown_text = String(
         evidence="UPlayBrowser.ppu.elf 1.0 stub 0x2fc79c, docs/auth-model.md",

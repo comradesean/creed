@@ -236,4 +236,6 @@ def test_the_log_reader_reads_both_line_shapes_and_prints_no_body(tmp_path: Path
     printed = "\n".join(tool.summary(logged))
     assert "NEWS/9: 2 calls, 2 truncated" in printed
     assert "UBI_ACCOUNT_MANAGEMENT/4: 1 calls, 7 bytes x1" in printed
-    assert secret not in printed + repr(logged)
+    shown = printed + repr(logged)
+    for leak in (secret, "testp", repr(bytes.fromhex(secret))):
+        assert leak not in shown

@@ -217,7 +217,8 @@ relaxed, so a client that stopped sending it would match nothing.
   byte against a capture. The replay settles it: all 795 are a list of station URLs.
 - `GetSession` (`0x2A` method 6) and `LookupPrincipalIds` (`0x53` method 2) were never
   captured. They are in `tests/messages/test_uncaptured.py`.
-- `Invitation` is inferred from our Go server and `ref/acb-rdv`. No capture invites anybody.
+- `Invitation` is inferred from our Go server and `ref/acb-rdv`. No capture holds an invitation
+  call.
   `created` is what orders the list, most recent first.
 - `InitiateProbe`: the 1,106 captured URLs are our server's, and hold only `address`, `port`
   and `sid`. The `.ksy` says that a peer URL without `stream` reaches nothing; the game's empty
@@ -383,13 +384,23 @@ backs each one:
 | Calls | Request | Reply |
 |---|---|---|
 | `0x1D` 1, 4, 5, 6 | overlay stubs and logged bodies (1: 2, 4: 21, 5: 10, 6: 1) | overlay decoder `0x2ff9b4`, our Go server |
-| `0x1D` 7, 8, 9 | overlay stubs (docs/auth-model.md) | the same |
+| `0x1D` 7, 8 | overlay stubs; 13 live calls each through our Go handlers, no body | the same |
+| `0x1D` 9 | overlay stub only; never captured or logged | the same |
+| `0x2A` 6 | build addresses; 2 live calls, no body | build decoder |
 | `0x2A` 12, 14, 17 | our Go server and ref/acb-rdv only | the same |
 | `0x73` 1 | EBOOT's DDL and 23 logged bodies | none |
 | `0x73` 2 to 6 | EBOOT's DDL only | DDL only |
 | `0x76` 1 | 23 logged bodies (19 distinct, tests/fixtures/virgin_bodies.hex) | none |
-| `0x79` 1 | EBOOT's DDL and 1 logged body | DDL, addresses that consume `sgid` |
-| `0x79` 2 to 9 | EBOOT's DDL, some build addresses | DDL, consumer addresses |
+| `0x79` 1 | EBOOT's DDL, 1 logged body, 3 live calls without one | DDL, addresses that consume `sgid` |
+| `0x79` 2 to 9 | EBOOT's DDL, some build addresses; live calls without a body | DDL, consumer addresses |
+
+"Live calls" are the `msg="RMC call"` lines of our Go server in runtime/logs, which name the
+call but hold no body. For `0x79`: 2: 8, 3: 22, 4: 8, 5: 8, 6: 8, 7: 3, 8: 3, 9: 34. The
+handlers logged the values they read; `sgid` was 1, the handle served, in every one.
+
+`GetSession` was logged twice, in acbserver-20260824-070907. docs/services.md,
+docs/findings-log.md, docs/proto-open-questions.md and the `.ksy` (`get_session_request`,
+`search_sessions_request`) say it was never called, or never sent.
 
 Every logged request now has a class and replays: 720 bodies, none cut short (those of the
 calls ported earlier included). `research/tools/bodies_from_logs.py` prints the counts.
@@ -417,7 +428,8 @@ signs in with 4. Each of 1, 2, 6, 7 and 8 answers with a list of problems, empty
   `0x80030065` are tolerated during Connect and reported as success; `0x80090004` shows the
   same sentence and is not (`0x13acd4`). docs/accounts.md is of two minds on the rest: "A
   `0x1D` handler must never return a non-nil error" against "methods 1, 4, 5 and 6" branching
-  on a failure. Method 3 has no failure handling.
+  on a failure. docs/rmc.md (the `0x1D` row) states the first too. Method 3 has no failure
+  handling.
 - **GetTOS.** The page is headed "Ubisoft Online Privacy Statement" (it was once recorded as
   terms of use). The second string is the one shown; no consumer of the other two was found.
   A search for a "Privacy" or "TermsOfUse" string in EBOOT.elf found none, and a sweep for
@@ -427,12 +439,18 @@ signs in with 4. Each of 1, 2, 6, 7 and 8 answers with a list of problems, empty
   `IGA_Username`.
 - The names `description`, `html_version`, `locale_code`, `content` and
   `storing_info_question` are acb-docs'.
-- The console's page was not seen to send a country, and method 9 never arrived
-  (docs/auth-model.md: that is the PC branch).
+- Method 9 was never captured or logged. docs/auth-model.md ("Suggested order of work") says
+  the console's create page "never sends a country or a date of birth". The country half is
+  wrong: both logged `CreateAccount` bodies and all 10 logged `GetTOS` bodies hold a two-letter
+  code, and docs/accounts.md names country among the fields of the form. The date of birth half
+  holds: it is 0 in both.
 
 ### Invitations
 
-docs/services.md and the `.ksy` call these shapes inferred. `session_type` 0 as "any" and a
+docs/services.md and the `.ksy` call these shapes inferred. None of the three calls was
+captured or logged. The Invite button was used twice on 2026-08-23 and no `SendInvitation`
+arrived, because the game sends the invitation through PSN (`sceNpBasicSendMessageGui`,
+docs/services.md, "The in-game Invite button never reaches this server"). `session_type` 0 as "any" and a
 range `size` of 0 as "no limit" are our server's choice, by analogy with the search. The
 reference server's `DeclineInvitation` (18) and `CancelInvitation` (19) are not implemented.
 
@@ -463,7 +481,8 @@ The calls come from "Sync to AC: Project Legacy" on the Animus Facebook page, wh
 01.01 makes appear; 01.00 registers the protocol and sends none. It is a proxy: the console never
 speaks to Facebook. Cash goes into the purse, or is kept in the save until a character is
 active. Each set landmark bit pays that entry's reward from the game's own data, and each
-contract splits its experience among the recruits assigned to it. The cape setters have no
+contract splits its experience among the recruits assigned to it and adds its reward to the
+florins. The cape setters have no
 other caller.
 
 A jump table at `0x1d8970` sends the calls one at a time: 1 (only without an `sgid`), 3, 4, 6,
@@ -474,8 +493,13 @@ elements with no header (`0x15e6060`), and primitives go straight into the strea
 (`0x6e7f48`). `collections` above the stored value stores the literal 1 and calls both cape
 setters (`0x9dd638`, `0x9dd644`). The landmark table has 13 entries and the contract table 25.
 Recruit ids are save state, not game data, so only `UpdateAssassins` can tell a server which
-exist. docs/facebook.md gives these addresses without a version: its first sections read the
-01.00 executable, and the title update is linked anew.
+exist.
+
+The addresses are in EBOOT 1.0. docs/facebook.md section 2 says "Everything below describes
+`APP_VER 01.00`"; its top box says so of sections 1 to 6 and names no version for section 7,
+where most of these come from. They sit in the functions that section 5 names for 01.00 (the
+page at `0x9F2F38`, its render at `0xA04784`), and the title update is linked anew. The calls
+themselves were seen under the title update.
 
 ## Open: calls without a known layout
 
@@ -485,5 +509,5 @@ exist. docs/facebook.md gives these addresses without a version: its first secti
 | `0x1D` 10 `ForgetPassword` | a name in internal/services/ubiaccount.go; the overlay's decoder has nine methods | the program that declares it, if any |
 | `0x6C` 7 `ReadStatsLeaderboardFromSlidingTable` | the name is inferred; a response case exists and no caller (docs/leaderboards.md) | the case in the dispatch `0x14b2b88`, and a marshaller writing method 7 |
 | `0x6C` 1 `SendArbitratedPlayerStats`, 8 to 12 (`GetFilter`, `ActivateFilter`, `DeactivateFilter`, `ReadScoreByIds`, `ReadScoreByRank`) | names in internal/services/playerstats.go; never observed | the `0x6C` client's marshallers |
-| `0x14` 12 `GetDetailedList`, 13 `GetRelationships` | our server ignores the request and sends an empty list; neither the request nor the element is known | the Friends client, registered at `0x14bb9f0` |
-| `0x2A` 18 `DeclineInvitation`, 19 `CancelInvitation` | ref/acb-rdv only; no reply values there | the GameSession client's marshallers |
+| `0x14` 12 `GetDetailedList`, 13 `GetRelationships` | our server ignores the request and sends an empty list; neither the request nor the element is known | the Friends client, registered at `0x14bb9f0`. Unproven lead: ref/acb-rdv's `RMCPacketRequestFriendsService_` and `RMCPacketResponseFriendsService_` `GetDetailedList` and `GetRelationships` |
+| `0x2A` 18 `DeclineInvitation`, 19 `CancelInvitation` | ref/acb-rdv only; no reply values there | the GameSession client's marshallers. Unproven lead: ref/acb-rdv's `RMCPacketRequestGameSessionService_DeclineInvitation` and `_CancelInvitation`, both answered with `RMCPResponseEmpty` |

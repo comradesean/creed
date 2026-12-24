@@ -10,7 +10,7 @@ from acb.wire import U32, DateTime, List, Nested, Record, StationUrl, String
 
 _RESULT = "decoder 0x14a3608; capture 20260823-052809-rdv"
 _PROPERTIES = "addAttribute 0x15bd208"
-_INVITATION = "internal/services/gamesession.go and ref/acb-rdv; never captured"
+_INVITATION = "internal/services/gamesession.go and ref/acb-rdv; never captured or logged"
 _GET = "request encoder 0x14a2a60; internal/services/gamesession.go; never captured"
 _GET_REPLY = "decoder 0x14a3608, as for a search result; never captured"
 
@@ -89,7 +89,8 @@ class LeaveSessionReply(Reply, to=LeaveSession):
 
 
 class GetSession(Request, protocol=Protocol.GAME_SESSION, method=6):
-    """Never seen: a search result already carries the host's addresses."""
+    """In no capture, but our server logged it twice. A search result already carries the
+    host's addresses."""
 
     key = Nested(SessionKey, evidence=_GET, meaning="hypothesis")
 
@@ -142,7 +143,8 @@ class RemoveParticipantsReply(Reply, to=RemoveParticipants):
 
 
 class SendInvitation(Request, protocol=Protocol.GAME_SESSION, method=12):
-    """Never seen, as the other invitation calls: nobody has invited anybody. Inferred."""
+    """Inferred. Never captured or logged: the game's Invite button sends through PSN
+    (`sceNpBasicSendMessageGui`, docs/services.md) and not this call."""
 
     key = Nested(SessionKey, evidence=_INVITATION, meaning="hypothesis")
     recipients = List(U32, evidence=_INVITATION, meaning="hypothesis")
@@ -154,7 +156,7 @@ class SendInvitationReply(Reply, to=SendInvitation):
 
 
 class GetInvitationsReceived(Request, protocol=Protocol.GAME_SESSION, method=14):
-    """Inferred. Invitations are not pushed: the recipient learns of one here."""
+    """Inferred. Our server holds invitations and pushes none: a recipient learns of one here."""
 
     #: 0 for any.
     session_type = U32(evidence=_INVITATION, meaning="hypothesis")
