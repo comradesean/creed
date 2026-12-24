@@ -10,7 +10,7 @@ then one of
     reply     u8 1, u32 call id, u32 method | 0x8000, results
     error     u8 0, u32 code, u32 call id
 
-Everything is little endian, as protos/rmc_message.ksy describes. The reply bit shows in
+Everything is little endian. The reply bit shows in
 the game's dispatchers, which compare the method with 0x8001 for method 1 (0x78aec0 in
 title update 01.05).
 

@@ -39,7 +39,7 @@ doc: |
   catalogue. The executable holds no game modes, no maps, no ability tuning,
   no XP curve and no scoring table -- all of it arrives here, so a client that
   does not load this archive has zero modes and zero maps. That is why the
-  size advertised in GameInfo's file list (see rmc_bodies.ksy) and the trailer
+  size advertised in GameInfo's file list (0x71) and the trailer
   CRC below are both hard failures rather than warnings.
 
 doc-ref: |

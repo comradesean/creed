@@ -4,6 +4,8 @@ import argparse
 import sys
 from pathlib import Path
 
+from acb import docs
+from acb.builds import v1_00
 from acb.capture import Call, Direction, Replay, read_capture
 from acb.rmc import ErrorEnvelope, Protocol, ReplyEnvelope, RequestEnvelope
 
@@ -51,6 +53,19 @@ def _decode(path: Path, protocol: int | None, method: int | None) -> None:
         print(f"problem: {where}: {what}", file=sys.stderr)
 
 
+def _docs(check: bool) -> None:
+    try:
+        text = docs.render_reference(v1_00.BUILD)
+    except docs.NoRepository as error:
+        sys.exit(f"error: {error}")
+    if not check:
+        docs.REFERENCE.parent.mkdir(parents=True, exist_ok=True)
+        docs.REFERENCE.write_text(text, encoding="utf-8", newline="\n")
+    # Read with universal newlines: a checkout may have changed the line endings.
+    elif not docs.REFERENCE.is_file() or docs.REFERENCE.read_text(encoding="utf-8") != text:
+        sys.exit(f"{docs.REFERENCE} is out of date: run python -m acb docs")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m acb")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -58,8 +73,13 @@ def main(argv: list[str] | None = None) -> None:
     decode.add_argument("file", type=Path)
     decode.add_argument("--protocol", type=_number, help="only this protocol number")
     decode.add_argument("--method", type=_number, help="only this method number")
+    reference = commands.add_parser("docs", help="write the protocol reference from the classes")
+    reference.add_argument("--check", action="store_true", help="exit 1 if it is out of date")
     arguments = parser.parse_args(argv)
-    _decode(arguments.file, arguments.protocol, arguments.method)
+    if arguments.command == "docs":
+        _docs(arguments.check)
+    else:
+        _decode(arguments.file, arguments.protocol, arguments.method)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,4 @@
-"""Records that more than one protocol sends, as protos/quazal_types.ksy and the
-`result_range` and `stat_value` of protos/rmc_bodies.ksy describe them.
+"""Records that more than one protocol sends.
 
 Addresses are in the 1.0 multiplayer program. The reasoning behind the short remarks here is
 in research/notes/2026-12-24-message-port.md.

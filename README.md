@@ -25,8 +25,9 @@ answered. The frontier is the peer-to-peer join: the server's introduction is co
 a complete two-player match has been logged under RPCS3 with the peer-port correction on, while
 joining a friend's private match is gated by client-side contact state that no reply from this
 server writes. See
-[`docs/README.md`](docs/README.md)'s Status section for the detail, `docs/` for the protocol catalog
-and `protos/` for the Kaitai Struct definitions.
+[`docs/README.md`](docs/README.md)'s Status section for the detail, `docs/` for the protocol notes,
+[`docs/protocol/reference.md`](docs/protocol/reference.md) for every call and its fields, and
+`protos/` for the Kaitai Struct descriptions of the file formats.
 
 ## Layout
 
@@ -67,8 +68,8 @@ internal/npticket      decodes PlayStation Network tickets, and verifies RPCN si
 internal/store         persists what a player accumulates: who they are, and what they have done
 internal/ubiid         formats and parses the identifier a Ubisoft account is known by
 
-protos/                Kaitai Struct (.ksy) protocol catalog
-docs/                  protocol notes and extracted DDL definitions
+protos/                Kaitai Struct (.ksy) descriptions of the ticket and archive formats
+docs/                  protocol notes, the generated reference and extracted DDL definitions
 patches/               RPCS3 patches applied in memory at boot (see patches/README.md)
 ref/                   reference material (the PC community server, for comparison)
 runtime/               what the running server reads and writes: assets, logs, the player database

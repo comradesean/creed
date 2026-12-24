@@ -307,7 +307,7 @@ ends "Update in progress..." and the screen draws and scrolls. Everything above 
 was already established from the binary; this session establishes that the whole chain — reply →
 completion → broker re-entry → cache serve → data-ready event → screen — behaves as read, not
 merely that the reply passes the checks. The requests are described machine-readably in
-`protos/rmc_bodies.ksy` (`read_stats_leaderboard_*`), the padding convention deliberately not:
+[the protocol reference](protocol/reference.md) (`ReadLeaderboard*`), the padding convention deliberately not:
 it is this server's serving choice, not protocol.
 
 Two things here corrected earlier readings: the trailing `u32` and the rank consumers are now

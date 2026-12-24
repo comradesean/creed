@@ -41,3 +41,6 @@ include = [
 extend-exclude = ["tools/cxb_toolkit.py", "tools/feu", "tools/grant.py", "tools/ppuhash.py"]
 target-version = "py312"
 line-length = 100
+
+[tool.ruff.lint]
+extend-select = ["E501"]

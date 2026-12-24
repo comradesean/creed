@@ -4,6 +4,9 @@ How the protocol was worked out, in the order it happened, including the reasoni
 be wrong. The reference documents state what is true; this one records how it came to be known, which
 is occasionally more useful when something does not add up.
 
+Entries here name `.ksy` files and `proto-coverage.md` that have since been removed: the layouts of
+the calls are now in [`protocol/reference.md`](protocol/reference.md), and git history has the rest.
+
 Note that several conclusions here were later invalidated — in particular everything concluded about
 the settings archive before the transport was fixed. Those passages are kept rather than deleted,
 with corrections, because the mistake is instructive.

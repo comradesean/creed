@@ -181,7 +181,7 @@ enumeration is incomplete rather than that the binary does not speak them.
 
 ## `NewsHeader` — `0x1F` GetNewsHeaders
 
-The layout is in [services.md](services.md) and [`protos/rmc_bodies.ksy`](../protos/rmc_bodies.ksy).
+The layout is in [services.md](services.md) and [the protocol reference](protocol/reference.md).
 What the fields *do*:
 
 | Field | Purpose | Confidence |
@@ -1206,7 +1206,7 @@ already established to copy the whole 36-byte blob verbatim without inspecting t
 RPCS3 — the PS3 emulator this project already runs the game under, not a third-party guess —
 carries its own reconstruction of Sony's `SceNpId` struct
 (`rpcs3/Emu/Cell/Modules/sceNp.h`, `CHECK_SIZE_ALIGN(SceNpId, 0x24, 1)`, i.e. exactly 36 bytes),
-and its byte layout matches this `.ksy`'s field-for-field: `SceNpOnlineId{ data[17], dummy[3] }`
+and its byte layout matches `SceNpId` of `acb.messages.sony_np` field-for-field: `SceNpOnlineId{ data[17], dummy[3] }`
 is `name`+`terminator`+`padding`; `SceNpId`'s own `opt[8]` is `unknown_opt`; `SceNpId`'s own
 `reserved[8]` is `reserved`. This settles the byte-for-byte shape (already known) and adds Sony's
 own field roles on top of it:

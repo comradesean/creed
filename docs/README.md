@@ -27,8 +27,8 @@ called out.
 | [`binaries.md`](binaries.md) | Constants, file offsets and tables recovered from the game executables |
 | [`client-patches.md`](client-patches.md) | The one thing the server cannot do from the server: RPCS3 runtime patches, why each is needed, and how each address was found |
 | [`field-semantics.md`](field-semantics.md) | What individual fields *mean*, with the address of the code that reads each |
-| [`proto-coverage.md`](proto-coverage.md) | Every field in every `.ksy` file, sorted into fully understood, believed to be understood, and completely unknown |
-| [`proto-open-questions.md`](proto-open-questions.md) | What is partly understood and what is known to exist with no description at all, with the evidence that would settle each |
+| [`protocol/reference.md`](protocol/reference.md) | Every call of game version 1.0 with its fields, types, meaning and evidence. Generated from the classes in `src/acb/` |
+| [`proto-open-questions.md`](proto-open-questions.md) | Historical: the open list as of 2026-08-25. What is open now is in [`../research/notes/open-questions.md`](../research/notes/open-questions.md) |
 | [`implementation-notes.md`](implementation-notes.md) | Mistakes that cost time, and what the symptoms looked like |
 | [`capture.md`](capture.md) | Running a session against a real client and reading what comes back |
 | [`findings-log.md`](findings-log.md) | How each of the above was established, in the order it was found |
@@ -51,15 +51,16 @@ rather than reading order — reach for them when a question is about what the *
 
 Machine-readable companions:
 
-- [`../protos/`](../protos) — Kaitai Struct descriptions of the wire formats
+- [`protocol/reference.md`](protocol/reference.md) — the calls and their layouts, from `python -m acb docs`
+- [`../protos/`](../protos) — Kaitai Struct descriptions of the file formats and the PSN ticket
 - [`ddl/`](ddl) — RMC method signatures extracted from the game binaries
 - [`client-schema.txt`](client-schema.txt) — the client's reflection table: 44 classes, every member
 - [`client-gamebricks.txt`](client-gamebricks.txt) — the 84 game bricks this build knows
 
 ## Conventions
 
-**Every field must answer "what is this for?"** That is the point of all of this — the Kaitai
-catalogue, the opcode maps, the addresses — and none of it is the goal in itself. An address proves a
+**Every field must answer "what is this for?"** That is the point of all of this — the message
+classes, the opcode maps, the addresses — and none of it is the goal in itself. An address proves a
 field is consumed; it does not say what the field means, and the two have been confused here before.
 
 A field's purpose has to be explicable as one of three things:

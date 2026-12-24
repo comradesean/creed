@@ -511,3 +511,30 @@ themselves were seen under the title update.
 This section listed `0x1D` 2 and 10, `0x6C` 1 and 7 to 12, `0x14` 12 and 13, and `0x2A` 18 and
 19. The audit settled them: neither 1.0 game program can send any, and the overlay cannot send
 `0x1D` 2 or 10. What is open now is in [open-questions.md](open-questions.md).
+
+## The removed descriptions
+
+`protos/prudp_packet.ksy`, `rmc_message.ksy`, `quazal_types.ksy`, `rmc_bodies.ksy` and
+`docs/proto-coverage.md` were removed once the classes replaced them. Git history has them: the
+last commit that holds them is `5cfc6bf`. Where this note says "the `.ksy`", it means these.
+
+What of theirs has no class, and where it is:
+
+- The body of the secure CONNECT packet (`connect_payload`) and what its ciphertext decrypts to
+  (`connect_challenge`: principal, connection identifier, challenge): docs/transport.md, "The
+  CONNECT challenge". Step 2's server declares them. Nothing shows that the client's trailing HMAC
+  has to be right, or what the connection identifier is used for; both readings are presumed.
+- The compression byte in a decrypted payload: `acb.prudp.packet`.
+- Stream types of a virtual port, the `V` flag and raw packets: docs/transport.md.
+- Result codes: docs/rmc.md, "Result codes"; `0x80090004` and the two tolerated codes are under
+  "The account calls" above.
+
+What docs/proto-coverage.md rated "believed", where no class or note said so:
+
+- Session attributes 5, 6, `0x32`, `0x33`, `0x65` and `0x6c` are named by their place in the
+  session and search containers. No consumer of one of them settles what it means. 5 and 6 are
+  required on a search result; "current", as against the maximum of 3 and 4, is the weaker half.
+- The limits of a `Gathering`'s participants are given their sense by `ref/acb-rdv`, not by any
+  code of the game.
+- The `version` of the settings archive's container and of the compressed container was never
+  tied to any behaviour of the client.

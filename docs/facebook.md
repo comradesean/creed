@@ -229,7 +229,7 @@ Facebook UI state, and nothing on the wire is consulted before `FacebookIsEnable
 `ProtoACBProxyGameProfile = 0x79`, implemented in
 [`internal/services/facebook.go`](../internal/services/facebook.go). Method names from
 `docs/ddl/EBOOT.ddl.md`; the wire layouts are in
-[`../protos/rmc_bodies.ksy`](../protos/rmc_bodies.ksy).
+[`protocol/reference.md`](protocol/reference.md), under `ACB_PROXY_GAME_PROFILE`.
 
 Everything is flat: primitives go straight into the stream (`0x6E7F48`), a `qlist<T>` is a `u32` count
 then that many elements with **no per-element header** (`0x15E6060`), and a DDL structure is just its

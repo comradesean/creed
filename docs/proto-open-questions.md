@@ -1,5 +1,11 @@
 # Protocol open questions
 
+**Historical.** The rows that were still open are in
+[`../research/notes/open-questions.md`](../research/notes/open-questions.md), and the layouts are in
+[`protocol/reference.md`](protocol/reference.md). `rmc_bodies.ksy`, `rmc_message.ksy`,
+`quazal_types.ksy`, `prudp_packet.ksy` and `proto-coverage.md`, named below, were removed on
+2026-12-24; git history has them.
+
 Two working lists, written 2026-08-25 against the state of `protos/*.ksy` on that day.
 
 1. **[Needs more investigation](#1-needs-more-investigation)** — packets and fields that are partly
@@ -9,7 +15,7 @@ Two working lists, written 2026-08-25 against the state of `protos/*.ksy` on tha
    we know happen, or that a protocol declares, for which there is no body description at all. Each
    entry says how we know it exists.
 
-This is a *working* list, not an index. [`proto-coverage.md`](proto-coverage.md) is the index — it
+This is a *working* list, not an index. `proto-coverage.md` was the index — it
 sorts every field of every `.ksy` file into fully understood / believed / completely unknown and is
 the place to look up a field. This document only holds what is open, plus the reason it is open, and
 it is the successor to the "calls with no `.ksy` body at all" note that `proto-coverage.md` used to
