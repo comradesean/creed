@@ -123,7 +123,7 @@ class U64(_Integer):
 
 
 class Bool(Field[bool]):
-    """One byte, 0 or 1."""
+    """One byte: written as 0 or 1, and any byte but 0 reads as true."""
 
     min_size = 1
 
@@ -131,11 +131,7 @@ class Bool(Field[bool]):
         return False
 
     def read(self, reader: Reader) -> bool:
-        byte = reader.take(1)[0]
-        # Any other byte would be sent back as 1.
-        if byte > 1:
-            raise DecodeError(f"{byte} is not a boolean")
-        return bool(byte)
+        return reader.take(1) != b"\0"
 
     def write(self, value: bool) -> bytes:
         if value not in (False, True):
@@ -314,13 +310,16 @@ class Url:
 
     @classmethod
     def parse(cls, text: str) -> Self:
-        """Raise `DecodeError` for text that `str` would not give back unchanged."""
+        """Parse as leniently as the Go server: only text without `:/` is refused.
+
+        Empty parts are skipped, a part without `=` is a key with an empty value, and a
+        repeated key keeps its first position and takes its last value.
+        """
         scheme, separator, rest = text.partition(":/")
-        pairs = [part.partition("=") for part in rest.split(";")] if rest else []
-        url = cls(scheme, {key: value for key, _, value in pairs})
-        if not separator or str(url) != text:
+        if not separator:
             raise DecodeError(f"{text!r} is not a station URL")
-        return url
+        pairs = [part.partition("=") for part in rest.split(";") if part]
+        return cls(scheme, {key: value for key, _, value in pairs})
 
     def __str__(self) -> str:
         return f"{self.scheme}:/" + ";".join(f"{k}={v}" for k, v in self.params.items())
@@ -364,17 +363,21 @@ class StationUrl(Field[Url]):
         if not isinstance(value, Url):
             raise EncodeError(f"{value!r} is not a Url")
         text = str(value)
-        try:
-            same = Url.parse(text) == value
-        except DecodeError:
-            same = False
-        if not same:  # a separator inside a key or a value
+        if Url.parse(text) != value:  # a separator inside a key or a value
             raise EncodeError(f"{value!r} would be read back differently")
         return self._text.write(text)
 
 
-class AnyData(Field[tuple[str, bytes]]):
-    """A class name and the encoded contents of that class."""
+@dataclass(frozen=True)
+class AnyValue:
+    """What an `AnyData` field holds: a class name and the encoded contents of that class."""
+
+    class_name: str
+    contents: bytes
+
+
+class AnyData(Field[AnyValue]):
+    """An `AnyValue`: the name as a string, then the contents as a buffer."""
 
     min_size = String.min_size + Buffer.prefix
 
@@ -383,16 +386,16 @@ class AnyData(Field[tuple[str, bytes]]):
         self._name = String(evidence=evidence, meaning=meaning)
         self._data = Buffer(evidence=evidence, meaning=meaning)
 
-    def new_default(self) -> tuple[str, bytes]:
-        return "", b""
+    def new_default(self) -> AnyValue:
+        return AnyValue("", b"")
 
-    def read(self, reader: Reader) -> tuple[str, bytes]:
-        return self._name.read(reader), self._data.read(reader)
+    def read(self, reader: Reader) -> AnyValue:
+        return AnyValue(self._name.read(reader), self._data.read(reader))
 
-    def write(self, value: tuple[str, bytes]) -> bytes:
-        if not isinstance(value, tuple) or len(value) != 2:
-            raise EncodeError(f"{value!r} is not a class name and its contents")
-        return self._name.write(value[0]) + self._data.write(value[1])
+    def write(self, value: AnyValue) -> bytes:
+        if not isinstance(value, AnyValue):
+            raise EncodeError(f"{value!r} is not an AnyValue")
+        return self._name.write(value.class_name) + self._data.write(value.contents)
 
 
 class Nested[R: Record](Field[R]):

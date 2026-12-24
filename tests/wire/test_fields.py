@@ -13,6 +13,7 @@ from acb.wire import (
     U32,
     U64,
     AnyData,
+    AnyValue,
     Bool,
     Buffer,
     Bytes,
@@ -74,7 +75,7 @@ def check(field: Field[Any], value: object, data: bytes) -> None:
         (QBuffer, b"\x01\x02", "02000102"),
         (DateTime, Moment(0x0102030405060708), "0807060504030201"),
         (StationUrl, Url("prudp", {"sid": "1"}), "0d0070727564703a2f7369643d3100"),
-        (AnyData, ("Ab", b"\x07"), "03004162000100000007"),
+        (AnyData, AnyValue("Ab", b"\x07"), "03004162000100000007"),
     ],
 )
 def test_round_trip(field: type[Field[Any]], value: object, data: str) -> None:
@@ -159,9 +160,20 @@ def test_a_bad_string_is_a_decode_error(data: str, reason: str) -> None:
         String(evidence="test").read(Reader(bytes.fromhex(data)))
 
 
-def test_a_bool_that_would_not_survive_is_a_decode_error() -> None:
-    with pytest.raises(DecodeError):
-        Bool(evidence="test").read(Reader(b"\x02"))
+@pytest.mark.parametrize("byte", [1, 2, 0xFF])
+def test_any_byte_but_zero_reads_as_true(byte: int) -> None:
+    field = Bool(evidence="test")
+    value = field.read(Reader(bytes([byte])))
+    assert value is True
+    assert field.write(value) == b"\x01"
+
+
+def test_any_data_has_named_parts() -> None:
+    value = AnyData(evidence="test").read(Reader(bytes.fromhex("03004162000100000007")))
+    assert (value.class_name, value.contents) == ("Ab", b"\x07")
+    with pytest.raises(AttributeError):
+        value.class_name = "x"  # type: ignore[misc]
+    assert AnyData(evidence="test").new_default() == AnyValue("", b"")
 
 
 @pytest.mark.parametrize(
@@ -184,6 +196,7 @@ def test_a_bool_that_would_not_survive_is_a_decode_error() -> None:
         (DateTime(evidence="t"), Moment(-1)),
         (StationUrl(evidence="t"), Url("prudp", {"a": "1;b=2"})),
         (AnyData(evidence="t"), None),
+        (AnyData(evidence="t"), ("Ab", b"")),
     ],
 )
 def test_a_value_that_does_not_fit_is_an_encode_error(field: Field[Any], value: object) -> None:
@@ -204,10 +217,29 @@ def test_a_url_keeps_its_order_and_unknown_keys() -> None:
     assert Url.parse("prudps:/PID=2").pid == 2
 
 
-@pytest.mark.parametrize("text", ["", "prudp", "prudp:/a", "prudp:/a=1;", "prudp:/a=1;a=2"])
-def test_a_url_that_would_not_survive_is_a_decode_error(text: str) -> None:
+@pytest.mark.parametrize("text", ["", "prudp", "prudp:address=1"])
+def test_text_without_a_scheme_is_not_a_url(text: str) -> None:
     with pytest.raises(DecodeError):
         Url.parse(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "params", "again"),
+    [
+        ("prudp:/", {}, "prudp:/"),
+        ("prudp:/;a=1;;b=2;", {"a": "1", "b": "2"}, "prudp:/a=1;b=2"),
+        ("prudp:/a;b=2", {"a": "", "b": "2"}, "prudp:/a=;b=2"),
+        ("prudp:/a=1;b=2;a=3", {"a": "3", "b": "2"}, "prudp:/a=3;b=2"),
+        ("prudp:/a=x=y", {"a": "x=y"}, "prudp:/a=x=y"),
+    ],
+)
+def test_a_url_is_parsed_as_the_go_server_does(
+    text: str, params: dict[str, str], again: str
+) -> None:
+    url = Url.parse(text)
+    assert url.params == params
+    assert list(url.params) == list(params)
+    assert str(url) == again
 
 
 def test_a_moment_packs_its_parts() -> None:
