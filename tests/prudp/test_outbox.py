@@ -1,0 +1,246 @@
+"""Replies are sent again until acknowledged, and an acknowledgement retires only its own."""
+
+import pytest
+
+from acb.prudp import FRAGMENT_SIZE, Outbox, Outgoing
+
+LATE = 0.3
+
+
+def leave(packets: list[Outgoing], now: float) -> None:
+    """What the sender thread does when the packets really leave."""
+    for packet in packets:
+        packet.sent_at = now
+
+
+def numbers(packets: list[Outgoing]) -> list[tuple[bool, int, int]]:
+    return [(packet.reliable, packet.sequence, packet.part) for packet in packets]
+
+
+@pytest.mark.parametrize(
+    ("size", "parts"),
+    [(962, [0]), (963, [0]), (964, [1, 0]), (1926, [1, 0]), (1927, [1, 2, 0])],
+)
+def test_parts(size: int, parts: list[int]) -> None:
+    message = bytes(i % 251 for i in range(size))
+    packets = Outbox().queue(message)
+    assert [packet.part for packet in packets] == parts
+    assert [packet.reliable for packet in packets] == [size >= 963] * len(parts)
+    assert [packet.sequence for packet in packets] == list(range(1, len(parts) + 1))
+    assert b"".join(packet.body for packet in packets) == message
+    assert all(packet.sent_at is None and packet.attempts == 0 for packet in packets)
+
+
+def test_each_kind_has_its_own_counter() -> None:
+    outbox = Outbox()
+    sizes = (10, 2000, 20, 963)
+    packets = [packet for size in sizes for packet in outbox.queue(bytes(size))]
+    assert numbers(packets) == [
+        (False, 1, 0),
+        (True, 1, 1),
+        (True, 2, 2),
+        (True, 3, 0),
+        (False, 2, 0),
+        (True, 4, 0),
+    ]
+
+
+@pytest.mark.parametrize("size", [10, 963])
+def test_after_65535_comes_1(size: int) -> None:
+    outbox = Outbox()
+    for sequence in range(1, 65536):
+        [packet] = outbox.queue(bytes(size))
+        assert packet.sequence == sequence
+        assert outbox.acknowledge(sequence, 0)
+    assert outbox.queue(bytes(size))[0].sequence == 1
+
+
+def test_fragment_256_is_numbered_0_and_the_message_goes_on() -> None:
+    outbox = Outbox()
+    packets = outbox.queue(bytes(258 * FRAGMENT_SIZE))
+    assert [packet.part for packet in packets] == [*range(1, 256), 0, 1, 0]
+    assert [packet.sequence for packet in packets] == list(range(1, 259))
+    leave(packets, 0.0)
+    assert outbox.acknowledge(256, 0)
+    assert outbox.waiting == 257
+
+
+def test_an_acknowledgement_retires_one_packet_once() -> None:
+    outbox = Outbox()
+    leave(outbox.queue(bytes(2000)), 0.0)
+    assert outbox.acknowledge(2, 2)
+    assert not outbox.acknowledge(2, 2)
+    assert not outbox.acknowledge(9, 0)
+    assert outbox.waiting == 2
+    again, _ = outbox.due(LATE)
+    assert numbers(again) == [(True, 1, 1), (True, 3, 0)]
+
+
+def test_a_part_tells_a_fragment_from_a_small_reply() -> None:
+    outbox = Outbox()
+    [small] = outbox.queue(bytes(10))
+    first, _ = outbox.queue(bytes(1000))
+    assert small.sequence == first.sequence == 1
+    leave([small, first], 0.0)
+    assert outbox.acknowledge(1, 1)  # the fragment
+    assert numbers(outbox.due(LATE)[0]) == [(False, 2, 0)]
+
+
+def test_part_0_is_not_a_fragment_that_has_another_part() -> None:
+    outbox = Outbox()
+    outbox.queue(bytes(10))
+    outbox.queue(bytes(1000))
+    assert outbox.acknowledge(1, 0)  # the small reply
+    assert not outbox.acknowledge(1, 0)
+    assert outbox.waiting == 2
+
+
+def test_an_ambiguous_acknowledgement_loses_neither() -> None:
+    outbox = Outbox()
+    for size in (10, 10):
+        [settled] = outbox.queue(bytes(size))
+        assert outbox.acknowledge(settled.sequence, 0)
+    [small] = outbox.queue(bytes(10))
+    first, second, last = outbox.queue(bytes(2000))
+    leave([small, first, second, last], 0.0)
+    assert outbox.acknowledge(1, 1)
+    assert outbox.acknowledge(2, 2)
+    assert (small.sequence, last.sequence, last.part) == (3, 3, 0)
+
+    assert not outbox.acknowledge(3, 0)
+    assert outbox.waiting == 2
+    again, given_up = outbox.due(LATE)
+    assert again == [small, last]
+    assert given_up == []
+    assert (small.sequence, last.sequence) == (4, 3)
+    leave(again, LATE)
+
+    assert not outbox.acknowledge(3, 0)
+    assert outbox.waiting == 2
+    assert outbox.acknowledge(4, 0)
+    assert outbox.waiting == 1
+    assert outbox.acknowledge(3, 0)
+    assert outbox.waiting == 0
+
+
+def test_a_lost_small_reply_is_due_with_a_new_number() -> None:
+    outbox = Outbox()
+    [lost] = outbox.queue(b"reply")
+    [other] = outbox.queue(b"other")
+    leave([lost, other], 10.0)
+    assert outbox.acknowledge(2, 0)
+    assert outbox.due(10.29) == ([], [])
+    assert outbox.due(10.0 + LATE) == ([lost], [])
+    assert (lost.sequence, lost.body, lost.attempts, lost.sent_at) == (3, b"reply", 1, None)
+    # The number is used up: the next reply does not get it too.
+    assert outbox.queue(b"next")[0].sequence == 4
+
+
+@pytest.mark.parametrize("sequence", [1, 2, 3])
+def test_any_number_of_a_small_reply_acknowledges_it(sequence: int) -> None:
+    outbox = Outbox()
+    packets = outbox.queue(b"reply")
+    for now in (1.0, 2.0):
+        leave(packets, now)
+        packets, _ = outbox.due(now + LATE)
+    assert packets[0].sequence == 3
+    assert outbox.acknowledge(sequence, 0)
+    assert outbox.waiting == 0
+    for old in (1, 2, 3):
+        assert not outbox.acknowledge(old, 0)
+
+
+def test_a_fragment_is_sent_again_with_the_same_number() -> None:
+    outbox = Outbox()
+    packets = outbox.queue(bytes(2000))
+    leave(packets, 0.0)
+    before = numbers(packets)
+    again, _ = outbox.due(1.0)
+    assert numbers(again) == before
+
+
+def test_what_has_not_left_is_not_late() -> None:
+    outbox = Outbox()
+    first, _ = outbox.queue(bytes(1000))
+    assert outbox.due(1000.0) == ([], [])
+    leave([first], 0.0)
+    assert outbox.due(1000.0) == ([first], [])
+    # Queued a second time, and still in the sender's queue.
+    assert outbox.due(2000.0) == ([], [])
+    assert first.attempts == 1
+
+
+@pytest.mark.parametrize("size", [10, 963])
+def test_given_up_after_ten_attempts(size: int) -> None:
+    outbox = Outbox()
+    packets = outbox.queue(bytes(size))
+    [packet] = packets
+    now = 0.0
+    for attempt in range(1, 11):
+        leave(packets, now)
+        now += 1.0
+        assert outbox.due(now) == ([packet], [])
+        assert packet.attempts == attempt
+    leave(packets, now)
+    assert outbox.due(now + 0.1) == ([], [])  # the tenth may still be answered
+    assert outbox.due(now + 1.0) == ([], [packet])
+    assert outbox.waiting == 0
+    assert outbox.due(now + 2.0) == ([], [])
+    assert not outbox.acknowledge(packet.sequence, 0)
+
+
+def test_a_given_up_small_reply_no_longer_makes_a_number_ambiguous() -> None:
+    outbox = Outbox()
+    [small] = outbox.queue(b"reply")
+    [long] = outbox.queue(bytes(963))
+    small.attempts = 10
+    leave([small, long], 0.0)
+    assert outbox.due(LATE) == ([long], [small])
+    assert outbox.acknowledge(1, 0)
+    assert outbox.waiting == 0
+
+
+def test_at_most_eight_per_pass_and_only_those_count_as_attempts() -> None:
+    outbox = Outbox()
+    packets = outbox.queue(bytes(20 * FRAGMENT_SIZE))
+    leave(packets, 0.0)
+    again, _ = outbox.due(1.0)
+    assert again == packets[:8]
+    assert [packet.attempts for packet in packets] == [1] * 8 + [0] * 12
+    assert outbox.due(1.1)[0] == packets[8:16]
+    assert outbox.due(1.2, limit=3)[0] == packets[16:19]
+
+
+def test_giving_up_is_not_limited() -> None:
+    outbox = Outbox()
+    packets = outbox.queue(bytes(20 * FRAGMENT_SIZE))
+    leave(packets, 0.0)
+    for packet in packets[8:]:
+        packet.attempts = 10
+    assert outbox.due(1.0) == (packets[:8], packets[8:])
+
+
+def test_what_has_waited_longest_goes_first() -> None:
+    """Else the first packets of a long reply would take every pass, and the rest none."""
+    outbox = Outbox()
+    packets = outbox.queue(bytes(10 * FRAGMENT_SIZE))
+    leave(packets, 0.0)
+    leave(outbox.due(1.0)[0], 1.0)
+    again, _ = outbox.due(2.0)
+    assert again == packets[8:] + packets[:6]
+
+
+def test_a_second_long_reply_is_numbered_after_the_first_and_drops_nothing() -> None:
+    outbox = Outbox()
+    first = outbox.queue(bytes(2000))
+    second = outbox.queue(bytes(1000))
+    assert numbers(first) == [(True, 1, 1), (True, 2, 2), (True, 3, 0)]
+    assert numbers(second) == [(True, 4, 1), (True, 5, 0)]
+    assert outbox.waiting == 5
+    leave(first + second, 0.0)
+    assert outbox.due(1.0) == (first + second, [])
+
+
+def test_a_repr_holds_no_contents() -> None:
+    [packet] = Outbox().queue(b"testplayer1")
+    assert "testplayer1" not in repr(packet)

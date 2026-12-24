@@ -1,5 +1,7 @@
 """PRUDP, the datagram transport that carries calls."""
 
+from acb.prudp.inbox import MAX_REQUEST, Inbox
+from acb.prudp.outbox import Outbox, Outgoing
 from acb.prudp.packet import (
     FRAGMENT_SIZE,
     MAX_INFLATED,
@@ -18,7 +20,11 @@ from acb.prudp.packet import (
 __all__ = [
     "FRAGMENT_SIZE",
     "MAX_INFLATED",
+    "MAX_REQUEST",
     "Flag",
+    "Inbox",
+    "Outbox",
+    "Outgoing",
     "Packet",
     "PacketType",
     "VPort",
