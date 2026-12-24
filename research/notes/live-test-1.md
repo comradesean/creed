@@ -33,8 +33,8 @@ folder instead.
    holds the update; anything else installed there is away for the test too.
 3. **Open PowerShell in the repository folder.** Every command below is typed there.
 4. **Write `acb.toml`** in the repository folder (`notepad acb.toml`). If you already have one, keep
-   a copy of it. This is all it needs for RPCS3 on the same PC; everything left out keeps its
-   default, and `acb.example.toml` lists the settings.
+   a copy of it, to put back at the end. This is all it needs for RPCS3 on the same PC; everything
+   left out keeps its default, and `acb.example.toml` lists the settings.
 
 ```toml
 [server]
@@ -180,6 +180,12 @@ In `acb.toml` set `starting_xp = 0`, start `serve` again and open multiplayer ag
 menu opens as before, or whether the game loads the lobby over and over. Afterwards set it back to
 1000.
 
+### 8. Put your settings back
+
+If you kept a copy of an earlier `acb.toml`, copy it back over the one of this test. If the download
+needed another `fragment_pace_ms`, add that line under `[server]` there too. If you moved a title update
+away, move it back.
+
 ## What passes
 
 All of these, in the runs of steps 4 to 6:
@@ -219,7 +225,7 @@ never share or commit them.
 | `events.log` | Everything the server says, also the `DEBUG` lines that name each answered call. It holds your online ID and network addresses, as the server window does |
 | `traffic.acbcap` | Every datagram. It also holds tickets |
 
-To look at the newest run:
+To look at the newest run (for an earlier one, set `$run` to its folder in `runs` instead):
 
 ```powershell
 $run = (Get-ChildItem runs -Directory | Sort-Object Name | Select-Object -Last 1).FullName
@@ -245,6 +251,8 @@ file.
 then to 3. Restart the server each time, and write down each result before you change anything else.
 
 ## Results
+
+Never write an online ID here: this file is shared.
 
 | | |
 |---|---|

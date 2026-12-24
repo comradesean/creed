@@ -42,6 +42,11 @@ selecting is harmless.
 
 ## Steps
 
+**From step 2 on, before RPCS3 or the game in it is started again, copy its log.** Do it whatever the
+reason, and whether or not the step passed: a start overwrites it. The log is `log\RPCS3.log` in the RPCS3
+folder. Copy it into the newest folder in `runs` on the server's PC, and name the copy after the console
+and the step, such as `RPCS3-A-step5.log`.
+
 ### 1. Set up both consoles
 
 Do each of these on **both**:
@@ -61,8 +66,14 @@ There is nothing in `events.log` yet. **Pass:** both are set up. Do not start th
 
 ### 2. Start the server and sign both in
 
-1. Write `acb.toml` (`notepad acb.toml`), and keep a copy of the one you have. If live test 1 ended with
-   another `fragment_pace_ms`, keep that line too.
+1. If there is an `acb.toml`, save it. Do this once only: a second time would overwrite the saved one.
+
+   ```powershell
+   Copy-Item acb.toml runs\acb.toml.saved
+   ```
+
+2. Replace what is in `acb.toml` (`notepad acb.toml`) by the following. If live test 1 ended with a
+   `fragment_pace_ms` of its own, add that line under `[server]`.
 
    ```toml
    [server]
@@ -76,7 +87,7 @@ There is nothing in `events.log` yet. **Pass:** both are set up. Do not start th
    peer_port_remap = true
    ```
 
-2. Check:
+3. Check:
 
    ```powershell
    .venv\Scripts\python.exe -m acb check
@@ -84,7 +95,7 @@ There is nothing in `events.log` yet. **Pass:** both are set up. Do not start th
 
    The last line must be `the server can start`.
 
-3. Start:
+4. Start:
 
    ```powershell
    .venv\Scripts\python.exe -m acb serve
@@ -96,26 +107,30 @@ There is nothing in `events.log` yet. **Pass:** both are set up. Do not start th
    ... INFO acb.app: server started: login on UDP 21030, secure server on UDP 21031, HTTP on 80; listening on 0.0.0.0, the game is told 192.0.2.10; logs in ...
    ```
 
-4. Open a **second** PowerShell window in the repository folder and paste this. It shows the lines of
+   Write down the folder name after `runs\` at its end. It is the first run folder of this test, and each
+   start of `serve` makes another.
+
+5. Open a **second** PowerShell window in the repository folder and paste this. It shows the lines of
    `events.log` that matter here as they come, and **every line to look for below appears in it**.
-   After a restart of the server, press Ctrl-C in this window and paste it again.
+   If the server is ever restarted, press Ctrl-C in this window, paste it again, and do 2.6 to 2.8 again:
+   the players may swap their numbers, and the sessions count from 1 again.
 
    ```powershell
    $run = (Get-ChildItem runs -Directory | Sort-Object Name | Select-Object -Last 1).FullName
-   $shown = "acb\.game|signed in as|registered as|found [1-9]|introduced|answered call|Participants|MigrateSession|AbandonSession|LeaveSession|FromContact|after a match|closed, (silent|disconnected)|is gone| WARNING | ERROR "
+   $shown = "acb\.game|signed in as|registered as|found [1-9]|introduced|answered call|Participants|MigrateSession|AbandonSession|LeaveSession|FromContact|after a match|never acknowledged|closed, (silent|disconnected)|is gone| WARNING | ERROR "
    Get-Content "$run\events.log" -Wait -Tail 50 | Select-String $shown
    ```
 
-5. Start the game on console A and open multiplayer. Wait for the menu, then look for:
+6. Start the game on console A and open multiplayer. Wait for the menu, then look for:
 
    ```
    ... INFO acb.services: ... (<A>) signed in as principal 65536
    ... INFO acb.services: ... (<A>) registered as connection ...
    ```
 
-6. Write down the number after `principal`. The lines about sessions call the player by it. Your numbers
+7. Write down the number after `principal`. The lines about sessions call the player by it. Your numbers
    may differ from the ones here. `Tracking` with 105 is no player.
-7. Do the same on console B, which gets another number, here 65537.
+8. Do the same on console B, which gets another number, here 65537.
 
 **Pass:** both are at the multiplayer menu, with two different numbers.
 
@@ -135,9 +150,11 @@ There is nothing in `events.log` yet. **Pass:** both are set up. Do not start th
    ```
    ... DEBUG acb.services: ... (<B>) searched and found 1 sessions
    ... INFO acb.services: ... (<B>) is introduced to player 65536
-   ... INFO acb.services: ... (<A>) answered call 1, protocol 0x03 method 2, with 0 bytes
+   ... INFO acb.services: ... (<A>) answered call ..., protocol 0x03 method 2, with 0 bytes
    ... DEBUG acb.services: ... (<A>): AddParticipants of 20 bytes answered with 0
    ```
+
+   The number after `call` is 1 the first time and grows with each introduction.
 
 4. Look at the lobby on both. With the patch the counter should say `(2/2)`; without it, `(2/6)`.
 5. Play to the end of the match and wait for the results screen on both. Note what each shows. Look for
@@ -214,7 +231,9 @@ nobody.
    ```
 
 5. Note what the other console shows: does the match go on?
-6. Start the closed emulator again, and open the multiplayer menu on both.
+6. RPCS3: **copy `RPCS3.log` of the closed console now**, as `RPCS3-A-step5.log` if it was A (see the top
+   of [Steps](#steps)), whether or not this step passed.
+7. Start the closed emulator again, and open the multiplayer menu on both.
 
 **Pass:** within two minutes the session had a new host or had ended.
 
@@ -260,7 +279,8 @@ server. If five tries never gave the same mode, write that down; it is no failur
    ... DEBUG acb.services: ... (<B>): RetrieveGameSessionFromContact of ... bytes answered with ...
    ```
 
-3. Note word for word what B's screen shows beside A. Try to join, and note what happens.
+3. Note word for word what B's screen shows beside A, but write A and B, never an online ID. Try
+   to join, and note what happens.
 
 **Pass:** the private session was created, and what B showed is written down. "UNREACHABLE" is known and
 not a failure.
@@ -270,17 +290,29 @@ not a failure.
 1. Quit the game on both and wait two minutes.
 2. Press Ctrl-C in the server's window. The last line must be `... INFO acb.app: server stopped`.
 3. Press Ctrl-C in the second window too. The commands below are typed there, as it knows `$run`.
-4. Fill in the results below.
+4. RPCS3: copy `RPCS3.log` of both consoles into the newest run folder, as `RPCS3-A-end.log` and
+   `RPCS3-B-end.log`.
+5. Put the saved settings back. If there were none, delete `acb.toml` instead.
+
+   ```powershell
+   Copy-Item runs\acb.toml.saved acb.toml
+   ```
+
+6. RPCS3: untick the patch on both. If you moved a title update away, move it back.
+7. Fill in the results below.
 
 ## What passes
 
 The test passes when both hold:
 
 - Step 3 ended with both consoles on the results screen of one match.
-- No known call was without a handler. This lists them:
+- No known call was without a handler, in any run of the test. This lists them, with the folder. Put the
+  folder name from step 2.4 in the first line:
 
   ```powershell
-  Select-String -Path "$run\events.log" -Pattern "has no handler"
+  $first = "<date and time>"
+  $runs = Get-ChildItem runs -Directory | Where-Object Name -ge $first
+  $runs | ForEach-Object { Select-String -Path "$($_.FullName)\events.log" -Pattern "has no handler" }
   ```
 
   Only the Uplay calls of protocol 0x78 do not count, until step 5 of the rewrite: `GetUserToken`,
@@ -291,35 +323,42 @@ if it is written down.
 
 ## What to keep
 
-Keep the **whole run folder**, `runs\<date and time>`, one for each start of `serve`. We read it
+Keep **every run folder of the test**, `runs\<date and time>`, one for each start of `serve`. We read them
 together on this PC.
 
 | File | Holds |
 |---|---|
 | `events.log` | Every line, with online IDs and network addresses. Private |
 | `traffic.acbcap` | Every datagram, with the login tickets. **Never share it**, with anybody |
-
-If a step fails, also copy `RPCS3.log` of both consoles **before** starting RPCS3 again, which overwrites
-it. It holds online IDs too.
+| `RPCS3-...log` | Your copies of the emulators' logs, with online IDs. Private |
 
 ## What we look for afterwards
 
 Three calls that no capture has. In `events.log` each would be a line with `has no handler`, and
-`decode` shows its contents:
+`decode` shows its contents. `$runs` is set under [What passes](#what-passes):
 
 ```powershell
-.venv\Scripts\python.exe -m acb decode "$run\traffic.acbcap" --protocol 0x70
-.venv\Scripts\python.exe -m acb decode "$run\traffic.acbcap" --protocol 0x0B --method 2
-.venv\Scripts\python.exe -m acb decode "$run\traffic.acbcap" --protocol 0x03 --method 3
+foreach ($each in $runs) {
+    $each.Name
+    .venv\Scripts\python.exe -m acb decode "$($each.FullName)\traffic.acbcap" --protocol 0x70
+    .venv\Scripts\python.exe -m acb decode "$($each.FullName)\traffic.acbcap" --protocol 0x0B --method 2
+    .venv\Scripts\python.exe -m acb decode "$($each.FullName)\traffic.acbcap" --protocol 0x03 --method 3
+}
 ```
 
-If a call never came, only the warning about private contents is printed. That is a result too. The
-output is as private as the file. The questions are in [open-questions.md](open-questions.md).
+If a call never came, no line with `request` is printed. That is a result too. The warning about private
+contents always comes. Lines that begin with `problem:` may come as well: they name a part of the
+recording that could not be read, and are no call. The output is as private as the file. The questions are in
+[open-questions.md](open-questions.md).
 
 ## When it fails
 
+This searches the newest run. The second window has to be stopped with Ctrl-C first; paste the block of
+step 2.5 again afterwards.
+
 ```powershell
-Select-String -Path "$run\events.log" -Pattern " WARNING | ERROR "
+$run = (Get-ChildItem runs -Directory | Sort-Object Name | Select-Object -Last 1).FullName
+Select-String -Path "$run\events.log" -Pattern " WARNING | ERROR |never acknowledged"
 ```
 
 | What you see | Look at |
@@ -336,13 +375,15 @@ Select-String -Path "$run\events.log" -Pattern " WARNING | ERROR "
 
 ## Results
 
+Write A and B, never an online ID: this file is shared.
+
 | | |
 |---|---|
 | Date | |
 | Commit (`git log -1 --oneline`) | |
 | Consoles (RPCS3 version, or PS3) | |
 | `peer_port_remap` | |
-| Run folders | |
+| Run folders, the first one first | |
 
 | Step | What happened |
 |---|---|
