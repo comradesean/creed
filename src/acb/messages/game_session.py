@@ -19,7 +19,8 @@ class SessionSearchResult(Record):
     """A session as `SearchSessions`, `GetSession` and `ContactsExtensions` describe it.
 
     Without a property that the reader at 0x11afd0 looks for, the client crashes (list in
-    research/notes/2026-12-24-message-port.md). A missing slot count 3 to 6 is logged (0x13aa0f4).
+    research/notes/2026-12-24-message-port.md). A result must carry slot counts 3 to 6; a
+    missing one is logged (0x13aa0f4).
     """
 
     key = Nested(SessionKey, evidence=_RESULT)

@@ -7,7 +7,7 @@ in research/notes/2026-12-24-message-port.md.
 
 from enum import IntEnum
 
-from acb.wire import U8, U16, U32, U64, Record, String
+from acb.wire import I32, U8, U16, U32, U64, Record, String
 
 _GATHERING = "decoder 0x13d79a0, encoder 0x13d7af0"
 _UNTESTED = f"{_GATHERING}; nothing in the program tests it"
@@ -106,7 +106,7 @@ class Gathering(Record):
 class StatValue(Record):
     """A variant: all four members are sent, and `type_tag` says which one is live."""
 
-    int32 = U32(evidence=_VARIANT)  # the program reads it as signed
+    int32 = I32(evidence=f"{_VARIANT}; loaded as signed at 0x13cd068")
     int64 = U64(evidence=_VARIANT)
     double_bits = U64(evidence=_VARIANT)  # raw, as a float would not keep every NaN
     string = String(evidence=_VARIANT)

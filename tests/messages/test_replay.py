@@ -3,7 +3,6 @@
 A failure names the call and the sizes, never what was in it: captures hold names and tickets.
 """
 
-import warnings
 from collections import Counter
 from collections.abc import Iterable
 from typing import Any
@@ -39,6 +38,11 @@ EXPECTED_CALLS: set[tuple[Protocol, int]] = {
     *((Protocol.GAME_SESSION, method) for method in (1, 2, 4, 5, 7, 8, 9, 21, 23)),
     (Protocol.CONTACTS_EXTENSIONS, 3),
     (Protocol.SONY_NP, 1),
+    *((Protocol.NEWS, method) for method in (2, 8, 9, 10)),
+    (Protocol.UBI_NEWS, 1),
+    (Protocol.SINGLE_PLAYER_STATS, 1),
+    *((Protocol.HERMES_PLAYER_STATS, method) for method in (2, 3, 4, 5)),
+    (Protocol.UPLAY_WIN, 5),
 }
 
 #: (capture file name, protocol, method) -> why our own server's reply there is wrong.
@@ -155,15 +159,18 @@ def test_expected_calls_were_captured(captured_calls: list[Call]) -> None:
 
 def test_captured_requests_replay(captures: list[tuple[str, list[Call]]]) -> None:
     """Every request with a class decodes fully and encodes to the same bytes."""
-    failures, unknown = _check_requests(v1_00.BUILD.calls, captures)
+    failures, _ = _check_requests(v1_00.BUILD.calls, captures)
     assert not failures, "\n".join(failures)
-    if unknown:  # not yet a failure; a warning shows in the summary of a passing run
-        pairs = ", ".join(f"{_number(*call)} x{count}" for call, count in sorted(unknown.items()))
-        warnings.warn(
-            f"{unknown.total()} captured calls have no class, "
-            f"in {len(unknown)} (protocol, method) pairs: {pairs}",
-            stacklevel=1,
-        )
+
+
+def test_every_captured_call_has_a_class(captured_calls: list[Call]) -> None:
+    without = {
+        _number(call.envelope.protocol, call.envelope.method)
+        for call in captured_calls
+        if isinstance(call.envelope, RequestEnvelope)
+        and not v1_00.BUILD.calls.find(call.envelope.protocol, call.envelope.method)
+    }
+    assert not sorted(without)
 
 
 def test_captured_replies_decode(captures: list[tuple[str, list[Call]]]) -> None:

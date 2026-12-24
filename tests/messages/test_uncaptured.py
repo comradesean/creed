@@ -35,6 +35,11 @@ UNCAPTURED: dict[tuple[int, int], str] = {
     (0x0B, 1): "internal/services/secure.go; the reply decoder UPlayBrowser.ppu.elf 1.0 0x2eddf0",
     (0x2A, 6): "request encoder 0x14a2a60; search result decoder 0x14a3608",
     (0x53, 2): "the DDL embedded in the program, docs/ddl/mp_scimitar_fin.ddl.md",
+    (0x6C, 6): "marshaller 0x14b1da0 and element writer 0x14a2a60, docs/leaderboards.md",
+    (0x78, 7): "UPlayBrowser.ppu.elf 1.0 stub 0x13fb84 and list reader 0x3f898c",
+    (0x78, 8): "a logged body, docs/uplay.md; UPlayBrowser.ppu.elf 1.0 reader 0x170710",
+    (0x78, 9): "a logged body, docs/uplay.md; UPlayBrowser.ppu.elf 1.0 list reader 0x3f898c",
+    (0x78, 11): "UPlayBrowser.ppu.elf 1.0 reply decoder arm 0x13f660",
 }
 
 

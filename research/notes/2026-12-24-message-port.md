@@ -51,9 +51,8 @@ exists in the program; `SetDefaults` (`0x13d7774`) stores 1 and `NewsChannel::Re
 `0x14b459c` decodes 4, 8, 8 bytes, a string and one byte; `0x13ccff4` picks the member by that
 last byte, through the jump table at `0x13cd030`, and rejects anything above 5.
 
-`int32` is `U32`, as `stat_value` in protos/rmc_bodies.ksy has `u4`, although
-docs/field-semantics.md reads it as a signed integer (`lwz`). The bytes are the same. A later
-step that does arithmetic on a negative figure has to convert it.
+`int32` is `I32`: docs/field-semantics.md reads variant 1 as a signed 32-bit integer
+(`0x13cd068`). `stat_value` in protos/rmc_bodies.ksy has `u4`. The bytes are the same.
 
 ## ResultRange
 
@@ -235,3 +234,94 @@ written, when a probe handler sent each principal with a `u32` 0 where the `QBuf
 The names inside `SceNpId` are Sony's structure as RPCS3 reconstructs it
 (`rpcs3/Emu/Cell/Modules/sceNp.h`), an outside source. The client copies nine words and reads
 none of the members on its own.
+
+## News, statistics and Uplay
+
+Every captured request of these calls decodes and encodes to the same bytes, and so does every
+captured reply. With them every captured call has a class. All replies are our own server's.
+
+### Settled by the captures
+
+- **`GetChannelsByTypes` takes a result range.** After the list of types come eight bytes, offset
+  0 and size 1 in all 53 captured requests. internal/services/news.go reads only the list, the
+  `.ksy` has no type for the method, and docs/proto-open-questions.md lists both bodies as not
+  described.
+- **The body of `SendPlayerStats`** was described nowhere in the `.ksy`
+  (docs/proto-open-questions.md says so). 22 captured requests follow the layout of
+  internal/services/playerstats.go. Each names statistic 1 with one part, then 10 or 11 with 25.
+  The byte after a value is 0 on statistic 1 and 2 on the other 550 parts. Every tag is 1,
+  every string empty, and `int64` and `double_bits` are nonzero in all 572 values, although the
+  client sets neither: leftover stack bytes, so two submissions cannot be compared byte for byte.
+- **Not every news request names recipient 2.** docs/services.md ("News") says every one does.
+  277 captured requests of `GetNewsHeaders` and `GetNumberOfNews` do, and 6 name recipient 1,
+  which is what the client asks when channel 1 was published. All have type 2.
+- **`GetRewards` has arguments.** All 58 captured requests carry offset 0, count 100 and two
+  strings. The `.ksy` already corrects the claim that it has none; docs/services.md
+  ("UplayWin") still writes `GetRewards()`, and our Go server ignores the body.
+
+### What no capture shows
+
+- `ReadStatsLeaderboardByRange` and `...ForPlayer` were captured twice each, answered with
+  errors. No leaderboard reply was captured: the shape rests on the dispatcher and on the
+  console test of 2026-08-24 (docs/leaderboards.md). Method 6 was seen in that test but is not
+  in our captures.
+- Every captured `GetRewards` reply and `GetChannelsByTypes` reply is an empty list. So the
+  layout of `Reward` rests on the overlay's decoder and our Go server. That the elements of a
+  channel list are `NewsChannel` is a hypothesis: the dispatcher (`0x13e78b4`) is said to return
+  channels, and no element reader was named. A capture of our server publishing one, or reading
+  that list reader, would settle it.
+- `SetActionCompleted`, `SetActionsCompleted`, `GetActions` and `GetUserToken` are known from
+  server logs and the overlay's decoder `0x13f390` (docs/uplay.md).
+
+### Who sends the Uplay calls
+
+docs/uplay.md finds request stubs for methods 7, 9 and 11 in `UPlayBrowser.ppu.elf`, and none
+for 8. The bodies logged for 8 and 9 came from the game (docs/uplay.md, "How a Uplay action
+completion reaches the server"). So `SetActionCompleted`'s request is not the overlay's, and the
+reply classes of 8 and 9 rest on the overlay's decoder: the game's own was not read. For 9,
+internal/services/uplaywin.go says the game asks and not the overlay, although the overlay has
+a stub.
+
+The `.ksy` (end of the `0x78` section) says the return type of method 11 is not established.
+docs/uplay.md settles it since: one string.
+
+There is no DDL for `UplayWin`. The names of `Reward` and `Action` follow our Go server and the
+overlay's REST types, `sort_expression` and `culture_name` follow acb-docs' `GetRewards`, and
+`GetUserToken` is an outside name for the method, so they are hypotheses. A static search for
+what `culture_name` carries was made and found nothing (`.ksy`, `get_rewards_request`).
+
+### Statistics
+
+`part` identifiers, their names and the formulas of the derived ones are in
+docs/field-semantics.md. What a server has to hold to:
+
+- The client requests 27 parts and submits 25: 6 and 7 are asked for and never submitted, 21
+  the reverse.
+- The screens add statistics 10 and 11 together for totals and take the larger for records.
+- Submitted figures are totals, except experience (statistic 1), which the byte 0 marks as
+  believed to be one match's gain. The comment on `sendPlayerStats` in
+  internal/services/playerstats.go calls every figure a total.
+- docs/services.md ("HermesPlayerStats") still calls the entry's rank and ratio two unknown
+  zeros and the byte after the first value a "present flag". docs/field-semantics.md says it is
+  no such thing, and docs/leaderboards.md names the rank.
+
+The leaderboard addresses in the classes and the `.ksy` are partly the update's: docs/leaderboards.md
+read the screens in `mp_scimitar_fin.elf` 01.05, where the menus exist, and the marshallers and
+dispatcher in 1.0.
+
+### News
+
+An empty feed is an empty list, never an empty title. The `.ksy`, docs/field-semantics.md and
+internal/services/news.go hold the warning that a zero-length string in a text slot crashes the
+console; it was seen on `UbiAccountManagement` method 5, not on a news call. A reply longer
+than one packet fragments, and news.go keeps the feed short for that reason.
+
+The names `parent_id`, `sender_principal`, `life_time` and `flags` are those of `UserMessage`
+in acb-docs, whose fields match. docs/field-semantics.md still has the old names in its table.
+
+### Single-player statistics
+
+internal/services/testdata/writeplayerstats.hex, copied to tests/fixtures, holds numbers and
+empty strings only; its `pid` is the number our server gave the first account. `type_value` 1
+on 27 of 72 properties and `write_policy` 2 on all hold in the captured body too.
+

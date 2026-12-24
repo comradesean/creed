@@ -8,12 +8,17 @@ from acb.messages import (
     game_session,
     localization,
     nat_traversal,
+    news,
     persistent_store,
+    player_stats,
     privileges,
     secure,
+    single_player_stats,
     sony_np,
     tracking_ext,
     ubi_account,
+    ubi_news,
+    uplay_win,
 )
 from acb.rmc import CallSet
 
@@ -34,6 +39,11 @@ BUILD = GameBuild(
         *nat_traversal.CALLS,
         *contacts.CALLS,
         *sony_np.CALLS,
+        *news.CALLS,
+        *ubi_news.CALLS,
+        *single_player_stats.CALLS,
+        *player_stats.CALLS,
+        *uplay_win.CALLS,
     ),
     programs={
         "EBOOT.elf": "d26ad03546e70e81793ded4887f95bcb",
