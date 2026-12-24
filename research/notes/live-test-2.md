@@ -131,8 +131,24 @@ There is nothing in `events.log` yet. **Pass:** both are set up. Do not start th
 7. Write down the number after `principal`. The lines about sessions call the player by it. Your numbers
    may differ from the ones here. `Tracking` with 105 is no player.
 8. Do the same on console B, which gets another number, here 65537.
+9. The tutorial, on A only. On the way to the menu the game may offer a tutorial session. **Accept it on A
+   and decline it on B.** If A is at the menu already, leave multiplayer there and open it again. Look for:
 
-**Pass:** both are at the multiplayer menu, with two different numbers.
+   ```
+   ... INFO acb.game: session 1 (mode 5, type 2) created by player 65536
+   ```
+
+   Note whether the tutorial starts and can be played. Then go back to the menu, and look for:
+
+   ```
+   ... INFO acb.game: session 1 (mode 5, type 2) ended
+   ```
+
+   If the game does not offer it, go on: each session below then has a number one lower.
+
+**Pass:** both are at the multiplayer menu, with two different numbers. If the tutorial was offered, its
+session was created and ended. Whether the tutorial itself works is a question, not a
+condition.
 
 ### 3. Play one Player Match to the end
 
@@ -140,7 +156,7 @@ There is nothing in `events.log` yet. **Pass:** both are set up. Do not start th
    log, which is the one below. Look for:
 
    ```
-   ... INFO acb.game: session 1 (mode 4, type 1) created by player 65536
+   ... INFO acb.game: session 2 (mode 4, type 1) created by player 65536
    ... DEBUG acb.services: ... (<A>): AddParticipants of 20 bytes answered with 0
    ```
 
@@ -168,7 +184,7 @@ There is nothing in `events.log` yet. **Pass:** both are set up. Do not start th
    out, so `taken over by player` may come. In the end there must be:
 
    ```
-   ... INFO acb.game: session 1 (mode 4, type 1) ended
+   ... INFO acb.game: session 2 (mode 4, type 1) ended
    ```
 
 **Pass:** both consoles stood on the results screen of the same match. This is the step that decides
@@ -189,14 +205,14 @@ the test.
    usually before the line above:
 
    ```
-   ... INFO acb.game: session 2 (mode 4, type 1) taken over by player 65537
+   ... INFO acb.game: session 3 (mode 4, type 1) taken over by player 65537
    ... DEBUG acb.services: ... (<B>): MigrateSession of 8 bytes answered with 8
    ```
 
    If it leaves too, this comes instead:
 
    ```
-   ... INFO acb.game: session 2 (mode 4, type 1) ended
+   ... INFO acb.game: session 3 (mode 4, type 1) ended
    ```
 
 4. Go back to the menu on both.
@@ -218,7 +234,7 @@ most, and is offered to nobody.
    If the host was still in the session by then, this follows. It is a warning, and expected here:
 
    ```
-   ... WARNING acb.app: player 65536 is gone, silent: sessions ended [], left [3]
+   ... WARNING acb.app: player 65536 is gone, silent: sessions ended [], left [4]
    ```
 
    The port may also be 14, and the reason `disconnected` if the game still said goodbye.
@@ -226,8 +242,8 @@ most, and is offered to nobody.
 4. Look for one of these, before or after those lines:
 
    ```
-   ... INFO acb.game: session 3 (mode 4, type 1) taken over by player 65537
-   ... INFO acb.game: session 3 (mode 4, type 1) ended
+   ... INFO acb.game: session 4 (mode 4, type 1) taken over by player 65537
+   ... INFO acb.game: session 4 (mode 4, type 1) ended
    ```
 
 5. Note what the other console shows: does the match go on?
@@ -242,8 +258,8 @@ most, and is offered to nobody.
 1. Press Play Now on both at the same time. Look for two sessions:
 
    ```
-   ... INFO acb.game: session 4 (mode 4, type 1) created by player 65536
-   ... INFO acb.game: session 5 (mode 4, type 1) created by player 65537
+   ... INFO acb.game: session 5 (mode 4, type 1) created by player 65536
+   ... INFO acb.game: session 6 (mode 4, type 1) created by player 65537
    ```
 
 2. Compare the two `mode` numbers. Play Now draws the mode at random, and two different modes never
@@ -256,7 +272,7 @@ most, and is offered to nobody.
    ... DEBUG acb.services: ... (<B>) searched and found 1 sessions
    ... INFO acb.services: ... (<B>) is introduced to player 65536
    ... DEBUG acb.services: ... (<A>): AddParticipants of 20 bytes answered with 0
-   ... INFO acb.game: session 5 (mode 4, type 1) ended
+   ... INFO acb.game: session 6 (mode 4, type 1) ended
    ```
 
 4. Go back to the menu on both.
@@ -269,7 +285,7 @@ server. If five tries never gave the same mode, write that down; it is no failur
 1. On A: create a private match. Look for mode 1, type 2:
 
    ```
-   ... INFO acb.game: session 6 (mode 1, type 2) created by player 65536
+   ... INFO acb.game: session 7 (mode 1, type 2) created by player 65536
    ```
 
 2. On B: open Join Friends. Look for the line below. A number above 4 at the end means that the server
@@ -389,6 +405,7 @@ Write A and B, never an online ID: this file is shared.
 | Step | What happened |
 |---|---|
 | 2. Both at the menu | |
+| 2. Tutorial: offered or not, started, played | |
 | 3. The lobby counter; the match; what each screen showed at the end | |
 | 4. Host left the lobby: did the other stay; taken over or ended | |
 | 5. Host closed: seconds until taken over or ended; did the match go on | |

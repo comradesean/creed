@@ -1,6 +1,6 @@
 # Live test 1: the game reaches the multiplayer menu on the Python server
 
-Not run yet. Fill in [Results](#results) at the end.
+**Passed on 2026-12-24.** What was seen is under [Results](#results).
 
 ## Goal
 
@@ -117,7 +117,8 @@ its own custom configuration in RPCS3, make the change there.
 
 ### 4. Start the game and open multiplayer
 
-Start 1.0 and open multiplayer. When the menu is there, **wait at it for two minutes**.
+Start 1.0 and open multiplayer. The game may offer a tutorial session on the way: decline it, as this
+test does without sessions. When the menu is there, **wait at it for two minutes**.
 
 The game is two programs, and **each signs in on its own**. The single-player program comes first and
 asks `GetAccount`. When you open multiplayer, the multiplayer program signs in again and asks `GetItem`.
@@ -153,9 +154,9 @@ like this one (from a simulated player); its counts say how the time at the menu
 ... INFO acb.prudp: 127.0.0.1:54137 port 15 (testplayer1) closed, the server stopped: 9 calls, 0 packets sent again, 0 given up, 0 still waiting
 ```
 
-Wait ten seconds and run `serve` again. Watch whether the game finds the server again. Our notes say the
-client takes about 40 seconds to give up and sign in again. `Tracking` may come back first: the time to
-note is when **your name** signs in. Wait at least two minutes for it.
+Wait ten seconds and run `serve` again. Watch whether the game finds the server again. A game that
+waits at the menu drops to single player by itself and signs in again after 80 to 90 seconds.
+`Tracking` may come back first: the time to note is when **your name** signs in. Wait at least two minutes for it.
 
 The new run has its own folder. A warning that the game sent something `on a connection that is not
 open here` is expected.
@@ -256,30 +257,32 @@ Never write an online ID here: this file is shared.
 
 | | |
 |---|---|
-| Date | |
-| Commit (`git log -1 --oneline`) | |
-| RPCS3 version | |
-| `address` used | loopback / network |
+| Date | 2026-12-24 |
+| Commit (`git log -1 --oneline`) | a6580b7, the end of step 2 |
+| RPCS3 version | v0.0.41-19598 |
+| `address` used | network, with RPCS3 on the same PC |
 
 | Step | What happened |
 |---|---|
-| 2. `check` and `serve` | |
-| 4. Menu, two minutes of waiting | |
-| 4. Uplay: a sign-in screen, or the overlay loading (`404` lines), and what followed | |
-| 5. Server restart: did the game come back, after how long | |
-| 6. Leaving and quitting | |
-| 7. `starting_xp = 0` | |
+| 2. `check` and `serve` | As described |
+| 4. Menu, two minutes of waiting | The menu opened in all three tries. On the first way there the game offered a tutorial session. Accepted, it said "An internal error occured during the creation of the session", because step 2 has no handler for `CreateSession`. The menu came all the same |
+| 4. Uplay: a sign-in screen, or the overlay loading (`404` lines), and what followed | Neither. No `404` line |
+| 5. Server restart: did the game come back, after how long | Twice. It sent five and four more `PING`, 10 s apart, went to single player by itself, and signed in 88 and 79 s after the start of the server, 40 to 46 s after its last `PING`. After the second restart multiplayer opened again without a new start of the game. After the first it was not tried |
+| 6. Leaving and quitting | As described. `Tracking` closed as silent |
+| 7. `starting_xp = 0` | Not tried |
 
 | Pass criterion | Met? |
 |---|---|
-| The menu opens | |
-| `GetItem` answered in full | |
-| No packet given up, during the download or at the menu | |
-| No known call without a handler, except 0x78 | |
-| No sign-in with your name while waiting at the menu | |
+| The menu opens | Yes |
+| `GetItem` answered in full | Yes, three times: 33504 bytes, and `GetNewsChannel` after it |
+| No packet given up, during the download or at the menu | Yes. 15, 10 and 19 packets were sent again on the three multiplayer connections. Most of them were sent again in the download, where the first acknowledgement took up to 0.66 s |
+| No known call without a handler, except 0x78 | Yes, but for `CreateSession` of the tutorial, which comes with step 3 |
+| No sign-in with your name while waiting at the menu | Yes |
 
-Unknown or unhandled calls, also those of 0x78:
+Unknown or unhandled calls, also those of 0x78: `SetActionsCompleted` (`0x78` 9), once at each start of the
+single-player program, and `CreateSession` (`0x2A` 1), once. The body of that one was given to the code of
+step 3 afterwards: it makes a session of mode 5 and type 2 with one private slot.
 
-`fragment_pace_ms` values tried and their results:
+`fragment_pace_ms` values tried and their results: 2 only, which worked.
 
-What was not tried:
+What was not tried: `starting_xp = 0`, the game on another PC, a real PS3.

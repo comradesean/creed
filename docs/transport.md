@@ -278,6 +278,9 @@ port. Two reasons it is dropped rather than acknowledged:
   later, recovering in roughly 40 seconds unaided — but only while it is still retransmitting. An
   acknowledgement it cannot act on stops that, and there is no call deadline above this layer, so the
   self-heal would become a permanent hang.
+- A client that **waits at the multiplayer menu** has nothing to retransmit but its `PING`. In live test 1
+  of the Python server (2026-12-24, two restarts) it sent five and four of them, 10 s apart, went to
+  single player by itself, and signed in 88 and 79 s after the server was back.
 - Dispatching ran the handler on **every** retransmission. Twenty executions of one call have been
   observed. Those were reads; a handler that spends units or writes a save would have applied it
   twenty times to a session that will never see the answer.

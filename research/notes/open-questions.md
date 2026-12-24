@@ -74,9 +74,8 @@ a class. The overlay may have some: see the first row.
 | Question | Tried | Live test and what to look for |
 |---|---|---|
 | Do starting statistics that are all zero make the game load the lobby again and again? | docs/services.md says they appear to, from the Go server. New players start with 1000 XP | Set `game.starting_xp` to 0, restart and open multiplayer. Look for the same calls coming round again |
-| Does the game accept our `LookupSceNpIds` (`0x53` 1) reply that holds an identity? | No captured reply holds one. The layout is from the program | Live test 1: the menu and wherever the own name is shown. A hang or a wrong name after the call means the layout |
-| Are 10 attempts, about 3 s, enough before a packet is given up? | The slowest acknowledgement of a fragment in the captures took 2.5 s ([measurements](2026-12-24-transport-measurements.md)) | Live test 1: count `given up` in the closing lines of `events.log` |
-| What does the game do when `GetAccount` says an account is linked and no overlay is served? | All captured replies said so, with the overlay's files there (Go server). The Python server has none until step 5 | Live test 1: look for `404` lines from `acb.web` and calls without a handler, and note whether the menu is reached and what the screen shows |
+| Does the game read the identity in our `LookupSceNpIds` (`0x53` 1) reply rightly? | It was answered in [live test 1](live-test-1.md) and the game went on to the menu. Whether the name was shown rightly everywhere was not noted | Live test 2: your own name and that of the other player, wherever they are shown |
+| Are 10 attempts, about 3 s, enough before a packet is given up? | The slowest acknowledgement of a fragment in the captures took 2.5 s ([measurements](2026-12-24-transport-measurements.md)). Nothing was given up in [live test 1](live-test-1.md), with RPCS3 on the PC of the server | Live test 2, with a second PC: count `given up` in the closing lines of `events.log` |
 
 ## The new server in a match
 
@@ -86,7 +85,7 @@ a class. The overlay may have some: see the first row.
 |---|---|---|
 | Is one introduction (`0x03` 2) for each request enough? | The Go server sent the host two in the captured match, one for each address of the host. The Python server sends one | Live test 2, step 3: after `is introduced to player`, the host's `AddParticipants` |
 | Does the other player take over when the host leaves the lobby? | All 4 captured `MigrateSession` came before the old host left ([measurements](2026-12-24-session-measurements.md)). That the game goes on with our reply is not shown | Live test 2, step 4: `taken over by player`, and whether the other console stays |
-| Does a player take over from a host that vanished, and how soon? | Never captured. The server keeps such a session without a host until one of its players calls `MigrateSession` or `RegisterUrls`, for 5 minutes at most, or the last one leaves | Live test 2, step 5: `taken over by player` or `ended` within two minutes |
+| Does a player take over from a host that vanished, and how soon? | Never captured. The server keeps such a session without a host until one of its players calls `MigrateSession` or `RegisterUrls`, for 5 minutes at most, or the last one leaves. It ends sooner if the old host leaves a second session behind | Live test 2, step 5: `taken over by player` or `ended` within two minutes |
 | Do two lone hosts merge on this server? | Seen once, with the Go server (docs/play-now-lifecycle.md, section 8) | Live test 2, step 6: with the same mode, one session ends after 20 to 30 s and its player is in the other |
 | Does the RPCS3 patch for two players work? | Checked against the program; our notes record no run of it (docs/client-patches.md, 1.9) | Live test 2, step 3: the lobby counter says `(2/2)` and the match starts |
 
