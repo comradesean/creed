@@ -616,8 +616,35 @@ def test_stop_does_not_wait_for_a_stalled_download(
     check_cut_off(one_event(caplog))
 
 
+@pytest.mark.parametrize("body", [b"", b"x", BODY, LARGE], ids=["none", "one", "small", "large"])
+def test_the_head_goes_out_with_the_start_of_the_body(
+    server: HttpListener, monkeypatch: pytest.MonkeyPatch, body: bytes
+) -> None:
+    """The game has only been seen to take answers in this form."""
+    sent: list[bytes] = []
+
+    class Recorded(socket.socket):
+        def send(self, data: Buffer, flags: int = 0) -> int:
+            taken = super().send(data, flags)
+            sent.append(bytes(memoryview(data)[:taken]))
+            return taken
+
+    def get_request() -> tuple[socket.socket, tuple[str, int]]:
+        accepted, address = server._server.socket.accept()
+        return Recorded(fileno=accepted.detach()), address
+
+    monkeypatch.setattr(server._server, "get_request", get_request)
+    monkeypatch.setattr(server._server, "routes", {PATH: lambda request: Response(200, body)})
+    answer = send(server, f"GET {PATH} HTTP/1.1\r\n\r\n".encode())
+    assert answer.partition(b"\r\n\r\n")[2] == body
+    server.stop()  # waits for the thread that recorded
+    assert b"".join(sent) == answer
+    assert sent[0] == answer[:-1][: listener._PIECE]
+    assert sent[-1] == answer[-1:]
+
+
 def test_many_slow_readers_share_one_answer(server: HttpListener) -> None:
-    """Each waits with a part of it. No copy is made for any of them."""
+    """Each waits with a part of it. Only its start is copied for them."""
     large = bytes(2_000_000)
     server._server.routes = {"/large": lambda request: Response(200, large)}
     clients = [socket.socket() for _ in range(20)]

@@ -424,21 +424,24 @@ class _RequestHandler(BaseHTTPRequestHandler):
         """The last byte waits for the log, so that has the answer before the client can act on it.
         If only this byte cannot be sent, the log has a whole answer that the client did not get.
 
-        The body is never copied: many clients may take a large one slowly.
+        The head goes out with the start of the body, as the game has only been seen to take it so.
+        No more than this first piece is copied: many clients may take a large body slowly.
         """
-        head, body = memoryview(self._head(response)), memoryview(response.body)
+        head, body = self._head(response), memoryview(response.body)
         size = len(head) + len(body)
-        if body:
-            sent = self._send(head, body[:-1])
+        room = max(_PIECE - len(head), 0)
+        first, rest = memoryview(head + body[:room]), body[room:]
+        if rest:
+            sent = self._send(first, rest[:-1])
         else:
-            sent = self._send(head[:-1])
+            sent = self._send(first[:-1])
         if sent < size - 1:
             if self.server.may_log(logging.INFO):
                 self._log_cut_off(response, sent, size)
             return
         if self.server.may_log(logging.INFO):
             self._log_request(response)
-        self._send((body or head)[-1:])
+        self._send((rest or first)[-1:])
 
     def _head(self, response: Response) -> bytes:
         head = BytesIO()
