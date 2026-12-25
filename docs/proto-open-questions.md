@@ -143,7 +143,7 @@ crash on these replies as a layout question first.
 **`ac2_rome_submit_stats_request.mission_type`, and what a submitted figure is.** The DDL calls the
 third field `timeInMilliseconds`, which is the only reason this server ranks ascending. Whether every
 `mission_type` value carries a time rather than a score is unchecked, and no table of mission values
-exists in the binary. This is why `challenge_scores` keeps every submission rather than
+exists in the binary. This is why the Go server's `challenge_scores` keeps every submission rather than
 reducing to a best-per-player on arrival: if one band turns out to be a score, only the ordering was
 wrong and the data is still there.
 *What would settle it:* submitting two known runs to one mission and reading the board back.

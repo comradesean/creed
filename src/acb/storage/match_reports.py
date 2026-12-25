@@ -20,6 +20,17 @@ _RECORD = """INSERT INTO match_reports (principal, session, "begin", "end", host
         kill_number = excluded.kill_number,
         updated = excluded.updated"""
 
+# Of one player. A report is looked at again only when the second one of the same match comes, so
+# this is far more than is needed. 100 matches are several evenings.
+_MOST_REPORTS = 100
+
+# The one just stored comes first: after the clock was set back it is not the newest.
+_FORGET = """DELETE FROM match_reports WHERE principal = ?1 AND (session, "begin") IN (
+        SELECT session, "begin" FROM match_reports WHERE principal = ?1
+        ORDER BY session = ?2 AND "begin" = ?3 DESC, updated DESC, "begin" DESC
+        LIMIT -1 OFFSET ?4
+    )"""
+
 
 @dataclass(frozen=True)
 class MatchReport:
@@ -46,24 +57,29 @@ class MatchReports:
 
         Session numbers start again with the server, so a match is known by its `begin` too. Both
         reports of each match in tests/fixtures/virgin_bodies.hex have the same.
+
+        Only the newest `_MOST_REPORTS` of a player stay.
         """
-        self._connection.execute(
-            _RECORD,
-            (
-                principal,
-                _signed(report.session),
-                _signed(report.begin),
-                _signed(report.end),
-                report.host,
-                report.has_quit,
-                report.unique_player_max,
-                report.game_mode,
-                report.platform,
-                report.score,
-                report.kill_number,
-                int(time.time()),
-            ),
-        )
+        session, begin = _signed(report.session), _signed(report.begin)
+        with self._connection.transaction():
+            self._connection.execute(
+                _RECORD,
+                (
+                    principal,
+                    session,
+                    begin,
+                    _signed(report.end),
+                    report.host,
+                    report.has_quit,
+                    report.unique_player_max,
+                    report.game_mode,
+                    report.platform,
+                    report.score,
+                    report.kill_number,
+                    int(time.time()),
+                ),
+            )
+            self._connection.execute(_FORGET, (principal, session, begin, _MOST_REPORTS))
 
 
 def _signed(number: int) -> int:

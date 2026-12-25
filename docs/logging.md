@@ -109,7 +109,7 @@ selecting text in it, was not tried.
 ## What strangers can do to the log
 
 Whoever reaches the server's ports can make it log something, also without signing in. So that nobody can quickly
-push the rest out of the file with that, thirteen kinds of events have a limit:
+push the rest out of the file with that, fifteen kinds of events have a limit:
 
 - **Packets of no open connection:** 20 events in 10 seconds for each UDP port. They are `datagram.*`,
   `packet.*` and `connection.not_open`. One that is damaged or cannot be read counts here too, whoever sent
@@ -139,6 +139,9 @@ push the rest out of the file with that, thirteen kinds of events have a limit:
   logged.
 - **Addresses with the number of another player:** 10 `addresses.of_another` in 10 seconds of all registrations
   together, and 10 of all hosts that publish theirs.
+- **New players:** one `player.too_many_new` in an hour for each IP address. The refused sign-ins after it
+  leave only their event of the area `call`.
+- **Statistics that find no place:** 5 `statistics.no_place` in 60 seconds for each IP address.
 - **Tokens of the Uplay overlay:** 20 `overlay.token_given` in 10 seconds, of all connections together.
 - **Web requests of the Uplay overlay:** in 10 seconds 20 `overlay.opened`, 20 `overlay.unknown_call`, 5
   `overlay.storage_failed`, 20 `overlay.content_missing`, 20 `overlay.reward_bought`, 20 `overlay.refused`,
@@ -146,13 +149,14 @@ push the rest out of the file with that, thirteen kinds of events have a limit:
   its own count, so that none hides another. The `overlay.content_missing` of the level DEBUG are counted
   apart from the warnings.
 
-Of all but the Ubisoft accounts the rest is counted. When the time is over, or at the stop, `port.events_left_out`,
+Of all but the Ubisoft accounts and the new players the rest is counted. When the time is over, or at the stop, `port.events_left_out`,
 `connection.events_left_out`, `call.events_left_out`,
 `port.budget_events_left_out`, `web.events_left_out`, `server.storage_failures_left_out`,
-`statistics.not_stored_left_out`, `player.not_vouched_for_left_out`, `player.refusals_left_out`,
-`addresses.of_another_left_out` or `overlay.events_left_out` tells the number.
+`statistics.not_stored_left_out`, `statistics.no_place_left_out`, `player.not_vouched_for_left_out`,
+`player.refusals_left_out`, `addresses.of_another_left_out` or `overlay.events_left_out` tells the number.
 
-The limits for each IP address of calls, connections and refused registrations know at most 1,000 addresses at a time.
+The limits for each IP address of calls, connections, refused registrations, new players and statistics without a
+place know at most 1,000 addresses at a time.
 All that come while so many are known share one limit, and its number has no address.
 
 **What remains possible.** Somebody who means harm can still fill `run_megabytes`, only more slowly, and the
@@ -306,6 +310,7 @@ A test compares this table with the code.
 | `contacts.looked_up` | matchmaking | DEBUG | `names`, `found` | A player asked in which sessions so many contacts are, each name counted once, and got so many. Who they are is not logged |
 | `player.signed_in` | player | INFO | `signed_in_as` | A Login succeeded. The field is the principal, by which the events of sessions name the player |
 | `player.name_refused` | player | WARNING | `length` | A Login with a name of so many characters that no player can have |
+| `player.too_many_new` | player | WARNING | none | A Login with a name that this server does not know was refused, and no player was made. From this IP address 20 new players came within an hour. Or new players came from more than 900 addresses within an hour, and the 1,000 more that the server then takes from all the others are used up too. Who has played here before can always sign in. Told once in an hour for each address |
 | `player.ticket_refused` | player | WARNING | `source` | A game asked for a ticket of the principal `source`, which it did not sign in as |
 | `player.registered` | player | INFO | `connection_id` | A game registered, usually on the secure port. `connection_id` is the number it was given, not that of the connection in this log |
 | `player.no_psn_ticket` | player | WARNING | `size` | It registered without a PSN ticket. With `ticket_trust = "enforce"`, this and every other WARNING up to `player.psn_account_not_bound` means that the registration was refused. Otherwise none of them stops it |
@@ -351,6 +356,8 @@ A test compares this table with the code.
 | `statistics.stored` | statistics | INFO | `statistics`, `parts`, `experience`, `total` | What a game sent after a match is stored: so many parts of so many statistics. `experience` is what the match earned, and `total` what the player has now. It stops at 4,294,967,295 |
 | `statistics.not_stored` | statistics | ERROR | `statistics`, `parts`, `experience`, `reason` | The database could not be used, and what this player sent after a match is lost: so many parts of so many statistics, and this experience |
 | `statistics.not_stored_left_out` | statistics | WARNING | `call`, `count` | So many more results that this player sent with this call were lost within 10 seconds and were not logged |
+| `statistics.no_place` | statistics | WARNING | `call`, `count`, `limit` | A game sent so many new values with this call that are not stored, as the player has as many as one can have: `limit`, for the statistics of matches and for those of the single-player game each. What the player had already is still updated. No real game should come near this |
+| `statistics.no_place_left_out` | statistics | WARNING | `count` | So many more calls from this IP address had such values within 60 seconds and were not logged. Without an `address` they are of many addresses together |
 | `statistics.negative_experience` | statistics | WARNING | `count`, `part`, `value` | After a match a game sent so many negative values of experience, which we have never seen. They are not added. The last two are those of the first |
 | `statistics.single_player_stored` | statistics | INFO | `board`, `properties` | So many values that the single-player game reported are stored |
 | `statistics.unknown_type` | statistics | WARNING | `count`, `statistic`, `part`, `type` | After a match a game sent so many values of a type that we have never seen it send. They are left out, and what was stored before stays. The last three are those of the first |

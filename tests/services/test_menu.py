@@ -251,6 +251,70 @@ def test_a_login_is_logged(menu: Menu, caplog: pytest.LogCaptureFixture) -> None
     assert "ticket 1" not in caplog.text
 
 
+@pytest.fixture
+def now(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[float]]:
+    """The time that the services see, in seconds, for a test to change."""
+    clock = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    yield clock
+
+
+def names(menu: Menu) -> int:
+    return menu.database.players.count()
+
+
+def test_new_players_are_limited_known_ones_are_not(
+    menu: Menu, caplog: pytest.LogCaptureFixture, now: list[float]
+) -> None:
+    for number in range(20):
+        # Each from another port: one router may stand before all of them.
+        menu.caller = Caller(("192.0.2.7", 3074 + number), Session())
+        menu.sign_in(f"player{number:02}")
+    assert not caught(caplog, "player.too_many_new")
+    menu.caller = Caller(("192.0.2.7", 4000), Session())
+    for request in Login(username="player20"), LoginEx(username="player21"):
+        assert menu.refusal(request) == 0x80030064
+    assert (names(menu), len(menu.issued), menu.caller.principal) == (20, 20, 0)
+    # Told once, and without the name.
+    [event] = caught(caplog, "player.too_many_new")
+    assert (event.who, dict(event.fields)) == (menu.caller.who, {})
+    assert "player20" not in caplog.text
+    assert menu.sign_in("player03") == 65536 + 3
+    assert menu.sign_in("Tracking") == 105
+    # Another address has a limit of its own.
+    menu.caller = Caller(("192.0.2.8", 3074), Session())
+    assert menu.sign_in("player20") == 65536 + 20
+
+
+def test_an_hour_later_new_players_are_let_in_again(
+    menu: Menu, caplog: pytest.LogCaptureFixture, now: list[float]
+) -> None:
+    for number in range(20):
+        menu.sign_in(f"player{number:02}")
+    now[0] += 3599
+    assert menu.refusal(Login(username="player20")) == 0x80030064
+    now[0] += 1
+    menu.sign_in("player20")
+    assert names(menu) == 21
+
+
+def test_a_flood_from_many_addresses_leaves_room_for_newcomers_but_has_an_end(
+    menu: Menu, caplog: pytest.LogCaptureFixture, now: list[float]
+) -> None:
+    """The limit by address knows 1,000 of them, and all others would share 20 new players."""
+    limit = 999 + 20 + 1000
+    for number in range(limit + 50):
+        address = f"198.18.{number // 256}.{number % 256}"
+        menu.caller = Caller((address, 3074), Session())
+        request = Login(username=f"player{number:05}")
+        assert isinstance(menu.envelope(request), ReplyEnvelope) == (number < limit)
+    assert names(menu) == limit
+    assert len(caught(caplog, "player.too_many_new")) == 50
+    # Who was there before has not lost anything.
+    menu.caller = Caller(("198.18.0.0", 3074), Session())
+    menu.sign_in("another")
+
+
 @pytest.mark.parametrize("kind", [Login, LoginEx])
 def test_while_the_database_is_locked_only_known_players_sign_in(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, kind: type[Login] | type[LoginEx]

@@ -467,6 +467,7 @@ The Python server keeps one row for each match in `match_reports`:
   second match replaced the first.
 - **The second report of a match replaces the first.** One with `hasQuit` leaves `gameMode` and
   `uniquePlayerMax` as they were.
+- **The newest 100 reports of a player are kept.** An older one goes when the next is stored.
 - `begin` and `end` are stored as the packed numbers that arrived: nothing reads them back, and the
   packing could still turn out to be another one. A number above 2^63 - 1 is negative in the database,
   whose integers are signed.
@@ -511,7 +512,9 @@ never been seen filled. Until which field a property uses is established, discar
 would be discarding the evidence needed to work it out.
 
 The Python server keeps one row for each property of a board, always for the caller, whatever `pid` says.
-A property that is not sent stays, and the write policy is stored and not applied.
+A property that is not sent stays, and the write policy is stored and not applied. A player can have 5,000
+properties; the capture has 72. New ones beyond that are left out, and the known ones are still replaced. The
+same number holds for the parts of the multiplayer statistics, in a table of their own.
 
 **The request names a player and the server does not take its word for it.** Unlike the leaderboard
 submissions, this body carries an explicit `pid` — `65536` in the capture, matching the session on
@@ -569,8 +572,9 @@ and its own by this rule (`0x2761a0`, `0x1302fa4`), and has a way to submit for 
 `0x21e360`). So is the calculation of a time, ticks / 30000 * 100. That 30000 ticks are a second is
 inferred. Which mission belongs to which number is not known: it is authored in the game's data.
 
-The game sends its saved best, also after a worse result. Every submission is kept, in `challenge_scores`, and
-the best of each player is only found when a board is read. Of the friend list only the length is kept.
+The game sends its saved best, also after a worse result. The submissions are kept in `challenge_scores`, and
+the best of each player is only found when a board is read. Of one player and board the best and the newest 99
+others stay. A board shows only the best, so that changes none. Of the friend list only the length is kept.
 The list holds the principals of the PSN friends, but is empty until the player has opened the menu of the
 missions.
 

@@ -111,8 +111,8 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
             completed INTEGER NOT NULL,
             PRIMARY KEY (account, code)
         ) WITHOUT ROWID""",
-        # Every submission, not only the best. `score` is a time or points, by the mission:
-        # see `Leaderboards.challenge`. `friends` is only how many the client named.
+        # Not only the best of a player: see `Leaderboards.submit`. `score` is a time or points, by
+        # the mission: see `Leaderboards.challenge`. `friends` is only how many the client named.
         """CREATE TABLE challenge_scores (
             entry INTEGER PRIMARY KEY AUTOINCREMENT,
             principal INTEGER NOT NULL REFERENCES players(principal) ON DELETE CASCADE,
@@ -140,6 +140,11 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
             updated INTEGER NOT NULL,
             PRIMARY KEY (principal, session, "begin")
         ) WITHOUT ROWID""",
+    ),
+    (
+        # For the limit on the scores of a player. The other index would lead through those of
+        # everybody. Within an index equal keys are ordered by `entry`.
+        "CREATE INDEX challenge_scores_player ON challenge_scores (principal, mission)",
     ),
 )
 

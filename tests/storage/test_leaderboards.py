@@ -218,6 +218,73 @@ def test_the_values_of_a_challenge_are_unsigned(database: Database) -> None:
     assert [value for _, _, value in challenge(database, 103)] == ordered[::-1]
 
 
+def scores(database: Database, principal: int, mission: int) -> list[int]:
+    """All that are stored, the oldest first."""
+    rows = database._connection.execute(
+        "SELECT score FROM challenge_scores WHERE principal = ? AND mission = ? ORDER BY entry",
+        (principal, mission),
+    )
+    return [score for (score,) in rows]
+
+
+@pytest.mark.parametrize(("mission", "best", "step"), [(99, 10, 1), (100, 9000, -1)])
+def test_scores_keep_the_best(database: Database, mission: int, best: int, step: int) -> None:
+    other = submit(database, 2, 5000, mission)
+    elsewhere = submit(database, 1, 77, mission + 1000)
+    sent = [best] + [best + step * number for number in range(1, 150)]
+    for score in sent:
+        player = submit(database, 1, score, mission)
+    assert scores(database, player, mission) == [best, *sent[-99:]]
+    assert ("testplayer1", best) in [
+        (name, score) for name, _, score in challenge(database, mission)
+    ]
+    # Those of others, and of other challenges, do not count.
+    assert scores(database, other, mission) == [5000]
+    assert scores(database, elsewhere, mission + 1000) == [77]
+
+
+@pytest.mark.parametrize(("mission", "worse"), [(99, 5000), (100, 3000)])
+def test_a_limit_on_scores_changes_no_board(database: Database, mission: int, worse: int) -> None:
+    """Of equal scores the first counts, so that is the one to keep."""
+    submit(database, 1, worse, mission)
+    submit(database, 1, 4000, mission)
+    submit(database, 2, 4000, mission)
+    for _ in range(120):
+        submit(database, 1, 4000, mission)
+        submit(database, 1, worse, mission)
+        assert challenge(database, mission) == [
+            ("testplayer1", 1, 4000),
+            ("testplayer2", 2, 4000),
+        ]
+    assert len(scores(database, 65536, mission)) == 100
+
+
+@pytest.mark.parametrize("mission", [99, 100])
+def test_a_score_is_stored_without_a_look_at_those_of_others(
+    database: Database, mission: int
+) -> None:
+    def work() -> int:
+        done = 0
+
+        def step() -> int:
+            nonlocal done
+            done += 1
+            return 0
+
+        sqlite = database._connection._sqlite
+        sqlite.set_progress_handler(step, 1)
+        submit(database, 1, 5000, mission)
+        sqlite.set_progress_handler(None, 1)
+        return done
+
+    submit(database, 1, 5000, mission)
+    before = work()
+    for number in range(2, 9):
+        for _ in range(50):
+            submit(database, number, 4000, mission)
+    assert work() <= before + 50
+
+
 def test_a_challenge_of_a_closed_database_is_an_error(database: Database) -> None:
     principal = submit(database, 1, 1000)
     database.close()

@@ -1,5 +1,6 @@
 """What is kept of the reports of 1.05 about a match."""
 
+import time
 from collections.abc import Iterator
 from dataclasses import astuple, replace
 
@@ -110,6 +111,43 @@ def test_the_signed_values_of_the_wire(database: Database, player: int) -> None:
     )
     database.match_reports.record(player, low)
     assert stored(database) == [(player, *astuple(low))]
+
+
+def test_the_newest_reports_of_a_player_are_kept(
+    database: Database, player: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 1_800_000_000
+    monkeypatch.setattr(time, "time", lambda: now)
+    other = database.players.principal_for("testplayer2")
+    database.match_reports.record(other, OPENING)
+    # The numbers of sessions fall, as after a restart of the server.
+    for number in range(150):
+        now += 60
+        database.match_reports.record(player, replace(OPENING, session=1000 - number))
+    sessions = [row[1] for row in stored(database) if row[0] == player]
+    assert sessions == [*range(851, 951)]
+    # The second report of the oldest makes it the newest, and takes no place.
+    now += 60
+    database.match_reports.record(player, replace(CLOSING, session=950))
+    database.match_reports.record(player, replace(OPENING, session=5))
+    sessions = [row[1] for row in stored(database) if row[0] == player]
+    assert sessions == [5, *range(851, 949), 950]
+    assert [row[1] for row in stored(database) if row[0] == other] == [2]
+
+
+def test_a_new_report_is_kept_if_the_clock_was_set_back(
+    database: Database, player: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 1_800_000_000
+    monkeypatch.setattr(time, "time", lambda: now)
+    for number in range(100):
+        database.match_reports.record(player, replace(OPENING, session=1000 + number))
+    now -= 3600
+    database.match_reports.record(player, OPENING)
+    database.match_reports.record(player, QUIT)
+    kept = replace(QUIT, game_mode=13, unique_player_max=6)
+    assert stored(database)[0] == (player, *astuple(kept))
+    assert len(stored(database)) == 100
 
 
 def test_a_report_to_a_closed_database_is_an_error(database: Database, player: int) -> None:

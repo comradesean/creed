@@ -620,7 +620,7 @@ def test_no_command_makes_a_database(
 
 @every_command
 @pytest.mark.parametrize(
-    ("version", "expected"), [(0, "start the server"), (1, "start the server"), (99, "newer")]
+    ("version", "expected"), [(0, "start the server"), (2, "start the server"), (99, "newer")]
 )
 def test_a_database_of_another_schema_is_left_alone(
     owner: Owner, command: tuple[str, ...], version: int, expected: str

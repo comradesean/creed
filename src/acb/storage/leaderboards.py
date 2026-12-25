@@ -39,6 +39,13 @@ _HIGHEST = 0xFFFF_FFFF  # what the 32 bits of a value hold
 # by a time, where lower is better (EBOOT 1.0, 0x2761a0 and 0x1302fa4).
 _FIRST_BY_POINTS = 100
 
+# Of one player and challenge. The boards read only the best, so more would change none, and the
+# others only show how the player got there. The game sends its saved best again and again.
+_MOST_SCORES = 100
+
+# Named, as SQLite would look for the best in the other index, through the scores of everybody.
+_OF_PLAYER = "challenge_scores INDEXED BY challenge_scores_player"
+
 
 @dataclass(frozen=True)
 class Standing:
@@ -91,12 +98,22 @@ class Leaderboards:
 
     def submit(self, principal: int, mission: int, score: int, friends: int) -> None:
         """Keeps a score of a challenge, also a worse one. `friends` is how many the client
-        named."""
-        self._connection.execute(
-            "INSERT INTO challenge_scores (principal, mission, score, friends, submitted)"
-            " VALUES (?, ?, ?, ?, ?)",
-            (principal, mission, score, friends, int(time.time())),
-        )
+        named. Of more than `_MOST_SCORES` the oldest goes that is not the player's best."""
+        with self._connection.transaction():
+            self._connection.execute(
+                "INSERT INTO challenge_scores (principal, mission, score, friends, submitted)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (principal, mission, score, friends, int(time.time())),
+            )
+            self._connection.execute(
+                "DELETE FROM challenge_scores WHERE entry IN ("
+                f"SELECT entry FROM {_OF_PLAYER} WHERE principal = ?1 AND mission = ?2"
+                f" AND entry <> (SELECT entry FROM {_OF_PLAYER}"
+                " WHERE principal = ?1 AND mission = ?2"
+                f" ORDER BY {_best_first(mission)} LIMIT 1)"
+                " ORDER BY entry DESC LIMIT -1 OFFSET ?3)",
+                (principal, mission, _MOST_SCORES - 1),
+            )
 
     def challenge(self, mission: int) -> list[ChallengeRank]:
         """Everybody with a score, by their best. Of equals, who set it first is ahead."""
@@ -107,10 +124,15 @@ class Leaderboards:
         ]
 
 
+def _best_first(mission: int) -> str:
+    """The SQL for the order of scores: the best and, of equal ones, the first. `entry` grows with
+    each submission, whatever the clock does."""
+    return "score DESC, entry" if mission >= _FIRST_BY_POINTS else "score, entry"
+
+
 def _challenge(mission: int) -> str:
-    """The SQL for each player's best and, of equal ones, the first. `entry` grows with each
-    submission, whatever the clock does."""
-    best_first = "score DESC, entry" if mission >= _FIRST_BY_POINTS else "score, entry"
+    """The SQL for the best of each player."""
+    best_first = _best_first(mission)
     return f"""WITH scores AS (
             SELECT principal, score, entry,
                 row_number() OVER (PARTITION BY principal ORDER BY {best_first}) AS place

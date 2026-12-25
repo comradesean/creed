@@ -147,7 +147,40 @@ def schema(raw: sqlite3.Connection) -> dict[str, str]:
     }
 
 
-def test_schema_1_becomes_schema_2_with_its_rows(tmp_path: Path) -> None:
+#: Those that are not of a key.
+INDEXES = ["challenge_scores (mission, score)", "challenge_scores (principal, mission)"]
+
+
+def indexes(raw: sqlite3.Connection) -> list[str]:
+    rows = raw.execute("SELECT sql FROM sqlite_schema WHERE type = 'index' AND sql IS NOT NULL")
+    return sorted(sql.split(" ON ")[1] for (sql,) in rows)
+
+
+def test_nobody_loses_a_row_when_a_limit_is_new(tmp_path: Path) -> None:
+    """Of schema 2 there are databases with more than today's limits."""
+    path = tmp_path / "acb.sqlite"
+    more = "WITH RECURSIVE n (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < 6000)"
+    with closing(sqlite3.connect(path, autocommit=True)) as raw:
+        for statement in (*_MIGRATIONS[0], *_MIGRATIONS[1]):
+            raw.execute(statement)
+        raw.execute("INSERT INTO players (name) VALUES ('testplayer1')")
+        for rows in (
+            "statistics SELECT 65536, n, 1, n, 0",
+            "single_player_statistics SELECT 65536, n, 1, 0, '', 0, 0, 0, 0",
+            "challenge_scores SELECT n, 65536, 7, n, 0, 0",
+            "match_reports SELECT 65536, n, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0",
+        ):
+            table, _, values = rows.partition(" ")
+            raw.execute(f"INSERT INTO {table} {more} {values} FROM n")
+        raw.execute("PRAGMA user_version = 2")
+    Database(path).close()
+    with closing(sqlite3.connect(path)) as raw:
+        assert (schema(raw), indexes(raw)) == (SCHEMA, INDEXES)
+        for table in "statistics", "single_player_statistics", "challenge_scores", "match_reports":
+            assert raw.execute(f"SELECT count(*) FROM {table}").fetchone() == (6000,), table
+
+
+def test_schema_1_becomes_that_of_today_with_its_rows(tmp_path: Path) -> None:
     path = tmp_path / "acb.sqlite"
     with closing(sqlite3.connect(path, autocommit=True)) as raw:
         for statement in _MIGRATIONS[0]:
@@ -160,12 +193,9 @@ def test_schema_1_becomes_schema_2_with_its_rows(tmp_path: Path) -> None:
         assert database.statistics.of(65536) == {(1, 1): 1250}
         assert database.players.principal_for("testplayer3") == 65538
     with closing(sqlite3.connect(path)) as raw:
-        assert raw.execute("PRAGMA user_version").fetchone() == (2,)
+        assert raw.execute("PRAGMA user_version").fetchone() == (3,)
         assert schema(raw) == SCHEMA
-        [(index,)] = raw.execute(
-            "SELECT sql FROM sqlite_schema WHERE type = 'index' AND sql IS NOT NULL"
-        ).fetchall()
-        assert index.endswith("ON challenge_scores (mission, score)")
+        assert indexes(raw) == INDEXES
 
 
 def test_what_belongs_to_a_player_or_an_account_goes_with_it(tmp_path: Path) -> None:
@@ -213,11 +243,11 @@ def test_a_locked_file_gives_a_storage_error(tmp_path: Path) -> None:
 def test_a_file_of_a_newer_server_is_refused_and_left_alone(tmp_path: Path) -> None:
     path = tmp_path / "acb.sqlite"
     raw = sqlite3.connect(path)
-    raw.execute("PRAGMA user_version = 3")
+    raw.execute("PRAGMA user_version = 4")
     raw.close()
     before = path.read_bytes()
     for attempt in (Database, try_database):
-        with pytest.raises(StorageError, match=r"acb\.sqlite.*newer.*schema 3, this one knows 2"):
+        with pytest.raises(StorageError, match=r"acb\.sqlite.*newer.*schema 4, this one knows 3"):
             attempt(path)
     assert path.read_bytes() == before
     assert list(tmp_path.iterdir()) == [path]

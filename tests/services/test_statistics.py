@@ -25,7 +25,8 @@ from acb.messages.single_player_stats import SpStatistic, WritePlayerStats, Writ
 from acb.messages.sony_np import LookupPrincipalIds, LookupPrincipalIdsReply
 from acb.rmc import ReplyEnvelope, Request, RequestEnvelope, decode_envelope
 from acb.services.dispatcher import close_storage_failures, tick_storage_failures
-from acb.storage import Database, StorageError
+from acb.storage import Database, SinglePlayerValue, StorageError
+from acb.storage.statistics import MOST_STATISTICS
 
 DENIED = 0x80010009
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "writeplayerstats.hex"
@@ -391,6 +392,75 @@ def test_a_report_is_always_the_callers(
     assert single_player_rows(tmp_path) == [(host.principal, 3, 4)]
     [event] = caught(caplog, "statistics.of_another")
     assert dict(event.fields) == {"claimed": guest.principal, "call": "WritePlayerStats"}
+
+
+# More than a player may have
+
+
+def fill(lobby: Lobby, principal: int) -> None:
+    """Leaves room for one more of each kind."""
+    statistics = lobby.database.statistics
+    room = MOST_STATISTICS - statistics.count(principal) - 1
+    statistics.record(principal, {(1000 + n // 256, n % 256): 1 for n in range(room)})
+    for board in range(100, 120):
+        values = [SinglePlayerValue(n, 0, "", 0.0, 0, 0) for n in range(250)]
+        statistics.record_single_player(principal, board, values[: 249 if board == 119 else 250])
+
+
+def test_what_finds_no_place_is_told_and_the_rest_stored(
+    lobby: Lobby, kept: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    fill(lobby, kept)
+    caplog.set_level(logging.INFO, "acb")
+    caplog.clear()
+    send(lobby, result(s1=[part(1, 250, 0)], s3=[part(1, 5), part(2, 6), part(3, 7)]))
+    [stored] = caught(caplog, "statistics.stored")
+    assert dict(stored.fields) == {"statistics": 2, "parts": 2, "experience": 250, "total": 1250}
+    stats = [SpStatistic(property_id=n) for n in (1, 2, 3)]
+    for board in 100, 99:  # known ones, and new ones
+        report = WritePlayerStats(board_id=board, stats=stats)
+        assert lobby.host.ask(report, WritePlayerStatsReply) == WritePlayerStatsReply()
+    reports = caught(caplog, "statistics.single_player_stored")
+    assert [each.fields["properties"] for each in reports] == [3, 1]
+    told = caught(caplog, "statistics.no_place")
+    assert [(each.who, dict(each.fields)) for each in told] == [
+        (lobby.host.caller.who, {"call": "SendPlayerStats", "count": 2, "limit": 5000}),
+        (lobby.host.caller.who, {"call": "WritePlayerStats", "count": 2, "limit": 5000}),
+    ]
+
+
+def test_a_call_of_which_nothing_is_stored_is_not_logged_as_stored(
+    lobby: Lobby, kept: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    fill(lobby, kept)
+    lobby.database.statistics.record(kept, {(3, 1): 1})
+    lobby.database.statistics.record_single_player(
+        kept, 119, [SinglePlayerValue(249, 0, "", 0.0, 0, 0)]
+    )
+    caplog.set_level(logging.INFO, "acb")
+    caplog.clear()
+    send(lobby, result(s3=[part(2, 6)]))
+    report = WritePlayerStats(board_id=99, stats=[SpStatistic(property_id=1)])
+    lobby.host.ask(report, WritePlayerStatsReply)
+    assert [event.name for event in caught(caplog)] == ["statistics.no_place"] * 2
+
+
+def test_what_finds_no_place_does_not_fill_the_log(
+    lobby: Lobby, kept: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    fill(lobby, kept)
+    fill(lobby, lobby.guest.principal)
+    caplog.clear()
+    request = result(s3=[part(1, 5), part(2, 6)])
+    for _ in range(9):
+        send(lobby, request)
+    lobby.guest.ask(request, SendPlayerStatsReply)  # at another address
+    told = caught(caplog, "statistics.no_place")
+    assert [each.who for each in told] == [lobby.host.caller.who] * 5 + [lobby.guest.caller.who]
+    lobby.dispatcher.tick(time.monotonic() + 61)
+    [left_out] = caught(caplog, "statistics.no_place_left_out")
+    assert left_out.who is not None
+    assert (left_out.who.address, dict(left_out.fields)) == ("192.0.2.1", {"count": 4})
 
 
 # Who may store

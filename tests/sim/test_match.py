@@ -143,7 +143,10 @@ def outcomes(tmp_path_factory: pytest.TempPathFactory) -> list[Outcome]:
             await asyncio.gather(*(one(server, seed, each) for seed, each in enumerate(found)))
 
     found = [Outcome(lossy_links(seed), []) for seed in range(10)]
-    run(test)
+    with pytest.MonkeyPatch.context() as patch:
+        # The 30 players are all new, and come from one address.
+        patch.setattr("acb.services.authentication._MOST_NEW", 30)
+        run(test)
     return found
 
 

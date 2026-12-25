@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from acb.storage import Database, SinglePlayerValue, StorageError
+from acb.storage.statistics import MOST_STATISTICS
 
 
 @pytest.fixture
@@ -129,3 +130,67 @@ def test_a_single_player_report_is_kept_whole_or_not_at_all(
     with pytest.raises(OverflowError):
         database.statistics.record_single_player(player, 1, [value(1), value(2, 1 << 64)])
     assert rows(file) == []
+
+
+# The limit
+
+
+def many(first: int, count: int) -> dict[tuple[int, int], int]:
+    return {(1000 + n // 256, n % 256): n for n in range(first, first + count)}
+
+
+def test_too_many_statistics_keep_the_known_ones(database: Database, player: int) -> None:
+    other = database.players.principal_for("testplayer2")
+    statistics = database.statistics
+    assert MOST_STATISTICS == 5000
+    assert statistics.record(player, {(1, 1): 1000} | many(0, 4997)) == set()
+    assert statistics.count(player) == 4998
+    # The first two of the new ones still fit. The known ones count, wherever they are.
+    report = {(2, 1): 1, (1, 1): 250, (2, 2): 2, (2, 3): 3, (1000, 7): 70, (2, 4): 4}
+    assert statistics.record(player, report) == {(2, 3), (2, 4)}
+    kept = statistics.of(player)
+    assert len(kept) == statistics.count(player) == 5000
+    assert (kept[1, 1], kept[1000, 7], kept[2, 1], kept[2, 2]) == (1250, 70, 1, 2)
+    assert statistics.record(player, {(2, 5): 5, (1, 1): 1}) == {(2, 5)}
+    assert statistics.of(player) == kept | {(1, 1): 1251}
+    # Neither another player nor the other table is touched.
+    assert statistics.record(other, {(2, 5): 5}) == set()
+    assert statistics.record_single_player(player, 1, [value(1)]) == 0
+
+
+def test_too_many_single_player_values_keep_the_known_ones(
+    database: Database, player: int, file: Path
+) -> None:
+    statistics = database.statistics
+    for board in range(1, 21):
+        size = 250 if board < 20 else 248
+        assert statistics.record_single_player(player, board, [value(n) for n in range(size)]) == 0
+    assert statistics.count_single_player(player) == 4998
+    report = [value(500, 1), value(3, 33), value(501, 2), value(502, 3), value(4, 44)]
+    assert statistics.record_single_player(player, 1, report) == 1
+    assert statistics.count_single_player(player) == len(rows(file)) == 5000
+    kept = {(board, number): found for _, board, number, found, *_ in rows(file)}
+    assert (kept[1, 3], kept[1, 4], kept[1, 500], kept[1, 501]) == (33, 44, 1, 2)
+    assert (1, 502) not in kept
+    # On another board it is another value.
+    assert statistics.record_single_player(player, 99, [value(3)]) == 1
+    assert statistics.record(player, {(2, 1): 1}) == set()
+
+
+def test_who_has_more_than_the_limit_loses_nothing(database: Database, player: int) -> None:
+    """From before there was one."""
+    database._connection.execute(
+        "WITH RECURSIVE n (n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM n WHERE n < 5999)"
+        " INSERT INTO statistics SELECT ?, 1000 + n / 256, n % 256, n, 0 FROM n",
+        (player,),
+    )
+    assert database.statistics.record(player, {(1000, 0): 5, (2, 1): 7}) == {(2, 1)}
+    assert database.statistics.of(player) == many(0, 6000) | {(1000, 0): 5}
+
+
+def test_the_primary_key_finds_what_a_player_has(database: Database) -> None:
+    for table in "statistics", "single_player_statistics":
+        [(*_, plan)] = database._connection.execute(
+            f"EXPLAIN QUERY PLAN SELECT count(*) FROM {table} WHERE principal = 1"
+        ).fetchall()
+        assert plan == f"SEARCH {table} USING PRIMARY KEY (principal=?)"
