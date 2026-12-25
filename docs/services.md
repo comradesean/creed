@@ -399,7 +399,7 @@ whose purpose is unknown.
 | 7 `GetActions` | culture name | The whole catalog of actions once after the player made an account, and else an empty list. [Only that difference is read](accounts.md#the-welcome-page-and-why-it-needs-a-memory) |
 | 8 `SetActionCompleted` | action code, culture name | That action, completed. An unknown code comes back alone and pays nothing |
 | 9 `SetActionsCompleted` | list of action codes, culture name | The whole catalog, with what the account has done |
-| 11 `GetUserToken` | nothing | A token of 32 characters, new each time. An empty string if nobody is signed in, or if `ticket_trust = "enforce"` finds no proof of who it is. **Never an error**, which would end the start of the overlay |
+| 11 `GetUserToken` | nothing | A token of 32 characters, new each time. An empty string if the connection has not registered as a player, or if `ticket_trust = "enforce"` finds no proof of who it is. **Never an error**, which would end the start of the overlay |
 
 An action pays its award once for each Ubisoft account, however often it is reported. For a player without an
 account, or if the database fails, 8 and 9 are answered all the same and nothing is stored. The game sends
@@ -408,7 +408,9 @@ all codes again at its next sign-in. See [uplay.md](uplay.md).
 **What the token is for.** The overlay asks for it at `0x1366c8` and keeps the reply at `RVOS+4`. A later step of its
 start (`0x16a924`) hands it to the download module (`0xdf2f0`), and `0x196200` sends it as the HTTP header `Token` with
 every web request. This was read in `UPlayBrowser.ppu.elf` 1.0 and not yet seen on the wire. The server keeps only a
-hash of each token, in memory. A connection has at most one, which ends with the connection.
+hash of each token, in memory. A connection has at most one. It ends with the connection, and before that
+if the connection signs in as another player, or if a registration ends what an earlier one had proved with a
+PSN ticket. A registration that proves the same player again leaves it.
 
 ## TrackingExt, 0x6F
 

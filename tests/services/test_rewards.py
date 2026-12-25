@@ -322,10 +322,21 @@ def test_the_token_is_that_of_the_connection(
         assert token not in caplog.text + repr(given)
 
 
-def test_who_is_not_signed_in_gets_an_empty_token(
-    lobby: Lobby, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize("who", ["nobody", "not registered", "another", "Tracking"])
+def test_who_is_no_registered_player_gets_an_empty_token(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture, who: str
 ) -> None:
-    lobby.host.caller.principal = 0
+    caller = lobby.host.caller
+    match who:
+        case "nobody":
+            caller.principal = 0
+        case "not registered":
+            caller.player = None
+        case "another":  # who signed in after the registration
+            caller.principal = lobby.guest.principal
+        case "Tracking":
+            caller.principal, caller.name = 105, "Tracking"
+            lobby.host.register()
     assert token_of(lobby.host) == ""
     assert not caught(caplog, "overlay.token_given")
 

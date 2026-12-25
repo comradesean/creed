@@ -6,6 +6,13 @@ import secrets
 _TOKEN_BYTES = 24
 
 
+def account_id(principal: int) -> str:
+    """The account number that `GetAccount` gives a player, in the form of a GUID. Made from the
+    principal, not from the account, as a web request may have it to say which player asks. That
+    proves nothing: only the token does."""
+    return f"{principal:08x}-0000-4000-8000-{principal:012x}"
+
+
 class OverlayTokens:
     """Gives each game connection at most one token, which names its player until it ends.
 

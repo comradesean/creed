@@ -25,8 +25,11 @@ class OnLoop:
     def call[T](self, work: Callable[[], T]) -> T:
         """What `work` returns or raises. Raises `LoopBusy` if `work` was never begun.
 
-        Work that has begun is waited for, however long it takes. Not to be called on the loop's
-        own thread, which would wait for itself.
+        Work that has begun is waited for, however long it takes. All that a request changes
+        belongs into one call: its 503 promises that nothing was done, which `LoopBusy` can say
+        only for its own call, not for one before it.
+
+        Not to be called on the loop's own thread, which would wait for itself.
         """
         future: Future[T] = Future()
 

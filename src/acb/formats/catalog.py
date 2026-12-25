@@ -21,6 +21,8 @@ class CatalogReward:
     price: int
     type_name: str
     game_code: str
+    image: str = ""  # a path below the content of the overlay
+    download: str = ""  # where the overlay finds what it installs
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,7 @@ class CatalogAction:
     description: str
     award: int
     game_code: str
+    image: str = ""
 
 
 @dataclass(frozen=True)
@@ -77,6 +80,8 @@ def _reward(entry: dict[str, Any]) -> CatalogReward:
         price=_units(entry, "tokenCost"),
         type_name=_text(entry, "rewardTypeName"),
         game_code=_text(entry, "gameCode"),
+        image=_text_if_any(entry, "image"),
+        download=_text_if_any(entry, "download"),
     )
 
 
@@ -87,6 +92,7 @@ def _action(entry: dict[str, Any]) -> CatalogAction:
         description=_text(entry, "description"),
         award=_units(entry, "award"),
         game_code=_text(entry, "gameCode"),
+        image=_text_if_any(entry, "image"),
     )
 
 
@@ -102,6 +108,10 @@ def _text(entry: dict[str, Any], key: str) -> str:
     _check(isinstance(value, str), f"{key} must be a text")
     _check(len(value.encode()) <= _LONGEST_TEXT, f"{key} is too long")
     return str(value)
+
+
+def _text_if_any(entry: dict[str, Any], key: str) -> str:
+    return _text(entry, key) if key in entry else ""
 
 
 def _units(entry: dict[str, Any], key: str) -> int:

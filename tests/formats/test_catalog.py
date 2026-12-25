@@ -34,7 +34,8 @@ def load(folder: Path, content: object) -> Catalog:
 
 
 def test_what_is_read(tmp_path: Path) -> None:
-    content = {"_comment": ["x"], "rewards": [REWARD | {"image": "a.jpg"}], "actions": [ACTION]}
+    reward = REWARD | {"image": "a.jpg", "download": "ondisk://a.p3t", "asset": "x"}
+    content = {"_comment": ["x"], "rewards": [reward], "actions": [ACTION | {"image": "b.jpg"}]}
     assert load(tmp_path, content) == Catalog(
         rewards=(
             CatalogReward(
@@ -44,14 +45,27 @@ def test_what_is_read(tmp_path: Path) -> None:
                 price=20,
                 type_name="Single Player",
                 game_code="ACB",
+                image="a.jpg",
+                download="ondisk://a.p3t",
             ),
         ),
         actions=(
             CatalogAction(
-                code="1", name="Déjà Vu", description="Do it again.", award=10, game_code="ACB"
+                code="1",
+                name="Déjà Vu",
+                description="Do it again.",
+                award=10,
+                game_code="ACB",
+                image="b.jpg",
             ),
         ),
     )
+
+
+def test_images_and_downloads_may_be_missing(tmp_path: Path) -> None:
+    catalog = load(tmp_path, {"rewards": [REWARD], "actions": [ACTION]})
+    [reward], [action] = catalog.rewards, catalog.actions
+    assert (reward.image, reward.download, action.image) == ("", "", "")
 
 
 def test_the_catalog_in_git() -> None:
@@ -93,6 +107,9 @@ def without(entry: dict[str, Any], key: str) -> dict[str, Any]:
         ({"rewards": [without(REWARD, "name")], "actions": []}, "reward 1.*name"),
         ({"rewards": [REWARD | {"name": 1}], "actions": []}, "reward 1.*name"),
         ({"rewards": [REWARD | {"name": "é" * 32768}], "actions": []}, "reward 1.*name.*long"),
+        ({"rewards": [REWARD | {"image": 1}], "actions": []}, "reward 1.*image"),
+        ({"rewards": [REWARD | {"download": None}], "actions": []}, "reward 1.*download"),
+        ({"rewards": [], "actions": [ACTION | {"image": []}]}, "action 1.*image"),
         ({"rewards": [REWARD | {"code": ""}], "actions": []}, "reward 1.*code"),
         ({"rewards": [REWARD | {"code": "é"}], "actions": []}, "reward 1.*code"),
         ({"rewards": [REWARD | {"tokenCost": -1}], "actions": []}, "tokenCost"),

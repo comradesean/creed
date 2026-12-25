@@ -4,7 +4,7 @@ All of it belongs to the Ubisoft account, so several players can share it.
 """
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, auto
 
 from acb.storage.connection import Connection
@@ -24,6 +24,18 @@ class OwnedReward:
     platform: str
 
 
+@dataclass(frozen=True)
+class LedgerEntry:
+    """One movement of units."""
+
+    entry: int
+    at: int  # seconds since 1970
+    delta: int  # below 0 for what was spent
+    kind: str  # action, reward or grant
+    code: str  # of the action or the reward; a grant has none
+    note: str = field(repr=False)
+
+
 class Units:
     def __init__(self, connection: Connection) -> None:
         self._connection = connection
@@ -38,6 +50,15 @@ class Units:
             "SELECT coalesce(sum(delta), 0) FROM ledger WHERE account = ?", (account,)
         ).fetchall()
         return int(total)
+
+    def entries(self, account: int, limit: int = 500, start: int = 0) -> list[LedgerEntry]:
+        """At most `limit` movements after the first `start`, the newest first."""
+        rows = self._connection.execute(
+            "SELECT entry, at, delta, kind, code, note FROM ledger WHERE account = ?"
+            " ORDER BY at DESC, entry DESC LIMIT ? OFFSET ?",
+            (account, limit, start),
+        )
+        return [LedgerEntry(*row) for row in rows]
 
     def credit(self, account: int, delta: int, note: str) -> None:
         """Gives units that nothing in the game earned, or takes some if `delta` is below 0."""

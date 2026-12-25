@@ -37,7 +37,17 @@ from acb.services.dispatcher import (
 )
 from acb.services.secure import log_offline
 from acb.storage import Database, Players, StorageError, try_database
-from acb.web import PATH, HttpListener, OnLoop, Route, online_config, online_config_route
+from acb.web import (
+    PATH,
+    HttpListener,
+    OnLoop,
+    OverlayApi,
+    Route,
+    close_overlay_events,
+    online_config,
+    online_config_route,
+    tick_overlay_events,
+)
 
 _TICK = 0.1  # seconds between two calls of `Transport.tick` and of `Matchmaking.tick`
 # Datagrams that wait for the event loop. More are dropped, as a full socket would do, and the
@@ -334,6 +344,7 @@ class App:
             tap = traffic.record
         # After the ports are closed, and before the log is.
         parts.callback(close_storage_failures)
+        parts.callback(close_overlay_events)
         try:
             database = Database(database_file(config))
             parts.callback(database.close)
@@ -346,8 +357,20 @@ class App:
         secure = open_udp(config, "secure_port", tap)
         parts.callback(secure.close)
         self.login_port, self.secure_port = login.number, secure.number
-        route = online_config_route(online_config(config.address, self.login_port))
-        http = open_http(config, {PATH: route})
+        self.overlay_tokens = OverlayTokens()
+        self._on_loop = OnLoop(asyncio.get_running_loop())
+        overlay = OverlayApi(
+            database,
+            catalog or Catalog(),
+            self.overlay_tokens,
+            self._on_loop,
+            credential_edits=config.credential_edits,
+        )
+        routes = {
+            PATH: online_config_route(online_config(config.address, self.login_port)),
+            "/UplayServices/": overlay.answer,
+        }
+        http = open_http(config, routes)
         parts.callback(http.stop)
         self.http_port = http.port
 
@@ -355,7 +378,6 @@ class App:
         tickets = TicketOffice()
         numbers = count(1)
         self.matchmaking = Matchmaking(cross_mode=config.cross_mode)
-        self.overlay_tokens = OverlayTokens()
         dispatcher = Dispatcher(
             game_services(
                 database=database,
@@ -399,7 +421,6 @@ class App:
         )
         # The first to be closed: the stop of the listener waits for its requests, and on this
         # thread. One that waited for the event loop meanwhile would never end.
-        self._on_loop = OnLoop(asyncio.get_running_loop())
         parts.callback(self._on_loop.close)
         try:
             for port in ports:
@@ -503,6 +524,8 @@ async def _tick(ports: list[_Port], matchmaking: Matchmaking, dispatcher: Dispat
             tick_storage_failures(time.monotonic())
         with _logged_errors("counting the calls that were refused"):
             dispatcher.tick(time.monotonic())
+        with _logged_errors("counting the requests of overlays"):
+            tick_overlay_events(time.monotonic())
 
 
 async def _cancel(task: asyncio.Task[None]) -> None:
@@ -529,7 +552,8 @@ class _Shared:
 
 class _Calls:
     """The `Handler` of one port: knows the `Caller` of each connection, has its calls answered,
-    and tells the matchmaking when its player is gone. A token of the overlay ends with it."""
+    and tells the matchmaking when its player is gone. A token of the overlay ends with it, or
+    before that, when the connection no longer stands for the same proven player."""
 
     #: `Transport.push`. The transport is made with its handler, so this is set after it.
     send: Callable[[Connection, bytes], bool]
@@ -567,14 +591,27 @@ class _Calls:
                 connection.name = self._players.name_of(connection.principal) or ""
             except StorageError as error:
                 log_storage_failed("CONNECT", caller, error)
-        caller.principal, caller.name = connection.principal, connection.name
+        with self._token_only_for_the_same(caller):
+            caller.principal, caller.name = connection.principal, connection.name
 
     def message(self, connection: Connection, data: bytes) -> bytes | None:
         caller: Caller = connection.context
-        reply = self._dispatcher.answer(data, caller)
+        with self._token_only_for_the_same(caller):
+            reply = self._dispatcher.answer(data, caller)
         # After a Login they are known, and the transport logs them.
         connection.principal, connection.name = caller.principal, caller.name
         return reply
+
+    @contextmanager
+    def _token_only_for_the_same(self, caller: Caller) -> Iterator[None]:
+        """Ends the token if the caller is another player afterwards, or is no longer vouched
+        for. A registration that proves the same player again changes neither."""
+        principal, vouched = caller.principal, caller.vouched
+        try:
+            yield
+        finally:
+            if caller.principal != principal or (vouched and not caller.vouched):
+                self._overlay_tokens.end(caller.connection)
 
     def closed(self, connection: Connection, reason: str) -> None:
         self._overlay_tokens.end(connection.number)

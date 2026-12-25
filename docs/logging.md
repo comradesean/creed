@@ -109,7 +109,7 @@ selecting text in it, was not tried.
 ## What strangers can do to the log
 
 Whoever reaches the server's ports can make it log something, also without signing in. So that nobody can quickly
-push the rest out of the file with that, eight kinds of events have a limit:
+push the rest out of the file with that, nine kinds of events have a limit:
 
 - **Packets of no open connection:** 20 events in 10 seconds for each UDP port. They are `datagram.*`,
   `packet.*` and `connection.not_open`. One that is damaged or cannot be read counts here too, whoever sent
@@ -130,11 +130,13 @@ push the rest out of the file with that, eight kinds of events have a limit:
 - **Addresses with the number of another player:** 10 `addresses.of_another` in 10 seconds of all registrations
   together, and 10 of all hosts that publish theirs.
 - **Tokens of the Uplay overlay:** 20 `overlay.token_given` in 10 seconds, of all connections together.
+- **Web requests of the Uplay overlay:** 20 events in 10 seconds of all `overlay.opened` and
+  `overlay.unknown_call` together, and 5 `overlay.storage_failed`.
 
 Of all but the Ubisoft accounts the rest is counted. When the time is over, or at the stop, `port.events_left_out`,
 `web.events_left_out`, `server.storage_failures_left_out`, `statistics.not_stored_left_out`,
-`player.not_vouched_for_left_out`, `player.refusals_left_out`, `addresses.of_another_left_out` or
-`overlay.tokens_left_out` tells the number.
+`player.not_vouched_for_left_out`, `player.refusals_left_out`, `addresses.of_another_left_out`,
+`overlay.tokens_left_out` or `overlay.events_left_out` tells the number.
 
 **What remains possible.** Everything on an open connection is logged without a limit, and a connection
 needs no account:
@@ -308,8 +310,12 @@ A test compares this table with the code.
 | `account.signed_in` | account | INFO | `account` | A player signed in to a Ubisoft account. The next `GetAccount` of this player finds it |
 | `account.sign_in_refused` | account | WARNING | none | A player could not sign in to a Ubisoft account. The log does not tell why, or with which name |
 | `account.too_many_attempts` | account | WARNING | `call`, `count` | From this IP address there were `count` sign-ins, right or wrong, or as many new accounts, within a minute. For now more calls of this kind are refused without a look at them, also a sign-in with the right password. Told once |
-| `overlay.token_given` | overlay | INFO | `token_label` | The Uplay overlay asked for its token over its game connection and got one, which is valid until this connection ends or asks again. `token_label` is the start of its SHA-256, never the token itself. The `web.request` of this overlay have the same |
+| `overlay.token_given` | overlay | INFO | `token_label` | The Uplay overlay asked for its token over its game connection and got one, which is valid until this connection ends, asks again, signs in as another player or is no longer vouched for. `token_label` is the start of its SHA-256, never the token itself. The `web.request` of this overlay have the same |
 | `overlay.tokens_left_out` | overlay | WARNING | `count` | So many more tokens were given within 10 seconds and were not logged |
+| `overlay.opened` | overlay | INFO | `token_label`, `player_known` | A Uplay overlay asked for its menu, which is all that it shows, and got it. `player_known` is false for a menu without a player: the token is missing or no longer valid, the request named another player, the database failed or the server was too busy. A player without a Ubisoft account is known, but the menu shows nothing of them. `overlay.token_given` with the same `token_label` tells who it is |
+| `overlay.unknown_call` | overlay | WARNING | `method`, `segments` | A Uplay overlay, or somebody else, asked its web service for something that the server does not know, and got a 404. `segments` is the number of parts of the path. The path itself is in `web.request` |
+| `overlay.storage_failed` | overlay | ERROR | `call`, `reason` | A web request of a Uplay overlay could not use the database. The menu then has no player, and every other call is refused. `call` names the request, and `reason` says what is wrong |
+| `overlay.events_left_out` | overlay | WARNING | `count` | So many more `overlay.opened` and `overlay.unknown_call`, or `overlay.storage_failed`, came within 10 seconds and were not logged |
 | `statistics.too_many` | statistics | WARNING | `parts` | A game asked for more statistics at once than the server gives |
 | `statistics.more_boards` | statistics | WARNING | `count` | A game asked for so many leaderboards of its friends in one call, which we have never seen. It gets only the first |
 | `statistics.stored` | statistics | INFO | `statistics`, `parts`, `experience`, `total` | What a game sent after a match is stored: so many parts of so many statistics. `experience` is what the match earned, and `total` what the player has now. It stops at 4,294,967,295 |

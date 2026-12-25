@@ -1,0 +1,431 @@
+"""What the overlay's web service answers, with the test in the place of the event loop."""
+
+import itertools
+import logging
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from xml.etree.ElementTree import Element, fromstring
+
+import pytest
+from http_client import ask
+from server_log import caught
+
+from acb.formats.catalog import Catalog, CatalogAction, CatalogReward, load_catalog
+from acb.game import OverlayTokens, account_id
+from acb.log import label
+from acb.storage import Database, NewAccount, StorageError
+from acb.web import (
+    HttpListener,
+    LoopBusy,
+    OnLoop,
+    OverlayApi,
+    Response,
+    WebRequest,
+    close_overlay_events,
+    refusal,
+)
+
+ROOT = Path(__file__).parents[2]
+BASE = "/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/XML/"
+MENU = "UplayUserId/PS3/ACB/en-US/"
+HISTORY = "UplayUserId/History/en-US/"
+
+#: Those of tests/fixtures/uplay_menu.md, as is all that `shop` stores.
+CATALOG = Catalog(
+    rewards=(
+        CatalogReward(
+            "ACBREWARD01",
+            "Invented Theme",
+            "Look at it.",
+            10,
+            "Downloadable",
+            "AC_BH",
+            image="Games/ACB/rewards/one.jpg",
+            download="ondisk://media/invented.p3t",
+        ),
+        CatalogReward("ACBREWARD02", "Robes & <Hoods>", "Wear them.", 20, "Single Player", "AC_BH"),
+    ),
+    actions=(
+        CatalogAction(
+            "1", "Déjà Vu", "Do it again.", 30, "AC_BH", image="Games/ACB/actions/one.jpg"
+        ),
+        CatalogAction("2", "Not Yet", "Do it once.", 40, "AC_BH"),
+    ),
+)
+
+
+class Here(OnLoop):
+    """Does the work at once, on the thread of the test."""
+
+    def __init__(self) -> None:
+        self.busy = False
+
+    def call[T](self, work: Callable[[], T]) -> T:
+        if self.busy:
+            raise LoopBusy
+        return work()
+
+
+class Shop:
+    """The service, with a player who has an account and a token."""
+
+    def __init__(self, catalog: Catalog = CATALOG) -> None:
+        self.database = Database(None)
+        self.tokens = OverlayTokens()
+        self.loop = Here()
+        self.serve(catalog)
+        self.principal = self.database.players.principal_for("testplayer1")
+        self.token = self.tokens.give(1, self.principal)
+
+    def serve(self, catalog: Catalog) -> None:
+        self.api = OverlayApi(
+            self.database, catalog, self.tokens, self.loop, credential_edits=False
+        )
+
+    def sign_up(self) -> int:
+        new = NewAccount(
+            username="testplayer1",
+            email="player1@example.com",
+            password="invented1",
+            country_code="ca",
+            language="en",
+            opt_in=True,
+        )
+        account = self.database.accounts.create(new, self.principal).account
+        self.database._connection.execute(
+            "UPDATE accounts SET first_name = 'Zoé', last_name = 'O''Test & <Co>',"
+            " quote = 'Nothing is \"true\"', timezone = '0' WHERE account = ?",
+            (account,),
+        )
+        return account
+
+    def ask(
+        self,
+        path: str,
+        token: str | None = None,
+        method: str = "GET",
+        **query: str,
+    ) -> Response:
+        token = self.token if token is None else token
+        return self.api.answer(WebRequest(method, BASE + path, query, b"", token))
+
+    def document(self, path: str = MENU, token: str | None = None, **query: str) -> Element:
+        answer = self.ask(path, token, **query)
+        assert answer.status == 200
+        assert answer.headers["Content-Type"] == "text/xml; charset=utf-8"
+        return fromstring(answer.body)
+
+
+@pytest.fixture
+def shop(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> Iterator[Shop]:
+    monkeypatch.setattr("acb.storage.passwords._LOG_N", 4)
+    clock = itertools.count(1_700_000_000)
+    monkeypatch.setattr("acb.storage.units.time", SimpleNamespace(time=lambda: next(clock)))
+    caplog.set_level(logging.DEBUG)
+    close_overlay_events()
+    shop = Shop()
+    account = shop.sign_up()
+    ledger = shop.database.units
+    ledger.credit(account, 10, "registration bonus")
+    for at, code in enumerate(("1", "gone"), 1):
+        insert_action(shop, account, code, 1_700_000_000 + at)
+    ledger.give(account, "ACBREWARD02", "PS3")
+    shop.database._connection.execute(
+        "INSERT INTO ledger (account, at, delta, kind, code) VALUES (?, 1700000003, -20,"
+        " 'reward', 'ACBREWARD02')",
+        (account,),
+    )
+    yield shop
+    shop.database.close()
+    close_overlay_events()
+
+
+def insert_action(shop: Shop, account: int, code: str, at: int) -> None:
+    connection = shop.database._connection
+    connection.execute(
+        "INSERT INTO done_actions (account, code, completed) VALUES (?, ?, ?)", (account, code, at)
+    )
+    connection.execute(
+        "INSERT INTO ledger (account, at, delta, kind, code) VALUES (?, ?, 30, 'action', ?)",
+        (account, at, code),
+    )
+
+
+def listed(element: Element) -> list[tuple[str, str]]:
+    """Every element with its text, in order. The path of each tells its depth."""
+
+    def walk(each: Element, above: str) -> Iterator[tuple[str, str]]:
+        path = f"{above}/{each.tag}"
+        yield path, each.text or ""
+        for child in each:
+            yield from walk(child, path)
+
+    return list(walk(element, ""))
+
+
+def fields(root: Element, path: str) -> list[str]:
+    return [each.text or "" for each in root.findall(path)]
+
+
+def codes(root: Element) -> list[str]:
+    return [each[0].text or "" for each in root]
+
+
+def fail(*args: object) -> None:
+    raise StorageError("invented")
+
+
+# The menu
+
+
+def test_the_menu_equals_the_go_menu(shop: Shop) -> None:
+    """tests/fixtures/uplay_menu.md tells how that was made."""
+    fixture = (ROOT / "tests" / "fixtures" / "uplay_menu.xml").read_bytes()
+    assert listed(shop.document()) == listed(fromstring(fixture))
+
+
+@pytest.mark.parametrize("what", ["token", "account", "database", "loop", "catalog"])
+def test_the_menu_is_complete_without(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, what: str
+) -> None:
+    whole = {path for path, _ in listed(shop.document())}
+    caplog.clear()
+    token = shop.token
+    match what:
+        case "token":
+            token = "invented"
+        case "account":
+            shop.database._connection.execute("DELETE FROM account_links")
+        case "database":
+            monkeypatch.setattr(shop.database.units, "balance", fail)
+        case "loop":
+            shop.loop.busy = True
+        case "catalog":
+            shop.serve(Catalog())
+    root = shop.document(token=token)
+    names = {path for path, _ in listed(root)}
+    lists = "/UplayBootstrap/Actions/", "/UplayBootstrap/Rewards/"
+    of_history = "/UplayBootstrap/History/"
+    if what == "catalog":
+        assert names == {path for path in whole if not path.startswith(lists)}
+        assert fields(root, "AccountBalance") == ["50"]
+    else:
+        assert names == {path for path in whole if not path.startswith(of_history)}
+        assert fields(root, "AccountBalance") == ["0"]
+        assert "true" not in fields(root, "Rewards/Reward/Platforms/*/Purchased")
+        user = [(each.tag, each.text) for each in root.iterfind("User/*") if each.text]
+        assert user == [
+            ("IsUplayUser", "true"),
+            ("OptInUbisoft", "false"),
+            ("OptInThirdParty", "false"),
+        ]
+        assert fields(root, "User/Profile/UserProfileData/Value") == ["", "", ""]
+    [opened] = caught(caplog, "overlay.opened")
+    known = what in ("account", "catalog")
+    assert dict(opened.fields) == {"token_label": label(token), "player_known": known}
+    failed = [dict(event.fields) for event in caught(caplog, "overlay.storage_failed")]
+    assert failed == ([{"call": "menu", "reason": "invented"}] if what == "database" else [])
+
+
+def test_the_requested_game_code_is_everywhere(shop: Shop) -> None:
+    root = shop.document("UplayUserId/PS3/Other Game/fr-FR")
+    for path, number in {
+        "UplayGames/Game/Code": 1,
+        "Games/Game/Code": 1,
+        "Actions/Achievement/GameCode": 2,
+        "Rewards/Reward/GameCode": 2,
+    }.items():
+        assert fields(root, path) == ["Other Game"] * number
+    assert fields(root, "History/UserHistory/GameCode") == ["Other Game"] * 3 + ["UPLAY"]
+
+
+def test_no_code_is_empty(shop: Shop) -> None:
+    found = [text for path, text in listed(shop.document()) if path.endswith("Code")]
+    assert len(found) > 20
+    assert all(found)
+
+
+@pytest.mark.parametrize("game", ["", " ", "\x00"])
+def test_a_menu_for_no_game_is_unknown(shop: Shop, game: str) -> None:
+    assert shop.ask(f"UplayUserId/PS3/{game}/en-US").status == 404
+
+
+def test_only_ondisk_rewards_are_downloads(shop: Shop) -> None:
+    shop.serve(load_catalog(ROOT / "runtime" / "assets" / "uplay" / "catalog.json"))
+    rewards = shop.document().findall("Rewards/Reward")
+    assert len(rewards) == 7
+    downloads = [each for each in rewards if each.find("DownloadSpecifications") is not None]
+    assert [each.findtext("Code") for each in downloads] == ["ACBREWARD01"]
+
+
+def test_a_reward_is_owned_for_every_platform_name(shop: Shop) -> None:
+    root = shop.document("UplayUserId/ps3/ACB/en-US")
+    assert fields(root, "Rewards/Reward/Platforms/*/Purchased") == ["false", "true"]
+
+
+def test_an_ended_token_has_no_player(shop: Shop) -> None:
+    shop.tokens.end(1)
+    assert fields(shop.document(), "User/Id") == [""]
+    assert shop.ask(HISTORY).status == 403
+
+
+# Who asks
+
+
+def test_the_own_account_id_may_stand_in_the_path(shop: Shop) -> None:
+    own = account_id(shop.principal)
+    for user in own, own.upper():
+        assert fields(shop.document(f"{user}/PS3/ACB/en-US"), "User/Id") == ["65536"]
+        assert len(shop.document(f"{user}/History/en-US")) == 4
+
+
+def test_another_players_id_is_refused(shop: Shop, caplog: pytest.LogCaptureFixture) -> None:
+    other = account_id(shop.principal + 1)
+    root = shop.document(f"{other}/PS3/ACB/en-US/")
+    assert fields(root, "User/Id") + fields(root, "AccountBalance") == ["", "0"]
+    [opened] = caught(caplog, "overlay.opened")
+    assert opened.fields["player_known"] is False
+    answer = shop.ask(f"{other}/History/en-US/")
+    assert (answer.status, answer.body) == (403, refusal("UbiAccountNotFound").body)
+
+
+# The history
+
+
+def test_the_history_has_every_kind(shop: Shop) -> None:
+    root = shop.document(HISTORY, pCode="PS3")
+    assert codes(root) == ["ACBREWARD02", "gone", "1", "UPLAYGRANT1"]
+    assert [entry[6].text for entry in root] == ["Reward", "Achievement", "Achievement", "Grant"]
+    assert [entry[7].text for entry in root] == ["-20", "30", "30", "10"]
+
+
+@pytest.mark.parametrize(
+    ("query", "found"),
+    [
+        ({"max": "1", "start": "1"}, ["gone"]),
+        ({"max": "0"}, []),
+        ({"max": "2", "start": ""}, ["ACBREWARD02", "gone"]),
+        ({"start": "3"}, ["UPLAYGRANT1"]),
+        ({"start": "9" * 9}, []),
+        ({"max": "-1"}, None),
+        ({"max": "x", "start": "x"}, None),
+        ({"max": "501"}, None),
+        ({"max": "²", "start": "9" * 5000}, None),
+    ],
+)
+def test_a_part_of_the_history(shop: Shop, query: dict[str, str], found: list[str] | None) -> None:
+    everything = ["ACBREWARD02", "gone", "1", "UPLAYGRANT1"]
+    assert codes(shop.document(HISTORY, **query)) == (everything if found is None else found)
+
+
+def test_the_history_ends_after_500_entries(shop: Shop) -> None:
+    for _ in range(500):
+        shop.database.units.credit(1, 1, "")
+    for most in "500", "501", "-1":
+        assert len(shop.document(HISTORY, max=most)) == 500
+    assert len(shop.document(HISTORY, start="500")) == 4
+
+
+def test_a_player_without_an_account_has_no_history(shop: Shop) -> None:
+    shop.database._connection.execute("DELETE FROM account_links")
+    assert codes(shop.document(HISTORY)) == []
+
+
+def test_a_history_that_cannot_be_read_is_refused(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    shop.loop.busy = True
+    refused = refusal("LspError", 503)
+    assert shop.ask(HISTORY) == refused
+    assert not caught(caplog, "overlay.storage_failed")
+    shop.loop.busy = False
+    monkeypatch.setattr(shop.database.units, "entries", fail)
+    assert shop.ask(HISTORY) == refused
+    [failed] = caught(caplog, "overlay.storage_failed")
+    assert dict(failed.fields) == {"call": "History", "reason": "invented"}
+
+
+# The other calls
+
+
+@pytest.mark.parametrize("path", ["getHelpSections/ACB/PS3/en-US/", "GETHELPSECTIONS/a/b/c"])
+def test_there_is_no_help(shop: Shop, path: str) -> None:
+    root = shop.document(path, "", sectionDepthLevel="1")
+    assert listed(root) == [("/ArrayOfSectionClient", "")]
+
+
+@pytest.mark.parametrize("path", ["GetSecureURL", "GetSecureURL/", "getsecureurl/"])
+def test_a_secure_url_is_the_url(shop: Shop, path: str) -> None:
+    url = "http://192.0.2.10/u/Uplay/a.mp4?b=1&c=<2>"
+    root = shop.document(path, "", url=url)
+    assert root.tag == "{http://schemas.microsoft.com/2003/10/Serialization/}string"
+    assert root.text == url
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", ""),
+        ("GET", "UplayUserId"),
+        ("GET", "UplayUserId/Secret"),
+        ("GET", "UplayUserId/PS3/ACB/en-US//"),
+        ("GET", "UplayUserId/PS3/ACB/en-US/Secret"),
+        ("GET", "Secret/PS3/ACB/en-US"),
+        ("GET", "65536/PS3/ACB/en-US"),
+        ("GET", "getHelpSections/ACB/PS3"),
+        ("POST", MENU),
+        ("POST", "UplayUserId/Rewards/PS3"),
+        ("POST", "UplayUserId/Profile"),
+        ("POST", "UplayUserId/UserInfos"),
+    ],
+)
+def test_an_unknown_call_is_404_without_its_path_in_the_log(
+    shop: Shop, caplog: pytest.LogCaptureFixture, method: str, path: str
+) -> None:
+    assert shop.ask(path, method=method) == refusal("InvalidParameter", 404)
+    [event] = caught(caplog)
+    assert (event.name, event.fields["method"]) == ("overlay.unknown_call", method)
+    assert event.fields["segments"] == 5 + len([part for part in path.split("/") if part])
+    assert len(event.fields) == 2
+    assert "Secret" not in str(event) + repr(event)
+
+
+def test_what_is_not_the_service_is_an_unknown_call(
+    shop: Shop, caplog: pytest.LogCaptureFixture
+) -> None:
+    request = WebRequest("GET", "/UplayServices/UplayFacade/Other.svc/" + MENU, {})
+    assert shop.api.answer(request).status == 404
+    assert caught(caplog, "overlay.unknown_call")
+
+
+def test_the_path_is_found_in_any_case(shop: Shop) -> None:
+    for path in (BASE + MENU).lower(), (BASE + MENU).upper():
+        assert shop.api.answer(WebRequest("GET", path, {}, b"", shop.token)).status == 200
+
+
+def test_many_requests_leave_few_events_and_their_number(
+    shop: Shop, caplog: pytest.LogCaptureFixture
+) -> None:
+    for _ in range(15):
+        shop.ask(MENU)
+        shop.ask("UplayUserId")
+    assert len(caught(caplog)) == 20
+    close_overlay_events()
+    [left_out] = caught(caplog, "overlay.events_left_out")
+    assert dict(left_out.fields) == {"count": 10}
+
+
+def test_over_http(shop: Shop) -> None:
+    shop.loop.busy = True  # as only the thread of the test may use the database
+    server = HttpListener("127.0.0.1", 0, {"/UplayServices/": shop.api.answer})
+    server.start()
+    try:
+        status, content_type, body = ask(server, f"{BASE}{MENU}?x=1")
+        assert (status, content_type) == (200, "text/xml; charset=utf-8")
+        assert fromstring(body).tag == "UplayBootstrap"
+        status, content_type, body = ask(server, BASE + HISTORY)
+        assert (status, content_type) == (503, "text/xml; charset=utf-8")
+        assert fromstring(body).findtext("FaultNum") == "26"
+    finally:
+        server.stop()

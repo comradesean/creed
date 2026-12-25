@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import ClassVar
 
+from acb.game import account_id
 from acb.log import EventLog
 from acb.messages import Moment
 from acb.messages.ubi_account import (
@@ -247,9 +248,9 @@ class AccountService(Service):
             if account is not None:
                 return GetAccountReply(account=_reported(account, caller), exists=True)
             if self._sign_in_screen:
-                nobody = UbiAccount(account_id=_account_id(caller))
+                nobody = UbiAccount(account_id=account_id(caller.principal))
                 return GetAccountReply(account=nobody, exists=False)
-        made_up = UbiAccount(account_id=_account_id(caller), username=caller.name)
+        made_up = UbiAccount(account_id=account_id(caller.principal), username=caller.name)
         return GetAccountReply(account=made_up, exists=True)
 
     @handles(LinkAccount)
@@ -407,17 +408,10 @@ def _form_problems(new: NewAccount) -> list[int]:
     return codes + password_problems(new.password, new.username)
 
 
-def _account_id(caller: Caller) -> str:
-    """Made from the principal, not from the account: the overlay gives it back in its web
-    requests, where it says which player asks."""
-    pid = caller.principal
-    return f"{pid:08x}-0000-4000-8000-{pid:012x}"
-
-
 def _reported(account: Account, caller: Caller) -> UbiAccount:
     """The gender stays 0: no mapping from the stored letter to the number is known."""
     return UbiAccount(
-        account_id=_account_id(caller),
+        account_id=account_id(caller.principal),
         username=to_wire(account.username),
         status=UbiAccountStatus(basic_status=account.status),
         email=to_wire(account.email),

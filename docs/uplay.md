@@ -4,9 +4,10 @@ Everything established about the Uplay rewards path, including what turned out t
 
 **Which server this describes.** The calls of protocol `0x78`, the catalog and the storage are those of the
 Python server: `src/acb/services/rewards.py`, `src/acb/formats/catalog.py` and `src/acb/storage/units.py`. That
-was shown with simulated players only; what is said to be live or observed was seen with the Go server. The
-overlay, its REST API and its content still describe the Go server, as does everything called `ACB_...`
-or `internal/...`.
+was shown with simulated players only; what is said to be live or observed was seen with the Go server. Of the
+REST API it answers the menu, the history, the help and `GetSecureURL`, in `src/acb/web/overlay_api.py`, which
+was shown only by comparison with the menu of the Go server. The rest of the REST API and the content still
+describe the Go server, as does everything called `ACB_...` or `internal/...`.
 
 ## State of play
 
@@ -846,9 +847,9 @@ The Python server gives each game connection a random token, which names its pla
 Go server answered with an empty string and never looked at the header. That is why this section said for long
 that there is no authentication. The `{userId}` path segment proves nothing.
 
-What arrives in `{userId}` is **unconfirmed**. The disc-era client reads it from a variable named
-`UplayUserId`, supplied by the native host. The server accepts the account GUID or a bare decimal
-principal and logs anything else.
+The package-era page always writes the literal `UplayUserId` in `{userId}`. The disc-era client reads it from a
+variable of that name, supplied by the native host. The Python server also accepts the account GUID, if it is that
+of the token's own player.
 
 ## Storage
 
@@ -934,7 +935,9 @@ with a status code.
 
 `UplayUserId` is a **literal**, not an unsubstituted token: the ActionScript builds every URL as
 `webServiceBaseUrl + "XML/UplayUserId/" + …` and nothing rewrites it, so the retail service resolved
-identity from the session. **So does this one, now.** The session token is folded into the web
+identity from the session. **So does this one, now.** In the Python server that is
+[the header `Token`](#authentication-on-the-rest-surface), and a menu without a player has the balance 0 and an
+empty user. In the Go server the session token is folded into the web
 service base URL the overlay is configured with and comes back on every request; `internal/uplay`'s
 `principalFrom` resolves it, and an explicit `{userId}` is only ever checked against it. See
 [`accounts.md`](accounts.md).

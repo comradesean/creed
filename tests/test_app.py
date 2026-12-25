@@ -18,6 +18,7 @@ from contextlib import asynccontextmanager, closing
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 import pytest
 from psn_tickets import (
@@ -71,6 +72,7 @@ from acb.messages.player_stats import (
     SubmittedStatistic,
 )
 from acb.messages.secure import Register, RegisterEx, RegisterExReply, RegisterReply
+from acb.messages.ubi_account import CreateAccount, CreateAccountReply, UbiAccount
 from acb.messages.uplay_win import GetUserToken, GetUserTokenReply
 from acb.prudp import (
     Connection,
@@ -1519,6 +1521,78 @@ def test_a_lost_connection_ends_the_token(
             reason = "silent" if silent else "disconnected"
             assert is_closed(server, lost.client, 15, reason)
             assert tokens.player(kept) == other.principal
+
+    run(test)
+
+
+def test_a_token_ends_when_its_connection_stands_for_somebody_else(config: Config) -> None:
+    key = rpcn_key()
+    (config.assets / "ticket_public.pem").write_bytes(key.pem)
+    proven = RegisterEx(urls=[], login_data=AnyValue("SonyNPTicket", rpcn_ticket(key)))
+    found = []
+
+    def play(port: int, login: LoginReply, tokens: OverlayTokens) -> None:
+        player = Player(port)
+
+        def give() -> str:
+            token: str = player.call(GetUserToken(), GetUserTokenReply).token
+            assert tokens.player(token) == login.principal
+            return token
+
+        with player.socket:
+            player.connect(challenge(login))
+            player.call(Register(urls=[]), RegisterReply)
+            token = give()
+            player.call(Register(urls=[]), RegisterReply)  # nothing was proved before either
+            player.call(proven, RegisterExReply)
+            found.append(tokens.player(token))
+            player.call(proven, RegisterExReply)
+            found.append(tokens.player(token))
+            player.call(Register(urls=[]), RegisterReply)
+            found.append(tokens.player(token))
+            token = give()
+            player.call(Login(username="testplayer1"), LoginReply)
+            found.append(tokens.player(token))
+            player.call(Login(username="testplayer2"), LoginReply)
+            found.append(tokens.player(token))
+
+    async def test() -> None:
+        async with App(replace(config, ticket_trust="log")) as server:
+            login = await asyncio.to_thread(sign_in, server.login_port)
+            await asyncio.to_thread(play, server.secure_port, login, server.overlay_tokens)
+            pid = login.principal
+            assert found == [pid, pid, None, pid, None]
+
+    run(test)
+
+
+SERVICE = "/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/XML/UplayUserId"
+
+
+def test_the_overlay_gets_the_menu_of_its_player(config: Config) -> None:
+    async def test() -> None:
+        async with App(config) as server, console(server, "testplayer1") as player:
+
+            async def menu(token: str) -> ElementTree.Element:
+                target, headers = f"{SERVICE}/PS3/ACB/en-US/", {"Token": token}
+                status, body = await asyncio.to_thread(fetch, server.http_port, target, headers)
+                assert status == 200
+                return ElementTree.fromstring(body)
+
+            form = UbiAccount(
+                username="testplayer1", password="invented1", email="player1@example.com"
+            )
+            reply = await player.ask(CreateAccount(account=form), CreateAccountReply)
+            assert reply.problems == []
+            token = (await player.ask(GetUserToken(), GetUserTokenReply)).token
+            shown = await menu(token)
+            assert shown.findtext("User/UserName") == "testplayer1"
+            assert shown.findtext("AccountBalance") == str(config.sign_up_units)
+            assert shown.findtext("History/UserHistory/Type") == "Grant"
+            assert (await menu("invented")).findtext("User/UserName") == ""
+            found = entries(server.run_folder)
+            opened = [e["player_known"] for e in found if e["event"] == "overlay.opened"]
+            assert opened == [True, False]
 
     run(test)
 

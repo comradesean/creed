@@ -4,10 +4,19 @@ import time
 from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from acb.storage import Database, NewAccount, OwnedReward, Purchase, StorageError, Units
+from acb.storage import (
+    Database,
+    LedgerEntry,
+    NewAccount,
+    OwnedReward,
+    Purchase,
+    StorageError,
+    Units,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -73,6 +82,33 @@ def test_the_balance_is_the_sum_of_the_ledger(
         (account, -25, "reward", "ACBREWARD01", ""),
         (second, 7, "grant", "", ""),
     ]
+
+
+def test_the_entries_are_the_newest_first(
+    monkeypatch: pytest.MonkeyPatch, units: Units, account: int, second: int
+) -> None:
+    now = 0
+
+    def at(seconds: int) -> None:
+        nonlocal now
+        now = seconds
+
+    monkeypatch.setattr("acb.storage.units.time", SimpleNamespace(time=lambda: now))
+    at(200)
+    units.credit(account, 10, "a gift")
+    units.complete(account, "1", 20)
+    at(100)  # such as one that was imported later
+    units.buy(account, "ACBREWARD01", "PS3", 25)
+    units.credit(second, 7, "")
+    entries = [
+        LedgerEntry(2, 200, 20, "action", "1", ""),
+        LedgerEntry(1, 200, 10, "grant", "", "a gift"),
+        LedgerEntry(3, 100, -25, "reward", "ACBREWARD01", ""),
+    ]
+    assert units.entries(account) == entries
+    assert units.entries(account, 1, 1) == entries[1:2]
+    assert units.entries(account, 0) == units.entries(account, start=3) == []
+    assert "a gift" not in repr(entries)
 
 
 def test_a_balance_below_zero_is_shown_as_zero(units: Units, account: int) -> None:

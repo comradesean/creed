@@ -32,12 +32,12 @@ NO_PRINCIPALS = """
     file_levels found fragment_pace_ms friends given_up granted_privileges has_quit http_port
     identity issuer item keep_runs kept kills kind left left_over length limit listen login_port
     marker method milliseconds mission mode name names note optional output part parts path
-    peer_port_remap players policy port private private_slots privileges project_legacy properties
-    protocol public public_slots python reason recruits refused reliable reply_size run_folder
-    run_megabytes save_time score seconds secure_port sent_again sequence service session
-    sign_in_screen sign_up_units signature size starting_xp statistic statistics status step
-    still_waiting succeeded ticket_trust title titles token_label told_address total traffic_log
-    type units unlocked value vport waits
+    peer_port_remap player_known players policy port private private_slots privileges project_legacy
+    properties protocol public public_slots python reason recruits refused reliable reply_size
+    run_folder run_megabytes save_time score seconds secure_port segments sent_again sequence
+    service session sign_in_screen sign_up_units signature size starting_xp statistic statistics
+    status step still_waiting succeeded ticket_trust title titles token_label told_address total
+    traffic_log type units unlocked value vport waits
 """
 EVENT_NAME = re.compile(r"[a-z]+(_[a-z]+)*\.[a-z]+(_[a-z]+)*")
 

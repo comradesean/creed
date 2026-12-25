@@ -36,7 +36,7 @@ from acb.services.account import NewAccounts
 from acb.services.caller import Caller
 from acb.services.dispatcher import CallRefused, Service, handles, log_storage_failed
 from acb.services.wire_text import to_wire
-from acb.storage import Database, StorageError
+from acb.storage import FIRST_PRINCIPAL, Database, StorageError
 
 _log = EventLog("account")
 _overlay_log = EventLog("overlay")
@@ -176,8 +176,16 @@ class RewardsService(Service):
 
     @handles(GetUserToken)
     def user_token(self, request: GetUserToken, caller: Caller) -> GetUserTokenReply:
-        """The overlay sends the token with every web request, until this connection ends."""
-        if not caller.principal:
+        """The overlay sends the token with every web request, until this connection ends.
+
+        Only a registered player gets one, which the pseudo-user of telemetry never is.
+        """
+        player = caller.player
+        if (
+            player is None
+            or player.principal != caller.principal
+            or player.principal < FIRST_PRINCIPAL
+        ):
             return GetUserTokenReply()
         token = self._tokens.give(caller.connection, caller.principal)
         if _overlay_log.enabled(logging.INFO) and self._token_events.allows(time.monotonic()):
