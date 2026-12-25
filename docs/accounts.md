@@ -258,8 +258,8 @@ A player with a link gets the stored account and `exists` true. The password is 
 which player asks.
 
 A player without one is told the truth: only the identifier, and `exists` false. That sends the console to
-its sign-in screen. **That this screen works without the Uplay overlay has not been shown**, and the
-Python server does not serve the overlay yet. If players get stuck there:
+its sign-in screen. **That this screen works with the Python server has not been shown**: of the Uplay
+overlay that has the menu and the files, but not yet the buying of rewards and the editing of the profile. If players get stuck there:
 
 ```toml
 [accounts]

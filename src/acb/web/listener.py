@@ -37,6 +37,13 @@ _MOST_EVENTS = 100  # in 10 s, as anybody can cause them
 _LOOK_UP = 0.1  # seconds
 # How long a refused client may go on sending its body.
 _DRAIN_TIME = 1.0  # seconds
+# An answer may take this long in all, and `_TIME_LIMIT` without any progress. It goes out in
+# pieces, as a large one can take a slow client minutes, and a stop must not wait for that.
+_ANSWER_LIMIT = 300.0  # seconds
+_PIECE = 64 * 1024
+# How much the system may take before the client does. On Linux it would grow to megabytes, and
+# then a slow client shows no progress for longer than the limit.
+_SEND_BUFFER = 64 * 1024
 
 _END = re.compile(rb"\r?\n\r?\n")
 # A path is logged up to the first other character: a client may have escaped its `?`.
@@ -247,6 +254,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
     """One connection, which is closed after its first answer."""
 
     server: _Server
+    disable_nagle_algorithm = True  # it would hold back the last byte, which is sent by itself
     protocol_version = "HTTP/1.1"
     default_request_version = "HTTP/1.1"  # with 0.9 a refused request gets no status
     # What an answer needs, for a request that is refused before it is read.
@@ -260,6 +268,10 @@ class _RequestHandler(BaseHTTPRequestHandler):
     _received = b""  # the start of the body, which came with the head
     _expects_continue = False
     _refused = False
+
+    def setup(self) -> None:
+        super().setup()
+        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, _SEND_BUFFER)
 
     def handle(self) -> None:
         self._end = time.monotonic() + _TIME_LIMIT
@@ -322,7 +334,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
             except TimeoutError:
                 continue
             finally:
-                self.connection.settimeout(_TIME_LIMIT)  # for an answer
+                self.connection.settimeout(_TIME_LIMIT)  # for a `100 Continue`
             return chunk
         return b""
 
@@ -409,8 +421,21 @@ class _RequestHandler(BaseHTTPRequestHandler):
         self._respond(Response(code))
 
     def _respond(self, response: Response) -> None:
+        """The last byte waits for the log: so that has the answer before the client can act on
+        it, and never as a whole one if it was cut off."""
+        answer = self._head(response) + response.body
+        sent = self._send(answer[:-1])
+        if sent < len(answer) - 1:
+            if self.server.may_log(logging.INFO):
+                self._log_cut_off(response, sent, len(answer))
+            return
         if self.server.may_log(logging.INFO):
             self._log_request(response)
+        self._send(answer[-1:])
+
+    def _head(self, response: Response) -> bytes:
+        head = BytesIO()
+        self.wfile = head  # where `http.server` writes it
         self.send_response_only(response.status, http.client.responses.get(response.status, ""))
         for name, value in response.headers.items():
             self.send_header(name, value)
@@ -418,10 +443,45 @@ class _RequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(response.body)))
         self.send_header("Connection", "close")
         self.end_headers()
-        self.wfile.write(response.body)
+        return head.getvalue()
+
+    def _send(self, data: bytes) -> int:
+        """How much of it was taken. Less than all if the client is gone or too slow, or if the
+        server stops and the client does not take the next piece at once."""
+        end = time.monotonic() + _ANSWER_LIMIT
+        progress = time.monotonic()
+        left = memoryview(data)
+        try:
+            self.connection.settimeout(_LOOK_UP)
+            while left:
+                try:
+                    left = left[self.connection.send(left[:_PIECE]) :]
+                    progress = time.monotonic()
+                except TimeoutError:
+                    pass
+                now = time.monotonic()
+                # After a try, so that who waits for a small answer still gets it at a stop.
+                if self.server.stopping or now >= min(end, progress + _TIME_LIMIT):
+                    break
+        except OSError:
+            pass
+        return len(data) - len(left)
+
+    def _log_cut_off(self, response: Response, sent: int, size: int) -> None:
+        _log.info(
+            "web.answer_cut_off",
+            "{method} {path}: {status}, but only {sent} of {size} bytes went out",
+            who=Who(address=address_text(*self.client_address)),
+            method=self._plain_method(),
+            path=self._plain_path(),
+            status=response.status,
+            token_label=label(self._token()),
+            sent=sent,
+            size=size,
+        )
 
     def _log_request(self, response: Response) -> None:
-        method = self.command if self.command in HTTPMethod.__members__ else "?"
+        method = self._plain_method()
         if response.note:
             _log.info(
                 "web.request",
@@ -443,6 +503,9 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 status=response.status,
                 token_label=label(self._token()),
             )
+
+    def _plain_method(self) -> str:
+        return self.command if self.command and self.command in HTTPMethod.__members__ else "?"
 
     def _plain_path(self) -> str:
         try:

@@ -34,7 +34,7 @@ NO_PRINCIPALS = """
     marker method milliseconds mission mode name names note optional output part parts path
     peer_port_remap player_known players policy port private private_slots privileges project_legacy
     properties protocol public public_slots python reason recruits refused reliable reply_size
-    run_folder run_megabytes save_time score seconds secure_port segments sent_again sequence
+    run_folder run_megabytes save_time score seconds secure_port segments sent sent_again sequence
     service session sign_in_screen sign_up_units signature size starting_xp statistic statistics
     status step still_waiting succeeded ticket_trust title titles token_label told_address total
     traffic_log type units unlocked value vport waits

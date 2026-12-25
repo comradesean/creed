@@ -121,7 +121,8 @@ refused with the message the screen has for it.
 Everything earned hangs off the account rather than the console, so it survives a change of console
 login. See [accounts.md](accounts.md).
 
-**The Uplay overlay works**, with the Go project's `uplayserver` only, as the Python server does not serve it yet:
+**The Uplay overlay works**, with the Go project's `uplayserver` only. The Python server has its menu and its
+files so far, but does not sell rewards or save the profile yet. With the Go server it has
 the store, the unit ledger and its history, the profile and account
 pages, the notification settings, the account strip. The package it runs is rebuilt from the 2024
 sunset build with the pieces that repackaging deleted put back; see

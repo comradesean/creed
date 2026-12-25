@@ -67,15 +67,16 @@ granted_privileges = []
 
 [accounts]
 # Tells a player without a Ubisoft account so, and the game then opens its screen to sign in or
-# to make one. That this screen works without the Uplay overlay, which this server does not
-# serve yet, has not been shown. If players get stuck there, false tells the game that everybody
-# has an account, and the screen stays away.
+# to make one. That this screen works has not been shown: of the Uplay overlay this server has
+# the menu and the files, but not yet the buying of rewards and the editing of the profile. If
+# players get stuck there, false tells the game that everybody has an account, and the screen
+# stays away.
 sign_in_screen = true
 
 [uplay]
 # Whether players may change the password and the e-mail address of their Ubisoft account in the
-# Uplay overlay. With false both are refused. This server does not serve the overlay yet, so for
-# now it changes nothing.
+# Uplay overlay. With false both are refused. This server serves the overlay's menu and files,
+# but takes no changes from it yet, so for now it changes nothing.
 credential_edits = false
 
 # "Sync to AC: Project Legacy", on the Facebook page of the Animus in the single-player game.

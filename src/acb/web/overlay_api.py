@@ -195,13 +195,22 @@ def _log_left_out(kind: str, count: int) -> None:
     )
 
 
+def _log_expected_left_out(count: int) -> None:
+    _log.debug(
+        "overlay.events_left_out",
+        "{count} more {kind} left out, of files that are normally missing",
+        kind="overlay.content_missing",
+        count=count,
+    )
+
+
 # For the whole program, as a request for the overlay's files can be an unknown call, too. Each
 # has its own limit, so that a flood of one does not hide the others.
 _menus = Limit(_MOST_EVENTS, partial(_log_left_out, "overlay.opened"))
 _unknown_calls = Limit(_MOST_EVENTS, partial(_log_left_out, "overlay.unknown_call"))
 _failures = Limit(_MOST_FAILURES, partial(_log_left_out, "overlay.storage_failed"))
 _missing_files = Limit(_MOST_EVENTS, partial(_log_left_out, "overlay.content_missing"))
-_expected_missing = Limit(_MOST_EVENTS, partial(_log_left_out, "overlay.content_missing"))
+_expected_missing = Limit(_MOST_EVENTS, _log_expected_left_out)
 _LIMITS = (_menus, _unknown_calls, _failures, _missing_files, _expected_missing)
 
 

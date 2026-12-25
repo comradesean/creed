@@ -6,7 +6,7 @@ import socket
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Buffer, Callable, Iterator
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from types import SimpleNamespace
@@ -15,7 +15,7 @@ import pytest
 from http_client import ask, rest, send
 from server_log import caught
 
-from acb.log import Who, label
+from acb.log import Event, Who, label
 from acb.web import HttpListener, Response, WebRequest, listener
 
 PATH = "/page"
@@ -478,6 +478,149 @@ def test_every_answer_has_a_date(server: HttpListener) -> None:
         [date] = [line[6:] for line in head.split(b"\r\n") if line.startswith(b"Date: ")]
         sent = parsedate_to_datetime(date.decode())
         assert abs((datetime.now(UTC) - sent).total_seconds()) < 5
+
+
+LARGE = bytes(range(256)) * 2400  # 600 KB
+
+
+class SmallPieces(socket.socket):
+    """Takes only what has room, as sockets on Linux do. Windows takes all of one `send`, however
+    large and whoever reads it, even with a small buffer."""
+
+    def send(self, data: Buffer, flags: int = 0) -> int:
+        return super().send(memoryview(data)[:4096], flags)
+
+    def sendall(self, data: Buffer, flags: int = 0) -> None:
+        """Like the original, with the timeout as a limit for all of it."""
+        timeout = self.gettimeout()
+        assert timeout is not None
+        end, left = time.monotonic() + timeout, memoryview(data)
+        try:
+            while left:
+                self.settimeout(max(end - time.monotonic(), 0.001))
+                left = left[self.send(left, flags) :]
+        finally:
+            self.settimeout(timeout)
+
+
+@pytest.fixture
+def download(
+    server: HttpListener, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Callable[[], socket.socket]]:
+    """Gives a client that has asked for `LARGE` and has not read any of it."""
+
+    def get_request() -> tuple[socket.socket, tuple[str, int]]:
+        accepted, address = server._server.socket.accept()
+        small = SmallPieces(fileno=accepted.detach())
+        small.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        return small, address
+
+    monkeypatch.setattr(server._server, "get_request", get_request)
+    monkeypatch.setattr(server._server, "routes", {"/large": lambda request: Response(200, LARGE)})
+    with socket.socket() as client:
+
+        def ask_for_it() -> socket.socket:
+            client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            client.settimeout(5)
+            client.connect(("127.0.0.1", server.port))
+            client.sendall(f"GET /large HTTP/1.1\r\nToken: {TOKEN}\r\n\r\n".encode())
+            return client
+
+        yield ask_for_it
+
+
+def read_slowly(client: socket.socket) -> bytes:
+    """Takes about 1.5 s for `LARGE`, with never a long pause."""
+    answer = b""
+    while chunk := client.recv(16384):
+        answer += chunk
+        time.sleep(0.04)
+    return answer.partition(b"\r\n\r\n")[2]
+
+
+def one_event(caplog: pytest.LogCaptureFixture) -> Event:
+    limit = time.monotonic() + 5
+    while not caught(caplog) and time.monotonic() < limit:
+        time.sleep(0.01)
+    [event] = caught(caplog)
+    return event
+
+
+def check_cut_off(event: Event) -> None:
+    fields = dict(event.fields)
+    sent, size = fields.pop("sent"), fields.pop("size")
+    assert isinstance(sent, int)
+    assert isinstance(size, int)
+    assert 0 < sent < size
+    assert size > len(LARGE)  # with the head
+    assert event.name == "web.answer_cut_off"
+    assert fields == {
+        "method": "GET",
+        "path": "/large",
+        "status": 200,
+        "token_label": label(TOKEN),
+    }
+
+
+def test_a_slow_reader_gets_every_byte(
+    download: Callable[[], socket.socket],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(listener, "_TIME_LIMIT", 0.5)
+    start = time.perf_counter()
+    assert read_slowly(download()) == LARGE
+    assert time.perf_counter() - start > 1
+    event = one_event(caplog)
+    assert (event.name, event.fields["status"]) == ("web.request", 200)
+
+
+def test_a_reader_that_stops_is_given_up(
+    download: Callable[[], socket.socket],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(listener, "_TIME_LIMIT", 0.5)
+    client = download()
+    check_cut_off(one_event(caplog))
+    assert len(rest(client)) < len(LARGE)
+
+
+def test_a_reader_that_takes_too_long_in_all_is_given_up(
+    download: Callable[[], socket.socket],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(listener, "_ANSWER_LIMIT", 0.5)
+    assert len(read_slowly(download())) < len(LARGE)
+    check_cut_off(one_event(caplog))
+
+
+def test_a_client_that_hangs_up_in_its_answer_is_told(
+    download: Callable[[], socket.socket], caplog: pytest.LogCaptureFixture
+) -> None:
+    client = download()
+    assert client.recv(1000)
+    client.close()
+    check_cut_off(one_event(caplog))
+
+
+def test_stop_does_not_wait_for_a_stalled_download(
+    server: HttpListener, download: Callable[[], socket.socket], caplog: pytest.LogCaptureFixture
+) -> None:
+    assert download().recv(1000)
+    start = time.perf_counter()
+    server.stop()
+    assert time.perf_counter() - start < 2
+    check_cut_off(one_event(caplog))
+
+
+def test_an_answer_is_logged_before_the_client_has_all_of_it(
+    server: HttpListener, caplog: pytest.LogCaptureFixture
+) -> None:
+    for number in range(1, 50):
+        assert ask(server, PATH)[2] == BODY
+        assert len(caught(caplog, "web.request")) == number
 
 
 def test_stop_without_start_frees_the_port() -> None:

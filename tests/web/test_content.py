@@ -253,6 +253,17 @@ def test_a_flood_of_missing_files_is_counted(
     assert (event.fields["kind"], event.fields["count"]) == ("overlay.content_missing", 5)
 
 
+def test_left_out_events_of_what_is_normally_missing_are_no_warning(
+    folder: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    for number in range(25):
+        get(folder, f"{number}.bik")
+    close_overlay_events()
+    [record] = [r for r in caplog.records if r.msg.name == "overlay.events_left_out"]
+    assert record.levelno == logging.DEBUG
+    assert dict(record.msg.fields) == {"kind": "overlay.content_missing", "count": 5}
+
+
 def test_a_file_that_is_too_large_is_not_read(
     folder: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
