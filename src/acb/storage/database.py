@@ -3,6 +3,7 @@
 from contextlib import AbstractContextManager
 from pathlib import Path
 
+from acb.storage.accounts import Accounts
 from acb.storage.connection import Connection, StorageError
 from acb.storage.leaderboards import Leaderboards
 from acb.storage.match_reports import MatchReports
@@ -165,6 +166,7 @@ class Database:
             raise _unusable(name, error) from None
         self.statistics = Statistics(self._connection)
         self.players = Players(self._connection, self.statistics)
+        self.accounts = Accounts(self._connection)
         self.leaderboards = Leaderboards(self._connection)
         self.match_reports = MatchReports(self._connection)
 

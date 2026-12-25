@@ -47,6 +47,7 @@ def game_services(
     privacy: str,
     starting_xp: int,
     remap_peer_port: bool,
+    sign_in_screen: bool,
 ) -> list[Service]:
     """The services from the sign-in to the match.
 
@@ -55,13 +56,15 @@ def game_services(
 
     `remap_peer_port` corrects the port that RPCS3 gets wrong in the addresses that other players
     are given. The reply to a registration has the port that we saw.
+
+    `sign_in_screen` tells a player without a Ubisoft account so.
     """
     correct_port = port_correction(remap_peer_port)
     return [
         AuthenticationService(database.players, secure_server, issue_ticket, starting_xp),
         SecureService(checker, matchmaking, correct_port),
         SettingsService(archives),
-        AccountService(privacy),
+        AccountService(database, privacy, sign_in_screen=sign_in_screen),
         NewsService(),
         PlayersService(database),
         LeaderboardsService(database.leaderboards),

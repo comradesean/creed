@@ -42,7 +42,13 @@ from acb.messages.privileges import GetPrivileges, GetPrivilegesReply
 from acb.messages.secure import RegisterEx
 from acb.messages.sony_np import LookupSceNpIds
 from acb.messages.tracking_ext import GetTagConfiguration, GetTagConfigurationReply
-from acb.messages.ubi_account import GetAccount, GetAccountReply
+from acb.messages.ubi_account import (
+    CreateAccount,
+    CreateAccountReply,
+    GetAccount,
+    GetAccountReply,
+    UbiAccount,
+)
 from acb.messages.ubi_news import GetNewsChannel
 from acb.messages.uplay_win import GetRewards, GetRewardsReply
 from acb.rmc import Reply, Request, RequestEnvelope
@@ -259,6 +265,21 @@ def test_the_calls_of_the_single_player_program(config: Config) -> None:
             await player.register()
             for request, reply in SINGLE_PLAYER:
                 await player.ask(request, reply)
+
+    run(test)
+
+
+def test_a_simulated_player_makes_an_account(config: Config) -> None:
+    """With a password hash as it really is, which holds up the server."""
+    form = UbiAccount(username="testplayer1", email="player1@example.com", password="invented1")
+
+    async def test() -> None:
+        async with App(config) as server, signed_in(address(server), perfect(), print) as player:
+            await player.register()
+            assert not (await player.ask(GetAccount(), GetAccountReply)).exists
+            made = await player.ask(CreateAccount(account=form), CreateAccountReply)
+            assert [problem.code for problem in made.problems] == []
+            assert (await player.ask(GetAccount(), GetAccountReply)).exists
 
     run(test)
 

@@ -47,7 +47,7 @@ _TICKET = "random, and sealed with a random key"
 _PRUNED = "the settings tree was pruned after the last capture (42967ed); before, it is identical"
 _DATED = "a day before the request"
 _SWAPPED = "the Go server had this and the other of the two swapped until 94c82fc"
-_ACCOUNT = "that player had registered an account; accounts come in step 4"
+_ACCOUNT = "that player had registered an account, and nobody has in the empty database here"
 _GRANTED = "that player had been granted some; nobody is yet"
 
 #: The fields that may differ, by the reply they are in, and why.
@@ -87,6 +87,8 @@ DIFFERENCES: dict[type[Reply], dict[str, str]] = {
         "npids": "the Go server knew no names on the secure port until 15771df",
     },
     GetAccountReply: {
+        "exists": _ACCOUNT,
+        "account.username": _ACCOUNT,
         "account.status.basic_status": _ACCOUNT,
         "account.email": _ACCOUNT,
         "account.country_code": _ACCOUNT,

@@ -63,6 +63,11 @@ class CallRefused(Exception):
         self.code = code
 
 
+class CallUnreadable(Exception):
+    """Raised by a handler that finds something that cannot be read only when it looks closer. The
+    call is answered as one that cannot be decoded. The message must not quote it."""
+
+
 def handles[T: Request](kind: type[T]) -> Callable[[_Handler[T]], _Handler[T]]:
     """Marks a method of a `Service` as the one for `kind` and its subclasses."""
 
@@ -305,12 +310,12 @@ class Dispatcher:
         try:
             request, rest = kind.decode_partial(envelope.body)
         except DecodeError as error:
-            _log_unreadable(call, error)
-            default = self._if_unreadable.get(kind)
-            return _error(envelope, ACCESS_DENIED) if default is None else _reply(envelope, default)
+            return self._unreadable(call, kind, error)
         call.left_over = len(rest)
         try:
             reply = handler(request, caller)
+        except CallUnreadable as error:
+            return self._unreadable(call, kind, error)
         except StorageError as error:
             log_storage_failed(kind.__name__, caller, error)
             default = self._if_storage_fails.get(kind)
@@ -326,6 +331,13 @@ class Dispatcher:
         answer = reply.encode()
         _log_answer(call, len(answer))
         return _reply(envelope, answer)
+
+    def _unreadable(self, call: _Call, kind: type[Request], error: Exception) -> bytes:
+        _log_unreadable(call, error)
+        default = self._if_unreadable.get(kind)
+        if default is None:
+            return _error(call.envelope, ACCESS_DENIED)
+        return _reply(call.envelope, default)
 
 
 @dataclass
@@ -417,7 +429,7 @@ def _log_refusal(call: _Call, code: int) -> None:
     )
 
 
-def _log_unreadable(call: _Call, error: DecodeError) -> None:
+def _log_unreadable(call: _Call, error: Exception) -> None:
     envelope = call.envelope
     if envelope.protocol in _SECRET:
         # The error names fields and sizes, but the rule for these protocols has no exception.

@@ -98,11 +98,14 @@ u32     count of external accounts, then that many: u32, string, string
 bool    exists          -- a second return value, after the account
 ```
 
-Answer from the registered account when this principal has one, and otherwise synthesise it from the
-PlayStation Network identity. Report it as **existing and complete**: anything else sends the client
-into an account creation or profile completion flow with nowhere to go — unless you mean to, which is
-how the link app is reached. See [accounts.md](accounts.md) for registration and for
-`ACB_UBI_ACCOUNT_LINKED`, which chooses between the two.
+Answer from the stored account when this principal is linked to one, with an empty password and gender 0. For
+everybody else the reply has the identifier only, and `exists` is false, which sends the client to its
+sign-in screen. With `sign_in_screen = false` under `[accounts]`, or if the database fails, such a player is
+said to have an account with the name of the player.
+
+The other calls make an account (1), sign in (4), show the privacy statement (5) and check a name (6), a
+password (7) and an e-mail (8); 9 gets an empty list of countries. None but 4 may be answered with an error. 2
+and 10 are in no recording, and the server does not know them. See [accounts.md](accounts.md) for all of it.
 
 Whether the account reports itself *linked* is the single boolean that decides between the overlay and
 the sign-in screen, so it must agree with reality within one call: an account that says it is unlinked

@@ -216,7 +216,7 @@ def test_a_wrong_who_is_refused(who: Who) -> None:
 
 
 def test_an_unknown_area_is_refused() -> None:
-    expected = "server web connection call matchmaking player statistics"
+    expected = "server web connection call matchmaking player account statistics"
     assert expected.split() == list(AREAS)
     for area in AREAS:
         EventLog(area)

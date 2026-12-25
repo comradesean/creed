@@ -66,22 +66,7 @@ from acb.messages.secure import Register, RegisterEx, RegisterExReply, RegisterR
 from acb.messages.sony_np import LookupSceNpIds, LookupSceNpIdsReply
 from acb.messages.tracking_ext import GetTagConfiguration, GetTagConfigurationReply
 from acb.messages.ubi_account import (
-    CreateAccount,
-    CreateAccountReply,
-    GetAccount,
-    GetAccountReply,
-    GetCountryList,
-    GetCountryListReply,
-    GetTOS,
-    GetTOSReply,
-    LinkAccount,
-    UbiAccount,
-    ValidateEmail,
-    ValidateEmailReply,
-    ValidatePassword,
-    ValidatePasswordReply,
     ValidateUsername,
-    ValidateUsernameReply,
 )
 from acb.messages.ubi_news import GetNewsChannel, GetNewsChannelReply, NewsChannel
 from acb.messages.uplay_win import GetRewards, GetRewardsReply
@@ -141,6 +126,7 @@ class Menu:
                 privacy=privacy,
                 starting_xp=1000,
                 remap_peer_port=False,
+                sign_in_screen=True,
             )
         )
         self.caller = Caller(("192.0.2.7", 3074), Session())
@@ -880,76 +866,3 @@ def test_the_calls_with_nothing_to_tell(menu: Menu) -> None:
 
 def test_telemetry_is_wanted(menu: Menu) -> None:
     assert menu.ask(GetTagConfiguration(pid="65536"), GetTagConfigurationReply).is_vip is True
-
-
-# The Ubisoft account
-
-
-def test_every_player_is_said_to_have_a_linked_account(menu: Menu) -> None:
-    menu.sign_in()
-    reply = menu.ask(GetAccount(), GetAccountReply)
-    account_id = "00010000-0000-4000-8000-000000010000"
-    account = UbiAccount(account_id=account_id, username="testplayer1")
-    assert reply == GetAccountReply(account=account, exists=True)
-
-
-def test_a_client_that_is_not_signed_in_gets_an_account_too(menu: Menu) -> None:
-    reply = menu.ask(GetAccount(), GetAccountReply)
-    account_id = "00000000-0000-4000-8000-000000000000"
-    assert reply == GetAccountReply(account=UbiAccount(account_id=account_id), exists=True)
-
-
-def test_signing_in_to_an_account_is_refused(menu: Menu) -> None:
-    assert menu.refusal(LinkAccount(login="testplayer1", password="invented1")) == 0x80090004
-
-
-def test_an_account_cannot_be_made_yet(menu: Menu) -> None:
-    form = UbiAccount(username="testplayer1", password="invented1", email="a@example.invalid")
-    reply = menu.ask(CreateAccount(account=form), CreateAccountReply)
-    assert reply.account == UbiAccount()
-    assert [problem.code for problem in reply.problems] == [5]
-    assert all(problem.description for problem in reply.problems)
-
-
-@pytest.mark.parametrize("privacy", ["", " \r\n", "\0", "\0 "])
-def test_the_privacy_statement_is_never_empty(privacy: str) -> None:
-    text = "This server publishes no privacy statement."
-    reply = Menu(privacy).ask(GetTOS(country_code="US", language="en"), GetTOSReply)
-    assert reply == GetTOSReply(locale_code=text, content=text, storing_info_question=text)
-
-
-def test_the_privacy_statement_is_sent_three_times() -> None:
-    reply = Menu("\nWe keep “nothing”.\n").ask(GetTOS(), GetTOSReply)
-    # The bytes of UTF-8, as the Go server sends them; a `String` reads them as Latin-1.
-    text = "We keep “nothing”.".encode().decode("latin-1")
-    assert reply == GetTOSReply(locale_code=text, content=text, storing_info_question=text)
-
-
-def test_a_privacy_statement_that_does_not_fit_is_found_at_the_start() -> None:
-    Menu("a" * 65534).ask(GetTOS(), GetTOSReply)
-    with pytest.raises(ValueError, match="65535"):
-        Menu("a" * 65535)
-
-
-def test_names_and_addresses_are_free(menu: Menu) -> None:
-    name = menu.ask(ValidateUsername(username="testplayer1"), ValidateUsernameReply)
-    assert name == ValidateUsernameReply(suggestions=[], problems=[])
-    assert menu.ask(ValidateEmail(email="a@example.invalid"), ValidateEmailReply).problems == []
-    assert menu.ask(GetCountryList(unknown_text="en"), GetCountryListReply).countries == []
-
-
-@pytest.mark.parametrize(
-    ("password", "username", "codes"),
-    [
-        ("my-TestPlayer1-word", "testplayer1", [7]),
-        ("invented1", "testplayer1", []),
-        ("invented1", "", []),
-    ],
-)
-def test_a_password_must_not_hold_the_name(
-    menu: Menu, password: str, username: str, codes: list[int]
-) -> None:
-    request = ValidatePassword(password=password, username=username)
-    problems = menu.ask(request, ValidatePasswordReply).problems
-    assert [problem.code for problem in problems] == codes
-    assert all(problem.description for problem in problems)

@@ -1,0 +1,187 @@
+"""The Ubisoft accounts, and which player is signed in to which.
+
+An account is not a player: several may use one, and each uses one at a time.
+"""
+
+import time
+import unicodedata
+from dataclasses import dataclass, field, fields
+from typing import Any
+
+from acb.storage.connection import Connection
+from acb.storage.passwords import hash_password, password_matches
+
+# What the form does not ask for. docs/accounts.md has the reasons.
+_ACTIVE = 2  # the status of an account in good standing
+_AVATAR = "9"
+_GENDER = "M"
+_BORN = 1980 << 26 | 1 << 22 | 1 << 17  # 1 January 1980, as the wire packs it
+
+_LINK = """INSERT INTO account_links (principal, account, linked, last_sign_in)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT (principal) DO UPDATE SET
+        linked = iif(account = excluded.account, linked, excluded.linked),
+        account = excluded.account,
+        last_sign_in = excluded.last_sign_in"""
+
+
+class NameTaken(Exception):
+    """Another account has this username, maybe in another spelling."""
+
+
+class EmailTaken(Exception):
+    """Another account has this e-mail address, maybe in another spelling."""
+
+
+@dataclass(frozen=True)
+class NewAccount:
+    """What a player fills in. The repr has nothing of it."""
+
+    username: str = field(repr=False)
+    email: str = field(repr=False)
+    password: str = field(repr=False)
+    date_of_birth: int = field(default=0, repr=False)  # the number of the wire; 0 is none
+    country_code: str = field(default="", repr=False)
+    language: str = field(default="", repr=False)
+    opt_in: bool = field(default=False, repr=False)
+    third_party_opt_in: bool = field(default=False, repr=False)
+
+
+@dataclass(frozen=True)
+class Account:
+    """An account without its password. The repr has nothing personal."""
+
+    account: int
+    username: str = field(repr=False)
+    email: str = field(repr=False)
+    status: int
+    date_of_birth: int = field(repr=False)  # the number of the wire
+    country_code: str = field(repr=False)
+    language: str = field(repr=False)
+    opt_in: bool = field(repr=False)
+    third_party_opt_in: bool = field(repr=False)
+    first_name: str = field(repr=False)
+    last_name: str = field(repr=False)
+    gender: str = field(repr=False)
+    timezone: str = field(repr=False)
+    avatar: str = field(repr=False)
+    quote: str = field(repr=False)
+    created: int
+    updated: int
+    locked: bool  # it has no password, so nobody can sign in to it
+
+
+_NAMES = tuple(each.name for each in fields(Account))
+# `locked` is no column.
+_FIELDS = ", ".join(_NAMES[:-1]) + ", password IS NULL"
+
+
+def spelling_key(text: str) -> str:
+    """The one spelling in which names and e-mail addresses are compared."""
+    return unicodedata.normalize("NFKC", text.strip()).casefold()
+
+
+class Accounts:
+    def __init__(self, connection: Connection) -> None:
+        self._connection = connection
+
+    def create(self, new: NewAccount, principal: int) -> Account:
+        """Makes the account and links the player to it, both or nothing.
+
+        Raises `NameTaken` or, if only that is taken, `EmailTaken`. Then no password was hashed.
+        """
+        now = int(time.time())
+        with self._connection.transaction():
+            made = self._connection.execute(
+                "INSERT INTO accounts (username, username_key, email, email_key, status,"
+                " date_of_birth, country_code, language, opt_in, third_party_opt_in, gender,"
+                " avatar, created, updated)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT DO NOTHING RETURNING account",
+                (
+                    new.username,
+                    spelling_key(new.username),
+                    new.email,
+                    spelling_key(new.email),
+                    _ACTIVE,
+                    new.date_of_birth or _BORN,
+                    new.country_code,
+                    new.language,
+                    new.opt_in,
+                    new.third_party_opt_in,
+                    _GENDER,
+                    _AVATAR,
+                    now,
+                    now,
+                ),
+            ).fetchall()
+            if not made:
+                raise NameTaken if self.username_taken(new.username) else EmailTaken
+            [(account,)] = made
+            self.set_password(account, new.password)
+            self._link(principal, account)
+            [row] = self._connection.execute(
+                f"SELECT {_FIELDS} FROM accounts WHERE account = ?", (account,)
+            ).fetchall()
+            return _account(row)
+
+    def of_player(self, principal: int) -> Account | None:
+        """The account that the player is signed in to."""
+        return self._find(
+            "account = (SELECT account FROM account_links WHERE principal = ?)", principal
+        )
+
+    def sign_in(self, login: str, password: str, principal: int) -> Account | None:
+        """Links the player to the account with this e-mail or, if there is none, this username.
+
+        `None` if there is neither, or the password is wrong, or the account is locked.
+        """
+        key = spelling_key(login)
+        account = self._find("email_key = ?", key) or self._find("username_key = ?", key)
+        if account is None or account.locked:
+            return None
+        [(record,)] = self._connection.execute(
+            "SELECT password FROM accounts WHERE account = ?", (account.account,)
+        ).fetchall()
+        if not password_matches(password, record):
+            return None
+        self._link(principal, account.account)
+        return account
+
+    def by_username(self, username: str) -> Account | None:
+        return self._find("username_key = ?", spelling_key(username))
+
+    def username_taken(self, username: str) -> bool:
+        return self.by_username(username) is not None
+
+    def email_taken(self, email: str) -> bool:
+        return self._find("email_key = ?", spelling_key(email)) is not None
+
+    def set_password(self, account: int, password: str) -> None:
+        """Also unlocks a locked account. An empty password is a `ValueError`."""
+        self._connection.execute(
+            "UPDATE accounts SET password = ?, updated = ? WHERE account = ?",
+            (hash_password(password), int(time.time()), account),
+        )
+
+    def all(self) -> list[Account]:
+        """Every account, the oldest first."""
+        rows = self._connection.execute(f"SELECT {_FIELDS} FROM accounts ORDER BY account")
+        return [_account(row) for row in rows]
+
+    def _link(self, principal: int, account: int) -> None:
+        now = int(time.time())
+        self._connection.execute(_LINK, (principal, account, now, now))
+
+    def _find(self, condition: str, value: str | int) -> Account | None:
+        row = self._connection.execute(
+            f"SELECT {_FIELDS} FROM accounts WHERE {condition}", (value,)
+        ).fetchone()
+        return None if row is None else _account(row)
+
+
+def _account(row: tuple[Any, ...]) -> Account:
+    values = dict(zip(_NAMES, row, strict=True))
+    for name in "opt_in", "third_party_opt_in", "locked":
+        values[name] = bool(values[name])
+    return Account(**values)

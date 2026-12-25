@@ -1,11 +1,20 @@
 """Protocol 0x1D: the Ubisoft account.
 
-No accounts are kept yet. Every player is said to have one, and signing in to one or making one
-is refused.
+A call here without a reply stops the client, or leaves it behind a spinner for ever, so every one
+has a handler, and none but `LinkAccount` is answered with an error. docs/accounts.md has the
+reasons.
 
-A call here without a reply stops the client, so every one has a handler.
+A text of the wire has one character for each byte, but what the player typed is UTF-8. It is
+decoded before anything else is done with it, as trimming could cut a character in half.
 """
 
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import ClassVar
+
+from acb.log import EventLog
+from acb.messages import Moment
 from acb.messages.ubi_account import (
     CreateAccount,
     CreateAccountReply,
@@ -19,6 +28,7 @@ from acb.messages.ubi_account import (
     LinkAccountReply,
     UbiAccount,
     UbiAccountProblem,
+    UbiAccountStatus,
     ValidateEmail,
     ValidateEmailReply,
     ValidatePassword,
@@ -26,49 +36,278 @@ from acb.messages.ubi_account import (
     ValidateUsername,
     ValidateUsernameReply,
 )
+from acb.rmc import Reply, Request
 from acb.services.caller import Caller
-from acb.services.dispatcher import CallRefused, Service, handles
+from acb.services.dispatcher import (
+    CallRefused,
+    CallUnreadable,
+    Service,
+    handles,
+    log_storage_failed,
+)
+from acb.storage import (
+    Account,
+    Database,
+    EmailTaken,
+    NameTaken,
+    NewAccount,
+    StorageError,
+    spelling_key,
+)
+
+_log = EventLog("account")
 
 #: The error that the sign-in screen takes for a refusal. It takes 0x80030064 and 0x80030065
 #: for success (UPlayBrowser.ppu.elf 1.0, 0x13acd4).
 _ACCOUNT_NOT_FOUND = 0x80090004
 
+# The codes of a `UbiAccountProblem`.
+_NAME_FORMAT = 0
+_FAILED = 1  # the screen has no message for it, and shows a general one
+_PASSWORD_FORMAT = 2
+_EMAIL_FORMAT = 3
+_NAME_IN_PASSWORD = 7
+_NAME_TAKEN = 8
+_EMAIL_TAKEN = 10
+
+# The client reads only the code. These are the names of its messages.
+_DESCRIPTIONS = {
+    _NAME_FORMAT: "IGA_Creation_UsernameFormat",
+    _FAILED: "InvalidParameter",
+    _PASSWORD_FORMAT: "PasswordWrongFormat",
+    _EMAIL_FORMAT: "EmailWrongFormat",
+    _NAME_IN_PASSWORD: "PasswordWithinUsername",
+    _NAME_TAKEN: "UsernameNotAvailable",
+    _EMAIL_TAKEN: "EmailNotAvailable",
+}
+
 _NO_STATEMENT = "This server publishes no privacy statement."
+_UNREADABLE = "The server could not read the request for its privacy statement."
 _LONGEST_STATEMENT = 0xFFFF - 1  # a string's length has 16 bits and counts the closing zero
+
+_MOST_ATTEMPTS = 5
+_ATTEMPT_SECONDS = 60.0
+
+
+def privacy_statement(text: str) -> str:
+    """The statement as it goes out. `ValueError` if it is too long."""
+    # An empty string crashed the console, and to the client a zero ends the text.
+    statement = _to_wire(text.replace("\0", "").strip() or _NO_STATEMENT)
+    if len(statement) > _LONGEST_STATEMENT:
+        raise ValueError(f"a privacy statement of {len(statement)} bytes is too long")
+    return statement
+
+
+def _to_wire(text: str) -> str:
+    """The bytes of UTF-8 go out as they are, as the Go server sent them."""
+    return text.encode().decode("latin-1")
+
+
+def _from_wire(text: str) -> str:
+    try:
+        return text.encode("latin-1").decode()
+    except UnicodeDecodeError:
+        raise CallUnreadable("a text that is no UTF-8") from None
+
+
+def _problems(*codes: int) -> list[UbiAccountProblem]:
+    return [UbiAccountProblem(code=code, description=_DESCRIPTIONS[code]) for code in codes]
+
+
+def _refusal(*codes: int) -> CreateAccountReply:
+    """With an empty account: a reply without one could not be decoded, which is fatal."""
+    return CreateAccountReply(account=UbiAccount(), problems=_problems(*codes))
+
+
+@dataclass
+class _Recent:
+    """The attempts of one address."""
+
+    times: list[float] = field(default_factory=list)  # the oldest first
+    told: bool = False  # since the last of them
+
+
+class _Attempts:
+    """Counts what costs a hash, by IP address. It forgets an address after a minute."""
+
+    def __init__(self, clock: Callable[[], float]) -> None:
+        self._clock = clock
+        self._recent: dict[str, _Recent] = {}  # the one with the oldest last attempt first
+
+    def add(self, address: str) -> None:
+        recent = self._of(address)
+        recent.times.append(self._clock())
+        recent.told = False
+        self._recent.pop(address, None)
+        self._recent[address] = recent
+
+    def too_many(self, address: str) -> bool:
+        return len(self._of(address).times) >= _MOST_ATTEMPTS
+
+    def tell(self, address: str) -> bool:
+        """Whether this is the first refusal since the last attempt, so that it is logged once."""
+        recent = self._of(address)
+        first, recent.told = not recent.told, True
+        return first
+
+    def _of(self, address: str) -> _Recent:
+        over = self._clock() - _ATTEMPT_SECONDS
+        while self._recent:
+            oldest = next(iter(self._recent))
+            if self._recent[oldest].times[-1] > over:
+                break
+            del self._recent[oldest]
+        recent = self._recent.get(address) or _Recent()
+        recent.times = [each for each in recent.times if each > over]
+        return recent
 
 
 class AccountService(Service):
-    def __init__(self, privacy: str) -> None:
-        """`privacy` is the statement shown before an account is created, or empty."""
-        # An empty string crashed the console, and to the client a zero ends the text.
-        text = privacy.replace("\0", "").strip() or _NO_STATEMENT
-        # The bytes of UTF-8 go out as they are, as the Go server sent them.
-        self._privacy = text.encode().decode("latin-1")
-        if len(self._privacy) > _LONGEST_STATEMENT:
-            raise ValueError(f"a privacy statement of {len(self._privacy)} bytes is too long")
+    if_unreadable: ClassVar[Mapping[type[Request], Reply]] = {
+        GetAccount: GetAccountReply(account=UbiAccount(), exists=True),
+        CreateAccount: _refusal(_FAILED),
+        GetTOS: GetTOSReply(
+            locale_code=_UNREADABLE, content=_UNREADABLE, storing_info_question=_UNREADABLE
+        ),
+        ValidateUsername: ValidateUsernameReply(problems=_problems(_FAILED)),
+        ValidatePassword: ValidatePasswordReply(problems=_problems(_FAILED)),
+        ValidateEmail: ValidateEmailReply(problems=_problems(_FAILED)),
+        GetCountryList: GetCountryListReply(),
+    }
+    # That a name is free may be wrong then, but `CreateAccount` finds out.
+    if_storage_fails: ClassVar[Mapping[type[Request], Reply]] = {
+        CreateAccount: _refusal(_FAILED),
+        ValidateUsername: ValidateUsernameReply(),
+        ValidateEmail: ValidateEmailReply(),
+    }
+
+    def __init__(
+        self,
+        database: Database,
+        privacy: str,
+        *,
+        sign_in_screen: bool,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """`privacy` is the statement shown before an account is created, or empty.
+
+        Without `sign_in_screen`, a player who has no account is said to have one.
+        """
+        self._database = database
+        self._accounts = database.accounts
+        self._players = database.players
+        self._privacy = privacy_statement(privacy)
+        self._sign_in_screen = sign_in_screen
+        self._failed_sign_ins = _Attempts(clock)
+        self._creations = _Attempts(clock)
 
     @handles(GetAccount)
     def get_account(self, request: GetAccount, caller: Caller) -> GetAccountReply:
-        """Says that an account is linked, with the player's name as its username.
-
-        False sends the console to the link app, the overlay's sign-in screen (UPlayBrowser.ppu.elf
-        1.0 0x13bb0c), and no overlay is served yet. Step 4 answers from the stored accounts.
-        The id is made from the principal; the overlay gives it back in its web requests.
-        """
-        pid = caller.principal
-        account = UbiAccount(
-            account_id=f"{pid:08x}-0000-4000-8000-{pid:012x}", username=caller.name
-        )
-        return GetAccountReply(account=account, exists=True)
+        """Without an account, `exists` is false, and the console opens its sign-in screen
+        (UPlayBrowser.ppu.elf 1.0 0x13bb0c). An error would stop it."""
+        try:
+            account = self._accounts.of_player(caller.principal)
+        except StorageError as error:
+            log_storage_failed(GetAccount.__name__, caller, error)
+        else:
+            if account is not None:
+                return GetAccountReply(account=_reported(account, caller), exists=True)
+            if self._sign_in_screen:
+                nobody = UbiAccount(account_id=_account_id(caller))
+                return GetAccountReply(account=nobody, exists=False)
+        made_up = UbiAccount(account_id=_account_id(caller), username=caller.name)
+        return GetAccountReply(account=made_up, exists=True)
 
     @handles(LinkAccount)
     def link_account(self, request: LinkAccount, caller: Caller) -> LinkAccountReply:
-        raise CallRefused(_ACCOUNT_NOT_FOUND)
+        """Signs in. The refusal does not say why, and neither does the log."""
+        if self._failed_sign_ins.too_many(caller.address[0]):
+            self._log_too_many(self._failed_sign_ins, LinkAccount, caller)
+            raise CallRefused(_ACCOUNT_NOT_FOUND)
+        try:
+            account = self._sign_in(request, caller)
+        except StorageError as error:
+            log_storage_failed(LinkAccount.__name__, caller, error)
+            self._failed_sign_ins.add(caller.address[0])  # as the password may have been hashed
+            raise CallRefused(_ACCOUNT_NOT_FOUND) from None
+        if account is None:
+            self._failed_sign_ins.add(caller.address[0])
+            _log.warning(
+                "account.sign_in_refused",
+                "could not sign in to a Ubisoft account",
+                who=caller.who,
+            )
+            raise CallRefused(_ACCOUNT_NOT_FOUND)
+        _log.info(
+            "account.signed_in",
+            "signed in to the Ubisoft account {account}",
+            who=caller.who,
+            account=account.account,
+        )
+        return LinkAccountReply()
+
+    def _sign_in(self, request: LinkAccount, caller: Caller) -> Account | None:
+        try:
+            login, password = _from_wire(request.login), _from_wire(request.password)
+        except CallUnreadable:
+            return None
+        # Tracking, and who never signed in to the game, can have no account.
+        if not self._players.has(caller.principal):
+            return None
+        return self._accounts.sign_in(login, password, caller.principal)
 
     @handles(CreateAccount)
     def create_account(self, request: CreateAccount, caller: Caller) -> CreateAccountReply:
-        problem = UbiAccountProblem(code=5, description="IGA_Error_failedvalidation5_5")
-        return CreateAccountReply(account=UbiAccount(), problems=[problem])
+        """Makes an account and signs the player in to it at once: `GetAccount` follows within a
+        second, and "no account" would then be an error on the screen."""
+        form = request.account
+        born: Moment = form.date_of_birth
+        new = NewAccount(
+            username=_from_wire(form.username).strip(),
+            email=_from_wire(form.email).strip(),
+            password=_from_wire(form.password),  # its spaces count
+            date_of_birth=0 if born.to_datetime() is None else born.packed,
+            country_code=_from_wire(form.country_code).strip(),
+            language=_from_wire(form.preferred_language).strip(),
+            opt_in=form.opt_in,
+            third_party_opt_in=form.third_party_opt_in,
+        )
+        if wrong := _form_problems(new):
+            return _refusal(*wrong)
+        address = caller.address[0]
+        if self._creations.too_many(address):
+            self._log_too_many(self._creations, CreateAccount, caller)
+            return _refusal(_FAILED)
+        if not self._players.has(caller.principal):
+            return _refusal(_FAILED)
+        try:
+            with self._database.transaction():
+                account = self._accounts.create(new, caller.principal)
+        except NameTaken:
+            return _refusal(_NAME_TAKEN)
+        except EmailTaken:
+            return _refusal(_EMAIL_TAKEN)
+        except StorageError:
+            self._creations.add(address)  # as the password may have been hashed
+            raise
+        self._creations.add(address)
+        _log.info(
+            "account.created",
+            "made the Ubisoft account {account} and is signed in to it",
+            who=caller.who,
+            account=account.account,
+        )
+        return CreateAccountReply(account=_reported(account, caller))
+
+    def _log_too_many(self, attempts: _Attempts, call: type[Request], caller: Caller) -> None:
+        if attempts.tell(caller.address[0]):
+            _log.warning(
+                "account.too_many_attempts",
+                "{call} is refused unseen, as there were {count} within a minute from this address",
+                who=caller.who,
+                call=call.__name__,
+                count=_MOST_ATTEMPTS,
+            )
 
     @handles(GetTOS)
     def get_tos(self, request: GetTOS, caller: Caller) -> GetTOSReply:
@@ -81,19 +320,73 @@ class AccountService(Service):
 
     @handles(ValidateUsername)
     def validate_username(self, request: ValidateUsername, caller: Caller) -> ValidateUsernameReply:
-        return ValidateUsernameReply()
+        """Suggests nothing: the player did not ask for another name."""
+        taken = self._accounts.username_taken(_from_wire(request.username))
+        return ValidateUsernameReply(problems=_problems(_NAME_TAKEN) if taken else [])
 
     @handles(ValidatePassword)
     def validate_password(self, request: ValidatePassword, caller: Caller) -> ValidatePasswordReply:
-        problems = []
-        if request.username and request.username.lower() in request.password.lower():
-            problems.append(UbiAccountProblem(code=7, description="PasswordWithinUsername"))
+        """Only whether it holds the name, as in the Go server. The screen checks the rest."""
+        password, username = _from_wire(request.password), _from_wire(request.username)
+        problems = _problems(_NAME_IN_PASSWORD) if _holds(password, username) else []
         return ValidatePasswordReply(problems=problems)
 
     @handles(ValidateEmail)
     def validate_email(self, request: ValidateEmail, caller: Caller) -> ValidateEmailReply:
-        return ValidateEmailReply()
+        taken = self._accounts.email_taken(_from_wire(request.email))
+        return ValidateEmailReply(problems=_problems(_EMAIL_TAKEN) if taken else [])
 
     @handles(GetCountryList)
     def get_country_list(self, request: GetCountryList, caller: Caller) -> GetCountryListReply:
         return GetCountryListReply()
+
+
+def password_problems(password: str, username: str) -> list[int]:
+    """The codes of what is wrong with a password for the account of this name."""
+    codes = []
+    digits = sum(each in "0123456789" for each in password)
+    if digits in (0, len(password)):
+        codes.append(_PASSWORD_FORMAT)
+    if _holds(password, username):
+        codes.append(_NAME_IN_PASSWORD)
+    return codes
+
+
+def _holds(password: str, username: str) -> bool:
+    name = spelling_key(username)
+    return bool(name) and name in spelling_key(password)
+
+
+def _form_problems(new: NewAccount) -> list[int]:
+    """The rules of the game's own form, so that it never lets through what is refused here."""
+    codes = []
+    if not 3 <= len(new.username.encode()) <= 15:
+        codes.append(_NAME_FORMAT)
+    at, dot = new.email.rfind("@"), new.email.rfind(".")
+    if len(new.email) < 5 or at < 1 or dot < 4 or dot < at:
+        codes.append(_EMAIL_FORMAT)
+    return codes + password_problems(new.password, new.username)
+
+
+def _account_id(caller: Caller) -> str:
+    """Made from the principal, not from the account: the overlay gives it back in its web
+    requests, where it says which player asks."""
+    pid = caller.principal
+    return f"{pid:08x}-0000-4000-8000-{pid:012x}"
+
+
+def _reported(account: Account, caller: Caller) -> UbiAccount:
+    """The gender stays 0: no mapping from the stored letter to the number is known."""
+    return UbiAccount(
+        account_id=_account_id(caller),
+        username=_to_wire(account.username),
+        status=UbiAccountStatus(basic_status=account.status),
+        email=_to_wire(account.email),
+        date_of_birth=Moment(account.date_of_birth),
+        country_code=_to_wire(account.country_code),
+        opt_in=account.opt_in,
+        third_party_opt_in=account.third_party_opt_in,
+        first_name=_to_wire(account.first_name),
+        last_name=_to_wire(account.last_name),
+        preferred_language=_to_wire(account.language),
+    )

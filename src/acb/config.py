@@ -40,6 +40,8 @@ class Config:
     starting_xp: int = 1000
     #: `cross_mode_matchmaking` in the file.
     cross_mode: bool = False
+    #: `accounts.sign_in_screen`: tells a player without a Ubisoft account so.
+    sign_in_screen: bool = True
     logging: LogSettings = field(default_factory=LogSettings)
 
     def __post_init__(self) -> None:
@@ -176,6 +178,7 @@ def _config(content: dict[str, Any], folder: Path) -> Config:
     server = _Table("server", content.pop("server", {}))
     rpcs3 = _Table("rpcs3", content.pop("rpcs3", {}))
     game = _Table("game", content.pop("game", {}))
+    accounts = _Table("accounts", content.pop("accounts", {}))
     log = _Table("logging", content.pop("logging", {}))
     if content:
         raise ConfigError(f"unknown setting: {', '.join(content)}")
@@ -197,8 +200,9 @@ def _config(content: dict[str, Any], folder: Path) -> Config:
         peer_port_remap=rpcs3.take("peer_port_remap", usual.peer_port_remap),
         starting_xp=game.take("starting_xp", usual.starting_xp),
         cross_mode=game.take("cross_mode_matchmaking", usual.cross_mode),
+        sign_in_screen=accounts.take("sign_in_screen", usual.sign_in_screen),
         logging=_log_settings(log),
     )
-    for table in (server, rpcs3, game, log):
+    for table in (server, rpcs3, game, accounts, log):
         table.finish()
     return config

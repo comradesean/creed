@@ -3,6 +3,12 @@
 How a player registers a Ubisoft account on the console, how the password is stored and checked, and
 how Uplay progress is bound to the account rather than to the console.
 
+**Which server this describes.** The registration, the passwords, the sign-in and `GetAccount` are those of
+the Python server, `src/acb/services/account.py` and `src/acb/storage/accounts.py`. That was shown with
+simulated players only; what is said to be live or observed was seen with the Go server. The units, the
+welcome page, the pages of the overlay and the session token still describe the Go server, as do all
+settings called `ACB_...`: the Python server gets them in later steps.
+
 [auth-model.md](auth-model.md) is the investigation that preceded this: it establishes the five state
 bytes, which assertions send the console to the link app, and what is fatal. This document records what
 was built on top of it. Where the two disagree, this one is current.
@@ -13,16 +19,17 @@ Three identities exist and they are not the same:
 
 | Identity | What it is | Where it lives |
 |---|---|---|
-| **principal** | A console login. Minted by `Authentication.Login` for any name it has not seen. | `accounts` |
-| **Ubisoft account** | What the player registers: username, e-mail, password. | `ubi_accounts` |
-| **PSN identity** | The `np_account` from the sealed ticket. | `accounts.np_account`, still NULL |
+| **principal** | A console login. Minted by `Authentication.Login` for any name it has not seen. | `players` |
+| **Ubisoft account** | What the player registers: username, e-mail, password. | `accounts` |
+| **PSN identity** | The account number from the PSN ticket. | `players.psn_account`, not filled yet |
 
-A **link** row binds a principal to a Ubisoft account. Everything the player earns hangs off the
-Ubisoft account, so it survives a change of console login; nothing hangs off the principal.
+A **link** row binds a principal to a Ubisoft account. Units, rewards and actions hang off the Ubisoft
+account, so they survive a change of console login. Experience and statistics hang off the principal.
 
 **One console, one player.** A principal is linked to exactly one account at a time, and signing in to
-a second replaces the link rather than adding one. `ubi_links.principal` is the primary key, and the
-upsert is a replace.
+a second replaces the link rather than adding one. `account_links.principal` is the primary key, and the
+upsert is a replace. Several principals may be linked to one account. Who is no stored player, such as the
+telemetry user, can have none.
 
 ## Registration
 
@@ -60,6 +67,13 @@ This was got backwards for a long time: every problem went out as code `0`, so w
 said, the screen showed the username-length rules. `MissingParameter` and `LspError` have strings in
 the link app but no code of their own — only the error formatter reaches those, from an RMC error.
 
+**What the player typed is UTF-8**, and is decoded before anything else: trimming the raw bytes as Latin-1
+could cut an "à" in half. A call with text that is no UTF-8 is treated as one that cannot be read.
+
+**Names and addresses are compared in one spelling:** without surrounding whitespace, in Unicode's form
+NFKC, and without regard to capitals. `Élodie`, `éLODIE` and an `É` made of two characters are the same
+name. The database refuses a second one (`username_key`, `email_key`).
+
 **What the player typed is trimmed of surrounding whitespace** — username, e-mail, country and
 language, on registration, and the login field on sign-in. A live registration arrived carrying
 `"qweer@gmail.com "`: the on-screen keyboard left a trailing space in the field. Stored as it came,
@@ -72,9 +86,14 @@ reported free and then collide.
 and trimming at registration but not at sign-in would lock out anyone who used one.
 
 **The server's validation has to be a superset of the client's**, or a rejection appears out of nowhere
-on a field the player cannot see is wrong: username 3–15 characters; e-mail at least 5 with the last
-`@` at index ≥1 and the last `.` at ≥4; password with at least one digit and one non-digit, capped at
-16 by the field itself.
+on a field the player cannot see is wrong: username 3–15 bytes of UTF-8; e-mail at least 5 characters with
+the last `@` at index ≥1 and the last `.` at ≥4 and behind the `@`; password with at least one digit and
+one non-digit, and without the username in it. The field itself ends a password at 16 characters, and the
+server has no limit.
+
+All that is wrong with the form is told at once, in the order 0, 3, 2, 7. Only for a form without such a
+problem does the server look whether the name (8) or else the e-mail (10) is taken. Code 1 answers a call
+that cannot be read, a failure of the database, and too many new accounts, see [below](#too-many-attempts).
 
 ### The notification checkboxes
 
@@ -126,8 +145,8 @@ Method 5 is called last, after the three checks, with the player's country and l
 it then shows is headed **"Ubisoft Online Privacy Statement"**. So its three strings are that document,
 chosen by country and language. It was recorded here as terms of use until somebody read the heading.
 
-The document is [`runtime/assets/privacy.txt`](../runtime/assets/privacy.txt) by default, or wherever `ACB_PRIVACY` points. It is
-sent in all three slots: **the second is the one the screen renders**, established by wording them
+The document is `privacy.txt` in the folder that `server.assets` names, by default
+[`runtime/assets/privacy.txt`](../runtime/assets/privacy.txt). It is sent in all three slots: **the second is the one the screen renders**, established by wording them
 distinctly and seeing which appeared, and what the other two are for is still unknown.
 
 Every word of the file reaches the player, so it holds no operator notes. The heading above it is the
@@ -135,10 +154,10 @@ game's own and cannot be changed, which is why the shipped file opens by saying 
 Ubisoft's. A missing or blank file falls back to a single line saying the server publishes none —
 **never to an empty string**, which is the crash in constraint 2.
 
-On success the account is created, **linked to the calling principal immediately**, and credited with
-the registration bonus. The linking is not optional: `GetAccount` is called again within a second or
-two, and an account that reports itself unlinked one call after being created produces "Uplay could not
-be initialized".
+On success the account is created and **linked to the calling principal immediately**, both in one
+transaction, and the reply has the whole account. The linking is not optional: `GetAccount` is called again
+within a second or two, and an account that reports itself unlinked one call after being created produces
+"Uplay could not be initialized". The Go server also credits the registration bonus here.
 
 `ACB_UBI_SIGNUP_BONUS` (default **10**) is the credit. Without it the store is a list of things the player
 cannot buy, because nothing yet completes an action.
@@ -150,29 +169,32 @@ Privileges section for what each one unlocks.
 
 ## Passwords
 
-`internal/auth/password.go`. **argon2id**, via `golang.org/x/crypto/argon2` — the project's first direct
-dependency — encoded in PHC form so the parameters travel with the hash:
+`src/acb/storage/passwords.py`. **scrypt** from Python's standard library, with N = 2^14, r = 8, p = 5, a
+random salt of 16 bytes and a key of 32. The parameters travel with the hash, so changing them later does
+not invalidate what is already stored:
 
 ```
-$argon2id$v=19$m=65536,t=3,p=2$<salt>$<key>
+scrypt$14$8$5$<salt>$<key>      salt and key in base64
 ```
 
-Verification dispatches on the leading `$id$`, so changing the KDF later does not invalidate what is
-already stored. Comparison is `crypto/subtle.ConstantTimeCompare`.
+The comparison is `hmac.compare_digest`. What never matches: an empty password, a record that cannot be
+read, and an account without a password. Such an account is **locked**: nobody can sign in to it, and
+its name and e-mail stay taken. The Go server used argon2id, which the standard library does not have, so its
+hashes cannot be checked here.
 
-Three cases are deliberately distinct:
+**A password is never logged**, nor its length, nor a name or an e-mail address. The log has the number of
+the account.
 
-- **empty password** → an empty record that never verifies, rather than a hash of nothing;
-- **malformed record** → `ErrPasswordFormat`, which is *not* "wrong password" and must not be reported
-  as one;
-- **wrong password** → a plain mismatch.
+### Too many attempts
 
-**A password is never logged.** Handlers log `passwordLen` and nothing else. Grep the database file for
-the plaintext after registering; it must not appear.
+One hash took 0.7 seconds on the PC this was made on, and the server does nothing else meanwhile. So after 5
+failed sign-ins within 60 seconds from one IP address, more are refused without hashing, also with the right
+password. A right password in between does not reset the count. New accounts have a limit of their own, also
+5 in 60 seconds. A form that is refused, or a name that is taken, costs no hash and does not count.
 
 ## Signing in
 
-`0x1D` method 4. The login field is matched against **username or e-mail**, because the link app's
+`0x1D` method 4. The login field is matched against the **e-mails first, then the usernames**, because the link app's
 intro field is named `email_mc` and labelled `IGA_Username`, so what arrives is whichever the player
 believed it was.
 
@@ -188,7 +210,7 @@ so the message appears and the screen moves on behind it — to the `welcome` fr
 "Congratulations, you now have your very own Ubisoft account!". Answering success outright produced the
 same congratulation; so did refusing with a tolerated code. Two different bugs, one symptom.
 
-So the refusal is **`0x80090004`** (`rmc.ErrUbiAccountNotFound`). Facility 9's identity is not
+So the refusal is **`0x80090004`**, whatever the reason, a failure of the database included. Facility 9's identity is not
 established, but the overlay's error formatter at `0x13BC8C` maps three of its codes onto link app
 messages, and code 4 is `UbiAccountNotFound` — *"The Ubisoft account you entered does not exist. Please
 double check the username and password, then try again."* — the same sentence the RendezVous pair
@@ -202,24 +224,30 @@ explicitly in every step it owns. The historical "method 6 killed the console" w
 fatal: step 13's failure arm returns without changing the step, so the controller re-polls it forever
 behind a spinner that has no timeout.
 
-`ACB_UBI_SIGNIN_REJECT` defaults to **true**. Both failure kinds answer with the same code, because the
-client says the same thing for either and distinguishing them on the wire would only tell an attacker
-which half they got right.
+All failures answer with the same code, because the client says the same thing for each and distinguishing
+them on the wire would only tell an attacker which half they got right. The log does not say it either.
 
-The old default answered success and signed nobody in. The second half was sound — a wrong password
-never linked anything, so it could never make one player's progress serve another — but the first half
-was worse than it looked. **The console believed the sign-in and congratulated the player on an account
-they had not signed in to**, for a wrong password and for a username that did not exist alike. Setting
-the flag false restores that behaviour; it never let anyone in, it only lied about it.
+The Go server at first answered a wrong password with success and signed nobody in. **The console believed it
+and congratulated the player on an account they had not signed in to**, for a username that did not exist
+too.
 
-## `GetAccount` and the linked policy
+## `GetAccount` and the sign-in screen
 
-`ACB_UBI_ACCOUNT_LINKED` takes `auto` (default), `yes` or `no`:
+A player with a link gets the stored account and `exists` true. The password is always empty and the gender
+0. The identifier is made from the principal, not from the account, as the overlay gives it back to say
+which player asks.
 
-- **auto** — linked when this principal has a link. A new console goes to the sign-in screen; a
-  returning one goes straight to the overlay. This is the honest answer.
-- **yes** — claim a link either way. The pre-registration behaviour, and the recovery position.
-- **no** — force the sign-in overlay.
+A player without one is told the truth: only the identifier, and `exists` false. That sends the console to
+its sign-in screen. **That this screen works without the Uplay overlay has not been shown**, and the
+Python server does not serve the overlay yet. If players get stuck there:
+
+```toml
+[accounts]
+sign_in_screen = false
+```
+
+Then a player without an account is said to have one, with the name of the player, as before. The same is
+answered if the database fails, whatever the setting says.
 
 ## Progress belongs to the account
 
@@ -322,16 +350,16 @@ reads the field.
 
 ## Constraints that shaped this
 
-1. **A `0x1D` handler must not return a non-nil error, except to refuse a sign-in.** Method 4's reply is
-   empty, so its refusal is the error `0x80090004` ([port note](../research/notes/2026-12-24-message-port.md), "The account calls"). For the others: the gateway turns it into `EncodeError`, and
-   an unhandled `0x1D` error kills the client's sequencer. Every method answers with a well-formed
+1. **A `0x1D` call must not be answered with an error, except to refuse a sign-in.** Method 4's reply is
+   empty, so its refusal is the error `0x80090004` ([port note](../research/notes/2026-12-24-message-port.md), "The account calls"). For the others an
+   error kills the client's sequencer, so `if_unreadable` has a reply for each. Every method answers with a well-formed
    body, including on failure — and a failure reply still writes a complete, zeroed `ACCOUNT` before
    the problems list, because the client decodes the structure before it reaches them.
 2. **An empty list is safe; an empty string is not.** A count of zero is just a count. Three
    zero-length strings on method 5 crashed the console outright, faulting on `stdu r1,-0x80(r1)` —
    a function recursing until the stack is gone, which is what the chunker that cuts the document
    into screen-sized pieces does when given nothing to consume. See below.
-3. **`internal/services` never imports `internal/store`.** Services take function hooks wired in
+3. **In the Go server, `internal/services` never imports `internal/store`.** Services take function hooks wired in
    `cmd/acbserver/main.go`. `internal/uplay` is the exception and takes the store directly — wired in
    `cmd/uplayserver/main.go`, a separate process from the RMC services, sharing only the database file
    (see the WAL note in `internal/store/store.go`).

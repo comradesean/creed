@@ -26,7 +26,7 @@ from acb.log import EventLog, clean_up, start_logging, stop_logging
 from acb.prudp import Address, Connection, TicketOffice, Transport, UdpPort
 from acb.rmc import ServerRequest
 from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
-from acb.services.account import AccountService
+from acb.services.account import privacy_statement
 from acb.services.dispatcher import (
     close_storage_failures,
     encode_call,
@@ -74,7 +74,7 @@ def privacy_text(config: Config) -> str:
     path = config.assets / "privacy.txt"
     try:
         text = path.read_text(encoding="utf-8-sig")
-        AccountService(text)  # refuses one that does not fit
+        privacy_statement(text)  # refuses one that does not fit
     except FileNotFoundError:
         return ""
     except (OSError, ValueError) as error:
@@ -236,6 +236,7 @@ class App:
             peer_port_remap=config.peer_port_remap,
             starting_xp=config.starting_xp,
             cross_mode=config.cross_mode,
+            sign_in_screen=config.sign_in_screen,
             # With the compiler, on one line.
             python=" ".join(sys.version.split()),
         )
@@ -307,6 +308,7 @@ class App:
                 privacy=privacy,
                 starting_xp=config.starting_xp,
                 remap_peer_port=config.peer_port_remap,
+                sign_in_screen=config.sign_in_screen,
             )
         )
         ports = []

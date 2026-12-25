@@ -21,6 +21,13 @@ def _every_storage_failure_is_the_first() -> Iterator[None]:
     close_storage_failures()
 
 
+@pytest.fixture(autouse=True)
+def _cheap_passwords(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A hash as the server makes it takes most of a second. tests/storage/test_passwords.py has
+    those."""
+    monkeypatch.setattr("acb.storage.passwords._LOG_N", 4)
+
+
 @pytest.fixture
 def remap() -> bool:
     """The setting `rpcs3.peer_port_remap`, for a test to parametrize."""

@@ -91,5 +91,6 @@ def dispatcher(database: Database, *, remap_peer_port: bool = False) -> Dispatch
             privacy="",
             starting_xp=1000,
             remap_peer_port=remap_peer_port,
+            sign_in_screen=True,
         )
     )

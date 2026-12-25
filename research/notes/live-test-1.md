@@ -147,16 +147,18 @@ So one pair for each program is normal. After that, **`Tracking` signs in again 
 by itself; our captures show it hundreds of times. What counts is a `signed in` line **with your name**
 that comes while you wait at the menu: there should be none.
 
-**Uplay.** The Python server says that a Ubisoft account is linked to you, so no sign-in or account
-screen should come. The overlay may try to load instead and find nothing, because the server has none
-of its files. That is a guess. What to note:
+**Uplay.** Since step 4 the Python server tells a player without a Ubisoft account so, and the game is
+expected to open its sign-in screen. For this test set `sign_in_screen = false` under `[accounts]` in
+`acb.toml`. Then the server says that an account is linked to you, so no sign-in or account screen
+should come. The overlay may try to load instead and find nothing, because the server has none of its
+files. That is a guess. What to note:
 
 - **The overlay tries to load** (`web` lines ending in `404`, or a Uplay panel on screen that is
   empty or shows an error): the paths in those lines, what the screen showed, and whether you could
   get back to the menu. A line `which has no handler` after it goes into the results too.
 - **A sign-in or account screen comes all the same:** that it did, and at what point. If you try the
   screen, type **made-up values only**, never a real e-mail address or password: the traffic log
-  records what is sent. Signing in and creating an account are refused. Then back out.
+  records what is sent. An account that you make there is kept in the database. Then back out.
 
 ### 5. Restart the server under the game
 

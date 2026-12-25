@@ -61,6 +61,7 @@ def test_the_defaults() -> None:
         peer_port_remap=False,
         starting_xp=1000,
         cross_mode=False,
+        sign_in_screen=True,
         logging=LogSettings(Levels(logging.INFO), Levels(logging.INFO), 30, 100),
     )
 
@@ -109,6 +110,8 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         [game]
         starting_xp = 0
         cross_mode_matchmaking = true
+        [accounts]
+        sign_in_screen = false
         [logging.console]
         default = "warning"
         matchmaking = "Debug"
@@ -136,6 +139,7 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         peer_port_remap=True,
         starting_xp=0,
         cross_mode=True,
+        sign_in_screen=False,
         logging=LogSettings(
             console=Levels(logging.WARNING, {"matchmaking": logging.DEBUG, "web": OFF}),
             file=Levels(logging.DEBUG, {"player": logging.ERROR}),
@@ -167,6 +171,8 @@ def test_config_built_in_code_may_use_free_ports() -> None:
         ("[server]\nspeed = 1\n", "server.speed"),
         ("[rpcs3]\nspeed = 1\n", "rpcs3.speed"),
         ("[game]\nspeed = 1\n", "game.speed"),
+        ("[accounts]\nspeed = 1\n", "accounts.speed"),
+        ("[accounts]\nsign_in_screen = 1\n", "accounts.sign_in_screen"),
         ("[server]\naddress = 1\n", "server.address"),
         ("[server]\ntraffic_log = 1\n", "server.traffic_log"),
         ("[server]\nlogin_port = '1'\n", "server.login_port"),
@@ -188,7 +194,7 @@ def test_config_built_in_code_may_use_free_ports() -> None:
         ("logging = 1\n", "logging"),
         ("[logging]\nspeed = 1\n", "logging.speed"),
         ("[logging]\nconsole = 'INFO'\n", "[logging.console]"),
-        ("[logging.console]\naccount = 'INFO'\n", "logging.console.account"),
+        ("[logging.console]\nspeed = 'INFO'\n", "logging.console.speed"),
         ("[logging.console]\ndefault = 'LOUD'\n", "logging.console.default"),
         ("[logging.console]\ndefault = 'CRITICAL'\n", "logging.console.default"),
         ("[logging.file]\nweb = ''\n", "logging.file.web"),
