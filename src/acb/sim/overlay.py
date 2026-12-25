@@ -137,25 +137,39 @@ class OverlayPage:
 
     async def menu(self) -> Menu:
         root = await self._service("menu", f"UplayUserId/{_PLATFORM}/{_GAME}/{_CULTURE}/")
-        if not any(_text(each, "Code") == _GAME for each in _all(root, "UplayGames", "Game")):
+        games = _all(root, "UplayGames", "Game")
+        if not any(_text(each, "Code") == _GAME for each in games):
             raise ScenarioFailed("menu: the game is not in it, so the page would show nothing")
+        # Without this the page counts no action and no reward of the game.
+        if not any(_text(each, "Code") == _GAME for each in _all(root, "Games", "Game")):
+            raise ScenarioFailed(f"menu: Games/Game/Code is not {_GAME}")
+        _expect("menu", root, "User", "IsUplayUser", value="true")
+        account = ("User", "ExternalAccounts", "ExternalAccount", "ExternalAccountType")
+        _expect("menu", root, *account, value="psn")
+
+        actions = _all(root, "Actions", "Achievement")
+        if not actions:
+            raise ScenarioFailed("menu: Actions/Achievement is empty or missing")
+        for each in actions:
+            _needed("menu", each, "Code")
+            platform = ("Platforms", "AchievementPlatform")
+            _expect("menu", each, *platform, "PlatformCode", value=_PLATFORM)
+        rewards = {}
+        for each in _all(root, "Rewards", "Reward"):
+            platform = ("Platforms", "RewardPlatformDataContract")
+            _expect("menu", each, *platform, "PlatformCode", value=_PLATFORM)
+            # The page looks at the first platform only.
+            if _text(each, *platform, "Purchased") != "true":
+                rewards[_needed("menu", each, "Code")] = _number("menu", _text(each, "Value"))
+
+        images: list[str] = []
+        for each in games + actions + _all(root, "Rewards", "Reward"):
+            _needed("menu", each, "Name")
+            images += _images("menu", each)
         profile = {
             _text(each, "Field").lower(): _text(each, "Value")
             for each in _all(root, "User", "Profile", "UserProfileData")
         }
-        rewards = {}
-        for each in _all(root, "Rewards", "Reward"):
-            platforms = _all(each, "Platforms", "RewardPlatformDataContract")
-            # The page looks at the first only.
-            if platforms and _text(platforms[0], "Purchased") != "true":
-                rewards[_needed("menu", each, "Code")] = _number("menu", _text(each, "Value"))
-        listed = _all(root, "UplayGames", "Game") + _all(root, "Rewards", "Reward")
-        listed += _all(root, "Actions", "Achievement")
-        images = [
-            _text(image, "Url")
-            for each in listed
-            for image in _all(each, "ImagesLocalized", "ImageLocalized")
-        ]
         menu = Menu(
             user=_needed("menu", root, "User", "Id"),
             balance=_number("menu", _text(root, "AccountBalance")),
@@ -363,8 +377,23 @@ def _text(parent: minidom.Element, *path: str) -> str:
 def _needed(what: str, parent: minidom.Element, *path: str) -> str:
     text = _text(parent, *path)
     if not text:
-        raise ScenarioFailed(f"{what}: {'/'.join(path)} is empty or missing")
+        name = "/".join((parent.tagName, *path))
+        raise ScenarioFailed(f"{what}: {name} is empty or missing")
     return text
+
+
+def _expect(what: str, parent: minidom.Element, *path: str, value: str) -> None:
+    if _needed(what, parent, *path) != value:
+        raise ScenarioFailed(f"{what}: {'/'.join(path)} is not {value}")
+
+
+def _images(what: str, parent: minidom.Element) -> list[str]:
+    """The paths of all pictures of a game, a reward or an action. The page shows the background."""
+    path = ("ImagesLocalized", "ImageLocalized")
+    found = _all(parent, *path)
+    if not any(_text(each, "Code") == "background" for each in found):
+        raise ScenarioFailed(f"{what}: {parent.tagName}/{'/'.join(path)} has no background")
+    return [_needed(what, each, "Url") for each in found]
 
 
 def _number(what: str, text: str) -> int:
@@ -397,12 +426,21 @@ def make_invented_files(config: Config) -> None:
         "gameCode": _GAME,
         "image": "Games/ACB/rewards/invented.jpg",
     }
+    action = {
+        "code": "1",
+        "name": "Invented Action",
+        "description": "Nobody can do it.",
+        "award": 10,
+        "gameCode": _GAME,
+        "image": "Games/ACB/actions/invented.jpg",
+    }
     icon = "Games/ACB/profile/invented_s.png"
     icons = f'<icons><icon id="9" name="Invented" smallUrl="/{icon}" /></icons>'
     content = config.data / "content"
+    catalog = {"rewards": [reward], "actions": [action]}
     files = {
         settings / "globalparams.xml": "<invented/>",
-        config.assets / "uplay" / "catalog.json": json.dumps({"rewards": [reward], "actions": []}),
+        config.assets / "uplay" / "catalog.json": json.dumps(catalog),
         content / "UPlay10/Localized/en-us.xml": '<l><t name="Invented" text="Invented" /></l>',
         content / "Games/Common/iconList.xml": icons,
     }
@@ -412,6 +450,7 @@ def make_invented_files(config: Config) -> None:
         "Games/ACB/caroussel/UplayPanel.jpg",
         "Games/ACB/gameImg/logo.jpg",
         reward["image"],
+        action["image"],
         icon,
     ):
         files[content / str(name)] = "invented"

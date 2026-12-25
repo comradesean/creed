@@ -80,16 +80,38 @@ not the default.
 
 1. **Stop every other server**: the Go server, both `acbserver` and `uplayserver`, and a Python server that still runs.
    Press Ctrl-C in its window.
-2. **Make a copy of your save** in RPCS3. A reward or a replayed memory can stay in it for good.
-3. **Open PowerShell in the repository folder.** Every command below is typed there.
-4. Make the folder of the test, and its settings. Copy the whole block at once:
+2. **Have version 1.0 without title updates.** RPCS3 starts an installed update in place of the disc. If the game list
+   shows a version above 01.00 for the game, move the folder `dev_hdd0\game\BLUS30537` out of `dev_hdd0\game` for the
+   test. It holds the update; anything else installed there is away for the test too. Note where you put it.
+3. **Make a copy of your saves.** A reward or a replayed memory can stay in a save for good.
+   1. Close RPCS3.
+   2. In Explorer open the folder of RPCS3, then `dev_hdd0`, `home`, `00000001`. If you made several users in RPCS3
+      itself, it can be another number. If you gave `dev_hdd0` another place, look there.
+   3. Copy the whole folder `savedata` to a place outside RPCS3, such as the desktop. It has the saves of all games.
+4. **Open PowerShell in the repository folder.** Every command below is typed there.
+5. **Find the address for the test.** In RPCS3 open Settings, Network, and look at the IP swap list.
+   - Does `onlineconfigservice.ubi.com=` stand there with `127.0.0.1`, or is the list empty? Then it is `127.0.0.1`.
+   - Is there another address? This shows the addresses of this PC, each after "IPv4 Address":
+
+     ```powershell
+     ipconfig
+     ```
+
+     If the one in the list is among them, take that one for the test. If not, it is an old one: change the list to
+     `127.0.0.1`.
+
+   **All entries of the list and the settings of the test must have the same address.** Otherwise the game asks one
+   address first and is then sent to another.
+6. Make the folder of the test, and its settings. If your address is not `127.0.0.1`, change it in the first line. Copy
+   the whole block at once:
 
    ```powershell
+   $address = "127.0.0.1"
    New-Item -ItemType Directory ..\acb_live_test_4
    $assets = (Resolve-Path runtime\assets).Path
    @(
      '[server]'
-     'address = "127.0.0.1"'
+     "address = '$address'"
      "assets = '$assets'"
      'ticket_trust = "off"'
      'traffic_log = false'
@@ -104,7 +126,7 @@ not the default.
 
    If it says that the folder exists, there was an earlier try. To begin anew, move that folder away in Explorer, and
    type the block again. The last setting puts every event into the log, for the searches of this guide.
-5. Fill the folder with the files that the overlay downloads. It takes about ten seconds:
+7. Fill the folder with the files that the overlay downloads. It takes about ten seconds:
 
    ```powershell
    .venv\Scripts\python.exe -m acb overlay build --config ..\acb_live_test_4\acb.toml
@@ -112,7 +134,7 @@ not the default.
 
    The last line must end with `0 left as they are`. If it says that a file is missing, see
    [The files of the Uplay overlay](../../docs/uplay-package.md#making-the-folder).
-6. Give your player an account. Otherwise the overlay stops at its login screen. **Put your own online ID into the first
+8. Give your player an account. Otherwise the overlay stops at its login screen. **Put your own online ID into the first
    line**, exactly as RPCS3 shows it for RPCN, with the same capitals:
 
    ```powershell
@@ -122,7 +144,7 @@ not the default.
 
    It prints nothing. The account is called `player01`, and its password is `invented1`. Do this only once: a second
    time it ends with `NameTaken`, and changes nothing.
-7. Give the account 100 units, and look at the player:
+9. Give the account 100 units, and look at the player:
 
    ```powershell
    .venv\Scripts\python.exe -m acb grant units $player 100 --config ..\acb_live_test_4\acb.toml
@@ -137,57 +159,59 @@ not the default.
    65536   "testplayer1"  not bound  1  "player01"
    ```
 
-   **Is the name wrong?** Then move the folder away and begin again with step 4.
-8. See what the rewards cost:
+   **Is the name wrong?** Then move the folder away and begin again with step 6.
+10. See what the rewards cost:
 
-   ```powershell
-   .venv\Scripts\python.exe -m acb grant reward --list --config ..\acb_live_test_4\acb.toml
-   ```
+    ```powershell
+    .venv\Scripts\python.exe -m acb grant reward --list --config ..\acb_live_test_4\acb.toml
+    ```
 
-9. See whether the server can start:
+11. See whether the server can start:
 
-   ```powershell
-   .venv\Scripts\python.exe -m acb check --config ..\acb_live_test_4\acb.toml
-   ```
+    ```powershell
+    .venv\Scripts\python.exe -m acb check --config ..\acb_live_test_4\acb.toml
+    ```
 
-   You should see a note about `ticket_trust`, which is right for this test, and `the server can start`. A line with
-   `error:` names what is in the way. `HTTP port 80 is in use` mostly means that another server still runs. A note that
-   the overlay lacks files means that step 5 was left out.
-10. Start the server, and leave its window alone:
+    You should see a note about `ticket_trust`, which is right for this test, and `the server can start`. A line with
+    `error:` names what is in the way. `HTTP port 80 is in use` mostly means that another server still runs. A note that
+    the overlay lacks files means that step 7 was left out.
+12. Start the server, and leave its window alone:
 
     ```powershell
     .venv\Scripts\python.exe -m acb serve --config ..\acb_live_test_4\acb.toml
     ```
 
-11. Open a second PowerShell window in the repository folder, the **log window**. New lines appear there as they come:
+13. Open a second PowerShell window in the repository folder, the **log window**. New lines appear there as they come:
 
     ```powershell
     .venv\Scripts\python.exe -m acb logs --follow --level info --config ..\acb_live_test_4\acb.toml
     ```
 
-12. Open a third PowerShell window in the repository folder, the **command window**. Type your online ID there once
+14. Open a third PowerShell window in the repository folder, the **command window**. Type your online ID there once
     more, as each window has its own memory. All other commands of this guide go into this window:
 
     ```powershell
     $player = "testplayer1"
     ```
 
-13. In RPCS3 check the network settings of [live test 1, step 3](live-test-1.md#3-set-up-rpcs3). The IP swap list must
-    have `onlineconfigservice.ubi.com=127.0.0.1`.
+15. In RPCS3 check the network settings of [live test 1, step 3](live-test-1.md#3-set-up-rpcs3). The IP swap list must
+    have `onlineconfigservice.ubi.com=` with the address of step 5.
 
 **In every part, before RPCS3 or the game in it is started again, copy its log** if something went wrong:
 `log\RPCS3.log` in the folder of RPCS3, into the newest folder in `acb_live_test_4\runs`. A start overwrites it.
 
 ## Where things are in the overlay
 
-If the letters are broken, go by the place. The front page has panels side by side:
+If the letters are broken, go by the place. **The table is from the page's own files and code**: the panels, their
+entries and the order. On 2026-12-25 the real overlay showed panels with pictures, but our notes name none of the
+entries.
 
 | Panel | Its entries, from the top |
 |---|---|
-| Help | None. We have no help texts, so it is empty |
+| Help | None. The server has no help texts. That the panel is then empty is a guess |
 | Win | **Actions**, **Rewards**, **Units** |
 | Uplay | **Profile**: *View profile*, *Change Icon*, *Change Quote*. **Account**: *Email and Password*, *Personal Information*, *Notifications* |
-| Shop and Share | Grey, with "Coming Soon". They never opened |
+| Shop and Share | Grey, with "Coming Soon". They are turned off and do not open |
 
 The shop of this test is **Rewards** in the panel Win. The history is **Units** in the same panel.
 
@@ -197,7 +221,8 @@ The shop of this test is **Rewards** in the panel Win. The history is **Units** 
 
 1. Start the game and wait at its main menu. Look at the log window: there must be a line `signed in as principal 65536`
    with your name.
-2. Open Uplay from the menu of the game. The first picture stays for ten seconds or longer.
+2. Open Uplay from the menu of the game. The first picture stays for ten seconds or
+   longer: on 2026-12-25 the overlay asked for its menu about ten seconds after its start.
 3. Look at the front page. Write down: are there pictures in the panels, a strip with your name and your units at the
    top, and a bar with buttons at the bottom? Are the letters right?
 4. Move over all panels once.
@@ -222,7 +247,7 @@ The shop of this test is **Rewards** in the panel Win. The history is **Units** 
 | What you see | What to do and to send |
 |---|---|
 | The first picture stays for more than a minute | Look for the last lines with `web` in the log window, and send their paths. Quit the game in RPCS3 |
-| The login screen | The game's player has no account. Compare the name in the log window with that in `accounts list`: it must be the same, capitals too. Begin again with step 4 of the preparation |
+| The login screen | The game's player has no account. Compare the name in the log window with that in `accounts list`: it must be the same, capitals too. Quit the game, press Ctrl-C in the server's window and in the log window, move the folder `acb_live_test_4` away in Explorer, and begin again with step 6 of the preparation |
 | 0 units, and `player known: False` in the log | Send the text in the brackets of that line |
 | Broken letters | Go on. Send what you tried of [the open point](#open-point-broken-letters) |
 | A line with `404` | Send its path. Lines with `.bik`, `SamFisher_s.png` or `Shaun_s.png` are normal |
@@ -236,7 +261,8 @@ The shop of this test is **Rewards** in the panel Win. The history is **Units** 
 3. Go back and open the same reward again. Write down whether it can still be bought.
 4. Open Units. There should be a new entry with the reward and 20 units less.
 5. **Too few units.** Leave the overlay open, with its 80 units on the screen. In the command window take 75 away, or as
-   much more as you had more than 80. The overlay does not notice that:
+   much more as you had more than 80. The overlay should not notice that: by
+   its code it asks for the units when it opens and after a purchase, not in between.
 
    ```powershell
    .venv\Scripts\python.exe -m acb grant units $player -75 --config ..\acb_live_test_4\acb.toml
@@ -245,8 +271,8 @@ The shop of this test is **Rewards** in the panel Win. The history is **Units** 
    It says `now has 5 units`. It must be less than 20.
 6. In the overlay buy the third reward, "Armor of Altaïr", for 20 units. **It must be refused.** Write down the
    message. A guess is: "The submitted information was either empty or invalid." Can you go on after it?
-7. Leave the overlay, back to the game. The game asks for its rewards only when it starts. If it does not start anew by
-   itself, quit it and start it again.
+7. Leave the overlay, back to the game. The game asks for its rewards when it starts, as seen with the Go server. That it
+   does not ask at other times is a guess. If it does not start anew by itself, quit it and start it again.
 8. Wait for its main menu. Load your save and look whether the outfit is there, among the outfits of the single-player
    game. That this reward gives exactly this outfit is a guess, and so is where it is shown. The story may have to be
    further on before outfits can be changed. Note anything that is new.
@@ -435,7 +461,8 @@ of the overlay. This also answers what part 2 of [live test 3](live-test-3.md#pa
 ... INFO    account      #2 testplayer1  signed in to the Ubisoft account 1
 ```
 
-The welcome page should say "Thanks for playing with us!".
+The welcome page should say "Thanks for playing with us!". Both texts of this page are on the game's disc. Which one
+comes when is from the program's code; with this server only simulated calls have shown it.
 
 ### Make a new account
 
@@ -445,7 +472,7 @@ The welcome page should say "Thanks for playing with us!".
 2. Start the game. As before, wait two minutes for a screen of the game, and otherwise open Uplay.
 3. Choose to make an account: the name `player02`, the address `player2@example.com` and the password `invented1`. Write
    down each screen.
-4. **Read the welcome page.** It should speak of 10 Uplay Units.
+4. **Read the welcome page.** It should speak of 10 Uplay Units: that is the other text from the disc.
 5. Open Uplay. It should show 10 units, and in Units one entry.
 6. Quit the game, and sign in to RPCN as your first user again.
 
@@ -465,7 +492,8 @@ The welcome page should say "Thanks for playing with us!".
    notepad ..\acb_live_test_4\acb.toml
    ```
 
-   The server then tells the game that everybody has an account, and the screen stays away.
+   The server then tells the game that everybody has an account, and the screen stays away, as
+   seen in the overlay on 2026-12-25.
 4. Start the server as in part 3, step 10, and then the game. A player without an account sees the overlay with 0 units
    then, and can buy nothing.
 
@@ -475,8 +503,12 @@ overlay opened afterwards.
 ## At the end
 
 1. Quit the game, wait two minutes and press Ctrl-C in the server's window. Press Ctrl-C in the log window too.
-2. Put back what you changed in RPCS3: the user of RPCN, the renderer, and the copy of your save, if you want the old one.
-3. Keep the folder `acb_live_test_4` until we have looked at it together. Then delete it by hand in Explorer: it holds
+2. Put back what you changed in RPCS3: the user of RPCN, the renderer and the IP swap list.
+3. If you want your old saves back: close RPCS3. In the folder from which you copied `savedata`, rename the present
+   `savedata` to `savedata-test-4`. Copy your copy there, with the name `savedata`. What you played since the copy, in
+   any game, is then only in `savedata-test-4`.
+4. If you moved a title update away, close RPCS3 and move the folder `BLUS30537` back into `dev_hdd0\game`.
+5. Keep the folder `acb_live_test_4` until we have looked at it together. Then delete it by hand in Explorer: it holds
    online IDs and password hashes.
 
 Nothing else needs to be put back. Your own server starts as before, without `--config`.

@@ -12,6 +12,7 @@ import tempfile
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import closing
 from pathlib import Path
+from xml.etree.ElementTree import Element
 
 import pytest
 from psn_tickets import rpcn_key, rpcn_ticket
@@ -35,6 +36,7 @@ from acb.sim.overlay import (
 )
 from acb.sim.scenario import ServerAddress, signed_in, simulate
 from acb.storage import Database
+from acb.web import documents
 
 KEY = rpcn_key()
 FORM = UbiAccount(username="testplayer1", email="player1@example.com", password="invented1")
@@ -187,6 +189,81 @@ def test_a_reward_that_is_too_expensive_is_a_failure(tmp_path: Path) -> None:
     async def test() -> None:
         async with App(config) as server:
             with pytest.raises(ScenarioFailed, match="menu: no reward for 10 units"):
+                await open_overlay(address(server), perfect(), print)
+
+    run(test)
+
+
+def test_a_menu_without_an_action_is_a_failure(tmp_path: Path) -> None:
+    config = make_config(tmp_path)
+    catalog = config.assets / "uplay" / "catalog.json"
+    content = json.loads(catalog.read_text(encoding="utf-8"))
+    content["actions"] = []
+    catalog.write_text(json.dumps(content), encoding="utf-8")
+    menu_is_refused(config, "menu: Actions/Achievement is empty or missing")
+
+
+# What the page finds by its name, as the parent and the element. docs/mainfeu-map.md, 3.3.
+@pytest.mark.parametrize(
+    ("parent", "name", "missing"),
+    [
+        ("UplayBootstrap", "Games", "Games/Game/Code"),
+        ("Games", "Game", "Games/Game/Code"),
+        ("UplayBootstrap", "Actions", "Actions/Achievement"),
+        ("Actions", "Achievement", "Actions/Achievement"),
+        ("Game", "Name", "Name"),
+        ("Reward", "Name", "Name"),
+        ("Achievement", "Name", "Name"),
+        ("Game", "ImagesLocalized", "ImagesLocalized/ImageLocalized"),
+        ("Reward", "ImagesLocalized", "ImagesLocalized/ImageLocalized"),
+        ("Achievement", "ImagesLocalized", "ImagesLocalized/ImageLocalized"),
+        ("ImagesLocalized", "ImageLocalized", "ImagesLocalized/ImageLocalized"),
+        ("ImageLocalized", "Code", "ImagesLocalized/ImageLocalized"),
+        ("ImageLocalized", "Url", "Url"),
+        ("RewardPlatformDataContract", "PlatformCode", "PlatformCode"),
+        ("AchievementPlatform", "PlatformCode", "PlatformCode"),
+        ("User", "IsUplayUser", "User/IsUplayUser"),
+        ("ExternalAccount", "ExternalAccountType", "ExternalAccountType"),
+    ],
+)
+def test_a_wrong_name_in_the_menu_is_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parent: str, name: str, missing: str
+) -> None:
+    add = documents._add
+
+    def renamed(to: Element, element: str, value: str | int = "") -> Element:
+        wrong = (to.tag, element) == (parent, name)
+        return add(to, "Renamed" if wrong else element, value)
+
+    monkeypatch.setattr(documents, "_add", renamed)
+    menu_is_refused(make_config(tmp_path), f"menu: .*{missing}")
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "problem"),
+    [
+        ("IsUplayUser", False, "User/IsUplayUser is not true"),
+        ("ExternalAccountType", "xboxlive", "ExternalAccountType is not psn"),
+        ("PlatformCode", "PC", "PlatformCode is not PS3"),
+        ("Url", "", "Url is empty or missing"),
+    ],
+)
+def test_a_wrong_value_in_the_menu_is_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str | int, problem: str
+) -> None:
+    add = documents._add
+
+    def changed(to: Element, element: str, given: str | int = "") -> Element:
+        return add(to, element, value if element == name else given)
+
+    monkeypatch.setattr(documents, "_add", changed)
+    menu_is_refused(make_config(tmp_path), f"menu: .*{problem}")
+
+
+def menu_is_refused(config: Config, problem: str) -> None:
+    async def test() -> None:
+        async with App(config) as server:
+            with pytest.raises(ScenarioFailed, match=problem):
                 await open_overlay(address(server), perfect(), print)
 
     run(test)
