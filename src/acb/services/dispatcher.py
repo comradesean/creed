@@ -11,6 +11,7 @@ from typing import Any, ClassVar
 from acb.builds.all import UNIDENTIFIED
 from acb.formats.npticket import Trust
 from acb.log import EventLog, Limit
+from acb.messages.secure import Register
 from acb.rmc import (
     DecodeError,
     ErrorEnvelope,
@@ -367,6 +368,9 @@ class Dispatcher:
                 body_cut=body_cut,
             )
             return _error(envelope, ACCESS_DENIED)
+        if issubclass(kind, Register):
+            # It has to prove anew who this is, also if it cannot be read or its handler fails.
+            caller.end_vouching()
         try:
             request, rest = kind.decode_partial(envelope.body)
         except DecodeError as error:

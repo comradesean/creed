@@ -550,6 +550,28 @@ def test_a_refused_registration_ends_an_earlier_vouching(server: Server, ticket:
     assert not client.is_refused(STATS)
 
 
+def test_a_registration_that_cannot_be_read_ends_it_too(server: Server) -> None:
+    for request in Register, RegisterEx:
+        client = Client(server, NAME)
+        assert client.registers(rpcn_ticket(RPCN))
+        # Any other call may be cut off.
+        assert isinstance(client.raw(STATS.protocol, STATS.method, b"\1"), ErrorEnvelope)
+        assert client.caller.vouched
+        assert client.is_refused_raw(request.protocol, request.method)
+        assert not client.caller.vouched
+        assert client.is_refused(STATS)
+
+
+def test_a_registration_that_fails_ends_it_too(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = Client(server, NAME)
+    assert client.registers(rpcn_ticket(RPCN))
+    monkeypatch.setattr(Matchmaking, "arrive", lambda *_: 1 / 0)
+    assert not client.registers(rpcn_ticket(RPCN))
+    assert not client.caller.vouched
+
+
 def test_log_tells_that_a_vouching_would_have_ended(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -264,11 +264,6 @@ class SecureService(Service):
         events: _Events = []
         fits = len(request.urls) <= MOST_URLS
         proven = fits and self._proves(request, caller, events)
-        # Whatever an earlier registration of the connection has proved.
-        if proven:
-            caller.vouch()
-        else:
-            caller.end_vouching()
         # Before anything changes: the player may be online on another connection.
         refused = not fits or (self._checker.trust is Trust.ENFORCE and not proven)
         logged = not refused or self._may_log_refusal(caller.address[0])
@@ -289,6 +284,8 @@ class SecureService(Service):
             who=caller.who,
             connection_id=connection_id,
         )
+        if proven:  # and nothing went wrong; the dispatcher has ended an earlier vouching
+            caller.vouch()
         return reply(result=SUCCESS, connection_id=connection_id, public_url=public_url)
 
     def _arrive(self, caller: Caller, urls: list[Url], public_url: Url) -> None:
