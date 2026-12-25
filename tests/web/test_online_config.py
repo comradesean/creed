@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from types import SimpleNamespace
 
 import pytest
 from server_log import caught
@@ -306,3 +307,51 @@ def test_it_does_not_share_its_port(server: HttpListener) -> None:
             other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         with pytest.raises(OSError):
             other.bind(("127.0.0.1", server.port))
+
+
+def test_many_requests_leave_few_events_and_their_number(
+    server: HttpListener, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    now = 1000.0
+    monkeypatch.setattr(listener, "time", SimpleNamespace(monotonic=lambda: now))
+    for _ in range(98):
+        server._server.handle_error(None, ("192.0.2.7", 3074))
+    for _ in range(12):
+        assert ask(server, "/nothing")[0] == 404
+    assert ask(server, PATH)[2] == BODY
+    assert [event.name for event in caught(caplog)] == ["web.request_failed"] * 98 + [
+        "web.request"
+    ] * 2
+    caplog.clear()
+    now += 10
+    # No other request comes.
+    limit = time.monotonic() + 10
+    while not caplog.records and time.monotonic() < limit:
+        time.sleep(0.01)
+    [record] = caplog.records
+    [event] = caught(caplog, "web.events_left_out")
+    assert record.levelno == logging.WARNING
+    assert dict(event.fields) == {"port": server.port, "count": 11}
+    assert ask(server, "/nothing")[0] == 404
+    assert [event.name for event in caught(caplog)][1:] == ["web.request"]
+
+
+def test_the_stop_tells_how_many_requests_were_left_out(
+    server: HttpListener, caplog: pytest.LogCaptureFixture
+) -> None:
+    for _ in range(150):
+        server._server.handle_error(None, ("192.0.2.7", 3074))
+    caplog.clear()
+    server.stop()
+    [event] = caught(caplog)
+    assert (event.name, event.fields["count"]) == ("web.events_left_out", 50)
+
+
+def test_requests_whose_events_are_off_are_not_counted_as_left_out(
+    server: HttpListener, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING, "acb.web")
+    for _ in range(110):
+        assert ask(server, "/nothing")[0] == 404
+    server.stop()
+    assert not caplog.records

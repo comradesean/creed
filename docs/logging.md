@@ -102,6 +102,32 @@ selecting text in it, was not tried.
 - **If the server is stopped** while its window is stuck, it ends after about 2 seconds, and the rest goes to
   the file only. If it is killed instead, what waited is missing.
 
+## What strangers can do to the log
+
+Whoever reaches the server's ports can make it log something, also without signing in. So that nobody can
+push the rest out of the file with that, two kinds of events have a limit:
+
+- **Packets of no open connection:** 20 events in 10 seconds for each UDP port. They are `datagram.*`,
+  `packet.*` and `connection.not_open`. One that is damaged or cannot be read counts here too, whoever sent
+  it. A `packet.unexpected` of an open connection does not.
+- **HTTP requests:** 100 events in 10 seconds, of all `web.*` together.
+
+The rest is only counted. When the 10 seconds are over, or at the stop, `port.events_left_out` or
+`web.events_left_out` tells the number.
+
+**What remains possible.** Everything on an open connection is logged without a limit, and a connection
+needs no account:
+
+- Opening and closing connections again and again. Each time leaves `connection.opened` and
+  `connection.closed`, and warnings about the ticket if that is wrong.
+- Starting connections from ever new ports or invented addresses without opening them. Each leaves a
+  `connection.closed` when it was silent for a minute.
+- Sending calls or odd packets on an open connection. Each leaves an event, and one about a call that the
+  server does not know can take more than 2 KB. A Login needs no password, so signing in is no hurdle.
+
+Somebody who means harm can still fill `run_megabytes` in this way, and the oldest events go first. So do not
+let the internet reach a server whose log matters. Step 6 of the rewrite will look at this.
+
 ## What is deleted, and what is kept
 
 Each time the server has started, it deletes the event logs of older runs, so that `keep_runs` runs
@@ -168,6 +194,7 @@ A test compares this table with the code.
 | `web.too_slow` | web | INFO | none | A client did not send its whole request in time |
 | `web.hung_up` | web | DEBUG | none | A client was gone before its answer |
 | `web.request_failed` | web | ERROR | none | An error in the server while it answered a request |
+| `web.events_left_out` | web | WARNING | `port`, `count` | So many more events about requests came within 10 seconds and were not logged |
 | `connection.opened` | connection | INFO | `vport`, `identity` | A game connected. `vport` is its virtual port, 14 or 15, and `identity` says how the player is known |
 | `connection.closed` | connection | DEBUG, INFO, WARNING | `vport`, `reason`, `seconds`, `calls`, `sent_again`, `given_up`, `still_waiting` | A connection ended after so many seconds. `sent_again`, `given_up` and `still_waiting` count packets. A warning if the game may have missed something; `DEBUG` if it only repeated its first packet |
 | `connection.resent` | connection | DEBUG | `sequence`, `part`, `reliable`, `attempt` | A packet was not acknowledged in time and was sent again, for the `attempt`th time |
@@ -186,6 +213,7 @@ A test compares this table with the code.
 | `packet.unreadable` | connection | WARNING | `reason` | A packet, or something that is none, cannot be read |
 | `packet.wrong_checksum` | connection | WARNING | none | A packet was damaged and dropped |
 | `packet.unexpected` | connection | WARNING | `vport`, `kind`, `size` | A packet of a type that the game never sends was dropped |
+| `port.events_left_out` | connection | WARNING | `port`, `count` | So many more warnings about packets of no open connection came to this UDP port within 10 seconds and were not logged |
 | `port.socket_errors` | connection | INFO | `port`, `count` | So many errors of the socket of this UDP port, told at the stop. The usual one is a game that is gone |
 | `port.receiver_failed` | connection | ERROR | `port` | An error in the server while it took a datagram |
 | `port.recording_ended` | connection | ERROR | `port` | An error in the traffic recording. This UDP port records nothing more |

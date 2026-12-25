@@ -7,6 +7,7 @@ without its query, and the status.
 
 import errno
 import http.client
+import logging
 import re
 import socket
 import socketserver
@@ -21,12 +22,13 @@ from io import BytesIO
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
-from acb.log import EventLog, Who, address_text
+from acb.log import EventLog, Limit, Who, address_text
 
 # Our limits on what a client sends before its answer: all of it in this time and size.
 _TIME_LIMIT = 10.0  # seconds
 _SIZE_LIMIT = 16 * 1024
 _CHUNK = 4096
+_MOST_EVENTS = 100  # in 10 s, as anybody can cause them
 # On Windows nothing wakes a thread that waits for a client, so it looks by itself.
 _LOOK_UP = 0.1  # seconds
 
@@ -139,6 +141,7 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
     def __init__(self, host: str, port: int, routes: Mapping[str, Route]) -> None:
         self.routes = routes
         self.stopping = False
+        self._events = Limit(_MOST_EVENTS, self._log_left_out)
         super().__init__((host, port), _RequestHandler)
 
     def server_bind(self) -> None:
@@ -149,27 +152,48 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
 
+    def service_actions(self) -> None:
+        """Called by `serve_forever` after each wait."""
+        self._events.tick(time.monotonic())
+
+    def server_close(self) -> None:
+        super().server_close()  # waits for the requests
+        self._events.close()
+
+    def may_log(self, level: int) -> bool:
+        """Whether an event about a request may be logged. To be asked before it is made."""
+        return _log.enabled(level) and self._events.allows(time.monotonic())
+
+    def log_failure(self, address: tuple[str, int], error: BaseException | None) -> None:
+        if self.may_log(logging.ERROR):
+            _log.error(
+                "web.request_failed",
+                "a request failed",
+                who=Who(address=address_text(*address)),
+                error=error,
+            )
+
+    def _log_left_out(self, count: int) -> None:
+        _log.warning(
+            "web.events_left_out",
+            "HTTP port {port}: {count} more events about requests left out",
+            port=self.server_address[1],
+            count=count,
+        )
+
     def handle_error(self, request: Any, client_address: Any) -> None:
         """Without the message of the exception, which may quote the request."""
         error = sys.exception()
         if isinstance(error, OSError):  # the client is gone
-            _log.debug(
-                "web.hung_up",
-                "hung up",
-                who=Who(address=address_text(*client_address)),
-                error=error,
-            )
+            if self.may_log(logging.DEBUG):
+                _log.debug(
+                    "web.hung_up",
+                    "hung up",
+                    who=Who(address=address_text(*client_address)),
+                    error=error,
+                )
         else:
-            _log_error(client_address, error)
-
-
-def _log_error(address: tuple[str, int], error: BaseException | None) -> None:
-    _log.error(
-        "web.request_failed",
-        "a request failed",
-        who=Who(address=address_text(*address)),
-        error=error,
-    )
+            self.log_failure(client_address, error)
 
 
 class _RequestHandler(BaseHTTPRequestHandler):
@@ -203,11 +227,12 @@ class _RequestHandler(BaseHTTPRequestHandler):
             if self.server.stopping:
                 return None
             if time.monotonic() >= end:
-                _log.info(
-                    "web.too_slow",
-                    "sent no whole request in time",
-                    who=Who(address=address_text(*self.client_address)),
-                )
+                if self.server.may_log(logging.INFO):
+                    _log.info(
+                        "web.too_slow",
+                        "sent no whole request in time",
+                        who=Who(address=address_text(*self.client_address)),
+                    )
                 return None
             try:
                 chunk = self.connection.recv(_CHUNK)
@@ -233,7 +258,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
         try:
             response = route(query)
         except Exception as error:  # noqa: BLE001 - whatever the route raises
-            _log_error(self.client_address, error)
+            self.server.log_failure(self.client_address, error)
             response = Response(HTTPStatus.INTERNAL_SERVER_ERROR)
         self._respond(response)
 
@@ -242,6 +267,18 @@ class _RequestHandler(BaseHTTPRequestHandler):
         self._respond(Response(code))
 
     def _respond(self, response: Response) -> None:
+        if self.server.may_log(logging.INFO):
+            self._log_request(response)
+        self.send_response_only(response.status, http.client.responses.get(response.status, ""))
+        for name, value in response.headers.items():
+            self.send_header(name, value)
+        self.send_header("Date", self.date_time_string())
+        self.send_header("Content-Length", str(len(response.body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(response.body)
+
+    def _log_request(self, response: Response) -> None:
         method = self.command if self.command in HTTPMethod.__members__ else "?"
         if response.note:
             _log.info(
@@ -262,14 +299,6 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 path=self._plain_path(),
                 status=response.status,
             )
-        self.send_response_only(response.status, http.client.responses.get(response.status, ""))
-        for name, value in response.headers.items():
-            self.send_header(name, value)
-        self.send_header("Date", self.date_time_string())
-        self.send_header("Content-Length", str(len(response.body)))
-        self.send_header("Connection", "close")
-        self.end_headers()
-        self.wfile.write(response.body)
 
     def _plain_path(self) -> str:
         try:

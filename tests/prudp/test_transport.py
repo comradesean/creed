@@ -1312,3 +1312,65 @@ def test_what_belongs_to_no_connection_has_the_address(
     [event] = caught(caplog)
     assert (event.name, event.who) == (name, Who(address="192.0.2.1:3074"))
     assert str(event).startswith(text)
+
+
+# The limit on what anybody can cause
+
+
+def test_many_bad_packets_leave_few_events_and_their_number(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    server, other = Server(), Server()
+    connection = server.connect()
+    caplog.clear()
+    bad = (bytes(4097), b"\x3f", bytes(BAD), plain(PacketType.RAW))
+    for number in range(400):
+        # Each from a port of its own, so that nothing is told only once.
+        server.give(bad[number % 4], address=("192.0.2.9", 2000 + number))
+    for number in range(100):
+        server.give(plain(PacketType.PING), address=("192.0.2.9", 5000 + number))
+    assert len(caplog.records) == 20
+
+    # Neither an open connection nor another port has a part in it.
+    caplog.clear()
+    assert server.give(data(2))
+    server.give(plain(PacketType.USER))
+    [event] = caught(caplog)
+    assert (event.name, event.who) == ("packet.unexpected", connection.who)
+    caplog.clear()
+    other.give(bytes(BAD))
+    assert [event.name for event in caught(caplog)] == ["packet.wrong_checksum"]
+
+    # No other packet comes, and the time alone brings the number.
+    caplog.clear()
+    server.transport.tick(server.now + 9.9)
+    assert not caplog.records
+    server.transport.tick(server.now + 10)
+    [record] = caplog.records
+    [event] = caught(caplog, "port.events_left_out")
+    assert record.levelno == logging.WARNING
+    assert dict(event.fields) == {"port": 21031, "count": 480}
+    caplog.clear()
+    server.now += 11
+    server.give(bytes(BAD))
+    assert [event.name for event in caught(caplog)] == ["packet.wrong_checksum"]
+
+
+def test_the_stop_tells_how_many_events_were_left_out(caplog: pytest.LogCaptureFixture) -> None:
+    server = Server()
+    for _ in range(50):
+        server.give(bytes(BAD))
+    caplog.clear()
+    server.transport.close()
+    [event] = caught(caplog)
+    assert (event.name, event.fields["count"]) == ("port.events_left_out", 30)
+
+
+def test_events_that_are_off_are_not_counted_as_left_out(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.ERROR, "acb.connection")
+    server = Server()
+    for _ in range(50):
+        server.give(bytes(BAD))
+    caplog.set_level(logging.DEBUG, "acb.connection")
+    server.transport.close()
+    assert not caplog.records

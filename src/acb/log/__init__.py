@@ -2,6 +2,7 @@
 
 from acb.log.event import AREAS, Event, EventLog, Value, Who, address_text
 from acb.log.format import area_of, as_json, as_line
+from acb.log.limit import Limit
 from acb.log.runs import clean_up
 from acb.log.setup import LEVELS, OFF, Levels, LogSettings, start_logging, stop_logging
 from acb.log.viewer import Filter, NothingToShow, OutputClosed, show
@@ -14,6 +15,7 @@ __all__ = [
     "EventLog",
     "Filter",
     "Levels",
+    "Limit",
     "LogSettings",
     "NothingToShow",
     "OutputClosed",

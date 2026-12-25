@@ -110,6 +110,10 @@ A test goes through the message handlers and fails if a call can be answered wit
 7. **Cleaning up** happens when the server starts. It deletes only `events*.jsonl`, and only of runs beyond
    `keep_runs`. A run with a traffic recording is left whole. Nothing else in `runs` is touched, and a folder
    goes only when it is empty.
+8. **What comes from outside has limits.** Text from a client is logged with a limit on its length. Events
+   that anybody can cause are limited by time: the first few are logged, the rest is counted, and one event
+   gives the number. This holds for the later steps too. What somebody does on an open connection has no limit
+   by time yet; step 6 looks at it.
 
 ## The viewer
 

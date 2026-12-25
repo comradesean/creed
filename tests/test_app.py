@@ -667,6 +667,30 @@ def test_the_reason_of_a_failed_start_is_in_the_file(
     assert str(port) in entry["text"]
 
 
+def test_a_flood_of_bad_datagrams_does_not_fill_the_log(config: Config) -> None:
+    folder, port = Path(), 0
+
+    async def test() -> None:
+        async with App(config) as server:
+            nonlocal folder, port
+            folder, port = server.run_folder, server.login_port
+            await asyncio.to_thread(flood, port)
+            # Each is answered in turn, so all before it were looked at.
+            await asyncio.to_thread(sign_in, port)
+
+    def flood(port: int) -> None:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+            for _ in range(200):
+                client.sendto(b"\x3f", ("127.0.0.1", port))
+
+    run(test)
+    found = entries(folder)
+    assert len([each for each in found if each["event"] == "packet.unreadable"]) == 20
+    [left_out] = [each for each in found if each["event"] == "port.events_left_out"]
+    assert (left_out["port"], left_out["count"]) == (port, 180)
+    assert found[0]["event"] == "server.started"
+
+
 def test_starts_that_fail_delete_no_log(
     config: Config, hold_port: Callable[..., socket.socket]
 ) -> None:

@@ -18,7 +18,7 @@ from ipaddress import IPv4Address
 from itertools import islice
 from typing import Any, Protocol
 
-from acb.log import EventLog, Who, address_text
+from acb.log import EventLog, Limit, Who, address_text
 from acb.prudp.inbox import Inbox
 from acb.prudp.outbox import Outbox, Outgoing
 from acb.prudp.packet import (
@@ -53,6 +53,7 @@ _MAX_OPTIONAL = 16  # of the server's own calls that wait on a connection; other
 _MAX_SILENCE = 60.0  # seconds; the longest that a live connection had in our captures is 20
 _SILENCE_CHECK = 10.0  # seconds between two checks
 _MAX_REPORTED = 1024  # unknown connections that are remembered as logged
+_MAX_STRAY = 20  # events in 10 s about packets of no open connection, which anybody can send
 
 _FIRST_SIGNATURE = 0x12345678  # as in the Go server; nothing is known to depend on it
 _SERVER_VPORT = VPort(3, 1)  # in every capture
@@ -173,6 +174,8 @@ class Transport:
         self._next_check = 0.0
         self._now = 0.0  # the last time that we were told
         self._reported: dict[_Key, None] = {}  # the oldest first
+        self._port = port
+        self._stray = Limit(_MAX_STRAY, self._log_left_out)
         self._stopped = False
 
     def receive(self, data: bytes, address: Address, now: float) -> None:
@@ -181,25 +184,27 @@ class Transport:
             return
         self._now = now
         if len(data) > _MAX_DATAGRAM:
-            _log.warning(
-                "datagram.too_long",
-                "sent a datagram of {size} bytes, dropped",
-                who=Who(address=address_text(*address)),
-                size=len(data),
-            )
+            if self._may_log_stray():
+                _log.warning(
+                    "datagram.too_long",
+                    "sent a datagram of {size} bytes, dropped",
+                    who=Who(address=address_text(*address)),
+                    size=len(data),
+                )
             return
         packets: list[tuple[Packet, bytes]] = []
         try:
             packets.extend(islice(split(data), _MAX_PACKETS))
         except DecodeError as error:
-            _log.warning(
-                "packet.unreadable",
-                "sent a packet that cannot be read: {reason}",
-                who=Who(address=address_text(*address)),
-                reason=str(error),
-            )
+            if self._may_log_stray():
+                _log.warning(
+                    "packet.unreadable",
+                    "sent a packet that cannot be read: {reason}",
+                    who=Who(address=address_text(*address)),
+                    reason=str(error),
+                )
         else:
-            if sum(len(raw) for _, raw in packets) < len(data):
+            if sum(len(raw) for _, raw in packets) < len(data) and self._may_log_stray():
                 _log.warning(
                     "datagram.too_many_packets",
                     "sent more than {limit} packets at once, the rest is dropped",
@@ -209,7 +214,7 @@ class Transport:
         for packet, raw in packets:
             if checksum_matches(raw):
                 self._take(packet, address, now)
-            else:
+            elif self._may_log_stray():
                 _log.warning(
                     "packet.wrong_checksum",
                     "sent a packet with a wrong checksum",
@@ -219,6 +224,7 @@ class Transport:
     def tick(self, now: float) -> None:
         """Send again what is late, and close what is silent. To be called every 100 ms."""
         self._now = now
+        self._stray.tick(now)
         if now >= self._next_check:
             self._next_check = now + _SILENCE_CHECK
             for connection in list(self._connections.values()):
@@ -260,6 +266,7 @@ class Transport:
         self._stopped = True
         for connection in list(self._connections.values()):
             self._close(connection, "the server stopped")
+        self._stray.close()
 
     def _take(self, packet: Packet, address: Address, now: float) -> None:
         connection = self._connections.get((address, packet.source))
@@ -290,6 +297,10 @@ class Transport:
                 if packet.type == PacketType.DATA:
                     self._request(packet, connection)
             case _:
+                # A flood of others may not hide what an open connection sends.
+                is_open = connection and connection._connect
+                if not is_open and not self._may_log_stray():
+                    return
                 _log.warning(
                     "packet.unexpected",
                     "port {vport} sent a {kind} packet of {size} bytes, dropped",
@@ -313,6 +324,8 @@ class Transport:
         self._reported[key] = None
         if len(self._reported) > _MAX_REPORTED:
             del self._reported[next(iter(self._reported))]
+        if not self._may_log_stray():
+            return
         _log.warning(
             "connection.not_open",
             "port {vport} sent {kind} on a connection that is not open here, dropped. "
@@ -321,6 +334,19 @@ class Transport:
             who=connection.who if connection else Who(address=address_text(*address)),
             vport=packet.source.port,
             kind=packet.type.name,
+        )
+
+    def _may_log_stray(self) -> bool:
+        """Whether a warning about a packet of no open connection may be logged. To be asked
+        before it is made. Whoever reaches the port could fill the log with them."""
+        return _log.enabled(logging.WARNING) and self._stray.allows(self._now)
+
+    def _log_left_out(self, count: int) -> None:
+        _log.warning(
+            "port.events_left_out",
+            "UDP port {port}: {count} more warnings about packets of no open connection left out",
+            port=self._port,
+            count=count,
         )
 
     # The life of a connection
