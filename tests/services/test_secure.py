@@ -73,7 +73,7 @@ from acb.rmc import (
 )
 from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
 from acb.services.project_legacy import ProjectLegacy
-from acb.storage import Database, NewAccount, Players, SinglePlayerValue, StorageError
+from acb.storage import Database, MatchReport, NewAccount, Players, SinglePlayerValue, StorageError
 from acb.wire import AnyValue
 
 TRACKED_KEY = Path(__file__).parents[2] / "runtime" / "assets" / "ticket_public.pem"
@@ -372,7 +372,9 @@ def test_whose_account_was_taken_meanwhile_is_not_vouched_for(
 
 
 @with_log
-@pytest.mark.parametrize("stored", ["", "statistics", "campaign", "account", "privileges"])
+@pytest.mark.parametrize(
+    "stored", ["", "statistics", "campaign", "account", "score", "match", "privileges"]
+)
 @pytest.mark.parametrize("signer", ["RPCN", "Sony"])
 def test_the_first_binding_of_a_known_player_is_a_warning(
     server: Server, caplog: pytest.LogCaptureFixture, stored: str, signer: str
@@ -388,6 +390,11 @@ def test_the_first_binding_of_a_known_player_is_a_warning(
         database.statistics.record_single_player(principal, 1, [value])
     elif stored == "account":
         database.accounts.create(NewAccount(NAME, EMAIL, "invented1"), principal)
+    elif stored == "score":
+        database.leaderboards.submit(principal, 3, 500, 0)
+    elif stored == "match":
+        report = MatchReport(1, 5, 0, True, False, 6, 4, 2, 0, 0)
+        database.match_reports.record(principal, report)
     elif stored:
         database.players.grant(principal, 1000)
     ticket = rpcn_ticket(RPCN) if signer == "RPCN" else psn_ticket(SONY)

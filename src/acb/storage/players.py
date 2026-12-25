@@ -80,13 +80,15 @@ class Players:
         return None if found is None else int(found[0])
 
     def has_something(self, principal: int) -> bool:
-        """Whether a Ubisoft account, statistics or privileges are stored for the player. The
-        experience that everybody starts with does not count."""
+        """Whether anything is stored for the player: a Ubisoft account, statistics, scores,
+        match reports or privileges. The experience that everybody starts with does not count."""
         # It is stored in the same second as the player, and a match changes the time.
         [(found,)] = self._connection.execute(
             "SELECT EXISTS (SELECT 1 FROM account_links WHERE principal = ?1)"
             " OR EXISTS (SELECT 1 FROM privileges WHERE principal = ?1)"
             " OR EXISTS (SELECT 1 FROM single_player_statistics WHERE principal = ?1)"
+            " OR EXISTS (SELECT 1 FROM challenge_scores WHERE principal = ?1)"
+            " OR EXISTS (SELECT 1 FROM match_reports WHERE principal = ?1)"
             " OR EXISTS (SELECT 1 FROM statistics JOIN players USING (principal)"
             " WHERE principal = ?1 AND NOT (statistic = 1 AND part = 1 AND updated = first_seen))",
             (principal,),

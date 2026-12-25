@@ -8,7 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from acb.storage import Database, NewAccount, SinglePlayerValue, StorageError, try_database
+from acb.storage import (
+    Database,
+    MatchReport,
+    NewAccount,
+    SinglePlayerValue,
+    StorageError,
+    try_database,
+)
 from acb.storage.database import _MIGRATIONS
 
 #: Every table but SQLite's own, with its columns; the key is in capitals.
@@ -280,7 +287,9 @@ def test_who_has_a_psn_account(path: Path | None) -> None:
         assert players.with_psn_account("RPCN", "6") is None
 
 
-@pytest.mark.parametrize("what", ["experience", "statistic", "campaign", "account", "privilege"])
+@pytest.mark.parametrize(
+    "what", ["experience", "statistic", "campaign", "account", "score", "match", "privilege"]
+)
 def test_who_has_something_to_lose(
     path: Path | None, what: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -307,6 +316,11 @@ def test_who_has_something_to_lose(
             database.accounts.create(
                 NewAccount("testplayer1", "player1@example.com", "invented1"), one
             )
+        elif what == "score":
+            database.leaderboards.submit(one, 3, 500, 0)
+        elif what == "match":
+            report = MatchReport(1, 5, 0, True, False, 6, 4, 2, 0, 0)
+            database.match_reports.record(one, report)
         else:
             players.grant(one, 1000)
         assert players.has_something(one)

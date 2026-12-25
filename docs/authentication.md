@@ -358,9 +358,9 @@ under another name must prove that one too, and a registration that is refused, 
 connection had proved.
 
 - **The first to come gets what is stored.** A ticket proves that somebody has this name with RPCN or
-  Sony, but not that it is the one who played here before. If a player with a Ubisoft account, statistics or
-  privileges is bound for the first time, the warning `player.known_player_bound` names the player and the
-  issuer of the ticket. Ask the player you know whether that was them.
+  Sony, but not that it is the one who played here before. If a player with a Ubisoft account, statistics,
+  scores, match reports or privileges is bound for the first time, the warning `player.known_player_bound` names
+  the player and the issuer of the ticket. Ask the player you know whether that was them.
 - **One account has one player.** With `player.psn_account_not_bound` the account is another player's, whose
   number the log tells. That happens when somebody changes their online ID, or uses two. Under the first
   name they can still play. The same event comes for a ticket with the account number 0, and for a name that
