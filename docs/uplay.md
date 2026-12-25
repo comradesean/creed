@@ -865,6 +865,10 @@ The package-era page always writes the literal `UplayUserId` in `{userId}`. The 
 variable of that name, supplied by the native host. The Python server also accepts the account GUID, if it is that
 of the token's own player.
 
+**A token works from any address.** It is not bound to that of the game connection, because UDP and HTTP may leave a
+player's network by different ones, and then the overlay would open without its player. HTTP is not encrypted, so
+whoever can read the traffic can use the token as that player until the game connection ends.
+
 ## Storage
 
 Progress belongs to the Ubisoft account, not the console: `owned_rewards`, `done_actions` and
@@ -953,7 +957,7 @@ What the Python server does with a form:
 |---|---|---|
 | 400 | `Uplay: UseOfRestrictedWord` | the quote is too long |
 | 400 | `Uplay: InvalidParameter` | another value beyond its limit, a line end in a value, a malformed e-mail address, or a body that cannot be read |
-| 400 | `Uplay: PasswordWrongFormat` | no digit in the password, or nothing else |
+| 400 | `Uplay: PasswordWrongFormat` | no digit in the password, nothing else, or more than 16 characters |
 | 400 | `Uplay: PasswordWithinUsername` | the username is in the password |
 | 400 | `Uplay: EmailNotAvailable` | another account has the address |
 | 400 | `Uplay: NoPrivilege` | a new password or address without `credential_edits`, or for a locked account |
@@ -1027,6 +1031,9 @@ Restoring the package's bootstrap only moves the stall. The chain then reaches
 produces a working overlay alone.**
 
 ### `XML/UplayUserId/{platform}/{gameCode}/{cultureName}/`
+
+The Python server takes a platform and a game only as 1 to 16 plain letters, digits, `_` or `-`, in this and in every other
+call. The rest is answered with 404, as the menu repeats both in every entry.
 
 The call the whole interface waits on. `CallGlobalServiceCommand` subscribes **only** `COMPLETE` and
 `ON_TIMEOUT`, never `FAILED` — so a non-200 reaches no listener at all and the chain stops with

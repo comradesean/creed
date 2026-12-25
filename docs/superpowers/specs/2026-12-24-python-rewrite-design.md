@@ -420,6 +420,18 @@ answers them for one made-up kind of player: no linked account, no rewards, and 
 are not all zero, because zeros made the client load the lobby again and again. Step 4 replaces those
 answers with real data. Until then storage uses the same repositories on a `:memory:` database.
 
+Step 6 also has to do what the review of step 5 left open:
+
+- **Limit the simultaneous HTTP requests, before the server is public:** in all and for each address, both
+  together. Each request has a thread and may hold a whole file for minutes. A limit in all alone would let
+  one client lock everybody out.
+- Answer 503 with a body when the hash of a password fails with a `MemoryError`. Now it is a 500 without one,
+  which shows the player nothing.
+- Give `overlay.credentials_changed` a limit for each account, so that one player cannot hide the change of
+  another.
+- Move the limits and the `_log_*` functions out of `web/overlay_api.py` into a module of their own.
+- Run `test_content.py` and `test_listener.py` on Linux, with file links and the tight test of a slow reader.
+
 Live test 2 with two consoles needs the RPCS3 patch in `patches` for a ranked lobby, because the game
 itself asks for six players.
 

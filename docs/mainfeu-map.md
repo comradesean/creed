@@ -477,6 +477,8 @@ by `OpenHelpMenuCommand` at 14041 appears to have no effect.
   </ArrayOfUserProfileData>
   ```
   (each element present only if the corresponding setter was called; defaults `""`)
+
+  **[READ]** The quote goes through `escape`, after its `<` and `>` became `&lt;` and `&gt;`.
 - `EditUserInfoService.buildRequest()` (22861–22885):
   ```xml
   <ArrayOfKeyValuePair xmlns="http://schemas.datacontract.org/2004/07/Ubisoft.OBD.ProfileServicesFacade.DataContracts" xmlns:i="http://tempuri.org">
@@ -484,6 +486,8 @@ by `OpenHelpMenuCommand` at 14041 appears to have no effect.
     …
   </ArrayOfKeyValuePair>
   ```
+  **[READ]** `FirstName` and `LastName` go through `escape`. `Email` and `Password` go in raw, so a `&`
+  or `<` in them breaks or changes the document. `DateOfBirth` is day-month-year, such as `03-02-1990`.
 - `BuyRewardService.buildRequest()` (23000–23012):
   ```xml
   <BuyRewardRESTXML xmlns="http://tempuri.org/">
@@ -527,7 +531,7 @@ User
   .Gender, .CountryCode (also used as a locale key for locationFullName)
   .IsUplayUser ("true"), .OptInUbisoft ("true"), .OptInThirdParty ("true")
   .UserName        (used only when platform == "pc")
-  .Profile/UserProfileData[].Field (lowercased) in {avatar, quote, timezone} + .Value
+  .Profile/UserProfileData[].Field (lowercased) in {avatar, quote, timezone} + .Value (quote: unescape)
   .ExternalAccounts/ExternalAccount[].ExternalAccountType (lowercased) in {xboxlive, psn}
 ```
 
