@@ -124,11 +124,14 @@ The package is `acb`, in `src/acb`, run as `python -m acb`. **[call]**
 | `storage` | The SQLite connection, schema and one repository per kind of data | nothing |
 | `web` | The HTTP listener, the bootstrap reply, the Uplay API and content | `game`, `storage`, `formats` |
 | `formats` | PSN ticket, settings archive and its compression, GEAR BigFile, byte-exact zlib, forge | nothing |
-| `capture` | Event log, traffic log, run folders, reader for the old `.acbcap` files | `wire`, `prudp`, `rmc` |
+| `capture` | Traffic log, run folders, reader for the old `.acbcap` files | `wire`, `prudp`, `rmc` |
 | `sim` | Simulated players and scenarios | everything except `services` |
 
 `app.py` starts and stops the parts. `config.py` reads the settings. A test enforces the "may use"
 column by checking imports. **[call]**
+
+How the server logs has [a design of its own](2026-12-24-logging-design.md), made between step 3 and live
+test 2. Every service of the later steps logs named events by its rules.
 
 ## The protocol handler
 
@@ -332,7 +335,8 @@ unpacking has only one correct result. So do transport packets: the game only un
 `acb.toml`, described by `acb.example.toml`, replaces about 40 environment variables. Unknown settings
 are an error.
 
-- `[server]`: address, listen, ports, data folder, log level, runs folder, ticket trust
+- `[server]`: address, listen, ports, data folder, runs folder, ticket trust
+- `[logging]`: levels of the console and the file, for each area, and how much is kept
 - `[rpcs3]`: `peer_port_remap`, off by default as now
 - `[game]`: starting XP, sign-up units, granted privileges, cross-mode matchmaking
 - `[project_legacy]`: the Facebook link values
@@ -341,7 +345,7 @@ are an error.
 Not carried over, because they were probes for research: fake sessions, the Uplay probe, upstream
 fetching, page substitution and variable patching. **[call]**
 
-Commands: `serve`, `check`, `simulate`, `decode`, `docs`, `accounts`, `grant`, `import-go`.
+Commands: `serve`, `check`, `simulate`, `logs`, `decode`, `docs`, `accounts`, `grant`, `import-go`.
 
 ## Protocol research
 
@@ -404,7 +408,7 @@ Each step gets its own plan and ends in something that can be checked.
 | 3. Lobby and matchmaking | `game`, sessions, NAT introduction, contacts, invitations, reaping | The two-player scenario passes. **Live test 2:** two consoles share a match |
 | 4. Players and progress | Storage, accounts, statistics, leaderboards, news, privileges, Project Legacy, importer | Your database imports with matching counts. **Live test 3:** sign-in and progress survive a restart |
 | 5. Uplay | REST API, content, rewards, package tools | **Live test 4:** the overlay opens and spends units |
-| 6. Cutover | Guides, Docker, removal of the Go code | The owner agrees that nothing is missing |
+| 6. Cutover | Guides, Docker, live numbers (players, sessions, errors, response times), removal of the Go code | The live numbers can be read while the server runs. The owner agrees that nothing is missing |
 | 7. Version 1.05 | `v1_05`, its archive, keeping versions apart | **Live test 5:** a full 1.05 session |
 
 The calls on the way to the menu are `GetAccount`, the settings download, `SetLocaleCode`, the news calls,

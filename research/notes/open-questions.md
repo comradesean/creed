@@ -75,7 +75,7 @@ a class. The overlay may have some: see the first row.
 |---|---|---|
 | Do starting statistics that are all zero make the game load the lobby again and again? | docs/services.md says they appear to, from the Go server. New players start with 1000 XP | Set `game.starting_xp` to 0, restart and open multiplayer. Look for the same calls coming round again |
 | Does the game read the identity in our `LookupSceNpIds` (`0x53` 1) reply rightly? | It was answered in [live test 1](live-test-1.md) and the game went on to the menu. Whether the name was shown rightly everywhere was not noted | Live test 2: your own name and that of the other player, wherever they are shown |
-| Are 10 attempts, about 3 s, enough before a packet is given up? | The slowest acknowledgement of a fragment in the captures took 2.5 s ([measurements](2026-12-24-transport-measurements.md)). Nothing was given up in [live test 1](live-test-1.md), with RPCS3 on the PC of the server | Live test 2, with a second PC: count `given up` in the closing lines of `events.log` |
+| Are 10 attempts, about 3 s, enough before a packet is given up? | The slowest acknowledgement of a fragment in the captures took 2.5 s ([measurements](2026-12-24-transport-measurements.md)). Nothing was given up in [live test 1](live-test-1.md), with RPCS3 on the PC of the server | Live test 2, with a second PC: count `given up` in the closing lines, which `python -m acb logs --event connection.closed` lists |
 
 ## The new server in a match
 

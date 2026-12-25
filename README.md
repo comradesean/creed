@@ -22,10 +22,11 @@ not finished: **the Go server is still the one to play on**.
 ## The Python server
 
 Not finished. It aims to take version 1.0 from its first request to the multiplayer menu and into a
-match. A simulated player gets to the menu, and two simulated players share a match; the real game has
-not been tried yet ([live test 1](research/notes/live-test-1.md)). It has no Uplay overlay, and it
-keeps nothing after it stops. Settings go in `acb.toml`, described in `acb.example.toml`. After installing
-the package ([below](#the-python-package)), from the repository folder:
+match. The real game has reached the menu ([live test 1](research/notes/live-test-1.md)). A match has
+only been shared by simulated players so far; [live test 2](research/notes/live-test-2.md) is the guide
+for two consoles. It has no Uplay overlay, and it keeps nothing after it stops. Settings go in
+`acb.toml`, described in `acb.example.toml`. After installing the package
+([below](#the-python-package)), from the repository folder:
 
 ```
 .venv\Scripts\python -m acb check      # says what would stop the server from starting
@@ -35,8 +36,21 @@ the package ([below](#the-python-package)), from the repository folder:
 .venv\Scripts\python -m acb logs       # shows the log of the newest run; --follow goes on with new events
 ```
 
-[The log](docs/logging.md) has the options of `logs`, which find a player, a connection or a session, and
-every event by name.
+**The log.** The server says what it does in named events, in its window and in a file.
+
+- **Levels:** `DEBUG`, `INFO`, `WARNING`, `ERROR` and `OFF`, set for the window and for the file, and for
+  each area if you like, under `[logging.console]` and `[logging.file]` in `acb.toml`. Both start at
+  `INFO`.
+- **Looking into it:** `logs` shows the newest run as the window does, also while the server runs. It can
+  look for a player, a connection, a session, an event or a level, such as
+  `logs --player testplayer1 --level warning`.
+- **Files:** `runs/<start>/events.jsonl`, a folder for each start of the server. The event logs of the last
+  30 runs are kept, with up to 100 MB each.
+- **Private:** the files hold online IDs and network addresses, so do not share them. Tickets, keys and
+  passwords are never in them. The traffic recording beside them, `traffic.acbcap`, does hold those. It
+  is only made with `traffic_log = true`.
+
+[The log](docs/logging.md) has every option and every event by name.
 
 At 20 % loss a `simulate` run fails by chance about once in 1,300 runs, and with `--players 2`, where
 three players sign in, about once in 550. On a server given by `--server`, nobody else may have a public

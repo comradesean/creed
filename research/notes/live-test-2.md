@@ -10,15 +10,8 @@ quitting are explained there and only named here.
 Two real consoles, version 1.0, find each other through `python -m acb serve` and play one match to its
 end. So far only simulated players have done that (`python -m acb simulate --players 2`), so nothing here
 is known to work with the game. The log lines below are from simulated players on a real server unless
-the text says otherwise. `...` stands for a part that will differ, `<A>` and `<B>` for the online IDs of
-the two consoles.
-
-## Do not click in the server's window
-
-Do not click or select text in the window where `serve` runs. Go to it with Alt+Tab. It was measured that
-the server stops answering everybody while nobody reads its console output. Selecting text in a Windows
-console may do the same; that was not tried. Step 2 opens a second window to read the log in, where
-selecting is harmless.
+the text says otherwise. `...` stands for a part that will differ. `testplayer1` is console A here and
+`testplayer2` console B: you will see their online IDs instead.
 
 ## Known limits for this test
 
@@ -62,7 +55,7 @@ Do each of these on **both**:
 6. RPCS3: if Windows asks, allow RPCS3 through the firewall on private networks. The consoles send the
    match to each other directly.
 
-There is nothing in `events.log` yet. **Pass:** both are set up. Do not start the game.
+There is no log yet. **Pass:** both are set up. Do not start the game.
 
 ### 2. Start the server and sign both in
 
@@ -85,6 +78,10 @@ There is nothing in `events.log` yet. **Pass:** both are set up. Do not start th
    [rpcs3]
    # true for two RPCS3. false for real consoles, which could not be reached otherwise.
    peer_port_remap = true
+
+   [logging.file]
+   # Every event, for the searches of this guide. The server's window shows less.
+   default = "DEBUG"
    ```
 
 3. Check:
@@ -104,44 +101,60 @@ There is nothing in `events.log` yet. **Pass:** both are set up. Do not start th
    If Windows asks, allow Python on private networks. Look for your address in this line:
 
    ```
-   ... INFO acb.app: server started: login on UDP 21030, secure server on UDP 21031, HTTP on 80; listening on 0.0.0.0, the game is told 192.0.2.10; logs in ...
+   ... INFO    server       server started: login on UDP 21030, secure server on UDP 21031, HTTP on 80; listening on 0.0.0.0, the game is told 192.0.2.10; logs in runs\<date and time>
    ```
 
    Write down the folder name after `runs\` at its end. It is the first run folder of this test, and each
    start of `serve` makes another.
 
-5. Open a **second** PowerShell window in the repository folder and paste this. It shows the lines of
-   `events.log` that matter here as they come, and **every line to look for below appears in it**.
-   If the server is ever restarted, press Ctrl-C in this window, paste it again, and do 2.6 to 2.8 again:
-   the players may swap their numbers, and the sessions count from 1 again.
+5. Open **two more** PowerShell windows in the repository folder. They show the log as it comes, and
+   **every line to look for below appears in one of them**. In the first, the **log window**:
 
    ```powershell
-   $run = (Get-ChildItem runs -Directory | Sort-Object Name | Select-Object -Last 1).FullName
-   $shown = "acb\.game|signed in as|registered as|found [1-9]|introduced|answered call|Participants|MigrateSession|AbandonSession|LeaveSession|FromContact|after a match|never acknowledged|closed, (silent|disconnected)|is gone| WARNING | ERROR "
-   Get-Content "$run\events.log" -Wait -Tail 50 | Select-String $shown
+   .venv\Scripts\python.exe -m acb logs --follow --level info
    ```
+
+   In the other, the **session window**, which also shows each search:
+
+   ```powershell
+   .venv\Scripts\python.exe -m acb logs --follow --area matchmaking
+   ```
+
+   After its time and level, each line names its area. **Look for lines of `matchmaking` in the session
+   window, and for all others in the log window.** The session window shows little or nothing until
+   step 2.9.
+
+   Read and select in these two, and leave the server's own window alone. A server whose output nobody
+   reads goes on: a test with simulated players shows that, with a full pipe in the place of the window.
+   Selecting text in a real server window was never tried. If that window ever gets stuck, these two show
+   nothing new until it moves again, and then the rest comes.
+
+   If the server is ever restarted, both windows say `a newer run has started: ...` and go on with it by
+   themselves. Then do 2.6 to 2.8 again: the players may swap their numbers, and the sessions count from
+   1 again.
 
 6. Start the game on console A and open multiplayer. Wait for the menu, then look for:
 
    ```
-   ... INFO acb.services: ... (<A>) signed in as principal 65536
-   ... INFO acb.services: ... (<A>) registered as connection ...
+   ... INFO    player       #2 testplayer1  signed in as principal 65536
+   ... INFO    player       #3 testplayer1  registered as connection 1632818786
    ```
 
-7. Write down the number after `principal`. The lines about sessions call the player by it. Your numbers
-   may differ from the ones here. `Tracking` with 105 is no player.
+7. Write down the number after `principal`. Most lines about sessions call the player by it: it stands
+   where others have `#3` and the name. `#3` is the number of the connection, and each new connection gets
+   the next one. Your numbers may differ from the ones here. `Tracking` with 105 is no player.
 8. Do the same on console B, which gets another number, here 65537.
 9. The tutorial, on A only. On the way to the menu the game may offer a tutorial session. **Accept it on A
    and decline it on B.** If A is at the menu already, leave multiplayer there and open it again. Look for:
 
    ```
-   ... INFO acb.game: session 1 (mode 5, type 2) created by player 65536
+   ... INFO    matchmaking  65536  session 1 created: mode 5, type 2
    ```
 
    Note whether the tutorial starts and can be played. Then go back to the menu, and look for:
 
    ```
-   ... INFO acb.game: session 1 (mode 5, type 2) ended
+   ... INFO    matchmaking  session 1 (mode 5, type 2) ended: its last player went
    ```
 
    If the game does not offer it, go on: each session below then has a number one lower.
@@ -156,35 +169,36 @@ condition.
    log, which is the one below. Look for:
 
    ```
-   ... INFO acb.game: session 2 (mode 4, type 1) created by player 65536
-   ... DEBUG acb.services: ... (<A>): AddParticipants of 20 bytes answered with 0
+   ... INFO    matchmaking  65536  session 2 created: mode 4, type 1
+   ... INFO    matchmaking  65536  session 2 joined by 65536; now in it: 1 public and 0 private
    ```
 
 2. Wait half a minute.
 3. On B: Player Match, **the same mode**. Look for these four, in this order:
 
    ```
-   ... DEBUG acb.services: ... (<B>) searched and found 1 sessions
-   ... INFO acb.services: ... (<B>) is introduced to player 65536
-   ... INFO acb.services: ... (<A>) answered call ..., protocol 0x03 method 2, with 0 bytes
-   ... DEBUG acb.services: ... (<A>): AddParticipants of 20 bytes answered with 0
+   ... DEBUG   matchmaking  #6 testplayer2  searched for mode 4 and found 1 sessions
+   ... INFO    matchmaking  #6 testplayer2  is introduced to 65536; offline: none; nothing can be sent to: none
+   ... INFO    call         #3 testplayer1  answered call 1, InitiateProbe, with 0 bytes
+   ... INFO    matchmaking  65536  session 2 joined by 65537; now in it: 2 public and 0 private
    ```
 
-   The number after `call` is 1 the first time and grows with each introduction.
+   The third is in the log window, which has them all but the first. The number after `answered call` is
+   1 the first time and grows with each introduction.
 
 4. Look at the lobby on both. With the patch the counter should say `(2/2)`; without it, `(2/6)`.
 5. Play to the end of the match and wait for the results screen on both. Note what each shows. Look for
    this line from each console. The two numbers are those of our captured match:
 
    ```
-   ... INFO acb.services: ... (<A>) sent 2 statistics with 26 parts after a match, not kept until step 4
+   ... INFO    player       #3 testplayer1  sent 2 statistics with 26 parts after a match, not kept until step 4
    ```
 
 6. Go back to the multiplayer menu on both. In our captured match, B took over the session on the way
-   out, so `taken over by player` may come. In the end there must be:
+   out, so `taken over from` may come. In the end there must be:
 
    ```
-   ... INFO acb.game: session 2 (mode 4, type 1) ended
+   ... INFO    matchmaking  session 2 (mode 4, type 1) ended: its last player went
    ```
 
 **Pass:** both consoles stood on the results screen of the same match. This is the step that decides
@@ -192,27 +206,42 @@ the test.
 
 ### 4. The host leaves the lobby
 
-1. Do 3.1 to 3.3 again. The session has a new number. The **host** is the player in its `created by
-   player` line.
+1. Do 3.1 to 3.3 again. The session has a new number. The **host** is the player whose number stands
+   before `session ... created`.
 2. As soon as both are in the lobby, and before the match starts, leave through the menu **on the host**.
-   Look for this from the host (`LeaveSession` would do as well):
+   Look for the host's number after `left by`:
 
    ```
-   ... DEBUG acb.services: ... (<A>): AbandonSession of 8 bytes answered with 0
+   ... INFO    matchmaking  65536  session 3 left by 65536: asked to leave
    ```
 
-3. Look at the other console for a minute: does it stay in the lobby? If it takes over, these come,
+   `removed by a player of the session` instead means that the other console took the host out first.
+   Then the host's own call leaves no line of `matchmaking`. To see it, open one more PowerShell window in
+   the repository folder. This lists the host's calls, if you put in the host's online ID.
+   `AbandonSession` or `LeaveSession` should be among the last:
+
+   ```powershell
+   .venv\Scripts\python.exe -m acb logs --event call.answered --player testplayer1
+   ```
+
+   ```
+   ... DEBUG   call         #3 testplayer1  AbandonSession of 8 bytes answered with 0 in ... ms
+   ```
+
+3. Look at the other console for a minute: does it stay in the lobby? If it takes over, this comes,
    usually before the line above:
 
    ```
-   ... INFO acb.game: session 3 (mode 4, type 1) taken over by player 65537
-   ... DEBUG acb.services: ... (<B>): MigrateSession of 8 bytes answered with 8
+   ... INFO    matchmaking  65537  session 3 (mode 4, type 1) taken over from 65536: asked to be host
    ```
+
+   `asked to be host` is its call `MigrateSession`. `published its addresses` is the other way to become
+   the host.
 
    If it leaves too, this comes instead:
 
    ```
-   ... INFO acb.game: session 3 (mode 4, type 1) ended
+   ... INFO    matchmaking  session 3 (mode 4, type 1) ended: its last player went
    ```
 
 4. Go back to the menu on both.
@@ -228,13 +257,14 @@ most, and is offered to nobody.
 3. Watch the log for two minutes. After 60 to 70 seconds the server notices the silence:
 
    ```
-   ... INFO acb.prudp: ... port 15 (<A>) closed, silent: ... calls, ...
+   ... INFO    connection   #3 testplayer1  port 15 closed, silent, after 66.8 s: 24 calls, 0 packets sent again, 0 given up, 0 still waiting
    ```
 
-   If the host was still in the session by then, this follows. It is a warning, and expected here:
+   If the host was still in the session by then, these follow. The second is a warning, and expected here:
 
    ```
-   ... WARNING acb.app: player 65536 is gone, silent: sessions ended [], left [4]
+   ... INFO    matchmaking  65536  session 4 left by 65536: went offline; it waits for a new host
+   ... WARNING player       #3 testplayer1  is offline, silent: sessions ended: none, left: 4
    ```
 
    The port may also be 14, and the reason `disconnected` if the game still said goodbye.
@@ -242,8 +272,8 @@ most, and is offered to nobody.
 4. Look for one of these, before or after those lines:
 
    ```
-   ... INFO acb.game: session 4 (mode 4, type 1) taken over by player 65537
-   ... INFO acb.game: session 4 (mode 4, type 1) ended
+   ... INFO    matchmaking  65537  session 4 (mode 4, type 1) taken over from 65536: asked to be host
+   ... INFO    matchmaking  session 4 (mode 4, type 1) ended: its last player went
    ```
 
 5. Note what the other console shows: does the match go on?
@@ -258,8 +288,8 @@ most, and is offered to nobody.
 1. Press Play Now on both at the same time. Look for two sessions:
 
    ```
-   ... INFO acb.game: session 5 (mode 4, type 1) created by player 65536
-   ... INFO acb.game: session 6 (mode 4, type 1) created by player 65537
+   ... INFO    matchmaking  65536  session 5 created: mode 4, type 1
+   ... INFO    matchmaking  65537  session 6 created: mode 4, type 1
    ```
 
 2. Compare the two `mode` numbers. Play Now draws the mode at random, and two different modes never
@@ -269,10 +299,10 @@ most, and is offered to nobody.
    the other by itself. Here B joins A; it may be the other way round:
 
    ```
-   ... DEBUG acb.services: ... (<B>) searched and found 1 sessions
-   ... INFO acb.services: ... (<B>) is introduced to player 65536
-   ... DEBUG acb.services: ... (<A>): AddParticipants of 20 bytes answered with 0
-   ... INFO acb.game: session 6 (mode 4, type 1) ended
+   ... DEBUG   matchmaking  #6 testplayer2  searched for mode 4 and found 1 sessions
+   ... INFO    matchmaking  #6 testplayer2  is introduced to 65536; offline: none; nothing can be sent to: none
+   ... INFO    matchmaking  65536  session 5 joined by 65537; now in it: 2 public and 0 private
+   ... INFO    matchmaking  session 6 (mode 4, type 1) ended: its last player went
    ```
 
 4. Go back to the menu on both.
@@ -285,14 +315,14 @@ server. If five tries never gave the same mode, write that down; it is no failur
 1. On A: create a private match. Look for mode 1, type 2:
 
    ```
-   ... INFO acb.game: session 7 (mode 1, type 2) created by player 65536
+   ... INFO    matchmaking  65536  session 7 created: mode 1, type 2
    ```
 
-2. On B: open Join Friends. Look for the line below. A number above 4 at the end means that the server
-   told B of A's session; 4 means that it named nobody.
+2. On B: open Join Friends. Look for the line below. The number at the end says for how many friends the
+   server told B of a session: with 1 or more, A's should be among them, and with 0 it named nobody.
 
    ```
-   ... DEBUG acb.services: ... (<B>): RetrieveGameSessionFromContact of ... bytes answered with ...
+   ... DEBUG   matchmaking  #6 testplayer2  asked for the sessions of 2 contacts and got 1
    ```
 
 3. Note word for word what B's screen shows beside A, but write A and B, never an online ID. Try
@@ -304,9 +334,9 @@ not a failure.
 ### 8. Stop
 
 1. Quit the game on both and wait two minutes.
-2. Press Ctrl-C in the server's window. The last line must be `... INFO acb.app: server stopped`.
-3. Press Ctrl-C in the second window too. The commands below are typed there, all in
-   this one window.
+2. Press Ctrl-C in the server's window. The last line must be `... INFO    server       server stopped`.
+3. Press Ctrl-C in the log window and the session window too. The commands below are typed in the log
+   window, all in this one.
 4. RPCS3: copy `RPCS3.log` of both consoles into the newest run folder, as `RPCS3-A-end.log` and
    `RPCS3-B-end.log`.
 5. Put the saved settings back. If there were none, delete `acb.toml` instead.
@@ -329,8 +359,11 @@ The test passes when both hold:
   ```powershell
   $first = "<date and time>"
   $runs = Get-ChildItem runs -Directory | Where-Object Name -ge $first
-  $runs | ForEach-Object { Select-String -Path "$($_.FullName)\events.log" -Pattern "has no handler" }
+  $runs | ForEach-Object { $_.Name; .venv\Scripts\python.exe -m acb logs --run $_.Name --event call.no_handler }
   ```
+
+  Each folder is named, and under it come its calls without a handler. A name with nothing under it is
+  good.
 
   Only the Uplay calls of protocol 0x78 do not count, until step 5 of the rewrite: `GetUserToken`,
   `GetActions`, `SetActionCompleted` and `SetActionsCompleted`. Every other line does.
@@ -345,14 +378,14 @@ together on this PC.
 
 | File | Holds |
 |---|---|
-| `events.log` | Every line, with online IDs and network addresses. Private |
+| `events.jsonl` | Every event, with online IDs and network addresses. Private. A long log goes on in `events.2.jsonl` and so on |
 | `traffic.acbcap` | Every datagram, with the login tickets. **Never share it**, with anybody |
 | `RPCS3-...log` | Your copies of the emulators' logs, with online IDs. Private |
 
 ## What we look for afterwards
 
-Three calls that no capture has. In `events.log` each would be a line with `has no handler`, and
-`decode` shows its contents. `$runs` is set under [What passes](#what-passes):
+Three calls that no capture has. In the log each would be a line with `has no handler`, and `decode`
+shows its contents. `$runs` is set under [What passes](#what-passes):
 
 ```powershell
 foreach ($each in $runs) {
@@ -370,22 +403,27 @@ recording that could not be read, and are no call. The output is as private as t
 
 ## When it fails
 
-This searches the newest run. The second window has to be stopped with Ctrl-C first; paste the block of
-step 2.5 again afterwards.
+These search the newest run, also while the server runs. Type them in one more PowerShell window in the
+repository folder, so that the log window and the session window go on.
 
 ```powershell
-$run = (Get-ChildItem runs -Directory | Sort-Object Name | Select-Object -Last 1).FullName
-Select-String -Path "$run\events.log" -Pattern " WARNING | ERROR |never acknowledged"
+.venv\Scripts\python.exe -m acb logs --level warning
+.venv\Scripts\python.exe -m acb logs --event connection.calls_forgotten
 ```
+
+The first shows what went wrong, also a connection that was closed because `a reply was never
+acknowledged`. The second shows where the server's own calls were never acknowledged, which is no warning.
+For an earlier run add `--run` and the name of its folder. [The log](../../docs/logging.md) has more
+options, such as `--session 3` for all about one session.
 
 | What you see | Look at |
 |---|---|
 | A console does not reach the menu | [Live test 1](live-test-1.md#when-it-fails) |
 | `expects the signature ...` | `address` in `acb.toml` is not the address in the IP swap list |
-| B creates a session of its own in step 3 | The `mode` numbers of the two `created by` lines. If they differ, the modes were not the same |
-| `creates a session that nobody finds: its build is unknown`, or `with marker ...` | The version of the game on that console |
-| `is not introduced to player ...` | The other console lost its connection: look for its `closed` line above |
-| B is introduced, but no `AddParticipants` from A follows | The consoles do not reach each other: `peer_port_remap`, and the firewall on **both** PCs. `Received a P2P packet with no bound target` in an `RPCS3.log` means the wrong port |
+| B creates a session of its own in step 3 | The `mode` numbers of the two `created` lines. If they differ, the modes were not the same |
+| `nobody finds session ...: the build of its host is unknown`, or `session ... has marker ...` | The version of the game on that console |
+| `is introduced to none`, with a number after `offline:` or `nothing can be sent to:` | That player's console lost its connection: look for its `closed` line above |
+| B is introduced, but no `joined by` with B's number follows | The consoles do not reach each other: `peer_port_remap`, and the firewall on **both** PCs. `Received a P2P packet with no bound target` in an `RPCS3.log` means the wrong port |
 | The lobby waits at `(2/6)` | The patch: `Applied patch` must be in `RPCS3.log` with its name |
 | `of the server's own calls never acknowledged` | The console did not answer the introduction. Note whether the two met all the same |
 | `refused with`, `cannot be read`, `bytes left over`, or an `ERROR` | The call named in the line |

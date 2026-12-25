@@ -86,6 +86,22 @@ of its level and above. The areas are `server`, `web`, `connection`, `call`, `ma
 `run_megabytes` limits the log of one run. A long log continues in `events.2.jsonl` and so on, and
 the oldest part is deleted first.
 
+## When a window is stuck
+
+The server writes its log on a thread of its own, the file first and then the console. If its window
+takes nothing more, only that thread waits, and the game goes on. A test shows this with simulated
+players and a full pipe in the place of the window. What makes a real Windows console wait, such as
+selecting text in it, was not tried.
+
+- **Meanwhile the file gets nothing new either**, and so `logs --follow` shows nothing new. Up to 10,000
+  events wait, and are written when the window moves again. Of what comes after that, `log.dropped` tells
+  the number.
+- **When many waited**, the server is slower for a moment while they are written: 0.2 to 0.6 seconds for
+  10,000. The [measurements](../research/notes/2026-12-24-logging-measurements.md) have what that means
+  for a game that is just downloading its settings.
+- **If the server is stopped** while its window is stuck, it ends after about 2 seconds, and the rest goes to
+  the file only. If it is killed instead, what waited is missing.
+
 ## What is deleted, and what is kept
 
 Each time the server has started, it deletes the event logs of older runs, so that `keep_runs` runs

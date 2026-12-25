@@ -9,13 +9,6 @@ multiplayer menu. So far only a simulated player has done that (`python -m acb s
 simulated player follows our captures, so this test is the first proof that the game accepts the
 new server.
 
-## Do not click in the server's window
-
-Do not click or select text in the window where `serve` runs. Go to it with Alt+Tab. It was measured that
-the server stops answering everybody while nobody reads its console output. Selecting text in a Windows
-console may do the same; that was not tried. To read or copy the log, open `events.log` in the run's
-folder instead.
-
 ## Known limits for this test
 
 - Uplay's overlay does not work. It comes with step 5 of the rewrite.
@@ -45,6 +38,10 @@ traffic_log = true
 
 [game]
 starting_xp = 1000
+
+[logging.file]
+# Every event, for the searches of this guide. The window shows less.
+default = "DEBUG"
 ```
 
 ### If the address is not 127.0.0.1
@@ -95,12 +92,24 @@ When all is well, it prints these two lines and then waits (with your date, time
 warning is expected.
 
 ```
-... INFO acb.app: server started: login on UDP 21030, secure server on UDP 21031, HTTP on 80; listening on 127.0.0.1, the game is told 127.0.0.1; logs in ...\runs\<date and time>
-... WARNING acb.app: players and statistics are not kept: they are gone when the server stops
+... INFO    server       server started: login on UDP 21030, secure server on UDP 21031, HTTP on 80; listening on 127.0.0.1, the game is told 127.0.0.1; logs in runs\<date and time>
+... WARNING server       players and statistics are not kept: they are gone when the server stops
 ```
 
 Leave this window open. Ctrl-C in it stops the server. It then prints a line that contains `closed, the
-server stopped:` for each connection that is still open, and `server stopped` as the last line.
+server stopped, after` for each connection that is still open, and `server stopped` as the last line.
+
+To copy lines, or to look for some, open a **second** PowerShell window in the repository folder. This
+shows there what the server's window shows, from the start of the run, and new lines as they come:
+
+```powershell
+.venv\Scripts\python.exe -m acb logs --follow --level info
+```
+
+Ctrl-C ends it, and the server goes on. After a restart of the server it goes on with the new run by
+itself. A server whose output nobody reads goes on too: a test with simulated players shows that, with
+a full pipe in the place of the window. Selecting text in the server's own window was never tried, so
+select in the second one. [The log](../../docs/logging.md) describes `logs`.
 
 ### 3. Set up RPCS3
 
@@ -124,8 +133,8 @@ The game is two programs, and **each signs in on its own**. The single-player pr
 asks `GetAccount`. When you open multiplayer, the multiplayer program signs in again and asks `GetItem`.
 For each of the two you should see in the server window:
 
-- a line from `acb.web` ending in `200, single-player program` or `200, multiplayer program`: the
-  program fetched its configuration;
+- a line of `web` ending in `200, single-player program` or `200, multiplayer program`: the program
+  fetched its configuration;
 - one pair of `signed in as principal ...` lines, for your name and for `Tracking`, in either order,
   usually your name first;
 - `registered as connection ...`.
@@ -138,7 +147,7 @@ that comes while you wait at the menu: there should be none.
 screen should come. The overlay may try to load instead and find nothing, because the server has none
 of its files. That is a guess. What to note:
 
-- **The overlay tries to load** (`acb.web` lines ending in `404`, or a Uplay panel on screen that is
+- **The overlay tries to load** (`web` lines ending in `404`, or a Uplay panel on screen that is
   empty or shows an error): the paths in those lines, what the screen showed, and whether you could
   get back to the menu. A line `which has no handler` after it goes into the results too.
 - **A sign-in or account screen comes all the same:** that it did, and at what point. If you try the
@@ -151,7 +160,7 @@ With the game still at the menu, press Ctrl-C in the server window. Each open co
 like this one (from a simulated player); its counts say how the time at the menu went:
 
 ```
-... INFO acb.prudp: 127.0.0.1:54137 port 15 (testplayer1) closed, the server stopped: 9 calls, 0 packets sent again, 0 given up, 0 still waiting
+... INFO    connection   #6 testplayer1  port 15 closed, the server stopped, after 1.8 s: 10 calls, 0 packets sent again, 0 given up, 0 still waiting
 ```
 
 Wait ten seconds and run `serve` again. Watch whether the game finds the server again. A game that
@@ -168,8 +177,8 @@ Leaving multiplayer starts the single-player program again, which signs in once 
 
 Wait two minutes after quitting, then stop the server with Ctrl-C. A program that ends without a word is
 noticed only after 60 seconds of silence, and the server looks every 10 seconds. Each connection that
-closes leaves a line with the reason, such as `closed, disconnected:`, `closed, silent:`, `closed,
-restarted:` or `closed, the server stopped:`, that ends in `... given up, ... still waiting`. For
+closes leaves a line with the reason, such as `closed, disconnected`, `closed, silent`, `closed,
+restarted` or `closed, the server stopped`, that ends in `... given up, ... still waiting`. For
 `Tracking`, `silent` and `restarted` are normal at any time.
 
 About 3 seconds after a program ends, when you switch between the two or quit, a line may say `a reply
@@ -189,19 +198,48 @@ away, move it back.
 
 ## What passes
 
-All of these, in the runs of steps 4 to 6:
+All of these, in the runs of steps 4 to 6. The commands show the newest run. For an earlier one add
+`--run` and the name of its folder in `runs`, such as `--run 2026-12-24-21-14-04`. One that prints
+nothing found nothing.
 
 - The multiplayer menu opens.
-- `GetItem` was answered in full: `events.log` has `GetItem of 43 bytes answered with 33504` (other
-  sizes if you edited the settings documents), and calls such as `GetNewsChannel` come after it.
+- `GetItem` was answered in full, and calls such as `GetNewsChannel` come after it:
+
+  ```powershell
+  .venv\Scripts\python.exe -m acb logs --event call.answered
+  ```
+
+  Among its lines must be these two (other sizes if you edited the settings documents):
+
+  ```
+  ... DEBUG   call         #6 testplayer1  GetItem of 43 bytes answered with 33504 in 0.081 ms
+  ... DEBUG   call         #6 testplayer1  GetNewsChannel of 0 bytes answered with 72 in 0.043 ms
+  ```
+
 - No packet was given up during the download or at the menu: the closing lines of that time say
   `0 given up`, and none says `a reply was never acknowledged`. About 3 seconds after a program ended (a
-  switch or quitting) such a line does not count.
-- No known call was without a handler: no line says `which has no handler`. Until step 5 of the rewrite,
-  the Uplay calls of protocol 0x78 do not count: `GetUserToken`, `GetActions`, `SetActionCompleted` and
-  `SetActionsCompleted`. Write them down in the results if they come.
+  switch or quitting) such a line does not count. This lists them:
+
+  ```powershell
+  .venv\Scripts\python.exe -m acb logs --event connection.closed
+  ```
+
+- No known call was without a handler: this prints no line.
+
+  ```powershell
+  .venv\Scripts\python.exe -m acb logs --event call.no_handler
+  ```
+
+  Until step 5 of the rewrite, the Uplay calls of protocol 0x78 do not count: `GetUserToken`,
+  `GetActions`, `SetActionCompleted` and `SetActionsCompleted`. Write them down in the results if they
+  come.
 - **Your name** did not sign in again by itself while the game waited at the menu. `Tracking` does not
-  count, nor does the pair of each program, nor the restart of step 5, which is ours.
+  count, nor does the pair of each program, nor the restart of step 5, which is ours. This lists every
+  sign-in with its time:
+
+  ```powershell
+  .venv\Scripts\python.exe -m acb logs --event player.signed_in
+  ```
 
 ## What to watch
 
@@ -223,29 +261,30 @@ never share or commit them.
 
 | File | Holds |
 |---|---|
-| `events.log` | Everything the server says, also the `DEBUG` lines that name each answered call. It holds your online ID and network addresses, as the server window does |
+| `events.jsonl` | Everything the server says, also the `DEBUG` lines that name each answered call. It holds your online ID and network addresses, as the server window does. `python -m acb logs` shows it |
 | `traffic.acbcap` | Every datagram. It also holds tickets |
 
-To look at the newest run (for an earlier one, set `$run` to its folder in `runs` instead):
+To look at the newest run:
 
 ```powershell
+.venv\Scripts\python.exe -m acb logs --level warning
+.venv\Scripts\python.exe -m acb logs --area call
 $run = (Get-ChildItem runs -Directory | Sort-Object Name | Select-Object -Last 1).FullName
-Select-String -Path "$run\events.log" -Pattern " WARNING | ERROR "
-Select-String -Path "$run\events.log" -Pattern "DEBUG acb.services"
 .venv\Scripts\python.exe -m acb decode "$run\traffic.acbcap"
 ```
 
-The first search finds what went wrong, the second the order of the calls with their names. `decode`
+For an earlier run, add `--run` and the name of its folder to the first two, and set `$run` to its folder
+in `runs`. The first shows what went wrong, the second the order of the calls with their names. `decode`
 lists every call with its protocol, method number and full contents. Its output is as private as the
 file.
 
 | What you see | Look at |
 |---|---|
-| No `acb.web` line | The game never reached the server: the IP swap list, `Connected`, and whether `serve` runs |
-| An `acb.web` line, then nothing | The firewall, and the address in `acb.toml` against the one in the IP swap list |
+| No line of `web` | The game never reached the server: the IP swap list, `Connected`, and whether `serve` runs |
+| A line of `web`, then nothing | The firewall, and the address in `acb.toml` against the one in the IP swap list |
 | `expects the signature ...` | `address` is not the address by which the game reaches the server |
 | `sent an unknown call`, `which has no handler`, `which only a server sends`, `cannot be read`, `bytes left over`, `refused with`, or an `ERROR` | The call named in the line. Copy its protocol and method to [open-questions.md](open-questions.md) if it is unknown or unhandled |
-| `404` in an `acb.web` line | A file or page the server does not serve, which is expected for Uplay |
+| `404` in a line of `web` | A file or page the server does not serve, which is expected for Uplay |
 | The download fails (no `GetNewsChannel` after `GetItem`, or `given up` there) | See below |
 
 **If the download fails**, change only `fragment_pace_ms` under `[server]` in `acb.toml`: first to 1,
@@ -254,6 +293,9 @@ then to 3. Restart the server each time, and write down each result before you c
 ## Results
 
 Never write an online ID here: this file is shared.
+
+These results come from the log as it was before `events.jsonl`: an `events.log` of plain text, whose lines
+looked different and were found by searching text.
 
 | | |
 |---|---|
