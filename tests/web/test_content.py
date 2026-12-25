@@ -1,13 +1,12 @@
 """The overlay's files, and what is refused on the way to them."""
 
 import logging
-import os
-import sys
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from http_client import ask
+from links import link
 from server_log import caught
 
 from acb.log import Event
@@ -51,16 +50,6 @@ def put(folder: Path, name: str, data: bytes = b"invented") -> None:
 
 def get(folder: Path, name: str, method: str = "GET") -> Response:
     return ContentFolder(folder).answer(WebRequest(method, BASE + name, {}))
-
-
-def link(place: Path, target: Path) -> None:
-    """A link to a folder. On Windows only a junction needs no special right."""
-    if sys.platform == "win32":
-        import _winapi
-
-        _winapi.CreateJunction(str(target), str(place))
-    else:
-        os.symlink(target, place)
 
 
 def missing_events(caplog: pytest.LogCaptureFixture) -> list[Event]:

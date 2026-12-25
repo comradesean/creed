@@ -6,7 +6,8 @@ those files, and one command makes it from Ubisoft's original files.
 ## Making the folder
 
 **1. Put Ubisoft's files where the command looks for them.** That is `runtime/assets/uplay/`, or `uplay` in
-the folder that `server.assets` names. They are Ubisoft's, so they are not in git.
+the folder that `server.assets` names. They are Ubisoft's, so git does not have them, except for the picture
+in `splash/`, which is in it.
 
 | in `runtime/assets/uplay/` | what it is | where it is from |
 |---|---|---|
@@ -36,6 +37,10 @@ changed. `python -m acb check` says if the overlay still lacks a file it needs.
 - **If a file is missing or is not the original**, the command names it and writes nothing.
 - **It may be run again**, also while the server runs. A file that is there already and equal is left alone.
   One that differs, such as a picture of your own, is kept and named. `--replace` writes over those too.
+- **The package and its list of files belong together.** They are `Main.pkz.cpf` and `Main.pkg` in
+  `content/Packages/1.0.1/`. If one of them is there and differs, neither is written, and both are named.
+  `--replace` makes both ours again.
+- **A link in `content` that leads out of it** stops the command before it writes anything.
 - **`--source FOLDER`** takes Ubisoft's files from another folder than `runtime/assets/uplay/`.
 - **Two small pictures of players are missing**, because no copy of them is known:
   `Games/SC5/profile/SamFisher_s.png` and `Games/SKT/profile/Shaun_s.png`. If you find them, put them into

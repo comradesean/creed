@@ -6,10 +6,11 @@ It takes Ubisoft's original files, as docs/uplay-package.md lists them, and neve
 import os
 import re
 import struct
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from hashlib import sha1
 from pathlib import Path
+from secrets import token_hex
 
 from acb.formats.big_file import BadBigFile, BigFile, update_manifest
 from acb.overlay.page_edits import PageError, edit_page
@@ -35,12 +36,14 @@ KNOWN_INPUTS = {
 _CONTENT = "content"
 _PACKAGE = "Packages/1.0.1/Main.pkz.cpf"
 _PACKAGE_MANIFEST = "Packages/1.0.1/Main.pkg"
+# The manifest has the sizes of the package, so one is of no use without the other.
+_PAIR = (_PACKAGE, _PACKAGE_MANIFEST)
 # Without these the overlay does not get past its start.
 _NEEDED = ("UPlay10/Localized/en-us.xml", "Games/Common/iconList.xml")
 
 # The caption of the panels Shop and Share, which never opened: "Visit us at Uplay.com", which is
 # gone. `Carousel_comingsoon2` beside it has the better text, and nothing in the page asks for it.
-_TEXTS = re.compile(r"UPlay10/Localized/[^/]+\.xml")
+_TEXTS = re.compile(r"UPlay10/Localized/[^/]+\.xml", re.IGNORECASE)
 _CAPTION = re.compile(rb'(?P<before>name="Carousel_comingsoon"[^>]*\stext=")[^"]*(?=")')
 _NEW_CAPTION = rb"\g<before>Coming Soon"
 
@@ -57,10 +60,17 @@ def build(source: Path, target: Path, *, replace: bool, tell: Callable[[str], No
     """Makes `target` from the files in `source`, or brings it up to date.
 
     Everything is read and made before the first file is written. A file in `target` that differs
-    is kept unless `replace` is given, and one that has no counterpart is left alone.
+    is kept unless `replace` is given, and one that has no counterpart is left alone. The package
+    and its manifest are kept or written together. Nothing outside `target` is ever written.
     """
-    if target.resolve().is_relative_to(source.resolve()):
-        raise BuildError(f"{target} lies in {source}, whose files must stay as they are")
+    real_target = _real(target)
+    for original in (source, source / _CONTENT):
+        real = _real(original)
+        if real_target.is_relative_to(real) or real.is_relative_to(real_target):
+            raise BuildError(
+                f"{target} and {original} lie in one another, and the originals must stay as "
+                "they are"
+            )
     inputs = _known_inputs(source)
     files = _copied(source / _CONTENT, tell)
     tell("making the package, which takes some seconds")
@@ -80,10 +90,13 @@ def _known_inputs(source: Path) -> dict[str, bytes]:
 
 def _copied(folder: Path, tell: Callable[[str], None]) -> dict[str, bytes]:
     """The files beside the package by name, with the new caption in the texts."""
-    files = {name: _read(folder / name) for name in _NEEDED}
+    for name in _NEEDED:
+        _read(folder / name)
+    files = {}
+    built = {name.lower() for name in _PAIR}
     for path in sorted(folder.rglob("*")):
         name = path.relative_to(folder).as_posix()
-        if name in (_PACKAGE, _PACKAGE_MANIFEST) or not path.is_file():
+        if name.lower() in built or not path.is_file():
             continue
         content = _read(path)
         if _TEXTS.fullmatch(name):
@@ -128,39 +141,82 @@ def _read(path: Path) -> bytes:
         raise BuildError(f"{path} cannot be read: {error.strerror}") from None
 
 
+def _real(path: Path) -> Path:
+    """Where it leads, also if it is not there."""
+    return Path(os.path.realpath(path))
+
+
 def _write(
     files: dict[str, bytes], target: Path, *, replace: bool, tell: Callable[[str], None]
 ) -> None:
-    to_write = []
-    kept = 0
+    _check_places(files, target)
+    missing, different = set(), set()
     for name, content in files.items():
         path = target / name
-        present = _read(path) if path.exists() else None
-        if present is None or (replace and present != content):
-            to_write.append(name)
-        elif present != content:
-            kept += 1
-            tell(f"kept {path}, which differs. With --replace it is written anew")
-    for name in to_write:
+        if not os.path.lexists(path):
+            missing.add(name)
+        # A link that leads nowhere is there, and is not our file.
+        elif not path.exists() or _read(path) != content:
+            different.add(name)
+    left = set() if replace else different
+    if not left.isdisjoint(_PAIR):
+        package, manifest = (target / name for name in _PAIR)
+        tell(
+            f"left {package} and {manifest} as they are: they belong together, and are not both "
+            "ours. With --replace they are written anew"
+        )
+        left = left.union(_PAIR)
+    for name in files:
+        if name in left and name not in _PAIR:
+            tell(f"kept {target / name}, which differs. With --replace it is written anew")
+
+    to_write = [name for name in files if name in (missing | different) - left]
+    pair = [name for name in to_write if name in _PAIR]
+    for group in (*([name] for name in to_write if name not in _PAIR), pair):
+        _put({target / name: files[name] for name in group}, target)
+    equal = len(files) - len(to_write) - len(left)
+    tell(
+        f"{target}: {len(to_write)} files written, {equal} were there already, "
+        f"{len(left)} left as they are"
+    )
+
+
+def _check_places(names: Iterable[str], target: Path) -> None:
+    """Raises `BuildError` if a file would come to lie outside `target`, or cannot be made."""
+    real_target = _real(target)
+    for name in names:
         path = target / name
-        try:
-            _put(path, files[name])
-        except OSError as error:
-            raise BuildError(
-                f"{target} is incomplete, as {path} cannot be written: {error.strerror}"
-            ) from None
-    equal = len(files) - len(to_write) - kept
-    tell(f"{target}: {len(to_write)} files written, {equal} were there already, {kept} kept")
+        if not _real(path).is_relative_to(real_target):
+            raise BuildError(f"{path} is behind a link that leads out of {target}")
+        nearest = next(parent for parent in path.parents if os.path.lexists(parent))
+        if not nearest.is_dir():
+            raise BuildError(f"{nearest} is not a folder, and {path} needs one there")
 
 
-def _put(path: Path, content: bytes) -> None:
-    """Completely or not at all, as the server may be reading there."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    unfinished = path.with_name(path.name + ".part")
+def _put(files: dict[Path, bytes], target: Path) -> None:
+    """Writes each file completely or not at all, as the server may be reading there. All are
+    complete before the first is moved to its place."""
+    unfinished: dict[Path, Path] = {}
+    moved: list[Path] = []
+    path = target
     try:
-        unfinished.write_bytes(content)
-        os.replace(unfinished, path)
-    except OSError:
-        with suppress(OSError):
-            unfinished.unlink()
-        raise
+        for path, content in files.items():
+            # Windows may refuse to make a folder by a path through a link.
+            folder = _real(path.parent)
+            folder.mkdir(parents=True, exist_ok=True)
+            part = folder / f"{path.name}.{token_hex(8)}.part"
+            with part.open("xb") as file:
+                unfinished[part] = folder / path.name
+                file.write(content)
+        for part, path in unfinished.items():
+            os.replace(part, path)
+            moved.append(path)
+    except OSError as error:
+        hint = f". It belongs to {moved[0]}, which is new: repeat with --replace" if moved else ""
+        raise BuildError(
+            f"{target} is incomplete, as {path} cannot be written: {error.strerror}{hint}"
+        ) from None
+    finally:  # after Ctrl-C too
+        for part in unfinished:
+            with suppress(OSError):
+                part.unlink(missing_ok=True)

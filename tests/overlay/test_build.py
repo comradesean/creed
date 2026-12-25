@@ -1,6 +1,7 @@
 """The build of the folder that the overlay downloads from. Tests with the originals are skipped
 where those are missing, and all others use invented files."""
 
+import os
 import re
 import struct
 import zlib
@@ -10,6 +11,7 @@ from pathlib import Path
 
 import overlay_page
 import pytest
+from links import link
 
 from acb.__main__ import main
 from acb.formats.big_file import BigFile, update_manifest
@@ -265,13 +267,13 @@ def test_a_file_of_the_owner_is_kept(source: Path, target: Path) -> None:
     [kept] = [line for line in lines if line.startswith("kept ")]
     assert str(target / PICTURE) in kept
     assert "--replace" in kept
-    assert "1 files written, 4 were there already, 1 kept" in lines[-1]
+    assert "1 files written, 4 were there already, 1 left" in lines[-1]
     own = {"Games/own.png": b"not from here"}
     assert tree(target) == made | own | {PICTURE: b"a better picture"}
 
     lines = told(source, target, replace=True)
     assert not [line for line in lines if line.startswith("kept ")]
-    assert "1 files written, 5 were there already, 0 kept" in lines[-1]
+    assert "1 files written, 5 were there already, 0 left" in lines[-1]
     assert tree(target) == made | own
 
 
@@ -301,6 +303,168 @@ def test_the_originals_are_no_target(source: Path) -> None:
     with pytest.raises(BuildError, match="must stay"):
         told(source, source / "content", replace=True)
     assert tree(source) == before
+
+
+@pytest.mark.parametrize("place", ["", "content"])
+def test_the_originals_are_not_reached_through_links(
+    source: Path, tmp_path: Path, place: str
+) -> None:
+    """The target is a link into the source, or the source's `content` is one to the target."""
+    before = tree(source)
+    if place:
+        real = (source / place).rename(tmp_path / "real")
+        link(source / place, real)
+        targets = [real, real / "Games", tmp_path / "real/.."]
+    else:
+        link(tmp_path / "linked", source / "content")
+        targets = [tmp_path / "linked", tmp_path]
+    for target in targets:
+        with pytest.raises(BuildError, match="must stay"):
+            told(source, target, replace=True)
+    assert tree(tmp_path / "real" if place else source) == (
+        {name.removeprefix("content/"): data for name, data in before.items() if "content/" in name}
+        if place
+        else before
+    )
+
+
+@pytest.mark.parametrize("replace", [False, True])
+@pytest.mark.parametrize("exists", [True, False])
+def test_nothing_is_written_through_a_link_out_of_the_folder(
+    source: Path, target: Path, tmp_path: Path, exists: bool, replace: bool
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    target.mkdir(parents=True)
+    link(target / "Games", outside)
+    if exists:
+        for name in (PICTURE, ICONS):
+            path = outside / Path(name).relative_to("Games")
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"of somebody else")
+    else:
+        outside.rmdir()
+    before = tree(outside)
+    with pytest.raises(BuildError, match="leads out of"):
+        told(source, target, replace=replace)
+    assert tree(outside) == before
+    assert os.listdir(target) == ["Games"]
+
+
+def test_a_link_within_the_folder_is_followed(source: Path, target: Path) -> None:
+    (target / "elsewhere").mkdir(parents=True)
+    link(target / "Games", target / "elsewhere")
+    told(source, target)
+    assert (target / "elsewhere/ACB/gameImg/logo.jpg").read_bytes() == TEXTS
+
+
+def test_a_link_that_leads_nowhere_is_kept(source: Path, target: Path) -> None:
+    (target / PICTURE).parent.mkdir(parents=True)
+    gone = target / "gone"
+    gone.mkdir()
+    link(target / PICTURE, gone)
+    gone.rmdir()
+    [kept] = [line for line in told(source, target) if line.startswith("kept ")]
+    assert str(target / PICTURE) in kept
+    assert os.path.lexists(target / PICTURE)
+
+
+@pytest.mark.parametrize("name", ["", "Games", "Games/ACB", PICTURE])
+def test_what_is_in_the_way_is_found_before_writing(source: Path, target: Path, name: str) -> None:
+    """A file for a folder, and a folder for a file."""
+    place = target / name
+    place.parent.mkdir(parents=True, exist_ok=True)
+    if name == PICTURE:
+        place.mkdir()
+    else:
+        place.write_bytes(b"in the way")
+    before = tree(target.parent)
+    with pytest.raises(BuildError) as stopped:
+        told(source, target)
+    assert str(place) in str(stopped.value)
+    assert "incomplete" not in str(stopped.value)
+    assert tree(target.parent) == before
+
+
+@pytest.mark.parametrize("own", [ARCHIVE, MANIFEST])
+@pytest.mark.parametrize("partner", ["missing", "equal"])
+def test_the_package_and_its_manifest_stay_together(
+    source: Path, target: Path, own: str, partner: str
+) -> None:
+    told(source, target)
+    made = tree(target)
+    (target / own).write_bytes(b"the owner's")
+    [other] = {ARCHIVE, MANIFEST} - {own}
+    if partner == "missing":
+        (target / other).unlink()
+    before = tree(target)
+
+    lines = told(source, target)
+    [left] = [line for line in lines if "--replace" in line]
+    assert str(target / ARCHIVE) in left
+    assert str(target / MANIFEST) in left
+    assert "0 files written, 4 were there already, 2 left" in lines[-1]
+    assert tree(target) == before
+
+    told(source, target, replace=True)
+    assert tree(target) == made
+
+
+def test_the_package_of_the_go_server_is_left_out_in_any_case(source: Path, target: Path) -> None:
+    folder = source / "content/Packages"
+    folder.rename(source / "content/other")
+    (source / "content/other").rename(source / "content/PACKAGES")
+    assert "6 files written" in told(source, target)[-1]
+    assert (target / ARCHIVE).read_bytes() != b"built by another program"
+
+
+def test_a_text_in_another_case_has_the_caption_too(source: Path, target: Path) -> None:
+    text = source / "content/UPlay10/Localized/fr-fr.xml"
+    text.rename(text.with_name("FR-FR.XML"))
+    told(source, target)
+    assert b"Coming Soon" in (target / "UPlay10/Localized/FR-FR.XML").read_bytes()
+
+
+def test_a_part_of_the_owner_is_not_touched(source: Path, target: Path) -> None:
+    parts = [target / f"{name}.part" for name in (PICTURE, ARCHIVE)]
+    for part in parts:
+        part.parent.mkdir(parents=True)
+        part.write_bytes(b"the owner's")
+    told(source, target)
+    assert [part.read_bytes() for part in parts] == [b"the owner's"] * 2
+
+
+def test_an_interrupted_write_leaves_nothing_unfinished(
+    source: Path, target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupt(unfinished: Path, path: Path) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("os.replace", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        told(source, target)
+    assert tree(target) == {}
+
+
+def test_a_pair_that_was_moved_by_half_is_told(
+    source: Path, target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    move = os.replace
+    moves: list[str] = []
+
+    def fail(unfinished: Path, path: Path) -> None:
+        if path.name.startswith("Main."):
+            moves.append(path.name)
+            assert len(tree(path.parent)) == 2  # both are complete before the first move
+            if len(moves) == 2:
+                raise PermissionError(13, "in use")
+        move(unfinished, path)
+
+    monkeypatch.setattr("os.replace", fail)
+    with pytest.raises(BuildError, match="in use.*repeat with --replace"):
+        told(source, target)
+    monkeypatch.undo()
+    assert not [name for name in tree(target) if name.endswith(".part")]
 
 
 # the command
