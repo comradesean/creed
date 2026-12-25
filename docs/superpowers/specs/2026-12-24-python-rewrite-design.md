@@ -124,6 +124,7 @@ The package is `acb`, in `src/acb`, run as `python -m acb`. **[call]**
 | `storage` | The SQLite connection, schema and one repository per kind of data | nothing |
 | `web` | The HTTP listener, the bootstrap reply, the Uplay API and content | `game`, `storage`, `formats` |
 | `formats` | PSN ticket, settings archive and its compression, GEAR BigFile, byte-exact zlib, forge | nothing |
+| `overlay` | The overlay's package: its edits and the build of the content folder | `formats` |
 | `capture` | Traffic log, run folders, reader for the old `.acbcap` files | `wire`, `prudp`, `rmc` |
 | `sim` | Simulated players and scenarios | everything except `services` |
 
