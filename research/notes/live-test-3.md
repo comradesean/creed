@@ -51,8 +51,10 @@ you start a part, above all on another evening:
 
 ## Known limits for this test
 
-- The Uplay overlay, with its shop, does not work. Units can only be seen with a command.
-- Nobody has seen the game's own screen to sign in without that overlay. Part 2 is the first try.
+- This guide does not use the Uplay overlay. The server has it since then, and [live test 4](live-test-4.md) tries it.
+  Here units are looked at with a command.
+- Nobody has seen the game's own screen to sign in without that overlay. Part 2 is the first try, and
+  [live test 4, part 6](live-test-4.md#part-6-the-screens-to-sign-in) looks at it beside the overlay.
 - Reward codes, extras and units can be given, but no command takes an extra or a reward back.
 
 ## What is private
@@ -150,7 +152,7 @@ you start a part, above all on another evening:
 | The import stops | [What it can say, and what to do](../../docs/players-and-accounts.md#if-the-import-stops). Send the table name in the message, without names |
 | Experience of 1000, or level 1 | You came as a new player. Compare your number with `.venv\Scripts\python.exe -m acb accounts list`. Send: old and new number, and whether the online ID is spelled the same |
 | The game asks you to sign in | Send that it did, and at what point. Sign in with the e-mail address and the password you just set, and go on |
-| An empty Uplay panel, or `web` lines that end in `404` | It is a guess that this can happen, as the overlay is missing. Send the paths in those lines, and whether you could go on |
+| An empty Uplay panel, or `web` lines that end in `404` | The files of the overlay are not in the folder `content`: `overlay build` was not run, and this test does not need it. Send the paths in those lines, and whether you could go on |
 | Anything else | [When something fails](#when-something-fails) |
 
 ## Part 2: A new player

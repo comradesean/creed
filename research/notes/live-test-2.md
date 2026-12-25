@@ -27,7 +27,7 @@ console B: you will see their online IDs instead.
 - The game wants six players. The RPCS3 patch in `patches` lowers that to two; our notes have
   no run of it yet. There is none for real consoles, where a ranked match needs six players. Whether a
   Player Match starts there with two is not known.
-- Uplay's overlay does not work, as in live test 1. The server keeps the players and
+- Uplay's overlay is not part of this test; [live test 4](live-test-4.md) has it. The server keeps the players and
   what they earn in `data/acb.sqlite`.
 
 ## Preparation

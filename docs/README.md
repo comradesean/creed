@@ -99,7 +99,8 @@ offset lands `0x10000` bytes away, in unrelated code that disassembles perfectly
 `src/acb` answers the same calls, but the real game has only been to its multiplayer menu
 ([live test 1](../research/notes/live-test-1.md)). Matches, accounts, boards and everything that is kept were
 only tried there with simulated players. The guides for the next tests are
-[live test 2](../research/notes/live-test-2.md) and [live test 3](../research/notes/live-test-3.md). Where the two
+[live test 2](../research/notes/live-test-2.md), [live test 3](../research/notes/live-test-3.md) and, for the Uplay
+overlay, [live test 4](../research/notes/live-test-4.md). Where the two
 servers differ, the paragraph says so.
 
 **A player can register an account, sign in, log in, host a session, play, leave and log out.** That
@@ -122,8 +123,9 @@ refused with the message the screen has for it.
 Everything earned hangs off the account rather than the console, so it survives a change of console
 login. See [accounts.md](accounts.md).
 
-**The Uplay overlay works**, with the Go project's `uplayserver` only. The Python server has its menu and its
-files, sells rewards and saves the profile; the last two were shown with simulated requests only.
+**The Uplay overlay works** with the Go project's `uplayserver`. With the Python server the real overlay opened and
+showed its menu on 2026-12-25, with many broken letters, whose reason is open. That server also sells rewards and
+saves the profile, which was shown with simulated requests only.
 With the Go server it has the store, the unit ledger and its history, the profile and account
 pages, the notification settings, the account strip. The package it runs is rebuilt from the 2024
 sunset build with the pieces that repackaging deleted put back; see

@@ -103,12 +103,27 @@ Simulated players have shown all of this. [live-test-3.md](live-test-3.md) has t
 
 | Question | Tried | Live test and what to look for |
 |---|---|---|
-| Does the game's own screen to sign in open without the Uplay overlay, and can an account be made there? | It worked with the Go server, which also serves the overlay (docs/accounts.md). Here only simulated calls | Live test 3, part 2: `made the Ubisoft account`, then the welcome page |
+| Does the game's own screen to sign in open without the Uplay overlay, and can an account be made there? | It worked with the Go server, which also serves the overlay (docs/accounts.md). Here only simulated calls | Live test 3, part 2: `made the Ubisoft account`, then the welcome page. Live test 4, part 6, tries it beside the overlay |
 | Does the game show the kept experience after a restart, and after the import from the Go server? | Simulated: the same reply before and after | Live test 3, parts 1 and 3 |
 | Do the leaderboards open with our replies, ME and FRIENDS included? | The Go server's did. Ours have the same rows, ranks and totals ([comparison](2026-12-24-step-4-replies.md)) | Live test 3, part 3: no board waits for ever |
 | Does the game send a result again as a new call after a reconnect? It would be added twice | Never seen | Live test 3, part 4: no `earned` line without a match |
 | Does a real game play on in strict mode? | All recorded tickets pass ([strict mode](../../docs/authentication.md#strict-mode)) | Live test 3, part 5 |
 | What does the menu show if there is no news? | Never seen on a console | Live test 3, part 3 |
+
+## The Uplay overlay
+
+The real overlay opened with this server on 2026-12-25 and showed its menu. [live-test-4.md](live-test-4.md) has the
+steps for the rest.
+
+| Question | Tried | Live test and what to look for |
+|---|---|---|
+| Why are many letters in the overlay broken? | The right ones are all on one of the five pictures of letters. The fonts are Ubisoft's, byte for byte. OpenGL is worse than Vulkan, Strict Rendering Mode changes nothing. RPCS3 was 0.0.44-20783; with 0.0.42-19734 to 19838 the text was clean in August 2026. That a change of RPCS3 is the reason is a guess | Live test 4, [open point](live-test-4.md#open-point-broken-letters): the same with 0.0.42-19838 |
+| Does the overlay buy with our replies, and does the game have the reward afterwards? | Simulated | Live test 4, part 2: `bought the reward`, then the outfit in the game |
+| What does it show when a purchase or an edit is refused? | The page's code only: a guess is its general message | Live test 4, parts 2 and 3 |
+| Are the edits sent as the page's code says, a name with an accent too? | Simulated | Live test 4, part 3: `changed the profile`, and the same after a restart |
+| What does an open overlay do when the server restarts? | Simulated: a menu without a player, and refusals until it is opened again | Live test 4, part 4 |
+| Can a player sign in, or make an account, at the overlay's login screen? | It stops there; nobody typed anything | Live test 4, part 6: `signed in to the Ubisoft account` |
+| Which code does the game send for which action? | The catalog says `3` is "Déjà Vu", replay a memory. Never compared | Live test 4, part 5: `completed Uplay action` |
 
 ## Not work
 

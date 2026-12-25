@@ -9,7 +9,8 @@ rewards, the actions and the welcome page: `src/acb/services/rewards.py` and `sr
 was shown with simulated players only; what is said to be live or observed was seen with the Go server. The
 pages of the overlay and the session token still describe the Go server, as do all settings called `ACB_...`. What
 the Python server does there is in uplay.md, [Buying a reward](uplay.md#buying-a-reward) and
-[Editing the profile](uplay.md#editing-the-profile).
+[Editing the profile](uplay.md#editing-the-profile). [Live test 4](../research/notes/live-test-4.md) is the guide to try
+it with the real overlay.
 
 [auth-model.md](auth-model.md) is the investigation that preceded this: it establishes the five state
 bytes, which assertions send the console to the link app, and what is fatal. This document records what
@@ -261,7 +262,8 @@ which player asks.
 A player without one is told the truth: only the identifier, and `exists` false. That sends the console to
 its sign-in screen. The Uplay overlay does the same: it stops at its login screen, asks for no token and never
 gets to its menu (seen with version 1.0 in RPCS3 on 2026-12-25). **That a player can sign in there with the Python
-server has not been shown.** If players get stuck there:
+server has not been shown**; [live test 4](../research/notes/live-test-4.md#part-6-the-screens-to-sign-in), part 6,
+tries it. If players get stuck there:
 
 ```toml
 [accounts]
@@ -474,6 +476,13 @@ reads the field.
 
 ## Which player the overlay is asking about
 
+**This is the Go server.** The Python server puts nothing into the path. It gives the overlay a random token in the
+reply to `GetUserToken`, and the overlay sends it back as the header `Token`, as seen with the real one on
+2026-12-25. It is valid until the game connection that it was given to ends. A restart of the server ends it too, and
+the overlay must then be opened again. See
+[Authentication on the REST surface](uplay.md#authentication-on-the-rest-surface). What is said below about the
+path as the only carrier was written before that header was found.
+
 The Uplay overlay is a separate process from the game and **never says who it is.** It puts the
 literal string `UplayUserId` where a player identifier belongs -- a compile-time constant, three
 writes in the whole SWF and all three the same literal -- and the command line the game launches it
@@ -563,11 +572,11 @@ carrier cannot be made safe -- the mitigations exist to bound a leak, not to pre
 | Carrier | Why it would be better | Why it is not available |
 |---|---|---|
 | A cookie | Out of the path entirely, so out of logs and `Referer` | Ruled out by experiment -- see above. The client never initialises cellHttp's cookie subsystem |
-| An `Authorization` or custom header | Same benefit; standard; trivially rotatable | The overlay sets no request headers of its own beyond the user agent, and cannot be patched to |
+| An `Authorization` or custom header | Same benefit; standard; trivially rotatable | **It is available**, which was found later: the overlay sends the text of `GetUserToken` as the header `Token`. The Python server uses it, the Go server does not |
 | TLS, with the token in the request rather than the path | Stops a passive listener on the LAN reading it | `UPlayBrowser.ppu.elf` has no TLS library at all -- no `SSL_CTX`, `openssl`, `sceSsl` or `TLSv1`. It sets `cellHttpClientSetSslCallback` but nothing behind it |
 | Binding the token to a live RMC session | A captured token would die when the player stops playing, forcing an attacker to be concurrent rather than patient | **Built**, and off by default -- it observes rather than refuses until the keepalive question below is measured. See the section after this one |
 
-Every one of those except the last is blocked by the client, not by this server. The overlay cannot
+The cookie and TLS are blocked by the client, not by this server. The overlay cannot
 be patched into cooperating: it is a separate process whose HTTP layer is compiled into a host binary
 this project does not modify, and whose Flash layer sends a compile-time literal where an identity
 belongs.
@@ -864,6 +873,9 @@ first, then the CONNECT comparison, and only then consider `enforce` a control r
 lifetime bound.
 
 ### Credential edits are off by default, and why this deployment turned them on
+
+This is the Go server. In the Python server the setting is `credential_edits` under `[uplay]`, also off by default, and
+a refused submission changes nothing.
 
 Changing the Ubisoft password or e-mail through the overlay is refused unless
 `ACB_UPLAY_ALLOW_CREDENTIAL_EDITS` is set. Everything else the surface exposes is bounded damage;

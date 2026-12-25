@@ -7,7 +7,8 @@ Python server: `src/acb/services/rewards.py`, `src/acb/formats/catalog.py` and `
 was shown with simulated players only; what is said to be live or observed was seen with the Go server. Of the
 REST API it answers the menu, the history, the help, `GetSecureURL`, the purchase of a reward and the edits of the
 profile, in `src/acb/web/overlay_api.py`. The menu was compared with that of the Go server, and the real overlay
-opened with it (version 1.0 in RPCS3, 2026-12-25). Purchases and edits were shown with simulated requests only. The
+opened with it (version 1.0 in RPCS3, 2026-12-25). Purchases and edits were shown with simulated requests only, and
+[live test 4](../research/notes/live-test-4.md) is the guide to try them with the real one. The
 overlay's files come from the folder `content` of `server.data`, by `src/acb/web/content.py`; it changes none of them and fetches
 nothing. All else about the REST API and the content still describes the Go server, as does everything called
 `ACB_...` or `internal/...`.
@@ -1252,17 +1253,12 @@ Search for both encodings. `strings -e l` will do it, or compare
 
 ## Open questions
 
-1. **Why is `UPlayServiceCallGET` never issued?** Everything needed is present: the host implements
-   the command, implements `UPlayVar_WebServiceBaseUrl`, and composes the config key from the
-   `uplay_` prefix. `CallGlobalServiceCommand` is next in the boot chain and the overlay reaches it.
-   Yet no HTTP request is made, with the probe armed and with the settings supplied through
-   config.xml instead. This is the blocker, and it is now genuinely unexplained rather than
-   attributable to a missing bridge.
-2. **Does the host answer `UPlayVar_WebServiceBaseUrl` with what we serve?** Knowing the name exists
-   is not knowing the lookup succeeds. A TOC-aware disassembly pass over `JobPopulateConfig` /
-   `JsonParser` would show how a key is matched, and whether anything about our response fails it.
-3. **Does `CallGlobalServiceCommand` run, or is the chain broken before it?** The overlay is known to
-   reach `RetrieveIconListCommand`; nothing yet proves it gets further.
+1. **Answered: `UPlayServiceCallGET` is issued.** The real overlay asked the Go server for its menu, and on
+   2026-12-25 the Python server.
+2. **Answered: the host takes `UPlayVar_WebServiceBaseUrl` from what we serve.** The menu request goes to that
+   address.
+3. **Answered: `CallGlobalServiceCommand` runs.** The menu is what it asks for, after the texts and the list of
+   icons.
 4. **Which `.feu` holds the disc-era client?** Presumed `UplayLinkApp.feu`, unconfirmed pending a
    BigFile reader.
 5. **The two unresolved reward element names**, settleable by one capture of a live request.
@@ -1272,8 +1268,8 @@ Search for both encodings. `strings -e l` will do it, or compare
 
 **The primary route: serve what the package-era client wants.** Nothing about its user interface is
 missing -- the downloaded package is a complete application, and all 107 of its bitmaps, its fonts
-and its 710 KB of compiled ActionScript are mirrored locally. The single unknown is which endpoints
-it calls, which is open question 1. Answer that and the work is ordinary service implementation.
+and its 710 KB of compiled ActionScript are mirrored locally. This is the route that was taken, and both servers
+answer the endpoints it calls.
 
 **The fallback: recreate the disc-era client by hand.** The disc holds a complete REST client whose
 API is recorded in full above, and this server already implements the server side of it. Building a

@@ -89,6 +89,7 @@ with the new password.
   units, and they have no rewards. The account keeps what it has.
 - **They need the game's own sign-in screen.** On 2026-12-25 the Uplay overlay stopped at its login screen with this
   server when the player had no account. Nobody signed in there, so that it works has not been shown yet.
+  [Live test 4](../research/notes/live-test-4.md#part-6-the-screens-to-sign-in), part 6, tries it.
 - With `sign_in_screen = false` under `[accounts]` in `acb.toml` the option is refused: the game would be told that
   everybody has an account, and never ask.
 
