@@ -124,6 +124,12 @@ can be recovered statically.
 
 ### 1.3 Believed but not confirmed
 
+**The first three entries, on `0x73`, were answered on 2026-12-25** by reading `EBOOT.elf`: the layouts are those of
+its decoders, boards from 100 up hold points and rank the highest first, those below hold a time, most likely in
+hundredths of a second, and `friend_ids` are the principals of the PSN friends. See
+[the note on the replies](../research/notes/2026-12-25-challenge-replies.md). That no read was ever recorded is still
+true. The entries stand as they were written before.
+
 **Every `0x73` AC2RomeLeaderboard type except `ac2_rome_submit_stats_request`.** Method 1 has been
 seen 23 times on the wire; **methods 2 through 6 have never been observed at all**, in either
 direction. Their names and field types are strong — recovered from `EBOOT.elf`'s own embedded DDL,
@@ -263,7 +269,7 @@ not describe them.
 | `0x2A` GameSession | 4 `Migrate`, 6 `Get`, 7 `Search`, 9 `RemoveParticipants`, 12 `SendInvitation`, 14 `GetInvitationsReceived`, 17 `AcceptInvitation`, 23 `Abandon` | All implemented in `internal/services/gamesession.go`; method 7 alone appears 167 times in the logs and method 4 three times | Eight request bodies and their replies. `rmc_bodies.ksy` covers only create (1), update (2), leave (5), add-participants (8) and register-urls (21). **This is the largest single gap in the file** — `gamesession.go` is 1575 lines against five described types |
 | `0x6C` HermesPlayerStats | 2 `SendPlayerStats` | The submission path `stat_part`'s own doc describes at length (`0x23caa0`, 25 identifiers, the read-modify-write loop) | A `send_player_stats_request` type. The *semantics* of what is submitted are among the best-documented things in the file; the **layout** of the submission body is described nowhere |
 | `0x6C` HermesPlayerStats | 7 `ReadLeaderboardFromSlidingTbl` | Registered in `internal/services/playerstats.go` | Request and reply |
-| `0x78` UplayWin | 7, 9 `SetActionsCompleted`, 11 `GetUserToken` | Method 9 appears four times and method 7 twice in the logs; all three are implemented in `internal/services/uplaywin.go`, and method 11 is called at startup before anything else on the protocol | Three request/reply pairs. `rmc_bodies.ksy` has a prose comment about method 11 and no type for any of them. Their shapes were read from the overlay's decoder and live only in [`uplay.md`](uplay.md) |
+| `0x78` UplayWin | 7, 9 `SetActionsCompleted`, 11 `GetUserToken` | Method 9 appears four times and method 7 twice in the logs; all three are implemented in `internal/services/uplaywin.go` (Go) and `src/acb/services/rewards.py` (Python), and method 11 is called at startup before anything else on the protocol | Three request/reply pairs. `rmc_bodies.ksy` has a prose comment about method 11 and no type for any of them. Their shapes were read from the overlay's decoder and live only in [`uplay.md`](uplay.md) |
 | `0x53` SonyNP | 2 `LookupPrincipalIds` | Declared in `EBOOT.elf`'s embedded DDL and implemented in `internal/services/sonynp.go` | Request and reply. Method 1's bodies are described; method 2's are the inverse lookup and are not |
 | `0x0B` Secure | 1 `Register` | Implemented in `internal/services/secure.go` | The request. `register_ex_request` (method 4) is described and shares `register_response`; method 1's own argument list is not |
 | `0x1F` News | 2 `GetChannelsByTypes` | Implemented in `internal/services/news.go` | Request and reply. Methods 8, 9 and 10 are described |

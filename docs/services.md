@@ -586,7 +586,7 @@ The five reading methods answer from that table:
 - More than 256 rows or named players are refused.
 
 **What the game does with these replies** was read from the program, `EBOOT.elf` 1.0. No call of a reading
-method was ever recorded, so a live test is still missing. The addresses, and what is only inferred, are in
+method was ever recorded, so a live test is still missing: [live test 3](../research/notes/live-test-3.md), part 7. The addresses, and what is only inferred, are in
 [the note on the replies](../research/notes/2026-12-25-challenge-replies.md).
 
 - The layouts above are those of its decoders.
@@ -689,8 +689,8 @@ The Python server stores it, all of one call or nothing:
 - **Every other statistic replaces** what is stored. The game sends totals: it adds the match to what
   `ReadPlayerStats` gave it. So a wrong figure that the server sends becomes permanent.
 - Parts that were not sent stay. If a part comes twice, the last one counts.
-- Only the `int32` of a value counts, elsewhere as an unsigned number. The long and double members are leftovers of
-  the game's memory. A part of another type than 1 is left out.
+- Only the `int32` of a value counts, elsewhere as an unsigned number. The long and double members are
+  leftovers of the game's memory. A part of another type than 1 is left out.
 - The write policy changes nothing. The client sends 0 for experience and 2 for the rest. Another one is
   logged, as it would be the first sign that these rules are wrong.
 
@@ -760,8 +760,9 @@ u32  total rows on the board         -- raised for the ME button and for method 
                                         (leaderboards.md, "The trailing u32")
 ```
 
-An **empty list over a total is the no-data answer** and is benign at every layer read; every RMC
-error is worse, because the error status — not the payload — is what paints "The Assassin's Creed:
+An **empty list over a total is the no-data answer** and does no harm, **except for the ME button** (method 5 with
+a count above 1). That one needs the whole page of the player, also on an empty board, or its screen waits for ever
+([leaderboards.md](leaderboards.md#the-me-button-what-the-by-player-window-must-cover)). Every RMC error is worse, because the error status — not the payload — is what paints "The Assassin's Creed:
 Brotherhood server is not available at this time". A fresh server answers almost every board this
 way.
 

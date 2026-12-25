@@ -17,7 +17,10 @@ the text says otherwise. `...` stands for a part that will differ. `testplayer1`
 
 - **Nobody has seen a real match add its experience on this server.** Each console sends its statistics at
   the end, and since step 4 of the rewrite the server stores them. Only simulated calls have shown that.
-- Leaderboards are answered, but no game has opened one on this server. This test does not need them.
+  [Live test 3, part 4](live-test-3.md#part-4-two-consoles) looks at it closely and needs two consoles too: **do it
+  on the same evening**, right after step 3 here, and add `ticket_trust = "log"` in step 2.2 for it.
+- Leaderboards are answered, but no game has opened one on this server. This test does not need them; live test 3
+  opens them.
 - "UNREACHABLE" under Join Friends is decided in the game, not by the server. It is not a failure.
 - The game wants six players. The RPCS3 patch in `patches` lowers that to two; our notes have
   no run of it yet. There is none for real consoles, where a ranked match needs six players. Whether a

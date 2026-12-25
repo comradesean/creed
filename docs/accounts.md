@@ -141,7 +141,9 @@ The client asks the identical question from both paths, so only the server can t
 Method 7 takes that mark and answers with the catalog of actions for such a player, and with an empty list
 for everyone else. The mark is in memory and is gone after the first reading — the two calls are seconds
 apart in one session, and a mark that outlived a restart would tell a returning player they had just signed
-up. Only the last 1,000 are remembered. Without `uplay/catalog.json` the list is always empty, so every
+up. **The text can come late, once:** if the player makes an account and never reaches the welcome page, the
+mark stays, and the next sign-in gets the text for a new account, unless the server was restarted in between. Only the
+last 1,000 are remembered. Without `uplay/catalog.json` the list is always empty, so every
 player gets the text for a returning one.
 
 This is worth stating plainly because the Go server used to answer method 7 with the catalog every time,

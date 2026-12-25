@@ -44,11 +44,11 @@ a class. The overlay may have some: see the first row.
 |---|---|---|
 | Which value of `SpStatistic` does `type_value` select on `0x65`? On `0x6C` 1 means `int32`, yet the one body has a float under 1 and an integer under 0 | One captured body. 27 of 72 properties have 1, always the same ones by property | Play a mission that changes many figures and save. One entry with a nonzero integer under 1 disproves "1 is float" |
 | What does each `property_id` (1 to 72) of `0x65` count? | None is mapped | Note the figures of the single-player statistics screen, play, save, and match the changes with the two bodies |
-| What does `write_policy` mean on `0x65`, and does 0 mean "add" on `0x6C`? | 2 on every entry of `0x65`. On `0x6C` it is a literal of the caller, and nothing reads it on receipt | Finish two matches with known experience. If the second figure is the gain and not the total, 0 adds |
+| What does `write_policy` mean on `0x65`, and does 0 mean "add" on `0x6C`? | 2 on every entry of `0x65`. On `0x6C` it is a literal of the caller, and nothing reads it on receipt | [Live test 3](live-test-3.md), part 4: two matches with known experience. If the second figure is the gain and not the total, 0 adds |
 | Does `board_id` of `0x65` take other values than 1? | Only 1 seen | Look at the bodies of a save in each game mode, Virtual Training included |
-| Do the boards of `0x73` look right in the game? | Decoders, direction and page were read ([note](2026-12-25-challenge-replies.md)). No read was ever seen, and that the screen is Virtual Training is inferred | With Virtual Training unlocked, highlight a mission: look for 4, 3, 5 with range (0, 1), and 3. Open its leaderboard: 5 with a page. Do it with two stored players, for a board below 100 and one from 100, and compare order and ranks |
+| Do the boards of `0x73` look right in the game? | Decoders, direction and page were read ([note](2026-12-25-challenge-replies.md)). No read was ever seen, and that the screen is Virtual Training is inferred | [Live test 3](live-test-3.md), part 7. With Virtual Training unlocked, highlight a mission: look for 4, 3, 5 with range (0, 1), and 3. Open its leaderboard: 5 with a page. Do it with two stored players, for a board below 100 and one from 100, and compare order and ranks |
 | Which mission belongs to which `mission_type` of `0x73`? | Authored in the game's data, not in the program | Finish one mission at a time and note its name and the number in the body |
-| Are 30000 ticks of the clock behind a time of `0x73` one second? | The factor is proven (`0x12e2d40`). The code that fills the clock was not found | Finish a mission with a noted time and compare it with the body: 1/100 s is expected |
+| Are 30000 ticks of the clock behind a time of `0x73` one second? | The factor is proven (`0x12e2d40`). The code that fills the clock was not found | [Live test 3](live-test-3.md), part 7: finish a mission with a noted time and compare it with the log: 1/100 s is expected |
 | Which `offset` and `size` does the Flash film ask for on `0x73` 5, and how does it write time and points? | 0 and 50 are the defaults. The film's data was not opened | Scroll a leaderboard of more than 50 players, note the ranges in the log and how a known score is written |
 | What does the player see when a board of `0x73` fails, or when no reply comes? | A dialog with text 0x45f3f follows an error; the text was not found. The timeout was not read | Answer 4 with an error and open a leaderboard. Then do not answer at all |
 | When does the story unlock Virtual Training? | `MissionActionUnlockVRMissions` unlocks it; its place in the story was not found | Note in which sequence the menu appears |
@@ -76,7 +76,7 @@ a class. The overlay may have some: see the first row.
 
 | Question | Tried | Live test and what to look for |
 |---|---|---|
-| Do starting statistics that are all zero make the game load the lobby again and again? | docs/services.md says they appear to, from the Go server. New players start with 1000 XP | Set `game.starting_xp` to 0, restart and open multiplayer. Look for the same calls coming round again |
+| Do starting statistics that are all zero make the game load the lobby again and again? | docs/services.md says they appear to, from the Go server. New players start with 1000 XP | Set `game.starting_xp` to 0, restart and open multiplayer with a player who is new to the server, as the setting counts only for those. Look for the same calls coming round again |
 | Does the game read the identity in our `LookupSceNpIds` (`0x53` 1) reply rightly? | It was answered in [live test 1](live-test-1.md) and the game went on to the menu. Whether the name was shown rightly everywhere was not noted | Live test 2: your own name and that of the other player, wherever they are shown |
 | Are 10 attempts, about 3 s, enough before a packet is given up? | The slowest acknowledgement of a fragment in the captures took 2.5 s ([measurements](2026-12-24-transport-measurements.md)). Nothing was given up in [live test 1](live-test-1.md), with RPCS3 on the PC of the server | Live test 2, with a second PC: count `given up` in the closing lines, which `python -m acb logs --event connection.closed` lists |
 
@@ -97,6 +97,19 @@ a class. The overlay may have some: see the first row.
 | Does a player take over from a host that vanished, and how soon? | Never captured. The server keeps such a session without a host until one of its players calls `MigrateSession` or `RegisterUrls`, for 5 minutes at most, or the last one leaves. It ends sooner if the old host leaves a second session behind | Live test 2, step 5: `taken over from` or `ended` within two minutes |
 | Do two lone hosts merge on this server? | Seen once, with the Go server (docs/play-now-lifecycle.md, section 8) | Live test 2, step 6: with the same mode, one session ends after 20 to 30 s and its player is in the other |
 | Does the RPCS3 patch for two players work? | Checked against the program; our notes record no run of it (docs/client-patches.md, 1.9) | Live test 2, step 3: the lobby counter says `(2/2)` and the match starts |
+
+## What players keep
+
+Simulated players have shown all of this. [live-test-3.md](live-test-3.md) has the steps for the game.
+
+| Question | Tried | Live test and what to look for |
+|---|---|---|
+| Does the game's own screen to sign in open without the Uplay overlay, and can an account be made there? | It worked with the Go server, which also serves the overlay (docs/accounts.md). Here only simulated calls | Live test 3, part 2: `made the Ubisoft account`, then the welcome page |
+| Does the game show the kept experience after a restart, and after the import from the Go server? | Simulated: the same reply before and after | Live test 3, parts 1 and 3 |
+| Do the leaderboards open with our replies, ME and FRIENDS included? | The Go server's did. Ours have the same rows, ranks and totals ([comparison](2026-12-24-step-4-replies.md)) | Live test 3, part 3: no board waits for ever |
+| Does the game send a result again as a new call after a reconnect? It would be added twice | Never seen | Live test 3, part 4: no `earned` line without a match |
+| Does a real game play on in strict mode? | All recorded tickets pass ([strict mode](../../docs/authentication.md#strict-mode)) | Live test 3, part 5 |
+| What does the menu show if there is no news? | Never seen on a console | Live test 3, part 3 |
 
 ## Not work
 

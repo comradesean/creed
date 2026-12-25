@@ -365,6 +365,10 @@ both menus draws immediately and none spins.
 
 ## An empty board is safe to ship
 
+**Except for the ME button.** Method 5 with a `count` above 1 needs the whole page of the player, also on a board with
+nobody on it. An empty list leaves that screen waiting for ever: see
+[The ME button](#the-me-button-what-the-by-player-window-must-cover). What follows holds for the other reads.
+
 - A **success reply with an empty list** is benign at every layer read: the list reader writes an
   empty list, the dispatcher completes normally, the completion sees call state 2 and calls the
   converter, and the converter's empty-list branch (disc `0x13d2f40` → `0x13d44a8`) destroys three
@@ -375,8 +379,8 @@ both menus draws immediately and none spins.
 - **Not determined:** what the screen paints for a successful zero-row board. That needs one live
   session — but since empty does not take the error path, it is safe to ship and observe.
 - **No distinguished "no data" code exists.** The completions log the error code and fail uniformly,
-  with no per-code branching. Success-with-empty-list *is* the no-data answer, and every error code
-  is worse than an empty success.
+  with no per-code branching. Success-with-empty-list *is* the no-data answer, but for the ME
+  button, and every error code is worse than an empty success.
 
 ## The leading pair `(A, B)`, and how scope is chosen — observed 2026-08-24
 

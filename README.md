@@ -24,9 +24,11 @@ not finished: **the Go server is still the one to play on**.
 Not finished. It aims to take version 1.0 from its first request to the multiplayer menu and into a
 match. The real game has reached the menu ([live test 1](research/notes/live-test-1.md)). A match has
 only been shared by simulated players so far; [live test 2](research/notes/live-test-2.md) is the guide
-for two consoles. It has no Uplay overlay. Players and what they earn are kept in
-`data/acb.sqlite`, which is private. Settings go in `acb.toml`, described in `acb.example.toml`. After
-installing the package ([below](#the-python-package)), from the repository folder:
+for two consoles. Players, their Ubisoft accounts and what they earn are kept in `data/acb.sqlite`, which
+is private. That they are still there after a restart was shown with simulated players only, and [live
+test 3](research/notes/live-test-3.md) is the guide for the real game. There is no Uplay overlay yet.
+Settings go in `acb.toml`, described in `acb.example.toml`. After installing the package
+([below](#the-python-package)), from the repository folder:
 
 ```
 .venv\Scripts\python -m acb check      # says what would stop the server from starting

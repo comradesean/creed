@@ -94,6 +94,13 @@ offset lands `0x10000` bytes away, in unrelated code that disassembles perfectly
 
 ## Status
 
+**This section tells what was shown with the real game, and that was the Go server.** The Python server in
+`src/acb` answers the same calls, but the real game has only been to its multiplayer menu
+([live test 1](../research/notes/live-test-1.md)). Matches, accounts, boards and everything that is kept were
+only tried there with simulated players. The guides for the next tests are
+[live test 2](../research/notes/live-test-2.md) and [live test 3](../research/notes/live-test-3.md). Where the two
+servers differ, the paragraph says so.
+
 **A player can register an account, sign in, log in, host a session, play, leave and log out.** That
 path works end to end.
 
@@ -102,23 +109,26 @@ registration, the settings archive, network identity lookup, and the lobby servi
 created, joined by their host, updated and abandoned.
 
 **The leaderboards work.** PROGRESSION's boards draw in both menus, under both the WORLDWIDE and
-FRIENDS filters, including the ME jump, ranked from the statistics players actually submit. The
-templar grade pyramid beside them asks this server for nothing. See
+FRIENDS filters, including the ME jump, ranked from the statistics players actually submit. That was with
+the Go server. The Python server gives the same rows, ranks and totals, and no game has drawn them yet. The
+templar grade pyramid beside them asks the server for nothing. See
 [leaderboards.md](leaderboards.md), which is worth reading before touching that code: the client
 validates nothing it is sent and stops dead rather than complaining when an assumption fails.
 
-**Accounts are real.** A player registers on the console, the password is stored as an argon2id hash,
-later sign-ins verify against it, and a wrong one is refused with the message the screen has for it.
+**Accounts are real.** A player registers on the console, the server stores a hash of the password
+(scrypt in the Python server, argon2id in the Go server), later sign-ins verify against it, and a wrong one is
+refused with the message the screen has for it.
 Everything earned hangs off the account rather than the console, so it survives a change of console
 login. See [accounts.md](accounts.md).
 
-**The Uplay overlay works**: the store, the unit ledger and its history, the profile and account
+**The Uplay overlay works**, with the Go project's `uplayserver` only, as the Python server does not serve it yet:
+the store, the unit ledger and its history, the profile and account
 pages, the notification settings, the account strip. The package it runs is rebuilt from the 2024
 sunset build with the pieces that repackaging deleted put back; see
 [uplay-package.md](uplay-package.md).
 
 **The Project Legacy link works**, with title update 01.01 installed — which is what makes the menu
-entry appear at all. The server answers protocol `0x79`, and the Venetian and Medici capes are granted
+entry appear at all. Both servers answer protocol `0x79`. With the Go server the Venetian and Medici capes are granted
 through the game's own code path rather than by editing a save. See [facebook.md](facebook.md).
 
 The settings archive is authored here rather than borrowed: the server builds it from
@@ -162,7 +172,8 @@ peer-to-peer emulation before the game starts, so the game's transport socket is
 socket and was discarded, which RPCS3 logs as `Received a P2P packet with no bound target(dst_vport
 = 20817)` -- `0x5151`, a PRUDP NAT-stream header. The server can rewrite `port=3658` to `port=3659` in
 every address it republishes from one player to another, and nothing else in the URL -- but only when
-asked: `ACB_PEER_PORT_REMAP=on` (or `=rpcs3`) turns it on, and it defaults **off**, because applying
+asked: `ACB_PEER_PORT_REMAP=on` (or `=rpcs3`) turns it on in the Go server, and `peer_port_remap = true` under
+`[rpcs3]` in `acb.toml` in the Python server. It defaults **off**, because applying
 this correction against real hardware, where the client's claim is already right, actively breaks a
 peer that was reachable rather than doing nothing. This is an emulator workaround, not a protocol
 fact. With it on, a public two-player match has been joined and played to completion (the 2026-08-23

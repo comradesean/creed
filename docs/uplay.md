@@ -1180,8 +1180,9 @@ believing the downloaded package was a stripped redirect stub, which it is not.
 
 ## Facebook
 
-Not this. Facebook is RMC `0x79` (`ACBProxyGameProfile`), documented in `findings-log.md`. The console
-never contacts Facebook, and no handler exists yet.
+Not this. Facebook is RMC `0x79` (`ACBProxyGameProfile`), documented in
+[`facebook.md`](facebook.md). The console never contacts Facebook. Both servers answer the protocol; the
+handler of the Python server is `src/acb/services/project_legacy.py`.
 
 ### Why the login page's buttons do nothing
 

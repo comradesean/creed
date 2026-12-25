@@ -232,13 +232,14 @@ of temporary files (`%TEMP%`). Both hold private data. Delete them.
 
 ### Change a copy
 
-Never change the old database itself. With the Go server stopped, copy it into a new folder, together with the files
-that belong to it, such as `acbserver.sqlite-wal`. The first command removes the folder of an earlier try:
+Never change the old database itself. With the Go server stopped, copy it into the new folder `data\old-copy`,
+together with the files that belong to it, such as `acbserver.sqlite-wal`. The first command removes the copy of an
+earlier try, and does nothing if there is none:
 
 ```
-Get-ChildItem runtime\data -Directory -Filter changed | Remove-Item -Recurse
-New-Item -ItemType Directory runtime\data\changed
-Copy-Item runtime\data\acbserver.sqlite, runtime\data\acbserver.sqlite-* runtime\data\changed
+if (Test-Path data\old-copy) { Remove-Item data\old-copy -Recurse }
+New-Item -ItemType Directory data\old-copy
+Copy-Item runtime\data\acbserver.sqlite, runtime\data\acbserver.sqlite-* data\old-copy
 ```
 
 **Always run all three, and stop if one of them reports an error.** An old `acbserver.sqlite-wal` beside a newer
@@ -250,21 +251,21 @@ the copy.
 **A PSN account that two players have.** This ends the binding of player 65541:
 
 ```
-.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('UPDATE accounts SET np_account = NULL WHERE principal = 65541'); c.commit(); c.close()"
+.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('data/old-copy/acbserver.sqlite'); c.execute('UPDATE accounts SET np_account = NULL WHERE principal = 65541'); c.commit(); c.close()"
 ```
 
 **Two accounts with one username.** This renames account 2. For an e-mail address write `email` in the place of
 `username`:
 
 ```
-.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('UPDATE ubi_accounts SET username = ? WHERE id = 2', ['testplayer2b']); c.commit(); c.close()"
+.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('data/old-copy/acbserver.sqlite'); c.execute('UPDATE ubi_accounts SET username = ? WHERE id = 2', ['testplayer2b']); c.commit(); c.close()"
 ```
 
 **A wallet that is in no ledger.** First note the player and the units that the import named. This empties the wallet
 of player 65537:
 
 ```
-.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('UPDATE uplay_wallet SET tokens = 0 WHERE principal = 65537'); c.commit(); c.close()"
+.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('data/old-copy/acbserver.sqlite'); c.execute('UPDATE uplay_wallet SET tokens = 0 WHERE principal = 65537'); c.commit(); c.close()"
 ```
 
 If the player is to have the units after all, give them after the import, but not if an account that the player used
@@ -279,8 +280,8 @@ ten and how many there are. Note them. Each command removes one, which it names 
 with its platform, and an action:
 
 ```
-.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('DELETE FROM uplay_rewards WHERE principal = ? AND code = ? AND platform_code = ?', [65538, 'ACBREWARD02', 'PS3']); c.commit(); c.close()"
-.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('DELETE FROM uplay_actions WHERE principal = ? AND code = ?', [65538, 'ACBACTION01']); c.commit(); c.close()"
+.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('data/old-copy/acbserver.sqlite'); c.execute('DELETE FROM uplay_rewards WHERE principal = ? AND code = ? AND platform_code = ?', [65538, 'ACBREWARD02', 'PS3']); c.commit(); c.close()"
+.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('data/old-copy/acbserver.sqlite'); c.execute('DELETE FROM uplay_actions WHERE principal = ? AND code = ?', [65538, 'ACBACTION01']); c.commit(); c.close()"
 ```
 
 When the player has an account on the new server, `grant reward` gives a reward. An action earns its units when the
@@ -289,14 +290,14 @@ player completes it again.
 **Experience that is not in the statistics.** This removes the old figure of player 65536:
 
 ```
-.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('DELETE FROM progression WHERE principal = 65536'); c.commit(); c.close()"
+.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('data/old-copy/acbserver.sqlite'); c.execute('DELETE FROM progression WHERE principal = 65536'); c.commit(); c.close()"
 ```
 
 **A text of an account that is not UTF-8.** The import names the row of `ubi_accounts` and the column. This empties the
 column `country_code` of account 2:
 
 ```
-.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('UPDATE ubi_accounts SET country_code = ? WHERE id = 2', ['']); c.commit(); c.close()"
+.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('data/old-copy/acbserver.sqlite'); c.execute('UPDATE ubi_accounts SET country_code = ? WHERE id = 2', ['']); c.commit(); c.close()"
 ```
 
 Do not empty a username or an e-mail address, but write another one, as above.
@@ -304,14 +305,12 @@ Do not empty a username or an e-mail address, but write another one, as above.
 Then import the copy. If it stops again, for another row, change the same copy again:
 
 ```
-.venv\Scripts\python -m acb import-go runtime\data\changed\acbserver.sqlite
+.venv\Scripts\python -m acb import-go data\old-copy\acbserver.sqlite
 ```
 
-When all of it is in, delete the folder. It holds e-mail addresses and password hashes:
-
-```
-Get-ChildItem runtime\data -Directory -Filter changed | Remove-Item -Recurse
-```
+When all of it is in, delete the folder `old-copy` by hand, in Explorer, as it holds e-mail addresses and password
+hashes. Look twice at what you delete: the new database, `acb.sqlite`, and the folder `psn_keys` are beside it in
+`data`.
 
 ### The tools of the Go server
 

@@ -958,7 +958,10 @@ there is no reply.
 
 `internal/services/ac2romeleaderboard.go` answers all six methods, and submissions are persisted to
 `leaderboard_submissions` — every one of them, rather than a best-per-player reduced on arrival,
-because the ranking rule is the part that rests on `timeInMilliseconds` being a time. The five
+because the ranking rule is the part that rests on `timeInMilliseconds` being a time. (**Superseded on
+2026-12-25:** the rule is known, as above. The Go server still ranks every board by the lowest figure, which is
+wrong from 100 up. The Python server, `src/acb/services/challenges.py`, ranks both kinds rightly, and keeps every
+submission too, in `challenge_scores`.) The five
 reading methods (`GetFriendScores`, `GetPlayerRanks`, `GetRanksCount`, `GetRanks`,
 `GetRanksNearPlayer`) are written from the DDL and have still never been observed from this build.
 Their wire shapes agree with the decoders, which were read on 2026-12-25: they use the flat,

@@ -1,0 +1,516 @@
+# Live test 3: what a player earns is kept
+
+Not run yet. Fill in [Results](#results) at the end.
+
+**[Live test 1](live-test-1.md) must have passed.** Setting up RPCS3, stopping the Go server and quitting are
+explained there and only named here.
+
+## Goal
+
+Since step 4 of the rewrite the Python server keeps players, Ubisoft accounts, experience, units, extras and
+boards in one file, `data\acb.sqlite`. **So far only simulated players have shown that.** They made an account, earned
+experience, came back after a restart of the server and found it all. This test shows whether the real game does.
+
+Lines of the log below are from simulated players on a real server. `...` stands for a part that will differ, and
+`testplayer1` for an online ID. What we only expect of the game's screens is called a guess.
+
+## The parts
+
+| Part | Answers | You need |
+|---|---|---|
+| [1](#part-1-move-from-the-go-server) | Does the game show the progress from the Go server? | One console, and the Go server's database |
+| [2](#part-2-a-new-player) | Can a new player make an account and sign in? | One console, and a second RPCN user |
+| [3](#part-3-restart-the-server) | Is everything still there after a restart? Do boards and news open? | One console |
+| [4](#part-4-two-consoles) | Does a match add what it earned, and only once? | Two consoles. Do it with [live test 2](live-test-2.md) |
+| [5](#part-5-strict-mode) | Can the known players still play when tickets are checked? | One console with RPCN |
+| [6](#part-6-a-real-ps3) | With which key does Sony sign the tickets of this game? | A real PS3 on Sony's PSN |
+| [7](#part-7-challenge-boards) | Are the boards of the single-player challenges right? | One console, and a save with the Animus Virtual Training Program |
+| [8](#part-8-project-legacy) | Does the sync with Project Legacy work? Optional | One console with title update 01.01 |
+
+**Parts 1 to 3 belong together** and fit into one evening with one console. The others can be done at any later time,
+but do part 5 only after the players you know have been in the game once.
+
+## Known limits for this test
+
+- The Uplay overlay, with its shop, does not work. Units can only be seen with a command.
+- Nobody has seen the game's own screen to sign in without that overlay. Part 2 is the first try.
+- Reward codes, extras and units can be given, but no command takes an extra or a reward back.
+
+## What is private
+
+- **Paste nothing from the log, from a command or from a screenshot anywhere.** They have online IDs and
+  network addresses. When a step says "send", write it into [Results](#results) as player A or B, never with an
+  online ID, and say which folder in `runs` belongs to it. We look at the folder together on this PC.
+- `data` holds e-mail addresses and password hashes. Never send it or a file in it.
+- `traffic_log` stays off, but for part 6. With it, a recording would hold what is typed on the screens to sign in.
+- In the game type only a password that you use nowhere else, and an invented e-mail address such as
+  `player1@example.com`.
+
+## Preparation
+
+1. **On the Go server first**, while it still runs: start the game, open multiplayer and write down your level
+   and experience as the menu shows them. Do you have an extra, such as a character or the armor? Note that too.
+   Quit the game.
+2. **Stop the Go server**, both `acbserver` and `uplayserver` ([live test 1](live-test-1.md#preparation)).
+3. **Open PowerShell in the repository folder.** Every command below is typed there.
+4. If there is an `acb.toml`, save it, once only:
+
+   ```powershell
+   Copy-Item acb.toml runs\acb.toml.before-test-3
+   ```
+
+5. Replace what is in `acb.toml` (`notepad acb.toml`) by this. If RPCS3 runs on another PC, put the address of
+   this one there, as in [live test 1](live-test-1.md#if-the-address-is-not-127001).
+   If live test 1 ended with a `fragment_pace_ms` of its own, add that line under `[server]` too:
+
+   ```toml
+   [server]
+   address = "127.0.0.1"
+   # Checks the tickets of the players and refuses nobody. Part 5 needs that it was on before.
+   ticket_trust = "log"
+
+   [logging.file]
+   # Every event, for the searches of this guide.
+   default = "DEBUG"
+   ```
+
+6. Has the Python server been used here before? Then there is a file `acb.sqlite` in `data`, and the import of
+   part 1 does not replace it. If you want the progress of the Go server instead, stop the
+   Python server and move the file away:
+
+   ```powershell
+   New-Item -ItemType Directory data\before-test-3
+   Move-Item data\acb.sqlite* data\before-test-3
+   ```
+
+   What was played on the Python server until now is then only in that folder.
+
+**In every part, before RPCS3 or the game in it is started again, copy its log** if something went wrong:
+`log\RPCS3.log` in the folder of RPCS3, into the newest folder in `runs`. A start overwrites it.
+
+## Part 1: Move from the Go server
+
+**You need:** one console, the online ID that you used on the Go server, and what you noted in the preparation.
+
+**Do:**
+
+1. Follow [Moving from the Go server](../../docs/players-and-accounts.md#moving-from-the-go-server), steps 2 to 5.
+   They import the players, start the server and set the passwords.
+2. Leave the server's window alone. Open a second PowerShell window in the repository folder, the **log window**:
+
+   ```powershell
+   .venv\Scripts\python.exe -m acb logs --follow --level info
+   ```
+
+3. Start the game, wait at the single-player menu, then open multiplayer.
+4. Compare level, experience and extras with your notes.
+
+**You should see:**
+
+- After the import `All of it is in data\acb.sqlite. The old database is as it was.`
+- In the server's first lines the number of your players:
+
+  ```
+  ... INFO    server       server started: ... 4 players in data\acb.sqlite
+  ```
+
+- Your name with the number that you had on the Go server, usually from 65536 up:
+
+  ```
+  ... INFO    player       #5 testplayer1  signed in as principal 65536
+  ```
+
+- **No screen to sign in**, as the import keeps you signed in to your Ubisoft account.
+- The multiplayer menu with your old level and experience.
+
+**If not:**
+
+| What you see | What to do and to send |
+|---|---|
+| The import stops | [What it can say, and what to do](../../docs/players-and-accounts.md#if-the-import-stops). Send the table name in the message, without names |
+| Experience of 1000, or level 1 | You came as a new player. Compare your number with `python -m acb accounts list`. Send: old and new number, and whether the online ID is spelled the same |
+| The game asks you to sign in | Send that it did, and at what point. Sign in with the e-mail address and the password you just set, and go on |
+| An empty Uplay panel, or `web` lines that end in `404` | It is a guess that this can happen, as the overlay is missing. Send the paths in those lines, and whether you could go on |
+| Anything else | [When something fails](#when-something-fails) |
+
+## Part 2: A new player
+
+**You need:** a user of RPCN whose name was never on this server. Make a second one in RPCS3 if you have only
+one. The server from part 1 still runs.
+
+**Do:**
+
+1. Quit the game, sign in to RPCN in RPCS3 as the new user, and start the game.
+2. The game should open its own screen to sign in or to make an account. **Note what it shows and when it came**: at
+   the start, in the single-player menu or on the way to multiplayer.
+3. Choose to make an account. Type an invented name, e-mail address and password. The rules: a name of 3 to 15
+   characters, and a password with at least one digit and one letter that does not contain the name.
+4. **Read the welcome page** and note its text word for word. Then open multiplayer.
+5. Now the sign-in. Quit the game and sign the player out, with a new password. The name is that of the **account**
+   you just made:
+
+   ```powershell
+   .venv\Scripts\python.exe -m acb accounts set-password testplayer2 --sign-out
+   ```
+
+6. Start the game again. Sign in on its screen with the e-mail address and the new password. Read the welcome page
+   once more.
+7. Try a wrong password too, if you like. After five tries within a minute more are refused for a while, also right
+   ones.
+
+**You should see:**
+
+- In step 3, in the log window:
+
+  ```
+  ... INFO    account      #9 testplayer2  made the Ubisoft account 5 and is signed in to it; it starts with 10 Uplay units
+  ```
+
+- In step 4 a page that speaks of **10 Uplay Units** that you just earned. Its heading, "Congratulations, you now
+  have your very own Ubisoft account!", is always the same.
+- In step 6 this line, and the page now says "Thanks for playing with us!":
+
+  ```
+  ... INFO    account      #15 testplayer2  signed in to the Ubisoft account 5
+  ```
+
+  If you never got to the welcome page in step 4, it is normal that the text for a new account comes here, once.
+
+**If you are stuck** on the way, at a black screen, a waiting circle or a screen without an exit:
+
+1. Note the screen, and copy `RPCS3.log`.
+2. Quit the game, and stop the server with Ctrl-C.
+3. Add this at the end of `acb.toml`. The server then tells the game that everybody has an account, and the screen
+   should stay away:
+
+   ```toml
+   [accounts]
+   sign_in_screen = false
+   ```
+
+4. Start the server and the game again. Does it reach the multiplayer menu now?
+5. Send: the screen, the folder in `runs` from before the restart, and whether the menu came with this setting.
+   Leave the setting there for the other parts.
+
+If the account was refused, the game shows a reason. Send its words, and whether the log window had a line with
+`account` or `WARNING`.
+
+## Part 3: Restart the server
+
+**You need:** the players of parts 1 and 2. This part also looks at the boards and the news.
+
+**Do:**
+
+1. Give the new player something that can be seen again later: one unit, and the armor for the single-player game.
+   Here the name is the online ID. Write down how many units the first command tells:
+
+   ```powershell
+   .venv\Scripts\python.exe -m acb grant units testplayer2 1
+   .venv\Scripts\python.exe -m acb grant privilege testplayer2 1004
+   ```
+
+2. Quit the game. Press Ctrl-C in the server's window, and wait for `server stopped`. Start it again:
+
+   ```powershell
+   .venv\Scripts\python.exe -m acb serve
+   ```
+
+3. Start the game as the new player. There should be **no** screen to sign in. Is the armor among the outfits in
+   single player? Do level and experience in multiplayer look as before?
+4. Give one unit more. The command must tell **one more** than before the
+   restart. If a line `completed Uplay action` came in between, add its units:
+
+   ```powershell
+   .venv\Scripts\python.exe -m acb grant units testplayer2 1
+   ```
+
+5. In multiplayer open PROGRESSION, then the leaderboards. Open two different boards. On each, switch between
+   WORLDWIDE and FRIENDS, and press the button for ME. Wait for up to half a minute each time.
+6. Do step 5 again as the player from part 1, who has old results.
+7. The news. Save the file, and open it:
+
+   ```powershell
+   Copy-Item runtime\assets\news.json runs\news.json.before-test-3
+   notepad runtime\assets\news.json
+   ```
+
+   Near its end, change the text after `"title":` to another one, save, and **leave the server running**. In the game
+   go from multiplayer back to single player and look at the news in the menu.
+8. Now an empty list. Replace everything from `"items": [` to the end of the file by the following, save, and change
+   to the other menu once more:
+
+   ```
+   "items": []
+   }
+   ```
+
+9. Put the file back:
+
+   ```powershell
+   Copy-Item runs\news.json.before-test-3 runtime\assets\news.json
+   ```
+
+**You should see:**
+
+- After the restart the server names at least as many players as before.
+- Every board opens. ME shows a page with your own name on it. For a player without results that is a row of zeros
+  below the others, with empty rows after it. FRIENDS may be empty if neither you nor a friend has a result.
+- In the log window, when the game asks for news after each edit:
+
+  ```
+  ... INFO    server       the menu now shows 1 news items, from runtime\assets\news.json
+  ... INFO    server       the menu now shows 0 news items, from runtime\assets\news.json
+  ```
+
+  The first also comes at each start of the server. The menu shows your text, and after step 8 no news. How the menu
+  looks without any was never seen.
+
+**If not:**
+
+| What you see | What to send |
+|---|---|
+| A board turns or waits for more than half a minute | Which board, which of WORLDWIDE, FRIENDS and ME, and whether you could leave the screen |
+| The game crashes on a board | The same, and copy `RPCS3.log` |
+| "The Assassin's Creed: Brotherhood server is not available at this time" | Which screen, and the time on the clock |
+| The screen to sign in comes again, or experience is back at 1000 | The number of the player in the log before and after the restart |
+| Old news stays | Whether a `the menu now shows` line came. `the news file ... cannot be used` tells what is wrong with the edit |
+
+## Part 4: Two consoles
+
+**You need:** two consoles, and [live test 2](live-test-2.md), which has the way to a match. Do this part in place of
+its step 3, or after it. **Add `ticket_trust = "log"` under `[server]`** in the `acb.toml` of live test 2. The two
+players must have been on this server before, so that their experience is known.
+
+This also answers an old question. The game marks experience with a 0 and everything else with a 2. We believe that 0
+means "add this to what there is", and the server does so.
+
+**Do:**
+
+1. On each console write down the experience that the menu shows **before** the match.
+2. Play a match to its end. On each results screen write down how much experience it gave.
+3. Go back to the multiplayer menu. Write down the experience there.
+4. Play a second match and write down the same.
+5. **The reconnect.** Stay in the multiplayer menu on both. Press Ctrl-C in the server's window, wait ten seconds and
+   start it again. The game signs in again by itself after one or two minutes: wait for a `signed in as` line with
+   each name. If the game does not come back, open multiplayer again.
+6. Look at the experience once more. Nobody played, so it must be the same as after step 4.
+7. List what the server added. The first command shows the run since the restart, and **should print nothing**. For
+   the run before, put the name of its folder in the second:
+
+   ```powershell
+   .venv\Scripts\python.exe -m acb logs --event statistics.stored
+   .venv\Scripts\python.exe -m acb logs --event statistics.stored --run "<date and time>"
+   ```
+
+**You should see:** one line for each player and match.
+
+```
+... INFO    statistics   #9 testplayer1  earned 250 experience and now has 1250; 2 statistics with 26 parts are stored
+```
+
+- `earned` is what the results screen said, and `now has` what the menu says afterwards.
+- The total grows by what each match gave, **not more**. After two matches it is: before + first + second.
+
+**If not:**
+
+| What you see | What it means, and what to send |
+|---|---|
+| `earned` is about as large as the whole experience | 0 does not mean "add": the game sent its total. Send all the numbers you wrote down. Play no more matches on this database |
+| Two lines for one match, or one after the reconnect | The game sent a result again, and the server added it twice. Send the times of the lines and of the end of the match |
+| No line after a match | Send the time the match ended, and whether the results screen came |
+| A line with `is lost` | The server could not write. Send the text in the brackets |
+| `another write policy than expected`, or another `WARNING` of `statistics` | Send the numbers in the line |
+
+## Part 5: Strict mode
+
+With `enforce` only who has a valid ticket for a name gets in. [Strict mode](../../docs/authentication.md#strict-mode)
+explains it. **You need** RPCS3 with RPCN. A real PS3 cannot get in before part 6 is done.
+
+**Do, still with `ticket_trust = "log"`:**
+
+1. See what `enforce` would have refused. This looks through every run that still has a log:
+
+   ```powershell
+   Get-ChildItem runs -Directory | ForEach-Object { $_.Name; .venv\Scripts\python.exe -m acb logs --run $_.Name --area player --level warning }
+   ```
+
+   The names of the folders come, with nothing under them if all is well. A run from before the test had
+   `ticket_trust` at `off` and tells nothing. A folder without a log gives an `error:` line, which does not matter
+   here.
+2. See who is bound:
+
+   ```powershell
+   .venv\Scripts\python.exe -m acb accounts list
+   ```
+
+   **Every player you know must have `RPCN` under `BOUND TO`.** Whoever has `not bound` starts the game once and goes
+   to the multiplayer menu, still with `log`.
+3. Two warnings of step 1 need a look before you go on. `before its first valid PSN ticket` comes once for a player
+   who had something here and was bound only now. After an import that is normal: ask whether it was them. `of another
+   account` means somebody else with the same name, or a new RPCN account. Read [who came
+   first](../../docs/players-and-accounts.md#somebody-else-with-the-same-name-came-first).
+
+**Then:**
+
+4. Quit the game and stop the server. Set `ticket_trust = "enforce"` in `acb.toml`. Check, and start the server:
+
+   ```powershell
+   .venv\Scripts\python.exe -m acb check
+   .venv\Scripts\python.exe -m acb serve
+   ```
+
+5. Start the game on the same console as before, and open multiplayer. Wait there for two minutes.
+6. If you have a second console, play a match.
+
+**You should see:** the multiplayer menu as always, and for your name:
+
+```
+... INFO    player       #3 testplayer1  PSN ticket signature: valid, admitted: True
+```
+
+**If not:** `python -m acb logs --area player --level warning` tells why. Is the clock of this PC right? A ticket
+is good for 15 minutes. Send the text of the warning without the name, and what the game showed. Then set
+`ticket_trust` back to `"log"` and restart the server: everybody can play again.
+
+## Part 6: A real PS3
+
+**Only with a real PS3 that is signed in to Sony's PSN.** Skip it otherwise.
+
+**Do:** the steps in [Finding the key for this game](../../docs/authentication.md#finding-the-key-for-this-game).
+
+**You should see** that the command says where the key is now.
+
+**If not,** send which of its messages came. It prints no names. **The recording that it needs is the most private
+file of all:** it holds tickets. Never send it, and set `traffic_log` back to `false` afterwards.
+
+## Part 7: Challenge boards
+
+The single-player game has boards for the missions of the Animus Virtual Training Program. **No game has ever opened
+one on our servers.** How it reads them was only seen in its program ([note](2026-12-25-challenge-replies.md)), also
+that this is the menu for it.
+
+**You need:** one console, signed in to RPCN, and a save in which the Virtual Training is unlocked. If it is not, note
+how far the save is. For the order of a board you also need the second user of part 2. RPCS3 may use the same save for
+both.
+
+**Do:**
+
+1. As the first player open the Virtual Training from the single-player menu. Choose a mission where **time** counts.
+   Note its name, play it to the end and **write down the time** on the screen, with its fractions.
+2. Do the same with a mission where **points** count.
+3. For each of the two open its leaderboard. Note the order, the ranks, and exactly how your time and your points are
+   written there.
+4. Sign in to RPCN as the second user, start the game again and play both missions **better** than before. Then look
+   at both boards again.
+5. List what the server got:
+
+   ```powershell
+   .venv\Scripts\python.exe -m acb logs --event statistics.challenge_stored
+   ```
+
+**You should see:**
+
+- One line for each score. The number of the challenge is below 100 for a time and from 100 up for points. There can
+  be many lines at once, for all the old results in the save:
+
+  ```
+  ... INFO    statistics   #9 testplayer1  sent 4000 for challenge 7, which is stored
+  ... INFO    statistics   #9 testplayer1  sent 900 for challenge 103, which is stored
+  ```
+
+- For a time the number is **most likely hundredths of a second**: 40 seconds would be 4000. That is what your noted
+  time decides.
+- After step 4 the second player is at rank 1 and the first at rank 2, on both boards: the **shortest** time and
+  the **most** points lead.
+
+**If not,** send for each of the two missions: its name, the time or points on screen, the number in the log, and the
+rows of the board as rank and result, with A and B for the names. If the board stays empty, reports that the server is
+not available or does not open, look whether the game asked for it at all:
+
+```powershell
+.venv\Scripts\python.exe -m acb logs --event call --level debug | Select-String "Ranks"
+```
+
+Lines with `GetRanksCount`, `GetPlayerRanks` and `GetRanks` mean that it did. If there are none, this is another menu
+than we think.
+
+## Part 8: Project Legacy
+
+Optional. **You need title update 01.01.** Version 1.0 has no menu entry for it. Leave multiplayer closed in this
+part: the server's multiplayer side is made for 1.0.
+
+**Do:**
+
+1. **Make a copy of your save first.** What the sync gives stays in the save for good.
+2. Stop the server, add this to `acb.toml` and start the server. **Leave `collections` out**: any value for it gives
+   capes that nothing takes away again.
+
+   ```toml
+   [project_legacy]
+   cash = 1000
+   ```
+
+3. In the single-player game open "Sync to AC: Project Legacy" in the Animus menu. Note your florins before and after.
+
+**You should see** 1000 florins more, once (less if this save was linked to a server before, as only what is above its
+old total is paid), and a line of `player` that says which recruits the player has. A second sync gives
+nothing. **If not,** send what the page said, and the folder in `runs`.
+
+## At the end
+
+1. Quit the game, wait two minutes and press Ctrl-C in the server's window.
+2. Decide which settings stay. To have the old ones back:
+
+   ```powershell
+   Copy-Item runs\acb.toml.before-test-3 acb.toml
+   ```
+
+   After part 1 the players are in the Python server's database. What is played on the Go server from now on does not
+   get there.
+3. If you moved a title update for the test, move it back.
+4. Keep every folder in `runs` of this test. Only the logs of the last 30 starts are kept.
+
+## When something fails
+
+Type these in the log window after Ctrl-C, or in a new one. They read the newest run, also while the server runs. For
+an earlier run add `--run` and the name of its folder:
+
+```powershell
+.venv\Scripts\python.exe -m acb logs --level warning
+.venv\Scripts\python.exe -m acb logs --event call.no_handler
+.venv\Scripts\python.exe -m acb logs --event server.storage_failed
+```
+
+The first shows everything that went wrong. The second lists calls that the server does not know, and the third is
+there if the database could not be used. **Send:** the part and the step, what the screen showed, the time on the
+clock, and the folder in `runs`. [The log](../../docs/logging.md) explains every line.
+
+## Results
+
+Write A and B, never an online ID: this file is shared.
+
+| | |
+|---|---|
+| Date | |
+| Commit (`git log -1 --oneline`) | |
+| Consoles (RPCS3 version, or PS3) | |
+| Folders in `runs`, by part | |
+
+| Part | What happened |
+|---|---|
+| 1. Import: level, experience and extras before and after; did a screen to sign in come | |
+| 2. New player: when the screen came; account made; text of the welcome page after making it and after signing in | |
+| 2. Was `sign_in_screen = false` needed | |
+| 3. After the restart: account, experience, units, armor | |
+| 3. Boards: WORLDWIDE, FRIENDS, ME, for the new and for the old player | |
+| 3. News: edited, and empty | |
+| 4. Experience on A: before, first match, second match, after | |
+| 4. Experience on B: before, first match, second match, after | |
+| 4. After the reconnect: the same, or more | |
+| 5. `log`: warnings, and who was not bound. `enforce`: the menu came or not | |
+| 6. The key: found or not, and what the command said | |
+| 7. Mission by time: name, time on screen, number in the log, order and ranks | |
+| 7. Mission by points: name, points on screen, number in the log, order and ranks | |
+| 8. Project Legacy: florins before and after | |
+
+What was not tried:

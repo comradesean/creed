@@ -192,6 +192,10 @@ was never acknowledged`, with packets given up: nobody was left to acknowledge i
 
 ### 7. Optional: the question about zeros
 
+*Since step 4 the server keeps the players, and `starting_xp` counts only for a **new** one. So this step needs a
+player who was never on this server, or an empty data folder: stop the server and add `data = "data/zero"` under
+`[server]` for this step. Afterwards take that line out again, and your players are back.*
+
 In `acb.toml` set `starting_xp = 0`, start `serve` again and open multiplayer again. Note whether the
 menu opens as before, or whether the game loads the lobby over and over. Afterwards set it back to
 1000.
