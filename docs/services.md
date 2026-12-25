@@ -586,7 +586,8 @@ The five reading methods answer from that table:
 - More than 256 rows or named players are refused.
 
 **What the game does with these replies** was read from the program, `EBOOT.elf` 1.0. No call of a reading
-method was ever recorded, so a live test is still missing: [live test 3](../research/notes/live-test-3.md), part 7. The addresses, and what is only inferred, are in
+method was ever recorded, so a live test is still missing:
+[live test 3](../research/notes/live-test-3.md), part 7. The addresses, and what is only inferred, are in
 [the note on the replies](../research/notes/2026-12-25-challenge-replies.md).
 
 - The layouts above are those of its decoders.
@@ -760,10 +761,11 @@ u32  total rows on the board         -- raised for the ME button and for method 
                                         (leaderboards.md, "The trailing u32")
 ```
 
-An **empty list over a total is the no-data answer** and does no harm, **except for the ME button** (method 5 with
-a count above 1). That one needs the whole page of the player, also on an empty board, or its screen waits for ever
-([leaderboards.md](leaderboards.md#the-me-button-what-the-by-player-window-must-cover)). Every RMC error is worse, because the error status — not the payload — is what paints "The Assassin's Creed:
-Brotherhood server is not available at this time". A fresh server answers almost every board this
+An **empty list over a total is the no-data answer** and does no harm, **except for the ME button**
+(method 5 with a count above 1). That one needs the whole page of the player, also on an empty board, or
+its screen waits for ever ([leaderboards.md](leaderboards.md#the-me-button-what-the-by-player-window-must-cover)).
+Every RMC error is worse, because the error status — not the payload — is what paints "The Assassin's
+Creed: Brotherhood server is not available at this time". A fresh server answers almost every board this
 way.
 
 ## SonyNP, 0x53

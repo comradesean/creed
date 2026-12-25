@@ -46,11 +46,15 @@ The one case that is not repeated is a leaderboard with a failing database, whic
 | News | An item with a future date is dropped when the file is read, and comes only after the next edit | It is left out until its time, and then comes by itself | It is what somebody who writes a date expects |
 | News | A file in which no item can be used clears the news | The old news stay. Only `"items": []` clears them | A mistake in an edit should not empty the menu |
 | `ReadPlayerStats` with a failing database | Zeros | An error | The game adds its next match to what it was sent and sends the sum back. Zeros would become permanent |
+| `ReadPlayerStats` for more than 10,000 parts in all | Answered. Only 64 players, 256 queries and 256 parts each are the limits | Refused, besides the same three limits | Within the three limits one short request could ask for four million figures |
+| `SendPlayerStats`, a value of another type than `int32` | Its `int32` member is stored whatever the type, so mostly a 0 | It is left out, with a warning | The game never sends one. A 0 would erase a total |
+| `SendPlayerStats`, experience above 4,294,967,295 | The sum starts again at 0 | It stops there | Nobody loses everything by earning more |
 | `GetAccount` with a failing database | "No account" | "There is an account", with the name of the player | "No account" opens the screen to sign in, which could not work either |
 | `GetAccount` with `sign_in_screen = false` | "There is an account" with empty texts (its setting for that) | The same with the name of the player | An empty name is what a player without an account has |
 | Challenge boards from 100 up | The lowest figure first | The highest first | They hold points: [note](2026-12-25-challenge-replies.md) |
 | Challenge boards, equal figures | Ahead is who first sent any figure | Ahead is who first had this one | Nobody loses a rank to somebody who gets as far later |
 | Challenge boards with a failing database | An empty board | An error | An empty one would show the player as first of one. The game can handle the error |
+| Challenge boards, more than 256 rows or named players in one request | Answered | Refused | As for the other leaderboards, in both servers. No reason was seen to ask for more |
 | Challenge boards, a row without a name | Dropped | Cannot happen | Every player in the database has a name |
 | Any of these in strict mode, without a valid ticket | Answered | Refused, but `GetRewards` and `GetPrivileges`, which are empty | [Strict mode](../../docs/authentication.md#strict-mode) |
 

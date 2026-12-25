@@ -7,18 +7,20 @@ quitting are explained there and only named here.
 
 ## Goal
 
-Two real consoles, version 1.0, find each other through `python -m acb serve` and play one match to its
-end. So far only simulated players have done that (`python -m acb simulate --players 2`), so nothing here
-is known to work with the game. The log lines below are from simulated players on a real server unless
-the text says otherwise. `...` stands for a part that will differ. `testplayer1` is console A here and
-`testplayer2` console B: you will see their online IDs instead.
+Two real consoles, version 1.0, find each other through `.venv\Scripts\python.exe -m acb serve` and play one match to
+its end. So far only simulated players have done that (`.venv\Scripts\python.exe -m acb simulate --players 2`), so
+nothing here is known to work with the game. The log lines below are from simulated players on a real server unless
+the text says otherwise. `...` stands for a part that will differ. `testplayer1` is console A here and `testplayer2`
+console B: you will see their online IDs instead.
 
 ## Known limits for this test
 
-- **Nobody has seen a real match add its experience on this server.** Each console sends its statistics at
-  the end, and since step 4 of the rewrite the server stores them. Only simulated calls have shown that.
-  [Live test 3, part 4](live-test-3.md#part-4-two-consoles) looks at it closely and needs two consoles too: **do it
-  on the same evening**, right after step 3 here, and add `ticket_trust = "log"` in step 2.2 for it.
+- **Nobody has seen a real match add its experience on this server.** Each console sends its statistics at the end,
+  and since step 4 of the rewrite the server stores them. Only simulated calls have shown that. [Live test 3, part
+  4](live-test-3.md#part-4-two-consoles) looks at it closely and needs two consoles too: **do it on the same
+  evening**, in place of step 3 here or right after it. Then do [Before the
+  matches](live-test-3.md#before-the-matches) there **before step 2 here**: it copies the players, and has the
+  settings for both guides together, which take the place of those in step 2.2.
 - Leaderboards are answered, but no game has opened one on this server. This test does not need them; live test 3
   opens them.
 - "UNREACHABLE" under Join Friends is decided in the game, not by the server. It is not a failure.
@@ -61,6 +63,21 @@ Do each of these on **both**:
 
 There is no log yet. **Pass:** both are set up. Do not start the game.
 
+### Accounts first, then the recording
+
+Step 2 turns on a recording of everything that the consoles send. **It would hold the e-mail address and the password
+that somebody types on the game's own screen to sign in.** So both players sign in to their Ubisoft accounts before,
+without it. With live test 3 on the same evening, do [its steps](live-test-3.md#before-the-matches) in place of these:
+
+1. Do step 2 here as far as 2.4, but with `traffic_log = false` in the settings.
+2. Open multiplayer on each console. If the game shows its screen to sign in or to make an account, use it. [Live test
+   3, part 2](live-test-3.md#part-2-a-new-player) has the rules for the name and the password, and says what to do if
+   the game gets stuck there. If that needed `sign_in_screen = false`, keep it in step 2.2.
+3. Quit the game on both. Press Ctrl-C in the server's window, and wait for `server stopped`.
+
+Then do step 2 with the recording, without saving `acb.toml` again. **While it is on, type nothing on a screen to sign
+in.** If one comes all the same, quit the game, stop the server and do 1 to 3 again.
+
 ### 2. Start the server and sign both in
 
 1. If there is an `acb.toml`, save it. Do this once only: a second time would overwrite the saved one.
@@ -86,6 +103,10 @@ There is no log yet. **Pass:** both are set up. Do not start the game.
    [logging.file]
    # Every event, for the searches of this guide. The server's window shows less.
    default = "DEBUG"
+
+   # Only if the game got stuck at its screen to sign in: take the # away from both lines.
+   # [accounts]
+   # sign_in_screen = false
    ```
 
 3. Check:

@@ -42,7 +42,8 @@ but do part 5 only after the players you know have been in the game once.
   network addresses. When a step says "send", write it into [Results](#results) as player A or B, never with an
   online ID, and say which folder in `runs` belongs to it. We look at the folder together on this PC.
 - `data` holds e-mail addresses and password hashes. Never send it or a file in it.
-- `traffic_log` stays off, but for part 6. With it, a recording would hold what is typed on the screens to sign in.
+- `traffic_log` stays off, but for part 6 and for part 4 together with live test 2. A recording holds what is typed on
+  the game's screens to sign in. So **while it is on, type nothing there**: sign in before, with the recording off.
 - In the game type only a password that you use nowhere else, and an invented e-mail address such as
   `player1@example.com`.
 
@@ -128,7 +129,7 @@ but do part 5 only after the players you know have been in the game once.
 | What you see | What to do and to send |
 |---|---|
 | The import stops | [What it can say, and what to do](../../docs/players-and-accounts.md#if-the-import-stops). Send the table name in the message, without names |
-| Experience of 1000, or level 1 | You came as a new player. Compare your number with `python -m acb accounts list`. Send: old and new number, and whether the online ID is spelled the same |
+| Experience of 1000, or level 1 | You came as a new player. Compare your number with `.venv\Scripts\python.exe -m acb accounts list`. Send: old and new number, and whether the online ID is spelled the same |
 | The game asks you to sign in | Send that it did, and at what point. Sign in with the e-mail address and the password you just set, and go on |
 | An empty Uplay panel, or `web` lines that end in `404` | It is a guess that this can happen, as the overlay is missing. Send the paths in those lines, and whether you could go on |
 | Anything else | [When something fails](#when-something-fails) |
@@ -190,7 +191,9 @@ one. The server from part 1 still runs.
 
 4. Start the server and the game again. Does it reach the multiplayer menu now?
 5. Send: the screen, the folder in `runs` from before the restart, and whether the menu came with this setting.
-   Leave the setting there for the other parts.
+   Leave the setting there for the other parts, also in the settings of part 4.
+6. **Skip the rest of part 2.** The new player has no Ubisoft account now, so `set-password --sign-out` is refused.
+   Part 3 says what to do instead there.
 
 If the account was refused, the game shows a reason. Send its words, and whether the log window had a line with
 `account` or `WARNING`.
@@ -202,7 +205,11 @@ If the account was refused, the game shows a reason. Send its words, and whether
 **Do:**
 
 1. Give the new player something that can be seen again later: one unit, and the armor for the single-player game.
-   Here the name is the online ID. Write down how many units the first command tells:
+   Here the name is the online ID. Write down how many units the first command tells.
+
+   **If you needed `sign_in_screen = false`**, the new player has no account and the first command is refused. Then
+   type the online ID of the player of part 1 in it, here and in step 4, as that one has an account from the Go
+   server. The armor can still go to the new player:
 
    ```powershell
    .venv\Scripts\python.exe -m acb grant units testplayer2 1
@@ -278,11 +285,63 @@ If the account was refused, the game shows a reason. Send its words, and whether
 ## Part 4: Two consoles
 
 **You need:** two consoles, and [live test 2](live-test-2.md), which has the way to a match. Do this part in place of
-its step 3, or after it. **Add `ticket_trust = "log"` under `[server]`** in the `acb.toml` of live test 2. The two
-players must have been on this server before, so that their experience is known.
+its step 3, or after it. The two players must have been on this server before, so that their experience is known.
 
 This also answers an old question. The game marks experience with a 0 and everything else with a 2. We believe that 0
 means "add this to what there is", and the server does so.
+
+### Before the matches
+
+Do this before step 2 of live test 2, which starts the server.
+
+1. **Both players sign in to their Ubisoft accounts now, while nothing is recorded.** Start the server with the
+   settings of the [preparation](#preparation), but with the address that you found for live test 2, as the second
+   console cannot reach `127.0.0.1`. Set up both consoles as in step 1 there, and open multiplayer once on each. If the
+   game shows its screen to sign in, use it. Then see:
+
+   ```powershell
+   .venv\Scripts\python.exe -m acb accounts list
+   ```
+
+   Behind each of the two names there must be a number under `ACCOUNT`, not `none`. With `sign_in_screen = false` it
+   may be `none`, as the game does not ask then.
+2. Quit the game on both. Press Ctrl-C in the server's window, and wait for `server stopped`.
+3. **Copy the players**, as a wrong total would stay for good. Do this once, before the first match:
+
+   ```powershell
+   New-Item -ItemType Directory data\before-part-4
+   Copy-Item data\acb.sqlite* data\before-part-4
+   ```
+
+   If the first command says that the folder exists, there is a copy from an earlier try. Do not type the second then.
+   Take another name for the folder in both, and remember it.
+4. In step 2.2 of live test 2, use these settings in place of the ones there. The address is the one that you found
+   for live test 2. A `fragment_pace_ms` of yours goes under `[server]` again:
+
+   ```toml
+   [server]
+   # This PC's address on the network. REPLACE IT.
+   address = "192.0.2.10"
+   # Live test 2 needs the recording. The file holds tickets: never share it.
+   traffic_log = true
+   ticket_trust = "log"
+
+   [rpcs3]
+   # true for two RPCS3. false for real consoles.
+   peer_port_remap = true
+
+   [logging.file]
+   default = "DEBUG"
+
+   # Only if you needed it in part 2: take the # away from both lines.
+   # [accounts]
+   # sign_in_screen = false
+   ```
+
+5. **From now on type nothing on a screen to sign in.** If one comes all the same, quit the game, stop the server, set
+   `traffic_log = false` and do 1 and 2 again. Then set it back to `true`.
+
+### The matches
 
 **Do:**
 
@@ -302,6 +361,9 @@ means "add this to what there is", and the server does so.
    .venv\Scripts\python.exe -m acb logs --event statistics.stored --run "<date and time>"
    ```
 
+8. When live test 2 is over too, put the settings of the [preparation](#preparation) back for the other parts, without
+   `traffic_log`. Keep `[accounts]` if you needed it.
+
 **You should see:** one line for each player and match.
 
 ```
@@ -315,11 +377,26 @@ means "add this to what there is", and the server does so.
 
 | What you see | What it means, and what to send |
 |---|---|
-| `earned` is about as large as the whole experience | 0 does not mean "add": the game sent its total. Send all the numbers you wrote down. Play no more matches on this database |
-| Two lines for one match, or one after the reconnect | The game sent a result again, and the server added it twice. Send the times of the lines and of the end of the match |
+| `earned` is about as large as the whole experience | 0 does not mean "add": the game sent its total. Send all the numbers you wrote down, and [go back to the copy](#if-the-totals-are-wrong) |
+| Two lines for one match, or one after the reconnect | The game sent a result again, and the server added it twice. Send the times of the lines and of the end of the match, and [go back to the copy](#if-the-totals-are-wrong) |
 | No line after a match | Send the time the match ended, and whether the results screen came |
 | A line with `is lost` | The server could not write. Send the text in the brackets |
 | `another write policy than expected`, or another `WARNING` of `statistics` | Send the numbers in the line |
+
+### If the totals are wrong
+
+Go back to the players as they were before the matches. What came after the copy is lost for them, but stays in a
+folder for us to look at. Stop the server first, and use your own name for `before-part-4` if you took another:
+
+```powershell
+New-Item -ItemType Directory data\after-part-4
+Move-Item data\acb.sqlite* data\after-part-4
+Copy-Item data\before-part-4\acb.sqlite* data
+```
+
+Start the server again. The menu should show the experience from before the first match. Play no more matches until we
+have looked at it. Later, when nobody needs the two folders, delete them by hand in Explorer: they hold e-mail
+addresses and password hashes.
 
 ## Part 5: Strict mode
 
@@ -334,7 +411,9 @@ explains it. **You need** RPCS3 with RPCN. A real PS3 cannot get in before part 
    Get-ChildItem runs -Directory | ForEach-Object { $_.Name; .venv\Scripts\python.exe -m acb logs --run $_.Name --area player --level warning }
    ```
 
-   The names of the folders come, with nothing under them if all is well. A run from before the test had
+   The names of the folders come, and under each the warnings of that run. **Harmless** is
+   `is offline, silent: sessions ended: ...`, also with another reason in place of `silent`: a player dropped out of a
+   match or a lobby, which has nothing to do with tickets. Other lines matter, see 3. A run from before the test had
    `ticket_trust` at `off` and tells nothing. A folder without a log gives an `error:` line, which does not matter
    here.
 2. See who is bound:
@@ -368,15 +447,18 @@ explains it. **You need** RPCS3 with RPCN. A real PS3 cannot get in before part 
 ... INFO    player       #3 testplayer1  PSN ticket signature: valid, admitted: True
 ```
 
-**If not:** `python -m acb logs --area player --level warning` tells why. Is the clock of this PC right? A ticket
-is good for 15 minutes. Send the text of the warning without the name, and what the game showed. Then set
-`ticket_trust` back to `"log"` and restart the server: everybody can play again.
+**If not:** `.venv\Scripts\python.exe -m acb logs --area player --level warning` tells why. Is the clock of this PC
+right? A ticket is good for 15 minutes. Send the text of the warning without the name, and what the game showed. Then
+set `ticket_trust` back to `"log"` and restart the server: everybody can play again.
 
 ## Part 6: A real PS3
 
 **Only with a real PS3 that is signed in to Sony's PSN.** Skip it otherwise.
 
 **Do:** the steps in [Finding the key for this game](../../docs/authentication.md#finding-the-key-for-this-game).
+
+They turn the recording on. **Sign in to the Ubisoft account before that**, with `traffic_log = false`, and type
+nothing on a screen to sign in while it is on.
 
 **You should see** that the command says where the key is now.
 
@@ -395,14 +477,24 @@ both.
 
 **Do:**
 
-1. As the first player open the Virtual Training from the single-player menu. Choose a mission where **time** counts.
-   Note its name, play it to the end and **write down the time** on the screen, with its fractions.
-2. Do the same with a mission where **points** count.
-3. For each of the two open its leaderboard. Note the order, the ranks, and exactly how your time and your points are
+**The game always sends the best result in the save, not the one you just played.** After a slower run the number in
+the log is the old best. Compared with the time of that run it would tell us a wrong unit. So the run must be the best
+one:
+
+1. As the first player open the Virtual Training from the single-player menu. Choose a mission where **time** counts,
+   best one that this save has **never finished**. Otherwise note the best time that the game shows, and play until
+   you beat it. If the game shows no best time anywhere, only a mission that was never finished will do.
+2. Play it to the end. Write down its name, and two times with their fractions: **the time of this run**, and **the
+   best time** that the game shows for the mission afterwards. They must be the same. If they are not, the run was
+   slower than the old best: play again.
+3. Do the same with a mission where **points** count: never finished, or more points than the old best. Write down the
+   points of the run and the best that the game shows afterwards.
+4. For each of the two open its leaderboard. Note the order, the ranks, and exactly how your time and your points are
    written there.
-4. Sign in to RPCN as the second user, start the game again and play both missions **better** than before. Then look
+5. Sign in to RPCN as the second user and start the game again. If the save is the same, the game may send your old
+   results for this user too. So **beat your own best** in both missions, and write down the same as before. Then look
    at both boards again.
-5. List what the server got:
+6. List what the server got:
 
    ```powershell
    .venv\Scripts\python.exe -m acb logs --event statistics.challenge_stored
@@ -411,21 +503,22 @@ both.
 **You should see:**
 
 - One line for each score. The number of the challenge is below 100 for a time and from 100 up for points. There can
-  be many lines at once, for all the old results in the save:
+  be many lines at once, for all the old results in the save, most likely when it is loaded. **The line that counts is
+  the one from the end of your run**, so note the time on the clock then:
 
   ```
   ... INFO    statistics   #9 testplayer1  sent 4000 for challenge 7, which is stored
   ... INFO    statistics   #9 testplayer1  sent 900 for challenge 103, which is stored
   ```
 
-- For a time the number is **most likely hundredths of a second**: 40 seconds would be 4000. That is what your noted
-  time decides.
-- After step 4 the second player is at rank 1 and the first at rank 2, on both boards: the **shortest** time and
+- For a time the number is **most likely hundredths of a second**: 40 seconds would be 4000. Your noted time decides
+  that, but only if the run was the best one.
+- After step 5 the second player is at rank 1 and the first at rank 2, on both boards: the **shortest** time and
   the **most** points lead.
 
-**If not,** send for each of the two missions: its name, the time or points on screen, the number in the log, and the
-rows of the board as rank and result, with A and B for the names. If the board stays empty, reports that the server is
-not available or does not open, look whether the game asked for it at all:
+**If not,** send for each of the two missions: its name, the time or points of the run and the best that the game
+shows, the number in the log, and the rows of the board as rank and result, with A and B for the names. If the board
+stays empty, reports that the server is not available or does not open, look whether the game asked for it at all:
 
 ```powershell
 .venv\Scripts\python.exe -m acb logs --event call --level debug | Select-String "Ranks"
@@ -509,8 +602,8 @@ Write A and B, never an online ID: this file is shared.
 | 4. After the reconnect: the same, or more | |
 | 5. `log`: warnings, and who was not bound. `enforce`: the menu came or not | |
 | 6. The key: found or not, and what the command said | |
-| 7. Mission by time: name, time on screen, number in the log, order and ranks | |
-| 7. Mission by points: name, points on screen, number in the log, order and ranks | |
+| 7. Mission by time: name, old best or never finished, time of the run, best afterwards, number in the log, order and ranks | |
+| 7. Mission by points: name, old best or never finished, points of the run, best afterwards, number in the log, order and ranks | |
 | 8. Project Legacy: florins before and after | |
 
 What was not tried:

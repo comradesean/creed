@@ -4,8 +4,8 @@
 
 ## Goal
 
-`python -m acb serve` takes the real game, version 1.0 under RPCS3, from its first request to the
-multiplayer menu. So far only a simulated player has done that (`python -m acb simulate`). The
+`.venv\Scripts\python.exe -m acb serve` takes the real game, version 1.0 under RPCS3, from its first request to the
+multiplayer menu. So far only a simulated player has done that (`.venv\Scripts\python.exe -m acb simulate`). The
 simulated player follows our captures, so this test is the first proof that the game accepts the
 new server.
 
@@ -270,7 +270,7 @@ never share or commit them.
 
 | File | Holds |
 |---|---|
-| `events.jsonl` | Everything the server says, also the `DEBUG` lines that name each answered call. It holds your online ID and network addresses, as the server window does. `python -m acb logs` shows it |
+| `events.jsonl` | Everything the server says, also the `DEBUG` lines that name each answered call. It holds your online ID and network addresses, as the server window does. `.venv\Scripts\python.exe -m acb logs` shows it |
 | `traffic.acbcap` | Every datagram. It also holds tickets |
 
 To look at the newest run:

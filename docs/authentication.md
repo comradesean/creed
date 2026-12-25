@@ -293,8 +293,8 @@ such as `719F1D4A.pem` or `719f1d4a.PEM`.
 
 #### Finding the key for this game
 
-`python -m acb psn-key` computes it from two recorded tickets. It is a public key: it can check tickets, not
-make them. **This needs the real game** and has only been tried with invented tickets and keys:
+`.venv\Scripts\python.exe -m acb psn-key` computes it from two recorded tickets. It is a public key: it can check
+tickets, not make them. **This needs the real game** and has only been tried with invented tickets and keys:
 
 1. You need a real PS3 that is signed in to Sony's PSN and plays on your server. RPCS3 will not do: its
    tickets are RPCN's. Let nobody else play meanwhile. The server will later believe whoever made these
@@ -321,8 +321,8 @@ make them. **This needs the real game** and has only been tried with invented ti
 
    It never replaces a file that holds something else. Tickets of RPCN, and those for a title that is not in
    `server.titles`, are counted and skipped.
-5. Restart the server with `ticket_trust` at `log`, and see `python -m acb check`. When the PS3 comes again, the
-   log should have `player.psn_ticket_checked` with `valid`.
+5. Restart the server with `ticket_trust` at `log`, and see `.venv\Scripts\python.exe -m acb check`. When the PS3
+   comes again, the log should have `player.psn_ticket_checked` with `valid`.
 6. Set `traffic_log` back to `false`. Keep the recordings to yourself: they hold tickets and passwords.
 
 The command prints counts and issuers, but no name, account or ticket. A ticket whose signature cannot be read
@@ -367,10 +367,10 @@ connection had proved.
   is no player's, such as `Tracking`. Of those nobody can be bound.
 - **Another account than the bound one** is `player.psn_account_differs`: another person with the same name,
   or the same one with a new account or on the other network. The server cannot tell which.
-- **A binding stays** until you end it with `python -m acb accounts release PLAYER`. The next valid ticket for the
-  name then makes a new one. Who is online keeps playing until the next registration.
-  [Players and accounts](players-and-accounts.md#a-player-changed-their-online-id) has both cases step by step: a
-  changed online ID, and somebody else with the same name who came first. `accounts list` shows who is bound.
+- **A binding stays** until you end it with `.venv\Scripts\python.exe -m acb accounts release PLAYER`. The next valid
+  ticket for the name then makes a new one. Who is online keeps playing until the next registration. [Players and
+  accounts](players-and-accounts.md#a-player-changed-their-online-id) has both cases step by step: a changed online
+  ID, and somebody else with the same name who came first. `accounts list` shows who is bound.
 - **If the binding cannot be read, the player is refused.** If only writing it fails, because the database
   is locked or the disk full, the player gets in without one: the ticket has proved the name, and the next
   registration can bind it.
