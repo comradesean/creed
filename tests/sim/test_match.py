@@ -159,13 +159,15 @@ def test_a_match_hosted_on_port_14(config: Config) -> None:
     async def test() -> None:
         async with App(config) as server:
             await play_match(address(server), perfect_links(), print, host_port=14)
-            opened = [
-                (each.get("player"), each["identity"])
+            found = [
+                (each["event"], each.get("player"), each.get("identity"))
                 for each in entries(server.run_folder)
-                if each["event"] == "connection.opened" and each["vport"] == 14
+                if each.get("vport") == 14
             ]
-            assert ("testplayer1", "identified by its ticket") in opened
-            assert "testplayer2" not in [player for player, _ in opened]
+            names = {event for event, _, _ in found}
+            assert names >= {"connection.opened", "connection.closed"}
+            assert ("connection.opened", "testplayer1", "identified by its ticket") in found
+            assert "testplayer2" not in [player for _, player, _ in found]
 
     run(test)
 

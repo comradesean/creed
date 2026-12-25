@@ -10,7 +10,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AsyncExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from itertools import count
 from pathlib import Path
@@ -23,7 +23,7 @@ from acb.config import Config
 from acb.formats.npticket import BadTicket, TicketChecker, Trust
 from acb.formats.settings_archive import build_settings_archive
 from acb.game import Matchmaking, OnlinePlayer
-from acb.log import EventLog, Who, clean_up, start_logging, stop_logging
+from acb.log import EventLog, clean_up, start_logging, stop_logging
 from acb.prudp import Address, Connection, TicketOffice, Transport, UdpPort
 from acb.rmc import ServerRequest
 from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
@@ -306,7 +306,11 @@ class App:
 
 def _log_loop_error(loop: asyncio.AbstractEventLoop, context: dict[str, Any]) -> None:
     """In the place of asyncio's own report, which shows the message of the error and the
-    arguments of the callback: both can hold what a client sent."""
+    arguments of the callback: both can hold what a client sent.
+
+    In its debug mode asyncio also logs slow callbacks with their arguments, and that does not
+    come through here. So a callback is never given what a client sent.
+    """
     _log.error(
         "server.loop_error",
         "something failed on the event loop, outside of what looks after it",
@@ -446,9 +450,9 @@ class _Calls:
         caller: Caller = connection.context
         # Only a registration makes a player, so the login connection and Tracking have none.
         if caller.player is not None:
-            self._depart(caller.player, caller.who, reason)
+            self._depart(caller.player, connection, reason)
 
-    def _depart(self, player: OnlinePlayer, who: Who, reason: str) -> None:
+    def _depart(self, player: OnlinePlayer, connection: Connection, reason: str) -> None:
         """Most ends cost nobody a session, and those are not logged: a warning for each would
         hide the ones that matter."""
         gone = self._matchmaking.depart(player)
@@ -457,7 +461,8 @@ class _Calls:
                 logging.INFO if reason in _QUIET_ENDS else logging.WARNING,
                 "player.gone",
                 "is gone, {reason}: sessions ended {ended}, left {left}",
-                who=who,
+                # The connection may have signed in as somebody else since.
+                who=replace(connection.who, player=player.name, principal=player.principal),
                 reason=reason,
                 ended=gone.ended,
                 left=gone.left,

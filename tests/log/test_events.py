@@ -9,6 +9,8 @@ from string import Formatter
 
 import pytest
 
+from acb.log.event import _RESERVED
+
 ROOT = Path(__file__).parents[2]
 SOURCE = ROOT / "src" / "acb"
 
@@ -24,11 +26,14 @@ PLAIN = {
     "services/settings.py",
 }
 
-METHODS = {"debug": "DEBUG", "info": "INFO", "warning": "WARNING", "error": "ERROR", "log": ""}
+METHODS = {"debug": "DEBUG", "info": "INFO", "warning": "WARNING", "error": "ERROR"}
+LEVELS = set(METHODS.values())
 #: The arguments of a call that are not fields.
 NO_FIELDS = {"who", "error", "messages"}
 #: What a record without a name of its own becomes. The writer makes it from the record.
 MESSAGE = "log.message"
+#: It stands in the place of another event, and so in the area of that one.
+ANY_AREA = {"log.unreadable": "that of the event"}
 EVENT_NAME = re.compile(r"[a-z]+(_[a-z]+)*\.[a-z]+(_[a-z]+)*")
 
 
@@ -37,16 +42,15 @@ class Found:
     """An event as the code or the guide has it."""
 
     areas: set[str] = field(default_factory=set)
-    levels: set[str] = field(default_factory=set)  # without those that are only known later
+    levels: set[str] = field(default_factory=set)
     fields: set[str] = field(default_factory=set)
-    any_level: bool = False
 
 
 @dataclass
 class Call:
     name: str
     area: str
-    level: str  # empty: known only when it runs
+    levels: set[str]  # those that it can choose
     fields: set[str]
 
 
@@ -60,7 +64,7 @@ def literal(node: ast.expr | None, what: str) -> str:
 def event_logs(tree: ast.Module) -> dict[str, str]:
     """The area of each `EventLog` of a module, by the name it has there."""
     logs = {}
-    made = []
+    made: list[ast.Call] = []
     for node in tree.body:
         if isinstance(node, ast.Assign) and is_event_log(node.value):
             assert isinstance(node.value, ast.Call)
@@ -68,10 +72,32 @@ def event_logs(tree: ast.Module) -> dict[str, str]:
             assert isinstance(target, ast.Name)
             logs[target.id] = literal(node.value.args[0], "area")
             made.append(node.value)
-    others = [n for n in ast.walk(tree) if is_event_log(n) and n not in made]
-    if others:
-        raise ValueError(f"line {others[0].lineno}: an EventLog that is not a name of the module")
+    for node in ast.walk(tree):
+        if is_event_log(node) and node not in made:
+            raise ValueError(f"line {node.lineno}: an EventLog that is not a name of the module")
+    refuse_other_names(tree, {id(call.func) for call in made})
     return logs
+
+
+def refuse_other_names(tree: ast.Module, known: set[int]) -> None:
+    """Raises `ValueError` where an `EventLog`, or the class, could go by a name we do not see."""
+    for node in ast.walk(tree):
+        problem = ""
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name == "EventLog" and alias.asname:
+                    problem = "EventLog under another name"
+                # `_log`, or what else a module calls its own.
+                elif alias.name.startswith("_"):
+                    problem = f"{alias.name} is imported from another module"
+        elif isinstance(node, ast.Attribute) and node.attr == "EventLog":
+            problem = "EventLog as part of a module"
+        elif isinstance(node, ast.Attribute) and node.attr == "_log":
+            problem = "the _log of another module"
+        elif isinstance(node, ast.Name) and node.id == "EventLog" and id(node) not in known:
+            problem = "EventLog is used for something else"
+        if problem:
+            raise ValueError(f"line {getattr(node, 'lineno', 0)}: {problem}")
 
 
 def is_event_log(node: ast.AST) -> bool:
@@ -87,6 +113,7 @@ def calls(source: str) -> Iterator[Call]:
     tree = ast.parse(source)
     logs = event_logs(tree)
     seen = set()
+    functions = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)]
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
             continue
@@ -97,7 +124,9 @@ def calls(source: str) -> Iterator[Call]:
         if method == "enabled":
             continue
         try:
-            yield one_call(node, method, logs[log.id])
+            # The innermost is the last, as `walk` goes from the outside in.
+            around = [f for f in functions if any(node is each for each in ast.walk(f))]
+            yield one_call(node, method, logs[log.id], around[-1] if around else tree)
         except ValueError as error:
             raise ValueError(f"line {node.lineno}: {error}") from error
     for node in ast.walk(tree):
@@ -106,12 +135,13 @@ def calls(source: str) -> Iterator[Call]:
             raise ValueError(f"line {node.lineno}: {node.id} is used for something else")
 
 
-def one_call(node: ast.Call, method: str, area: str) -> Call:
-    if method not in METHODS:
+def one_call(node: ast.Call, method: str, area: str, scope: ast.AST) -> Call:
+    if method not in {*METHODS, "log"}:
         raise ValueError(f"no such method: {method}")
     arguments = node.args[1:] if method == "log" else node.args
     if len(arguments) != 2:
         raise ValueError("not a name and a text")
+    levels = levels_of(node.args[0], scope) if method == "log" else {METHODS[method]}
     name = literal(arguments[0], "name")
     text = literal(arguments[1], "text")
     if not EVENT_NAME.fullmatch(name):
@@ -121,11 +151,66 @@ def one_call(node: ast.Call, method: str, area: str) -> Call:
         if keyword.arg is None:
             raise ValueError("fields that cannot be seen here")
         fields.add(keyword.arg)
+    reserved = _RESERVED | ({"principal"} if "who" in fields else set())
     fields -= NO_FIELDS
-    placeholders = {part for _, part, _, _ in Formatter().parse(text) if part is not None}
-    if missing := placeholders - fields:
+    if wrong := fields & reserved:
+        raise ValueError(f"reserved: {sorted(wrong)}")
+    if missing := placeholders(text) - fields:
         raise ValueError(f"no field for {sorted(missing)}")
-    return Call(name, area, METHODS[method], fields)
+    return Call(name, area, levels, fields)
+
+
+def placeholders(text: str) -> set[str]:
+    """Those of a `str.format` text, also in the format of another, as in "{size:{width}}"."""
+    found = set()
+    for _, name, form, _ in Formatter().parse(text):
+        if name is not None:
+            found |= {name} | placeholders(form or "")
+    return found
+
+
+def levels_of(node: ast.expr, scope: ast.AST) -> set[str]:
+    """The levels that an expression can be, also by way of a name that `scope` gives it."""
+    if isinstance(node, ast.IfExp):
+        return levels_of(node.body, scope) | levels_of(node.orelse, scope)
+    if (
+        isinstance(node, ast.Attribute)
+        and node.attr in LEVELS
+        and ast.unparse(node.value) == "logging"
+    ):
+        return {node.attr}
+    if isinstance(node, ast.Name):
+        values = [
+            each.value
+            for each in ast.walk(scope)
+            if isinstance(each, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == node.id for t in each.targets)
+        ]
+        if values:
+            return set().union(*(levels_of(value, scope) for value in values))
+    raise ValueError("the level cannot be seen here")
+
+
+def logs_plainly(source: str) -> bool:
+    """Whether a module uses more of `logging` than its levels."""
+    tree = ast.parse(source)
+    imported = False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "logging":
+            return True
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split(".")[0] == "logging":
+                    imported = True
+                    if alias.asname or alias.name != "logging":
+                        return True
+    return imported and any(
+        isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "logging"
+        and node.attr not in LEVELS
+        for node in ast.walk(tree)
+    )
 
 
 def writer_calls() -> Iterator[Call]:
@@ -138,7 +223,8 @@ def writer_calls() -> Iterator[Call]:
             and node.func.id == "_warning"
         ):
             fields = {keyword.arg for keyword in node.keywords if keyword.arg}
-            yield Call(literal(node.args[0], "name"), "server", "WARNING", fields)
+            name = literal(node.args[0], "name")
+            yield Call(name, ANY_AREA.get(name, "server"), {"WARNING"}, fields)
 
 
 def modules() -> list[Path]:
@@ -154,10 +240,7 @@ def in_code() -> dict[str, Found]:
         event = found.setdefault(call.name, Found())
         event.areas.add(call.area)
         event.fields |= call.fields
-        if call.level:
-            event.levels.add(call.level)
-        else:
-            event.any_level = True
+        event.levels |= call.levels
     return found
 
 
@@ -192,7 +275,7 @@ def test_the_guide_is_right_about_every_event() -> None:
             wrong.append(f"{name}: area {event.areas}, not {told.areas}")
         if event.fields != told.fields:
             wrong.append(f"{name}: fields {event.fields ^ told.fields} differ")
-        if not (event.levels <= told.levels if event.any_level else event.levels == told.levels):
+        if event.levels != told.levels:
             wrong.append(f"{name}: level {event.levels}, not {told.levels}")
     assert not wrong, "\n".join(wrong)
 
@@ -201,7 +284,7 @@ def test_only_the_modules_of_the_list_log_in_another_way() -> None:
     plain = set()
     for path in modules():
         name = path.relative_to(SOURCE).as_posix()
-        if not name.startswith("log/") and "getLogger" in path.read_text(encoding="utf-8"):
+        if not name.startswith("log/") and logs_plainly(path.read_text(encoding="utf-8")):
             plain.add(name)
     assert plain == PLAIN
 
@@ -210,8 +293,46 @@ HEAD = '_log = EventLog("web")\n'
 
 
 def test_a_good_call_is_found() -> None:
-    source = HEAD + '_log.log(level, "web.request", "{method} " "{status:#x}", method=1, status=2)'
-    assert list(calls(source)) == [Call("web.request", "web", "", {"method", "status"})]
+    source = HEAD + '_log.info("web.request", "{method} " "{status:#x}", method=1, status=2)'
+    assert list(calls(source)) == [Call("web.request", "web", {"INFO"}, {"method", "status"})]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        '_log.log(logging.INFO if quiet else logging.WARNING, "web.request", "")',
+        (
+            "def f(old):\n"
+            "    if old.level == logging.ERROR:\n        level = logging.INFO\n"
+            "    else:\n        level = logging.WARNING\n"
+            '    _log.log(level, "web.request", "")'
+        ),
+    ],
+    ids=["in the call", "before the call"],
+)
+def test_the_levels_that_a_call_can_choose_are_found(source: str) -> None:
+    [call] = calls(HEAD + source)
+    assert call.levels == {"INFO", "WARNING"}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import logging\nlogging.getLogger('acb')",
+        "import logging\nlogging.warning('text')",
+        "import logging\nlogging.exception('text')",
+        "import logging as other\nother.INFO",
+        "from logging import warning",
+        "def f():\n    import logging\n    logging.info('text')",
+    ],
+)
+def test_another_way_to_log_is_found(source: str) -> None:
+    assert logs_plainly(source)
+
+
+def test_the_levels_of_logging_may_be_used() -> None:
+    assert not logs_plainly("import logging\nlevel = logging.INFO")
+    assert not logs_plainly("config.logging.console")
 
 
 @pytest.mark.parametrize(
@@ -227,6 +348,18 @@ def test_a_good_call_is_found() -> None:
         ('_log.info("web.request", "{}", size=1)', "no field for"),
         ('_log.info("web.request", "text", **fields)', "cannot be seen"),
         ('_log.info("web.request")', "not a name and a text"),
+        ('_log.info("web.request", "{size:{width}}", size=1)', "no field for"),
+        ('_log.info("web.request", "text", address="")', "reserved"),
+        ('_log.info("web.request", "text", text="")', "reserved"),
+        ('_log.info("web.request", "text", who=who, principal=1)', "reserved"),
+        ('_log.log(level, "web.request", "text")', "level"),
+        ('_log.log(20, "web.request", "text")', "level"),
+        ('acb.log.EventLog("web").info("web.request", "text")', "EventLog"),
+        ("from acb.log import EventLog as Other", "EventLog"),
+        ("Other = EventLog", "EventLog"),
+        ("from acb.app import _log as app_log", "imported"),
+        ("from .app import _players", "imported"),
+        ('app._log.info("web.request", "text")', "another module"),
         ("other = _log", "used for something else"),
         ('def f():\n    log = EventLog("web")', "not a name of the module"),
     ],

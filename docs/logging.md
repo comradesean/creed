@@ -99,7 +99,7 @@ A test compares this table with the code.
 | `traffic.stopped` | server | WARNING | `reason` | The traffic recording could not be written and ends here |
 | `log.dropped` | server | WARNING | `count` | So many events are missing here, as too many waited to be written |
 | `log.failed` | server | WARNING | `output`, `kind` | The console or the file could not be written. The other one says so |
-| `log.unreadable` | server | WARNING | `name`, `kind` | An event could not be written, for an error of the type `kind`. It stands in its place, in the area of that event |
+| `log.unreadable` | that of the event | WARNING | `name`, `kind` | The event `name` could not be written, for an error of the type `kind`. This stands in its place |
 | `log.message` | server | DEBUG, INFO, WARNING, ERROR | none | A line without a name of its own, such as from Python's libraries |
 | `web.request` | web | INFO | `method`, `path`, `status`, `note` | An HTTP request was answered. The path is without its query. `note` names the program that asked, if that is known |
 | `web.too_slow` | web | INFO | none | A client did not send its whole request in time |
@@ -130,7 +130,7 @@ A test compares this table with the code.
 | `call.left_over` | call | WARNING | `call`, `protocol`, `method`, `size`, `left_over`, `reply_size`, `milliseconds`, `body`, `body_cut` | A call was answered, but had more bytes than we know of |
 | `call.refused` | call | WARNING | `call`, `protocol`, `method`, `code`, `size`, `left_over`, `body`, `body_cut` | A call was answered with the error `code`. The last three only if bytes were left over |
 | `call.unhandled` | call | ERROR | `call`, `protocol`, `method`, `size`, `left_over`, `body`, `body_cut` | An error in the server while it answered a call. The game got an error |
-| `call.unreadable` | call | WARNING | `call`, `protocol`, `method`, `size`, `reason`, `body`, `body_cut` | A known call whose contents cannot be read |
+| `call.unreadable` | call | WARNING | `call`, `protocol`, `method`, `size`, `reason`, `body`, `body_cut` | A known call whose contents cannot be read. `reason` is missing if the call can carry a secret |
 | `call.unknown` | call | WARNING | `call`, `protocol`, `method`, `size`, `body`, `body_cut` | A call that this version of the game does not have |
 | `call.no_handler` | call | WARNING | `call`, `protocol`, `method`, `size`, `body`, `body_cut` | A known call that the server cannot answer yet |
 | `call.server_only` | call | WARNING | `call`, `protocol`, `method`, `size`, `body`, `body_cut` | A game sent a call that only the server makes |

@@ -377,6 +377,39 @@ def test_each_connection_of_a_sign_in_has_its_own_number(config: Config) -> None
     ]
 
 
+def test_a_departure_names_the_player_whose_session_ends(config: Config) -> None:
+    """The connection may have signed in as somebody else since."""
+    folder = Path()
+
+    def play(port: int) -> int:
+        player = Player(port)
+        with player.socket:
+            player.connect()
+            first = player.call(Login(username="testplayer1"), LoginReply)
+            player.call(Register(urls=[]), RegisterReply)
+            player.call(CreateSession(type_id=1, properties=LISTED), CreateSessionReply)
+            second = player.call(Login(username="testplayer2"), LoginReply)
+            assert second.principal != first.principal
+            player.send(PacketType.DISCONNECT, Flag(0))
+            player.receive(PacketType.DISCONNECT, ack=True)
+            return first.principal
+
+    async def test() -> None:
+        async with App(config) as server:
+            nonlocal folder, principal
+            folder = server.run_folder
+            principal = await asyncio.to_thread(play, server.login_port)
+
+    principal = 0
+    run(test)
+    found = entries(folder)
+    [gone] = [entry for entry in found if entry["event"] == "player.gone"]
+    [closed] = [entry for entry in found if entry["event"] == "connection.closed"]
+    assert closed["player"] == "testplayer2"
+    assert (gone["player"], gone["principal"]) == ("testplayer1", principal)
+    assert (gone["connection"], gone["address"]) == (closed["connection"], closed["address"])
+
+
 def test_an_error_on_the_event_loop_is_logged_without_its_contents(
     config: Config, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -1077,7 +1110,6 @@ def test_how_a_departure_is_logged(
         one = connection(15)
         handler.opened(one)
         caller(one).player = player
-        caller(one).principal, caller(one).name = player.principal, "testplayer1"
         matchmaking.arrive(player)
         if in_session:
             matchmaking.sessions.create(player, v1_00.BUILD, 1, LISTED)
