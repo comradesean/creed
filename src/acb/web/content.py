@@ -11,6 +11,7 @@ import stat
 from collections.abc import Iterable
 from pathlib import Path
 
+from acb.formats.plain_name import is_plain_name
 from acb.web.listener import Response, WebRequest
 from acb.web.overlay_api import log_missing_file, log_unknown_call
 
@@ -39,13 +40,6 @@ _TYPES = {
 }
 _OTHER_TYPE = "application/octet-stream"
 _SIZE_LIMIT = 64 * 1024 * 1024
-
-# A backslash parts folders on Windows, and a colon follows a drive or parts a file from a stream.
-_FORBIDDEN = re.compile(r"[\\:\x00-\x1f\x7f]")
-# Windows takes these for a device in any folder and with any extension.
-_DEVICE = re.compile(
-    r"(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[0-9¹²³]) *(\..*)?", re.IGNORECASE
-)
 
 
 class ContentFolder:
@@ -102,7 +96,7 @@ class ContentFolder:
 
         Raises `ValueError` for a name that is refused.
         """
-        if not _is_plain(name):
+        if not is_plain_name(name):
             raise ValueError("not a plain name")
         try:
             folder = os.path.realpath(self._folder, strict=True)
@@ -115,12 +109,3 @@ class ContentFolder:
         if not stat.S_ISREG(status.st_mode) or status.st_size > _SIZE_LIMIT:
             return None
         return path
-
-
-def _is_plain(name: str) -> bool:
-    return not _FORBIDDEN.search(name) and all(map(_is_plain_part, name.split("/")))
-
-
-def _is_plain_part(part: str) -> bool:
-    # Windows drops dots and spaces at the end. This refuses "." and ".." too.
-    return bool(part) and part[-1] not in ". " and not _DEVICE.fullmatch(part)

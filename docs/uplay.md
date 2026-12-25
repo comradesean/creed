@@ -325,7 +325,8 @@ The disc has its own `UplayLinkApp`.
 
 ## GEAR BigFile format
 
-Solved, and implemented in `internal/gearbig` with `cmd/tools/gearbig` as the tool. Both
+Solved, and implemented in `src/acb/formats/big_file.py`, with `python -m acb overlay list`, `extract` and
+`verify` as the commands, and before that in `internal/gearbig` with `cmd/tools/gearbig` as the tool. Both
 `UPlayBrowserMedia.ubf` and the inflated `Main.pkz` use it.
 
 ```
@@ -336,7 +337,8 @@ Solved, and implemented in `internal/gearbig` with `cmd/tools/gearbig` as the to
 0x1C  u32             identifier, differs per archive
 0x20  count × u64 LE  file offsets
       count × u32 LE  file sizes
-      ...             padding to the first file
+      count × u32 LE  CRC-32 of each name, by which the index is sorted
+      count × u8      0 in both archives
       file data
 ```
 

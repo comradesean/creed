@@ -31,6 +31,7 @@ from acb.import_go import ImportFailed, import_database
 from acb.key_finder import KEY_NUMBER, find_psn_key
 from acb.log import AREAS, LEVELS, Filter, NothingToShow, OutputClosed, show
 from acb.messages.uplay_win import GetUserToken
+from acb.overlay import PackageError, extract_package, list_package, verify_package
 from acb.rmc import ErrorEnvelope, Protocol, ReplyEnvelope, RequestEnvelope
 from acb.sim import ScenarioFailed, ServerAddress, simulate
 
@@ -200,6 +201,19 @@ def _grant(arguments: argparse.Namespace) -> None:
             grant_rewards(config, arguments.player, arguments.what, print)
 
 
+def _overlay(arguments: argparse.Namespace) -> None:
+    try:
+        match arguments.overlay_command:
+            case "list":
+                list_package(arguments.file, print)
+            case "extract":
+                extract_package(arguments.file, arguments.folder, print)
+            case _:
+                verify_package(arguments.file, print)
+    except (PackageError, OSError) as error:
+        sys.exit(f"error: {error}")
+
+
 def _import_go(settings: Path | None, source: Path) -> None:
     try:
         import_database(load_config(settings), source, print)
@@ -277,6 +291,24 @@ def _add_grant(commands: _Commands, settings: argparse.ArgumentParser) -> None:
     )
     units.add_argument("player", metavar="PLAYER", help=_PLAYER_HELP)
     units.add_argument("amount", metavar="AMOUNT", help="how many; below 0 takes units away")
+
+
+def _add_overlay(commands: _Commands) -> None:
+    overlay = commands.add_parser(
+        "overlay",
+        help="look into the package that the Uplay overlay downloads",
+        description="Look into the package that the Uplay overlay downloads, Main.pkz.cpf, or "
+        "another archive of its kind. The archive is never changed.",
+    ).add_subparsers(dest="overlay_command", required=True)
+    for name, what in (
+        ("list", "show the size and name of each file in the archive"),
+        ("extract", "write the files of the archive into a new or empty folder"),
+        ("verify", "say whether the archive is sound; exit 1 if it is not"),
+    ):
+        command = overlay.add_parser(name, help=what)
+        command.add_argument("file", type=Path, metavar="FILE", help="the archive")
+        if name == "extract":
+            command.add_argument("folder", type=Path, metavar="FOLDER", help="where to write")
 
 
 def _check_usage(
@@ -420,6 +452,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     _add_accounts(commands, settings)
     _add_grant(commands, settings)
+    _add_overlay(commands)
     importing = commands.add_parser(
         "import-go",
         parents=[settings],
@@ -459,6 +492,8 @@ def main(argv: list[str] | None = None) -> None:
                 (_accounts if command == "accounts" else _grant)(arguments)
             except (ConfigError, StartError, CommandFailed) as error:
                 sys.exit(f"error: {error}")
+        case "overlay":
+            _overlay(arguments)
         case "import-go":
             _import_go(arguments.config, arguments.file)
         case "docs":

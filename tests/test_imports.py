@@ -19,6 +19,7 @@ MAY_USE: dict[str, set[str]] = {
     "storage": set(),
     "web": {"game", "storage", "formats"},
     "formats": set(),
+    "overlay": {"formats"},
     "capture": {"prudp", "rmc", "wire"},
 }
 # "everything except services"
