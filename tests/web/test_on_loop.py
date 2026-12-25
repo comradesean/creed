@@ -10,7 +10,8 @@ import pytest
 from http_client import ask
 from server_log import caught
 
-from acb.web import HttpListener, LoopBusy, OnLoop, Response, WebRequest
+from acb.web import HttpListener, OnLoop, Response, WebRequest
+from acb.web.on_loop import LoopBusy
 
 
 def test_call_runs_on_the_loop_and_returns() -> None:

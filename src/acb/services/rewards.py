@@ -12,7 +12,7 @@ import time
 from collections.abc import Mapping, Sequence
 from typing import ClassVar
 
-from acb.formats.catalog import Catalog, CatalogAction
+from acb.formats.catalog import PLATFORM, Catalog, CatalogAction
 from acb.game import OverlayTokens
 from acb.log import EventLog, Limit, label
 from acb.messages.uplay_win import (
@@ -42,9 +42,6 @@ _log = EventLog("account")
 _overlay_log = EventLog("overlay")
 
 _MOST_TOKEN_EVENTS = 20  # in 10 seconds, of all connections together
-
-#: Of a reward. The game skips those of any other.
-PLATFORM = "PS3"
 
 
 class RewardsService(Service):
@@ -200,8 +197,9 @@ class RewardsService(Service):
 
 def _log_tokens_left_out(count: int) -> None:
     _overlay_log.warning(
-        "overlay.tokens_left_out",
-        "{count} more tokens were given to Uplay overlays",
+        "overlay.events_left_out",
+        "{count} more {kind} left out",
+        kind="overlay.token_given",
         count=count,
     )
 

@@ -15,11 +15,10 @@ from contextlib import closing, contextmanager
 
 from acb.app import catalog_file, database_file, uplay_catalog
 from acb.config import Config
-from acb.formats.catalog import Catalog
+from acb.formats.catalog import PLATFORM, Catalog
 from acb.formats.npticket import RPCN
 from acb.messages.privileges import PrivilegeKey
 from acb.services.caller import is_player_name
-from acb.services.rewards import PLATFORM
 from acb.storage import (
     Account,
     AccountProblem,

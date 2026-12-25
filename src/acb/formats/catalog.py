@@ -12,6 +12,9 @@ from typing import Any
 _LONGEST_TEXT = 0xFFFF - 1  # a string's length has 16 bits and counts the closing zero
 _MOST_UNITS = 0xFFFF_FFFF  # four bytes on the wire
 
+#: Of every reward and action. The game skips those of any other.
+PLATFORM = "PS3"
+
 
 @dataclass(frozen=True)
 class CatalogReward:

@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable, Sequence
 from functools import partial
 
-from acb.formats.catalog import Catalog, CatalogReward
+from acb.formats.catalog import PLATFORM, Catalog, CatalogReward
 from acb.game import OverlayTokens, account_id
 from acb.log import EventLog, Limit, label
 from acb.storage import (
@@ -30,7 +30,7 @@ from acb.storage import (
     spelling_key,
 )
 from acb.web import documents
-from acb.web.documents import Holder, plain
+from acb.web.documents import Holder
 from acb.web.listener import Response, WebRequest
 from acb.web.on_loop import LoopBusy, OnLoop
 from acb.web.requests import BadRequest, Edit, read_edit, read_value
@@ -39,10 +39,11 @@ _PREFIX = "/uplayservices/uplayfacade/profileservicesfacaderestxml.svc/rest/xml/
 _HEADERS = {"Content-Type": "text/xml; charset=utf-8"}
 
 _ANYBODY = "uplayuserid"
+# A game or a platform. The menu repeats both in every entry, so a long one would make it huge.
+_CODE = re.compile(r"[A-Za-z0-9_-]{1,16}")
 _ACCOUNT_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _PLAIN_NUMBER = re.compile(r"[0-9]{1,9}")
 _MOST_ENTRIES = 500  # of the history
-_PLATFORM = "PS3"  # of the rewards that can be bought. The game skips those of any other
 
 _NO_TOKEN = "no valid token of this player"
 _NO_ACCOUNT = "without a Ubisoft account"
@@ -119,21 +120,21 @@ class OverlayApi:
         """The name of the call, for the log, and what answers it."""
         if not request.path.lower().startswith(_PREFIX):
             return None
-        parts = [plain(part) for part in request.path[len(_PREFIX) :].removesuffix("/").split("/")]
+        parts = request.path[len(_PREFIX) :].removesuffix("/").split("/")
         if not all(part.strip() for part in parts):
             return None
         match [request.method, *(part.lower() for part in parts)]:
             case ["GET", "getsecureurl"]:
                 url = request.query.get("url", "")
                 return "GetSecureURL", lambda: _xml(documents.text_value(url))
-            case ["GET", "gethelpsections", _, _, _]:
+            case ["GET", "gethelpsections", _, _, _] if _are_codes(*parts[1:3]):
                 return "getHelpSections", lambda: _xml(documents.no_help())
             case ["GET", user, "history", _] if _is_user(user):
                 return "History", partial(self._history, request, user)
-            case ["GET", user, _, _, _] if _is_user(user):
+            case ["GET", user, _, _, _] if _is_user(user) and _are_codes(*parts[1:3]):
                 _, platform, game, _ = parts
                 return "menu", partial(self._menu, request, user, platform, game)
-            case ["POST", user, "rewards", platform] if _is_user(user):
+            case ["POST", user, "rewards", platform] if _is_user(user) and _are_codes(parts[2]):
                 return "BuyReward", partial(self._buy, request, user, platform)
             case ["POST", user, "profile"] if _is_user(user):
                 return "Profile", partial(self._edit, request, user, "Profile")
@@ -201,7 +202,7 @@ class OverlayApi:
             raise _Refused("InvalidParameter", 400, str(error)) from None
         if code is None:
             raise _Refused("InvalidParameter", 400, "no code of a reward")
-        if platform.upper() != _PLATFORM:
+        if platform.upper() != PLATFORM:
             raise _Refused("InvalidParameter", 404, "another platform")
         reward = self._rewards.get(code)
         if reward is None:
@@ -216,7 +217,7 @@ class OverlayApi:
                 if account is None:
                     raise _Refused("UbiAccountNotFound", 403, _NO_ACCOUNT)
                 number = account.account
-                purchase = units.buy(number, reward.code, _PLATFORM, reward.price)
+                purchase = units.buy(number, reward.code, PLATFORM, reward.price)
                 return number, purchase, units.balance(number)
 
         account, purchase, balance = self._on_loop.call(charge)
@@ -354,6 +355,11 @@ def _xml(body: bytes) -> Response:
 
 def _is_user(part: str) -> bool:
     return part == _ANYBODY or _ACCOUNT_ID.fullmatch(part) is not None
+
+
+def _are_codes(*parts: str) -> bool:
+    """For the parts as they came: in small letters another character can become a plain one."""
+    return all(_CODE.fullmatch(part) for part in parts)
 
 
 def _number(text: str | None, otherwise: int) -> int:

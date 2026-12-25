@@ -381,8 +381,8 @@ def test_many_tokens_leave_few_events_and_their_number(
         assert token_of(lobby.host)
     assert len(caught(caplog, "overlay.token_given")) == 20
     lobby.dispatcher.close()
-    [left_out] = caught(caplog, "overlay.tokens_left_out")
-    assert dict(left_out.fields) == {"count": 5}
+    [left_out] = caught(caplog, "overlay.events_left_out")
+    assert dict(left_out.fields) == {"kind": "overlay.token_given", "count": 5}
 
 
 def test_every_uplay_call_has_a_handler(lobby: Lobby) -> None:

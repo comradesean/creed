@@ -21,14 +21,14 @@ from acb.log import label
 from acb.storage import Database, NewAccount, StorageError, hash_password
 from acb.web import (
     HttpListener,
-    LoopBusy,
     OnLoop,
     OverlayApi,
     Response,
     WebRequest,
     close_overlay_events,
-    refusal,
 )
+from acb.web.on_loop import LoopBusy
+from acb.web.overlay_api import refusal
 
 ROOT = Path(__file__).parents[2]
 BASE = "/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/XML/"
@@ -90,8 +90,10 @@ class Here(OnLoop):
 
     def __init__(self) -> None:
         self.busy = False
+        self.calls = 0
 
     def call[T](self, work: Callable[[], T]) -> T:
+        self.calls += 1
         if self.busy:
             raise LoopBusy
         return work()
@@ -313,15 +315,15 @@ def test_an_account_without_a_country_has_one_in_the_menu(shop: Shop) -> None:
 
 
 def test_the_requested_game_code_is_everywhere(shop: Shop) -> None:
-    root = shop.document("UplayUserId/PS3/Other Game/fr-FR")
+    root = shop.document("UplayUserId/PS3/Other-Game_2/fr-FR")
     for path, number in {
         "UplayGames/Game/Code": 1,
         "Games/Game/Code": 1,
         "Actions/Achievement/GameCode": 2,
         "Rewards/Reward/GameCode": 2,
     }.items():
-        assert fields(root, path) == ["Other Game"] * number
-    assert fields(root, "History/UserHistory/GameCode") == ["Other Game"] * 3 + ["UPLAY"]
+        assert fields(root, path) == ["Other-Game_2"] * number
+    assert fields(root, "History/UserHistory/GameCode") == ["Other-Game_2"] * 3 + ["UPLAY"]
 
 
 def test_no_code_is_empty(shop: Shop) -> None:
@@ -1157,5 +1159,44 @@ def test_over_http(shop: Shop) -> None:
         status, content_type, body = ask(server, BASE + HISTORY)
         assert (status, content_type) == (503, "text/xml; charset=utf-8")
         assert fromstring(body).findtext("FaultNum") == "26"
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "UplayUserId/PS3/{}/en-US/"),
+        ("GET", "UplayUserId/{}/ACB/en-US/"),
+        ("GET", "getHelpSections/{}/PS3/en-US/"),
+        ("GET", "getHelpSections/ACB/{}/en-US/"),
+        ("POST", "UplayUserId/Rewards/{}"),
+    ],
+)
+def test_a_strange_game_or_platform_is_404(shop: Shop, method: str, path: str) -> None:
+    """The menu repeats both in every entry, so a long one would make it huge."""
+    shop.loop.busy = True  # as only the thread of the test may use the database
+    server = HttpListener("127.0.0.1", 0, {"/UplayServices/": shop.api.answer})
+    server.start()
+    try:
+        body = purchase("ACBREWARD02") if method == "POST" else None
+        for code in (
+            "&" * 15900,
+            "A" * 17,
+            "A&B",
+            "ACB%0A",
+            "%0AACB",
+            "ACB%00",
+            "A%20B",
+            "%C3%A9",
+            "%E2%84%AA",
+        ):
+            status, _, answer = ask(server, BASE + path.format(code), method, body)
+            assert (status, answer) == (404, refusal("InvalidParameter").body), code[:20]
+        assert shop.loop.calls == 0
+        for code in "PS3", "ACB", "a-B_" * 4:
+            assert ask(server, BASE + path.format(code), method, body)[0] != 404 or (
+                method == "POST" and code != "PS3"  # another platform
+            )
     finally:
         server.stop()
