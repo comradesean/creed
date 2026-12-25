@@ -219,7 +219,7 @@ A test compares this table with the code.
 | `log.failed` | server | WARNING | `output`, `kind` | The console or the file could not be written. The other one says so |
 | `log.unreadable` | that of the event | WARNING | `name`, `kind` | The event `name` could not be written, for an error of the type `kind`. This stands in its place |
 | `log.message` | server | DEBUG, INFO, WARNING, ERROR | none | A line without a name of its own, such as from Python's libraries |
-| `web.request` | web | INFO | `method`, `path`, `status`, `note` | An HTTP request was answered. The path is without its query. `note` names the program that asked, if that is known |
+| `web.request` | web | INFO | `method`, `path`, `status`, `session`, `note` | An HTTP request was answered. The path is without its query. `session` is a label of the token that the Uplay overlay sent, never the token itself, or `-` without one. It has nothing to do with the sessions of matchmaking. `note` names the program that asked, if that is known |
 | `web.too_slow` | web | INFO | none | A client did not send its whole request in time |
 | `web.hung_up` | web | DEBUG | none | A client was gone before its answer |
 | `web.request_failed` | web | ERROR | none | An error in the server while it answered a request |

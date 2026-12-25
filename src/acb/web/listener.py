@@ -1,8 +1,8 @@
 """HTTP on a thread of its own, with one more thread for each request.
 
-The query of a request can hold a PSN ticket, and `http.server` writes requests and errors to
-stderr as they are. So everything here that logs is replaced: a line has the method, the path
-without its query, and the status.
+The query of a request can hold a PSN ticket, a header the token of a player, and `http.server`
+writes requests and errors to stderr as they are. So everything here that logs is replaced: a line
+has the method, the path without its query, the status and the label of the token.
 """
 
 import errno
@@ -16,27 +16,45 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from email.message import Message
 from http import HTTPMethod, HTTPStatus
 from http.server import BaseHTTPRequestHandler
 from io import BytesIO
 from typing import Any
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, unquote_to_bytes, urlsplit
 
-from acb.log import EventLog, Limit, Who, address_text
+from acb.log import EventLog, Limit, Who, address_text, label
 
 # Our limits on what a client sends before its answer: all of it in this time and size.
 _TIME_LIMIT = 10.0  # seconds
-_SIZE_LIMIT = 16 * 1024
+_SIZE_LIMIT = 16 * 1024  # without the body
+_BODY_LIMIT = 64 * 1024
 _CHUNK = 4096
 _MOST_EVENTS = 100  # in 10 s, as anybody can cause them
 # On Windows nothing wakes a thread that waits for a client, so it looks by itself.
 _LOOK_UP = 0.1  # seconds
+# How long a refused client may go on sending its body.
+_DRAIN_TIME = 1.0  # seconds
 
 _END = re.compile(rb"\r?\n\r?\n")
 # A path is logged up to the first other character: a client may have escaped its `?`.
 _PLAIN_PATH = re.compile(r"[\w./:-]{0,200}", re.ASCII)
+_PLAIN_NUMBER = re.compile(r"[0-9]+")
+_HALF_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
+_TOKEN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 _log = EventLog("web")
+
+
+@dataclass(frozen=True)
+class WebRequest:
+    """Shows only its method, as the rest can hold secrets."""
+
+    method: str  # GET or POST
+    path: str = field(repr=False)  # decoded
+    query: Mapping[str, str] = field(repr=False)
+    body: bytes = field(default=b"", repr=False)
+    token: str = field(default="", repr=False)  # the header `Token`, if it can be one of ours
 
 
 @dataclass(frozen=True)
@@ -47,12 +65,15 @@ class Response:
     note: str = ""  # for the log
 
 
-#: Answers a request, given its query. It runs on the thread of that request.
-Route = Callable[[Mapping[str, str]], Response]
+#: Answers a request. It runs on the thread of that request.
+type Route = Callable[[WebRequest], Response]
 
 
 class HttpListener:
-    """Answers GET for the paths in `routes`, and 404 for others.
+    """Answers GET and POST for the paths in `routes`, and 404 for others.
+
+    A key that ends in "/" answers every path that starts with it, and the longest match wins. Any
+    other key is one path.
 
     It has its port once it is made, but answers only after `start`. An `OSError` for a port that
     cannot be had names it in `strerror`.
@@ -152,6 +173,14 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
 
+    def route(self, path: str) -> Route | None:
+        found = [
+            key
+            for key in self.routes
+            if path == key or (key.endswith("/") and path.startswith(key))
+        ]
+        return self.routes[max(found, key=len)] if found else None
+
     def service_actions(self) -> None:
         """Called by `serve_forever` after each wait."""
         self._events.tick(time.monotonic())
@@ -196,6 +225,14 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
             self.log_failure(client_address, error)
 
 
+def _decoded(path: str) -> str:
+    """Raises `ValueError` if `path` is not percent-encoded UTF-8."""
+    if _HALF_ESCAPE.search(path):
+        raise ValueError("half an escape")
+    # `http.server` reads the request line as Latin-1.
+    return unquote_to_bytes(path.encode("latin-1")).decode("utf-8")
+
+
 class _RequestHandler(BaseHTTPRequestHandler):
     """One connection, which is closed after its first answer."""
 
@@ -207,63 +244,149 @@ class _RequestHandler(BaseHTTPRequestHandler):
     path = ""
     request_version = protocol_version
     requestline = ""
+    headers = Message()  # none
+
+    _end = 0.0  # when the whole request must be here
+    _received = b""  # the start of the body, which came with the head
+    _expects_continue = False
+    _refused = False
 
     def handle(self) -> None:
+        self._end = time.monotonic() + _TIME_LIMIT
         head = self._read_head()
         if head is not None:
             self.rfile.close()
             self.rfile = BytesIO(head)
             self.handle_one_request()
+            if self._refused and (
+                "Content-Length" in self.headers or "Transfer-Encoding" in self.headers
+            ):
+                self._drain()
 
     def _read_head(self) -> bytes | None:
-        """The request without its body. A limit on each read alone would let a client trickle."""
-        end = time.monotonic() + _TIME_LIMIT
-        self.connection.settimeout(_LOOK_UP)
+        """The request without its body, or None if there is nothing more to do."""
         data = b""
         while not (found := _END.search(data)):
             if len(data) > _SIZE_LIMIT:
                 self.send_error(HTTPStatus.REQUEST_HEADER_FIELDS_TOO_LARGE)
                 return None
-            if self.server.stopping:
+            chunk = self._receive()
+            if not chunk:
                 return None
-            if time.monotonic() >= end:
+            data += chunk
+        self._received = data[found.end() :]
+        return data[: found.end()]
+
+    def _read_body(self, length: int) -> bytes | None:
+        """The body, or None if it did not come."""
+        if length and self._expects_continue:
+            self.send_response_only(HTTPStatus.CONTINUE)
+            self.end_headers()
+        data = bytearray(self._received)
+        while len(data) < length:
+            chunk = self._receive()
+            if not chunk:
+                return None
+            data += chunk
+        return bytes(data[:length])
+
+    def _receive(self) -> bytes:
+        """What comes next. Nothing if the client ended, was too slow, or the server stops.
+
+        A limit on each read alone would let a client trickle.
+        """
+        while not self.server.stopping:
+            if time.monotonic() >= self._end:
                 if self.server.may_log(logging.INFO):
                     _log.info(
                         "web.too_slow",
                         "sent no whole request in time",
                         who=Who(address=address_text(*self.client_address)),
                     )
-                return None
+                break
+            self.connection.settimeout(_LOOK_UP)
             try:
-                chunk = self.connection.recv(_CHUNK)
+                chunk: bytes = self.connection.recv(_CHUNK)
             except TimeoutError:
                 continue
-            if not chunk:
-                return None
-            data += chunk
-        self.connection.settimeout(_TIME_LIMIT)
-        return data[: found.end()]
+            finally:
+                self.connection.settimeout(_TIME_LIMIT)  # for an answer
+            return chunk
+        return b""
+
+    def _drain(self) -> None:
+        """Drops what a refused client still sends. To close the connection before that would
+        reset it, and the client could lose the answer."""
+        end = time.monotonic() + _DRAIN_TIME
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            self.connection.settimeout(_LOOK_UP)
+            while not self.server.stopping and time.monotonic() < end:
+                try:
+                    if not self.connection.recv(_CHUNK):
+                        return
+                except TimeoutError:
+                    continue
+        except OSError:
+            pass  # the client is gone, and has its answer or does not want it
 
     def do_GET(self) -> None:
+        self._answer("GET")
+
+    def do_POST(self) -> None:
+        self._answer("POST")
+
+    def handle_expect_100(self) -> bool:
+        """Only notes it: a request that is refused gets no `100 Continue`."""
+        self._expects_continue = True
+        return True
+
+    def _answer(self, method: str) -> None:
         try:
             target = urlsplit(self.path)
+            path = _decoded(target.path)
             query = dict(parse_qsl(target.query, keep_blank_values=True))
+            length = self._body_length()
         except ValueError:
             self.send_error(HTTPStatus.BAD_REQUEST)
             return
-        route = self.server.routes.get(target.path)
+        if length > _BODY_LIMIT:
+            self.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            return
+        route = self.server.route(path)
         if route is None:
             self.send_error(HTTPStatus.NOT_FOUND)
             return
+        body = self._read_body(length)
+        if body is None:
+            return
         try:
-            response = route(query)
+            response = route(WebRequest(method, path, query, body, self._token()))
         except Exception as error:  # noqa: BLE001 - whatever the route raises
             self.server.log_failure(self.client_address, error)
             response = Response(HTTPStatus.INTERNAL_SERVER_ERROR)
         self._respond(response)
 
+    def _body_length(self) -> int:
+        """Raises `ValueError` for a body whose end cannot be told for sure."""
+        if "Transfer-Encoding" in self.headers:
+            raise ValueError("an encoded body")
+        lengths = self.headers.get_all("Content-Length", [])
+        if not lengths:
+            return 0
+        if len(lengths) > 1 or not _PLAIN_NUMBER.fullmatch(lengths[0].strip(" \t")):
+            raise ValueError("not one plain number")
+        return int(lengths[0])
+
+    def _token(self) -> str:
+        """The header `Token`, or nothing if it cannot be one of ours."""
+        tokens = self.headers.get_all("Token", [])
+        text = tokens[0].strip(" \t") if len(tokens) == 1 else ""
+        return text if _TOKEN.fullmatch(text) else ""
+
     def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
         """`http.server` calls this too, with texts that quote the request. They are dropped."""
+        self._refused = True
         self._respond(Response(code))
 
     def _respond(self, response: Response) -> None:
@@ -288,6 +411,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 method=method,
                 path=self._plain_path(),
                 status=response.status,
+                session=label(self._token()),
                 note=response.note,
             )
         else:
@@ -298,6 +422,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 method=method,
                 path=self._plain_path(),
                 status=response.status,
+                session=label(self._token()),
             )
 
     def _plain_path(self) -> str:

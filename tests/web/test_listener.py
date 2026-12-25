@@ -1,0 +1,545 @@
+"""The listener over real HTTP, on loopback, and what the log says of it."""
+
+import errno
+import logging
+import socket
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from types import SimpleNamespace
+
+import pytest
+from http_client import ask, rest, send
+from server_log import caught
+
+from acb.log import Who, label
+from acb.web import HttpListener, Response, WebRequest, listener
+
+PATH = "/page"
+BODY = b"the page"
+TICKET = "aW52ZW50ZWQgdGlja2V0"
+TOKEN = "invented-token_of_testplayer1"
+
+
+def page(request: WebRequest) -> Response:
+    return Response(200, BODY)
+
+
+def broken(request: WebRequest) -> Response:
+    raise RuntimeError(f"no {request.query} {request.token} {request.body!r}")
+
+
+class Kept:
+    """A route that keeps its requests."""
+
+    def __init__(self) -> None:
+        self.requests: list[WebRequest] = []
+
+    def __call__(self, request: WebRequest) -> Response:
+        self.requests.append(request)
+        return Response(200)
+
+
+@pytest.fixture
+def kept() -> Kept:
+    return Kept()
+
+
+@pytest.fixture
+def server(caplog: pytest.LogCaptureFixture, kept: Kept) -> Iterator[HttpListener]:
+    caplog.set_level(logging.DEBUG)
+    routes = {PATH: page, "/broken": broken, "/kept/": kept}
+    server = HttpListener("127.0.0.1", 0, routes)
+    server.start()
+    yield server
+    server.stop()
+
+
+def post(*headers: str, target: str = "/kept/call") -> bytes:
+    """The head of a request as the overlay sends it, with `headers` besides."""
+    lines = [
+        f"POST {target} HTTP/1.1",
+        "Host: 127.0.0.1",
+        "Connection: close",
+        "MIME-Version: 1.0",
+        "UPlayVersion: 1.0",
+        "User-Agent: UPLAYPS3",
+        "Content-Type: text/html; charset=utf-8",
+        *headers,
+    ]
+    return "\r\n".join([*lines, "", ""]).encode()
+
+
+EXPECT = "Expect: 100-continue"
+CONTINUE = b"HTTP/1.1 100 Continue\r\n\r\n"
+
+
+def test_the_longest_prefix_wins() -> None:
+    def named(name: bytes) -> Callable[[WebRequest], Response]:
+        return lambda request: Response(200, name)
+
+    keys = ["/a/", "/a/b/", "/a/b/c", "/a/b/é"]
+    server = HttpListener("127.0.0.1", 0, {key: named(key.encode()) for key in keys})
+    server.start()
+    try:
+        for path, key in [
+            ("/a/x", "/a/"),
+            ("/a/b", "/a/"),
+            ("/a/b/x/y", "/a/b/"),
+            ("/a/b/c", "/a/b/c"),
+            ("/a/b/c/", "/a/b/"),
+            ("/a/b/cd", "/a/b/"),
+            ("/a%2Fb/%63", "/a/b/c"),  # chosen after decoding
+            ("/a/b/%C3%A9", "/a/b/é"),
+        ]:
+            assert ask(server, path) == (200, None, key.encode()), path
+        for path in ("/a", "/", "/b/a/"):
+            assert ask(server, path)[0] == 404, path
+    finally:
+        server.stop()
+
+
+def test_a_path_is_decoded_once(server: HttpListener, kept: Kept) -> None:
+    assert ask(server, "/kept/%C3%A9%20%2541?a=%26&b=")[0] == 200
+    [request] = kept.requests
+    assert request == WebRequest("GET", "/kept/é %41", {"a": "&", "b": ""})
+
+
+@pytest.mark.parametrize("path", ["/kept/%E9", "/kept/%C3", "/kept/%zz", "/kept/%4", "/kept/%"])
+def test_a_path_that_cannot_be_decoded_is_400(server: HttpListener, kept: Kept, path: str) -> None:
+    assert ask(server, path)[0] == 400
+    assert not kept.requests
+
+
+@pytest.mark.parametrize("in_bytes", [False, True])
+@pytest.mark.parametrize("expect", [(), (EXPECT,)])
+def test_a_post_body_arrives(
+    server: HttpListener, kept: Kept, expect: tuple[str, ...], in_bytes: bool
+) -> None:
+    body = "<a>é\r\n\r\n</a>".encode()
+    # Without waiting for the 100.
+    data = post(f"Token: {TOKEN}", *expect, f"Content-Length: {len(body)}") + body
+    parts = [data[i : i + 1] for i in range(len(data))] if in_bytes else [data]
+    answer = send(server, *parts)
+    assert answer.startswith((CONTINUE if expect else b"") + b"HTTP/1.1 200 OK\r\n")
+    assert kept.requests == [WebRequest("POST", "/kept/call", {}, body, TOKEN)]
+
+
+def test_continue_is_said_before_the_body(server: HttpListener, kept: Kept) -> None:
+    with socket.create_connection(("127.0.0.1", server.port), timeout=5) as client:
+        client.sendall(post(EXPECT, "Content-Length: 5"))
+        said = b""
+        while len(said) < len(CONTINUE):
+            chunk = client.recv(len(CONTINUE) - len(said))
+            assert chunk
+            said += chunk
+        assert said == CONTINUE
+        assert not kept.requests
+        client.sendall(b"12345")
+        assert rest(client).startswith(b"HTTP/1.1 200 OK\r\n")
+    assert [request.body for request in kept.requests] == [b"12345"]
+
+
+@pytest.mark.parametrize(
+    ("head", "status"),
+    [
+        (post(EXPECT, "Content-Length: 5", target="/nothing"), b"404"),
+        (post(EXPECT, "Content-Length: 65537"), b"413"),
+        (post(EXPECT, "Content-Length: x"), b"400"),
+        (post(EXPECT, "Content-Length: 5").replace(b"POST", b"PUT"), b"501"),
+    ],
+)
+def test_a_refused_request_gets_no_continue(
+    server: HttpListener, head: bytes, status: bytes
+) -> None:
+    assert send(server, head).startswith(b"HTTP/1.1 " + status)
+
+
+def test_a_post_without_a_length_has_no_body(server: HttpListener, kept: Kept) -> None:
+    assert send(server, post(EXPECT)).startswith(b"HTTP/1.1 200 OK")
+    assert [request.body for request in kept.requests] == [b""]
+
+
+def test_a_body_over_64_kb_is_413(server: HttpListener, kept: Kept) -> None:
+    assert ask(server, "/kept/", "POST", b"x" * 65536)[0] == 200
+    # All of it is sent before the answer is read, which must arrive all the same.
+    assert ask(server, "/kept/", "POST", b"x" * 65537)[0] == 413
+    assert ask(server, "/kept/", "POST", b"x" * 1_000_000)[0] == 413
+    assert [len(request.body) for request in kept.requests] == [65536]
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        ["Content-Length: -1"],
+        ["Content-Length: +5"],
+        ["Content-Length: 5, 5"],
+        ["Content-Length: 5", "Content-Length: 5"],
+        ["Content-Length: "],
+        ["Content-Length: 0x5"],
+        ["Content-Length: 1_0"],
+        ["Content-Length: \xb2"],
+        ["Content-Length: " + "9" * 5000],
+        ["Transfer-Encoding: chunked"],
+        ["Transfer-Encoding: chunked", "Content-Length: 5"],
+    ],
+)
+def test_a_bad_length_is_400(server: HttpListener, kept: Kept, headers: list[str]) -> None:
+    assert send(server, post(*headers) + b"12345").startswith(b"HTTP/1.1 400 ")
+    assert not kept.requests
+
+
+def test_a_slow_body_is_given_up(
+    server: HttpListener,
+    kept: Kept,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(listener, "_TIME_LIMIT", 0.3)
+    start = time.perf_counter()
+    assert send(server, post("Content-Length: 5") + b"1234") == b""
+    assert 0.2 < time.perf_counter() - start < 3
+    [event] = caught(caplog)
+    assert event.name == "web.too_slow"
+    assert not kept.requests
+
+
+def test_a_body_that_ends_early_is_not_answered(server: HttpListener, kept: Kept) -> None:
+    with socket.create_connection(("127.0.0.1", server.port), timeout=5) as client:
+        client.sendall(post("Content-Length: 5") + b"1234")
+        client.shutdown(socket.SHUT_WR)
+        assert rest(client) == b""
+    assert not kept.requests
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_stop_does_not_wait_for_a_body(server: HttpListener, refused: bool) -> None:
+    with socket.create_connection(("127.0.0.1", server.port), timeout=5) as client:
+        client.sendall(post(EXPECT, f"Content-Length: {65537 if refused else 5}"))
+        assert client.recv(4096)
+        start = time.perf_counter()
+        server.stop()
+        assert time.perf_counter() - start < 2
+
+
+@pytest.mark.parametrize(
+    ("headers", "token"),
+    [
+        ([], ""),
+        (["Token: "], ""),
+        ([f"Token: {TOKEN}"], TOKEN),
+        (["token: " + "x" * 64], "x" * 64),
+        (["Token: " + "x" * 65], ""),
+        (["Token: a b"], ""),
+        (["Token: \xe9"], ""),
+        (["Token: a", "Token: b"], ""),
+    ],
+)
+def test_a_strange_token_counts_as_none(
+    server: HttpListener, kept: Kept, headers: list[str], token: str
+) -> None:
+    send(server, post(*headers))
+    assert [request.token for request in kept.requests] == [token]
+
+
+@pytest.mark.parametrize("filler", [0, 5000])
+@pytest.mark.parametrize(
+    ("status", "method", "target", "length"),
+    [
+        (200, "POST", "/kept/call", 5),
+        (404, "POST", "/nothing", 5),
+        (413, "POST", "/kept/call", 65537),
+        (501, "PUT", "/kept/call", 5),
+    ],
+)
+def test_no_log_line_holds_a_token(
+    server: HttpListener,
+    caplog: pytest.LogCaptureFixture,
+    capfd: pytest.CaptureFixture[str],
+    status: int,
+    method: str,
+    target: str,
+    length: int,
+    filler: int,
+) -> None:
+    headers = {"Token": TOKEN, "Filler": "x" * filler}
+    assert ask(server, target, method, b"y" * length, headers)[0] == status
+    [event] = caught(caplog)
+    assert dict(event.fields) == {
+        "method": method,
+        "path": target,
+        "status": status,
+        "session": label(TOKEN),
+    }
+    assert TOKEN not in caplog.text + repr(event)
+    assert "yyyyy" not in caplog.text + repr(event)
+    assert capfd.readouterr() == ("", "")
+
+
+def test_a_token_of_5_kb_is_not_logged(
+    server: HttpListener, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert ask(server, PATH, headers={"Token": TOKEN * 200})[0] == 200
+    [event] = caught(caplog)
+    assert event.fields["session"] == "-"
+    assert TOKEN not in caplog.text + repr(event)
+
+
+def test_an_error_in_a_route_shows_no_token(
+    server: HttpListener, caplog: pytest.LogCaptureFixture, capfd: pytest.CaptureFixture[str]
+) -> None:
+    answer = send(
+        server, post(f"Token: {TOKEN}", "Content-Length: 6", target="/broken") + b"secret"
+    )
+    assert answer.startswith(b"HTTP/1.1 500 ")
+    failed, answered = caught(caplog)
+    assert (failed.name, failed.error) == ("web.request_failed", "RuntimeError")
+    assert answered.fields["session"] == label(TOKEN)
+    for secret in (TOKEN, "secret"):
+        assert secret.encode() not in answer
+        assert secret not in caplog.text + repr(failed) + repr(answered)
+    assert capfd.readouterr() == ("", "")
+
+
+def test_a_request_shows_only_its_method() -> None:
+    request = WebRequest("POST", "/path", {"a": "b"}, b"body", TOKEN)
+    assert repr(request) == "WebRequest(method='POST')"
+
+
+@pytest.mark.parametrize(
+    ("request_", "status"),
+    [
+        (f"GET {PATH}?psnTicket={TICKET} {TICKET} HTTP/1.1\r\n\r\n", b"400"),
+        (f"GET {PATH}?psnTicket={TICKET} HTTP/{TICKET}\r\n\r\n", b"400"),
+        (f"{TICKET} {PATH}?psnTicket={TICKET} HTTP/1.1\r\n\r\n", b"501"),
+        (f"GET http://[{TICKET} HTTP/1.1\r\n\r\n", b"400"),
+        (f"GET {PATH}&psnTicket={TICKET} HTTP/1.1\r\n\r\n", b"404"),
+        (f"GET {PATH}%3FpsnTicket={TICKET} HTTP/1.1\r\n\r\n", b"404"),
+        (f"GET {PATH}#{TICKET} HTTP/1.1\r\n\r\n", b"200"),
+        (f"GET /broken?psnTicket={TICKET} HTTP/1.1\r\n\r\n", b"500"),
+        (f"GET / HTTP/1.1\r\nA: {TICKET}{'x' * 20000}\r\n\r\n", b""),
+        ("GET / HTTP/1.1\r\n" + f"A: {TICKET}\r\n" * 200 + "\r\n", b"431"),
+    ],
+    ids=range(10),
+)
+def test_a_strange_request_leaks_nothing(
+    server: HttpListener,
+    caplog: pytest.LogCaptureFixture,
+    capfd: pytest.CaptureFixture[str],
+    request_: str,
+    status: bytes,
+) -> None:
+    try:
+        answer = send(server, request_.encode())
+    except ConnectionError:  # it hung up on more than it wanted to read
+        answer = b""
+    assert answer.startswith(b"HTTP/1.1 " + status if status else b"")
+    assert TICKET.encode() not in answer
+    assert TICKET not in caplog.text
+    assert capfd.readouterr() == ("", "")
+    assert ask(server, PATH)[2] == BODY
+    assert caught(caplog, "web.request")
+    assert TICKET not in "".join(repr(event) for event in caught(caplog))
+
+
+def test_silent_clients_do_not_hold_up_others(server: HttpListener) -> None:
+    silent = [socket.create_connection(("127.0.0.1", server.port), timeout=5) for _ in range(20)]
+    try:
+        start = time.perf_counter()
+        assert ask(server, PATH)[2] == BODY
+        assert time.perf_counter() - start < 2
+    finally:
+        for client in silent:
+            client.close()
+
+
+def test_a_client_that_trickles_is_cut_off(
+    server: HttpListener, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(listener, "_TIME_LIMIT", 0.3)
+    with socket.create_connection(("127.0.0.1", server.port), timeout=5) as client:
+        start = time.perf_counter()
+        with pytest.raises(ConnectionError):
+            while time.perf_counter() - start < 5:
+                client.sendall(b"x")
+                time.sleep(0.05)
+        assert time.perf_counter() - start < 3
+    [event] = caught(caplog)
+    assert event.name == "web.too_slow"
+
+
+def test_a_route_that_fails_is_logged_without_its_message(
+    server: HttpListener, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert ask(server, f"/broken?psnTicket={TICKET}")[0] == 500
+    failed, answered = caught(caplog)
+    assert (failed.name, failed.error) == ("web.request_failed", "RuntimeError")
+    assert "in broken" in failed.trace
+    assert TICKET not in failed.trace
+    assert str(answered) == "GET /broken: 500"
+    assert "note" not in answered.fields
+
+
+@pytest.mark.parametrize(
+    ("error", "name", "level"),
+    [
+        (ConnectionResetError(TICKET), "web.hung_up", logging.DEBUG),
+        (RuntimeError(TICKET), "web.request_failed", logging.ERROR),
+    ],
+)
+def test_what_ends_a_request_is_logged_by_its_type(
+    server: HttpListener, caplog: pytest.LogCaptureFixture, error: Exception, name: str, level: int
+) -> None:
+    try:
+        raise error
+    except type(error):
+        server._server.handle_error(None, ("192.0.2.7", 3074))
+    [record] = caplog.records
+    [event] = caught(caplog)
+    assert (event.name, event.error) == (name, type(error).__name__)
+    assert record.levelno == level
+    assert event.who == Who(address="192.0.2.7:3074")
+    assert TICKET not in repr(event)
+
+
+def test_stop_waits_for_nobody_and_leaves_no_thread() -> None:
+    before = set(threading.enumerate())
+    server = HttpListener("127.0.0.1", 0, {})
+    server.start()
+    with socket.create_connection(("127.0.0.1", server.port), timeout=5) as client:
+        client.sendall(b"GET / ")
+        while len(set(threading.enumerate()) - before) < 2:
+            time.sleep(0.001)
+        time.sleep(0.2)  # it has read that, and waits for more
+        start = time.perf_counter()
+        server.stop()
+        assert time.perf_counter() - start < 2
+    assert set(threading.enumerate()) == before
+    server.stop()
+
+
+def test_a_thread_that_cannot_start_leaves_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(self: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    server = HttpListener("127.0.0.1", 0, {})
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", refuse)
+        with pytest.raises(RuntimeError):
+            server.start()
+    server.stop()  # does not wait for the thread that never was
+    HttpListener("127.0.0.1", server.port, {}).stop()
+
+
+def test_without_ipv6_a_port_can_still_be_had(monkeypatch: pytest.MonkeyPatch) -> None:
+    original = socket.socket
+
+    def only_ipv4(family: int = socket.AF_INET, *rest: int) -> socket.socket:
+        if family == socket.AF_INET6:
+            raise OSError(errno.EAFNOSUPPORT, "not supported")
+        return original(family, *rest)
+
+    [number] = [free.getsockname()[1] for free in [socket.create_server(("127.0.0.1", 0))]]
+    monkeypatch.setattr(listener.socket, "socket", only_ipv4)
+    HttpListener("127.0.0.1", number, {}).stop()
+
+
+def test_every_answer_has_a_date(server: HttpListener) -> None:
+    for path in (PATH, "/nothing"):
+        head = send(server, f"GET {path} HTTP/1.1\r\n\r\n".encode()).split(b"\r\n\r\n")[0]
+        [date] = [line[6:] for line in head.split(b"\r\n") if line.startswith(b"Date: ")]
+        sent = parsedate_to_datetime(date.decode())
+        assert abs((datetime.now(UTC) - sent).total_seconds()) < 5
+
+
+def test_stop_without_start_frees_the_port() -> None:
+    server = HttpListener("127.0.0.1", 0, {})
+    server.stop()
+    HttpListener("127.0.0.1", server.port, {}).stop()
+
+
+def test_the_port_can_be_used_again_at_once(server: HttpListener) -> None:
+    ask(server, PATH)
+    server.stop()
+    again = HttpListener("127.0.0.1", server.port, {})
+    again.start()
+    assert ask(again, PATH)[0] == 404
+    again.stop()
+
+
+@pytest.mark.parametrize("taken_by", ["127.0.0.1", "0.0.0.0", "::"])
+def test_a_taken_port_is_named(hold_port: Callable[..., socket.socket], taken_by: str) -> None:
+    with hold_port(socket.SOCK_STREAM, taken_by) as other:
+        number = other.getsockname()[1]
+        with pytest.raises(OSError, match=f"HTTP port {number} is in use"):
+            HttpListener("127.0.0.1", number, {})
+    HttpListener("127.0.0.1", number, {}).stop()
+
+
+def test_a_refused_port_says_what_it_may_need(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(self: object) -> None:
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(listener._Server, "server_bind", refuse)
+    with pytest.raises(OSError, match="HTTP port 80 .*administrator rights"):
+        HttpListener("127.0.0.1", 80, {})
+
+
+def test_it_does_not_share_its_port(server: HttpListener) -> None:
+    # On Windows a program that asks for SO_REUSEADDR could otherwise take requests from us.
+    with socket.socket() as other:
+        if sys.platform == "win32":
+            other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        with pytest.raises(OSError):
+            other.bind(("127.0.0.1", server.port))
+
+
+def test_many_requests_leave_few_events_and_their_number(
+    server: HttpListener, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    now = 1000.0
+    monkeypatch.setattr(listener, "time", SimpleNamespace(monotonic=lambda: now))
+    for _ in range(98):
+        server._server.handle_error(None, ("192.0.2.7", 3074))
+    for _ in range(12):
+        assert ask(server, "/nothing")[0] == 404
+    assert ask(server, PATH)[2] == BODY
+    assert [event.name for event in caught(caplog)] == ["web.request_failed"] * 98 + [
+        "web.request"
+    ] * 2
+    caplog.clear()
+    now += 10
+    # No other request comes.
+    limit = time.monotonic() + 10
+    while not caplog.records and time.monotonic() < limit:
+        time.sleep(0.01)
+    [record] = caplog.records
+    [event] = caught(caplog, "web.events_left_out")
+    assert record.levelno == logging.WARNING
+    assert dict(event.fields) == {"port": server.port, "count": 11}
+    assert ask(server, "/nothing")[0] == 404
+    assert [event.name for event in caught(caplog)][1:] == ["web.request"]
+
+
+def test_the_stop_tells_how_many_requests_were_left_out(
+    server: HttpListener, caplog: pytest.LogCaptureFixture
+) -> None:
+    for _ in range(150):
+        server._server.handle_error(None, ("192.0.2.7", 3074))
+    caplog.clear()
+    server.stop()
+    [event] = caught(caplog)
+    assert (event.name, event.fields["count"]) == ("web.events_left_out", 50)
+
+
+def test_requests_whose_events_are_off_are_not_counted_as_left_out(
+    server: HttpListener, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING, "acb.web")
+    for _ in range(110):
+        assert ask(server, "/nothing")[0] == 404
+    server.stop()
+    assert not caplog.records

@@ -6,7 +6,7 @@ from enum import IntEnum
 
 import pytest
 
-from acb.log import AREAS, Event, EventLog, Who
+from acb.log import AREAS, Event, EventLog, Who, label
 
 EVENTS = EventLog("matchmaking")
 CREATED = "session {session} created: mode {mode}, type {type}"
@@ -222,3 +222,8 @@ def test_an_unknown_area_is_refused() -> None:
         EventLog(area)
     with pytest.raises(ValueError, match="matchmakng"):
         EventLog("matchmakng")
+
+
+def test_a_label_does_not_show_its_token() -> None:
+    assert label("abc") == "ba7816bf"  # the SHA-256 of "abc" is the example of FIPS 180-2
+    assert label("") == "-"

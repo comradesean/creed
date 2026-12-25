@@ -3,6 +3,7 @@
 What is logged is the business of who logs it: never a ticket, a key or a password.
 """
 
+import hashlib
 import logging
 import traceback
 from collections import deque
@@ -50,6 +51,11 @@ class Who:
 def address_text(host: str, port: int | str) -> str:
     """How `Who.address` is written."""
     return f"{host}:{port}"
+
+
+def label(token: str) -> str:
+    """What a log says in the place of a secret token: enough to tell two apart."""
+    return hashlib.sha256(token.encode()).hexdigest()[:8] if token else "-"
 
 
 @dataclass(frozen=True, slots=True, eq=False)

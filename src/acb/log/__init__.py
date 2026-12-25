@@ -1,6 +1,6 @@
 """What the server says about itself: named events with their details as data."""
 
-from acb.log.event import AREAS, Event, EventLog, Value, Who, address_text
+from acb.log.event import AREAS, Event, EventLog, Value, Who, address_text, label
 from acb.log.format import area_of, as_json, as_line
 from acb.log.limit import Limit
 from acb.log.runs import clean_up
@@ -26,6 +26,7 @@ __all__ = [
     "as_json",
     "as_line",
     "clean_up",
+    "label",
     "show",
     "start_logging",
     "stop_logging",

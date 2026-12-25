@@ -8,9 +8,8 @@ and `","Values":[`, so it has no spaces, and slashes are not escaped.
 """
 
 import json
-from collections.abc import Mapping
 
-from acb.web.listener import Response, Route
+from acb.web.listener import Response, Route, WebRequest
 
 PATH = "/OnlineConfigService.svc/GetOnlineConfig"
 
@@ -58,8 +57,10 @@ def online_config(address: str, login_port: int) -> bytes:
 def online_config_route(body: bytes) -> Route:
     """Answers everybody with `body`. The ticket in the request is not looked at."""
 
-    def answer(query: Mapping[str, str]) -> Response:
-        program = _PROGRAMS.get(query.get("onlineConfigID", "").lower(), "unknown program")
+    def answer(request: WebRequest) -> Response:
+        if request.method != "GET":
+            return Response(405, headers={"Allow": "GET"})
+        program = _PROGRAMS.get(request.query.get("onlineConfigID", "").lower(), "unknown program")
         return Response(200, body, _HEADERS, note=program)
 
     return answer
