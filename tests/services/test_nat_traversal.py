@@ -4,6 +4,7 @@ import logging
 
 import pytest
 from consoles import Console, Lobby, match, messages
+from server_log import caught
 
 from acb.messages import Url
 from acb.messages.game_session import (
@@ -66,11 +67,25 @@ def test_a_target_that_is_gone_does_not_stop_the_next(
     lobby.guest.caller.push = lambda request: False
     probe(lobby.host, OFFLINE, lobby.guest.principal, lobby.other.principal)
     assert len(lobby.other.pushed) == 1
-    offline, refused = messages(caplog, logging.INFO)[:2]
-    assert str(OFFLINE) in offline
-    assert str(lobby.guest.principal) in refused
-    assert messages(caplog, logging.WARNING) == []
-    assert "192.0.2.101" not in caplog.text  # what the caller registered
+    [event] = caught(caplog)
+    assert (event.name, event.who) == ("introduction.requested", lobby.host.caller.who)
+    assert dict(event.fields) == {
+        "introduced": (lobby.other.principal,),
+        "offline": (OFFLINE,),
+        "unreachable": (lobby.guest.principal,),
+    }
+    assert messages(caplog, logging.INFO) == [str(event)]
+    assert "192.0.2.101" not in caplog.text + repr(event)  # what the caller registered
+
+
+def test_an_introduction_of_many_is_one_event(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, "acb")
+    unknown = tuple(range(OFFLINE, OFFLINE + 16))
+    probe(lobby.host, *unknown)
+    [event] = caught(caplog)
+    assert event.fields["offline"] == unknown
 
 
 def test_nothing_can_be_pushed_to_a_caller_without_a_connection() -> None:
@@ -91,7 +106,8 @@ def test_who_is_not_registered_is_introduced_to_nobody(
     lobby.host.caller.player = None
     probe(lobby.host, lobby.guest.principal)
     assert lobby.guest.pushed == []
-    assert len(messages(caplog, logging.WARNING)) == 1
+    [event] = caught(caplog, "introduction.unregistered")
+    assert messages(caplog, logging.WARNING) == [str(event)]
 
 
 def test_seventeen_targets_are_refused(lobby: Lobby) -> None:
@@ -149,24 +165,64 @@ def test_registering_again_ends_the_old_session(
     match(lobby)
     [session] = lobby.matchmaking.sessions
     old = lobby.host.player
+    caplog.clear()
     lobby.host.register(url(101, 3658))
     assert session.host is None
     assert session.public == [lobby.guest.principal]
     lobby.guest.register(url(102, 3658))
     assert list(lobby.matchmaking.sessions) == []
-    left, ended = messages(caplog, logging.WARNING)
-    assert str(lobby.host.principal) in left and "left [1]" in left
-    assert str(lobby.guest.principal) in ended and "ended [1]" in ended
+    left, ended = caught(caplog, "player.offline")
+    assert messages(caplog, logging.WARNING) == [str(left), str(ended)]
+    assert (left.who, ended.who) == (lobby.host.caller.who, lobby.guest.caller.who)
+    assert dict(left.fields) == {"reason": "registered again", "ended": (), "left": (1,)}
+    assert dict(ended.fields) == {"reason": "registered again", "ended": (1,), "left": ()}
 
     assert lobby.host.player is not old
     assert lobby.matchmaking.players.find(lobby.host.principal) is lobby.host.player
 
 
-def test_a_connection_that_changes_its_player_leaves_no_session(lobby: Lobby) -> None:
+def test_a_connection_that_changes_its_player_leaves_no_session(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture
+) -> None:
     match(lobby)
+    before = lobby.host.caller.who
     [session] = lobby.matchmaking.sessions
     first = lobby.host.principal
     lobby.host.caller.principal = OFFLINE
     lobby.host.register(url(101, 3658))
     assert lobby.matchmaking.players.find(first) is None
     assert first not in session
+    [event] = caught(caplog, "player.offline")
+    assert event.who == before
+    assert dict(event.fields) == {
+        "reason": "its connection registered as somebody else",
+        "ended": (),
+        "left": (1,),
+    }
+
+
+def test_each_registration_begins_and_ends_once_in_the_log(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, "acb.player")
+    lobby.host.caller.connection = 1
+    lobby.host.register()  # from here on it has the number
+    caplog.clear()
+    again = Console(lobby, 1, connection=2)
+    lobby.host.register()  # and the first connection comes back
+    again.caller.principal = OFFLINE
+    again.register()  # the registration that it had is replaced already
+    shown = [
+        (e.name, e.who and (e.who.connection, e.who.principal), e.fields.get("reason"))
+        for e in caught(caplog)
+        if e.name != "player.registered"
+    ]
+    first, other = lobby.host.principal, "registered again on another connection"
+    assert shown == [
+        ("player.offline", (1, first), other),
+        ("player.online", (2, first), None),
+        ("player.offline", (2, first), other),
+        ("player.online", (1, first), None),
+        ("player.online", (2, OFFLINE), None),
+    ]
+    assert messages(caplog, logging.WARNING) == []  # it cost no session

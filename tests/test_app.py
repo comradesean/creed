@@ -403,7 +403,7 @@ def test_a_departure_names_the_player_whose_session_ends(config: Config) -> None
     principal = 0
     run(test)
     found = entries(folder)
-    [gone] = [entry for entry in found if entry["event"] == "player.gone"]
+    [gone] = [entry for entry in found if entry["event"] == "player.offline"]
     [closed] = [entry for entry in found if entry["event"] == "connection.closed"]
     assert closed["player"] == "testplayer2"
     assert (gone["player"], gone["principal"]) == ("testplayer1", principal)
@@ -844,7 +844,7 @@ def test_a_silent_host_disappears_from_the_search(
             assert server.matchmaking.players.find(host.principal) is None
             assert server.matchmaking.players.find(guest.principal) is not None
             assert len(problems(server.run_folder)) == 1
-            [gone] = [e for e in entries(server.run_folder) if e["event"] == "player.gone"]
+            [gone] = [e for e in entries(server.run_folder) if e["event"] == "player.offline"]
             assert (gone["level"], gone["area"]) == ("WARNING", "player")
             assert (gone["principal"], gone["reason"]) == (host.principal, "silent")
             assert (gone["ended"], gone["left"]) == ([key.session_id], [])
@@ -864,7 +864,9 @@ def test_a_goodbye_ends_the_session_at_once(config: Config) -> None:
             await host.client.close()
             assert await search(guest) == []
             assert problems(server.run_folder) == []
-            assert "is gone, disconnected" in events(server.run_folder)
+            [gone] = [e for e in entries(server.run_folder) if e["event"] == "player.offline"]
+            assert (gone["level"], gone["reason"]) == ("INFO", "disconnected")
+            assert (gone["player"], gone["ended"], gone["left"]) == ("testplayer1", [1], [])
 
     run(test)
 
@@ -936,7 +938,19 @@ def test_the_end_of_the_old_connection_leaves_the_new_session(
                 await until(lambda: is_closed(server, old.client, 15, "silent"), new, guest)
                 assert [found.key for found in await search(guest)] == [key]
                 assert problems(server.run_folder) == before
-                assert "is gone" not in events(server.run_folder)
+                # The old registration ended when the new one came, and not once more.
+                found = [e for e in entries(server.run_folder) if e["event"] == "player.offline"]
+                assert [(e["player"], e["reason"], e["ended"]) for e in found] == [
+                    ("testplayer1", "registered again on another connection", [1])
+                ]
+                [closed] = [
+                    e
+                    for e in entries(server.run_folder)
+                    if (e["event"], e.get("reason")) == ("connection.closed", "silent")
+                    and e["vport"] == 15
+                ]
+                assert found[0]["connection"] == closed["connection"]
+                assert found[0]["address"] == closed["address"]
                 player = server.matchmaking.players.find(new.principal)
                 assert player is not None
                 assert player.public_url.port == new.client.address[1]
@@ -993,7 +1007,7 @@ def test_stopping_the_server_closes_everything_quietly(config: Config) -> None:
     run(test)
     assert problems(folder) == []
     text = events(folder)
-    assert text.count("is gone, the server stopped") == 2
+    assert text.count("is offline, the server stopped") == 2
     assert text.splitlines()[-1].endswith("server stopped")
 
 
@@ -1117,13 +1131,14 @@ def test_how_a_departure_is_logged(
         handler.closed(one, reason)
     assert matchmaking.players.find(65536) is None
     assert list(matchmaking.sessions) == []
-    shown = [(r.name, r.levelno) for r in caplog.records if r.name != "acb.game"]
-    assert shown == ([("acb.player", level)] if in_session else [])
-    for event in caught(caplog):
-        assert event.name == "player.gone"
-        assert event.who == Who(4, "192.0.2.7:3074", "testplayer1", 65536)
-        assert dict(event.fields) == {"reason": reason, "ended": (1,), "left": ()}
-        assert f"is gone, {reason}" in str(event)
+    shown = [(r.name, r.levelno) for r in caplog.records if r.name != "acb.matchmaking"]
+    # Without a session it is no warning, whatever the reason.
+    assert shown == [("acb.player", level if in_session else logging.INFO)]
+    [event] = caught(caplog, "player.offline")
+    assert event.who == Who(4, "192.0.2.7:3074", "testplayer1", 65536)
+    ended = (1,) if in_session else ()
+    assert dict(event.fields) == {"reason": reason, "ended": ended, "left": ()}
+    assert f"is offline, {reason}" in str(event)
 
 
 # What stops a start

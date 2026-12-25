@@ -35,12 +35,16 @@ PROPERTIES = {3: 2, 4: 0, 0x64: 9, 0x65: 7, 0x66: 0, 0x67: 1, 0x6B: 1, 0x6C: 4, 
 class Console:
     """One connection of a registered player, and what the server pushed to it."""
 
-    def __init__(self, lobby: "Lobby", number: int) -> None:
+    def __init__(self, lobby: "Lobby", number: int, connection: int = 0) -> None:
         self._lobby = lobby
         name = f"testplayer{number}"
         self.principal = lobby.database.players.principal_for(name)
         self.caller = Caller(
-            (f"192.0.2.{number}", 3074), Session(v1_00.BUILD), self.principal, name
+            (f"192.0.2.{number}", 3074),
+            Session(v1_00.BUILD),
+            self.principal,
+            name,
+            connection=connection,
         )
         self.pushed: list[ServerRequest] = []
         self.caller.push = self._push

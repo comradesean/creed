@@ -15,6 +15,7 @@ from acb.game import (
     TooManyProperties,
     UnknownSession,
 )
+from acb.log import EventLog
 from acb.messages import Moment, Url
 from acb.messages.common import SessionAttribute
 from acb.messages.game_session import (
@@ -48,7 +49,7 @@ from acb.messages.game_session import (
 from acb.services.caller import Caller
 from acb.services.dispatcher import ACCESS_DENIED, CallRefused, Service, handles
 
-_log = logging.getLogger("acb.services")
+_log = EventLog("matchmaking")
 
 # docs/rmc.md, "Result codes".
 _INVALID_SESSION_KEY = 0x80120003
@@ -97,14 +98,21 @@ class GameSessionService(Service):
             SessionAttribute.OPAQUE_CALLER_VALUE_2
         )
         if build is None:
-            _log.warning("%s creates a session that nobody finds: its build is unknown", caller)
+            _log.warning(
+                "session.build_unknown",
+                "nobody finds session {session}: the build of its host is unknown",
+                who=caller.who,
+                session=session.key.session_id,
+            )
         elif marker != build.session_marker:
             _log.warning(
-                "%s creates a session with marker %s, but build %s has %d",
-                caller,
-                marker,
-                build.name,
-                build.session_marker,
+                "session.marker_unexpected",
+                "session {session} has marker {marker}, but build {build} has {expected}",
+                who=caller.who,
+                session=session.key.session_id,
+                marker=marker,
+                build=build.name,
+                expected=build.session_marker,
             )
         return CreateSessionReply(key=session.key)
 
@@ -141,7 +149,15 @@ class GameSessionService(Service):
         found = self._matchmaking.search(
             caller.principal, caller.session.build, request.query_mode, request.parameters
         )
-        _log.debug("%s searched and found %d sessions", caller, len(found))
+        if _log.enabled(logging.DEBUG):
+            wanted = {each.id: each.value for each in request.parameters}
+            _log.debug(
+                "session.searched",
+                "searched for mode {mode} and found {found} sessions",
+                who=caller.who,
+                mode=wanted.get(SessionAttribute.GAME_MODE),
+                found=len(found),
+            )
         return SearchSessionsReply(sessions=[session.result() for session in found])
 
     @handles(AddParticipants)
@@ -169,7 +185,11 @@ class GameSessionService(Service):
             raise CallRefused(ACCESS_DENIED)
         urls = [self._correct_port(url) for url in request.urls]
         if self._sessions.publish(caller.principal, urls) is None:
-            _log.warning("%s publishes addresses, but has no session to take them", caller)
+            _log.warning(
+                "addresses.dropped",
+                "publishes addresses, but has no session to take them",
+                who=caller.who,
+            )
         return RegisterUrlsReply()
 
     @handles(SendInvitation)

@@ -3,14 +3,13 @@
 All of it is inferred: no 1.0 program sends these calls (see `acb.messages.game_session`).
 """
 
-import logging
-
 from acb.game.players import OnlinePlayers
+from acb.log import EventLog
 from acb.messages import Moment
 from acb.messages.common import SessionKey
 from acb.messages.game_session import Invitation
 
-_log = logging.getLogger("acb.game")
+_log = EventLog("matchmaking")
 
 _KEPT = 20  # for each recipient
 
@@ -34,7 +33,13 @@ class Invitations:
             waiting.append(invitation)
             del waiting[:-_KEPT]
         if offline:
-            _log.info("%d players are not online and are not invited", offline)
+            _log.info(
+                "invitation.recipients_offline",
+                "{count} players are not online and are not invited to session {session}",
+                principal=sender,
+                session=key.session_id,
+                count=offline,
+            )
 
     def received(
         self, principal: int, session_type: int, offset: int, size: int

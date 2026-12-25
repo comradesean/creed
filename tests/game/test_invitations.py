@@ -1,6 +1,9 @@
 """Invitations wait for their recipient to ask."""
 
+import logging
+
 import pytest
+from server_log import caught
 
 from acb.game import Invitations, OnlinePlayer, OnlinePlayers
 from acb.messages import Moment, Url
@@ -62,6 +65,19 @@ def test_a_recipient_who_is_offline_gets_none(invitations: Invitations) -> None:
     invitations.send(SENDER, KEY, [OFFLINE, RECIPIENT], "join", Moment(1))
     assert invitations.received(OFFLINE, 0, 0, 0) == []
     assert messages(invitations) == ["join"]
+
+
+def test_all_who_are_offline_are_counted_in_one_event(
+    invitations: Invitations, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, "acb")
+    offline = list(range(OFFLINE, OFFLINE + 63))
+    invitations.send(SENDER, KEY, [RECIPIENT, *offline], "a private message", Moment(1))
+    [event] = caught(caplog)
+    assert event.name == "invitation.recipients_offline"
+    assert dict(event.fields) == {"principal": SENDER, "session": 42, "count": 63}
+    assert caplog.records[0].levelno == logging.INFO
+    assert "private" not in str(event)
 
 
 def test_a_recipient_named_twice_gets_one(invitations: Invitations) -> None:

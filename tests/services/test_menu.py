@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from server_log import caught
 
 from acb.builds import v1_00
 from acb.formats.npticket import NpTicket, Signature
@@ -232,6 +233,19 @@ def test_a_name_no_player_can_have_is_refused(
     assert not menu.issued
     assert (menu.caller.principal, menu.caller.name) == (0, "")
     assert not name or name not in caplog.text
+    refused = caught(caplog, "player.name_refused")
+    assert [dict(event.fields) for event in refused] == [{"length": len(name)}] * 2
+    assert not name or repr(name)[1:-1] not in "".join(repr(event) for event in refused)
+
+
+def test_a_login_is_logged(menu: Menu, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG, "acb")
+    principal = menu.sign_in()
+    [event] = caught(caplog, "player.signed_in")
+    assert event.who == menu.caller.who
+    assert event.who.player == "testplayer1"
+    assert dict(event.fields) == {"signed_in_as": principal}
+    assert "ticket 1" not in caplog.text
 
 
 def test_a_name_of_sixteen_characters_is_accepted(menu: Menu) -> None:
@@ -250,13 +264,17 @@ def test_a_ticket_for_the_caller(menu: Menu) -> None:
     assert len(menu.issued) == 3
 
 
-def test_no_ticket_for_somebody_else_or_before_the_login(menu: Menu) -> None:
+def test_no_ticket_for_somebody_else_or_before_the_login(
+    menu: Menu, caplog: pytest.LogCaptureFixture
+) -> None:
     for source in 0, 65536:
         assert menu.refusal(RequestTicket(source_principal=source, target_principal=4096)) == DENIED
     principal = menu.sign_in()
     other = RequestTicket(source_principal=principal + 1, target_principal=4096)
     assert menu.refusal(other) == DENIED
     assert len(menu.issued) == 1  # that of the login
+    refused = caught(caplog, "player.ticket_refused")
+    assert [event.fields["source"] for event in refused] == [0, 65536, principal + 1]
 
 
 # Secure
@@ -308,7 +326,10 @@ def test_connection_ids_are_random(menu: Menu) -> None:
     assert 0 not in ids
 
 
-def test_a_registration_makes_the_player_known(menu: Menu) -> None:
+def test_a_registration_makes_the_player_known(
+    menu: Menu, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, "acb.player")
     principal = menu.sign_in()
     second = Url.parse("prudp:/address=192.168.1.101;port=1")
     reply = menu.ask(Register(urls=[Url.parse(CLIENT_URL), second]), RegisterReply)
@@ -317,14 +338,23 @@ def test_a_registration_makes_the_player_known(menu: Menu) -> None:
     assert (player.principal, player.name) == (principal, "testplayer1")
     assert player.urls == [Url.parse(CLIENT_URL), second]
     assert player.public_url == reply.public_url
+    signed_in, online, registered = caught(caplog)
+    assert (signed_in.name, online.name) == ("player.signed_in", "player.online")
+    assert online.who == registered.who == menu.caller.who
+    assert registered.name == "player.registered"
+    assert dict(registered.fields) == {"connection_id": reply.connection_id}
+    assert "192.168.1" not in caplog.text + repr(online) + repr(registered)
 
 
-def test_a_registration_without_a_player(menu: Menu) -> None:
+def test_a_registration_without_a_player(menu: Menu, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, "acb.player")
     assert menu.caller.principal == 0
     request = RegisterEx(urls=[Url.parse(CLIENT_URL)], login_data=login_data())
     reply = menu.ask(request, RegisterExReply)
     assert menu.caller.player is None
     assert menu.matchmaking.players.find(0) is None
+    assert caught(caplog, "player.registered")
+    assert not caught(caplog, "player.online")
 
     menu.sign_in()
     known = menu.ask(request, RegisterExReply)
@@ -378,28 +408,33 @@ def register(menu: Menu, login: AnyValue) -> None:
 def test_the_result_of_the_ticket_check_is_logged(
     menu: Menu, caplog: pytest.LogCaptureFixture, result: Signature, admitted: bool
 ) -> None:
-    caplog.set_level(logging.DEBUG, "acb.services")
+    caplog.set_level(logging.DEBUG, "acb.player")
     menu.checker.result, menu.checker.admitted = result, admitted
     register(menu, login_data())
     assert menu.checker.checked == 1
-    [record] = [r for r in caplog.records if "signature" in r.getMessage()]
-    assert f"signature: {result}" in record.getMessage()
-    assert ("refused" in record.getMessage()) == (not admitted)
-    assert "expired" not in caplog.text
-    assert "another name" not in caplog.text
+    [event] = caught(caplog, "player.psn_ticket_checked")
+    assert dict(event.fields) == {"signature": str(result), "admitted": admitted}
+    assert f"signature: {result}" in str(event)
+    [record] = [r for r in caplog.records if r.msg is event]
+    suspicious = not admitted or result in (Signature.INVALID, Signature.UNSIGNED)
+    assert record.levelno == (logging.WARNING if suspicious else logging.INFO)
+    assert not caught(caplog, "player.psn_ticket_expired")
+    assert not caught(caplog, "player.psn_ticket_of_another")
 
 
 def test_an_expired_ticket_is_logged(menu: Menu, caplog: pytest.LogCaptureFixture) -> None:
     register(menu, login_data(expires=datetime.now(UTC) + timedelta(minutes=5)))
-    assert "expired" not in caplog.text
+    assert not caught(caplog, "player.psn_ticket_expired")
     register(menu, login_data(expires=datetime.now(UTC) - timedelta(minutes=5)))
-    assert "expired" in caplog.text
+    assert len(caught(caplog, "player.psn_ticket_expired")) == 1
 
 
 def test_a_ticket_of_somebody_else_is_logged(menu: Menu, caplog: pytest.LogCaptureFixture) -> None:
     register(menu, login_data("testplayer2"))
-    assert "another name" in caplog.text
-    assert "testplayer2" not in caplog.text  # it is in the body of the call
+    [event] = caught(caplog, "player.psn_ticket_of_another")
+    assert event.who is not None and event.who.player == "testplayer1"
+    logged = caplog.text + "".join(repr(each) for each in caught(caplog))
+    assert "testplayer2" not in logged  # it is in the body of the call
 
 
 @pytest.mark.parametrize("name", ["", "testplayer1234567", "test\x1bplayer"])
@@ -408,7 +443,9 @@ def test_a_ticket_with_an_impossible_name_is_refused(
 ) -> None:
     register(menu, login_data(name))
     assert menu.checker.checked == 0
-    assert "refused" in caplog.text
+    [event] = caught(caplog, "player.psn_ticket_refused")
+    assert not event.fields
+    assert not name or name not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -419,22 +456,32 @@ def test_registration_without_a_readable_ticket(
 ) -> None:
     register(menu, login)
     assert menu.checker.checked == 0
-    assert f"{len(login.contents)} bytes" in caplog.text
+    known = login.class_name == "SonyNPTicket"
+    name = "player.psn_ticket_unreadable" if known else "player.no_psn_ticket"
+    [event] = caught(caplog, name)
+    assert dict(event.fields) == {"size": len(login.contents)}
+    assert f"{len(login.contents)} bytes" in str(event)
 
 
 # The settings archive
 
 
 @pytest.mark.parametrize("name", [ARCHIVE, ARCHIVE.lower()])
-def test_the_listed_size_is_what_is_served(menu: Menu, name: str) -> None:
+def test_the_listed_size_is_what_is_served(
+    menu: Menu, caplog: pytest.LogCaptureFixture, name: str
+) -> None:
+    caplog.set_level(logging.DEBUG, "acb")
     listing = menu.ask(
         GetFileListOnGameStorage(max_elements=50, name=name), GetFileListOnGameStorageReply
     )
     assert listing.files == [GameFile(name=name, size=len(CONTENTS))]
     assert menu.caller.session.build is v1_00.BUILD
     menu.caller.session.build = None
+    assert not caught(caplog, "settings.downloaded")
     item = menu.ask(GetItem(name=name), GetItemReply)
     assert item == GetItemReply(contents=CONTENTS, success=True)
+    [event] = caught(caplog, "settings.downloaded")
+    assert dict(event.fields) == {"build": v1_00.BUILD.name}
     assert menu.caller.session.build is v1_00.BUILD
 
 
@@ -460,17 +507,22 @@ def test_an_unknown_settings_archive(menu: Menu, caplog: pytest.LogCaptureFixtur
 
 def assert_an_error_names(caplog: pytest.LogCaptureFixture, name: str) -> None:
     [record] = [r for r in caplog.records if r.levelno == logging.ERROR]
-    assert name in record.getMessage()
+    [event] = caught(caplog, "settings.archive_missing")
+    assert record.msg is event
+    assert event.fields["file"] == name
+    assert name in str(event)
 
 
 @pytest.mark.parametrize("name", ["", "other.cxb", "gamesettings_x.txt", "../secrets"])
-def test_any_other_file_is_empty(menu: Menu, name: str) -> None:
+def test_any_other_file_is_empty(menu: Menu, caplog: pytest.LogCaptureFixture, name: str) -> None:
     menu.caller.session.build = v1_00.BUILD
     listing = menu.ask(
         GetFileListOnGameStorage(max_elements=50, name=name), GetFileListOnGameStorageReply
     )
     assert listing.files == [GameFile(name=name, size=0)]
     assert menu.ask(GetItem(name=name), GetItemReply) == GetItemReply(contents=b"", success=True)
+    unknown = caught(caplog, "settings.file_unknown")
+    assert [event.fields["file"] for event in unknown] == [name, name]
     assert menu.caller.session.build is v1_00.BUILD
 
 
@@ -659,17 +711,19 @@ def submission() -> SendPlayerStats:
 def test_statistics_after_a_match_are_accepted_and_not_kept(
     menu: Menu, caplog: pytest.LogCaptureFixture
 ) -> None:
-    caplog.set_level(logging.INFO, "acb.services")
+    caplog.set_level(logging.INFO, "acb.player")
     principal = menu.sign_in()
     before = menu.database.statistics.of(principal)
     caplog.clear()
     assert menu.ask(submission(), SendPlayerStatsReply) == SendPlayerStatsReply()
     assert menu.database.statistics.of(principal) == before
-    [record] = caplog.records
-    assert record.levelno == logging.INFO
-    assert "(testplayer1) sent 2 statistics with 3 parts" in record.getMessage()
-    assert "not kept until step 4" in record.getMessage()
-    assert "4711" not in caplog.text
+    [event] = caught(caplog, "statistics.dropped")
+    [record] = [r for r in caplog.records if r.name == "acb.player"]
+    assert (record.msg, record.levelno) == (event, logging.INFO)
+    assert event.who is not None and event.who.player == "testplayer1"
+    assert dict(event.fields) == {"statistics": 2, "parts": 3}
+    assert "not kept until step 4" in str(event)
+    assert "4711" not in caplog.text + repr(event)
 
 
 @pytest.mark.parametrize("cut", [1, 40])
@@ -721,7 +775,8 @@ def test_the_whole_reply_has_a_limit(
         caplog.clear()
         assert menu.refusal(above) == DENIED
         assert not [r for r in caplog.records if r.levelno > logging.WARNING]
-        assert f"{count} parts" in caplog.text
+        [event] = caught(caplog, "statistics.too_many")
+        assert dict(event.fields) == {"parts": count}
 
 
 def test_identities(menu: Menu) -> None:

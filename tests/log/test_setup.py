@@ -15,8 +15,6 @@ from acb.log import setup as log_setup
 from acb.log.writer import Writer
 
 LOGGERS = ["acb", "asyncio", *(f"acb.{area}" for area in AREAS)]
-#: Those that the other modules still log with.
-OLD_LOGGERS = ["acb.app", "acb.capture", "acb.game", "acb.prudp", "acb.services"]
 
 
 @pytest.fixture(autouse=True)
@@ -36,7 +34,7 @@ def names(folder: Path) -> list[str]:
 
 
 def state() -> list[tuple[int, bool, list[logging.Handler]]]:
-    loggers = [logging.getLogger(name) for name in LOGGERS + OLD_LOGGERS]
+    loggers = [logging.getLogger(name) for name in LOGGERS]
     return [(logger.level, logger.propagate, list(logger.handlers)) for logger in loggers]
 
 
@@ -105,18 +103,16 @@ def test_off_for_both_ends_at_the_first_check(tmp_path: Path) -> None:
     start_logging(tmp_path, settings(Levels(OFF), Levels(OFF)))
     for area in AREAS:
         assert not EventLog(area).enabled(logging.ERROR)
-    for name in ("asyncio", *OLD_LOGGERS):
-        assert not logging.getLogger(name).isEnabledFor(logging.CRITICAL)
+    assert not logging.getLogger("asyncio").isEnabledFor(logging.CRITICAL)
 
 
-@pytest.mark.parametrize("name", ["asyncio", *OLD_LOGGERS])
-def test_other_loggers_have_the_level_of_the_server(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str], name: str
+def test_asyncio_has_the_level_of_the_server(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     levels = Levels(logging.ERROR, {"server": logging.INFO})
     start_logging(tmp_path, settings(levels, levels))
-    logging.getLogger(name).debug("small")
-    logging.getLogger(name).info("login of %s", "test\nplayer\x1b[2J\u20ac")
+    logging.getLogger("asyncio").debug("small")
+    logging.getLogger("asyncio").info("login of %s", "test\nplayer\x1b[2J\u20ac")
     [entry] = entries(tmp_path)
     assert (entry["area"], entry["text"]) == ("server", "login of test\nplayer\x1b[2J\u20ac")
     [line] = capfd.readouterr().err.splitlines()
@@ -167,7 +163,8 @@ def test_a_logger_gets_back_what_it_had(tmp_path: Path, name: str) -> None:
         logger.setLevel(logging.CRITICAL)
         logger.propagate = False
         start_logging(tmp_path, LogSettings())
-        assert logger.level == logging.INFO
+        # "acb" stands for no area, so it keeps its level.
+        assert logger.level == (logging.CRITICAL if name == "acb" else logging.INFO)
         stop_logging()
         assert (logger.level, logger.propagate) == (logging.CRITICAL, False)
     finally:
@@ -242,7 +239,7 @@ def test_a_record_that_cannot_be_written_does_not_show_its_arguments(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     start_logging(tmp_path, LogSettings())
-    logging.getLogger("acb.services").info("%d", "testplayer1")
+    logging.getLogger("asyncio").info("%d", "testplayer1")
     [entry] = entries(tmp_path)
     assert entry["event"] == "log.unreadable"
     shown = capfd.readouterr().err

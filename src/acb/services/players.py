@@ -1,10 +1,10 @@
 """Protocols 0x6C and 0x53: the statistics and the PSN identities of players."""
 
-import logging
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import ClassVar
 
+from acb.log import EventLog
 from acb.messages import Moment
 from acb.messages.common import StatValue, VariantType
 from acb.messages.player_stats import (
@@ -23,7 +23,7 @@ from acb.services.caller import Caller
 from acb.services.dispatcher import ACCESS_DENIED, CallRefused, Service, handles
 from acb.storage import Database
 
-_log = logging.getLogger("acb.services")
+_log = EventLog("player")
 
 _EXPERIENCE = 1
 
@@ -60,7 +60,12 @@ class PlayersService(Service):
         # Without a name the request is about the caller.
         total = max(len(names), 1) * sum(len(query.parts) for query in queries)
         if total > _MOST_PARTS_IN_ALL:
-            _log.warning("%s asks for statistics of %d parts in all", caller, total)
+            _log.warning(
+                "statistics.too_many",
+                "asks for statistics of {parts} parts in all",
+                who=caller.who,
+                parts=total,
+            )
             raise CallRefused(ACCESS_DENIED)
         now = Moment.from_datetime(datetime.now(UTC))
         if not names:
@@ -73,10 +78,11 @@ class PlayersService(Service):
     def accept_statistics(self, request: SendPlayerStats, caller: Caller) -> SendPlayerStatsReply:
         """Accepted and dropped: step 4 of the rewrite stores them."""
         _log.info(
-            "%s sent %d statistics with %d parts after a match, not kept until step 4",
-            caller,
-            len(request.statistics),
-            sum(len(each.parts) for each in request.statistics),
+            "statistics.dropped",
+            "sent {statistics} statistics with {parts} parts after a match, not kept until step 4",
+            who=caller.who,
+            statistics=len(request.statistics),
+            parts=sum(len(each.parts) for each in request.statistics),
         )
         return SendPlayerStatsReply()
 

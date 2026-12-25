@@ -22,7 +22,6 @@ from acb.log import stop_logging
 from acb.messages.game_session import SessionSearchResult
 from acb.messages.nat_traversal import InitiateProbe
 from acb.prudp import Transport
-from acb.services import Caller
 from acb.services.nat_traversal import NatTraversalService
 from acb.sim import client as client_module
 from acb.sim.client import ScenarioFailed
@@ -258,12 +257,10 @@ HOST, GUEST, THIRD = 65536, 65537, 65538  # in the order in which they sign in
 def test_a_probe_that_nobody_should_get_fails_the_scenario(
     config: Config, monkeypatch: pytest.MonkeyPatch, told: tuple[int, ...], surprised: str
 ) -> None:
-    def introduce(
-        self: NatTraversalService, probe: InitiateProbe, principal: int, caller: Caller
-    ) -> None:
+    def introduce(self: NatTraversalService, probe: InitiateProbe, principal: int) -> bool | None:
         assert principal == HOST
-        for each in told:
-            original(self, probe, each, caller)
+        sent = [original(self, probe, each) for each in told]
+        return all(sent)
 
     original = NatTraversalService._introduce
     monkeypatch.setattr(NatTraversalService, "_introduce", introduce)

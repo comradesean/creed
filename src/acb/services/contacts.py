@@ -1,6 +1,7 @@
 """Protocol 0x72: which contacts are in a session, so that the lobby can offer to join them."""
 
 from acb.game import Matchmaking
+from acb.log import EventLog
 from acb.messages.contacts import (
     ContactSession,
     RetrieveGameSessionFromContact,
@@ -9,6 +10,8 @@ from acb.messages.contacts import (
 from acb.services.caller import Caller
 from acb.services.dispatcher import ACCESS_DENIED, CallRefused, Service, handles
 from acb.storage import Players
+
+_log = EventLog("matchmaking")
 
 _MOST_NAMES = 256  # as in the Go server
 
@@ -26,9 +29,16 @@ class ContactsService(Service):
         if len(request.names) > _MOST_NAMES:
             raise CallRefused(ACCESS_DENIED)
         found = (self._contact(name, caller) for name in dict.fromkeys(request.names))
-        return RetrieveGameSessionFromContactReply(
-            contacts=[contact for contact in found if contact is not None]
+        contacts = [contact for contact in found if contact is not None]
+        # Who somebody's friends are is nobody's business.
+        _log.debug(
+            "contacts.looked_up",
+            "asked for the sessions of {names} contacts and got {found}",
+            who=caller.who,
+            names=len(request.names),
+            found=len(contacts),
         )
+        return RetrieveGameSessionFromContactReply(contacts=contacts)
 
     def _contact(self, name: str, caller: Caller) -> ContactSession | None:
         principal = self._players.principal_of(name)

@@ -29,7 +29,7 @@ class Matchmaking:
 
     def arrive(self, player: OnlinePlayer) -> Departure:
         """A player registered. What it was in before belongs to a game that is gone."""
-        gone = self.sessions.drop(player.principal)
+        gone = self.sessions.drop(player.principal, "registered again")
         self._streaks.forget(player.principal)
         self.players.add(player)
         return gone

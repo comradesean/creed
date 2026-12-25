@@ -3,10 +3,10 @@
 The name of the archive is what tells the versions of the game apart.
 """
 
-import logging
 from collections.abc import Mapping
 
 from acb.builds.all import build_for_archive
+from acb.log import EventLog
 from acb.messages.game_info import (
     GameFile,
     GetFileListOnGameStorage,
@@ -16,7 +16,7 @@ from acb.messages.persistent_store import GetItem, GetItemReply
 from acb.services.caller import Caller
 from acb.services.dispatcher import ACCESS_DENIED, CallRefused, Service, handles
 
-_log = logging.getLogger("acb.services")
+_log = EventLog("player")
 
 
 class SettingsService(Service):
@@ -39,17 +39,35 @@ class SettingsService(Service):
         contents = self._find(request.name, caller)
         if contents is None and _is_settings_archive(request.name):
             raise CallRefused(ACCESS_DENIED)
+        if contents is not None:
+            build = caller.session.build
+            _log.debug(
+                "settings.downloaded",
+                "downloads the settings archive of build {build}",
+                who=caller.who,
+                build=build.name if build else None,
+            )
         return GetItemReply(contents=contents or b"", success=True)
 
     def _find(self, name: str, caller: Caller) -> bytes | None:
         """The archive of this name, if it is one. It also says which version the caller is."""
         if not _is_settings_archive(name):
-            _log.warning("%s asks for the unknown file %r", caller, name)
+            _log.warning(
+                "settings.file_unknown",
+                "asks for the unknown file {file!r}",
+                who=caller.who,
+                file=name,
+            )
             return None
         caller.session.build = build_for_archive(name)
         contents = self._archives.get(name.lower())
         if contents is None:
-            _log.error("%s asks for the settings archive %r, which is not here", caller, name)
+            _log.error(
+                "settings.archive_missing",
+                "asks for the settings archive {file!r}, which is not here",
+                who=caller.who,
+                file=name,
+            )
         return contents
 
 

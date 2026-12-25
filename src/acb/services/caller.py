@@ -50,10 +50,6 @@ class Caller:
             who = self._who = Who(self.connection, address, self.name, self.principal)
         return who
 
-    def __str__(self) -> str:
-        who = f" ({self.name or self.principal})" if self.principal else ""
-        return f"{self.address[0]}:{self.address[1]}{who}"
-
 
 def is_player_name(name: str) -> bool:
     """Whether a player may have this name. It reaches the logs and the database."""

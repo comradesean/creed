@@ -27,11 +27,8 @@ LEVELS: Mapping[str, int] = MappingProxyType(
 #: Each logger and the area whose level it has. asyncio reports what goes wrong in callbacks
 #: and tasks on its own.
 _LOGGERS = {f"acb.{area}": area for area in AREAS} | {"asyncio": "server"}
-# Bridge: loggers without an area, such as acb.prudp, take their level from here. It goes
-# once every module logs through an `EventLog`.
-_LOGGERS["acb"] = "server"
 
-#: Those that get the writer. The other loggers pass their records on to "acb".
+#: Those that get the writer. Those of the areas pass their records on to "acb".
 _TOP = ("acb", "asyncio")
 
 #: How many seconds the writer has to finish.

@@ -2,7 +2,6 @@
 
 import asyncio
 import errno
-import logging
 import os
 import signal
 import sys
@@ -29,6 +28,7 @@ from acb.rmc import ServerRequest
 from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
 from acb.services.account import AccountService
 from acb.services.dispatcher import encode_call
+from acb.services.secure import log_offline
 from acb.storage import Database, Players, StorageError
 from acb.web import PATH, HttpListener, Route, online_config, online_config_route
 
@@ -41,7 +41,6 @@ _MOST_WAITING = 1024
 _QUIET_ENDS = ("disconnected", "the server stopped")
 
 _log = EventLog("server")
-_players = EventLog("player")
 
 
 class StartError(Exception):
@@ -453,20 +452,13 @@ class _Calls:
             self._depart(caller.player, connection, reason)
 
     def _depart(self, player: OnlinePlayer, connection: Connection, reason: str) -> None:
-        """Most ends cost nobody a session, and those are not logged: a warning for each would
-        hide the ones that matter."""
+        """The end of a registration that a newer one replaced was told when that came."""
+        if not self._matchmaking.players.has(player):
+            return
         gone = self._matchmaking.depart(player)
-        if gone.ended or gone.left:
-            _players.log(
-                logging.INFO if reason in _QUIET_ENDS else logging.WARNING,
-                "player.gone",
-                "is gone, {reason}: sessions ended {ended}, left {left}",
-                # The connection may have signed in as somebody else since.
-                who=replace(connection.who, player=player.name, principal=player.principal),
-                reason=reason,
-                ended=gone.ended,
-                left=gone.left,
-            )
+        # The connection may have signed in as somebody else since.
+        who = replace(connection.who, player=player.name, principal=player.principal)
+        log_offline(who, reason, gone, quiet=reason in _QUIET_ENDS)
 
 
 async def serve(config: Config) -> None:

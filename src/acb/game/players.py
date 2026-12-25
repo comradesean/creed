@@ -16,6 +16,7 @@ class OnlinePlayer:
     urls: list[Url]  # as registered, with the port corrected
     public_url: Url
     push: Callable[[InitiateProbe], bool]  # sends to the player; whether that was possible
+    connection: int = 0  # the number of the one it came on, for the log
 
 
 class OnlinePlayers:
@@ -35,10 +36,14 @@ class OnlinePlayers:
     def remove(self, player: OnlinePlayer) -> bool:
         """Whether the principal is now offline. A registration that was replaced or removed
         before changes nothing."""
-        if self._registrations.get(player.principal) is not player:
+        if not self.has(player):
             return False
         del self._registrations[player.principal]
         return True
+
+    def has(self, player: OnlinePlayer) -> bool:
+        """Whether this registration still counts: it has neither ended nor been replaced."""
+        return self._registrations.get(player.principal) is player
 
     def find(self, principal: int) -> OnlinePlayer | None:
         return self._registrations.get(principal)

@@ -5,6 +5,7 @@ from dataclasses import replace
 
 import pytest
 from consoles import PROPERTIES, Console, Lobby, add, create, listed, match, messages
+from server_log import caught
 
 from acb.builds import GameBuild, v1_00
 from acb.messages import Moment, Url, game_session
@@ -319,8 +320,10 @@ def test_addresses_without_a_session(lobby: Lobby, caplog: pytest.LogCaptureFixt
     match(lobby)
     reply = lobby.guest.ask(RegisterUrls(urls=[PUBLISHED]), RegisterUrlsReply)
     assert reply == RegisterUrlsReply()
-    assert len(messages(caplog, logging.WARNING)) == 1
-    assert "192.0.2.50" not in caplog.text
+    [event] = caught(caplog, "addresses.dropped")
+    assert messages(caplog, logging.WARNING) == [str(event)]
+    assert event.who == lobby.guest.caller.who
+    assert "192.0.2.50" not in caplog.text + repr(event)
     [session] = lobby.matchmaking.sessions
     assert session.host == lobby.host.principal
     assert PUBLISHED not in session.urls
@@ -379,12 +382,18 @@ def test_the_life_of_a_session_is_logged(lobby: Lobby, caplog: pytest.LogCapture
     lobby.host.ask(RegisterUrls(urls=[PUBLISHED]), RegisterUrlsReply)
     lobby.host.ask(LeaveSession(key=key), LeaveSessionReply)
     host, guest = lobby.host.principal, lobby.guest.principal
-    assert messages(caplog, logging.INFO) == [
-        f"session 1 (mode 4, type 1) created by player {host}",
-        f"session 1 (mode 4, type 1) taken over by player {guest}",
-        f"session 1 (mode 4, type 1) taken over by player {host}",
-        "session 1 (mode 4, type 1) ended",
+    shown = [(e.name, e.fields["session"], e.fields.get("principal")) for e in caught(caplog)]
+    assert shown == [
+        ("session.created", 1, host),
+        ("session.joined", 1, host),
+        ("session.taken_over", 1, guest),
+        ("session.left", 1, guest),
+        ("session.taken_over", 1, host),
+        ("session.left", 1, host),
+        ("session.ended", 1, None),
     ]
+    named = [e for e in caught(caplog) if "mode" in e.fields]
+    assert [(e.fields["mode"], e.fields["type"]) for e in named] == [(4, 1)] * 4
     assert messages(caplog, logging.WARNING) == []
 
 
@@ -394,17 +403,40 @@ def test_a_new_session_logs_the_end_of_the_old_one(
     create(lobby.host)
     caplog.set_level(logging.INFO, "acb")
     create(lobby.host, {0x6C: 12})
-    assert messages(caplog, logging.INFO) == [
-        "session 1 (mode 4, type 1) ended",
-        f"session 2 (mode 12, type 1) created by player {lobby.host.principal}",
-    ]
+    assert messages(caplog, logging.WARNING) == []
+    left, ended, created = caught(caplog)
+    assert (left.name, left.fields["session"]) == ("session.left", 1)
+    assert dict(ended.fields) == {
+        "session": 1,
+        "mode": 4,
+        "type": 1,
+        "reason": "its last player went",
+    }
+    assert ended.name == "session.ended"
+    assert dict(created.fields) == {
+        "principal": lobby.host.principal,
+        "session": 2,
+        "mode": 12,
+        "type": 1,
+    }
+    assert created.name == "session.created"
 
 
 def test_a_search_is_logged(lobby: Lobby, caplog: pytest.LogCaptureFixture) -> None:
     create(lobby.host)
     caplog.set_level(logging.DEBUG, "acb")
     search(lobby.guest)
-    assert any("found 1 sessions" in text for text in messages(caplog, logging.DEBUG))
+    search(lobby.host)  # it does not find its own
+    request = SearchSessions(type_id=1, query_mode=1, parameters=[])
+    lobby.guest.ask(request, SearchSessionsReply)
+    searched = caught(caplog, "session.searched")
+    assert [dict(event.fields) for event in searched] == [
+        {"mode": 4, "found": 1},
+        {"mode": 4, "found": 0},
+        {"mode": None, "found": 1},
+    ]
+    assert searched[0].who == lobby.guest.caller.who
+    assert {r.levelno for r in caplog.records if r.msg in searched} == {logging.DEBUG}
     assert messages(caplog, logging.INFO) == []
 
 
@@ -426,3 +458,42 @@ def test_a_session_that_others_may_not_find_is_a_warning(
     request = CreateSession(type_id=1, properties=listed(properties))
     lobby.host.ask(request, CreateSessionReply)
     assert len(messages(caplog, logging.WARNING)) == warnings
+    name = "session.marker_unexpected" if known else "session.build_unknown"
+    found = caught(caplog, name)
+    assert len(found) == warnings
+    for event in found:
+        assert event.fields["session"] == 1
+        assert event.who == lobby.host.caller.who
+        if known:
+            build = v1_00.BUILD
+            assert event.fields["marker"] == marker
+            assert (event.fields["build"], event.fields["expected"]) == (
+                build.name,
+                build.session_marker,
+            )
+
+
+def test_the_contents_of_calls_are_not_logged(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The values of properties, addresses, and what a player wrote."""
+    caplog.set_level(logging.DEBUG, "acb")
+    key = create(lobby.host, {0x64: 471101, 0x65: 471102})
+    lobby.host.ask(UpdateSession(key=key, properties=listed({0x65: 471103})), UpdateSessionReply)
+    parameters = listed(SEARCH | {0x64: 471104})
+    request = SearchSessions(type_id=1, query_mode=1, parameters=parameters)
+    lobby.guest.ask(request, SearchSessionsReply)
+    lobby.host.ask(RegisterUrls(urls=[PUBLISHED]), RegisterUrlsReply)
+    recipients = [lobby.guest.principal, 70000]
+    invite = SendInvitation(key=key, recipients=recipients, message="hunter2")
+    lobby.host.ask(invite, SendInvitationReply)
+    names = {event.name for event in caught(caplog)}
+    assert names >= {
+        "session.created",
+        "session.updated",
+        "session.searched",
+        "invitation.recipients_offline",
+    }
+    logged = caplog.text + "".join(repr(event) for event in caught(caplog))
+    for private in ("4711", "192.0.2.50", "hunter2"):
+        assert private not in logged

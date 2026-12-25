@@ -4,6 +4,7 @@ import logging
 from dataclasses import replace
 
 import pytest
+from server_log import caught
 
 from acb.builds import v1_00
 from acb.game import (
@@ -14,8 +15,10 @@ from acb.game import (
     OnlinePlayers,
     SessionFull,
     Sessions,
+    TooManyProperties,
     UnknownSession,
 )
+from acb.log import Event
 from acb.messages import Url
 from acb.messages.common import SessionAttribute, SessionKey, SessionProperty
 
@@ -96,6 +99,10 @@ def counts(session: GameSession) -> tuple[int, int]:
 
 def warnings(caplog: pytest.LogCaptureFixture) -> int:
     return sum(record.levelno == logging.WARNING for record in caplog.records)
+
+
+def told(event: Event, *names: str) -> tuple[object, ...]:
+    return tuple(event.fields[name] for name in names)
 
 
 def test_the_life_of_a_match(game: Game) -> None:
@@ -304,8 +311,20 @@ def test_one_call_logs_one_line(game: Game, caplog: pytest.LogCaptureFixture) ->
     session = game.create(properties=PROPERTIES | {3: 0})
     game.sessions.add(session.key, HOST, [HOST, OFFLINE, OFFLINE + 1], [OFFLINE + 2])
     [record] = caplog.records
-    assert "3 players are not online" in record.getMessage()
-    assert "1 of 0 public, 0 of 0 private" in record.getMessage()
+    [event] = caught(caplog, "session.joined")
+    assert record.levelno == logging.WARNING
+    assert dict(event.fields) == {
+        "principal": HOST,
+        "session": 1,
+        "principals": (HOST,),
+        "offline": 3,
+        "public": 1,
+        "public_slots": 0,
+        "private": 0,
+        "private_slots": 0,
+    }
+    assert "3 not online" in str(event)
+    assert "1 of 0 public and 0 of 0 private" in str(event)
 
 
 def test_a_stranger_changes_nothing(game: Game) -> None:
@@ -360,6 +379,8 @@ def test_a_stranger_does_not_take_a_session_over(
     assert game.sessions.migrate(session.key, game.stranger) == session.key
     assert (session.host, session.urls) == (HOST, before)
     assert warnings(caplog) == 1
+    [event] = caught(caplog, "session.not_taken_over")
+    assert told(event, "principal", "session") == (STRANGER, 1)
 
 
 def test_a_host_that_goes_leaves_the_session_to_the_others(game: Game) -> None:
@@ -459,7 +480,9 @@ def test_a_session_waits_5_minutes_for_a_host(
     assert list(game.sessions) == []
     [record] = caplog.records
     assert record.levelno == logging.INFO
-    assert "session 1 (mode 4, type 1) ended" in record.getMessage()
+    [event] = caught(caplog, "session.ended")
+    assert told(event, "session", "mode", "type") == (1, 4, 1)
+    assert event.fields["reason"] == "nobody took it over"
     game.sessions.tick()
     game.sessions.leave(session.key, GUEST)
     assert game.sessions.drop(GUEST) == Departure(ended=[], left=[])
@@ -526,9 +549,8 @@ def test_a_player_leaves_one_session_without_a_host(
     go(second, new)
     assert next(iter(game.sessions)) is new
     assert (new.host, new.public) == (None, [GUEST])
-    ended = [one.getMessage() for one in caplog.records if " ended" in one.getMessage()]
-    assert len(ended) == 1
-    assert ended[0].startswith("session 1 ")
+    [ended] = caught(caplog, "session.ended")
+    assert told(ended, "session", "reason") == (1, "its host left another one")
 
 
 @pytest.mark.parametrize("hosted", [0, 1])
@@ -647,3 +669,157 @@ def test_who_is_in_a_session(game: Game) -> None:
 
 def test_the_most_players_a_search_allows() -> None:
     assert SessionAttribute(0x6D) is SessionAttribute.MAX_CURRENT_SLOTS
+
+
+# The log
+
+
+@pytest.fixture
+def everything(caplog: pytest.LogCaptureFixture) -> pytest.LogCaptureFixture:
+    caplog.set_level(logging.DEBUG, "acb")
+    return caplog
+
+
+def test_the_log_of_a_match(game: Game, everything: pytest.LogCaptureFixture) -> None:
+    session = game.match()
+    game.sessions.migrate(session.key, game.guest)
+    game.sessions.leave(session.key, HOST)
+    game.sessions.leave(session.key, GUEST)
+    events = caught(everything)
+    assert [event.name for event in events] == [
+        "session.created",
+        "session.joined",
+        "session.joined",
+        "session.taken_over",
+        "session.left",
+        "session.left",
+        "session.ended",
+    ]
+    assert {event.fields["session"] for event in events} == {1}
+    assert {record.name for record in everything.records} == {"acb.matchmaking"}
+    assert {record.levelno for record in everything.records} == {logging.INFO}
+    assert all(event.who is None for event in events)
+    created, _, joined, taken_over, left, _, ended = events
+    assert dict(created.fields) == {"principal": HOST, "session": 1, "mode": 4, "type": 1}
+    # Not the slots: they are properties, and only a warning needs them.
+    assert dict(joined.fields) == {
+        "principal": HOST,
+        "session": 1,
+        "principals": (GUEST,),
+        "public": 2,
+        "private": 0,
+    }
+    assert told(taken_over, "principal", "previous", "reason") == (GUEST, HOST, "asked to be host")
+    assert dict(left.fields) == {
+        "principal": HOST,
+        "session": 1,
+        "principals": (HOST,),
+        "reason": "asked to leave",
+        "waits": False,
+    }
+    assert dict(ended.fields) == {
+        "session": 1,
+        "mode": 4,
+        "type": 1,
+        "reason": "its last player went",
+    }
+
+
+@pytest.mark.parametrize("way", ["leave", "remove", "drop", "create", "migrate"])
+def test_the_log_of_a_host_that_goes(
+    game: Game, everything: pytest.LogCaptureFixture, way: str
+) -> None:
+    session = game.match()
+    other = game.create(game.stranger)
+    game.sessions.add(other.key, STRANGER, [HOST], [])
+    everything.clear()
+    actor = HOST
+    if way == "leave":
+        game.sessions.leave(session.key, HOST)
+        reason = "asked to leave"
+    elif way == "remove":
+        game.sessions.remove(session.key, GUEST, [HOST, HOST, OFFLINE])
+        actor, reason = GUEST, "removed by a player of the session"
+    elif way == "drop":
+        game.sessions.drop(HOST)
+        reason = "went offline"
+    elif way == "create":
+        game.create()
+        reason = "created another session"
+    else:
+        game.sessions.migrate(other.key, game.host)
+        reason = "took over another session"
+    [left] = [e for e in caught(everything, "session.left") if e.fields["session"] == 1]
+    assert told(left, "principal", "principals", "reason", "waits") == (
+        actor,
+        (HOST,),
+        reason,
+        True,
+    )
+    assert "waits for a new host" in str(left)
+
+    everything.clear()
+    game.sessions.publish(GUEST, [url(60)])
+    [taken_over] = caught(everything)
+    assert told(taken_over, "session", "principal", "previous", "reason") == (
+        1,
+        GUEST,
+        HOST,
+        "published its addresses",
+    )
+
+
+def test_what_changes_nothing_is_not_logged(
+    game: Game, everything: pytest.LogCaptureFixture
+) -> None:
+    session = game.match()
+    everything.clear()
+    game.sessions.leave(session.key, STRANGER)
+    game.sessions.remove(session.key, HOST, list(range(OFFLINE, OFFLINE + 64)))
+    game.sessions.add(session.key, HOST, [HOST, GUEST], [])  # both are in it
+    game.sessions.migrate(session.key, game.host)  # it hosts it already
+    game.sessions.publish(HOST, [url(50)])
+    assert everything.records == []
+
+
+def test_a_request_with_64_unknown_players_gives_one_event(
+    game: Game, everything: pytest.LogCaptureFixture
+) -> None:
+    session = game.match()
+    everything.clear()
+    game.sessions.add(session.key, HOST, list(range(OFFLINE, OFFLINE + 64)), [])
+    [record] = everything.records
+    assert record.levelno == logging.WARNING
+    [event] = caught(everything, "session.nobody_joined")
+    assert told(event, "principal", "session", "offline") == (HOST, 1, 64)
+    assert "principals" not in event.fields
+
+
+def test_an_update_is_logged_without_the_values(
+    game: Game, everything: pytest.LogCaptureFixture
+) -> None:
+    session = game.create()
+    everything.clear()
+    # The last is never stored, so nothing about it has changed.
+    game.sessions.update(session.key, HOST, listed({0x65: 471147, 0x6F: 471148, 0: 471149}))
+    [record] = everything.records
+    assert record.levelno == logging.DEBUG
+    [event] = caught(everything, "session.updated")
+    assert dict(event.fields) == {"principal": HOST, "session": 1, "properties": (0x65, 0x6F)}
+    assert "4711" not in repr(event) + str(event)
+
+
+def test_a_refused_change_is_not_logged_here(
+    game: Game, everything: pytest.LogCaptureFixture
+) -> None:
+    session = game.match()
+    everything.clear()
+    for change in (
+        lambda: game.sessions.update(session.key, STRANGER, []),
+        lambda: game.sessions.add(session.key, STRANGER, [STRANGER], []),
+        lambda: game.sessions.remove(session.key, STRANGER, [GUEST]),
+        lambda: game.create(properties=dict.fromkeys(range(1000, 1065), 0)),
+    ):
+        with pytest.raises((NotInSession, TooManyProperties)):
+            change()
+    assert everything.records == []

@@ -1,9 +1,11 @@
 """Which contacts are in a session (protocol 0x72)."""
 
+import logging
 from dataclasses import replace
 
 import pytest
 from consoles import Lobby
+from server_log import caught
 
 from acb.builds import GameBuild, v1_00
 from acb.game import GameSession
@@ -51,6 +53,19 @@ def test_friends_in_a_private_session(lobby: Lobby) -> None:
         )
         for console in (lobby.guest, lobby.host)
     ]
+
+
+def test_the_names_of_friends_are_not_logged(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture
+) -> None:
+    host(lobby)
+    caplog.set_level(logging.DEBUG, "acb")
+    ask(lobby, "testplayer1", "friend7", "friend8")
+    [event] = caught(caplog, "contacts.looked_up")
+    assert event.who == lobby.other.caller.who
+    assert dict(event.fields) == {"names": 3, "found": 1}
+    logged = caplog.text + "".join(repr(each) for each in caught(caplog))
+    assert "friend" not in logged and "testplayer1" not in logged
 
 
 def test_a_stranger_who_seats_a_host_does_not_hide_its_session(lobby: Lobby) -> None:

@@ -1,9 +1,9 @@
 """Protocol 0x0A: signing in, and the ticket for the secure port."""
 
-import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from acb.log import EventLog
 from acb.messages import Url
 from acb.messages.authentication import (
     Login,
@@ -17,7 +17,7 @@ from acb.services.caller import Caller, is_player_name
 from acb.services.dispatcher import ACCESS_DENIED, SUCCESS, CallRefused, Service, handles
 from acb.storage import Players
 
-_log = logging.getLogger("acb.services")
+_log = EventLog("player")
 
 _INVALID_USERNAME = 0x80030064  # RendezVous::InvalidUsername
 
@@ -76,11 +76,21 @@ class AuthenticationService(Service):
         elif is_player_name(name):
             principal = self._players.principal_for(name, starting_xp=self._starting_xp)
         else:
-            _log.warning("%s signs in with a name of %d characters", caller, len(name))
+            _log.warning(
+                "player.name_refused",
+                "signs in with a name of {length} characters that no player can have",
+                who=caller.who,
+                length=len(name),
+            )
             raise CallRefused(_INVALID_USERNAME)
         ticket = self._issue_ticket(principal, name, self._secure_server.principal)
         caller.principal, caller.name = principal, name
-        _log.info("%s signed in as principal %d", caller, principal)
+        _log.info(
+            "player.signed_in",
+            "signed in as principal {signed_in_as}",
+            who=caller.who,
+            signed_in_as=principal,
+        )
         return reply(
             result=SUCCESS,
             principal=principal,
@@ -92,7 +102,12 @@ class AuthenticationService(Service):
     def request_ticket(self, request: RequestTicket, caller: Caller) -> RequestTicketReply:
         """Only for who signed in on this connection: the secure port believes the ticket."""
         if not caller.principal or request.source_principal not in (0, caller.principal):
-            _log.warning("%s asks for a ticket of %d", caller, request.source_principal)
+            _log.warning(
+                "player.ticket_refused",
+                "asks for a ticket of {source}",
+                who=caller.who,
+                source=request.source_principal,
+            )
             raise CallRefused(ACCESS_DENIED)
         ticket = self._issue_ticket(caller.principal, caller.name, request.target_principal)
         return RequestTicketReply(result=SUCCESS, ticket=ticket)

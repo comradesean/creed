@@ -137,11 +137,46 @@ A test compares this table with the code.
 | `call.reply_received` | call | INFO | `call`, `protocol`, `method`, `call_id`, `size` | A game answered a call of the server's own |
 | `call.error_received` | call | WARNING | `service`, `protocol`, `call_id`, `code` | A game answered a call of the server's own with an error |
 | `call.malformed` | call | WARNING | `size`, `reason` | A message that is no call at all |
-| `player.gone` | player | INFO, WARNING | `reason`, `ended`, `left` | A player who was in a session is gone. `ended` and `left` are the numbers of the sessions. A warning if the player did not say goodbye |
+| `session.created` | matchmaking | INFO | `principal`, `session`, `mode`, `type` | A player made a session and hosts it. `mode` and `type` are those the host named; either may be missing |
+| `session.updated` | matchmaking | DEBUG | `principal`, `session`, `properties` | A player changed these properties of a session. Only their numbers are logged |
+| `session.joined` | matchmaking | INFO, WARNING | `principal`, `session`, `principals`, `offline`, `public`, `public_slots`, `private`, `private_slots` | `principal` seated the players `principals`. `public` and `private` are the players who are now in slots of each kind. It is a warning, with the other fields, if `offline` more were not online and were not seated, or if there are more players than slots |
+| `session.nobody_joined` | matchmaking | WARNING | `principal`, `session`, `offline`, `public`, `public_slots`, `private`, `private_slots` | The same warning, but nobody new was seated |
+| `session.taken_over` | matchmaking | INFO | `principal`, `session`, `mode`, `type`, `previous`, `reason` | `principal` is now the host, and `previous` was the last one. `reason` is the way it was done |
+| `session.not_taken_over` | matchmaking | WARNING | `principal`, `session` | A player who is not in the session asked to be its host. Nothing changed |
+| `session.left` | matchmaking | INFO | `principal`, `session`, `principals`, `reason`, `waits` | The players `principals` are out of the session. `principal` is whose doing it was. `waits` tells that the host went and the session now waits for a new one, for 5 minutes at most |
+| `session.ended` | matchmaking | INFO | `session`, `mode`, `type`, `reason` | The session is gone: its last player went, nobody took it over in time, or its host left another one without a host too |
+| `session.searched` | matchmaking | DEBUG | `mode`, `found` | A player searched for sessions of this mode and got so many |
+| `session.build_unknown` | matchmaking | WARNING | `session` | A player made a session, but the server does not know its version of the game, so nobody finds the session |
+| `session.marker_unexpected` | matchmaking | WARNING | `session`, `marker`, `build`, `expected` | A new session has another marker than its version of the game sends |
+| `addresses.dropped` | matchmaking | WARNING | none | A player published addresses, but has no session to take them |
+| `invitation.recipients_offline` | matchmaking | INFO | `principal`, `session`, `count` | `principal` invited players of whom so many are not online and got no invitation |
+| `introduction.requested` | matchmaking | INFO | `introduced`, `offline`, `unreachable` | A player asked to be introduced to others, so that they can connect. The lists tell who was told, who is offline and to whom nothing can be sent |
+| `introduction.unregistered` | matchmaking | WARNING | none | A game asked for that before it registered |
+| `contacts.looked_up` | matchmaking | DEBUG | `names`, `found` | A player asked in which sessions so many contacts are, and got so many. Who they are is not logged |
+| `player.signed_in` | player | INFO | `signed_in_as` | A Login succeeded. The field is the principal, by which the events of sessions name the player |
+| `player.name_refused` | player | WARNING | `length` | A Login with a name of so many characters that no player can have |
+| `player.ticket_refused` | player | WARNING | `source` | A game asked for a ticket of the principal `source`, which it did not sign in as |
+| `player.registered` | player | INFO | `connection_id` | A game registered, usually on the secure port. `connection_id` is the number it was given, not that of the connection in this log |
+| `player.no_psn_ticket` | player | WARNING | `size` | It registered without a PSN ticket. This and the next five stop no registration |
+| `player.psn_ticket_unreadable` | player | WARNING | `size` | Its PSN ticket cannot be read |
+| `player.psn_ticket_refused` | player | WARNING | none | Its PSN ticket has a name that no player can have |
+| `player.psn_ticket_checked` | player | INFO, WARNING | `signature`, `admitted` | What the check of the signature found, and whether `ticket_trust` admits that |
+| `player.psn_ticket_expired` | player | WARNING | none | Its PSN ticket is expired |
+| `player.psn_ticket_of_another` | player | WARNING | none | Its PSN ticket has another name than the player |
+| `player.online` | player | INFO | none | A registration of a player began, and others can reach the player |
+| `player.offline` | player | INFO, WARNING | `reason`, `ended`, `left` | A registration ended, once for each `player.online`. The reason is why its connection closed, that the connection registered as somebody else, or that the player registered again and so is still online. `ended` and `left` are the numbers of the sessions that ended with it and that go on without the player. A warning if it cost a session and the player did not say goodbye |
+| `settings.downloaded` | player | DEBUG | `build` | A game downloaded its settings archive, which tells its version |
+| `settings.file_unknown` | player | WARNING | `file` | A game asked for a file that is no settings archive |
+| `settings.archive_missing` | player | ERROR | `file` | A game asked for the settings archive of a version that the server does not have |
+| `statistics.too_many` | player | WARNING | `parts` | A game asked for more statistics at once than the server gives |
+| `statistics.dropped` | player | INFO | `statistics`, `parts` | A game sent so many statistics after a match. The server does not keep them yet |
 
 Each message of a game leaves exactly one event of the area `call`. In these, `body` is the start of
 the message as hex, up to 512 bytes, and `body_cut` tells whether there was more. For a call that can
 carry a secret it is empty or missing.
 
-The areas `matchmaking` and `player` still log most of their lines as `log.message`, without fields.
-These are in the area `server` until they get names.
+To follow one session, look for its number. Every event about one session has it as `session`, from
+`session.created` to `session.ended`. `player.offline` can be about several, and has their numbers in
+`ended` and `left`; each session that a player leaves has its own `session.left` too. Many of these
+events have no connection and no name, only the `principal` of who acted. `player.signed_in` tells
+whose that is.

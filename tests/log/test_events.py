@@ -16,18 +16,6 @@ from acb.log.event import _RESERVED
 ROOT = Path(__file__).parents[2]
 SOURCE = ROOT / "src" / "acb"
 
-#: Still log without an `EventLog`. A module that no longer does fails here until it is taken out.
-PLAIN = {
-    "game/invitations.py",
-    "game/sessions.py",
-    "services/authentication.py",
-    "services/game_session.py",
-    "services/nat_traversal.py",
-    "services/players.py",
-    "services/secure.py",
-    "services/settings.py",
-}
-
 METHODS = {"debug": "DEBUG", "info": "INFO", "warning": "WARNING", "error": "ERROR"}
 LEVELS = set(METHODS.values())
 #: The arguments of a call that are not fields.
@@ -282,13 +270,13 @@ def test_the_guide_is_right_about_every_event() -> None:
     assert not wrong, "\n".join(wrong)
 
 
-def test_only_the_modules_of_the_list_log_in_another_way() -> None:
+def test_no_module_logs_in_another_way() -> None:
     plain = set()
     for path in modules():
         name = path.relative_to(SOURCE).as_posix()
         if not name.startswith("log/") and logs_plainly(path.read_text(encoding="utf-8")):
             plain.add(name)
-    assert plain == PLAIN
+    assert not plain
 
 
 def test_tests_run_with_every_level_on() -> None:

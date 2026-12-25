@@ -3,9 +3,8 @@
 `RequestProbeInitiationExt` has no handler: it was never seen, and what it means is a guess.
 """
 
-import logging
-
 from acb.game import OnlinePlayers
+from acb.log import EventLog
 from acb.messages.nat_traversal import (
     InitiateProbe,
     RequestProbeInitiation,
@@ -14,7 +13,7 @@ from acb.messages.nat_traversal import (
 from acb.services.caller import Caller
 from acb.services.dispatcher import ACCESS_DENIED, CallRefused, Service, handles
 
-_log = logging.getLogger("acb.services")
+_log = EventLog("matchmaking")
 
 _MOST_TARGETS = 16  # as in the Go server
 
@@ -33,19 +32,33 @@ class NatTraversalService(Service):
             raise CallRefused(ACCESS_DENIED)
         player = caller.player
         if player is None:
-            _log.warning("%s asks for an introduction, but is not registered", caller)
+            _log.warning(
+                "introduction.unregistered",
+                "asks for an introduction, but is not registered",
+                who=caller.who,
+            )
             return RequestProbeInitiationReply()
         probe = InitiateProbe(url=player.urls[0] if player.urls else player.public_url)
+        introduced: list[int] = []
+        offline: list[int] = []
+        unreachable: list[int] = []
         for principal in dict.fromkeys(url.pid for url in request.target_urls):
-            if principal not in (0, player.principal):
-                self._introduce(probe, principal, caller)
+            if principal in (0, player.principal):
+                continue
+            told = self._introduce(probe, principal)
+            (offline if told is None else introduced if told else unreachable).append(principal)
+        _log.info(
+            "introduction.requested",
+            "is introduced to {introduced}; offline: {offline}; nothing can be sent to: "
+            "{unreachable}",
+            who=caller.who,
+            introduced=introduced,
+            offline=offline,
+            unreachable=unreachable,
+        )
         return RequestProbeInitiationReply()
 
-    def _introduce(self, probe: InitiateProbe, principal: int, caller: Caller) -> None:
+    def _introduce(self, probe: InitiateProbe, principal: int) -> bool | None:
+        """Whether the probe could be sent, or None if the player is offline."""
         target = self._players.find(principal)
-        if target is None:
-            _log.info("%s is not introduced to player %d, who is offline", caller, principal)
-        elif not target.push(probe):
-            _log.info("%s is not introduced to player %d: nothing can be sent", caller, principal)
-        else:
-            _log.info("%s is introduced to player %d", caller, principal)
+        return None if target is None else target.push(probe)
