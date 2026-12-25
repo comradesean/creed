@@ -6,8 +6,9 @@ Everything established about the Uplay rewards path, including what turned out t
 Python server: `src/acb/services/rewards.py`, `src/acb/formats/catalog.py` and `src/acb/storage/units.py`. That
 was shown with simulated players only; what is said to be live or observed was seen with the Go server. Of the
 REST API it answers the menu, the history, the help and `GetSecureURL`, in `src/acb/web/overlay_api.py`, which
-was shown only by comparison with the menu of the Go server. The rest of the REST API and the content still
-describe the Go server, as does everything called `ACB_...` or `internal/...`.
+was shown only by comparison with the menu of the Go server. The overlay's files come from the folder `content`
+of `server.data`, by `src/acb/web/content.py`; it changes none of them and fetches nothing. All else
+about the REST API and the content still describes the Go server, as does everything called `ACB_...` or `internal/...`.
 
 ## State of play
 

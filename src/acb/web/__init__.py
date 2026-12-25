@@ -1,5 +1,7 @@
 """What the server answers over HTTP."""
 
+from acb.web.content import ContentFolder
+from acb.web.documents import pictures
 from acb.web.listener import HttpListener, Response, Route, WebRequest
 from acb.web.on_loop import LoopBusy, OnLoop
 from acb.web.online_config import PATH, online_config, online_config_route
@@ -13,6 +15,7 @@ from acb.web.overlay_api import (
 
 __all__ = [
     "PATH",
+    "ContentFolder",
     "HttpListener",
     "LoopBusy",
     "OnLoop",
@@ -24,6 +27,7 @@ __all__ = [
     "log_unknown_call",
     "online_config",
     "online_config_route",
+    "pictures",
     "refusal",
     "tick_overlay_events",
 ]

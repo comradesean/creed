@@ -96,6 +96,12 @@ def no_help() -> bytes:
     return _document(Element("ArrayOfSectionClient"))
 
 
+def pictures(catalog: Catalog) -> list[str]:
+    """The paths of all pictures that the menu names."""
+    listed = [each.image for each in catalog.rewards] + [each.image for each in catalog.actions]
+    return [*_GAME_IMAGES.values(), *filter(None, listed)]
+
+
 def text_value(text: str) -> bytes:
     root = Element("string", xmlns=_SCALARS)
     root.text = plain(text)

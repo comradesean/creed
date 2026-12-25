@@ -31,6 +31,8 @@ _MOST_ENTRIES = 500  # of the history
 # In 10 seconds, as anybody can cause them.
 _MOST_EVENTS = 20
 _MOST_FAILURES = 5
+# A name in the log ends at the first other character: a client may have escaped a `?`.
+_PLAIN_NAME = re.compile(r"[\w./-]{0,100}", re.ASCII)
 
 _log = EventLog("overlay")
 
@@ -198,7 +200,9 @@ def _log_left_out(kind: str, count: int) -> None:
 _menus = Limit(_MOST_EVENTS, partial(_log_left_out, "overlay.opened"))
 _unknown_calls = Limit(_MOST_EVENTS, partial(_log_left_out, "overlay.unknown_call"))
 _failures = Limit(_MOST_FAILURES, partial(_log_left_out, "overlay.storage_failed"))
-_LIMITS = (_menus, _unknown_calls, _failures)
+_missing_files = Limit(_MOST_EVENTS, partial(_log_left_out, "overlay.content_missing"))
+_expected_missing = Limit(_MOST_EVENTS, partial(_log_left_out, "overlay.content_missing"))
+_LIMITS = (_menus, _unknown_calls, _failures, _missing_files, _expected_missing)
 
 
 def log_unknown_call(request: WebRequest) -> None:
@@ -209,6 +213,20 @@ def log_unknown_call(request: WebRequest) -> None:
             "a Uplay overlay sent an unknown {method} with {segments} parts in its path",
             method=request.method,
             segments=len([part for part in request.path.split("/") if part]),
+        )
+
+
+def log_missing_file(name: str, *, expected: bool) -> None:
+    """For a file below `/u/Uplay/`. One that is expected to be missing is no warning."""
+    level = logging.DEBUG if expected else logging.WARNING
+    limit = _expected_missing if expected else _missing_files
+    if _log.enabled(level) and limit.allows(time.monotonic()):
+        found = _PLAIN_NAME.match(name)
+        _log.log(
+            level,
+            "overlay.content_missing",
+            "a Uplay overlay asked for {file}, which is not there",
+            file=(found and found[0]) or "?",
         )
 
 

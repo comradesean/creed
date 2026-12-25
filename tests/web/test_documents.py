@@ -7,7 +7,7 @@ import pytest
 
 from acb.formats.catalog import Catalog, CatalogAction, CatalogReward
 from acb.storage import Account, LedgerEntry
-from acb.web.documents import Holder, fault, history, menu, no_help, text_value
+from acb.web.documents import Holder, fault, history, menu, no_help, pictures, text_value
 
 CATALOG = Catalog(
     rewards=(
@@ -150,3 +150,13 @@ def test_a_fault_has_the_number_that_shows_a_message() -> None:
         ("FaultNum", "26"),
         ("FaultDesc", "Uplay: LspError"),
     ]
+
+
+def test_the_pictures_are_those_that_the_menu_names() -> None:
+    catalog = replace(
+        CATALOG, actions=(replace(CATALOG.actions[0], image="a.jpg"), CATALOG.actions[0])
+    )
+    document = fromstring(menu(catalog, 0, None, "PS3", "ACB"))
+    found = pictures(catalog)
+    assert set(found) == {url.text for url in document.iter("Url")}
+    assert len(found) == 4

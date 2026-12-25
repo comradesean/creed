@@ -13,6 +13,7 @@ from psn_tickets import psn_key, write_keys
 from acb.__main__ import main
 from acb.check import check
 from acb.config import Config
+from acb.formats.catalog import load_catalog
 from acb.prudp import UdpPort
 from acb.storage import Database
 
@@ -33,9 +34,13 @@ def errors(config: Config) -> list[str]:
     return [line for line in lines if line.startswith("error: ")]
 
 
+def trust_notes(config: Config) -> list[str]:
+    return [line for line in check(config) if line.startswith("note: server.ticket_trust")]
+
+
 @pytest.mark.parametrize("trust", ["off", "log"])
 def test_without_enforcing_anyone_can_log_in(config: Config, trust: str) -> None:
-    [note] = check(replace(config, ticket_trust=trust))
+    [note] = trust_notes(replace(config, ticket_trust=trust))
     assert note.startswith(f'note: server.ticket_trust is "{trust}"')
     assert "anyone can log in under any name" in note
 
@@ -43,22 +48,22 @@ def test_without_enforcing_anyone_can_log_in(config: Config, trust: str) -> None
 @pytest.mark.parametrize("trust", ["log", "enforce"])
 def test_the_titles_are_told_where_they_count(config: Config, trust: str) -> None:
     titles = ("XX0000-TEST00000_00", "XX0000-TEST00000_01")
-    [note] = check(replace(config, ticket_trust=trust, titles=titles))
+    [note] = trust_notes(replace(config, ticket_trust=trust, titles=titles))
     assert "server.titles" in note
     assert "XX0000-TEST00000_00, XX0000-TEST00000_01" in note
-    [note] = check(replace(config, ticket_trust=trust))
+    [note] = trust_notes(replace(config, ticket_trust=trust))
     assert "UP0001-BLUS30537_00" in note
 
 
 def test_enforcing_names_the_issuers_that_have_a_key(config: Config) -> None:
     strict = replace(config, ticket_trust="enforce")
-    [note] = check(strict)
+    [note] = trust_notes(strict)
     assert note.startswith('note: server.ticket_trust is "enforce"')
     assert "issued by RPCN." in note
     assert "All others are refused" in note
     assert config.data
     write_keys(config.data / "psn_keys", "90a1b2c3", psn_key())
-    [note] = check(strict)
+    [note] = trust_notes(strict)
     assert "issued by RPCN, 90a1b2c3." in note
     (config.data / "psn_keys" / "90a1b2c3.pem").write_bytes(b"hello")
     [line] = errors(strict)
@@ -100,6 +105,50 @@ def test_a_missing_catalog_is_only_a_note(config: Config, tmp_path: Path) -> Non
     [note] = [line for line in lines if "catalog.json" in line]
     assert note.startswith("note: ")
     assert not [line for line in check(config) if "catalog.json" in line]
+
+
+def test_check_names_what_is_missing(config: Config) -> None:
+    def notes() -> list[str]:
+        return [line for line in check(config) if "overlay" in line]
+
+    assert config.data
+    content = config.data / "content"
+    [note] = notes()
+    assert note.startswith("note: ")
+    # Four files, two pictures of the game, and those of 7 rewards and 4 actions.
+    assert " 17 " in note
+    assert str(content / "Packages/1.0.1/Main.pkg") in note
+    assert "python -m acb overlay build" in note
+    assert errors(config) == []
+
+    catalog = load_catalog(ASSETS / "uplay" / "catalog.json")
+    names = [
+        "Packages/1.0.1/Main.pkg",
+        "Packages/1.0.1/Main.pkz.cpf",
+        "UPlay10/Localized/en-us.xml",
+        "Games/Common/iconList.xml",
+        "Games/ACB/caroussel/UplayPanel.jpg",
+        "Games/ACB/gameImg/logo.jpg",
+        *(each.image for each in (*catalog.rewards, *catalog.actions)),
+    ]
+    for name in names:
+        (content / name).parent.mkdir(parents=True, exist_ok=True)
+        (content / name).write_bytes(b"invented")
+    assert notes() == []
+    (content / names[-1]).unlink()
+    [note] = notes()
+    assert " 1 " in note
+    assert str(content / names[-1]) in note
+
+
+def test_the_files_of_the_overlay_are_looked_for_without_a_good_catalog(
+    config: Config, tmp_path: Path
+) -> None:
+    (tmp_path / "uplay").mkdir()
+    (tmp_path / "uplay" / "catalog.json").write_text("{", encoding="utf-8")
+    lines = check(replace(config, assets=tmp_path))
+    assert len([line for line in lines if "catalog.json" in line]) == 1
+    assert [line for line in lines if "overlay build" in line and " 6 " in line]
 
 
 def test_a_damaged_news_file(config: Config, tmp_path: Path) -> None:

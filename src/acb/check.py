@@ -5,6 +5,7 @@ from collections.abc import Callable
 from acb.app import (
     StartError,
     catalog_file,
+    missing_content,
     news_file,
     open_http,
     open_udp,
@@ -16,6 +17,7 @@ from acb.app import (
     uplay_catalog,
 )
 from acb.config import Config
+from acb.formats.catalog import Catalog
 from acb.formats.npticket import Trust
 
 ERROR = "error: "
@@ -44,10 +46,23 @@ def check(config: Config) -> list[str]:
     def try_tickets() -> None:
         issuers.extend(ticket_checker(config).issuers)
 
+    catalog = Catalog()
+
     def try_catalog() -> None:
-        if uplay_catalog(config) is None:
+        nonlocal catalog
+        found = uplay_catalog(config)
+        if found is None:
             file = catalog_file(config)
             lines.append(f"{NOTE}there is no {file}, so no Uplay action earns units")
+        else:
+            catalog = found
+
+    def try_content() -> None:
+        if missing := missing_content(config, catalog):
+            lines.append(
+                f"{NOTE}the Uplay overlay lacks {len(missing)} of its files, the first is "
+                f"{missing[0]}. This makes them: python -m acb overlay build"
+            )
 
     def try_news() -> None:
         _, notes = news_file(config)
@@ -60,6 +75,7 @@ def check(config: Config) -> list[str]:
         lambda: privacy_text(config),
         try_tickets,
         try_catalog,
+        try_content,
         try_news,
         lambda: open_udp(config, "login_port").close(),
         lambda: open_udp(config, "secure_port").close(),

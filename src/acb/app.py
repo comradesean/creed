@@ -39,6 +39,7 @@ from acb.services.secure import log_offline
 from acb.storage import Database, Players, StorageError, try_database
 from acb.web import (
     PATH,
+    ContentFolder,
     HttpListener,
     OnLoop,
     OverlayApi,
@@ -46,6 +47,7 @@ from acb.web import (
     close_overlay_events,
     online_config,
     online_config_route,
+    pictures,
     tick_overlay_events,
 )
 
@@ -107,6 +109,19 @@ def uplay_catalog(config: Config) -> Catalog | None:
         return None
     except (OSError, ValueError) as error:
         raise StartError(f"server.assets: {path}: {_reason(error)}") from error
+
+
+def content_folder(config: Config) -> Path | None:
+    """Where the files lie that the Uplay overlay downloads. `None` if all is kept in memory."""
+    return None if config.data is None else config.data / "content"
+
+
+def missing_content(config: Config, catalog: Catalog) -> list[Path]:
+    """The files that the Uplay overlay needs and that are not there, which is no error."""
+    folder = content_folder(config)
+    if folder is None:
+        return []
+    return [folder / name for name in ContentFolder(folder).missing(pictures(catalog))]
 
 
 def news_file(config: Config) -> tuple[NewsFile, list[str]]:
@@ -331,6 +346,14 @@ class App:
                 "there is no {file}, so no Uplay action earns units",
                 file=str(catalog_file(config)),
             )
+        if missing := missing_content(config, catalog or Catalog()):
+            _log.warning(
+                "server.overlay_files_missing",
+                "the Uplay overlay lacks {count} of its files, the first is {file}. "
+                "This makes them: python -m acb overlay build",
+                count=len(missing),
+                file=str(missing[0]),
+            )
         news, _ = news_file(config)
         news.items()  # which logs what is wrong with the file, now and not at the first call
         tap = None
@@ -370,6 +393,8 @@ class App:
             PATH: online_config_route(online_config(config.address, self.login_port)),
             "/UplayServices/": overlay.answer,
         }
+        if folder := content_folder(config):
+            routes["/u/Uplay/"] = ContentFolder(folder).answer
         http = open_http(config, routes)
         parts.callback(http.stop)
         self.http_port = http.port
