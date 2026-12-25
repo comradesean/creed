@@ -29,7 +29,7 @@ From the repository folder, also while the server runs:
 | Option | Shows |
 |---|---|
 | `--run NAME` | Another run. `NAME` is that of its folder in `runs`, not a path |
-| `--player NAME` | The events about this player: a name, in capitals or not, or a principal |
+| `--player NAME` | The events that name this player: a name, in capitals or not, or a principal |
 | `--connection N` | The events of this connection |
 | `--session N` | The events about this session, also those that have it in a list |
 | `--area AREA` | Only this area. May be given more than once |
@@ -43,7 +43,11 @@ events of `DEBUG`, set that under `[logging.file]` before the server starts.
 
 - **A player by name:** many events of sessions have only the principal. They are shown from the first
   event on that has the name and the principal together, usually `player.signed_in`. Events in which
-  another player acts, such as a host who seats this one, belong to the other; `--session` shows both.
+  another player acts on this one are shown too, such as the `session.joined` in which a host seats a
+  guest. The fields of principals are `principal`, `previous`, `source`, `signed_in_as`, `claimed`,
+  `ticket_for` and `taken_for`, and the lists `principals`, `introduced`, `unreachable` and `offline`.
+- **Two players with one name:** for the server, names that differ only in case are two players. A name
+  shows both, a principal only the one.
 - **Following:** when a newer run appears, the rest of the old one is shown, then
   `a newer run has started: <name>`, and then the new one. A start that fails is a run too. To stay with
   one run, name it with `--run`. Connections, sessions and principals are numbered anew in each run.

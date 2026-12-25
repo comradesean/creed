@@ -7,6 +7,7 @@ import os
 import sys
 from ipaddress import AddressValueError, IPv4Address
 from pathlib import Path
+from typing import TextIO
 
 from acb import docs, evidence
 from acb.app import StartError, serve
@@ -116,15 +117,28 @@ def _check(settings: Path | None) -> None:
 
 def _logs(settings: Path | None, run: str, wanted: Filter, follow: bool) -> None:
     def tell(text: str) -> None:
-        print(text, file=sys.stderr)
+        if sys.stderr is None:  # it was closed at the start, and `print` would take the other
+            return
+        try:
+            print(text, file=sys.stderr, flush=True)
+        except OSError:
+            _discard(sys.stderr)  # nobody reads it, but the events are on the other
 
     try:
         show(load_config(settings).runs, run, wanted, sys.stdout, tell, follow=follow)
     except OutputClosed:
-        # Python writes the rest at its exit, and would complain.
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        _discard(sys.stdout)
     except (ConfigError, NothingToShow, OSError) as error:
-        sys.exit(f"error: {error}")
+        tell(f"error: {error}")
+        sys.exit(1)
+
+
+def _discard(output: TextIO) -> None:
+    """Leads an output that nobody reads to nowhere. Python writes the rest of it at its exit,
+    and would fail then."""
+    nowhere = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(nowhere, output.fileno())
+    os.close(nowhere)
 
 
 def _simulate(server: ServerAddress | None, loss: float, seed: int, players: int) -> None:

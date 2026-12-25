@@ -12,6 +12,7 @@ import pytest
 
 from acb.log import AREAS, EventLog
 from acb.log.event import _RESERVED
+from acb.log.viewer import PRINCIPAL_FIELDS, PRINCIPAL_LISTS
 
 ROOT = Path(__file__).parents[2]
 SOURCE = ROOT / "src" / "acb"
@@ -24,6 +25,16 @@ NO_FIELDS = {"who", "error", "messages"}
 MESSAGE = "log.message"
 #: It stands in the place of another event, and so in the area of that one.
 ANY_AREA = {"log.unreadable": "that of the event"}
+#: The fields that hold no principal. A new field goes here, or into the lists of the viewer.
+NO_PRINCIPALS = """
+    admitted attempt body body_cut build call call_id calls code connection_id console_levels count
+    cross_mode ended expected file file_levels found fragment_pace_ms given_up http_port identity
+    keep_runs kind left left_over length limit listen login_port marker method milliseconds mode
+    name names note optional output part parts path peer_port_remap port private private_slots
+    properties protocol public public_slots python reason reliable reply_size run_folder
+    run_megabytes seconds secure_port sent_again sequence service session signature size starting_xp
+    statistics status step still_waiting ticket_trust told_address traffic_log type vport waits
+"""
 EVENT_NAME = re.compile(r"[a-z]+(_[a-z]+)*\.[a-z]+(_[a-z]+)*")
 
 
@@ -268,6 +279,15 @@ def test_the_guide_is_right_about_every_event() -> None:
         if event.levels != told.levels:
             wrong.append(f"{name}: level {event.levels}, not {told.levels}")
     assert not wrong, "\n".join(wrong)
+
+
+def test_the_viewer_knows_every_field_of_principals() -> None:
+    known, others = {*PRINCIPAL_FIELDS, *PRINCIPAL_LISTS}, set(NO_PRINCIPALS.split())
+    assert set().union(*(event.fields for event in in_guide().values())) - known == others
+    assert not known & others
+    text = (ROOT / "docs" / "logging.md").read_text(encoding="utf-8")
+    [told] = re.findall(r"The fields of principals are ([^.]*)\.", text)
+    assert set(re.findall(r"`(\w+)`", told)) == known
 
 
 def test_no_module_logs_in_another_way() -> None:

@@ -12,6 +12,7 @@ from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing
 from dataclasses import dataclass, field
+from datetime import datetime
 from io import BufferedReader
 from pathlib import Path
 from typing import TextIO
@@ -29,6 +30,18 @@ _LOOK = 0.25
 
 #: What `as_line` needs. In every entry these are texts.
 _NEEDED = ("time", "level", "area", "event", "text")
+
+#: How often a part that cannot be opened is tried, and the seconds between two tries.
+_TRIES = 5
+_TRY_AGAIN = 0.05
+
+#: The fields that hold a principal, and those that can hold a list of them. A test compares them
+#: with the guide.
+PRINCIPAL_FIELDS = (
+    *("principal", "previous", "source", "signed_in_as"),
+    *("claimed", "ticket_for", "taken_for"),
+)
+PRINCIPAL_LISTS = ("principals", "introduced", "unreachable", "offline")  # the last can be a count
 
 #: As versions before `events.jsonl` wrote it.
 _PLAIN_TEXT = "events.log"
@@ -76,17 +89,28 @@ class Filter:
         return LEVELS.get(str(entry["level"]), OFF) >= self.level
 
     def _is_player(self, entry: Mapping[str, object]) -> bool:
-        name, principal = entry.get("player"), entry.get("principal")
-        known = type(principal) is int
-        if known and str(principal) == self.player:
+        """Whether an event is about the player, or names their principal anywhere.
+
+        A principal can have two names: unless tickets are enforced, a game can use that of
+        another player, see `connection.ticket_of_another`. Then the events of both are shown
+        for either name, as many have only the principal.
+        """
+        if str(entry.get("player") or "").casefold() == self.player.casefold():
+            principal = entry.get("principal")
+            if type(principal) is int:
+                self._principals.add(principal)
             return True
-        if not name:
-            return known and principal in self._principals
-        if str(name).casefold() != self.player.casefold():
-            return False
-        if type(principal) is int:
-            self._principals.add(principal)
-        return True
+        return any(one in self._principals or str(one) == self.player for one in _named(entry))
+
+
+def _named(entry: Mapping[str, object]) -> Iterator[int]:
+    """The principals that an event names."""
+    values = [entry.get(name) for name in PRINCIPAL_FIELDS]
+    for name in PRINCIPAL_LISTS:
+        found = entry.get(name)
+        if isinstance(found, list):
+            values += found
+    return (value for value in values if type(value) is int)
 
 
 def _is(value: object, number: int) -> bool:
@@ -161,13 +185,16 @@ class _Viewer:
         self._follow = follow
         self._wait = wait
         self._damaged = 0
+        # Whether the next run is one that was reached by following.
+        self._reached = False
 
     def show_run(self, folder: Path, runs: Path | None) -> Path | None:
         """Shows one run. Returns the next one to follow, which can only be in `runs`."""
         self._wanted.start_run()
         events = 0
+        reached, self._reached = self._reached, True
         told_empty = False
-        with closing(_Parts(folder, self._tell)) as parts:
+        with closing(_Parts(folder, self._tell, from_start=reached)) as parts:
             while True:
                 # Before the last look at this one, as a server writes no more once the next runs.
                 newer = _next(runs, folder) if self._follow and runs else None
@@ -232,12 +259,14 @@ class _Viewer:
 
 
 def _entry(line: bytes) -> dict[str, object]:
-    """Raises `ValueError` if the line is no entry."""
+    """Raises `ValueError` if the line is no entry, or what a time raises that is none here."""
     # Not left to `json`, which would also take other encodings.
     entry = json.loads(line.decode("utf-8"))
-    if isinstance(entry, dict) and all(isinstance(entry.get(name), str) for name in _NEEDED):
-        return entry
-    raise ValueError("no entry")
+    if not isinstance(entry, dict) or not all(isinstance(entry.get(n), str) for n in _NEEDED):
+        raise ValueError("no entry")
+    # Fails for a time that `as_line` cannot show, also if the entry is not wanted.
+    datetime.fromisoformat(entry["time"]).astimezone()
+    return entry
 
 
 def _next(runs: Path, folder: Path) -> Path | None:
@@ -258,12 +287,15 @@ class _Parts:
     Each part is opened as soon as it is seen. One that is deleted later can still be read.
     """
 
-    def __init__(self, folder: Path, tell: Callable[[str], None]) -> None:
+    def __init__(self, folder: Path, tell: Callable[[str], None], *, from_start: bool) -> None:
         self._folder = folder
         self._tell = tell
         self._open: deque[tuple[int, BufferedReader]] = deque()
         #: The number of the newest part that was opened, or 0.
         self.found = 0
+        # The number of the part that is read, or 0 before the first. None if the log may have
+        # lost its first parts long ago, which is not worth telling.
+        self._reading = 0 if from_start else None
         self._looked = 0.0
         # The start of a line whose end is not written yet.
         self._begun = b""
@@ -280,6 +312,8 @@ class _Parts:
             if time.monotonic() - self._looked >= _LOOK:
                 self._look()
             number, file = self._open[0]
+            if number != self._reading:
+                self._begin(number)
             # Known before the read: once there is a next part, this one does not grow.
             complete = len(self._open) > 1
             self._begun += file.readline()
@@ -295,9 +329,14 @@ class _Parts:
                 return
             self._open.popleft()
             file.close()
-            if missing := self._open[0][0] - number - 1:
-                parts = "a part" if missing == 1 else f"{missing} parts"
-                self._tell(f"events are missing here: {parts} of the log had been deleted")
+
+    def _begin(self, number: int) -> None:
+        """Tells what is missing before this part."""
+        missing = 0 if self._reading is None else number - self._reading - 1
+        self._reading = number
+        if missing:
+            parts = "a part" if missing == 1 else f"{missing} parts"
+            self._tell(f"events are missing here: {parts} of the log had been deleted")
 
     def _look(self) -> None:
         """Opens the parts that are new."""
@@ -306,13 +345,35 @@ class _Parts:
         if parts:
             # A list made while files appear can have a file and not the one made before it.
             parts = self._new_parts()
+        elif not self.found:
+            self._reading = 0  # it is empty, so all its parts are still to come
         for number, path in parts:
+            if file := self._try_to_open(path):
+                self._open.append((number, file))
+                self.found = number
+
+    def _try_to_open(self, path: Path) -> BufferedReader | None:
+        """Opens a part, or returns None if it is gone."""
+        left = _TRIES
+        while True:
             try:
-                file = _opened(path)
+                return _opened(path)
             except FileNotFoundError:
-                continue
-            self._open.append((number, file))
-            self.found = number
+                return None
+            except PermissionError:
+                # Windows answers so while the file is being deleted.
+                if not self._is_listed(path.name):
+                    return None
+                left -= 1
+                if not left:
+                    raise
+            time.sleep(_TRY_AGAIN)
+
+    def _is_listed(self, name: str) -> bool:
+        try:
+            return name in os.listdir(self._folder)
+        except FileNotFoundError:
+            return False
 
     def _new_parts(self) -> list[tuple[int, Path]]:
         try:

@@ -9,6 +9,7 @@ import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -299,6 +300,58 @@ def test_a_filter_takes_no_value_of_another_type(runs: Path, view: View) -> None
     assert view.told == []
 
 
+def mentions(**fields: object) -> bytes:
+    """An event of another player."""
+    return entry(player="testplayer2", principal=65537, **fields)
+
+
+@pytest.mark.parametrize("player", ["65536", "TestPlayer1"])
+def test_a_player_is_found_where_another_acts(runs: Path, view: View, player: str) -> None:
+    lists = [
+        mentions(text=name, **{name: [65539, 65536]})
+        for name in ("principals", "introduced", "unreachable", "offline")
+    ]
+    fields = [
+        mentions(text=name, **{name: 65536})
+        for name in ("previous", "source", "signed_in_as", "claimed", "ticket_for", "taken_for")
+    ]
+    others = [
+        mentions(offline=65536),  # a count
+        mentions(ended=[65536], left=[65536], session=65536, size=65536),
+        mentions(principals=[65539, 655360, True, "65536", [65536]], previous=None, source=[65536]),
+        mentions(principals=65536, introduced={"65536": 65536}),
+        entry(address="65536"),
+    ]
+    known = entry(player="testplayer1", principal=65536, text="known")
+    lines = [known, *others, *lists, *others, *fields, entry(principals=[65536], text="nobody's")]
+    (runs / RUN / "events.jsonl").write_bytes(b"".join(lines))
+    named = [json.loads(line)["text"] for line in (*lists, *fields)]
+    assert view.show(player=player) == ["known", *named, "nobody's"]
+
+
+def test_a_principal_is_not_known_before_its_name(runs: Path, view: View) -> None:
+    known = entry(player="testplayer1", principal=65536, text="known")
+    lines = [mentions(principals=[65536]), known, mentions(principals=[65536])]
+    (runs / RUN / "events.jsonl").write_bytes(b"".join(lines))
+    assert view.show(player="testplayer1") == ["known", "fine"]
+
+
+def test_a_principal_that_another_took_has_two_names(runs: Path, view: View) -> None:
+    lines = [
+        entry(player="testplayer1", principal=65536, text="own"),
+        entry(player="testplayer2", principal=65536, text="taken"),
+    ]
+    (runs / RUN / "events.jsonl").write_bytes(b"".join(lines))
+    assert view.show(player="testplayer1") == ["own", "taken"]
+
+
+def test_an_unknown_level_is_not_hidden(runs: Path, view: View) -> None:
+    levels = ["CRITICAL", "INFO", "Level 5", "ERROR"]
+    lines = [entry(level=level, text=level) for level in levels]
+    (runs / RUN / "events.jsonl").write_bytes(b"".join(lines))
+    assert view.show(level=logging.ERROR) == ["CRITICAL", "Level 5", "ERROR"]
+
+
 # Damaged lines
 
 
@@ -328,12 +381,14 @@ BAD = [
 ]
 
 
-@pytest.mark.parametrize("wanted", [{}, {"player": "fine", "session": 1}])
+@pytest.mark.parametrize(
+    "wanted", [{}, {"player": "fine", "session": 1}, {"events": ("a",), "connection": 1}]
+)
 def test_damaged_lines_are_counted_and_skipped(
     runs: Path, view: View, wanted: dict[str, Any]
 ) -> None:
-    good = entry(player="fine", session=1)
-    data = b"".join(good + line + b"\n" for line in BAD if b"time" not in line or not wanted)
+    good = entry(player="fine", session=1, connection=1)
+    data = b"".join(good + line + b"\n" for line in BAD)
     (runs / RUN / "events.jsonl").write_bytes(data + good + b'{"time": "20')
     count = data.count(b"\n") // 2
     assert view.show(**wanted) == ["fine"] * (count + 1)
@@ -442,6 +497,141 @@ def test_what_was_deleted_before_it_was_seen_is_told(runs: Path, view: View) -> 
     sink.close()
     assert view.numbers() == [0, 5, 6, 7, 8, 9]
     assert view.told == ["events are missing here: 4 parts of the log had been deleted"]
+
+
+def test_the_missing_start_of_a_newer_run_is_told(runs: Path, view: View) -> None:
+    write(runs / RUN, numbered(0))
+    view.show("", lambda: write(runs / NEWER, numbered(*range(1, 9)), ONE_EACH))
+    assert view.numbers() == [0, 4, 5, 6, 7, 8]
+    assert view.told == [
+        f"a newer run has started: {NEWER}",
+        "events are missing here: 3 parts of the log had been deleted",
+    ]
+
+
+def test_the_missing_start_of_a_run_seen_empty_is_told(runs: Path, view: View) -> None:
+    view.show(RUN, lambda: write(runs / RUN, numbered(*range(1, 7)), ONE_EACH))
+    assert view.numbers() == [2, 3, 4, 5, 6]
+    assert view.told == [
+        f"the run {RUN} has no events yet",
+        "events are missing here: a part of the log had been deleted",
+    ]
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError, PermissionError])
+def test_a_part_deleted_while_it_is_opened_is_passed_over(
+    runs: Path, view: View, monkeypatch: pytest.MonkeyPatch, error: type[OSError]
+) -> None:
+    """Windows refuses to open a file that is being deleted."""
+    write(runs / RUN, numbered(1, 2, 3), ONE_EACH)
+    really = viewer._opened
+
+    def opened(path: Path) -> io.BufferedReader:
+        if path.name == "events.2.jsonl":
+            path.unlink(missing_ok=True)
+            raise error(13, "refused", str(path))
+        return really(path)
+
+    monkeypatch.setattr(viewer, "_opened", opened)
+    view.show()
+    assert view.numbers() == [1, 3]
+    assert view.told == ["events are missing here: a part of the log had been deleted"]
+
+
+def test_a_part_that_can_be_opened_a_moment_later_is_shown(
+    runs: Path, view: View, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(runs / RUN, numbered(1, 2, 3), ONE_EACH)
+    really = viewer._opened
+    refusals = [1, 2]
+
+    def opened(path: Path) -> io.BufferedReader:
+        if path.name == "events.2.jsonl" and refusals:
+            refusals.pop()
+            raise PermissionError(13, "refused", str(path))
+        return really(path)
+
+    monkeypatch.setattr(viewer, "_opened", opened)
+    view.show()
+    assert view.numbers() == [1, 2, 3]
+    assert view.told == []
+
+
+@pytest.mark.parametrize("follow", [False, True])
+def test_a_part_that_stays_unreadable_is_an_error(
+    runs: Path, view: View, monkeypatch: pytest.MonkeyPatch, follow: bool
+) -> None:
+    write(runs / RUN, numbered(1, 2), ONE_EACH)
+    asked = []
+
+    def opened(path: Path) -> io.BufferedReader:
+        asked.append(path)
+        raise PermissionError(13, "refused", str(path))
+
+    monkeypatch.setattr(viewer, "_opened", opened)
+    with pytest.raises(PermissionError):
+        view.show(follow=follow)
+    assert 1 < len(asked) < 10
+
+
+class Buffered(io.StringIO):
+    """An output of which only what was flushed can be seen."""
+
+    seen = ""
+
+    def flush(self) -> None:
+        self.seen = self.getvalue()
+
+
+def test_events_are_flushed_before_each_wait_and_message(runs: Path) -> None:
+    out = Buffered()
+    seen: list[tuple[str, int]] = []
+    write(runs / RUN, numbered(1, 2, 3, 4), ONE_EACH)
+    (runs / RUN / "events.2.jsonl").unlink()
+
+    def tell(text: str) -> None:
+        seen.append((text.split()[0], out.seen.count("\n")))
+
+    def wait() -> None:
+        seen.append(("wait", out.seen.count("\n")))
+        if len(seen) > 2:
+            raise KeyboardInterrupt
+        with open(runs / RUN / "events.4.jsonl", "ab") as file:
+            file.write(entry())
+
+    show(runs, "", Filter(), out, tell, follow=True, wait=wait)
+    assert seen == [("events", 1), ("wait", 3), ("wait", 4)]
+
+
+def test_it_looks_four_times_a_second(
+    runs: Path, view: View, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waited: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        waited.append(seconds)
+        if len(waited) == 3:
+            raise KeyboardInterrupt
+
+    now = [100.0]
+    looks: list[float] = []
+    list_parts = viewer.parts_in
+
+    def listed(folder: Path) -> list[tuple[int, Path]]:
+        looks.append(now[0])
+        return list_parts(folder)
+
+    def pass_time(line: str) -> None:
+        now[0] += 0.125
+
+    clock = SimpleNamespace(sleep=sleep, monotonic=lambda: now[0])
+    monkeypatch.setattr(viewer, "time", clock)
+    monkeypatch.setattr(viewer, "parts_in", listed)
+    write(runs / RUN, numbered(*range(8)))
+    view.out.then = pass_time
+    show(runs, "", Filter(), view.out, view.told.append, follow=True)
+    assert waited == [0.25] * 3
+    assert sorted(set(looks)) == [100.0, 100.25, 100.5, 100.75, 101.0]  # also while it reads
 
 
 def test_a_part_that_the_list_missed_is_no_gap(
@@ -654,6 +844,34 @@ def test_a_short_output_that_nobody_reads_leaves_no_trace(runs: Path, tmp_path: 
     assert (ended.returncode, ended.stderr) == (0, b"")
 
 
+@pytest.mark.parametrize("closed_at_start", [False, True])
+def test_a_closed_error_output_alone_changes_nothing(
+    runs: Path, tmp_path: Path, closed_at_start: bool
+) -> None:
+    write(runs / RUN, numbered(1))
+    with open(runs / RUN / "events.jsonl", "ab") as file:
+        file.write(b"damaged\n")
+    # As `2>&-` starts it in a shell.
+    program = "import sys; from acb.__main__ import main; "
+    program += "sys.stderr = None; " if closed_at_start else ""
+    program += "main(sys.argv[1:])"
+
+    def run(*options: str) -> tuple[int, int]:
+        arguments = [sys.executable, "-c", program, *command(tmp_path, *options)[3:]]
+        reading, writing = os.pipe()
+        os.close(reading)
+        try:
+            ended = subprocess.run(
+                arguments, stdout=subprocess.PIPE, stderr=writing, timeout=LONG, check=False
+            )
+        finally:
+            os.close(writing)
+        return ended.returncode, ended.stdout.count(b"\n")
+
+    assert run() == (0, 1)
+    assert run("--run", "no-such") == (1, 0)
+
+
 def run_main(tmp_path: Path, *options: str) -> None:
     main(command(tmp_path, *options)[3:])
 
@@ -681,7 +899,8 @@ def test_the_command_fails_with_a_sentence(
     ):
         with pytest.raises(SystemExit) as ended:
             run_main(tmp_path, *options)
-        assert ended.value.code == sentence
+        assert ended.value.code == 1
+        assert capsys.readouterr() == ("", f"{sentence}\n")
     for wrong in (["--run", ""], ["--player", ""], ["--level", "OFF"], ["--area", "x"]):
         with pytest.raises(SystemExit) as ended:
             run_main(tmp_path, *wrong)
@@ -690,7 +909,10 @@ def test_the_command_fails_with_a_sentence(
 
 
 def test_what_cannot_be_read_is_told_in_a_sentence(
-    runs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    runs: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     def refuse(path: Path) -> None:
         raise PermissionError(13, "Permission denied", str(path))
@@ -699,4 +921,5 @@ def test_what_cannot_be_read_is_told_in_a_sentence(
     monkeypatch.setattr(viewer, "_opened", refuse)
     with pytest.raises(SystemExit) as ended:
         run_main(tmp_path)
-    assert "Permission denied" in str(ended.value.code)
+    assert ended.value.code == 1
+    assert capsys.readouterr().err.startswith("error: [Errno 13] Permission denied")
