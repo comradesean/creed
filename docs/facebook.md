@@ -324,7 +324,7 @@ stops the start, and the error names the setting.
 | `collections` | 0 | Non-zero grants both capes, once, irreversibly. |
 | `landmarks` | 0 | 13 bits. Everything is `0x1FFF`. |
 | `contracts` | 0 | 25 bits. Everything is `0x1FFFFFF`. |
-| `[project_legacy.assassins]` | empty | A table of `id = xp`. **Leave empty** — see below. |
+| `[project_legacy.assassins]` | empty | A table of `id = xp`, at most 118: more do not fit one packet. **Leave empty** — see below. |
 
 The Go server has the same six as `ACB_FACEBOOK_*` in `.env`, described in
 [`.env.example`](../.env.example).

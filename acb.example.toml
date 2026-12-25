@@ -77,6 +77,7 @@ contracts = 0
 # The experience of recruits, as id = xp, such as 3 = 1200. The ids belong to a save, and one
 # that a save does not have gives nothing. So leave this empty, unless the server is for one
 # player: the game reports its recruits after a sync, as player.recruits_reported in the log.
+# It can hold 118 at most, which is what fits one packet.
 [project_legacy.assassins]
 
 # What the server says about itself, from the least important on: DEBUG, INFO, WARNING,

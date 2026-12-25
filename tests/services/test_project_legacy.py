@@ -8,6 +8,7 @@ from consoles import Lobby
 from server_log import caught
 
 from acb.builds import v1_00
+from acb.config import MOST_RECRUITS
 from acb.messages.game_profile import (
     CALLS,
     ACPLAssassin,
@@ -32,6 +33,7 @@ from acb.messages.game_profile import (
     UpdateSaveGame,
     UpdateSaveGameReply,
 )
+from acb.prudp import FRAGMENT_SIZE
 from acb.rmc import Reply, ReplyEnvelope, Request, RequestEnvelope, decode_envelope
 from acb.services.project_legacy import ProjectLegacy
 
@@ -141,6 +143,18 @@ def test_the_usual_settings_link_and_grant_nothing(lobby: Lobby) -> None:
     assert lobby.host.ask(GetACPLAssassins(sgid=1), GetACPLAssassinsReply).assassins == []
     for request in GetACPLCash(), GetACPLCollections(), GetACPLLandmarks(), GetACPLContracts():
         assert answered(lobby, type(request), request.encode()) == bytes(4)
+
+
+def test_the_longest_list_of_recruits_fits_in_one_packet(lobby: Lobby) -> None:
+    def size(recruits: int) -> int:
+        settings = ProjectLegacy(assassins=dict.fromkeys(range(recruits), 1))
+        lobby.serve(project_legacy=settings)
+        call = RequestEnvelope(0x79, 3, 2, GetACPLAssassins(sgid=1).encode())
+        answer = lobby.dispatcher.answer(call.encode(), lobby.host.caller)
+        assert answer is not None
+        return len(answer)
+
+    assert size(MOST_RECRUITS) <= FRAGMENT_SIZE < size(MOST_RECRUITS + 1)
 
 
 def test_the_updates_are_logged_and_dropped(lobby: Lobby, caplog: pytest.LogCaptureFixture) -> None:

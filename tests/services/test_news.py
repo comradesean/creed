@@ -25,6 +25,8 @@ from acb.messages.news import (
     NewsMessage,
     NewsRecipient,
 )
+from acb.prudp import FRAGMENT_SIZE
+from acb.rmc import RequestEnvelope
 
 NOW = datetime(2026, 8, 24, 12, tzinfo=UTC)
 THREE = (
@@ -124,6 +126,14 @@ def test_every_call_reads_the_file_again(lobby: Lobby, path: Path) -> None:
     assert count(lobby.host) == 2
 
 
+def test_an_empty_list_clears_the_news(lobby: Lobby, path: Path) -> None:
+    assert count(lobby.host) == 3
+    write(path)
+    assert count(lobby.host) == 0
+    assert headers(lobby.host) == []
+    assert messages(lobby.host, 1) == []
+
+
 def test_without_a_file_there_is_no_news(lobby: Lobby, tmp_path: Path) -> None:
     lobby.serve(news=NewsFile(tmp_path / "news.json"))
     assert count(lobby.host) == 0
@@ -134,9 +144,13 @@ def test_without_a_file_there_is_no_news(lobby: Lobby, tmp_path: Path) -> None:
 def test_the_largest_reply_fits_in_one_packet(lobby: Lobby, path: Path) -> None:
     write(path, {"title": "a", "body": "x" * 1000}, *THREE)  # too long, so the news stays
     assert messages(lobby.host, 1) == []  # nothing was read before it
-    write(path, {"title": "é", "link": "l", "body": "x" * (946 - 55 - 3)}, *THREE)
+    write(path, {"title": "é", "link": "l", "body": "x" * (945 - 55 - 3)}, *THREE)
     [message] = messages(lobby.host, 1, 2, 3)
-    assert 13 + 4 + len(message.encode()) == 963
+    assert len(message.encode()) == 945
+    call = RequestEnvelope(0x1F, 3, 9, GetNewsMessages(ids=[1, 2, 3]).encode())
+    answer = lobby.dispatcher.answer(call.encode(), lobby.host.caller)
+    assert answer is not None
+    assert len(answer) == FRAGMENT_SIZE
 
 
 def test_no_channel_announces_maintenance(lobby: Lobby, path: Path) -> None:

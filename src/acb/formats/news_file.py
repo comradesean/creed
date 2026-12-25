@@ -3,6 +3,7 @@
 import json
 import re
 import time
+from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -15,11 +16,12 @@ _log = EventLog("server")
 
 _VERSION = 1
 _LARGEST_FILE = 64 * 1024  # bytes. Far more than can be shown, for notes of the owner
+_MOST_TOLD = 20  # problems of the whole file that are remembered; an edit can make any number
 _NO_LINK = "This server publishes no news link."
 
 # A reply longer than one packet has hung the game's loading screen. This is what one has for the
-# items: 963 bytes without the header of the reply (13) and the length of the list (4).
-_ROOM = 946
+# items: 963 bytes without the header of the reply (14) and the length of the list (4).
+_ROOM = 945
 # What an item needs besides its texts: seven numbers and a date (36 bytes), the name "Ubisoft",
 # and for each of its four strings the length and the closing zero (3).
 _ITEM_SIZE = 55
@@ -60,7 +62,7 @@ class NewsFile:
         self._found: tuple[NewsItem | str, ...] = ()
         # The problems that are in the log and were not repaired since.
         self._told: set[_Problem] = set()
-        self._told_unusable = ""
+        self._told_unusable: deque[str] = deque(maxlen=_MOST_TOLD)
 
     def check(self) -> list[str]:
         """What is wrong with single items, one line each. Changes and logs nothing.
@@ -75,7 +77,7 @@ class NewsFile:
 
         Reads the file each time and compares its contents: an edit can leave the size and the
         time of a file as they were. A file that cannot be used changes nothing. It may be half
-        written, as an editor can save in two steps.
+        written, as an editor can save in two steps. Only an empty list takes the news away.
         """
         try:
             found = self._entries()
@@ -117,10 +119,11 @@ class NewsFile:
                     reason=problem.reason,
                 )
         self._told = set(problems)
-        if not items and self._items:
-            self._keep("it has no item that can be shown")
+        if found and not items:
+            if self._items:
+                self._keep('none of its items can be shown; "items": [] would clear the news')
             return
-        self._told_unusable = ""
+        self._told_unusable.clear()
         if items != self._items:
             self._items = items
             _log.info(
@@ -131,9 +134,9 @@ class NewsFile:
             )
 
     def _keep(self, reason: str) -> None:
-        if reason == self._told_unusable:
+        if reason in self._told_unusable:
             return
-        self._told_unusable = reason
+        self._told_unusable.append(reason)
         _log.warning(
             "server.news_unusable",
             "the news file {file} cannot be used ({reason}), so the menu keeps the {kept} news "
@@ -170,8 +173,13 @@ def _choose(found: Sequence[NewsItem | str]) -> tuple[tuple[NewsItem, ...], list
 
 def _parse(data: bytes) -> tuple[NewsItem | str, ...]:
     """Each item, or what is wrong with it. Raises `ValueError` for a file that is damaged."""
+    # UTF-16 without a mark at its start can be valid UTF-8, with a zero in each letter.
+    encoding = "it is not in UTF-8: save it as UTF-8"
+    _check(b"\0" not in data, encoding)
     try:
         content = json.loads(data.decode("utf-8-sig"))
+    except UnicodeDecodeError:
+        raise ValueError(encoding) from None
     except RecursionError:
         raise ValueError("its lists or tables are nested too deep") from None
     _check(isinstance(content, dict), "it must be a table with version and items")

@@ -273,6 +273,15 @@ def test_a_mistake_names_the_setting(tmp_path: Path, text: str, names: str) -> N
     assert "acb.toml" in str(caught.value)
 
 
+def test_the_recruits_fit_in_one_reply(tmp_path: Path) -> None:
+    def text(count: int) -> str:
+        return "[project_legacy.assassins]\n" + "".join(f"{n} = 1\n" for n in range(count))
+
+    assert len(load(tmp_path, text(118)).project_legacy.assassins) == 118
+    with pytest.raises(ConfigError, match=r"project_legacy\.assassins .*118.*119"):
+        load(tmp_path, text(119))
+
+
 @pytest.mark.parametrize("value", ["'INFO'", "'LOUD'", "1"])
 def test_the_old_log_level_names_the_new_setting(tmp_path: Path, value: str) -> None:
     text = r"acb\.toml: server\.log_level is now default under \[logging\.console\]$"

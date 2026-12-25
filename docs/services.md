@@ -226,13 +226,13 @@ each call and compares its contents, so an edit needs no restart:
   a day before the call. Texts go out as UTF-8.
 - **Left out, with a warning, and the others stay:** an item without a title, with a value of the wrong
   kind or a bad date, or with a date in the future. The last one appears by itself once its time has come.
-- **The list ends** before the item that would bring it over 946 bytes, at 55 bytes for each item and the
+- **The list ends** before the item that would bring it over 945 bytes, at 55 bytes for each item and the
   length of its texts in UTF-8. That is what one packet holds — a fragmented reply that never completes
   is one of the two known ways to hang this client on a loading screen.
-- **A file that is missing, damaged, larger than 64 KB or without a single good item** changes nothing
-  while the server runs: the items from before stay. So emptying the list does not take the news away;
-  that needs a restart. At the start, a missing file means no news until there is one, and a
-  damaged one stops the start.
+- **An empty list**, `"items": []`, takes the news away.
+- **A file that is missing, damaged, not in UTF-8, larger than 64 KB, or with items of which none can be
+  shown** changes nothing while the server runs: the items from before stay. At the start, a missing file
+  means no news until there is one, and a damaged one stops the start.
 - **The id** of an item is its place among the items that are published, from 1.
 
 `python -m acb check` says what is wrong with the file.

@@ -8,11 +8,24 @@ from pathlib import Path
 from typing import Any
 
 from acb.log import AREAS, LEVELS, Levels, LogSettings
+from acb.messages.game_profile import ACPLAssassin, GetACPLAssassins, GetACPLAssassinsReply
 from acb.messages.privileges import PrivilegeKey
+from acb.prudp import FRAGMENT_SIZE
+from acb.rmc import ReplyEnvelope
 from acb.services.project_legacy import ProjectLegacy
 
 _TRUST = ("off", "log", "enforce")
 _TYPE_NAMES = {str: "text", int: "a whole number", bool: "true or false"}
+
+
+def _most_recruits() -> int:
+    body = GetACPLAssassinsReply(assassins=[]).encode()
+    empty = ReplyEnvelope(GetACPLAssassins.protocol, 0, GetACPLAssassins.method, body).encode()
+    return (FRAGMENT_SIZE - len(empty)) // len(ACPLAssassin().encode())
+
+
+#: How many recruits a reply of one packet can hold. Other replies in fragments have hung the game.
+MOST_RECRUITS = _most_recruits()
 
 
 class ConfigError(ValueError):
@@ -92,6 +105,8 @@ def _check_legacy(legacy: ProjectLegacy) -> None:
     _within(f"{name}.collections", legacy.collections, 0, 0xFFFF_FFFF)
     _within(f"{name}.landmarks", legacy.landmarks, 0, 0x1FFF)
     _within(f"{name}.contracts", legacy.contracts, 0, 0x01FF_FFFF)
+    if (count := len(legacy.assassins)) > MOST_RECRUITS:
+        raise ConfigError(f"{name}.assassins can hold {MOST_RECRUITS} recruits, and not {count}")
     for recruit, xp in legacy.assassins.items():
         _within(f"the id in {name}.assassins.{recruit}", recruit, 0, 0xFFFF_FFFF)
         _within(f"{name}.assassins.{recruit}", xp, 0, 0xFFFF_FFFF)

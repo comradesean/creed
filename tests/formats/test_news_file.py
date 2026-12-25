@@ -161,19 +161,19 @@ def test_the_list_ends_before_the_item_that_does_not_fit(
     path: Path, caplog: pytest.LogCaptureFixture, letter: str
 ) -> None:
     one = {"title": "1", "body": "1", "link": "1"}
-    room = 946 - 58 - 55 - 2
+    room = 945 - 58 - 55 - 2
     size = room // len(letter.encode())
     rest = room - size * len(letter.encode())
     write(path, one, {"title": "2", "body": letter * size + "x" * rest, "link": "2"})
     news = NewsFile(path)
-    assert sum(cost(item) for item in news.items()) == 946
+    assert sum(cost(item) for item in news.items()) == 945
     assert not left_out(caplog)
     # One byte more, and a small one after it that would have had room.
     write(path, one, {"title": "2", "body": letter * size + "x" * (rest + 1), "link": "2"}, one)
     assert titles(news) == ["1"]
     [(number, reason)] = left_out(caplog)
     assert number == 2
-    assert "946" in reason
+    assert "945" in reason
 
 
 def test_what_is_left_out_takes_no_room(path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -189,16 +189,22 @@ def nested(path: Path) -> None:
     path.write_text("[" * 60_000, encoding="utf-8")
 
 
+GOOD = '{"version": 1, "items": [{"title": "Été"}]}'
 DAMAGED: list[tuple[str, Callable[[Path], object]]] = [
     ("line 1", lambda path: path.write_bytes(b"")),
     ("line 1", lambda path: path.write_bytes(b'{"version": 1, "items": [{"title": "Cu')),
-    ("utf-8", lambda path: path.write_bytes(b'{"version": 1, "items": [{"title": "\xff"}]}')),
+    ("save it as UTF-8", lambda path: path.write_text(GOOD, encoding="utf-16")),
+    ("save it as UTF-8", lambda path: path.write_text(GOOD, encoding="utf-16-le")),
+    ("save it as UTF-8", lambda path: path.write_text(GOOD, encoding="utf-16-be")),
+    ("save it as UTF-8", lambda path: path.write_text("{}", encoding="utf-16-le")),
+    ("save it as UTF-8", lambda path: path.write_text(GOOD, encoding="cp1252")),
     ("table", lambda path: path.write_bytes(b"[]")),
     ("version", lambda path: path.write_bytes(b'{"items": []}')),
     ("version", lambda path: write(path, version=2)),
     ("version", lambda path: write(path, version=True)),
     ("items", lambda path: path.write_bytes(b'{"version": 1}')),
     ("items", lambda path: write(path, items={"title": "Title"})),
+    ("items", lambda path: write(path, items=None)),
     ("deep", nested),
     ("larger", lambda path: write(path, {"title": "Title"}, _readme="x" * 70_000)),
 ]
@@ -332,7 +338,30 @@ def test_another_problem_is_told_too(path: Path, caplog: pytest.LogCaptureFixtur
     assert len(unusable(caplog)) == 2
 
 
-@pytest.mark.parametrize("items", [[], [{"title": ""}], [{"title": "x" * 1000}]])
+def test_an_empty_list_clears_the_news(path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    write(path, {"title": "Good"})
+    news = NewsFile(path)
+    news.items()
+    path.write_bytes(b"{")
+    news.items()
+    caplog.clear()
+    write(path)
+    assert news.items() == news.items() == ()
+    [cleared] = caught(caplog)
+    assert (cleared.name, cleared.fields["count"]) == ("server.news_changed", 0)
+    caplog.clear()
+    # It is the last good state now, and what was told before is told again.
+    path.write_bytes(b"{")
+    assert news.items() == ()
+    assert [kept for kept, _ in unusable(caplog)] == [0]
+    write(path, {"title": ""})
+    assert news.items() == ()
+
+
+@pytest.mark.parametrize(
+    "items",
+    [[{"title": ""}], [{"title": "x" * 1000}], [{"title": "Later", "date": "2030-01-01"}]],
+)
 def test_a_file_without_a_valid_item_keeps_the_news(
     path: Path, caplog: pytest.LogCaptureFixture, items: list[Any]
 ) -> None:
@@ -344,8 +373,40 @@ def test_a_file_without_a_valid_item_keeps_the_news(
     for _ in range(3):
         assert titles(news) == ["Good"]
     assert len(caught(caplog, "server.news_item_left_out")) == len(items)
-    [(kept, _)] = unusable(caplog)
+    [(kept, reason)] = unusable(caplog)
     assert kept == 1
+    assert '"items": []' in reason
+
+
+def test_problems_that_take_turns_are_told_once_each(
+    path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    write(path, {"title": "Good"})
+    news = NewsFile(path)
+    news.items()
+    for _ in range(3):
+        path.write_bytes(b"{")
+        news.items()
+        path.unlink()
+        news.items()
+        write(path, {"title": ""})
+        news.items()
+    assert len(unusable(caplog)) == 3
+    write(path, {"title": "Good"})
+    news.items()
+    path.unlink()
+    news.items()
+    assert len(unusable(caplog)) == 1
+
+
+def test_problems_are_not_remembered_without_end(
+    path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    news = NewsFile(path)
+    for length in [*range(100), 0]:
+        path.write_bytes(b"[" + b" " * length)  # each names another place
+        news.items()
+    assert len(unusable(caplog)) == 101
 
 
 def test_an_item_left_out_is_told_once_until_it_was_repaired(
