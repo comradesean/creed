@@ -326,9 +326,9 @@ def _log_bound(who: Who, issuer: str, known: bool) -> None:
     if known:
         _log.warning(
             "player.known_player_bound",
-            "had a Ubisoft account, statistics, scores or privileges here before its first valid "
-            "PSN ticket, which is from {issuer} and now owns them. If this is not the player you "
-            'know, see "Strict mode" in docs/authentication.md',
+            "had a Ubisoft account, statistics, scores, match reports or privileges here before "
+            "its first valid PSN ticket, which is from {issuer} and now owns them. If this is not "
+            'the player you know, see "Strict mode" in docs/authentication.md',
             who=who,
             issuer=issuer,
         )

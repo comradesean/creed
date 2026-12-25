@@ -411,6 +411,7 @@ def test_the_first_binding_of_a_known_player_is_a_warning(
         assert event.who == client.caller.who
         assert dict(event.fields) == {"issuer": issuer}
         assert issuer in str(event)
+        assert "match reports" in str(event)
         assert "1234" not in str(event)
 
 
