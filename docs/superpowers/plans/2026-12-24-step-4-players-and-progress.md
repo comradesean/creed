@@ -46,6 +46,20 @@ The first two follow the owner's answers. The others are open to correction in t
 6. **An old password is not carried over,** as the design says: the account is locked until the owner sets a new one.
 7. **`0x19`, `0x24`, `0x23` 2 and 3 and `0x1D` 2 stay unanswered.** No recording has them, and the Go server did not serve the first three.
 
+## Changed while it was built
+
+*Added on 2026-12-25.* Where these differ from the text above and below, they hold.
+
+- **Experience of a match** with the top bit set (0x8000_0000 and up) is left out with a warning: a single -1 would have put a player at the maximum for good. A result that cannot be stored is logged with its figures. (Task 2)
+- **The ME board** begins at `max(min(rank - 10, start of the page), 1)`, and gets the padded page of an empty board if the database fails. (Task 3)
+- **Challenge boards** rank by the highest score from 100 up and by the lowest below, as EBOOT 1.0 does. The column is `score`. If the database fails, they are refused: an empty board would show the player as first of one. (Task 4)
+- **Every sign-in counts** towards the five within a minute, correct ones too, as each costs a hash. Usernames and e-mail addresses must be printable, and a new username has no `@`. The key of a spelling is NFKC, casefold and NFKC again. (Task 5)
+- **News:** the limit is 945 bytes, measured; 946 makes two packets. An empty list clears the news. (Task 7)
+- **Strict mode** also checks the title of a ticket (`server.titles`), and admits only a player whose binding is in the database, except when it cannot be written. The calls of `0x79`, `GetRewards` and `GetPrivileges` are answered before that, with nothing about a player. The first valid ticket for a player with progress logs a warning. (Task 8)
+- **The signature of a PSN ticket** may have up to 56 bytes, and what follows the DER in it is ignored. `psn-key` writes nothing by itself if the recording has more than one issuer or account. (Tasks 8 and 9)
+- **More commands:** `accounts release`, and `accounts set-password --sign-out`. (Task 10)
+- **The import** also stops for a PSN account that two players have and for an empty name, and names every reward and action that it cannot place. (Task 11)
+
 ## Review Focus
 
 - **The disk is full or the file is locked in the middle of play:** nobody's progress is replaced by zeros, the end of a match does not fail in the game, and the log says what was lost. (Tasks 1 and 2)
