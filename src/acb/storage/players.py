@@ -1,4 +1,5 @@
-"""The players and the number, the principal, that each is known by, and their privileges."""
+"""The players and the number, the principal, that each is known by, with their privileges
+and their PSN accounts."""
 
 import time
 
@@ -60,6 +61,28 @@ class Players:
     def has(self, principal: int) -> bool:
         """Whether this is the number of a player."""
         return self.name_of(principal) is not None
+
+    def psn_account(self, principal: int) -> tuple[str, str] | None:
+        """The issuer and the number of the PSN account that the player is bound to."""
+        found = self._connection.execute(
+            "SELECT psn_issuer, psn_account FROM players WHERE principal = ?", (principal,)
+        ).fetchone()
+        if found is None or found[1] is None:
+            return None
+        return found[0] or "", str(found[1])
+
+    def bind(self, principal: int, issuer: str, account: str) -> bool:
+        """Binds the player to a PSN account for good. Whether that was done: not for one who is
+        bound already, or is no player, and not if another player has the account."""
+        # One statement, so that no other program can come in between.
+        done = self._connection.execute(
+            "UPDATE players SET psn_issuer = ?1, psn_account = ?2"
+            " WHERE principal = ?3 AND psn_account IS NULL AND NOT EXISTS"
+            " (SELECT 1 FROM players WHERE psn_issuer = ?1 AND psn_account = ?2)"
+            " RETURNING principal",
+            (issuer, account, principal),
+        ).fetchall()
+        return bool(done)
 
     def privileges(self, principal: int) -> list[int]:
         """The numbers of what the player was granted, the lowest first."""

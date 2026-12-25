@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from psn_tickets import PSN_ISSUER, psn_key, psn_ticket, rpcn_key, rpcn_ticket, write_keys
 from server_log import ALL_IN_FILE, caught, entries
 from server_log import log_text as events
 
@@ -59,7 +60,7 @@ from acb.messages.player_stats import (
     SubmittedPart,
     SubmittedStatistic,
 )
-from acb.messages.secure import Register, RegisterReply
+from acb.messages.secure import Register, RegisterEx, RegisterExReply, RegisterReply
 from acb.prudp import (
     Connection,
     Flag,
@@ -73,13 +74,14 @@ from acb.prudp import (
     unseal,
 )
 from acb.prudp import Login as Ticket
-from acb.rmc import Reply, ReplyEnvelope, Request, RequestEnvelope, decode_envelope
+from acb.rmc import ErrorEnvelope, Reply, ReplyEnvelope, Request, RequestEnvelope, decode_envelope
 from acb.services import Caller, Dispatcher
 from acb.services.dispatcher import close_storage_failures, tick_storage_failures
 from acb.sim import scenario
 from acb.sim.client import SimulatedClient
 from acb.sim.link import LossyLink
 from acb.storage import Database, Players, StorageError
+from acb.wire import AnyValue
 
 ARCHIVE = v1_00.BUILD.settings_archive
 BOOTSTRAP = "/OnlineConfigService.svc/GetOnlineConfig"
@@ -170,6 +172,17 @@ class Player:
         assert isinstance(answer, ReplyEnvelope)
         assert answer.call_id == self.sequence
         return reply.decode(answer.body)
+
+    def refusal(self, request: Request) -> int:
+        self.sequence += 1
+        envelope = RequestEnvelope(
+            request.protocol, self.sequence, request.method, request.encode()
+        )
+        self.send(PacketType.DATA, Flag.RELIABLE | Flag.HAS_SIZE, envelope.encode())
+        answer = decode_envelope(self.receive(PacketType.DATA, ack=False))
+        assert isinstance(answer, ErrorEnvelope)
+        assert answer.call_id == self.sequence
+        return answer.code
 
 
 def sign_in(port: int, name: str = "testplayer1") -> LoginReply:
@@ -314,6 +327,75 @@ def test_a_ticket_from_the_login_port_opens_the_secure_port(config: Config) -> N
             [container] = stats.containers
             assert (container.principal, container.player_name) == (65536, "testplayer1")
             assert container.statistics[0].parts[0].value.int32 == 1000
+
+    run(test)
+
+
+def test_who_never_registers_can_do_nothing(config: Config) -> None:
+    """In strict mode, also with the server's own ticket for the name."""
+    key = rpcn_key()
+    (config.assets / "ticket_public.pem").write_bytes(key.pem)
+    earned = StatValue(int32=250, type_tag=VariantType.INT32)
+    parts = [SubmittedPart(part=1, value=earned, write_policy=0)]
+    result = SendPlayerStats(statistics=[SubmittedStatistic(statistic=1, parts=parts)])
+    stats = ReadPlayerStats(queries=[StatQuery(statistic=1, parts=[1])])
+    folder = Path()
+
+    def forge(port: int, login: LoginReply) -> None:
+        player = Player(port)
+        with player.socket:
+            player.connect(challenge(login))
+            forged = AnyValue("SonyNPTicket", rpcn_ticket(rpcn_key()))
+            for request in result, stats, RegisterEx(urls=[], login_data=forged), stats:
+                assert player.refusal(request) == 0x80010009
+            for _ in range(20):
+                player.refusal(stats)
+
+    def play(port: int, login: LoginReply) -> int:
+        player = Player(port)
+        with player.socket:
+            player.connect(challenge(login))
+            genuine = AnyValue("SonyNPTicket", rpcn_ticket(key))
+            player.call(RegisterEx(urls=[], login_data=genuine), RegisterExReply)
+            [container] = player.call(stats, ReadPlayerStatsReply).containers
+            value: int = container.statistics[0].parts[0].value.int32
+            return value
+
+    async def test() -> None:
+        async with App(replace(config, ticket_trust="enforce")) as server:
+            nonlocal folder
+            folder = server.run_folder
+            login = await asyncio.to_thread(sign_in, server.login_port)
+            await asyncio.to_thread(forge, server.secure_port, login)
+            login = await asyncio.to_thread(sign_in, server.login_port)
+            assert await asyncio.to_thread(play, server.secure_port, login) == 1000
+
+    run(test)
+    found = entries(folder)
+    told = [each for each in found if each["event"] == "player.not_vouched_for"]
+    assert len(told) == 10
+    assert {(each["player"], each["level"]) for each in told} == {("testplayer1", "WARNING")}
+    [left_out] = [each for each in found if each["event"] == "player.not_vouched_for_left_out"]
+    assert left_out["count"] == 13
+
+
+def test_a_psn_key_lies_beside_the_database(config: Config) -> None:
+    assert config.data is not None
+    (config.assets / "ticket_public.pem").write_bytes(rpcn_key().pem)
+    key = psn_key()
+    write_keys(config.data / "psn_keys", PSN_ISSUER.hex(), key)
+
+    def play(port: int, login: LoginReply) -> None:
+        player = Player(port)
+        with player.socket:
+            player.connect(challenge(login))
+            genuine = AnyValue("SonyNPTicket", psn_ticket(key))
+            player.call(RegisterEx(urls=[], login_data=genuine), RegisterExReply)
+
+    async def test() -> None:
+        async with App(replace(config, ticket_trust="enforce")) as server:
+            login = await asyncio.to_thread(sign_in, server.login_port)
+            await asyncio.to_thread(play, server.secure_port, login)
 
     run(test)
 
@@ -1427,6 +1509,14 @@ def no_key(config: Config) -> Config:
     return replace(config, ticket_trust="enforce")
 
 
+def damaged_psn_key(config: Config) -> Config:
+    assert config.data
+    (config.assets / "ticket_public.pem").write_bytes(rpcn_key().pem)
+    (config.data / "psn_keys").mkdir(parents=True)
+    (config.data / "psn_keys" / "90a1b2c3.pem").write_bytes(b"hello")
+    return replace(config, ticket_trust="log")
+
+
 def runs_is_a_file(config: Config) -> Config:
     config.runs.write_text("", encoding="utf-8")
     return config
@@ -1454,6 +1544,7 @@ BROKEN = [
     (damaged_catalog, "server.assets", "catalog.json"),
     (damaged_news, "server.assets", "news.json"),
     (no_key, "server.ticket_trust", "ticket_public.pem"),
+    (damaged_psn_key, "server.ticket_trust", "90a1b2c3.pem"),
     (runs_is_a_file, "server.runs", "runs"),
     (data_is_a_file, "server.data", "data"),
     (a_newer_database, "server.data", "acb.sqlite"),

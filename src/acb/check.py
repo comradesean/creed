@@ -25,8 +25,9 @@ _TRUST_NOTES = {
     Trust.OFF: "PSN tickets are not checked, so anyone can log in under any name",
     Trust.LOG: "a PSN ticket with a wrong signature is only logged, so anyone can log in under "
     "any name",
-    Trust.ENFORCE: "tickets of issuers other than RPCN are admitted unchecked, so a forged one can "
-    "name any player. So far a refused ticket is only logged, and does not stop the login",
+    Trust.ENFORCE: "a player needs a valid PSN ticket issued by {issuers}. All others are refused, "
+    "also those with a PlayStation if there is no key for this game in psn_keys, in the folder of "
+    "server.data",
 }
 
 
@@ -36,6 +37,11 @@ def check(config: Config) -> list[str]:
     It opens each port for a moment, so a server that is running has its own reported as in use.
     """
     lines = []
+
+    issuers: list[str] = []
+
+    def try_tickets() -> None:
+        issuers.extend(ticket_checker(config).issuers)
 
     def try_catalog() -> None:
         if uplay_catalog(config) is None:
@@ -51,7 +57,7 @@ def check(config: Config) -> list[str]:
         lambda: try_data(config),
         lambda: settings_archives(config),
         lambda: privacy_text(config),
-        lambda: ticket_checker(config),
+        try_tickets,
         try_catalog,
         try_news,
         lambda: open_udp(config, "login_port").close(),
@@ -64,5 +70,8 @@ def check(config: Config) -> list[str]:
         except StartError as error:
             lines.append(f"{ERROR}{error}")
     trust = Trust(config.ticket_trust)
-    lines.append(f'{NOTE}server.ticket_trust is "{trust}": {_TRUST_NOTES[trust]}')
+    if trust is Trust.ENFORCE and not issuers:
+        return lines  # the error about the keys has told more
+    note = _TRUST_NOTES[trust].format(issuers=", ".join(issuers))
+    lines.append(f'{NOTE}server.ticket_trust is "{trust}": {note}')
     return lines

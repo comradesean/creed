@@ -22,7 +22,7 @@ Three identities exist and they are not the same:
 |---|---|---|
 | **principal** | A console login. Minted by `Authentication.Login` for any name it has not seen. | `players` |
 | **Ubisoft account** | What the player registers: username, e-mail, password. | `accounts` |
-| **PSN identity** | The account number from the PSN ticket. | `players.psn_account`, not filled yet |
+| **PSN identity** | The account number from the PSN ticket. | `players.psn_issuer` and `psn_account`, filled by a [valid ticket](authentication.md#strict-mode) |
 
 A **link** row binds a principal to a Ubisoft account. Units, rewards and actions hang off the Ubisoft
 account, so they survive a change of console login. Experience and statistics hang off the principal.
@@ -438,9 +438,10 @@ reads the field.
 
   **What it does not establish**, and the reason `enforce` is not a default: the digest is per-RPCN-instance
   configuration, so a console pointed at a private instance signing with SHA-256 reads as invalid and
-  is indistinguishable in the log from a forgery. A retail `np`-issued ticket is admitted even under
-  `enforce`, because Sony's key is unobtainable and refusing it would refuse every real console
-  instead of every forgery. And a verified ticket proves RPCN issued it, not that the connection
+  is indistinguishable in the log from a forgery. The Go server admits a ticket of Sony's even under
+  `enforce`, because it has no key for it. This document called that key unobtainable, which is wrong: it
+  can be computed from genuine tickets ([Sony's signature](authentication.md#sonys-signature)). The Python
+  server refuses such a ticket until it has the key. And a verified ticket proves RPCN issued it, not that the connection
   presenting it is the one it was issued to — it stays replayable within its validity window by
   anyone who observes it, which on the Uplay path means a query string over plaintext HTTP.
   `ACB_UPLAY_REQUIRE_SESSION` is what narrows that, and the two should be read together.
@@ -528,9 +529,9 @@ It is a **bearer credential**: whoever holds it is treated as that player until 
 - An explicit `{userId}` in the path is still checked against the token and refused on mismatch. It
   is a consistency check, not a second way in.
 
-**It is not authentication.** The PSN ticket it is minted from cannot be verified -- this project
-has no way to check Sony's signature, and under RPCS3 it is issued by RPCN, which anyone can mint.
-Reading a name out of it is exactly as trustworthy as reading the name a client types into `Login`,
+**It is not authentication.** The PSN ticket it is minted from was not verified when this was written. RPCN's can be, and
+Sony's once its key for this game is known ([authentication.md](authentication.md#sonys-signature)).
+Reading a name out of an unchecked one is exactly as trustworthy as reading the name a client types into `Login`,
 which is what the RMC side already does, so this inherits that weakness rather than adding one. The
 ticket path deliberately **never creates an account**: it looks players up and nothing more, because
 account creation behind an unauthenticated HTTP GET would let anyone mint principals at will.
@@ -768,13 +769,16 @@ second title appears this is the row that decides whether its players can reach 
 
 #### One setting, three mechanisms
 
+This is the Go server. What `ticket_trust` does in the Python server is in
+[authentication.md](authentication.md#strict-mode); it refuses more.
+
 `ACB_TICKET_TRUST` governs all three checks that decide who a connection is, because they answer one
 question and an operator who wants one of them wants all three. Three separate settings only invited
 a deployment that enforced the easy one and logged the rest.
 
 | Mechanism | What `enforce` does |
 |---|---|
-| the signature on a PSN ticket | a ticket that is unsigned or badly signed names nobody; a retail `np` ticket is still admitted |
+| the signature on a PSN ticket | a ticket that is unsigned or badly signed names nobody; one of Sony's is still admitted, as the Go server has no key for it |
 | the CONNECT-claimed principal vs the sealed one | the sealed principal wins; a claim with no openable ticket identifies nobody |
 | the principal vs the account in its ticket | refuses a registration whose verified ticket names a different account, or that has no usable ticket for a principal already bound |
 

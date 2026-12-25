@@ -109,7 +109,7 @@ selecting text in it, was not tried.
 ## What strangers can do to the log
 
 Whoever reaches the server's ports can make it log something, also without signing in. So that nobody can quickly
-push the rest out of the file with that, four kinds of events have a limit:
+push the rest out of the file with that, five kinds of events have a limit:
 
 - **Packets of no open connection:** 20 events in 10 seconds for each UDP port. They are `datagram.*`,
   `packet.*` and `connection.not_open`. One that is damaged or cannot be read counts here too, whoever sent
@@ -120,10 +120,13 @@ push the rest out of the file with that, four kinds of events have a limit:
 - **Ubisoft accounts:** within a minute, five sign-ins (`account.signed_in` or `account.sign_in_refused`) and
   five `account.created` for each IP address. Then `account.too_many_attempts` comes once, and the attempts
   after it leave only their event of the area `call`.
+- **Calls of players without a verified ticket:** with `ticket_trust = "enforce"`, 10
+  `player.not_vouched_for` in 10 seconds, of all connections together. Such a call leaves no event of the
+  area `call`.
 
-Of the first three kinds the rest is counted. When the 10 seconds are over, or at the stop, `port.events_left_out`,
-`web.events_left_out`, `server.storage_failures_left_out` or `statistics.not_stored_left_out` tells the
-number.
+Of all but the Ubisoft accounts the rest is counted. When the 10 seconds are over, or at the stop, `port.events_left_out`,
+`web.events_left_out`, `server.storage_failures_left_out`, `statistics.not_stored_left_out` or
+`player.not_vouched_for_left_out` tells the number.
 
 **What remains possible.** Everything on an open connection is logged without a limit, and a connection
 needs no account:
@@ -268,12 +271,17 @@ A test compares this table with the code.
 | `player.name_refused` | player | WARNING | `length` | A Login with a name of so many characters that no player can have |
 | `player.ticket_refused` | player | WARNING | `source` | A game asked for a ticket of the principal `source`, which it did not sign in as |
 | `player.registered` | player | INFO | `connection_id` | A game registered, usually on the secure port. `connection_id` is the number it was given, not that of the connection in this log |
-| `player.no_psn_ticket` | player | WARNING | `size` | It registered without a PSN ticket. This and the next five stop no registration |
+| `player.no_psn_ticket` | player | WARNING | `size` | It registered without a PSN ticket. With `ticket_trust = "enforce"`, this and every other WARNING up to `player.psn_account_differs` means that the registration was refused. Otherwise none of them stops it |
 | `player.psn_ticket_unreadable` | player | WARNING | `size` | Its PSN ticket cannot be read |
 | `player.psn_ticket_refused` | player | WARNING | none | Its PSN ticket has a name that no player can have |
-| `player.psn_ticket_checked` | player | INFO, WARNING | `signature`, `admitted` | What the check of the signature found, and whether `ticket_trust` admits that |
+| `player.psn_ticket_checked` | player | INFO, WARNING | `signature`, `admitted` | What the check of the signature found, and whether `ticket_trust` admits that. `foreign_issuer` means that there is no key for who signed it |
 | `player.psn_ticket_expired` | player | WARNING | none | Its PSN ticket is expired |
 | `player.psn_ticket_of_another` | player | WARNING | none | Its PSN ticket has another name than the player |
+| `player.psn_account_differs` | player | WARNING | none | Its PSN ticket is valid and has the right name, but is of another account than the player is bound to |
+| `player.psn_account_bound` | player | INFO | none | Its valid PSN ticket is the first of this player, who belongs to that PSN account from now on |
+| `player.psn_account_not_bound` | player | WARNING | none | Its PSN ticket is valid and proves the name, so the player gets in, but the account cannot be bound: another player has it, or the ticket has the account number 0 |
+| `player.not_vouched_for` | player | WARNING | `call`, `protocol`, `method`, `size`, `refused` | With `ticket_trust = "enforce"`: a call from a connection that no valid PSN ticket vouches for, which was not looked at. `refused` is false for the few calls that the game waits for, which get an empty or general answer |
+| `player.not_vouched_for_left_out` | player | WARNING | `count` | So many more of these within 10 seconds were not logged |
 | `player.online` | player | INFO | none | A registration of a player began, and others can reach the player |
 | `player.offline` | player | INFO, WARNING | `reason`, `ended`, `left` | A registration ended, once for each `player.online`. The reason is why its connection closed, that the connection registered as somebody else, or that the player registered again and so is still online. `ended` and `left` are the numbers of the sessions that ended with it and that go on without the player. A warning if it cost a session and the player did not say goodbye |
 | `player.recruits_reported` | player | INFO | `count`, `recruits` | After a sync with Project Legacy the single-player game told which recruits the player has: the id, level and experience of each, of 50 at most. The ids are those that `[project_legacy.assassins]` takes. Nothing is stored |

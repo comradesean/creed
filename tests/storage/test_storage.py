@@ -245,3 +245,37 @@ def test_a_folder_in_the_place_of_the_file_is_named(tmp_path: Path) -> None:
         with pytest.raises(StorageError) as caught:
             attempt(tmp_path)
         assert str(tmp_path) in str(caught.value)
+
+
+# The PSN account of a player
+
+
+def test_a_player_is_bound_once_and_an_account_to_one_player() -> None:
+    with closing(Database(None)) as database:
+        players = database.players
+        one, two = (players.principal_for(f"testplayer{number}") for number in (1, 2))
+        largest = str(2**64 - 1)
+        assert players.psn_account(one) is None
+        assert players.bind(one, "RPCN", largest)
+        assert players.psn_account(one) == ("RPCN", largest)
+        assert not players.bind(one, "RPCN", "5")
+        assert not players.bind(one, "90a1b2c3", largest)
+        assert not players.bind(two, "RPCN", largest)
+        assert players.psn_account(one) == ("RPCN", largest)
+        assert players.psn_account(two) is None
+        # The numbers of another issuer are other accounts.
+        assert players.bind(two, "90a1b2c3", largest)
+        assert not players.bind(105, "RPCN", "7")
+        assert players.psn_account(105) is None
+
+
+def test_an_account_without_its_issuer_is_a_binding_too(tmp_path: Path) -> None:
+    """The server writes both. Whoever writes only one must not leave the player to the first
+    who comes."""
+    file = tmp_path / "acb.sqlite"
+    with closing(Database(file)) as database, closing(sqlite3.connect(file)) as other:
+        one = database.players.principal_for("testplayer1")
+        with other:
+            other.execute("UPDATE players SET psn_account = '5'")
+        assert database.players.psn_account(one) == ("", "5")
+        assert not database.players.bind(one, "RPCN", "5")

@@ -58,7 +58,9 @@ principal must be the one that logged in on this connection; anything else is re
 
 **RegisterEx(list&lt;StationURL&gt; urls, AnyData loginData)**
 
-The client publishes the addresses peers can reach it on. The login data is a `SonyNPTicket`.
+The client publishes the addresses peers can reach it on. The login data is a `SonyNPTicket`. With
+`ticket_trust = "enforce"` it decides whether the call is refused
+([strict mode](authentication.md#strict-mode)).
 
 ```
 u32         result code

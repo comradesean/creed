@@ -48,6 +48,7 @@ class RewardsService(Service):
         GetRewards: GetRewardsReply()
     }
     if_handler_fails = if_storage_fails
+    if_not_vouched = if_storage_fails
 
     def __init__(self, database: Database, catalog: Catalog, new_accounts: NewAccounts) -> None:
         self._accounts = database.accounts

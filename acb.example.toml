@@ -25,7 +25,14 @@ data = "data"
 # Records every datagram in the run's folder. The file holds login tickets and
 # passwords: never share it.
 traffic_log = false
-# What to do with the signature of a PSN ticket: "off", "log" or "enforce".
+# What to do with the PSN ticket that a player registers with.
+# "off": it is not checked, so anybody can sign in under any name.
+# "log": the same, but what "enforce" would refuse is a warning in the log. A valid ticket binds
+#   the player to its PSN account, which "enforce" holds it to later.
+# "enforce": only who has a valid, fresh ticket for the name gets in. That is known for RPCS3 with
+#   RPCN. For a PlayStation the server needs the key that Sony signs this game's tickets with, in
+#   the folder psn_keys in `data`. Without it, players with a PlayStation cannot play. The clock
+#   of this PC must be right, as a ticket is valid for 15 minutes.
 ticket_trust = "off"
 # Milliseconds between the fragments of a long reply, 1 to 20.
 fragment_pace_ms = 2

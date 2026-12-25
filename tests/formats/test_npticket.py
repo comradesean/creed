@@ -1,18 +1,35 @@
 """PSN tickets. Every ticket here is built from invented values and signed with a key made here;
 the one test over real captures shows nothing of what it reads."""
 
-import base64
-import hashlib
-import secrets
+import builtins
+import io
+import os
 import struct
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from psn_tickets import (
+    EXPIRES_MS,
+    PSN_ISSUER,
+    body_fields,
+    body_section,
+    der,
+    footer_section,
+    integer,
+    pem,
+    psn_key,
+    psn_ticket,
+    rpcn_key,
+    ticket_of,
+    tlv,
+    wrap,
+    write_keys,
+)
 
 from acb.capture import Call, Direction
-from acb.formats import secp224k1
+from acb.formats.ecdsa import SECP224K1, write_public_key
 from acb.formats.npticket import BadTicket, NpTicket, Signature, TicketChecker, Trust
 from acb.messages.secure import RegisterEx
 from acb.rmc import RequestEnvelope
@@ -22,89 +39,19 @@ TRACKED_KEY = Path(__file__).parents[2] / "runtime" / "assets" / "ticket_public.
 # SubjectPublicKeyInfo up to the point: id-ecPublicKey on secp224k1, then a bit string.
 KEY_PREFIX = bytes.fromhex("304e301006072a8648ce3d020106052b81040020033a00")
 
-EXPIRES_MS = 1_900_000_000_500
-
-
-def pem(der: bytes, label: str = "PUBLIC KEY") -> bytes:
-    body = base64.encodebytes(der).decode()
-    return f"-----BEGIN {label}-----\n{body}-----END {label}-----\n".encode()
+KEY = rpcn_key()
+PUBLIC = KEY.public
+PSN_KEY = psn_key()
 
 
 def point_bytes(point: tuple[int, int]) -> bytes:
     return b"\x04" + point[0].to_bytes(28) + point[1].to_bytes(28)
 
 
-def make_key() -> tuple[int, tuple[int, int]]:
-    private = secrets.randbelow(secp224k1.N - 1) + 1
-    public = secp224k1.multiply(private, secp224k1.G)
-    assert public is not None
-    return private, public
-
-
-PRIVATE, PUBLIC = make_key()
-
-
-def sign(message: bytes) -> tuple[int, int]:
-    n = secp224k1.N
-    e = int.from_bytes(hashlib.sha224(message).digest())
-    k = secrets.randbelow(n - 1) + 1
-    point = secp224k1.multiply(k, secp224k1.G)
-    assert point is not None
-    r = point[0] % n
-    return r, pow(k, -1, n) * (e + r * PRIVATE) % n
-
-
-def integer(value: int) -> bytes:
-    content = value.to_bytes(value.bit_length() // 8 + 1)
-    return bytes([2, len(content)]) + content
-
-
-def der(r: int, s: int) -> bytes:
-    content = integer(r) + integer(s)
-    return bytes([0x30, len(content)]) + content
-
-
-def tlv(kind: int, data: bytes) -> bytes:
-    return struct.pack(">HH", kind, len(data)) + data
-
-
-def body_fields(online_id: bytes = b"testplayer1") -> list[bytes]:
-    return [
-        tlv(8, b"1".ljust(20, b"\0")),  # serial
-        tlv(1, struct.pack(">I", 0x100)),  # issuer identifier
-        tlv(7, struct.pack(">Q", EXPIRES_MS - 900_000)),
-        tlv(7, struct.pack(">Q", EXPIRES_MS)),
-        tlv(2, struct.pack(">Q", 1234)),  # account
-        tlv(4, online_id.ljust(32, b"\0")),
-        tlv(8, b"zz\0\0"),  # region
-        tlv(4, b"un\0\0"),  # domain
-        tlv(8, b"XX0000-TEST00000_00".ljust(24, b"\0")),
-        tlv(1, bytes(4)),  # status
-    ]
-
-
-def body_section(fields: list[bytes] | None = None) -> bytes:
-    return tlv(0x3000, b"".join(body_fields() if fields is None else fields))
-
-
-def footer_section(issuer: bytes, signature: bytes) -> bytes:
-    return tlv(0x3002, tlv(8, issuer) + tlv(8, signature))
-
-
-def ticket_of(*sections: bytes) -> bytes:
-    content = b"".join(sections)
-    return struct.pack(">II", 0x21010000, len(content)) + content
-
-
-def wrap(ticket: bytes) -> bytes:
-    """As Quazal's `SonyNPTicket` carries it."""
-    return struct.pack("<IIH", len(ticket) + 6, len(ticket), len(ticket)) + ticket
-
-
 def signed_login(issuer: bytes = b"RPCN", signature: bytes | None = None) -> bytes:
     body = body_section()
     if signature is None:
-        signature = der(*sign(body))
+        signature = der(*KEY.sign(body))
     return wrap(ticket_of(body, footer_section(issuer, signature)))
 
 
@@ -116,13 +63,7 @@ def key_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def checked(key_file: Path, data: bytes) -> Signature:
-    return TicketChecker(Trust.ENFORCE, key_file).check(NpTicket.from_login_data(data))
-
-
-def test_the_curve() -> None:
-    assert secp224k1.on_curve(secp224k1.G)
-    assert secp224k1.multiply(secp224k1.N, secp224k1.G) is None
-    assert secp224k1.multiply(secp224k1.N + 1, secp224k1.G) == secp224k1.G
+    return TicketChecker(Trust.ENFORCE, key_file, None).check(NpTicket.from_login_data(data))
 
 
 def test_each_value_is_its_name() -> None:
@@ -131,13 +72,18 @@ def test_each_value_is_its_name() -> None:
 
 
 def test_the_fields_of_a_ticket() -> None:
-    ticket = NpTicket.from_login_data(signed_login())
+    signed = signed_login()
+    ticket = NpTicket.from_login_data(signed)
     assert ticket.online_id == "testplayer1"
     assert ticket.account_id == 1234
     assert ticket.service_id == "XX0000-TEST00000_00"
     assert ticket.issuer == "RPCN"
     assert ticket.expires == datetime.fromtimestamp(EXPIRES_MS / 1000, UTC)
     assert ticket.signed_bytes == body_section()
+    # Up to the signature: its header is a part of what is signed, and its length with it.
+    signature = ticket.signature
+    assert ticket.whole + signature == signed[10:]
+    assert len(signature) > 50
 
 
 def test_no_expiry() -> None:
@@ -162,19 +108,19 @@ def test_a_changed_body_is_invalid(key_file: Path) -> None:
 
 @pytest.mark.parametrize("half", ["r", "s"])
 def test_a_changed_signature_is_invalid(key_file: Path, half: str) -> None:
-    r, s = sign(body_section())
+    r, s = KEY.sign(body_section())
     signature = der(r ^ 1, s) if half == "r" else der(r, s ^ 1)
     assert checked(key_file, signed_login(signature=signature)) is Signature.INVALID
 
 
 def test_a_signature_outside_the_range_is_invalid(key_file: Path) -> None:
-    r, s = sign(body_section())
-    for signature in der(0, s), der(r, secp224k1.N), der(secp224k1.N, s), der(r, 0):
+    r, s = KEY.sign(body_section())
+    for signature in der(0, s), der(r, SECP224K1.n), der(SECP224K1.n, s), der(r, 0):
         assert checked(key_file, signed_login(signature=signature)) is Signature.INVALID
 
 
 def test_a_signature_that_is_not_strict_der_is_invalid(key_file: Path) -> None:
-    r, s = sign(body_section())
+    r, s = KEY.sign(body_section())
     good = der(r, s)
     content = good[2:]
     padded = b"\x02" + bytes([integer(r)[1] + 1, 0]) + integer(r)[2:] + integer(s)
@@ -198,23 +144,147 @@ def test_no_issuer_is_unsigned(key_file: Path) -> None:
     assert checked(key_file, data) is Signature.UNSIGNED
 
 
-def test_another_issuer_is_foreign_and_admitted(key_file: Path) -> None:
-    checker = TicketChecker(Trust.ENFORCE, key_file)
-    result = checker.check(NpTicket.from_login_data(signed_login(issuer=b"np\0\0")))
-    assert result is Signature.FOREIGN_ISSUER
-    assert checker.admits(result)
+def test_another_issuer_is_foreign(key_file: Path) -> None:
+    assert checked(key_file, signed_login(issuer=b"np\0\0")) is Signature.FOREIGN_ISSUER
 
 
 @pytest.mark.parametrize("trust", Trust)
-def test_only_enforce_refuses(key_file: Path, trust: Trust) -> None:
-    checker = TicketChecker(trust, key_file)
-    refused = {result for result in Signature if not checker.admits(result)}
-    expected = {Signature.INVALID, Signature.UNSIGNED} if trust is Trust.ENFORCE else set()
-    assert refused == expected
+def test_only_enforce_refuses_and_only_a_valid_ticket_passes(key_file: Path, trust: Trust) -> None:
+    checker = TicketChecker(trust, key_file, None)
+    admitted = {result for result in Signature if checker.admits(result)}
+    assert admitted == ({Signature.VALID} if trust is Trust.ENFORCE else set(Signature))
+    assert checker.trust is trust
+
+
+# Sony's
+
+
+def psn_checker(key_file: Path, folder: Path, issuer: str = PSN_ISSUER.hex()) -> TicketChecker:
+    return TicketChecker(Trust.ENFORCE, key_file, write_keys(folder / "keys", issuer, PSN_KEY))
+
+
+def test_a_psn_ticket_with_our_key_is_valid(key_file: Path, tmp_path: Path) -> None:
+    checker = psn_checker(key_file, tmp_path)
+    ticket = NpTicket.from_login_data(psn_ticket(PSN_KEY))
+    assert ticket.issuer == "90a1b2c3"
+    assert checker.check(ticket) is Signature.VALID
+    assert checker.issuers == ["RPCN", "90a1b2c3"]
+    # Every part is covered: the body, and the issuer and the headers as well.
+    changed = psn_ticket(PSN_KEY).replace(b"testplayer1", b"testplayer2")
+    assert checker.check(NpTicket.from_login_data(changed)) is Signature.INVALID
+    data = bytearray(psn_ticket(PSN_KEY))
+    data[10] ^= 1  # the version
+    assert checker.check(NpTicket.from_login_data(bytes(data))) is Signature.INVALID
+    other = NpTicket.from_login_data(psn_ticket(psn_key()))
+    assert checker.check(other) is Signature.INVALID
+
+
+def test_a_key_counts_for_its_issuer_only(key_file: Path, tmp_path: Path) -> None:
+    checker = psn_checker(key_file, tmp_path)
+    foreign = NpTicket.from_login_data(psn_ticket(PSN_KEY, issuer=b"\x90\xa1\xb2\xc4"))
+    assert checker.check(foreign) is Signature.FOREIGN_ISSUER
+    # Signed by the holder of the other key, in the name of RPCN.
+    claimed = NpTicket.from_login_data(psn_ticket(PSN_KEY, issuer=b"RPCN"))
+    assert checker.check(claimed) is Signature.INVALID
+    rpcn = NpTicket.from_login_data(signed_login(issuer=PSN_ISSUER))
+    assert checker.check(rpcn) is Signature.INVALID
+
+
+@pytest.mark.parametrize("extra", range(4))
+def test_two_bytes_behind_a_psn_signature_are_ignored(
+    key_file: Path, tmp_path: Path, extra: int
+) -> None:
+    checker = psn_checker(key_file, tmp_path)
+    body = body_section()
+    while True:  # the length of the signature is a part of what is signed
+        size = 54 + extra
+        unsigned = ticket_of(body, footer_section(PSN_ISSUER, bytes(size)))[:-size]
+        signature = der(*PSN_KEY.sign(unsigned))
+        if len(signature) == 54:
+            break
+    ticket = NpTicket.from_login_data(wrap(unsigned + signature + bytes(extra)))
+    expected = Signature.VALID if extra <= 2 else Signature.INVALID
+    assert checker.check(ticket) is expected
+
+
+@pytest.mark.parametrize("signature", [b"", b"0", b"\x30\x80", bytes(56), b"\xff" * 56, b"0" * 56])
+def test_a_psn_signature_that_is_none_is_invalid(
+    key_file: Path, tmp_path: Path, signature: bytes
+) -> None:
+    data = signed_login(issuer=PSN_ISSUER, signature=signature)
+    ticket = NpTicket.from_login_data(data)
+    assert psn_checker(key_file, tmp_path).check(ticket) is Signature.INVALID
+
+
+@pytest.mark.parametrize(
+    ("content", "issuer"),
+    [
+        (b"np\0\0", "np"),
+        (b"\x90\xa1\xb2\xc3", "90a1b2c3"),
+        (b"\x90\xa1\xb2\0", "90a1b200"),
+        (b"a\nb", "610a62"),
+        (b"\0\0\0\0", ""),
+        (b"\0a", "0061"),
+    ],
+)
+def test_the_name_of_an_issuer(content: bytes, issuer: str) -> None:
+    assert NpTicket.from_login_data(signed_login(issuer=content)).issuer == issuer
+
+
+@pytest.mark.parametrize(
+    "issuer", ["..\\x", "../x", "a/b", "a" * 17, "a.b", "a b", "", "C:x", "NUL", "x\0y"]
+)
+def test_an_issuer_cannot_name_a_path(
+    key_file: Path, tmp_path: Path, issuer: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    keys = write_keys(tmp_path / "keys", "abc", PSN_KEY)
+    write_keys(tmp_path, "x", PSN_KEY)  # where "../x" would lead
+    write_keys(keys / "a", "b", PSN_KEY)
+    checker = TicketChecker(Trust.ENFORCE, key_file, keys)
+    data = psn_ticket(PSN_KEY, issuer=issuer.encode())
+
+    def opened(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a file was opened")
+
+    with monkeypatch.context() as patched:
+        for place, name in ((io, "open"), (builtins, "open"), (os, "open"), (os, "stat")):
+            patched.setattr(place, name, opened)
+        result = checker.check(NpTicket.from_login_data(data))
+    assert result is (Signature.FOREIGN_ISSUER if issuer else Signature.UNSIGNED)
+
+
+@pytest.mark.parametrize("trust", Trust)
+def test_without_psn_keys_there_is_only_rpcn(key_file: Path, tmp_path: Path, trust: Trust) -> None:
+    for folder in None, tmp_path / "none":
+        expected = [] if trust is Trust.OFF else ["RPCN"]
+        assert TicketChecker(trust, key_file, folder).issuers == expected
+    assert not (tmp_path / "none").exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("90a1b2c3.pem", b"hello"),
+        ("90a1b2c3.pem", write_public_key(SECP224K1, PUBLIC)),
+        ("my key.pem", PSN_KEY.pem),
+        ("abcdefghijklmnopq.pem", PSN_KEY.pem),
+        ("RPCN.pem", PSN_KEY.pem),
+    ],
+)
+def test_a_psn_key_that_cannot_be_used_is_named(
+    key_file: Path, tmp_path: Path, name: str, content: bytes
+) -> None:
+    (tmp_path / name).write_bytes(content)
+    (tmp_path / "readme.txt").write_bytes(b"of no interest")
+    for trust in Trust.LOG, Trust.ENFORCE:
+        with pytest.raises(BadTicket) as caught:
+            TicketChecker(trust, key_file, tmp_path)
+        assert name in str(caught.value)
+    TicketChecker(Trust.OFF, key_file, tmp_path)
 
 
 def test_off_checks_nothing_and_needs_no_key(tmp_path: Path) -> None:
-    checker = TicketChecker(Trust.OFF, tmp_path / "none.pem")
+    checker = TicketChecker(Trust.OFF, tmp_path / "none.pem", None)
     ticket = NpTicket.from_login_data(signed_login(signature=b""))
     assert checker.check(ticket) is Signature.UNCHECKED
 
@@ -222,14 +292,14 @@ def test_off_checks_nothing_and_needs_no_key(tmp_path: Path) -> None:
 @pytest.mark.parametrize("trust", [Trust.LOG, Trust.ENFORCE])
 def test_a_missing_key_is_refused(tmp_path: Path, trust: Trust) -> None:
     with pytest.raises(BadTicket):
-        TicketChecker(trust, tmp_path / "none.pem")
+        TicketChecker(trust, tmp_path / "none.pem", None)
 
 
 def bad_keys() -> dict[str, bytes]:
     good = KEY_PREFIX + point_bytes(PUBLIC)
     p256 = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200")
     off_curve = KEY_PREFIX + point_bytes((PUBLIC[0], PUBLIC[1] ^ 1))
-    beyond = KEY_PREFIX + point_bytes((secp224k1.P, PUBLIC[1]))
+    beyond = KEY_PREFIX + point_bytes((SECP224K1.p, PUBLIC[1]))
     return {
         "P-256": pem(p256 + b"\x04" + bytes(64)),
         "secp256k1 named": pem(good.replace(bytes.fromhex("2b81040020"), b"\x2b\x81\x04\x00\x0a")),
@@ -249,11 +319,11 @@ def test_a_bad_key_is_refused(tmp_path: Path, name: str) -> None:
     path = tmp_path / "key.pem"
     path.write_bytes(bad_keys()[name])
     with pytest.raises(BadTicket):
-        TicketChecker(Trust.ENFORCE, path)
+        TicketChecker(Trust.ENFORCE, path, None)
 
 
 def test_the_tracked_key_loads() -> None:
-    TicketChecker(Trust.ENFORCE, TRACKED_KEY)
+    TicketChecker(Trust.ENFORCE, TRACKED_KEY, None)
 
 
 def test_every_cut_is_a_bad_ticket() -> None:
@@ -293,7 +363,6 @@ def malformed() -> dict[str, bytes]:
         "endless expiry": with_field(3, tlv(7, b"\xff" * 8)),
         "online ID not text": with_field(5, tlv(4, b"testplayer\xff")),
         "service ID not text": with_field(8, tlv(8, b"\xff")),
-        "issuer not text": wrap(ticket_of(body, footer_section(b"\xff", b""))),
     }
 
 
@@ -327,7 +396,7 @@ def outcome(checker: TicketChecker, body: bytes) -> str:
 
 
 def test_captured_tickets_are_valid(captured_calls: list[Call]) -> None:
-    checker = TicketChecker(Trust.ENFORCE, TRACKED_KEY)
+    checker = TicketChecker(Trust.ENFORCE, TRACKED_KEY, None)
     registration = (RegisterEx.protocol, RegisterEx.method)
     counts = Counter(
         outcome(checker, call.envelope.body)

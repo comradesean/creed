@@ -17,7 +17,7 @@ from server_log import caught
 from acb.builds import v1_00
 from acb.formats.catalog import Catalog
 from acb.formats.news_file import NewsFile
-from acb.formats.npticket import NpTicket, Signature
+from acb.formats.npticket import NpTicket, Signature, Trust
 from acb.game import Matchmaking
 from acb.log import as_json
 from acb.messages import Moment, Url
@@ -96,6 +96,8 @@ DENIED = 0x80010009
 
 class Checker:
     """Stands in for the `TicketChecker`."""
+
+    trust = Trust.OFF
 
     def __init__(self) -> None:
         self.result = Signature.VALID
@@ -450,7 +452,7 @@ def test_the_result_of_the_ticket_check_is_logged(
     assert dict(event.fields) == {"signature": str(result), "admitted": admitted}
     assert f"signature: {result}" in str(event)
     [record] = [r for r in caplog.records if r.msg is event]
-    suspicious = not admitted or result in (Signature.INVALID, Signature.UNSIGNED)
+    suspicious = not admitted or result not in (Signature.VALID, Signature.UNCHECKED)
     assert record.levelno == (logging.WARNING if suspicious else logging.INFO)
     assert not caught(caplog, "player.psn_ticket_expired")
     assert not caught(caplog, "player.psn_ticket_of_another")

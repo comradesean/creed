@@ -78,6 +78,7 @@ class ProjectLegacyService(Service):
         # Of the instance and not of the class, as the settings are in them.
         self.if_unreadable = replies  # type: ignore[misc]
         self.if_handler_fails = replies  # type: ignore[misc]
+        self.if_not_vouched = replies  # type: ignore[misc]
 
     @handles(RegisterSaveGame)
     def register_save(self, request: RegisterSaveGame, caller: Caller) -> RegisterSaveGameReply:

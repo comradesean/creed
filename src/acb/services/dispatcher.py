@@ -27,6 +27,7 @@ from acb.storage import StorageError
 
 _log = EventLog("call")
 _server_log = EventLog("server")
+_player_log = EventLog("player")
 
 #: The `result` of the replies that have one.
 SUCCESS = 0x00010001
@@ -46,6 +47,10 @@ _SECRET = frozenset(
         Protocol.PRIVILEGES,
     }
 )
+
+#: What leads to a registration, and so is open to a connection that nothing vouches for yet.
+_ALWAYS_OPEN = frozenset({Protocol.AUTHENTICATION, Protocol.SECURE})
+_MOST_NOT_VOUCHED = 10  # events in 10 seconds, of all connections together
 
 _MARK = "_acb_handles"
 _MOST_BODY = 512  # bytes of a body that the log gets
@@ -96,6 +101,10 @@ class Service:
 
     #: The same for a call whose handler fails in a way that nobody expected.
     if_handler_fails: ClassVar[Mapping[type[Request], Reply | CallRefused]] = {}
+
+    #: The same for a call that is not looked at, as no PSN ticket has proved yet who sends it.
+    #: Such a reply must say nothing about a player.
+    if_not_vouched: ClassVar[Mapping[type[Request], Reply | CallRefused]] = {}
 
     #: Names, not functions, so that a subclass can override a handler as usual.
     _handlers: ClassVar[dict[type[Request], str]] = {}
@@ -196,17 +205,25 @@ def close_storage_failures() -> None:
 
 class Dispatcher:
     """Gives each call to the service that handles its class or, failing that, its nearest
-    base class: a later version of the game may replace a call by a subclass."""
+    base class: a later version of the game may replace a call by a subclass.
 
-    def __init__(self, services: Sequence[Service]) -> None:
+    With `vouched_only`, that is so only for a `Caller.vouched`. Before that no handler runs but
+    those of the sign-in and the registration.
+    """
+
+    def __init__(self, services: Sequence[Service], *, vouched_only: bool = False) -> None:
         self._handlers: dict[type, Callable[[Request, Caller], Reply]] = {}
         self._if_unreadable: dict[type, bytes | CallRefused] = {}
         self._if_storage_fails: dict[type, bytes | CallRefused] = {}
         self._if_handler_fails: dict[type, bytes | CallRefused] = {}
+        self._if_not_vouched: dict[type, bytes | CallRefused] = {}
+        self._vouched_only = vouched_only
+        self._not_vouched_events = Limit(_MOST_NOT_VOUCHED, _log_not_vouched_left_out)
         for service in services:
             self._if_unreadable |= _bodies(service, service.if_unreadable)
             self._if_storage_fails |= _bodies(service, service.if_storage_fails)
             self._if_handler_fails |= _bodies(service, service.if_handler_fails)
+            self._if_not_vouched |= _bodies(service, service.if_not_vouched)
             for kind, name in service._handlers.items():
                 if kind in self._handlers:
                     raise TypeError(f"two services handle {kind.__name__}")
@@ -216,6 +233,14 @@ class Dispatcher:
         """Whether a call of this class has a handler."""
         return self._handler_for(request) is not None
 
+    def tick(self, now: float) -> None:
+        """Tells how many warnings were not logged, when their time is over."""
+        self._not_vouched_events.tick(now)
+
+    def close(self) -> None:
+        """Tells it at once, for a server that stops."""
+        self._not_vouched_events.close()
+
     def _handler_for(self, request: type[Request]) -> Callable[[Request, Caller], Reply] | None:
         return next((self._handlers[b] for b in request.__mro__ if b in self._handlers), None)
 
@@ -223,7 +248,8 @@ class Dispatcher:
         """The reply to one message, or None if there is nothing to say.
 
         It never raises, as that would close the player's connection. Each message leaves
-        exactly one event of the area "call".
+        exactly one event of the area "call", but for those of a caller who is not vouched for:
+        `player.not_vouched_for` is limited.
         """
         started = time.perf_counter()
         try:
@@ -277,6 +303,8 @@ class Dispatcher:
         build = caller.session.build
         calls = UNIDENTIFIED if build is None else build.calls
         kind = call.kind = calls.find(envelope.protocol, envelope.method)
+        if self._vouched_only and not caller.vouched and envelope.protocol not in _ALWAYS_OPEN:
+            return self._not_vouched(call)
         if kind is None:
             body, body_cut = _body(envelope, logging.WARNING)
             _log.warning(
@@ -345,6 +373,28 @@ class Dispatcher:
         _log_answer(call, len(answer))
         return _reply(envelope, answer)
 
+    def _not_vouched(self, call: _Call) -> bytes:
+        """The answer to a call whose body nobody looks at."""
+        envelope = call.envelope
+        default: bytes | CallRefused = CallRefused(ACCESS_DENIED)
+        if call.kind is not None:
+            default = self._if_not_vouched.get(call.kind, default)
+        if _player_log.enabled(logging.WARNING) and self._not_vouched_events.allows(
+            time.monotonic()
+        ):
+            _player_log.warning(
+                "player.not_vouched_for",
+                "sent {call} of {size} bytes, but no PSN ticket has proved who it is. "
+                "Refused: {refused}",
+                who=call.caller.who,
+                call=_name(call.kind, envelope),
+                protocol=envelope.protocol,
+                method=envelope.method,
+                size=len(envelope.body),
+                refused=isinstance(default, CallRefused),
+            )
+        return _instead(envelope, default)
+
     def _unreadable(self, call: _Call, kind: type[Request], error: Exception) -> bytes:
         _log_unreadable(call, error)
         default = self._if_unreadable.get(kind, CallRefused(ACCESS_DENIED))
@@ -360,6 +410,14 @@ class _Call:
     started: float  # by `time.perf_counter`
     kind: type[Request] | None = None  # until it is known
     left_over: int = 0  # bytes that its class does not read
+
+
+def _log_not_vouched_left_out(count: int) -> None:
+    _player_log.warning(
+        "player.not_vouched_for_left_out",
+        "{count} more calls came from connections that no PSN ticket vouches for",
+        count=count,
+    )
 
 
 def encode_call(request: ServerRequest, call_id: int) -> bytes:

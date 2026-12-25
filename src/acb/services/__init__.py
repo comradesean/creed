@@ -73,7 +73,7 @@ def game_services(
     correct_port = port_correction(remap_peer_port)
     return [
         AuthenticationService(database.players, secure_server, issue_ticket, starting_xp),
-        SecureService(checker, matchmaking, correct_port),
+        SecureService(checker, database.players, matchmaking, correct_port),
         SettingsService(archives),
         AccountService(
             database,

@@ -24,6 +24,7 @@ class LobbyService(Service):
     if_unreadable: ClassVar[Mapping[type[Request], Reply]] = {GetPrivileges: GetPrivilegesReply()}
     if_storage_fails = if_unreadable
     if_handler_fails = if_unreadable
+    if_not_vouched = if_unreadable
 
     def __init__(self, players: Players) -> None:
         self._players = players

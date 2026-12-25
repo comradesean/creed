@@ -115,8 +115,10 @@ def news_file(config: Config) -> tuple[NewsFile, list[str]]:
 
 
 def ticket_checker(config: Config) -> TicketChecker:
+    rpcn_key = config.assets / "ticket_public.pem"
+    psn_keys = None if config.data is None else config.data / "psn_keys"
     try:
-        return TicketChecker(Trust(config.ticket_trust), config.assets / "ticket_public.pem")
+        return TicketChecker(Trust(config.ticket_trust), rpcn_key, psn_keys)
     except BadTicket as error:
         raise StartError(f"server.ticket_trust: {error}") from error
 
@@ -358,8 +360,10 @@ class App:
                 granted_privileges=config.granted_privileges,
                 news=news,
                 project_legacy=config.project_legacy,
-            )
+            ),
+            vouched_only=checker.trust is Trust.ENFORCE,
         )
+        parts.callback(dispatcher.close)
         ports = []
         for udp in (login, secure):
             calls = _Calls(dispatcher, database.players, self.matchmaking)
@@ -369,14 +373,16 @@ class App:
                 address=config.address,
                 port=udp.number,
                 tickets=tickets,
-                enforce=config.ticket_trust == Trust.ENFORCE,
+                enforce=checker.trust is Trust.ENFORCE,
                 numbers=numbers,
             )
             calls.send = transport.push
             port = _Port(udp, transport, asyncio.get_running_loop())
             parts.callback(port.close)
             ports.append(port)
-        parts.push_async_callback(_cancel, asyncio.create_task(_tick(ports, self.matchmaking)))
+        parts.push_async_callback(
+            _cancel, asyncio.create_task(_tick(ports, self.matchmaking, dispatcher))
+        )
         try:
             for port in ports:
                 port.start()
@@ -468,7 +474,7 @@ class _Port:
             self._transport.tick(time.monotonic())
 
 
-async def _tick(ports: list[_Port], matchmaking: Matchmaking) -> None:
+async def _tick(ports: list[_Port], matchmaking: Matchmaking, dispatcher: Dispatcher) -> None:
     while True:
         await asyncio.sleep(_TICK)
         for port in ports:
@@ -477,6 +483,8 @@ async def _tick(ports: list[_Port], matchmaking: Matchmaking) -> None:
             matchmaking.tick()
         with _logged_errors("counting what the database refused"):
             tick_storage_failures(time.monotonic())
+        with _logged_errors("counting the calls of unproven players"):
+            dispatcher.tick(time.monotonic())
 
 
 async def _cancel(task: asyncio.Task[None]) -> None:

@@ -2,21 +2,31 @@
 
 import logging
 import secrets
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from acb.formats.npticket import BadTicket, NpTicket, Signature, TicketChecker
+from acb.formats.npticket import BadTicket, NpTicket, Signature, TicketChecker, Trust
 from acb.game import MOST_URLS, Departure, Matchmaking, OnlinePlayer
 from acb.log import EventLog, Who, address_text
 from acb.messages import Url
 from acb.messages.secure import Register, RegisterEx, RegisterExReply, RegisterReply
 from acb.services.caller import Caller, is_player_name
-from acb.services.dispatcher import ACCESS_DENIED, SUCCESS, CallRefused, Service, handles
+from acb.services.dispatcher import (
+    ACCESS_DENIED,
+    SUCCESS,
+    CallRefused,
+    Service,
+    handles,
+    log_storage_failed,
+)
+from acb.storage import Players, StorageError
 
 _log = EventLog("player")
 
 _TICKET_CLASS = "SonyNPTicket"
-_SUSPICIOUS = (Signature.INVALID, Signature.UNSIGNED)
+#: What `enforce` would admit, and no check at all.
+_UNSUSPICIOUS = (Signature.VALID, Signature.UNCHECKED)
 
 _RPCS3_SAYS = 3658
 _RPCS3_LISTENS = 3659
@@ -40,15 +50,21 @@ def port_correction(remap: bool) -> Callable[[Url], Url]:
 
 
 class SecureService(Service):
-    """`correct_port` gets each address that a client registers, before others are told of it."""
+    """`correct_port` gets each address that a client registers, before others are told of it.
+
+    Under `Trust.ENFORCE` only who proves a name with a PSN ticket is registered. Otherwise
+    everybody is, and what is wrong with a ticket is only logged.
+    """
 
     def __init__(
         self,
         checker: TicketChecker,
+        players: Players,
         matchmaking: Matchmaking,
         correct_port: Callable[[Url], Url],
     ) -> None:
         self._checker = checker
+        self._players = players
         self._matchmaking = matchmaking
         self._correct_port = correct_port
 
@@ -58,22 +74,24 @@ class SecureService(Service):
 
     @handles(RegisterEx)
     def register_ex(self, request: RegisterEx, caller: Caller) -> RegisterExReply:
-        self._look_at_ticket(request, caller)
         return self._registered(request, caller, RegisterExReply)
 
-    def _look_at_ticket(self, request: RegisterEx, caller: Caller) -> None:
-        """Logs what the ticket is worth. Nothing in it stops the registration, and nothing is
-        taken from it, so a refused ticket is only left out. What it says is not logged."""
-        login = request.login_data
-        size = len(login.contents)
-        if login.class_name != _TICKET_CLASS:
+    def _proves(self, request: Register, caller: Caller) -> bool:
+        """Whether the PSN ticket in the request, which only a `RegisterEx` can have, proves that
+        the caller is the player it is signed in as. What is wrong with it is logged, but not what
+        it says."""
+        checker = self._checker
+        login = request.login_data if isinstance(request, RegisterEx) else None
+        if login is None and checker.trust is Trust.OFF:
+            return False
+        if login is None or login.class_name != _TICKET_CLASS:
             _log.warning(
                 "player.no_psn_ticket",
                 "registers without a PSN ticket, with {size} bytes",
                 who=caller.who,
-                size=size,
+                size=0 if login is None else len(login.contents),
             )
-            return
+            return False
         try:
             ticket = NpTicket.from_login_data(login.contents)
         except BadTicket:
@@ -81,36 +99,88 @@ class SecureService(Service):
                 "player.psn_ticket_unreadable",
                 "the PSN ticket of {size} bytes cannot be read",
                 who=caller.who,
-                size=size,
+                size=len(login.contents),
             )
-            return
+            return False
         if not is_player_name(ticket.online_id):
             _log.warning(
                 "player.psn_ticket_refused",
                 "PSN ticket refused, no player can have its name",
                 who=caller.who,
             )
-            return
-        result = self._checker.check(ticket)
-        admitted = self._checker.admits(result)
+            return False
+        signature = checker.check(ticket)
+        admitted = checker.admits(signature)
         _log.log(
-            logging.INFO if admitted and result not in _SUSPICIOUS else logging.WARNING,
+            logging.INFO if admitted and signature in _UNSUSPICIOUS else logging.WARNING,
             "player.psn_ticket_checked",
             "PSN ticket signature: {signature}, admitted: {admitted}",
             who=caller.who,
-            signature=result,
+            signature=signature,
             admitted=admitted,
         )
-        if ticket.expires is not None and ticket.expires < datetime.now(UTC):
+        now = datetime.fromtimestamp(time.time(), UTC)
+        expired = ticket.expires is not None and ticket.expires < now
+        if expired:
             _log.warning("player.psn_ticket_expired", "the PSN ticket is expired", who=caller.who)
-        if caller.name and ticket.online_id != caller.name:
+        named = ticket.online_id == caller.name
+        if not named and (caller.name or checker.trust is not Trust.OFF):
             _log.warning(
                 "player.psn_ticket_of_another", "the PSN ticket is for another name", who=caller.who
             )
+        if signature is not Signature.VALID or expired or not named:
+            return False
+        return self._is_of_account(ticket, caller)
+
+    def _is_of_account(self, ticket: NpTicket, caller: Caller) -> bool:
+        """Whether a ticket that proves the caller's name is also from the account that the
+        player is bound to. The first such ticket binds the player."""
+        account = ticket.issuer, str(ticket.account_id)
+        try:
+            bound = self._players.psn_account(caller.principal)
+        except StorageError as error:
+            # It may be another account, and nobody could tell.
+            log_storage_failed(RegisterEx.__name__, caller, error)
+            return False
+        if bound is not None:
+            if bound != account:
+                _log.warning(
+                    "player.psn_account_differs",
+                    "the PSN ticket is valid, but of another account than the player is bound to",
+                    who=caller.who,
+                )
+            return bound == account
+        try:
+            # The number 0 says nothing: two players could have it.
+            new = ticket.account_id != 0 and self._players.bind(caller.principal, *account)
+        except StorageError as error:
+            # The ticket has proved the name, and the next registration can bind it.
+            log_storage_failed(RegisterEx.__name__, caller, error)
+            return True
+        if new:
+            _log.info(
+                "player.psn_account_bound",
+                "is bound to its PSN account from now on",
+                who=caller.who,
+            )
+        else:
+            _log.warning(
+                "player.psn_account_not_bound",
+                "the PSN ticket is valid, but its account cannot be bound to this player: another "
+                "player has it, or the ticket names none",
+                who=caller.who,
+            )
+        return True
 
     def _registered[R: RegisterReply](self, request: Register, caller: Caller, reply: type[R]) -> R:
         if len(request.urls) > MOST_URLS:
             raise CallRefused(ACCESS_DENIED)
+        proven = self._proves(request, caller)
+        if self._checker.trust is Trust.ENFORCE and not proven:
+            # Before anything changes: the player may be online on another connection.
+            raise CallRefused(ACCESS_DENIED)
+        if proven:
+            caller.vouch()
         # The address may have started another version of the game.
         caller.session.build = None
         # Never 0: it becomes the client's RVCID, and at 0 it does not attempt NAT traversal.

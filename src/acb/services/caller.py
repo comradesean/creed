@@ -34,7 +34,18 @@ class Caller:
     push: Callable[[ServerRequest], bool] = _no_connection
     player: OnlinePlayer | None = None  # its registration
     connection: int = 0  # its number in this run
+    _vouched_for: tuple[int, str] | None = field(default=None, init=False, repr=False)
     _who: Who | None = field(default=None, init=False, repr=False, compare=False)
+
+    @property
+    def vouched(self) -> bool:
+        """Whether a valid PSN ticket has proved that this connection belongs to the player it is
+        signed in as. Another Login, or another CONNECT, ends that by itself."""
+        return self._vouched_for == (self.principal, self.name)
+
+    def vouch(self) -> None:
+        """Makes `vouched` true for the player who is signed in now."""
+        self._vouched_for = (self.principal, self.name)
 
     @property
     def who(self) -> Who:

@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from psn_tickets import psn_key, write_keys
 
 from acb.__main__ import main
 from acb.check import check
@@ -39,10 +40,20 @@ def test_without_enforcing_anyone_can_log_in(config: Config, trust: str) -> None
     assert "anyone can log in under any name" in note
 
 
-def test_enforcing_does_not_stop_a_foreign_issuer(config: Config) -> None:
-    [note] = check(replace(config, ticket_trust="enforce"))
+def test_enforcing_names_the_issuers_that_have_a_key(config: Config) -> None:
+    strict = replace(config, ticket_trust="enforce")
+    [note] = check(strict)
     assert note.startswith('note: server.ticket_trust is "enforce"')
-    assert "issuers other than RPCN" in note
+    assert "issued by RPCN." in note
+    assert "All others are refused" in note
+    assert config.data
+    write_keys(config.data / "psn_keys", "90a1b2c3", psn_key())
+    [note] = check(strict)
+    assert "issued by RPCN, 90a1b2c3." in note
+    (config.data / "psn_keys" / "90a1b2c3.pem").write_bytes(b"hello")
+    [line] = errors(strict)
+    assert "server.ticket_trust" in line
+    assert "90a1b2c3.pem" in line
 
 
 @pytest.mark.parametrize("trust", ["log", "enforce"])

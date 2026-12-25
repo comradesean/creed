@@ -125,15 +125,18 @@ rather than a claim.
 the client sends a name, and the principal is minted from it. What closes the gap is that a
 registration ticket must then name the account that principal is already bound to, so an impostor
 who logs in under another player's name is refused when their own genuine ticket names somebody else.
-The first ticket a principal presents binds it, which is trust on first use and worth naming as such.
+In the Go server the first ticket a principal presents binds it, checked or not. The Python server
+binds a player only by a ticket with a valid signature that names the player, see
+[Strict mode](#strict-mode).
 
 Principal identifiers must be **stable across reconnects**, or a player's friends list and session
 membership break every time they log in. Deriving them from a hash of the name avoids needing
 persistence, at the cost of a collision merging two players; a stored mapping is the correct fix.
 
 The PlayStation Network ticket carries a **numeric account identifier** that never changes, unlike
-the online name. That is the right key for an account, it is now persisted in `accounts.np_account`,
-and it is what a principal is held to.
+the online name. That is the right key for an account, it is kept with its issuer
+(`players.psn_issuer` and `psn_account`; `accounts.np_account` in the Go server), and it is what a
+principal is held to.
 
 ## PlayStation Network tickets
 
@@ -217,7 +220,7 @@ which decodes this body (see above).
 - **Field 1, issuer identifier**: this refutes a guess this document previously carried. It is a
   numeric network-environment selector, not a textual issuer name: RPCN writes `0x100` for "the
   release network," with `8` and `1` believed to be the test and dev networks (`ticket.rs:124-126`).
-  The `np`-versus-`RPCN` distinction lives in the ticket's *footer*, a separate field, not here.
+  Who signed the ticket is told in its *footer*, a separate field, not here.
 - **Field 2, issued at**: confirmed as an issuance timestamp. RPCN computes it as the current time
   minus 60000ms (`ticket.rs:127`), with no comment explaining the offset.
 - **Field 6, region**: RPCN hardcodes the literal bytes `"br"` (`ticket.rs:143`; its own comment
@@ -257,8 +260,70 @@ in RPCN's own repository. The digest is **SHA-224**, measured against a real cap
 than documented anywhere.
 
 So an RPCN ticket is a name RPCN vouched for rather than a name the client asserts, and forging one
-means having RPCN's private key. `ACB_TICKET_TRUST` governs whether it is checked; see
-[`accounts.md`](accounts.md). Two things it still does not do: a **retail `np`** ticket is signed by
-Sony, whose key nobody here has, so it is admitted unchecked -- and a verified ticket is still
+means having RPCN's private key. `server.ticket_trust` governs whether it is checked, and
+`ACB_TICKET_TRUST` in the Go server; see [`accounts.md`](accounts.md). A verified ticket is still
 **replayable** inside its fifteen minute window by anyone who observes it, because verification says
 the ticket is genuine and nothing about who is presenting it.
+
+### Sony's signature
+
+This document said that Sony's key is unobtainable and that its issuer is called `np`. Both were wrong.
+Other revival projects check Sony's tickets. What they found:
+
+| What | Value |
+|---|---|
+| Signature | ECDSA on **secp192r1** with **SHA-1**, in DER. Up to two empty bytes can follow it in its field |
+| What it covers | The whole ticket up to the signature, and not only the body as with RPCN |
+| Issuer in the footer | The number of a key in four bytes that are no text, such as `719f1d4a` for LittleBigPlanet |
+| Keys | Each game or series has its own. Sony publishes none, but the public key can be computed from genuine tickets: one gives two candidates, and a second decides |
+
+Sources: Project Lighthouse's
+[ticket notes](https://github.com/LBPUnion/ProjectLighthouse/blob/main/Documentation/Tickets.md),
+[PubKeyFinder](https://github.com/Slendy/PubKeyFinder) and
+[NPTicket](https://github.com/LittleBigRefresh/NPTicket).
+
+**For this game that is expected, not shown.** No project we found publishes its key, and we have no
+ticket of Sony's for it.
+
+The server looks for Sony's keys in the folder `psn_keys` in that of `server.data`, when it starts: one
+file `<issuer>.pem` for each, with the issuer in lower-case hex as above. A file there that cannot be
+used stops the start.
+
+### Strict mode
+
+`server.ticket_trust` of the Python server:
+
+| Value | What happens |
+|---|---|
+| `off` | No signature is checked, and nobody is refused or bound |
+| `log` | Nobody is refused. What `enforce` would refuse is a warning in the [log](logging.md). A valid ticket binds the player |
+| `enforce` | Only who proves the name gets in |
+
+With `enforce` a registration needs a ticket that can be read, has a valid signature, is not expired and
+has the name that the player signed in with. The first such ticket **binds** the player to its issuer and
+account. Later ones must be of the same account, so a player of RPCN and one of the PlayStation Network
+with the same name are not taken for each other: the first to come has the name. Without all that the call
+is refused with `ACCESS_DENIED`. `Register` (method 1) carries no ticket and is always refused.
+
+Until then every call of the connection is refused with the same error, unread, but those of `0x0A` and
+`0x0B`. The nine calls of Project Legacy (`0x79`) get their usual answers, the same for everybody, and
+`GetRewards` and `GetPrivileges` get empty lists: the game waits for them. A connection that signs in
+under another name must prove that one too.
+
+- **If the binding cannot be read, the player is refused.** If it cannot be written, or another player
+  has the account, the player gets in without one: the ticket has proved the name, and so must every
+  later one.
+- **Expiry** is measured by the clock of the server's PC. One that is wrong by a quarter of an hour
+  refuses everybody.
+- **The check costs** 1 to 2 ms for each registration, during which the server does nothing else.
+
+**What was measured** in our 62 recordings of the secure port, with 150 registrations:
+
+| Question | Answer |
+|---|---|
+| Which calls come before the registration on a connection? | None. It was the first call on each of the 150 |
+| Whose tickets? | All are signed by RPCN, valid, and not expired when they were recorded; each had more than 13 minutes left. 149 had the name of the ticket from the login port. The other recording began after that |
+| With whose ticket does `Tracking` (105) register? | With none that we saw. It signs in on the login port 853 times, and no connection to the secure port is known to be its own. 10 of those began before their recording, so whose they are is not known; 1 of them registers, and that ticket has a player's name |
+
+So `enforce` would have refused none of them. The tests replay them all against it. That a real game plays
+on under `enforce` has not been shown.
