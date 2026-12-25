@@ -21,6 +21,9 @@ _RESERVED = frozenset(
     + ("error", "messages")
 )
 
+#: Characters of a text in a field. Above the 1,024 of a body as hex, the longest that is meant.
+_MOST_TEXT = 2_000
+
 _MOST_FRAMES = 20
 _MOST_EXCEPTIONS = 50
 
@@ -232,12 +235,20 @@ def _kept(who: Who | None, fields: dict[str, object]) -> Mapping[str, Value]:
     return MappingProxyType({name: _plain(name, value) for name, value in fields.items()})
 
 
+def _cut(text: str) -> str:
+    """`text`, or its start and how long it was. It may come from a client, which could fill the
+    log with it."""
+    if len(text) <= _MOST_TEXT:
+        return text
+    return f"{text[:_MOST_TEXT]}... ({len(text)} characters)"
+
+
 def _plain(name: str, value: object) -> Value:
     # A subclass can hold anything and write itself in any way, so only its plain value is kept.
     if value is None or isinstance(value, bool):
         return value
     if isinstance(value, str):
-        return str.__str__(value)
+        return _cut(str.__str__(value))
     if isinstance(value, int):
         return int.__int__(value)
     if isinstance(value, float):

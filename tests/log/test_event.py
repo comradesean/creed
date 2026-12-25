@@ -146,6 +146,20 @@ def test_a_field_may_not_have_a_name_of_the_entry(name: str) -> None:
         EVENTS.info("a.b", "", **fields)  # type: ignore[arg-type]
 
 
+def test_a_long_text_is_cut_and_says_how_long_it_was(caplog: pytest.LogCaptureFixture) -> None:
+    whole, long = "x" * 2000, "y" * 60_000
+    EVENTS.info("a.b", "{long}", whole=whole, long=long, names=["short", [long]])
+    event = logged(caplog)
+    cut = "y" * 2000 + "... (60000 characters)"
+    assert dict(event.fields) == {"whole": whole, "long": cut, "names": ("short", (cut,))}
+    assert str(event) == cut
+
+
+def test_a_trace_is_not_cut(caplog: pytest.LogCaptureFixture) -> None:
+    EVENTS.error("a.b", "", error=ValueError("x" * 3000), messages=True)
+    assert "x" * 3000 in logged(caplog).trace
+
+
 def test_principal_is_a_field_only_without_who(caplog: pytest.LogCaptureFixture) -> None:
     EVENTS.info("player.online", "{principal} is online", principal=65536)
     assert str(logged(caplog)) == "65536 is online"

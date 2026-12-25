@@ -18,6 +18,8 @@ from acb.services.dispatcher import ACCESS_DENIED, CallRefused, Service, handles
 
 _log = EventLog("player")
 
+_MOST_LOGGED = 100  # characters of a file name, which a client can make as long as it likes
+
 
 class SettingsService(Service):
     def __init__(self, archives: Mapping[str, bytes]) -> None:
@@ -54,9 +56,10 @@ class SettingsService(Service):
         if not _is_settings_archive(name):
             _log.warning(
                 "settings.file_unknown",
-                "asks for the unknown file {file!r}",
+                "asks for the unknown file {file!r}, a name of {length} characters",
                 who=caller.who,
-                file=name,
+                file=name[:_MOST_LOGGED],
+                length=len(name),
             )
             return None
         caller.session.build = build_for_archive(name)
@@ -64,9 +67,11 @@ class SettingsService(Service):
         if contents is None:
             _log.error(
                 "settings.archive_missing",
-                "asks for the settings archive {file!r}, which is not here",
+                "asks for the settings archive {file!r}, a name of {length} characters, which is "
+                "not here",
                 who=caller.who,
-                file=name,
+                file=name[:_MOST_LOGGED],
+                length=len(name),
             )
         return contents
 

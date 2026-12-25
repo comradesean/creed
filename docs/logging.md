@@ -168,6 +168,9 @@ It is on one line in the file. These can be in every event, besides the fields o
 | `address`, `player`, `principal` | Whom the event is about, as far as it is known by then |
 | `trace` | After an error in the server: the type of each exception and where it was raised. Their messages can quote what a client sent, so they are left out; only `call.unhandled` has them, and not for a call that can carry a secret |
 
+A text in a field, also in a list, has at most 2,000 characters. A longer one is cut and ends with its length, as
+in `... (60000 characters)`.
+
 ## All events
 
 A test compares this table with the code.
@@ -257,8 +260,8 @@ A test compares this table with the code.
 | `player.online` | player | INFO | none | A registration of a player began, and others can reach the player |
 | `player.offline` | player | INFO, WARNING | `reason`, `ended`, `left` | A registration ended, once for each `player.online`. The reason is why its connection closed, that the connection registered as somebody else, or that the player registered again and so is still online. `ended` and `left` are the numbers of the sessions that ended with it and that go on without the player. A warning if it cost a session and the player did not say goodbye |
 | `settings.downloaded` | player | DEBUG | `build` | A game downloaded its settings archive, which tells its version |
-| `settings.file_unknown` | player | WARNING | `file` | A game asked for a file that is no settings archive |
-| `settings.archive_missing` | player | ERROR | `file` | A game asked for the settings archive of a version that the server does not have |
+| `settings.file_unknown` | player | WARNING | `file`, `length` | A game asked for a file that is no settings archive. `file` is the start of its name, up to 100 characters, and `length` tells how many it has |
+| `settings.archive_missing` | player | ERROR | `file`, `length` | A game asked for the settings archive of a version that the server does not have. `file` and `length` are as above |
 | `statistics.too_many` | player | WARNING | `parts` | A game asked for more statistics at once than the server gives |
 | `statistics.dropped` | player | INFO | `statistics`, `parts` | A game sent so many statistics after a match. The server does not keep them yet |
 

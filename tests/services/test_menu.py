@@ -12,6 +12,7 @@ from server_log import caught
 from acb.builds import v1_00
 from acb.formats.npticket import NpTicket, Signature
 from acb.game import Matchmaking
+from acb.log import as_json
 from acb.messages import Moment, Url
 from acb.messages.authentication import (
     Login,
@@ -524,6 +525,50 @@ def test_any_other_file_is_empty(menu: Menu, caplog: pytest.LogCaptureFixture, n
     unknown = caught(caplog, "settings.file_unknown")
     assert [event.fields["file"] for event in unknown] == [name, name]
     assert menu.caller.session.build is v1_00.BUILD
+
+
+@pytest.mark.parametrize(
+    ("name", "event"),
+    [
+        ("x" * 65_000, "settings.file_unknown"),
+        ("\1" * 65_000, "settings.file_unknown"),
+        ("gamesettings_" + "x" * 65_000 + ".cxb", "settings.archive_missing"),
+    ],
+    ids=["another file", "unprintable", "an archive"],
+)
+def test_the_log_has_only_the_start_of_a_long_file_name(
+    menu: Menu, caplog: pytest.LogCaptureFixture, name: str, event: str
+) -> None:
+    menu.envelope(GetFileListOnGameStorage(max_elements=50, name=name))
+    menu.envelope(GetItem(name=name))
+    for found in caught(caplog, event):
+        assert dict(found.fields) == {"file": name[:100], "length": len(name)}
+    assert len(caught(caplog, event)) == 2
+    assert max(len(as_json(record)) for record in caplog.records) < 2_000
+
+
+def test_no_text_of_a_client_makes_a_long_line(
+    menu: Menu, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, "acb")
+    long = "x" * 60_000
+    menu.sign_in()
+    url = Url("prudp", {name: "9" * 20_000 for name in ("address", "port", "PID")})
+    for request in (
+        Login(username=long),
+        LoginEx(username=long, custom_data=AnyValue("Anything", b"")),
+        Register(urls=[url]),
+        SetLocaleCode(locale_code=long),
+        ValidateUsername(username=long),
+        RetrieveGameSessionFromContact(names=[long, long + "y"]),
+        GetItem(name=long),
+    ):
+        menu.envelope(request)
+    for protocol in (0x18, 0x7E):  # a call of another version, and one that cannot be read
+        call = RequestEnvelope(protocol, 3, 4, long.encode())
+        menu.dispatcher.answer(call.encode(), menu.caller)
+    assert len(caplog.records) >= 10
+    assert max(len(as_json(record)) for record in caplog.records) < 4_000
 
 
 # News
