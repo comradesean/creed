@@ -359,6 +359,9 @@ text, so the Uplay overlay has no player. A simulated overlay without a valid ti
 one too, and a registration that is refused, or cannot be read, ends what an earlier one of the same
 connection had proved.
 
+- **Below `enforce`, a name protects nothing.** A sign-in needs no password. A stranger who signs in under the name
+  of a player can overwrite that player's statistics, or fill all 5,000 places for them, and new ones of the player
+  are then not stored (`statistics.no_place` in the log). With `enforce` only the owner of the PSN account gets that far.
 - **The first to come gets what is stored.** A ticket proves that somebody has this name with RPCN or
   Sony, but not that it is the one who played here before. If a player with a Ubisoft account, statistics,
   scores, match reports or privileges is bound for the first time, the warning `player.known_player_bound` names

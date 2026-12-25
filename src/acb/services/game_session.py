@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 
 from acb.game import (
+    LONGEST_MESSAGE,
     MOST_PLAYERS,
     MOST_URLS,
     Matchmaking,
@@ -204,6 +205,8 @@ class GameSessionService(Service):
     @handles(SendInvitation)
     def invite(self, request: SendInvitation, caller: Caller) -> SendInvitationReply:
         _refuse_a_crowd(request.recipients)
+        if len(request.message) > LONGEST_MESSAGE:  # not cut, which could split a character
+            raise CallRefused(ACCESS_DENIED)
         self._invitations.send(
             caller.principal,
             request.key,

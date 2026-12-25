@@ -47,6 +47,21 @@ _MOST_SCORES = 100
 _OF_PLAYER = "challenge_scores INDEXED BY challenge_scores_player"
 
 
+#: Different challenges that a player can have scores of. The logged calls have 23, from 7 to 107,
+#: and a client could send ever new numbers.
+MOST_CHALLENGES = 1_000
+
+# From one mission to the next, so that it takes a step for each and not for each score.
+_COUNT_CHALLENGES = f"""WITH RECURSIVE missions (mission) AS (
+        SELECT min(mission) FROM {_OF_PLAYER} WHERE principal = ?1
+        UNION ALL
+        SELECT (SELECT min(mission) FROM {_OF_PLAYER}
+            WHERE principal = ?1 AND mission > missions.mission)
+        FROM missions WHERE mission IS NOT NULL
+    )
+    SELECT count(mission) FROM missions"""
+
+
 @dataclass(frozen=True)
 class Standing:
     """A player on a board."""
@@ -96,10 +111,14 @@ class Leaderboards:
             for rank, (principal, name, *values) in enumerate(found, 1)
         ]
 
-    def submit(self, principal: int, mission: int, score: int, friends: int) -> None:
+    def submit(self, principal: int, mission: int, score: int, friends: int) -> bool:
         """Keeps a score of a challenge, also a worse one. `friends` is how many the client
-        named. Of more than `_MOST_SCORES` the oldest goes that is not the player's best."""
+        named. Of more than `_MOST_SCORES` the oldest goes that is not the player's best.
+
+        Whether it is kept: not for a new challenge if the player has `MOST_CHALLENGES`."""
         with self._connection.transaction():
+            if not self._has_place(principal, mission):
+                return False
             self._connection.execute(
                 "INSERT INTO challenge_scores (principal, mission, score, friends, submitted)"
                 " VALUES (?, ?, ?, ?, ?)",
@@ -114,6 +133,17 @@ class Leaderboards:
                 " ORDER BY entry DESC LIMIT -1 OFFSET ?3)",
                 (principal, mission, _MOST_SCORES - 1),
             )
+        return True
+
+    def _has_place(self, principal: int, mission: int) -> bool:
+        known = self._connection.execute(
+            f"SELECT 1 FROM {_OF_PLAYER} WHERE principal = ? AND mission = ? LIMIT 1",
+            (principal, mission),
+        ).fetchone()
+        if known is not None:
+            return True
+        [(number,)] = self._connection.execute(_COUNT_CHALLENGES, (principal,)).fetchall()
+        return int(number) < MOST_CHALLENGES
 
     def challenge(self, mission: int) -> list[ChallengeRank]:
         """Everybody with a score, by their best. Of equals, who set it first is ahead."""

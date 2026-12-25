@@ -259,6 +259,36 @@ def test_a_limit_on_scores_changes_no_board(database: Database, mission: int, wo
     assert len(scores(database, 65536, mission)) == 100
 
 
+def test_a_player_has_scores_for_a_limited_number_of_challenges(database: Database) -> None:
+    player = database.players.principal_for("testplayer1")
+    other = database.players.principal_for("testplayer2")
+    leaderboards = database.leaderboards
+    missions = [0xFFFF_FFFF - 7 * number for number in range(1000)]
+    for mission in missions:
+        assert leaderboards.submit(player, mission, 5000, 0)
+    assert not leaderboards.submit(player, 7, 5000, 0)
+    assert leaderboards.challenge(7) == []
+    # A known one goes on, and each player has places of their own.
+    assert leaderboards.submit(player, missions[500], 6000, 0)
+    assert scores(database, player, missions[500]) == [5000, 6000]
+    assert leaderboards.submit(other, 7, 5000, 0)
+
+
+def test_who_has_more_challenges_than_the_limit_loses_none(database: Database) -> None:
+    """From before there was one."""
+    player = database.players.principal_for("testplayer1")
+    database._connection.execute(
+        "WITH RECURSIVE n (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < 1500)"
+        " INSERT INTO challenge_scores (principal, mission, score, friends, submitted)"
+        " SELECT ?, n, 5000, 0, 0 FROM n",
+        (player,),
+    )
+    assert database.leaderboards.submit(player, 1400, 4000, 0)
+    assert not database.leaderboards.submit(player, 1501, 4000, 0)
+    [(rows,)] = database._connection.execute("SELECT count(*) FROM challenge_scores").fetchall()
+    assert rows == 1501
+
+
 @pytest.mark.parametrize("mission", [99, 100])
 def test_a_score_is_stored_without_a_look_at_those_of_others(
     database: Database, mission: int

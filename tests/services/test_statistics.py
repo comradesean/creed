@@ -11,6 +11,7 @@ import pytest
 from consoles import Lobby
 from server_log import caught
 
+from acb.log import Who
 from acb.messages.common import StatValue, VariantType
 from acb.messages.player_stats import (
     ReadPlayerStats,
@@ -24,7 +25,8 @@ from acb.messages.player_stats import (
 from acb.messages.single_player_stats import SpStatistic, WritePlayerStats, WritePlayerStatsReply
 from acb.messages.sony_np import LookupPrincipalIds, LookupPrincipalIdsReply
 from acb.rmc import ReplyEnvelope, Request, RequestEnvelope, decode_envelope
-from acb.services.dispatcher import close_storage_failures, tick_storage_failures
+from acb.services import Caller, Session, dispatcher
+from acb.services.stored_players import LostEvents
 from acb.storage import Database, SinglePlayerValue, StorageError
 from acb.storage.statistics import MOST_STATISTICS
 
@@ -220,17 +222,33 @@ def test_the_lost_results_that_are_not_logged_are_counted(
     write_protect(lobby)
     for _ in range(3):
         send(lobby, result(s1=[part(1, 250, 0)]))
-    tick_storage_failures(time.monotonic())
+    lobby.dispatcher.tick(time.monotonic())
     assert not caught(caplog, "statistics.not_stored_left_out")
-    tick_storage_failures(time.monotonic() + 11)
+    lobby.dispatcher.tick(time.monotonic() + 11)
     [event] = caught(caplog, "statistics.not_stored_left_out")
     assert dict(event.fields) == {"count": 2, "call": "SendPlayerStats"}
     assert event.who is not None
     assert (event.who.player, event.who.principal) == ("testplayer1", lobby.host.principal)
     send(lobby, result(s1=[part(1, 250, 0)]))
     assert len(caught(caplog, "statistics.not_stored")) == 2
-    close_storage_failures()
+    lobby.dispatcher.close()
     assert len(caught(caplog, "statistics.not_stored_left_out")) == 1
+
+
+def test_who_lost_something_is_forgotten(lobby: Lobby, caplog: pytest.LogCaptureFixture) -> None:
+    write_protect(lobby)
+    send(lobby, result(s1=[part(1, 250, 0)]))
+    # What the dispatcher remembers until the stop is one for each kind of call.
+    assert list(dispatcher._storage_failures) == ["SendPlayerStats"]
+    lost = LostEvents("SendPlayerStats")
+    now = time.monotonic()
+    for number in range(20_000):
+        lost.allows(Caller(("192.0.2.1", 3074), Session(), 65536 + number, "testplayer1"), now)
+    assert len(lost) <= 10_000
+    lost.tick(now + 11)
+    assert len(lost) == 0
+    told = caught(caplog, "statistics.not_stored_left_out")
+    assert [(event.who, event.fields["count"]) for event in told] == [(Who(), 19_000)]
 
 
 def test_a_result_is_named_too_if_nothing_can_be_read(
@@ -424,9 +442,48 @@ def test_what_finds_no_place_is_told_and_the_rest_stored(
     assert [each.fields["properties"] for each in reports] == [3, 1]
     told = caught(caplog, "statistics.no_place")
     assert [(each.who, dict(each.fields)) for each in told] == [
-        (lobby.host.caller.who, {"call": "SendPlayerStats", "count": 2, "limit": 5000}),
-        (lobby.host.caller.who, {"call": "WritePlayerStats", "count": 2, "limit": 5000}),
+        (
+            lobby.host.caller.who,
+            {"call": "SendPlayerStats", "count": 2, "too_long": 0, "limit": 5000},
+        ),
+        (
+            lobby.host.caller.who,
+            {"call": "WritePlayerStats", "count": 2, "too_long": 0, "limit": 5000},
+        ),
     ]
+
+
+def test_a_text_that_is_too_long_is_not_stored(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture
+) -> None:
+    def report(*texts: str) -> None:
+        stats = [SpStatistic(property_id=n, value_string=text) for n, text in enumerate(texts)]
+        request = WritePlayerStats(board_id=1, stats=stats)
+        assert lobby.host.ask(request, WritePlayerStatsReply) == WritePlayerStatsReply()
+
+    def texts() -> list[str]:
+        rows = lobby.database._connection.execute(
+            "SELECT value_text FROM single_player_statistics ORDER BY property"
+        )
+        return [text for (text,) in rows]
+
+    caplog.set_level(logging.INFO, "acb")
+    caplog.clear()
+    report("known", "a" * 256)
+    assert not caught(caplog, "statistics.no_place")
+    report("b" * 257, "c", "d" * 5000)
+    assert texts() == ["known", "c"]  # the known value stays, and nothing is cut
+    [told] = caught(caplog, "statistics.no_place")
+    assert dict(told.fields) == {
+        "call": "WritePlayerStats",
+        "count": 2,
+        "too_long": 2,
+        "limit": 5000,
+    }
+    stored = caught(caplog, "statistics.single_player_stored")
+    assert [event.fields["properties"] for event in stored] == [2, 1]
+    report("e" * 257)
+    assert len(caught(caplog, "statistics.single_player_stored")) == 2
 
 
 def test_a_call_of_which_nothing_is_stored_is_not_logged_as_stored(

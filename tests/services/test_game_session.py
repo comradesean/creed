@@ -359,6 +359,16 @@ def test_an_invitation_comes_back_and_goes_when_accepted(lobby: Lobby) -> None:
     assert received(lobby.guest) == []
 
 
+def test_an_invitation_with_too_long_a_text_is_refused(lobby: Lobby) -> None:
+    key = create(lobby.host)
+    invite = SendInvitation(key=key, recipients=[lobby.guest.principal], message="a" * 1025)
+    assert lobby.host.refusal(invite) == DENIED
+    assert received(lobby.guest) == []
+    invite.message = "a" * 1024
+    lobby.host.ask(invite, SendInvitationReply)
+    assert [one.message for one in received(lobby.guest)] == [invite.message]
+
+
 def test_a_page_of_the_invitations(lobby: Lobby) -> None:
     key = create(lobby.host)
     for text in ("first", "second", "third"):

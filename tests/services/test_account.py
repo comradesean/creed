@@ -269,6 +269,17 @@ def test_a_country_or_language_that_cannot_be_shown_is_not_taken(
     assert lobby.database.accounts.all() == []
 
 
+@pytest.mark.parametrize("name", ["country_code", "preferred_language"])
+def test_a_country_or_language_that_is_too_long_is_not_taken(lobby: Lobby, name: str) -> None:
+    """The longest that the programs have are 2 characters and 5, as in "en-US"."""
+    sent = form()
+    setattr(sent, name, "a" * 17)
+    assert create(lobby.host, sent) == [1]
+    assert lobby.database.accounts.all() == []
+    setattr(sent, name, f" {'a' * 16} ")
+    assert create(lobby.host, sent) == []
+
+
 def test_a_taken_name_goes_before_a_taken_email(lobby: Lobby) -> None:
     assert create(lobby.host) == []
     assert create(lobby.guest, form("TESTPLAYER1")) == [8]
@@ -487,6 +498,30 @@ def test_the_counter_forgets_an_address_after_a_minute(lobby: Lobby) -> None:
     clock.now += 60
     assert not counter.too_many("192.0.2.1")
     assert not counter._recent
+
+
+def test_the_counter_forgets_without_another_attempt(lobby: Lobby) -> None:
+    clock = Clock()
+    service = account_service(lobby, clock=clock)
+    service._sign_ins.add("192.0.2.1")
+    service._creations.add("192.0.2.1")
+    clock.now += 59
+    service.tick(0.0)
+    assert (len(service._sign_ins._recent), len(service._creations._recent)) == (1, 1)
+    clock.now += 1
+    service.tick(0.0)
+    assert (len(service._sign_ins._recent), len(service._creations._recent)) == (0, 0)
+
+
+def test_a_flood_of_addresses_makes_the_counter_forget_the_oldest(lobby: Lobby) -> None:
+    counter = account_service(lobby, clock=Clock())._sign_ins
+    for address in ["192.0.2.1"] * 5 + ["192.0.2.2"] * 5:
+        counter.add(address)
+    for number in range(9_999):
+        counter.add(f"invented {number}")
+    assert len(counter._recent) == 10_000
+    assert not counter.too_many("192.0.2.1")
+    assert counter.too_many("192.0.2.2")
 
 
 # The checks of the form

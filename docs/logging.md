@@ -126,7 +126,8 @@ push the rest out of the file with that, fifteen kinds of events have a limit:
   addresses together.
 - **HTTP requests:** 100 events in 10 seconds, of all `web.*` together.
 - **Failures of the database:** one `server.storage_failed` in 10 seconds for each kind of call, and
-  for each player one `statistics.not_stored` and one `statistics.challenge_not_stored`.
+  for each player one `statistics.not_stored` and one `statistics.challenge_not_stored`. At most 1,000 players are
+  known at a time for each of the two, and all others share one limit.
 - **Ubisoft accounts:** within a minute, five sign-ins (`account.signed_in` or `account.sign_in_refused`) and
   five `account.created` for each IP address. Then `account.too_many_attempts` comes once, and the attempts
   after it leave only their event of the area `call`.
@@ -141,7 +142,8 @@ push the rest out of the file with that, fifteen kinds of events have a limit:
   together, and 10 of all hosts that publish theirs.
 - **New players:** one `player.too_many_new` in an hour for each IP address. The refused sign-ins after it
   leave only their event of the area `call`.
-- **Statistics that find no place:** 5 `statistics.no_place` in 60 seconds for each IP address.
+- **Statistics that find no place:** 5 `statistics.no_place` in 60 seconds for each IP address, and 5 more
+  for the scores of challenges.
 - **Tokens of the Uplay overlay:** 20 `overlay.token_given` in 10 seconds, of all connections together.
 - **Web requests of the Uplay overlay:** in 10 seconds 20 `overlay.opened`, 20 `overlay.unknown_call`, 5
   `overlay.storage_failed`, 20 `overlay.content_missing`, 20 `overlay.reward_bought`, 20 `overlay.refused`,
@@ -355,8 +357,8 @@ A test compares this table with the code.
 | `statistics.more_boards` | statistics | WARNING | `count` | A game asked for so many leaderboards of its friends in one call, which we have never seen. It gets only the first |
 | `statistics.stored` | statistics | INFO | `statistics`, `parts`, `experience`, `total` | What a game sent after a match is stored: so many parts of so many statistics. `experience` is what the match earned, and `total` what the player has now. It stops at 4,294,967,295 |
 | `statistics.not_stored` | statistics | ERROR | `statistics`, `parts`, `experience`, `reason` | The database could not be used, and what this player sent after a match is lost: so many parts of so many statistics, and this experience |
-| `statistics.not_stored_left_out` | statistics | WARNING | `call`, `count` | So many more results that this player sent with this call were lost within 10 seconds and were not logged |
-| `statistics.no_place` | statistics | WARNING | `call`, `count`, `limit` | A game sent so many new values with this call that are not stored, as the player has as many as one can have: `limit`, for the statistics of matches and for those of the single-player game each. What the player had already is still updated. No real game should come near this |
+| `statistics.not_stored_left_out` | statistics | WARNING | `call`, `count` | So many more results that this player sent with this call were lost within 10 seconds and were not logged. Without a player they are of many players together |
+| `statistics.no_place` | statistics | WARNING | `call`, `count`, `too_long`, `limit` | A game sent `count` values with this call that are not stored. `too_long` of them have a text of more than 256 characters. The others are new, and the player has as many as one can have, which is `limit`: 5,000 for the statistics of matches and for those of the single-player game each, or scores of 1,000 different challenges. What the player had already stays, and is still updated. No real game should come near this |
 | `statistics.no_place_left_out` | statistics | WARNING | `count` | So many more calls from this IP address had such values within 60 seconds and were not logged. Without an `address` they are of many addresses together |
 | `statistics.negative_experience` | statistics | WARNING | `count`, `part`, `value` | After a match a game sent so many negative values of experience, which we have never seen. They are not added. The last two are those of the first |
 | `statistics.single_player_stored` | statistics | INFO | `board`, `properties` | So many values that the single-player game reported are stored |

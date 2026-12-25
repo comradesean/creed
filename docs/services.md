@@ -514,7 +514,8 @@ would be discarding the evidence needed to work it out.
 The Python server keeps one row for each property of a board, always for the caller, whatever `pid` says.
 A property that is not sent stays, and the write policy is stored and not applied. A player can have 5,000
 properties; the capture has 72. New ones beyond that are left out, and the known ones are still replaced. The
-same number holds for the parts of the multiplayer statistics, in a table of their own.
+same number holds for the parts of the multiplayer statistics, in a table of their own. A value whose text has
+more than 256 characters is not stored either, and an earlier one stays. In the capture all texts are empty.
 
 **The request names a player and the server does not take its word for it.** Unlike the leaderboard
 submissions, this body carries an explicit `pid` — `65536` in the capture, matching the session on
@@ -574,7 +575,8 @@ inferred. Which mission belongs to which number is not known: it is authored in 
 
 The game sends its saved best, also after a worse result. The submissions are kept in `challenge_scores`, and
 the best of each player is only found when a board is read. Of one player and board the best and the newest 99
-others stay. A board shows only the best, so that changes none. Of the friend list only the length is kept.
+others stay. A board shows only the best, so that changes none. A player can have scores of 1,000 different
+boards; one for a new board beyond that is not stored. Of the friend list only the length is kept.
 The list holds the principals of the PSN friends, but is empty until the player has opened the menu of the
 missions.
 
@@ -1062,6 +1064,9 @@ server-to-client transport (see the `NATTraversalRelay` section above) is not us
 A recipient only learns of an invite the next time their client calls `GetInvitationsReceived` —
 and no client has ever called `SendInvitation` or `GetInvitationsReceived` in any session logged,
 which the next subsection explains.
+
+A text of more than 1,024 characters is refused with `ACCESS_DENIED`. How long one can be is not known, as no
+program of the game sends any.
 
 **Accepting does not complete a join.** `AcceptInvitation` only clears the invitation server-side.
 Actually joining the session needs the host's addresses, which come from `GetSession` (implemented,

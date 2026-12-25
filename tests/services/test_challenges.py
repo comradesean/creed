@@ -39,7 +39,6 @@ from acb.messages.rome_leaderboard import (
 from acb.messages.sony_np import LookupSceNpIds, LookupSceNpIdsReply
 from acb.messages.virgin import SendInformation, SendInformationReply
 from acb.rmc import ReplyEnvelope, Request, RequestEnvelope, decode_envelope
-from acb.services.dispatcher import tick_storage_failures
 
 DENIED = 0x80010009
 FIXTURES = Path(__file__).parents[1] / "fixtures"
@@ -140,6 +139,29 @@ def test_a_submission_is_logged_and_only_the_number_of_friends_kept(
     assert dict(event.fields) == {"mission": 7, "score": 0xFFFF_FFFF, "friends": 303}
 
 
+def test_a_score_for_one_challenge_too_many_is_told_and_not_stored(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture
+) -> None:
+    host = lobby.host
+    for mission in range(1000):
+        lobby.database.leaderboards.submit(host.principal, mission, 5000, 0)
+    caplog.set_level(logging.INFO, "acb")
+    caplog.clear()
+    submit(host, 4000, mission=1000)
+    submit(host, 4000, mission=999)
+    assert (count(lobby, 1000), len(scores(lobby))) == (0, 1001)
+    [told, stored] = caught(caplog)
+    assert (told.name, told.who) == ("statistics.no_place", host.caller.who)
+    assert dict(told.fields) == {"call": "SubmitStats", "count": 1, "too_long": 0, "limit": 1000}
+    assert (stored.name, stored.fields["mission"]) == ("statistics.challenge_stored", 999)
+    for _ in range(9):
+        submit(host, 4000, mission=1000)
+    assert len(caught(caplog, "statistics.no_place")) == 5
+    lobby.dispatcher.tick(time.monotonic() + 61)
+    [left_out] = caught(caplog, "statistics.no_place_left_out")
+    assert left_out.fields["count"] == 5
+
+
 def test_each_player_whose_score_is_lost_is_named(
     lobby: Lobby, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -156,7 +178,7 @@ def test_each_player_whose_score_is_lost_is_named(
     levels = [r.levelno for r in caplog.records if r.name == "acb.statistics"]
     assert levels == [logging.ERROR] * 2
     assert len(caught(caplog, "server.storage_failed")) == 1
-    tick_storage_failures(time.monotonic() + 11)
+    lobby.dispatcher.tick(time.monotonic() + 11)
     [event] = caught(caplog, "statistics.not_stored_left_out")
     assert dict(event.fields) == {"count": 1, "call": "SubmitStats"}
     assert event.who is not None
@@ -175,12 +197,10 @@ def test_a_lost_score_does_not_hide_a_lost_result(
     [score] = caught(caplog, "statistics.challenge_not_stored")
     [result] = caught(caplog, "statistics.not_stored")
     assert (score.fields["score"], result.fields["experience"]) == (5000, 250)
-    tick_storage_failures(time.monotonic() + 11)
+    lobby.dispatcher.tick(time.monotonic() + 11)
     left_out = caught(caplog, "statistics.not_stored_left_out")
-    assert [dict(event.fields) for event in left_out] == [
-        {"count": 1, "call": "SubmitStats"},
-        {"count": 1, "call": "SendPlayerStats"},
-    ]
+    told = {event.fields["call"]: event.fields["count"] for event in left_out}
+    assert (told, len(left_out)) == ({"SubmitStats": 1, "SendPlayerStats": 1}, 2)
 
 
 def test_a_score_is_named_too_if_nothing_can_be_read(

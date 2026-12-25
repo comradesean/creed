@@ -100,8 +100,13 @@ _LONGEST_STATEMENT = 0xFFFF - 1  # a string's length has 16 bits and counts the 
 _REGISTRATION_BONUS = "registration bonus"  # the note of its entry, as in the Go server
 _MOST_NEW_ACCOUNTS = 1000  # that are remembered
 
+# Characters of the country and the language, which the game sends by itself. The two logged bodies
+# have a country of two letters, and the longest code in its programs is like "en-US".
+_LONGEST_CODE = 16
+
 _MOST_ATTEMPTS = 5
 _ATTEMPT_SECONDS = 60.0
+_MOST_ADDRESSES = 10_000  # that are remembered
 
 
 def privacy_statement(text: str) -> str:
@@ -138,7 +143,11 @@ class _Recent:
 
 
 class _Attempts:
-    """Counts what costs a hash, by IP address. It forgets an address after a minute."""
+    """Counts what costs a hash, by IP address. It forgets an address after a minute.
+
+    Of too many addresses it forgets the oldest. That one can try again too early, but who can
+    send from so many has as many attempts with each of them anyway.
+    """
 
     def __init__(self, clock: Callable[[], float]) -> None:
         self._clock = clock
@@ -150,6 +159,8 @@ class _Attempts:
         recent.told = False
         self._recent.pop(address, None)
         self._recent[address] = recent
+        if len(self._recent) > _MOST_ADDRESSES:
+            del self._recent[next(iter(self._recent))]
 
     def too_many(self, address: str) -> bool:
         return len(self._of(address).times) >= _MOST_ATTEMPTS
@@ -160,13 +171,18 @@ class _Attempts:
         first, recent.told = not recent.told, True
         return first
 
-    def _of(self, address: str) -> _Recent:
+    def forget(self) -> float:
+        """Forgets the addresses whose time is over, and returns when that began."""
         over = self._clock() - _ATTEMPT_SECONDS
         while self._recent:
             oldest = next(iter(self._recent))
             if self._recent[oldest].times[-1] > over:
                 break
             del self._recent[oldest]
+        return over
+
+    def _of(self, address: str) -> _Recent:
+        over = self.forget()
         recent = self._recent.get(address) or _Recent()
         recent.times = [each for each in recent.times if each > over]
         return recent
@@ -246,6 +262,10 @@ class AccountService(Service):
         self._sign_ins = _Attempts(clock)
         self._creations = _Attempts(clock)
 
+    def tick(self, now: float) -> None:
+        self._sign_ins.forget()
+        self._creations.forget()
+
     @handles(GetAccount)
     def get_account(self, request: GetAccount, caller: Caller) -> GetAccountReply:
         """Without an account, `exists` is false, and the console opens its sign-in screen
@@ -311,8 +331,9 @@ class AccountService(Service):
         if wrong := _form_problems(new):
             return _refusal(*wrong)
         # The player does not type these, so no message of the screen fits.
-        if not (new.country_code.isprintable() and new.language.isprintable()):
-            return _refusal(_FAILED)
+        for code in new.country_code, new.language:
+            if len(code) > _LONGEST_CODE or not code.isprintable():
+                return _refusal(_FAILED)
         address = caller.address[0]
         if self._creations.too_many(address):
             self._log_too_many(self._creations, CreateAccount, caller)

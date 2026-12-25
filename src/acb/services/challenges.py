@@ -5,6 +5,7 @@ No call that reads a board of 0x73 was ever recorded. What the game does with th
 from the program (docs/services.md).
 """
 
+import time
 from collections.abc import Mapping, Sequence
 from typing import ClassVar
 
@@ -29,8 +30,14 @@ from acb.messages.virgin import SendInformation, SendInformationReply
 from acb.rmc import Reply, Request
 from acb.services.caller import Caller
 from acb.services.dispatcher import ACCESS_DENIED, CallRefused, Service, handles
-from acb.services.stored_players import check_claim, is_stored_player, may_log_lost
+from acb.services.stored_players import (
+    LostEvents,
+    NoPlaceEvents,
+    check_claim,
+    is_stored_player,
+)
 from acb.storage import ChallengeRank, Database, MatchReport, StorageError
+from acb.storage.leaderboards import MOST_CHALLENGES
 
 _log = EventLog("statistics")
 
@@ -47,14 +54,27 @@ class ChallengesService(Service):
     def __init__(self, database: Database) -> None:
         self._players = database.players
         self._leaderboards = database.leaderboards
+        self._no_place_events = NoPlaceEvents()
+        self._lost_events = LostEvents("SubmitStats")
+
+    def tick(self, now: float) -> None:
+        self._no_place_events.tick(now)
+        self._lost_events.tick(now)
+
+    def close(self) -> None:
+        self._no_place_events.close()
+        self._lost_events.close()
 
     @handles(SubmitStats)
     def store_score(self, request: SubmitStats, caller: Caller) -> SubmitStatsReply:
         mission, score = request.mission_type, request.time_in_milliseconds
         friends = len(request.friend_ids)
         try:
-            if is_stored_player(self._players, caller, "SubmitStats"):
-                self._leaderboards.submit(caller.principal, mission, score, friends)
+            if not is_stored_player(self._players, caller, "SubmitStats"):
+                return SubmitStatsReply()
+            if not self._leaderboards.submit(caller.principal, mission, score, friends):
+                self._no_place_events.tell("SubmitStats", caller, 1, MOST_CHALLENGES)
+            else:
                 _log.info(
                     "statistics.challenge_stored",
                     "sent {score} for challenge {mission}, which is stored",
@@ -64,7 +84,7 @@ class ChallengesService(Service):
                     friends=friends,
                 )
         except StorageError as error:
-            if may_log_lost(caller, "SubmitStats"):
+            if self._lost_events.allows(caller, time.monotonic()):
                 _log.error(
                     "statistics.challenge_not_stored",
                     "sent {score} for challenge {mission}, which is lost: the "

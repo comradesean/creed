@@ -99,7 +99,8 @@ older password that is longer.
 The server refuses some things that the form may let through, so that it is harder to pass for another player
 or to block one: a username or an e-mail with a character that Python's `isprintable` refuses, such as a control
 character or a zero-width space (0 and 3), an e-mail of more than 254 characters (3), and a username with an `@`
-(0), as it could be somebody else's e-mail. Letters that look alike, and a few invisible characters that count as printable, are still let in. A country or language with such a character gets code 1.
+(0), as it could be somebody else's e-mail. Letters that look alike, and a few invisible characters that count as printable, are still let in. A country or language with such a character, or with more than 16 characters, gets code 1. The
+longest code in the game's programs has five, as in `en-US`.
 
 All that is wrong with the form is told at once, in the order 0, 3, 2, 7. Only for a form without such a
 problem does the server look whether the name (8) or else the e-mail (10) is taken. Code 1 answers a call

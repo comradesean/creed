@@ -13,6 +13,10 @@ MOST_PROPERTIES = 64
 #: Players that one request adds, removes or invites.
 MOST_PLAYERS = 64
 
+#: Characters of the text of an invitation. No program of the game sends one, so nothing shows how
+#: long it can be. 20 invitations wait for each player.
+LONGEST_MESSAGE = 1024
+
 #: Seconds that a session waits for a new host. In the captures the successor always asked before
 #: the old host left.
 LONGEST_WAIT = 300.0

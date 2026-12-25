@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import ClassVar
 
-from acb.log import EventLog, LimitByAddress, Who
+from acb.log import EventLog
 from acb.messages import Moment
 from acb.messages.common import VariantType
 from acb.messages.player_stats import (
@@ -30,7 +30,12 @@ from acb.rmc import Reply, Request
 from acb.services.caller import Caller
 from acb.services.dispatcher import ACCESS_DENIED, CallRefused, Service, handles
 from acb.services.stat_parts import EXPERIENCE, stat_part, write_policy
-from acb.services.stored_players import check_claim, is_stored_player, may_log_lost
+from acb.services.stored_players import (
+    LostEvents,
+    NoPlaceEvents,
+    check_claim,
+    is_stored_player,
+)
 from acb.storage import Database, SinglePlayerValue, StorageError
 from acb.storage.statistics import MOST_STATISTICS
 
@@ -47,10 +52,9 @@ _MOST_SENT = 64  # statistics after a match, of which our captures have two
 # 16 KB asked for 245,760, and the server stood still for 3 seconds.
 _MOST_PARTS_IN_ALL = 10_000
 
-# Of each IP address, so many `statistics.no_place` are logged in this time. No player should ever
-# cause one, and who does can go on for ever.
-_MOST_NO_PLACE = 5
-_NO_PLACE_SECONDS = 60.0
+# Characters of a text in the report of the single-player game. All 72 of our capture are empty, and
+# nothing reads them. Without a limit one address could store a gigabyte of them in an hour.
+_LONGEST_TEXT = 256
 
 
 class PlayersService(Service):
@@ -67,15 +71,16 @@ class PlayersService(Service):
         self._database = database
         self._players = database.players
         self._statistics = database.statistics
-        self._no_place_events = LimitByAddress(
-            _MOST_NO_PLACE, _log_no_place_left_out, _NO_PLACE_SECONDS
-        )
+        self._no_place_events = NoPlaceEvents()
+        self._lost_events = LostEvents("SendPlayerStats")
 
     def tick(self, now: float) -> None:
         self._no_place_events.tick(now)
+        self._lost_events.tick(now)
 
     def close(self) -> None:
         self._no_place_events.close()
+        self._lost_events.close()
 
     @handles(ReadPlayerStats)
     def read_statistics(self, request: ReadPlayerStats, caller: Caller) -> ReadPlayerStatsReply:
@@ -124,7 +129,7 @@ class PlayersService(Service):
                 self._store_result(values, caller)
         except StorageError as error:
             if values:
-                _log_lost(values, caller, error)
+                self._log_lost(values, caller, error)
             raise
         return SendPlayerStatsReply()
 
@@ -133,7 +138,7 @@ class PlayersService(Service):
         with self._database.transaction():
             left_out = self._statistics.record(caller.principal, values)
             total = self._statistics.value_of(caller.principal, EXPERIENCE, 1)
-        self._log_no_place(len(left_out), caller, "SendPlayerStats")
+        self._no_place_events.tell("SendPlayerStats", caller, len(left_out), MOST_STATISTICS)
         values = {key: value for key, value in values.items() if key not in left_out}
         if not values:
             return
@@ -169,10 +174,15 @@ class PlayersService(Service):
             for each in request.stats
         }
         if values:
-            left_out = self._statistics.record_single_player(
-                caller.principal, request.board_id, list(values.values())
+            # Not cut: half a text would be worse than the known one, which stays.
+            fitting = [each for each in values.values() if len(each.value_text) <= _LONGEST_TEXT]
+            too_long = len(values) - len(fitting)
+            left_out = too_long + self._statistics.record_single_player(
+                caller.principal, request.board_id, fitting
             )
-            self._log_no_place(left_out, caller, "WritePlayerStats")
+            self._no_place_events.tell(
+                "WritePlayerStats", caller, left_out, MOST_STATISTICS, too_long=too_long
+            )
             if left_out < len(values):
                 _log.info(
                     "statistics.single_player_stored",
@@ -183,16 +193,20 @@ class PlayersService(Service):
                 )
         return WritePlayerStatsReply()
 
-    def _log_no_place(self, count: int, caller: Caller, call: str) -> None:
-        if count and self._no_place_events.allows(caller.address[0], time.monotonic()):
-            _log.warning(
-                "statistics.no_place",
-                "sent {count} new values with {call} that are not stored, as a player can have "
-                "{limit} of them",
+    def _log_lost(
+        self, values: Mapping[tuple[int, int], int], caller: Caller, error: StorageError
+    ) -> None:
+        """Says what a player lost."""
+        if self._lost_events.allows(caller, time.monotonic()):
+            _log.error(
+                "statistics.not_stored",
+                "earned {experience} experience, which is lost, with {parts} parts of {statistics} "
+                "statistics: the database cannot be used ({reason})",
                 who=caller.who,
-                call=call,
-                count=count,
-                limit=MOST_STATISTICS,
+                statistics=_count_statistics(values),
+                parts=len(values),
+                experience=values.get((EXPERIENCE, 1), 0),
+                reason=str(error),
             )
 
     def _container(
@@ -247,32 +261,8 @@ class PlayersService(Service):
         return LookupPrincipalIdsReply(pids=found)
 
 
-def _log_no_place_left_out(address: str, count: int) -> None:
-    _log.warning(
-        "statistics.no_place_left_out",
-        "sent new values that are not stored {count} more times",
-        who=Who(address=address),
-        count=count,
-    )
-
-
 def _count_statistics(values: Mapping[tuple[int, int], int]) -> int:
     return len({statistic for statistic, _ in values})
-
-
-def _log_lost(values: Mapping[tuple[int, int], int], caller: Caller, error: StorageError) -> None:
-    """Says what a player lost."""
-    if may_log_lost(caller, "SendPlayerStats"):
-        _log.error(
-            "statistics.not_stored",
-            "earned {experience} experience, which is lost, with {parts} parts of {statistics} "
-            "statistics: the database cannot be used ({reason})",
-            who=caller.who,
-            statistics=_count_statistics(values),
-            parts=len(values),
-            experience=values.get((EXPERIENCE, 1), 0),
-            reason=str(error),
-        )
 
 
 def _values(sent: list[SubmittedStatistic], caller: Caller) -> dict[tuple[int, int], int]:
