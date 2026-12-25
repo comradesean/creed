@@ -1,7 +1,8 @@
 # Players and accounts: the owner's commands
 
 How you look after the players of the Python server: see who they are, set a password, let a changed online ID
-in, and give somebody extras, units or rewards. What was tried, and how, is [at the end](#what-was-shown).
+in, and give somebody extras, units or rewards. And how you [move from the Go server](#moving-from-the-go-server) to
+it, with everything your players have. What was tried, and how, is [at the end](#what-was-shown).
 
 Type the commands in a PowerShell window, in the folder of the repository. They use the database that
 `acb.toml` names, as `serve` does; `--config FILE` takes other settings.
@@ -22,7 +23,7 @@ Type the commands in a PowerShell window, in the folder of the repository. They 
   seconds.
 - **All or nothing.** If anything is wrong, a command says so in one line that begins with `error:`, changes
   nothing and ends with exit status 1. If it was called in a wrong way, it shows how, with exit status 2.
-- **No command makes or updates the database.** If there is none yet, or it is of an older version of the
+- **None of these makes or updates the database.** If there is none yet, or it is of an older version of the
   server, start the server once.
 - **What they print is private:** it has online IDs. E-mail addresses, passwords and the numbers of PSN accounts
   are never shown.
@@ -163,9 +164,94 @@ For units and rewards the player must have made a Ubisoft account in the game, o
 extras and rewards when it starts, so a player who is in the game has to start it again. No command takes an extra or
 a reward back.
 
-## The Go server's database
+## Moving from the Go server
 
-These commands do not know it. `tools/grant.py` is for that database only, and must not be used on `acb.sqlite`.
+`import-go` makes the new database, `data\acb.sqlite`, from the one of the Go server. Players keep their numbers,
+experience, statistics, extras, scores and PSN bindings, and accounts keep their units and rewards. **Passwords
+cannot be taken over.** The old database is only copied, never opened and never changed.
+
+1. Stop the Go server, and the Uplay server if you run it, with Ctrl+C in its window. The Python server must not run
+   either.
+2. Import:
+
+   ```
+   .venv\Scripts\python -m acb import-go runtime\data\acbserver.sqlite
+   ```
+
+   It shows how many rows of each table were read and written. If the last line does not say `All of it is in`,
+   nothing was imported: see [below](#if-the-import-stops).
+3. See whether the server can start:
+
+   ```
+   .venv\Scripts\python -m acb check
+   ```
+
+4. Start it:
+
+   ```
+   .venv\Scripts\python -m acb serve
+   ```
+
+5. In another window, set a password for each account that the import listed, by its number:
+
+   ```
+   .venv\Scripts\python -m acb accounts set-password 1
+   ```
+
+   Until then the account is locked, and nobody can sign in to it. **Whoever was signed in to it stays so** and can
+   play on, with its units and rewards, so there is no hurry. Tell the players their new passwords.
+
+Keep the old database. What is played on the Go server after the import does not reach the new one.
+
+**Before you set `ticket_trust` to `enforce`:** the Go server did not check whose ticket it was, so somebody else could
+have been recorded as the owner of a name. If a player you know gets `player.psn_account_differs`, end the
+binding with `accounts release`. A player who had no PSN account in the old database is bound by the first valid ticket,
+and the log then has the warning `player.known_player_bound`.
+
+### If the import stops
+
+It says why in one line. Then there is no new database, and you can try again.
+
+| It says | What to do |
+|---|---|
+| `acb.sqlite is there already` | The Python server has run before. If nobody needs what is in that file, stop the server and move the file away |
+| a file such as `acb.sqlite-wal` is there without `acb.sqlite` | It belongs to a database that was moved away. Move it to that database |
+| `changed while it was copied` | The Go server or the Uplay server still runs. Stop it |
+| `Start the old server once` | The file is from before there were Ubisoft accounts. Start the Go server, stop it, and import again |
+| two players `have the same PSN account` | Mostly somebody who changed their online ID. Decide which of the two keeps the binding, and [change a copy](#change-a-copy) |
+| two accounts `have the same username` or `e-mail address` | The new server takes two spellings for one, such as those that differ in the width of the letters. Rename one in [a copy](#change-a-copy) |
+| anything else | The file is damaged, or holds something that the Go server does not write. Nothing is lost: keep the file, and ask |
+
+After an import that was ended by force, a folder `import-go-...` can be left in `data`, and one in the folder
+of temporary files (`%TEMP%`). Both hold private data. Delete them.
+
+### Change a copy
+
+Never change the old database itself. With the Go server stopped, copy it into a new folder, together with
+`acbserver.sqlite-wal` and `acbserver.sqlite-shm` if they are there:
+
+```
+New-Item -ItemType Directory runtime\data\changed
+Copy-Item runtime\data\acbserver.sqlite, runtime\data\acbserver.sqlite-wal, runtime\data\acbserver.sqlite-shm runtime\data\changed
+```
+
+The first of these ends the binding of player 65541 there, and the second renames account 2:
+
+```
+.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('UPDATE accounts SET np_account = NULL WHERE principal = 65541'); c.commit(); c.close()"
+.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('UPDATE ubi_accounts SET username = ? WHERE id = 2', ['testplayer2b']); c.commit(); c.close()"
+```
+
+For an e-mail address write `email` in the place of `username`. Then import the copy:
+
+```
+.venv\Scripts\python -m acb import-go runtime\data\changed\acbserver.sqlite
+```
+
+### The tools of the Go server
+
+`tools/grant.py` is for the old database only, and must not be used on `acb.sqlite`. The commands above are not for the
+old one.
 
 ## What was shown
 
@@ -173,3 +259,6 @@ Every command here was run as written against a database with invented players, 
 its own. That a running server sees a grant and a sign-out, and a new name gets in after a release, was shown with simulated
 players. **None of it was tried with the real game** and this server. With the Go server, the armor (1004) and the
 rewards appeared in the game after they were granted ([uplay.md](uplay.md)).
+
+The move from the Go server was run as written, step by step, on an invented old database, with a simulated player who
+then signed in and found what was theirs. The Go server itself was not started for it.

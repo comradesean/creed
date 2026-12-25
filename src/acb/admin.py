@@ -77,7 +77,7 @@ def list_accounts(config: Config, say: Say) -> None:
         players = [
             (
                 str(principal),
-                _shown(name),
+                shown(name),
                 _binding(database.players.psn_account(principal)),
                 database.accounts.of_player(principal),
             )
@@ -88,7 +88,7 @@ def list_accounts(config: Config, say: Say) -> None:
         rows = [("PLAYER", "NAME", "BOUND TO", "ACCOUNT")]
         for number, name, binding, account in players:
             rows.append((number, name, binding, "none" if account is None else _row(account)))
-        for line in _table(rows):
+        for line in table(rows):
             say(line)
     else:
         say("there are no players yet")
@@ -113,7 +113,7 @@ def set_password(config: Config, login: str, say: Say, *, sign_out: bool = False
         account = _account(database.accounts, login)
         if not _has_console():
             raise CommandFailed(_NO_CONSOLE)
-        named = f"account {account.account} {_shown(account.username)}"
+        named = f"account {account.account} {shown(account.username)}"
         players = _players(database.accounts.signed_in(account.account))
         here = f"signed in to it: {players}" if players else "no player is signed in to it"
         say(f"This is {named}; {here}.")
@@ -155,11 +155,11 @@ def release(config: Config, player: str, say: Say) -> None:
         issuer = database.players.release(principal)
         if issuer is None:
             raise CommandFailed(
-                f"player {principal} {_shown(name)} is not bound to a PSN account, so nothing was "
+                f"player {principal} {shown(name)} is not bound to a PSN account, so nothing was "
                 "changed"
             )
     say(
-        f"player {principal} {_shown(name)} is no longer bound to its PSN account "
+        f"player {principal} {shown(name)} is no longer bound to its PSN account "
         f"({_network(issuer)})."
     )
     say(
@@ -174,14 +174,14 @@ def release(config: Config, player: str, say: Say) -> None:
 
 def list_privileges(say: Say) -> None:
     rows = [(str(int(key)), key.name, _PRIVILEGES[key]) for key in PrivilegeKey]
-    for line in _table(rows):
+    for line in table(rows):
         say(line)
 
 
 def list_rewards(config: Config, say: Say) -> None:
     rows = [("CODE", "UNITS", "NAME")]
-    rows += [(each.code, str(each.price), _shown(each.name)) for each in _catalog(config).rewards]
-    for line in _table(rows):
+    rows += [(each.code, str(each.price), shown(each.name)) for each in _catalog(config).rewards]
+    for line in table(rows):
         say(line)
 
 
@@ -192,7 +192,7 @@ def grant_privileges(config: Config, player: str, numbers: Sequence[str], say: S
     with _opened(config) as database, database.transaction():
         principal, name = _player(database.players, player)
         new = [each for each in wanted if database.players.grant(principal, int(each))]
-    _say_given(f"player {principal} {_shown(name)}", wanted, new, say)
+    _say_given(f"player {principal} {shown(name)}", wanted, new, say)
 
 
 def grant_rewards(config: Config, player: str, codes: Sequence[str], say: Say) -> None:
@@ -201,7 +201,7 @@ def grant_rewards(config: Config, player: str, codes: Sequence[str], say: Say) -
     with _opened(config) as database, database.transaction():
         account = _account_of(database, player)
         new = [each for each in wanted if database.units.give(account.account, each, PLATFORM)]
-    _say_given(f"account {account.account} {_shown(account.username)}", wanted, new, say)
+    _say_given(f"account {account.account} {shown(account.username)}", wanted, new, say)
 
 
 def grant_units(config: Config, player: str, amount: str, say: Say) -> None:
@@ -215,7 +215,7 @@ def grant_units(config: Config, player: str, amount: str, say: Say) -> None:
         account = _account_of(database, player)
         database.units.credit(account.account, delta, _NOTE)
         total = database.units.total(account.account)
-    say(f"account {account.account} {_shown(account.username)} now has {max(total, 0)} units.")
+    say(f"account {account.account} {shown(account.username)} now has {max(total, 0)} units.")
     if total < 0:
         say(
             f"The sum of all it got and spent is {total}, so the next {-total} units that it gets "
@@ -227,7 +227,7 @@ def _wanted(given: Sequence[str], known: set[str], what: str) -> list[str]:
     """What the owner asked for, each once."""
     if unknown := [each for each in given if each not in known]:
         raise CommandFailed(
-            f"there is no {what} {', '.join(map(_shown, unknown))}, so nothing was changed. "
+            f"there is no {what} {', '.join(map(shown, unknown))}, so nothing was changed. "
             f"python -m acb grant {what} --list shows all"
         )
     return list(dict.fromkeys(given))
@@ -281,7 +281,7 @@ def _player(players: Players, text: str) -> tuple[int, str]:
         )
     if len(found) > 1:
         raise CommandFailed(
-            _two([f"player {principal} {_shown(name)}" for principal, name in found.items()])
+            _two([f"player {principal} {shown(name)}" for principal, name in found.items()])
         )
     [player] = found.items()
     return player
@@ -292,7 +292,7 @@ def _account_of(database: Database, player: str) -> Account:
     account = database.accounts.of_player(principal)
     if account is None:
         raise CommandFailed(
-            f"player {principal} {_shown(name)} is signed in to no Ubisoft account, which is what "
+            f"player {principal} {shown(name)} is signed in to no Ubisoft account, which is what "
             "units and rewards belong to. Nothing was changed"
         )
     return account
@@ -314,7 +314,7 @@ def _account(accounts: Accounts, login: str) -> Account:
         )
     if len(different) > 1:
         raise CommandFailed(
-            _two([f"account {each.account} {_shown(each.username)}" for each in different.values()])
+            _two([f"account {each.account} {shown(each.username)}" for each in different.values()])
         )
     [account] = different.values()
     return account
@@ -358,13 +358,13 @@ def _has_console() -> bool:
 
 
 def _players(players: Sequence[tuple[int, str]]) -> str:
-    return ", ".join(f"player {principal} {_shown(name)}" for principal, name in players)
+    return ", ".join(f"player {principal} {shown(name)}" for principal, name in players)
 
 
 def _row(account: Account) -> str:
     # The name last: one in Arabic or Hebrew letters turns around what follows it.
     locked = "  locked" if account.locked else ""
-    return f"{account.account}{locked}  {_shown(account.username)}"
+    return f"{account.account}{locked}  {shown(account.username)}"
 
 
 def _binding(bound: tuple[str, str] | None) -> str:
@@ -377,7 +377,7 @@ def _network(issuer: str) -> str:
     return f"issuer {_escaped(issuer)}" if issuer else "unknown network"
 
 
-def _shown(text: str) -> str:
+def shown(text: str) -> str:
     """In quotes, so that a space at the end is seen."""
     return f'"{_escaped(text)}"'
 
@@ -396,7 +396,7 @@ def _escaped(text: str) -> str:
     return "".join(map(escape, text))
 
 
-def _table(rows: Sequence[tuple[str, ...]]) -> list[str]:
+def table(rows: Sequence[tuple[str, ...]]) -> list[str]:
     widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
     return [
         "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip()

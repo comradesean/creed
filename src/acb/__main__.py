@@ -27,6 +27,7 @@ from acb.builds import v1_00
 from acb.capture import Call, Direction, Replay, read_capture
 from acb.check import ERROR, check
 from acb.config import ConfigError, load_config
+from acb.import_go import ImportFailed, import_database
 from acb.key_finder import KEY_NUMBER, find_psn_key
 from acb.log import AREAS, LEVELS, Filter, NothingToShow, OutputClosed, show
 from acb.rmc import ErrorEnvelope, Protocol, ReplyEnvelope, RequestEnvelope
@@ -193,6 +194,13 @@ def _grant(arguments: argparse.Namespace) -> None:
             list_rewards(config, print)
         case _:
             grant_rewards(config, arguments.player, arguments.what, print)
+
+
+def _import_go(settings: Path | None, source: Path) -> None:
+    try:
+        import_database(load_config(settings), source, print)
+    except (ConfigError, ImportFailed) as error:
+        sys.exit(f"error: {error}")
 
 
 def _simulate(server: ServerAddress | None, loss: float, seed: int, players: int) -> None:
@@ -408,6 +416,17 @@ def main(argv: list[str] | None = None) -> None:
     )
     _add_accounts(commands, settings)
     _add_grant(commands, settings)
+    importing = commands.add_parser(
+        "import-go",
+        parents=[settings],
+        help="make the database from the one of the Go server",
+        description="Make acb.sqlite, in the folder of server.data, from the database of the Go "
+        "server. Stop that server first. Its database is only copied, and never changed. It stops "
+        "if there is an acb.sqlite already. docs/players-and-accounts.md is the guide.",
+    )
+    importing.add_argument(
+        "file", type=Path, metavar="FILE", help="the old database, acbserver.sqlite"
+    )
     reference = commands.add_parser("docs", help="write the protocol reference from the classes")
     reference.add_argument("--check", action="store_true", help="exit 1 if it is out of date")
     arguments, unknown = parser.parse_known_args(argv)
@@ -436,6 +455,8 @@ def main(argv: list[str] | None = None) -> None:
                 (_accounts if command == "accounts" else _grant)(arguments)
             except (ConfigError, StartError, CommandFailed) as error:
                 sys.exit(f"error: {error}")
+        case "import-go":
+            _import_go(arguments.config, arguments.file)
         case "docs":
             _docs(arguments.check)
         case _:

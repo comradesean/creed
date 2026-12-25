@@ -37,10 +37,12 @@ installing the package ([below](#the-python-package)), from the repository folde
 .venv\Scripts\python -m acb psn-key RECORDING   # finds the key that checks the tickets of real PS3s
 .venv\Scripts\python -m acb accounts list   # shows the players and their Ubisoft accounts
 .venv\Scripts\python -m acb grant privilege --list   # shows the extras that a player can be given
+.venv\Scripts\python -m acb import-go runtime\data\acbserver.sqlite   # makes the database from the Go server's
 ```
 
 **Players and accounts.** `accounts` also sets a new password and lets a player with a changed online ID in, and
-`grant` gives extras, Uplay units and rewards. Both work while the server runs.
+`grant` gives extras, Uplay units and rewards. Both work while the server runs. `import-go` moves everybody over from
+the Go server.
 [Players and accounts](docs/players-and-accounts.md) is the guide.
 
 **The log.** The server says what it does in named events, in its window and in a file.
