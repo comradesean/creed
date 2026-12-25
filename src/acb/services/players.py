@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import ClassVar
 
-from acb.log import EventLog
+from acb.log import EventLog, Who
 from acb.messages import Moment
 from acb.messages.common import StatValue, VariantType
 from acb.messages.player_stats import (
@@ -28,12 +28,19 @@ from acb.messages.sony_np import (
 )
 from acb.rmc import Reply, Request
 from acb.services.caller import Caller
-from acb.services.dispatcher import ACCESS_DENIED, CallRefused, Service, handles
-from acb.storage import Database, SinglePlayerValue
+from acb.services.dispatcher import (
+    ACCESS_DENIED,
+    CallRefused,
+    Service,
+    handles,
+    may_log_storage_failure,
+)
+from acb.storage import Database, SinglePlayerValue, StorageError
 
 _log = EventLog("statistics")
 
 _EXPERIENCE = 1
+_NEGATIVE = 0x8000_0000  # the top bit of a value
 
 # As in the Go server. The game asks for one player, three statistics and 27 parts.
 _MOST_PLAYERS = 64
@@ -100,10 +107,15 @@ class PlayersService(Service):
                 statistics=len(sent),
                 parts=sum(len(each.parts) for each in sent),
             )
-        elif self._is_stored_player(caller, "SendPlayerStats"):
-            values = _values(sent, caller)
-            if values:
+            return SendPlayerStatsReply()
+        values = _values(sent, caller)
+        try:
+            if self._is_stored_player(caller, "SendPlayerStats") and values:
                 self._store_result(values, caller)
+        except StorageError as error:
+            if values:
+                _log_lost(values, caller, error)
+            raise
         return SendPlayerStatsReply()
 
     def _store_result(self, values: Mapping[tuple[int, int], int], caller: Caller) -> None:
@@ -116,7 +128,7 @@ class PlayersService(Service):
             "earned {experience} experience and now has {total}; {statistics} statistics with "
             "{parts} parts are stored",
             who=caller.who,
-            statistics=len({statistic for statistic, _ in values}),
+            statistics=_count_statistics(values),
             parts=len(values),
             experience=values.get((_EXPERIENCE, 1), 0),
             total=total,
@@ -234,11 +246,40 @@ def _policy(statistic: int) -> int:
     return 0 if statistic == _EXPERIENCE else 2
 
 
+def _count_statistics(values: Mapping[tuple[int, int], int]) -> int:
+    return len({statistic for statistic, _ in values})
+
+
+def _log_lost(values: Mapping[tuple[int, int], int], caller: Caller, error: StorageError) -> None:
+    """Says what a player lost, once in 10 seconds for each: a whole match ends at one time."""
+    player = Who(player=caller.name, principal=caller.principal)
+
+    def tell(count: int) -> None:
+        _log.warning(
+            "statistics.not_stored_left_out",
+            "lost {count} more results of a match",
+            who=player,
+            count=count,
+        )
+
+    if may_log_storage_failure(caller.principal, tell):
+        _log.error(
+            "statistics.not_stored",
+            "earned {experience} experience, which is lost, with {parts} parts of {statistics} "
+            "statistics: the database cannot be used ({reason})",
+            who=caller.who,
+            statistics=_count_statistics(values),
+            parts=len(values),
+            experience=values.get((_EXPERIENCE, 1), 0),
+            reason=str(error),
+        )
+
+
 def _values(sent: list[SubmittedStatistic], caller: Caller) -> dict[tuple[int, int], int]:
     """What can be stored of a result, by statistic and part. The last of two equal parts counts:
     the client appends to its list, and nobody found where it empties it."""
     values = {}
-    unknown, unexpected = [], []
+    unknown, unexpected, negative = [], [], []
     for each in sent:
         for part in each.parts:
             # Only an INT32 is known to be sent. A 0 for another would erase a total.
@@ -248,7 +289,12 @@ def _values(sent: list[SubmittedStatistic], caller: Caller) -> dict[tuple[int, i
             if part.write_policy != _policy(each.statistic):
                 unexpected.append((each.statistic, part.part, part.write_policy))
             # Its other members are leftovers of the game's memory.
-            values[each.statistic, part.part] = part.value.int32 & 0xFFFF_FFFF
+            value = part.value.int32 & 0xFFFF_FFFF
+            if each.statistic == _EXPERIENCE and value >= _NEGATIVE:
+                # Added as it is, it would put the player at the maximum for good.
+                negative.append((part.part, part.value.int32))
+                continue
+            values[each.statistic, part.part] = value
     # One event for each call, however many parts it has.
     if unknown:
         statistic, number, kind = unknown[0]
@@ -273,6 +319,17 @@ def _values(sent: list[SubmittedStatistic], caller: Caller) -> dict[tuple[int, i
             statistic=statistic,
             part=number,
             policy=policy,
+        )
+    if negative:
+        number, lost = negative[0]
+        _log.warning(
+            "statistics.negative_experience",
+            "sent {count} negative values of experience, which are not added; the first is part "
+            "{part}, with {value}",
+            who=caller.who,
+            count=len(negative),
+            part=number,
+            value=lost,
         )
     return values
 

@@ -34,7 +34,7 @@ NO_PRINCIPALS = """
     peer_port_remap players policy port private private_slots properties protocol public
     public_slots python reason reliable reply_size run_folder run_megabytes seconds secure_port
     sent_again sequence service session signature size starting_xp statistic statistics status
-    step still_waiting ticket_trust told_address total traffic_log type vport waits
+    step still_waiting ticket_trust told_address total traffic_log type value vport waits
 """
 EVENT_NAME = re.compile(r"[a-z]+(_[a-z]+)*\.[a-z]+(_[a-z]+)*")
 

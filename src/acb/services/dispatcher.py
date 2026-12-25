@@ -123,8 +123,21 @@ def _bodies(service: Service, replies: Mapping[type[Request], Reply]) -> dict[ty
     return bodies
 
 
-# For each call by its name, as one that fails must not hide that another does too.
-_storage_failures: dict[str, Limit] = {}
+# For each call by its name, as one that fails must not hide that another does too. And for each
+# player who lost something, by principal.
+_storage_failures: dict[str | int, Limit] = {}
+
+
+def may_log_storage_failure(group: str | int, tell: Callable[[int], None]) -> bool:
+    """Whether one more event of this group may be logged, which is one in 10 seconds.
+
+    `group` is the name of a call, or the principal of a player. `tell` logs how many were left
+    out; that of the first call for a group is kept.
+    """
+    limit = _storage_failures.get(group)
+    if limit is None:
+        limit = _storage_failures[group] = Limit(1, tell)
+    return limit.allows(time.monotonic())
 
 
 def log_storage_failed(call: str, caller: Caller, error: StorageError) -> None:
@@ -133,19 +146,16 @@ def log_storage_failed(call: str, caller: Caller, error: StorageError) -> None:
     For whoever catches a `StorageError`. The `Dispatcher` does it for the others. `call` is the
     name of a message class, never what a client sent.
     """
-    limit = _storage_failures.get(call)
-    if limit is None:
 
-        def tell(count: int) -> None:
-            _server_log.warning(
-                "server.storage_failures_left_out",
-                "{call}: the database could not be used {count} more times",
-                call=call,
-                count=count,
-            )
+    def tell(count: int) -> None:
+        _server_log.warning(
+            "server.storage_failures_left_out",
+            "{call}: the database could not be used {count} more times",
+            call=call,
+            count=count,
+        )
 
-        limit = _storage_failures[call] = Limit(1, tell)
-    if not limit.allows(time.monotonic()):
+    if not may_log_storage_failure(call, tell):
         return
     _server_log.error(
         "server.storage_failed",

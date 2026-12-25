@@ -2,6 +2,7 @@
 
 import logging
 import sqlite3
+import time
 from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
@@ -23,6 +24,7 @@ from acb.messages.player_stats import (
 from acb.messages.single_player_stats import SpStatistic, WritePlayerStats, WritePlayerStatsReply
 from acb.messages.sony_np import LookupPrincipalIds, LookupPrincipalIdsReply
 from acb.rmc import ReplyEnvelope, Request, RequestEnvelope, decode_envelope
+from acb.services.dispatcher import close_storage_failures, tick_storage_failures
 from acb.storage import Database, StorageError
 
 DENIED = 0x80010009
@@ -181,6 +183,89 @@ def test_a_result_that_cannot_be_stored_is_still_a_success(
     failed = caught(caplog, "server.storage_failed")
     assert [event.fields["call"] for event in failed] == ["SendPlayerStats", "WritePlayerStats"]
     assert not caught(caplog, "statistics.stored")
+
+
+def write_protect(lobby: Lobby) -> None:
+    lobby.database._connection.execute("PRAGMA query_only = ON")
+
+
+def test_each_player_whose_result_is_lost_is_named(
+    lobby: Lobby, kept: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    """All players of a match send at about the same time."""
+    write_protect(lobby)
+    host, guest = lobby.host, lobby.guest
+    for console, earned in (host, 250), (guest, 300), (host, 40), (host, 50):
+        request = result(s1=[part(1, earned, 0)], s2=[part(1, 8), part(5, 3)])
+        assert console.ask(request, SendPlayerStatsReply) == SendPlayerStatsReply()
+    lost = caught(caplog, "statistics.not_stored")
+    reason = "attempt to write a readonly database"
+    counts = {"statistics": 2, "parts": 3, "reason": reason}
+    assert [(event.who, dict(event.fields)) for event in lost] == [
+        (host.caller.who, {"experience": 250, **counts}),
+        (guest.caller.who, {"experience": 300, **counts}),
+    ]
+    levels = [r.levelno for r in caplog.records if r.name == "acb.statistics"]
+    assert levels == [logging.ERROR] * 2
+    # The dispatcher still hears of it.
+    assert len(caught(caplog, "server.storage_failed")) == 1
+    assert not caught(caplog, "statistics.stored")
+    assert lobby.database.statistics.of(kept)[1, 1] == 1000
+
+
+def test_the_lost_results_that_are_not_logged_are_counted(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture
+) -> None:
+    write_protect(lobby)
+    for _ in range(3):
+        send(lobby, result(s1=[part(1, 250, 0)]))
+    tick_storage_failures(time.monotonic())
+    assert not caught(caplog, "statistics.not_stored_left_out")
+    tick_storage_failures(time.monotonic() + 11)
+    [event] = caught(caplog, "statistics.not_stored_left_out")
+    assert dict(event.fields) == {"count": 2}
+    assert event.who is not None
+    assert (event.who.player, event.who.principal) == ("testplayer1", lobby.host.principal)
+    send(lobby, result(s1=[part(1, 250, 0)]))
+    assert len(caught(caplog, "statistics.not_stored")) == 2
+    close_storage_failures()
+    assert len(caught(caplog, "statistics.not_stored_left_out")) == 1
+
+
+def test_a_result_is_named_too_if_nothing_can_be_read(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture
+) -> None:
+    lobby.database.close()
+    send(lobby, result(s1=[part(1, 250, 0)]))
+    [event] = caught(caplog, "statistics.not_stored")
+    assert event.fields["experience"] == 250
+
+
+@pytest.mark.parametrize("value", [-1, -50, -(1 << 31)])
+@pytest.mark.parametrize("which", [1, 2])
+def test_a_negative_experience_is_not_added(
+    lobby: Lobby, kept: int, caplog: pytest.LogCaptureFixture, which: int, value: int
+) -> None:
+    """As an unsigned number it would put the player at the maximum for good."""
+    lobby.database.statistics.record(kept, {(1, 2): 1000})
+    other = 3 - which
+    send(lobby, result(s1=[part(which, value, 0), part(other, 250, 0)], s2=[part(1, -1)]))
+    assert lobby.database.statistics.of(kept) == {
+        (1, which): 1000,
+        (1, other): 1250,
+        (2, 1): 0xFFFF_FFFF,
+        (2, 2): 9,
+    }
+    [event] = caught(caplog, "statistics.negative_experience")
+    assert dict(event.fields) == {"count": 1, "part": which, "value": value}
+
+
+def test_the_highest_experience_that_is_added(
+    lobby: Lobby, kept: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    send(lobby, result(s1=[part(1, 0x7FFF_FFFF, 0)]))
+    assert lobby.database.statistics.of(kept)[1, 1] == 1000 + 0x7FFF_FFFF
+    assert not caplog.records
 
 
 def test_a_result_that_is_not_logged_as_stored_is_not_stored(

@@ -25,8 +25,8 @@ Not finished. It aims to take version 1.0 from its first request to the multipla
 match. The real game has reached the menu ([live test 1](research/notes/live-test-1.md)). A match has
 only been shared by simulated players so far; [live test 2](research/notes/live-test-2.md) is the guide
 for two consoles. It has no Uplay overlay. Players and what they earn are kept in
-`data/acb.sqlite`, which is private. Settings go in `acb.toml`, described in `acb.example.toml`. After installing the package
-([below](#the-python-package)), from the repository folder:
+`data/acb.sqlite`, which is private. Settings go in `acb.toml`, described in `acb.example.toml`. After
+installing the package ([below](#the-python-package)), from the repository folder:
 
 ```
 .venv\Scripts\python -m acb check      # says what would stop the server from starting

@@ -627,14 +627,19 @@ server cannot store.
 The Python server stores it, all of one call or nothing:
 
 - **Statistic 1, experience, is added** to what is stored, every part of it, and stops at
-  4,294,967,295. The game keeps no lifetime total of it and sends what the match earned.
+  4,294,967,295. The game keeps no lifetime total of it and sends what the match earned. A negative
+  value is left out and logged: as an unsigned number it would put the player at the maximum for good.
 - **Every other statistic replaces** what is stored. The game sends totals: it adds the match to what
   `ReadPlayerStats` gave it. So a wrong figure that the server sends becomes permanent.
 - Parts that were not sent stay. If a part comes twice, the last one counts.
-- Only the `int32` of a value counts, as an unsigned number. The long and double members are leftovers of
+- Only the `int32` of a value counts, elsewhere as an unsigned number. The long and double members are leftovers of
   the game's memory. A part of another type than 1 is left out.
 - The write policy changes nothing. The client sends 0 for experience and 2 for the rest. Another one is
   logged, as it would be the first sign that these rules are wrong.
+
+**Known limit:** a packet that is sent again counts once. But if the game sends a result again as a new
+call, for example after a reconnect, its experience is added twice: the call has nothing to tell the two
+apart. We have not seen the game do that.
 
 If the database cannot be read, `ReadPlayerStats` is refused instead of answered with zeros.
 

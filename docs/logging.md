@@ -114,10 +114,12 @@ push the rest out of the file with that, three kinds of events have a limit:
   `packet.*` and `connection.not_open`. One that is damaged or cannot be read counts here too, whoever sent
   it. A `packet.unexpected` of an open connection does not.
 - **HTTP requests:** 100 events in 10 seconds, of all `web.*` together.
-- **Failures of the database:** one `server.storage_failed` in 10 seconds for each kind of call.
+- **Failures of the database:** one `server.storage_failed` in 10 seconds for each kind of call, and
+  one `statistics.not_stored` for each player.
 
 The rest is only counted. When the 10 seconds are over, or at the stop, `port.events_left_out`,
-`web.events_left_out` or `server.storage_failures_left_out` tells the number.
+`web.events_left_out`, `server.storage_failures_left_out` or `statistics.not_stored_left_out` tells the
+number.
 
 **What remains possible.** Everything on an open connection is logged without a limit, and a connection
 needs no account:
@@ -271,6 +273,9 @@ A test compares this table with the code.
 | `settings.archive_missing` | player | ERROR | `file`, `length` | A game asked for the settings archive of a version that the server does not have. `file` and `length` are as above |
 | `statistics.too_many` | statistics | WARNING | `parts` | A game asked for more statistics at once than the server gives |
 | `statistics.stored` | statistics | INFO | `statistics`, `parts`, `experience`, `total` | What a game sent after a match is stored: so many parts of so many statistics. `experience` is what the match earned, and `total` what the player has now. It stops at 4,294,967,295 |
+| `statistics.not_stored` | statistics | ERROR | `statistics`, `parts`, `experience`, `reason` | The database could not be used, and what this player sent after a match is lost: so many parts of so many statistics, and this experience |
+| `statistics.not_stored_left_out` | statistics | WARNING | `count` | So many more results of this player were lost within 10 seconds and were not logged |
+| `statistics.negative_experience` | statistics | WARNING | `count`, `part`, `value` | After a match a game sent so many negative values of experience, which we have never seen. They are not added. The last two are those of the first |
 | `statistics.single_player_stored` | statistics | INFO | `board`, `properties` | So many values that the single-player game reported are stored |
 | `statistics.unknown_type` | statistics | WARNING | `count`, `statistic`, `part`, `type` | After a match a game sent so many values of a type that we have never seen it send. They are left out, and what was stored before stays. The last three are those of the first |
 | `statistics.unexpected_policy` | statistics | WARNING | `count`, `statistic`, `part`, `policy` | After a match a game asked for so many values to be stored in another way than we expect: `policy` is not 0 for experience, or not 2 for the rest. Experience is added and the rest replaced all the same. This would be the first sign that the rule is wrong. The last three are those of the first |
