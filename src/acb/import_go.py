@@ -35,6 +35,7 @@ type _Tally = dict[int, tuple[int, ...]]
 _BESIDE = ("-wal", "-shm", "-journal")
 # The note of the entry that the old server made of a wallet (internal/store/ubiprogress.go).
 _CARRIED = "carried over from the console this account signed in from"
+_NAMED = 10  # how many rows of a player the message of a stop names at most
 _GUIDE = 'See "If the import stops" in docs/players-and-accounts.md'
 
 
@@ -99,6 +100,9 @@ _UNITS = _whole(-(1 << 32) + 1, (1 << 32) - 1)
 _FLAG = _whole(0, 1)
 _PSN_ACCOUNT = _whole(-(1 << 63), (1 << 63) - 1, may_be_null=True)
 _TEXT = _Kind("a text in UTF-8", str, _is_unicode)
+_NAME = _Kind(
+    "a text in UTF-8 that is not empty", str, lambda text: bool(text) and _is_unicode(text)
+)
 _REAL = _Kind("a number", float)
 _LEDGER_KIND = _Kind("action, reward or grant", str, ("action", "reward", "grant").__contains__)
 
@@ -131,7 +135,7 @@ _TABLES = {
     "accounts": _Table(
         {
             "principal": ("principal", _U32),
-            "online_id": ("name", _TEXT),
+            "online_id": ("name", _NAME),
             "np_account": ("", _PSN_ACCOUNT),
             "first_seen": ("first_seen", _TIME),
             "last_seen": ("last_seen", _TIME),
@@ -183,7 +187,7 @@ _TABLES = {
     "ubi_accounts": _Table(
         {
             "id": ("account", _ID),
-            "username": ("username", _TEXT),
+            "username": ("username", _NAME),
             "email": ("email", _TEXT),
             "status": ("status", _U32),
             "date_of_birth": ("date_of_birth", _BORN),
@@ -531,7 +535,11 @@ def _read(copy: Path) -> _Old:
                 if each.new and name in there
             },
             left_out={name: _count(old, name) for name in _LEFT_OUT if name in there},
-            profile=_rows(old, "ubi_profile", _OLD_PROFILE) if "ubi_profile" in there else None,
+            profile=(
+                _rows(old, "ubi_profile", _OLD_PROFILE, checked=False)
+                if "ubi_profile" in there
+                else None
+            ),
             next_principal=allocator[0]["next"],
             highest={row["name"]: row["seq"] for row in given},
         )
@@ -543,7 +551,7 @@ def _count(old: sqlite3.Connection, name: str) -> int:
     return int(count)
 
 
-def _rows(old: sqlite3.Connection, name: str, each: _Table) -> list[_Row]:
+def _rows(old: sqlite3.Connection, name: str, each: _Table, *, checked: bool = True) -> list[_Row]:
     """The rows by the names of the old columns, with "" for the texts of later columns."""
     if not _count(old, name):
         return []
@@ -562,7 +570,7 @@ def _rows(old: sqlite3.Connection, name: str, each: _Table) -> list[_Row]:
     rows = []
     for values in found:
         row = dict.fromkeys(each.columns, "") | dict(zip(columns, values, strict=True))
-        for column in columns:
+        for column in columns if checked else ():
             _check_value(name, each, row, column)
         rows.append(row)
     return rows
@@ -585,6 +593,16 @@ def _named(name: str, row: _Row) -> str:
         return str(value) if isinstance(value, int) else f"of type {type(value).__name__}"
 
     return f"{name} ({', '.join(f'{column} {text(row[column])}' for column in _KEYS[name])})"
+
+
+def _all_named(name: str, rows: list[_Row]) -> str:
+    """The rows of one player. Whoever deletes them from a copy has to know of each."""
+    first, *others = _KEYS[name]
+    each = [
+        ", ".join(f"{column} {shown(row[column])}" for column in others) for row in rows[:_NAMED]
+    ]
+    many = f" (the first {_NAMED} of {len(rows)})" if len(rows) > _NAMED else ""
+    return f"{name} ({first} {rows[0][first]}): {'; '.join(each)}{many}"
 
 
 def _check_references(rows: Mapping[str, list[_Row]]) -> None:
@@ -649,13 +667,16 @@ def _check_alone(found: dict[str, str], key: str, who: str, whose: str, what: st
 
 def _take_profile(entries: list[_Row], accounts: list[_Row]) -> tuple[int, int]:
     """Fills what the accounts do not have from the old kind of profile. How many entries were
-    taken, and how many not. A date of birth is among those: there it is a text."""
+    taken, and how many not. A date of birth is among those: there it is a text. Only an entry
+    that is taken has to be readable."""
     columns = {name.replace("_", ""): name for name in _PROFILE}
     by_number = {row["account"]: row for row in accounts}
     taken = 0
     for entry in entries:
-        account, column = by_number.get(entry["account"]), columns.get(entry["field"].lower())
+        account = by_number.get(entry["account"])
+        column = columns.get(entry["field"].lower()) if isinstance(entry["field"], str) else None
         if account and column and entry["value"] and not account[column]:
+            _check_value("ubi_profile", _OLD_PROFILE, entry, "value")
             account[column] = entry["value"]
             taken += 1
     return taken, len(entries) - taken
@@ -698,7 +719,11 @@ def _check_moved(rows: Mapping[str, list[_Row]]) -> None:
                 yield row
 
     for name in "uplay_wallet", "uplay_rewards", "uplay_actions", "progression":
+        by_player: dict[int, list[_Row]] = defaultdict(list)
         for row in missing(name):
+            by_player[row["principal"]].append(row)
+        for some in by_player.values():
+            row = some[0]
             account = account_of.get(row["principal"])
             if name == "progression":
                 advice = "The statistics have less experience, and the old server does not move it"
@@ -713,13 +738,14 @@ def _check_moved(rows: Mapping[str, list[_Row]]) -> None:
                 )
             else:
                 advice = "Start the old server once, which moves it, and stop it again"
-            what = {
-                "uplay_wallet": f", with {row.get('tokens')} units,",
-                "progression": f", with {row.get('xp')} experience,",
-            }.get(name, "")
-            raise ImportFailed(
-                f"{_named(name, row)}{what} is not in the newer tables. {advice}. {_GUIDE}"
-            )
+            match name:
+                case "uplay_wallet":
+                    what = f"{_named(name, row)}, with {row['tokens']} units, is"
+                case "progression":
+                    what = f"{_named(name, row)}, with {row['xp']} experience, is"
+                case _:
+                    what = f"{_all_named(name, some)}, {'is' if len(some) == 1 else 'are'}"
+            raise ImportFailed(f"{what} not in the newer tables. {advice}. {_GUIDE}")
 
 
 # Writing

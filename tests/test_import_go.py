@@ -465,6 +465,50 @@ def test_an_old_profile_does_not_replace_a_newer_one(old: Old) -> None:
     assert old.new("SELECT quote FROM accounts") == [("an invented line",), ("",)]
 
 
+def test_only_the_profile_entries_that_are_taken_have_to_be_readable(old: Old) -> None:
+    make = next(each for each in RETIRED.split(";") if "ubi_profile" in each)
+    unreadable = "CAST(x'ff' AS TEXT)"
+    old.write(
+        ROWS,
+        make,
+        f"INSERT INTO ubi_profile VALUES (4, 'shoesize', {unreadable}, 1)",
+        f"INSERT INTO ubi_profile VALUES (4, {unreadable}, 'x', 1)",
+        "INSERT INTO ubi_profile VALUES (4, x'00', 'x', 'never')",
+        f"INSERT INTO ubi_profile VALUES (1, 'quote', {unreadable}, 1)",
+        "INSERT INTO ubi_profile VALUES (4, 'quote', 'a line', 'never')",
+    )
+    assert old.run().profile == (1, 4)
+    assert old.new("SELECT quote FROM accounts") == [("an invented line",), ("a line",)]
+
+
+@pytest.mark.parametrize("value", ["CAST(x'736563726574ff' AS TEXT)", "x'736563726574'"])
+def test_an_unreadable_profile_entry_that_would_be_taken(old: Old, value: str) -> None:
+    make = next(each for each in RETIRED.split(";") if "ubi_profile" in each)
+    old.write(ROWS, make, f"INSERT INTO ubi_profile VALUES (4, 'Quote', {value}, 1)")
+    line = old.failure()
+    assert 'ubi_profile (account 4, field "Quote"): value is not a text in UTF-8' in line
+    assert "secret" not in line
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ("UPDATE accounts SET online_id = '' WHERE principal = 65537", "(principal 65537): online"),
+        ("UPDATE ubi_accounts SET username = '' WHERE id = 4", "ubi_accounts (id 4): username"),
+    ],
+)
+def test_nobody_has_an_empty_name(old: Old, change: str, expected: str) -> None:
+    old.write(ROWS, change)
+    line = old.failure()
+    assert expected in line and "not empty" in line
+
+
+def test_an_empty_address_is_one_that_the_old_server_could_keep(old: Old) -> None:
+    old.write(ROWS, "UPDATE ubi_accounts SET email = '' WHERE id = 4")
+    old.run()
+    assert old.new("SELECT email FROM accounts WHERE account = 4") == [("",)]
+
+
 @pytest.mark.parametrize("born", [1, 1 << 40, (1 << 63) - 1])
 def test_any_date_of_birth_that_the_old_server_could_keep(old: Old, born: int) -> None:
     old.write(ROWS, f"UPDATE ubi_accounts SET date_of_birth = {born} WHERE id = 1")
@@ -603,6 +647,34 @@ def test_what_the_old_server_has_not_moved_yet(old: Old, table: str, changes: li
     line = old.failure()
     assert table in line and "65536" in line
     assert "docs/players-and-accounts.md" in line
+
+
+@pytest.mark.parametrize("count", [2, 3, 10, 12])
+@pytest.mark.parametrize("linked", [True, False])
+@pytest.mark.parametrize("table", ["uplay_rewards", "uplay_actions"])
+def test_a_stop_names_all_that_was_not_moved(
+    old: Old, table: str, linked: bool, count: int
+) -> None:
+    """Whoever deletes something from a copy has to know of all of it."""
+    codes = [f"INVENTED{number:02}" for number in range(count)]
+    who = PLAYER2 if linked else PLAYER3
+    row = {**ROWS[table][0], "principal": who}
+    other = {**row, "principal": PLAYER4, "code": "OF ANOTHER"}
+    old.write(ROWS | {table: [*ROWS[table], *({**row, "code": each} for each in codes), other]})
+    line = old.failure()
+    assert f"{table} (principal {who})" in line
+    assert [each for each in codes if f'code "{each}"' in line] == codes[:10]
+    assert ("the first 10 of 12" in line) is (count == 12)
+    assert line.count('platform_code "PS3"') == (min(count, 10) if table == "uplay_rewards" else 0)
+    assert "ACB" not in line and "OF ANOTHER" not in line
+
+
+def test_one_code_for_two_platforms_is_named_twice(old: Old) -> None:
+    more = [{**ROWS["uplay_rewards"][0], "platform_code": each} for each in ("PC", "X360")]
+    old.write(ROWS | {"uplay_rewards": [*ROWS["uplay_rewards"], *more]})
+    line = old.failure()
+    assert 'platform_code "PC"' in line and 'platform_code "X360"' in line
+    assert "PS3" not in line
 
 
 def two_wallets(amount: int) -> dict[str, Sequence[Row]]:

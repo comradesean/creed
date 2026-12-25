@@ -222,7 +222,7 @@ It says why in one line. Then there is no new database, and you can try again.
 | `uplay_wallet`: `The account had other units already` | The player's units from before there were accounts. The old server never added them to this account, so its own balance did not contain them either. If the player used another account before, that one can have them already. [Change a copy](#change-a-copy), and give them after the import if they are nowhere |
 | `uplay_wallet`, `uplay_rewards` or `uplay_actions`: `The player is signed in to no Ubisoft account` | What the player had before there were accounts. The old server showed none of it to a player without an account either. [Change a copy](#change-a-copy) |
 | `progression`: `The statistics have less experience` | A figure from a very old version. The old server did not use it any more: what the player saw there is in the statistics, and is taken over. [Change a copy](#change-a-copy) |
-| `is not a text in UTF-8` | A game sent a text that cannot be read, such as in a registration. Nobody can say what it was, so replace it in [a copy](#change-a-copy) |
+| `is not a text in UTF-8` | A game sent a text that cannot be read, such as in a registration, and nobody can say what it was. For a row of `ubi_accounts` replace it in [a copy](#change-a-copy). For any other table keep the file, and ask, with the message |
 | two players `have the same PSN account` | Mostly somebody who changed their online ID. Decide which of the two keeps the binding, and [change a copy](#change-a-copy) |
 | two accounts `have the same username` or `e-mail address` | The new server takes two spellings for one, such as those that differ in the width of the letters. Rename one in [a copy](#change-a-copy) |
 | anything else | The file is damaged, or holds something that the Go server does not write. Nothing is lost: keep the file, and ask |
@@ -232,13 +232,17 @@ of temporary files (`%TEMP%`). Both hold private data. Delete them.
 
 ### Change a copy
 
-Never change the old database itself. With the Go server stopped, copy it into a new folder, together with
-`acbserver.sqlite-wal` and `acbserver.sqlite-shm` if they are there:
+Never change the old database itself. With the Go server stopped, copy it into a new folder, together with the files
+that belong to it, such as `acbserver.sqlite-wal`. The first command removes the folder of an earlier try:
 
 ```
+Get-ChildItem runtime\data -Directory -Filter changed | Remove-Item -Recurse
 New-Item -ItemType Directory runtime\data\changed
-Copy-Item runtime\data\acbserver.sqlite, runtime\data\acbserver.sqlite-wal, runtime\data\acbserver.sqlite-shm runtime\data\changed
+Copy-Item runtime\data\acbserver.sqlite, runtime\data\acbserver.sqlite-* runtime\data\changed
 ```
+
+**Always run all three, and stop if one of them reports an error.** An old `acbserver.sqlite-wal` beside a newer
+database brings old data back, and the import cannot notice it.
 
 Then run the commands that fit, with the number that the import named in the place of the one here. Each changes only
 the copy.
@@ -270,12 +274,13 @@ before has them already. The player needs a Ubisoft account for that:
 .venv\Scripts\python -m acb grant units testplayer2 50
 ```
 
-**Rewards and actions of a player without an account.** Note the reward codes that the import names: it names one at a
-time. These remove the rewards and the actions of player 65538:
+**Rewards and actions of a player without an account.** The import names all of the player's in the table, or the first
+ten and how many there are. Note them. Each command removes one, which it names in full: here a reward of player 65538
+with its platform, and an action:
 
 ```
-.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('DELETE FROM uplay_rewards WHERE principal = 65538'); c.commit(); c.close()"
-.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('DELETE FROM uplay_actions WHERE principal = 65538'); c.commit(); c.close()"
+.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('DELETE FROM uplay_rewards WHERE principal = ? AND code = ? AND platform_code = ?', [65538, 'ACBREWARD02', 'PS3']); c.commit(); c.close()"
+.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('DELETE FROM uplay_actions WHERE principal = ? AND code = ?', [65538, 'ACBACTION01']); c.commit(); c.close()"
 ```
 
 When the player has an account on the new server, `grant reward` gives a reward. An action earns its units when the
@@ -287,8 +292,8 @@ player completes it again.
 .venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('DELETE FROM progression WHERE principal = 65536'); c.commit(); c.close()"
 ```
 
-**A text that is not UTF-8.** The import names the table, the row and the column. This empties the column `country_code`
-of account 2:
+**A text of an account that is not UTF-8.** The import names the row of `ubi_accounts` and the column. This empties the
+column `country_code` of account 2:
 
 ```
 .venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('UPDATE ubi_accounts SET country_code = ? WHERE id = 2', ['']); c.commit(); c.close()"
@@ -300,6 +305,12 @@ Then import the copy. If it stops again, for another row, change the same copy a
 
 ```
 .venv\Scripts\python -m acb import-go runtime\data\changed\acbserver.sqlite
+```
+
+When all of it is in, delete the folder. It holds e-mail addresses and password hashes:
+
+```
+Get-ChildItem runtime\data -Directory -Filter changed | Remove-Item -Recurse
 ```
 
 ### The tools of the Go server
