@@ -646,8 +646,8 @@ If the database cannot be read, `ReadPlayerStats` is refused instead of answered
 ### The leaderboard reads, methods 4–6
 
 The PROGRESSION → LEADERBOARDS screens. [leaderboards.md](leaderboards.md) is the full account —
-where the names and layouts come from, what one live session observed, and which two readings remain
-inferred; this is the shape reference.
+where the names and layouts come from, what was observed on the console, and what is still inferred;
+this is the shape reference.
 
 Every request opens with the board: a `(statistic, part)` pair, the same vocabulary
 `ReadPlayerStats` speaks. The statistic is the menu (11 ranked, 10 player, 3/13/23/33 for the
@@ -698,8 +698,9 @@ u32  container count
            value   dead, zero
            value   dead, zero
          u64   timestamp, packed
-u32  total rows on the board         -- what "rank X of N" and the page-forward clamp
-                                        consume; the consumer is inferred from proximity
+u32  total rows on the board         -- raised for the ME button and for method 6, where the
+                                        game takes it for how far the reply reaches
+                                        (leaderboards.md, "The trailing u32")
 ```
 
 An **empty list over a total is the no-data answer** and is benign at every layer read; every RMC

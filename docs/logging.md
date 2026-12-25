@@ -272,6 +272,7 @@ A test compares this table with the code.
 | `settings.file_unknown` | player | WARNING | `file`, `length` | A game asked for a file that is no settings archive. `file` is the start of its name, up to 100 characters, and `length` tells how many it has |
 | `settings.archive_missing` | player | ERROR | `file`, `length` | A game asked for the settings archive of a version that the server does not have. `file` and `length` are as above |
 | `statistics.too_many` | statistics | WARNING | `parts` | A game asked for more statistics at once than the server gives |
+| `statistics.more_boards` | statistics | WARNING | `count` | A game asked for so many leaderboards of its friends in one call, which we have never seen. It gets only the first |
 | `statistics.stored` | statistics | INFO | `statistics`, `parts`, `experience`, `total` | What a game sent after a match is stored: so many parts of so many statistics. `experience` is what the match earned, and `total` what the player has now. It stops at 4,294,967,295 |
 | `statistics.not_stored` | statistics | ERROR | `statistics`, `parts`, `experience`, `reason` | The database could not be used, and what this player sent after a match is lost: so many parts of so many statistics, and this experience |
 | `statistics.not_stored_left_out` | statistics | WARNING | `count` | So many more results of this player were lost within 10 seconds and were not logged |

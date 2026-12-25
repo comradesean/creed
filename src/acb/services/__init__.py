@@ -14,6 +14,7 @@ from acb.services.caller import Caller, Session
 from acb.services.contacts import ContactsService
 from acb.services.dispatcher import CallRefused, Dispatcher, Service, handles
 from acb.services.game_session import GameSessionService
+from acb.services.leaderboards import LeaderboardsService
 from acb.services.lobby import LobbyService
 from acb.services.nat_traversal import NatTraversalService
 from acb.services.news import NewsService
@@ -62,6 +63,7 @@ def game_services(
         AccountService(privacy),
         NewsService(),
         PlayersService(database),
+        LeaderboardsService(database.leaderboards),
         LobbyService(),
         GameSessionService(matchmaking, correct_port),
         NatTraversalService(matchmaking.players),

@@ -4,6 +4,7 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 
 from acb.storage.connection import Connection, StorageError
+from acb.storage.leaderboards import Leaderboards
 from acb.storage.players import FIRST_PRINCIPAL, Players
 from acb.storage.statistics import Statistics
 
@@ -162,6 +163,7 @@ class Database:
             raise _unusable(name, error) from None
         self.statistics = Statistics(self._connection)
         self.players = Players(self._connection, self.statistics)
+        self.leaderboards = Leaderboards(self._connection)
 
     def _prepare(self) -> None:
         # Read first: a newer file must not be changed at all.

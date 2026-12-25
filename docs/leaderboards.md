@@ -1,11 +1,12 @@
 # The leaderboard reads: `HermesPlayerStats` methods 4, 5 and 6
 
 What PROGRESSION → RANKED LEADERBOARDS asks for, what it expects back, and what this server now
-serves for it. All three reads are implemented in `internal/services/playerstats.go` — see "What
-this server does" below. Before that they were answered `UNIMPLEMENTED`, whose RMC error status is
+serves for it. All three reads are implemented, see "What this server does" below. Before that the Go
+server answered them `UNIMPLEMENTED`, whose RMC error status is
 what made the screen show "The Assassin's Creed: Brotherhood server is not available at this time."
 
-**Confirmed working on the console, 2026-08-24.** Every board in both menus, under both filters,
+**Confirmed working on the console with the Go server, 2026-08-24.** The Python server sends the same
+shapes, but has not been tried with the game. With the Go server every board in both menus, under both filters,
 draws without spinning: WORLDWIDE pages, the ME jump, and FRIENDS. Getting there cost three
 separate faults, each of which took a client that gave no diagnostic of its own — a hard crash, a
 silent deadlock, and an endless re-ask. All three are written up below, because the shape of them
@@ -143,8 +144,8 @@ list goes straight to the shared converter `0x13d2f40`, which builds the 236-byt
 > **every leaderboard reply** with `SonyNP.LookupSceNpIds` naming exactly those players (observed
 > live, 2026-08-24). The pass exists; the static read just never found the path to it. Principal 0
 > remains what this server sends — the container already carries the name the row draws, so the
-> lookup buys nothing — but as a choice, not as the only safe value: with the resolver wired
-> (cmd/acbserver), real principals resolve too. The crash that prompted the re-examination was not
+> lookup buys nothing — but as a choice, not as the only safe value: `LookupSceNpIds` is answered,
+> so real principals would resolve too. The crash that prompted the re-examination was not
 > this lookup either way; it was the missing column parts, below.
 
 ### The trailing `u32`
@@ -212,8 +213,8 @@ Two consequences for a server:
   not omitted. "Send what the player has recorded" is not enough.
 - The mapper is keyed by board index, which the request does not carry — but every board's ranked
   part is distinct, and both menus use the same parts (only the statistic differs), so a server
-  can key the column set on the requested part. `boardParts` in
-  `internal/services/playerstats.go` is that table.
+  can key the column set on the requested part. `_COLUMNS` in
+  `src/acb/storage/leaderboards.py` is that table.
 
 One earlier reading of this crash was wrong twice over: the two `addi r3,r29,8; bl 0x13d55b4` call
 sites in the token formatter at `0x13da678` were taken for the crash site. The fault's own call
@@ -366,7 +367,7 @@ both menus draws immediately and none spins.
   temporaries and returns. No error, no restart.
 - The **"server is not available" message follows the RMC error status, not the payload**. An errored
   call puts the task's call object in state 3, and the state-3 branch (disc `0x13d4650`/`0x13d4720`)
-  logs the code from call object +44 and finishes as a failure. `UNIMPLEMENTED` lands here today.
+  logs the code from call object +44 and finishes as a failure. Every error of ours lands here.
 - **Not determined:** what the screen paints for a successful zero-row board. That needs one live
   session — but since empty does not take the error path, it is safe to ship and observe.
 - **No distinguished "no data" code exists.** The completions log the error code and fail uniformly,
@@ -457,54 +458,56 @@ client with nothing cached was not tried.
 
 ## What this server does
 
-Implemented in `internal/services/playerstats.go` (the three handlers) and
-`internal/store/store.go` (`Standings`, the one query they needed). The layouts above are followed
-exactly; the choices the evidence did not force are these, each marked in the code:
+The Python server has the three handlers in `src/acb/services/leaderboards.py` and the ranking in
+`src/acb/storage/leaderboards.py`. The shape of its replies is that of the Go server
+(`internal/services/playerstats.go`), which is the one confirmed on the console. **The Python server
+itself has not been tried with the game**: only its tests have shown these replies. The layouts above
+are followed exactly. The choices the evidence did not force are these:
 
 - **Boards are ranked at request time** from the statistics table: everyone who has recorded any
   part of the requested statistic, ordered by the requested part's value, best first, ties broken
-  toward the older account (nothing observed says how the retail service ordered equals). No board
+  toward the older player (nothing observed says how the retail service ordered equals). No board
   table exists, exactly as "the part is the board" implies — an unknown pair ranks whatever is
   stored under it, which for a part nobody carries is an all-zero board, not an error.
 - **The derived parts are recomputed** from the raw counters by the client's own formulas (the
   `0x238608` set: `trunc(a*100/b + 0.5)`, part 22 without the `*100`), so the order we rank in and
   the figures the screen shows cannot disagree. A zero divisor — no deaths, no sessions, no chases —
   ranks as zero; what the client's own division would do with one was not established, so the value
-  chosen is the one a player with nothing recorded has anyway.
+  chosen is the one a player with nothing recorded has anyway. A result above 4,294,967,295 is
+  served as that.
 - **Ranks are dense, 1-based ordinals** — row position on the board — and method 6's are dense
-  within the named set. For method 6 that is now established to be a safe choice rather than a
-  load-bearing one: the client sorts the rows by the field and derives positions itself, so dense
-  and whole-board ranks differ only in what the screen prints (see "The FRIENDS reply"). Whether
-  the retail service carried each friend's worldwide rank was not observed. A zero rank is never
-  served: method 6's completion silently drops such a row.
-- **The trailing `u32` is served as the total number of rows on the board** — now established,
-  see "The trailing `u32`" — except where the client reads it as coverage rather than a total: on
-  the ME window it is raised to the window's last rank when the board is smaller (the completion
-  clamps recorded coverage to it), and on method 6 it is the coverage claim outright — the row
-  count rounded up to its page's end — because the friends completion copies it straight into the
-  window end and replaces the total with its own row count (see "The FRIENDS reply").
+  within the named set. For method 6 that is a safe choice rather than a load-bearing one: the
+  client sorts the rows by the field and derives positions itself, so dense and whole-board ranks
+  differ only in what the screen prints (see "The FRIENDS reply"). Whether the retail service
+  carried each friend's worldwide rank was not observed. A zero rank is never served: method 6's
+  completion silently drops such a row.
+- **The trailing `u32` is served as the total number of rows on the board** (see "The trailing
+  `u32`"), except where the client reads it as coverage: on the ME window it is raised to the
+  window's last rank when the board is smaller, and on method 6 it is the row count rounded up to its
+  page's end.
 - **Method 5 with `count > 1` is served as the padded scroll-to-me window** specified under "The
   ME button": from ten ranks above the player, through their page's end, blank placeholder rows
-  past the board's true bottom, and a named placeholder seat for a player not on the board.
+  past the board's true bottom, and a named placeholder seat for a player not on the board. That
+  holds for a board with nobody on it too.
 - **An empty board is a success reply**, per "An empty board is safe to ship": no data, an unknown
-  player in method 5, unknown names in method 6, even a store read failure — all answer with an
-  empty (or partial) list over the true total, never an RMC error. Unknown names get no element
-  rather than an invented one.
-- **Each row carries every part its board's screen fetches** — the `boardParts` table, read out of
-  the client's own mapper (see "The screen fetches three parts per row") — with unrecorded parts
-  served as zero and derived parts recomputed like the ranked ones. A part outside the table names
-  a board this client does not have; it is served with the ranked part alone, and what an unseen
-  screen would fetch is not determined.
-- **Containers are headed with principal 0.** They first carried the real principal, on the
-  refuted negative claim above; zero suppresses a `LookupSceNpIds` round trip per page that buys
-  nothing, because the name the row draws is already in the container.
-- **`-probe-stats` instruments the rank and total fields** (methodology §2.8): ranks are offset by
-  40 and the trailing total reads 77, so a screen can be matched to its fields. Both consumers are
-  now established from the binary, and note that probing **derails the ME button by design** — a
-  rank of 41 puts the player on page 5 of a board whose reply covers page 1. The log lines
-  (`leaderboard page served`, `leaderboard row served for a player`, `leaderboard window served
-  around a player`, `leaderboard served for named players`) carry the board, range, row count,
-  padding and totals, so the screen can be matched against the server line by line.
+  player in method 5 with `count` 1 and unknown names in method 6 never give an RMC error. Unknown
+  names get no element rather than an invented one.
+- **If the database fails, every method answers with an empty list and a total of 0**, the ME button
+  too, where the Go server sent its padded window. That the ME screen draws then is inferred from the
+  completion's empty path (`0x27722c`), and has not been seen.
+- **Each row carries every part its board's screen fetches** (see "The screen fetches three parts per
+  row"), placeholder rows included, with unrecorded parts served as zero and derived parts recomputed
+  like the ranked ones. A part outside the table names a board this client does not have; it is served
+  with the ranked part alone, and what an unseen screen would fetch is not determined.
+- **Containers are headed with principal 0.** Zero suppresses a `LookupSceNpIds` round trip per page
+  that buys nothing, because the name the row draws is already in the container.
+- **Each row is dated a day ago**, as the console's clock may be behind ours.
+- **What the game never sends is refused**: a part above 255, and more than 256 rows, queries or
+  names. Of several queries in method 6 only the first is served, and `statistics.more_boards` is
+  logged.
+
+The Go server's `-probe-stats`, which made the ranks and the total distinctive, has no counterpart in
+the Python server. Both consumers are established from the binary since.
 
 ## What to do next
 
@@ -524,4 +527,4 @@ exactly; the choices the evidence did not force are these, each marked in the co
 
 Touched, all done: [`services.md`](services.md) (HermesPlayerStats section),
 [`field-semantics.md`](field-semantics.md) (the correction above), [`rmc.md`](rmc.md) (methods 4–6
-now have established names), `internal/services/playerstats.go`.
+now have established names).

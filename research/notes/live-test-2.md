@@ -17,7 +17,7 @@ the text says otherwise. `...` stands for a part that will differ. `testplayer1`
 
 - **Nobody has seen a real match add its experience on this server.** Each console sends its statistics at
   the end, and since step 4 of the rewrite the server stores them. Only simulated calls have shown that.
-- Leaderboards do not work. Do not open them.
+- Leaderboards are answered, but no game has opened one on this server. This test does not need them.
 - "UNREACHABLE" under Join Friends is decided in the game, not by the server. It is not a failure.
 - The game wants six players. The RPCS3 patch in `patches` lowers that to two; our notes have
   no run of it yet. There is none for real consoles, where a ranked match needs six players. Whether a

@@ -6,7 +6,7 @@ from typing import ClassVar
 
 from acb.log import EventLog, Who
 from acb.messages import Moment
-from acb.messages.common import StatValue, VariantType
+from acb.messages.common import VariantType
 from acb.messages.player_stats import (
     ReadPlayerStats,
     ReadPlayerStatsReply,
@@ -14,7 +14,6 @@ from acb.messages.player_stats import (
     SendPlayerStatsReply,
     StatContainer,
     StatEntry,
-    StatPart,
     StatQuery,
     SubmittedStatistic,
 )
@@ -35,11 +34,11 @@ from acb.services.dispatcher import (
     handles,
     may_log_storage_failure,
 )
+from acb.services.stat_parts import EXPERIENCE, stat_part, write_policy
 from acb.storage import Database, SinglePlayerValue, StorageError
 
 _log = EventLog("statistics")
 
-_EXPERIENCE = 1
 _NEGATIVE = 0x8000_0000  # the top bit of a value
 
 # As in the Go server. The game asks for one player, three statistics and 27 parts.
@@ -122,7 +121,7 @@ class PlayersService(Service):
         # One transaction, so that a result is stored exactly when the log says so.
         with self._database.transaction():
             self._statistics.record(caller.principal, values)
-            total = self._statistics.of(caller.principal).get((_EXPERIENCE, 1), 0)
+            total = self._statistics.of(caller.principal).get((EXPERIENCE, 1), 0)
         _log.info(
             "statistics.stored",
             "earned {experience} experience and now has {total}; {statistics} statistics with "
@@ -130,7 +129,7 @@ class PlayersService(Service):
             who=caller.who,
             statistics=_count_statistics(values),
             parts=len(values),
-            experience=values.get((_EXPERIENCE, 1), 0),
+            experience=values.get((EXPERIENCE, 1), 0),
             total=total,
         )
 
@@ -196,15 +195,8 @@ class PlayersService(Service):
         recorded = self._statistics.of(principal)
         entries = []
         for query in queries:
-            policy = _policy(query.statistic)
             parts = [
-                StatPart(
-                    part=_signed(part, 1),
-                    value=_number(recorded.get((query.statistic, part & 0xFF), 0)),
-                    write_policy=policy,
-                    value2=_number(0),
-                    value3=_number(0),
-                )
+                stat_part(query.statistic, part, recorded.get((query.statistic, part & 0xFF), 0))
                 for part in query.parts
             ]
             entries.append(StatEntry(statistic=query.statistic, parts=parts, updated=now))
@@ -241,11 +233,6 @@ class PlayersService(Service):
         return LookupPrincipalIdsReply(pids=found)
 
 
-def _policy(statistic: int) -> int:
-    """What the client itself sends with a statistic: add to experience, replace the rest."""
-    return 0 if statistic == _EXPERIENCE else 2
-
-
 def _count_statistics(values: Mapping[tuple[int, int], int]) -> int:
     return len({statistic for statistic, _ in values})
 
@@ -270,7 +257,7 @@ def _log_lost(values: Mapping[tuple[int, int], int], caller: Caller, error: Stor
             who=caller.who,
             statistics=_count_statistics(values),
             parts=len(values),
-            experience=values.get((_EXPERIENCE, 1), 0),
+            experience=values.get((EXPERIENCE, 1), 0),
             reason=str(error),
         )
 
@@ -286,11 +273,11 @@ def _values(sent: list[SubmittedStatistic], caller: Caller) -> dict[tuple[int, i
             if part.value.type_tag != VariantType.INT32:
                 unknown.append((each.statistic, part.part, part.value.type_tag))
                 continue
-            if part.write_policy != _policy(each.statistic):
+            if part.write_policy != write_policy(each.statistic):
                 unexpected.append((each.statistic, part.part, part.write_policy))
             # Its other members are leftovers of the game's memory.
             value = part.value.int32 & 0xFFFF_FFFF
-            if each.statistic == _EXPERIENCE and value >= _NEGATIVE:
+            if each.statistic == EXPERIENCE and value >= _NEGATIVE:
                 # Added as it is, it would put the player at the maximum for good.
                 negative.append((part.part, part.value.int32))
                 continue
@@ -332,14 +319,3 @@ def _values(sent: list[SubmittedStatistic], caller: Caller) -> dict[tuple[int, i
             value=lost,
         )
     return values
-
-
-def _number(value: int) -> StatValue:
-    return StatValue(int32=_signed(value, 4), type_tag=VariantType.INT32)
-
-
-def _signed(value: int, size: int) -> int:
-    """The same bits as a signed number of `size` bytes, which is how the reply has them."""
-    bits = 8 * size
-    value &= (1 << bits) - 1
-    return value - (1 << bits) if value >> (bits - 1) else value
