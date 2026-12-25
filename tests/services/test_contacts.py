@@ -60,10 +60,10 @@ def test_the_names_of_friends_are_not_logged(
 ) -> None:
     host(lobby)
     caplog.set_level(logging.DEBUG, "acb")
-    ask(lobby, "testplayer1", "friend7", "friend8")
+    ask(lobby, "testplayer1", "friend7", "friend8", "friend7")
     [event] = caught(caplog, "contacts.looked_up")
     assert event.who == lobby.other.caller.who
-    assert dict(event.fields) == {"names": 3, "found": 1}
+    assert dict(event.fields) == {"names": 3, "found": 1}  # each name once
     logged = caplog.text + "".join(repr(each) for each in caught(caplog))
     assert "friend" not in logged and "testplayer1" not in logged
 

@@ -46,16 +46,22 @@ class NatTraversalService(Service):
             if principal in (0, player.principal):
                 continue
             told = self._introduce(probe, principal)
-            (offline if told is None else introduced if told else unreachable).append(principal)
-        _log.info(
-            "introduction.requested",
-            "is introduced to {introduced}; offline: {offline}; nothing can be sent to: "
-            "{unreachable}",
-            who=caller.who,
-            introduced=introduced,
-            offline=offline,
-            unreachable=unreachable,
-        )
+            if told is None:
+                offline.append(principal)
+            elif told:
+                introduced.append(principal)
+            else:
+                unreachable.append(principal)
+        if introduced or offline or unreachable:
+            _log.info(
+                "introduction.requested",
+                "is introduced to {introduced}; offline: {offline}; nothing can be sent to: "
+                "{unreachable}",
+                who=caller.who,
+                introduced=introduced,
+                offline=offline,
+                unreachable=unreachable,
+            )
         return RequestProbeInitiationReply()
 
     def _introduce(self, probe: InitiateProbe, principal: int) -> bool | None:

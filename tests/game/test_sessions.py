@@ -782,6 +782,31 @@ def test_what_changes_nothing_is_not_logged(
     assert everything.records == []
 
 
+def test_a_player_moved_between_the_lists_is_not_logged(
+    game: Game, everything: pytest.LogCaptureFixture
+) -> None:
+    session = game.create(properties=PROPERTIES | {4: 2})
+    game.sessions.add(session.key, HOST, [HOST, GUEST], [])
+    everything.clear()
+    game.sessions.add(session.key, HOST, [], [GUEST])
+    assert (session.public, session.private) == ([HOST], [GUEST])
+    assert everything.records == []
+
+
+def test_a_guest_who_leaves_a_session_that_waits_for_a_host(
+    game: Game, everything: pytest.LogCaptureFixture
+) -> None:
+    session = game.match()
+    game.sessions.add(session.key, HOST, [STRANGER], [])
+    game.sessions.leave(session.key, HOST)
+    everything.clear()
+    game.sessions.leave(session.key, GUEST)
+    [left] = caught(everything)
+    assert left.name == "session.left"
+    assert told(left, "principal", "principals", "waits") == (GUEST, (GUEST,), True)
+    assert "waits for a new host" in str(left)
+
+
 def test_a_request_with_64_unknown_players_gives_one_event(
     game: Game, everything: pytest.LogCaptureFixture
 ) -> None:

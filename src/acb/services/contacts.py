@@ -28,14 +28,15 @@ class ContactsService(Service):
         """Only those who are in a session. It may be private: the caller knows the player."""
         if len(request.names) > _MOST_NAMES:
             raise CallRefused(ACCESS_DENIED)
-        found = (self._contact(name, caller) for name in dict.fromkeys(request.names))
+        names = dict.fromkeys(request.names)
+        found = (self._contact(name, caller) for name in names)
         contacts = [contact for contact in found if contact is not None]
         # Who somebody's friends are is nobody's business.
         _log.debug(
             "contacts.looked_up",
             "asked for the sessions of {names} contacts and got {found}",
             who=caller.who,
-            names=len(request.names),
+            names=len(names),
             found=len(contacts),
         )
         return RetrieveGameSessionFromContactReply(contacts=contacts)

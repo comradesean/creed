@@ -88,6 +88,15 @@ def test_an_introduction_of_many_is_one_event(
     assert event.fields["offline"] == unknown
 
 
+def test_who_names_nobody_else_leaves_no_introduction_in_the_log(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, "acb")
+    probe(lobby.host)
+    probe(lobby.host, 0, lobby.host.principal)
+    assert caught(caplog, "introduction.requested") == []
+
+
 def test_nothing_can_be_pushed_to_a_caller_without_a_connection() -> None:
     assert Caller(("192.0.2.1", 3074), Session()).push(InitiateProbe()) is False
 

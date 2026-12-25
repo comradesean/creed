@@ -141,18 +141,18 @@ A test compares this table with the code.
 | `session.updated` | matchmaking | DEBUG | `principal`, `session`, `properties` | A player changed these properties of a session. Only their numbers are logged |
 | `session.joined` | matchmaking | INFO, WARNING | `principal`, `session`, `principals`, `offline`, `public`, `public_slots`, `private`, `private_slots` | `principal` seated the players `principals`. `public` and `private` are the players who are now in slots of each kind. It is a warning, with the other fields, if `offline` more were not online and were not seated, or if there are more players than slots |
 | `session.nobody_joined` | matchmaking | WARNING | `principal`, `session`, `offline`, `public`, `public_slots`, `private`, `private_slots` | The same warning, but nobody new was seated |
-| `session.taken_over` | matchmaking | INFO | `principal`, `session`, `mode`, `type`, `previous`, `reason` | `principal` is now the host, and `previous` was the last one. `reason` is the way it was done |
+| `session.taken_over` | matchmaking | INFO | `principal`, `session`, `mode`, `type`, `previous`, `reason` | `principal` is now the host, and `previous` was the last one. `reason` is the way it was done. If `previous` never joined its own session, this is the only event that tells that it is out of it |
 | `session.not_taken_over` | matchmaking | WARNING | `principal`, `session` | A player who is not in the session asked to be its host. Nothing changed |
-| `session.left` | matchmaking | INFO | `principal`, `session`, `principals`, `reason`, `waits` | The players `principals` are out of the session. `principal` is whose doing it was. `waits` tells that the host went and the session now waits for a new one, for 5 minutes at most |
+| `session.left` | matchmaking | INFO | `principal`, `session`, `principals`, `reason`, `waits` | The players `principals` are out of the session. `principal` is whose doing it was. `waits` tells that the session has no host now and waits for a new one, for 5 minutes at most |
 | `session.ended` | matchmaking | INFO | `session`, `mode`, `type`, `reason` | The session is gone: its last player went, nobody took it over in time, or its host left another one without a host too |
 | `session.searched` | matchmaking | DEBUG | `mode`, `found` | A player searched for sessions of this mode and got so many |
 | `session.build_unknown` | matchmaking | WARNING | `session` | A player made a session, but the server does not know its version of the game, so nobody finds the session |
 | `session.marker_unexpected` | matchmaking | WARNING | `session`, `marker`, `build`, `expected` | A new session has another marker than its version of the game sends |
 | `addresses.dropped` | matchmaking | WARNING | none | A player published addresses, but has no session to take them |
-| `invitation.recipients_offline` | matchmaking | INFO | `principal`, `session`, `count` | `principal` invited players of whom so many are not online and got no invitation |
-| `introduction.requested` | matchmaking | INFO | `introduced`, `offline`, `unreachable` | A player asked to be introduced to others, so that they can connect. The lists tell who was told, who is offline and to whom nothing can be sent |
+| `invitation.recipients_offline` | matchmaking | INFO | `principal`, `session`, `count` | `principal` invited players of whom so many are not online and got no invitation. `session` is the number that the game named; the server does not check it |
+| `introduction.requested` | matchmaking | INFO | `introduced`, `offline`, `unreachable` | A player asked to be introduced to others, so that they can connect. The lists tell who was told, who is offline and to whom nothing can be sent. A request that names nobody else leaves no such event |
 | `introduction.unregistered` | matchmaking | WARNING | none | A game asked for that before it registered |
-| `contacts.looked_up` | matchmaking | DEBUG | `names`, `found` | A player asked in which sessions so many contacts are, and got so many. Who they are is not logged |
+| `contacts.looked_up` | matchmaking | DEBUG | `names`, `found` | A player asked in which sessions so many contacts are, each name counted once, and got so many. Who they are is not logged |
 | `player.signed_in` | player | INFO | `signed_in_as` | A Login succeeded. The field is the principal, by which the events of sessions name the player |
 | `player.name_refused` | player | WARNING | `length` | A Login with a name of so many characters that no player can have |
 | `player.ticket_refused` | player | WARNING | `source` | A game asked for a ticket of the principal `source`, which it did not sign in as |
