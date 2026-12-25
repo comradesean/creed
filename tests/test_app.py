@@ -80,6 +80,7 @@ from acb.messages.uplay_win import (
     GetUserTokenReply,
 )
 from acb.prudp import (
+    Budget,
     Connection,
     Flag,
     PacketType,
@@ -1099,6 +1100,167 @@ def test_a_flood_of_bad_datagrams_does_not_fill_the_log(config: Config) -> None:
     [left_out] = [each for each in found if each["event"] == "port.events_left_out"]
     assert (left_out["port"], left_out["count"]) == (port, 180)
     assert found[0]["event"] == "server.started"
+
+
+@pytest.fixture
+def budgets(monkeypatch: pytest.MonkeyPatch) -> list[Budget]:
+    """The budgets that servers make from now on."""
+    made: list[Budget] = []
+
+    def make() -> Budget:
+        made.append(Budget())
+        return made[-1]
+
+    monkeypatch.setattr(app, "Budget", make)
+    return made
+
+
+def test_a_dropped_request_is_answered_later(config: Config, budgets: list[Budget]) -> None:
+    def play(port: int) -> None:
+        player = Player(port)
+        with player.socket:
+            player.connect()
+            player.sequence += 1
+            login = Login(username="testplayer1")
+            request = RequestEnvelope(
+                login.protocol, player.sequence, login.method, login.encode()
+            ).encode()
+            [budget] = budgets
+            budget.spend("127.0.0.1", 5.5, time.monotonic())  # it is below zero for 2.5 s
+            player.send(PacketType.DATA, Flag.RELIABLE | Flag.HAS_SIZE, request)
+            player.socket.settimeout(1)
+            with pytest.raises(TimeoutError):
+                player.socket.recv(65535)
+            assert budget.refused == 1
+            time.sleep(2)
+            player.socket.settimeout(5)
+            player.send(PacketType.DATA, Flag.RELIABLE | Flag.HAS_SIZE, request)
+            player.receive(PacketType.DATA, ack=True)
+            answer = decode_envelope(player.receive(PacketType.DATA, ack=False))
+            assert isinstance(answer, ReplyEnvelope)
+            assert LoginReply.decode(answer.body).principal == 65536
+            assert budget.refused == 1
+
+    async def test() -> None:
+        async with App(config) as server:
+            await asyncio.to_thread(play, server.login_port)
+
+    run(test)
+
+
+def test_both_ports_charge_one_budget_also_after_an_error(
+    config: Config, monkeypatch: pytest.MonkeyPatch, budgets: list[Budget]
+) -> None:
+    async def test() -> None:
+        async with App(config) as server:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+                for port in (server.login_port, server.secure_port):
+                    client.sendto(b"\0", ("127.0.0.1", port))
+                while len(spent) < 2:
+                    await asyncio.sleep(0.01)
+
+    def receive(self: Transport, *_: object) -> None:
+        time.sleep(0.05)
+        raise RuntimeError
+
+    def spend(self: Budget, host: str, seconds: float, now: float) -> None:
+        spent.append((host, seconds))
+
+    spent: list[tuple[str, float]] = []
+    monkeypatch.setattr(Transport, "receive", receive)
+    monkeypatch.setattr(Budget, "spend", spend)
+    run(test)
+    assert len(budgets) == 1
+    assert [host for host, _ in spent] == ["127.0.0.1"] * 2
+    assert all(seconds >= 0.04 for _, seconds in spent)
+
+
+def test_a_flood_from_one_address_leaves_the_others(
+    config: Config, monkeypatch: pytest.MonkeyPatch, budgets: list[Budget]
+) -> None:
+    folder = Path()
+
+    async def test() -> None:
+        async with App(config) as server:
+            nonlocal folder
+            folder = server.run_folder
+            flooder = asyncio.create_task(asyncio.to_thread(flood, server.login_port))
+            try:
+                while not budgets[0].refused:
+                    await asyncio.sleep(0.05)
+                before = budgets[0].refused
+                address = scenario.ServerAddress("127.0.0.1", server.http_port)
+                await scenario.reach_menu(address, good_link(), lambda _: None)
+                assert budgets[0].refused > before  # the flood went on
+            finally:
+                over.set()
+                await flooder
+
+    def flood(port: int) -> None:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+            client.bind(("127.0.0.2", 0))
+            end = time.monotonic() + 15  # so that a server without a budget fails soon
+            while not over.is_set() and time.monotonic() < end:
+                client.sendto(b"\0", ("127.0.0.1", port))
+                time.sleep(0.001)
+        over.set()
+
+    def receive(self: Transport, data: bytes, address: tuple[str, int], now: float) -> None:
+        """What the flood sends keeps the event loop busy, as a slow call does."""
+        if address[0] == "127.0.0.2":
+            if not over.is_set():
+                time.sleep(0.1)
+        else:
+            original(self, data, address, now)
+
+    over = threading.Event()
+    original = Transport.receive
+    monkeypatch.setattr(Transport, "receive", receive)
+    run(test)
+    [event] = [each for each in entries(folder) if each["event"] == "port.address_over_budget"]
+    assert (event["level"], event["area"]) == ("WARNING", "connection")
+    assert event["address"] == "127.0.0.2"
+
+
+def test_eight_simulated_players_at_one_address(config: Config, budgets: list[Budget]) -> None:
+    folder = Path()
+
+    async def test() -> None:
+        async with App(config) as server:
+            nonlocal folder
+            folder = server.run_folder
+            address = scenario.ServerAddress("127.0.0.1", server.http_port)
+            await asyncio.gather(
+                *(
+                    scenario.reach_menu(address, good_link(), reports.append, f"testplayer{number}")
+                    for number in range(1, 9)
+                )
+            )
+
+    reports: list[str] = []
+    run(test)
+    assert len([line for line in reports if "reached the multiplayer menu" in line]) == 8
+    assert budgets[0].refused == 0
+    assert "port.address_over_budget" not in {each["event"] for each in entries(folder)}
+
+
+def test_the_stop_tells_how_many_addresses_were_left_out(
+    config: Config, budgets: list[Budget]
+) -> None:
+    folder = Path()
+
+    async def test() -> None:
+        async with App(config) as server:
+            nonlocal folder
+            folder = server.run_folder
+            now = time.monotonic()
+            for number in range(1, 8):
+                budgets[0].spend(f"192.0.2.{number}", 50.0, now)
+                budgets[0].allows(f"192.0.2.{number}", now)
+
+    run(test)
+    [left_out] = [e for e in entries(folder) if e["event"] == "port.budget_events_left_out"]
+    assert left_out["count"] == 2
 
 
 def test_starts_that_fail_delete_no_log(

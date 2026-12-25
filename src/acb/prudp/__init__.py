@@ -1,5 +1,6 @@
 """PRUDP, the datagram transport that carries calls."""
 
+from acb.prudp.budget import Budget
 from acb.prudp.inbox import MAX_REQUEST, Inbox
 from acb.prudp.outbox import Outbox, Outgoing
 from acb.prudp.packet import (
@@ -36,6 +37,7 @@ __all__ = [
     "MAX_INFLATED",
     "MAX_REQUEST",
     "Address",
+    "Budget",
     "Challenge",
     "Connection",
     "Flag",

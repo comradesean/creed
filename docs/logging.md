@@ -109,11 +109,13 @@ selecting text in it, was not tried.
 ## What strangers can do to the log
 
 Whoever reaches the server's ports can make it log something, also without signing in. So that nobody can quickly
-push the rest out of the file with that, nine kinds of events have a limit:
+push the rest out of the file with that, ten kinds of events have a limit:
 
 - **Packets of no open connection:** 20 events in 10 seconds for each UDP port. They are `datagram.*`,
   `packet.*` and `connection.not_open`. One that is damaged or cannot be read counts here too, whoever sent
   it. A `packet.unexpected` of an open connection does not.
+- **Addresses that keep the server too busy:** one `port.address_over_budget` in 60 seconds for each IP
+  address, and 5 in 10 seconds of all together.
 - **HTTP requests:** 100 events in 10 seconds, of all `web.*` together.
 - **Failures of the database:** one `server.storage_failed` in 10 seconds for each kind of call, and
   for each player one `statistics.not_stored` and one `statistics.challenge_not_stored`.
@@ -137,9 +139,9 @@ push the rest out of the file with that, nine kinds of events have a limit:
   apart from the warnings.
 
 Of all but the Ubisoft accounts the rest is counted. When the time is over, or at the stop, `port.events_left_out`,
-`web.events_left_out`, `server.storage_failures_left_out`, `statistics.not_stored_left_out`,
-`player.not_vouched_for_left_out`, `player.refusals_left_out`, `addresses.of_another_left_out`
-or `overlay.events_left_out` tells the number.
+`port.budget_events_left_out`, `web.events_left_out`, `server.storage_failures_left_out`,
+`statistics.not_stored_left_out`, `player.not_vouched_for_left_out`, `player.refusals_left_out`,
+`addresses.of_another_left_out` or `overlay.events_left_out` tells the number.
 
 **What remains possible.** Everything on an open connection is logged without a limit, and a connection
 needs no account:
@@ -252,6 +254,8 @@ A test compares this table with the code.
 | `packet.wrong_checksum` | connection | WARNING | none | A packet was damaged and dropped |
 | `packet.unexpected` | connection | WARNING | `vport`, `kind`, `size` | A packet of a type that the game never sends was dropped |
 | `port.events_left_out` | connection | WARNING | `port`, `count` | So many more warnings about packets of no open connection came to this UDP port within 10 seconds and were not logged |
+| `port.address_over_budget` | connection | WARNING | none | The calls and packets of this IP address took more time than one address may have: 5 seconds at once, and 0.2 seconds in each second after that. What it sends is dropped without an answer until it has time again, and a game sends it again by itself. The `address` is without a port, as all games behind one router share the budget. Told once in 60 seconds for each address |
+| `port.budget_events_left_out` | connection | WARNING | `count` | So many more addresses kept the server too busy within 10 seconds and were not logged |
 | `port.socket_errors` | connection | INFO | `port`, `count` | So many errors of the socket of this UDP port, told at the stop. The usual one is a game that is gone |
 | `port.receiver_failed` | connection | ERROR | `port` | An error in the server while it took a datagram |
 | `port.recording_ended` | connection | ERROR | `port` | An error in the traffic recording. This UDP port records nothing more |

@@ -25,7 +25,7 @@ from acb.formats.npticket import BadTicket, TicketChecker, Trust
 from acb.formats.settings_archive import build_settings_archive
 from acb.game import Matchmaking, OnlinePlayer, OverlayTokens
 from acb.log import EventLog, clean_up, start_logging, stop_logging
-from acb.prudp import Address, Connection, TicketOffice, Transport, UdpPort
+from acb.prudp import Address, Budget, Connection, TicketOffice, Transport, UdpPort
 from acb.rmc import ServerRequest
 from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
 from acb.services.account import privacy_statement
@@ -368,6 +368,8 @@ class App:
         # After the ports are closed, and before the log is.
         parts.callback(close_storage_failures)
         parts.callback(close_overlay_events)
+        budget = Budget()  # one for both ports
+        parts.callback(budget.close)
         try:
             database = Database(database_file(config))
             parts.callback(database.close)
@@ -438,11 +440,11 @@ class App:
                 numbers=numbers,
             )
             calls.send = transport.push
-            port = _Port(udp, transport, asyncio.get_running_loop())
+            port = _Port(udp, transport, budget, asyncio.get_running_loop())
             parts.callback(port.close)
             ports.append(port)
         parts.push_async_callback(
-            _cancel, asyncio.create_task(_tick(ports, self.matchmaking, dispatcher))
+            _cancel, asyncio.create_task(_tick(ports, budget, self.matchmaking, dispatcher))
         )
         # The first to be closed: the stop of the listener waits for its requests, and on this
         # thread. One that waited for the event loop meanwhile would never end.
@@ -486,11 +488,19 @@ def _log_loop_error(loop: asyncio.AbstractEventLoop, context: dict[str, Any]) ->
 
 class _Port:
     """Brings the datagrams of one UDP port from its receiver thread to the event loop, where
-    its `Transport` runs, and with it the services and the database."""
+    its `Transport` runs, and with it the services and the database. What comes from an address
+    that is over its `budget` is dropped without an answer, so that the client sends it again."""
 
-    def __init__(self, udp: UdpPort, transport: Transport, loop: asyncio.AbstractEventLoop) -> None:
+    def __init__(
+        self,
+        udp: UdpPort,
+        transport: Transport,
+        budget: Budget,
+        loop: asyncio.AbstractEventLoop,
+    ) -> None:
         self._udp = udp
         self._transport = transport
+        self._budget = budget
         self._loop = loop
         self._waiting: deque[tuple[bytes, Address]] = deque()
         self._dropped = 0
@@ -529,20 +539,32 @@ class _Port:
 
     def _take(self) -> None:
         if self._waiting:
+            began = time.perf_counter()
+            now = time.monotonic()
             data, address = self._waiting.popleft()
-            with _logged_errors("a datagram"):
-                self._transport.receive(data, address, time.monotonic())
+            host = address[0]  # without the port, which a client can change at will
+            if not self._budget.allows(host, now):
+                return
+            try:
+                with _logged_errors("a datagram"):
+                    self._transport.receive(data, address, now)
+            finally:
+                self._budget.spend(host, time.perf_counter() - began, now)
 
     def tick(self) -> None:
         with _logged_errors("sending again"):
             self._transport.tick(time.monotonic())
 
 
-async def _tick(ports: list[_Port], matchmaking: Matchmaking, dispatcher: Dispatcher) -> None:
+async def _tick(
+    ports: list[_Port], budget: Budget, matchmaking: Matchmaking, dispatcher: Dispatcher
+) -> None:
     while True:
         await asyncio.sleep(_TICK)
         for port in ports:
             port.tick()
+        with _logged_errors("looking after the budget"):
+            budget.tick(time.monotonic())
         with _logged_errors("looking after the sessions"):
             matchmaking.tick()
         with _logged_errors("counting what the database refused"):
