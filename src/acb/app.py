@@ -54,12 +54,12 @@ from acb.web import (
 
 _TICK = 0.1  # seconds between two calls of `Transport.tick` and of `Matchmaking.tick`
 # Datagrams that wait for the event loop. More are dropped, as a full socket would do, and the
-# client sends them again.
-_MOST_WAITING = 1024
+# client sends them again. With at most 4 KB each (`Transport.too_long`) they took 20 MB.
+_MOST_WAITING = 4096
 # Of them, those of one IP address, or a single one could keep out all others. A console sent 323
-# datagrams in its busiest second (122 captures), so eight at one address fill this in 0.1 s, and
-# only while the event loop takes none.
-_MOST_OF_ONE = 256
+# datagrams in its busiest second and 217 in each of its busiest ten (122 captures). So this has
+# room for half a second of eight at one address, while the event loop takes none.
+_MOST_OF_ONE = 1024
 
 # How a connection ends when nothing went wrong.
 _QUIET_ENDS = ("disconnected", "the server stopped")
@@ -536,7 +536,8 @@ class _Port:
         """On the receiver's thread. What is dropped here costs the event loop nothing."""
         host = address[0]  # without the port, which a client can change at will
         now = time.monotonic()
-        if not self._budget.allows(host, now):
+        # What is too long is dropped here too, or a few thousand of them would fill the memory.
+        if not self._budget.allows(host, now) or self._transport.too_long(data, address, now):
             return
         with self._lock:
             held = self._held.get(host, 0)

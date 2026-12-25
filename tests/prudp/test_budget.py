@@ -1,6 +1,7 @@
 """The budget of event-loop time for each address, with an explicit clock."""
 
 import threading
+from typing import Any
 
 import pytest
 from server_log import caught
@@ -77,12 +78,28 @@ def test_ten_thousand_addresses_and_one_more() -> None:
         budget.spend(f"address {number}", 1.0, 100.0)
     assert len(budget) == 10_000
     budget.spend(OTHER, 6.0, 100.0)
-    assert len(budget) == 10_000
+    assert len(budget) <= 10_000
     assert not budget.allows(HOST, 100.0)
     assert not budget.allows(OTHER, 100.0)
-    # It has its whole reserve again, so it was the one that went.
+    # It has its whole reserve again, so it was one of those that went.
     budget.spend("fullest", 4.9, 100.0)
     assert budget.allows("fullest", 100.0)
+
+
+def test_a_flood_of_new_addresses_seldom_looks_at_all(monkeypatch: pytest.MonkeyPatch) -> None:
+    def looked(*args: Any, **kwargs: Any) -> list[str]:
+        looks.append(None)
+        return sorted(*args, **kwargs)
+
+    looks: list[None] = []
+    monkeypatch.setattr("acb.prudp.budget.sorted", looked, raising=False)
+    budget = Budget()
+    budget.spend(HOST, 6.0, 100.0)
+    for number in range(20_000):
+        budget.spend(f"address {number}", 0.0001, 100.0)
+        assert len(budget) <= 10_000
+    assert 1 <= len(looks) <= 11
+    assert not budget.allows(HOST, 100.0)
 
 
 def test_refusals_are_counted() -> None:

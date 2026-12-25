@@ -16,9 +16,13 @@ _SHARE = 0.2  # seconds in each second
 _RESERVE = 5.0  # seconds at once, after a rest
 
 # An address is remembered until its reserve is full again, which takes 5 s for each second it
-# used. The loop has only one second in each, so about 5 are remembered at a time, whatever comes.
-# This is for the case that nobody calls `tick`.
+# used. The loop has only one second in each, so about 5 of those that used much are remembered at
+# a time. But the rested ones go only at a `tick`, so in a flood from invented addresses all that
+# came since the last one are there too: 3,038 were seen.
 _MOST_ADDRESSES = 10_000
+# How many go at once when that is reached. To find them all are sorted, which takes about 3 ms and
+# is charged to nobody, so it must not happen for each new address.
+_FORGOTTEN_AT_ONCE = 1_000
 
 _TOLD_SECONDS = 60.0  # before the same is told of an address again
 _MOST_TOLD = 1024  # that are remembered as told
@@ -83,7 +87,9 @@ class Budget:
         """Charge the address for the time that it took, which began at `now`."""
         self._full_at[host] = max(self._full_at.get(host, now), now) + seconds / self._share
         if len(self._full_at) > _MOST_ADDRESSES:
-            del self._full_at[min(self._full_at, key=self._full_at.__getitem__)]
+            # Those who used least lose nothing by it, or next to nothing.
+            for each in sorted(self._full_at, key=self._full_at.__getitem__)[:_FORGOTTEN_AT_ONCE]:
+                del self._full_at[each]
 
     def tick(self, now: float) -> int:
         """Forgets who is rested. Returns how many were refused since the last call."""

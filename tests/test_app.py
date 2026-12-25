@@ -17,6 +17,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mappin
 from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 from xml.etree import ElementTree
 
@@ -1131,6 +1132,12 @@ class _Taker:
 
     fails: bool = False
     taken: list[tuple[bytes, str]] = field(default_factory=list)
+    too_long_ones: list[int] = field(default_factory=list)
+
+    def too_long(self, data: bytes, address: tuple[str, int], now: float) -> bool:
+        if len(data) > 4096:
+            self.too_long_ones.append(len(data))
+        return len(data) > 4096
 
     def receive(self, data: bytes, address: tuple[str, int], now: float) -> None:
         self.taken.append((data, address[0]))
@@ -1156,7 +1163,7 @@ def test_one_address_has_a_quarter_of_the_places(caplog: pytest.LogCaptureFixtur
     async def test() -> None:
         port = fake_port(taker)
         # The loop does nothing meanwhile.
-        for number in range(1000):
+        for number in range(1100):
             port._deliver(b"%d" % number, FLOODER)
         port._deliver(b"honest", HONEST)
         assert not taker.taken
@@ -1165,11 +1172,11 @@ def test_one_address_has_a_quarter_of_the_places(caplog: pytest.LogCaptureFixtur
 
     taker = _Taker()
     run(test)
-    assert taker.taken == [(b"%d" % n, FLOODER[0]) for n in range(256)] + [(b"honest", HONEST[0])]
+    assert taker.taken == [(b"%d" % n, FLOODER[0]) for n in range(1024)] + [(b"honest", HONEST[0])]
     [event] = caught(caplog, "port.address_over_share")
     assert event.who == Who(address=FLOODER[0])
     [dropped] = caught(caplog, "server.datagrams_dropped")
-    assert dropped.fields["count"] == 744
+    assert dropped.fields["count"] == 76
     assert not caught(caplog, "server.datagrams_waiting")  # there were places for others
 
 
@@ -1179,13 +1186,31 @@ def test_what_an_address_loses_does_not_hide_a_full_queue(
     async def test() -> None:
         port = fake_port(_Taker())
         for host in range(1, 6):
-            for _ in range(257):
+            for _ in range(1025):
                 port._deliver(b"", (f"192.0.2.{host}", 3074))
         port.close()
 
     run(test)
     [event] = caught(caplog, "server.datagrams_waiting")
-    assert event.fields["count"] == 1024
+    assert event.fields["count"] == 4096
+
+
+def test_what_waits_cannot_be_long(caplog: pytest.LogCaptureFixture) -> None:
+    async def test() -> None:
+        port = fake_port(taker)
+        port._deliver(bytes(65_507), FLOODER)  # the most that UDP carries
+        port._deliver(bytes(4097), HONEST)
+        port._deliver(bytes(4096), HONEST)
+        assert sum(len(data) for data, _ in port._waiting) == 4096
+        assert port._held == {HONEST[0]: 1}
+        await asyncio.sleep(0)
+        port.close()
+
+    taker = _Taker()
+    run(test)
+    assert taker.taken == [(bytes(4096), HONEST[0])]
+    assert taker.too_long_ones == [65_507, 4097]  # which logs them
+    assert not caught(caplog, "server.datagrams_dropped")
 
 
 @pytest.mark.parametrize("fails", [False, True])
@@ -1193,11 +1218,11 @@ def test_the_places_are_given_back(fails: bool) -> None:
     async def test() -> None:
         port = fake_port(taker)
         for _ in range(3):
-            for _ in range(300):
+            for _ in range(1100):
                 port._deliver(b"", FLOODER)
             await asyncio.sleep(0)
             assert port._held == {}
-        assert len(taker.taken) == 3 * 256
+        assert len(taker.taken) == 3 * 1024
         port._deliver(b"", FLOODER)
         port.close()
         assert port._held == {}
@@ -1301,19 +1326,22 @@ def test_both_ports_charge_one_budget_also_after_an_error(
                     await asyncio.sleep(0.01)
 
     def receive(self: Transport, *_: object) -> None:
-        time.sleep(0.05)
+        clock[0] += 5
         raise RuntimeError
 
     def spend(self: Budget, host: str, seconds: float, now: float) -> None:
         spent.append((host, seconds))
 
+    clock = [100.0]
     spent: list[tuple[str, float]] = []
+    # Of the module `time`, `app` uses only these two.
+    times = SimpleNamespace(perf_counter=lambda: clock[0], monotonic=time.monotonic)
+    monkeypatch.setattr(app, "time", times)
     monkeypatch.setattr(Transport, "receive", receive)
     monkeypatch.setattr(Budget, "spend", spend)
     run(test)
     assert len(budgets) == 1
-    assert [host for host, _ in spent] == ["127.0.0.1"] * 2
-    assert all(seconds >= 0.04 for _, seconds in spent)
+    assert spent == [("127.0.0.1", 5.0)] * 2
 
 
 def test_a_flood_from_one_address_leaves_the_others(

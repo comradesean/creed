@@ -178,19 +178,26 @@ class Transport:
         self._stray = Limit(_MAX_STRAY, self._log_left_out)
         self._stopped = False
 
+    def too_long(self, data: bytes, address: Address, now: float) -> bool:
+        """Whether `receive` would drop this datagram for its length, which is logged. Any thread
+        may ask, so that such a one need not be kept until its turn."""
+        if len(data) <= _MAX_DATAGRAM:
+            return False
+        if _log.enabled(logging.WARNING) and self._stray.allows(now):
+            _log.warning(
+                "datagram.too_long",
+                "sent a datagram of {size} bytes, dropped",
+                who=Who(address=address_text(*address)),
+                size=len(data),
+            )
+        return True
+
     def receive(self, data: bytes, address: Address, now: float) -> None:
         """Take one datagram."""
         if self._stopped:
             return
         self._now = now
-        if len(data) > _MAX_DATAGRAM:
-            if self._may_log_stray():
-                _log.warning(
-                    "datagram.too_long",
-                    "sent a datagram of {size} bytes, dropped",
-                    who=Who(address=address_text(*address)),
-                    size=len(data),
-                )
+        if self.too_long(data, address, now):
             return
         packets: list[tuple[Packet, bytes]] = []
         try:
