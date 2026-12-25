@@ -116,7 +116,7 @@ class PlayersService(Service):
         # One transaction, so that a result is stored exactly when the log says so.
         with self._database.transaction():
             self._statistics.record(caller.principal, values)
-            total = self._statistics.of(caller.principal).get((EXPERIENCE, 1), 0)
+            total = self._statistics.value_of(caller.principal, EXPERIENCE, 1)
         _log.info(
             "statistics.stored",
             "earned {experience} experience and now has {total}; {statistics} statistics with "
@@ -169,11 +169,14 @@ class PlayersService(Service):
             principal = caller.principal
         else:
             principal = self._players.principal_of(name) or 0
-        recorded = self._statistics.of(principal)
         entries = []
         for query in queries:
             parts = [
-                stat_part(query.statistic, part, recorded.get((query.statistic, part & 0xFF), 0))
+                stat_part(
+                    query.statistic,
+                    part,
+                    self._statistics.value_of(principal, query.statistic, part & 0xFF),
+                )
                 for part in query.parts
             ]
             entries.append(StatEntry(statistic=query.statistic, parts=parts, updated=now))

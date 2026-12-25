@@ -273,11 +273,11 @@ def test_a_result_that_is_not_logged_as_stored_is_not_stored(
 ) -> None:
     before = lobby.database.statistics.of(kept)
 
-    def fails(principal: int) -> dict[tuple[int, int], int]:
+    def fails(principal: int, statistic: int, part: int) -> int:
         raise StorageError("disk I/O error")
 
     with monkeypatch.context() as patch:
-        patch.setattr(lobby.database.statistics, "of", fails)
+        patch.setattr(lobby.database.statistics, "value_of", fails)
         send(lobby, result(s1=[part(1, 250, 0)], s2=[part(1, 8)]))
     assert lobby.database.statistics.of(kept) == before
 
@@ -288,6 +288,69 @@ def test_reading_is_refused_when_storage_fails(lobby: Lobby, kept: int) -> None:
     assert lobby.host.ask(request, ReadPlayerStatsReply)
     lobby.database.close()
     assert lobby.host.refusal(request) == DENIED
+
+
+def test_every_part_that_is_asked_for_is_answered(lobby: Lobby, kept: int) -> None:
+    """In the order of the request, repeated ones too, and with zeros for what is not there."""
+    lobby.database.statistics.record(kept, {(2, 200): 5, (0xFFFF_FFFF, 1): 6})
+    queries = [
+        StatQuery(statistic=2, parts=[2, 1, 2, 3, 200, 0x101]),  # of a part the low byte counts
+        StatQuery(statistic=7),
+        StatQuery(statistic=0xFFFF_FFFF, parts=[1]),
+        StatQuery(statistic=1, parts=[1]),
+    ]
+    names = ["testplayer1", "testplayer9", "testplayer1", "testplayer2"]
+    request = ReadPlayerStats(queries=queries, players=names)
+    containers = lobby.host.ask(request, ReadPlayerStatsReply).containers
+    assert [(each.principal, each.player_name) for each in containers] == [
+        (kept, "testplayer1"),
+        (0, "testplayer9"),
+        (kept, "testplayer1"),
+        (lobby.guest.principal, "testplayer2"),
+    ]
+    own = [[9, 7, 9, 0, 5, 7], [], [6], [1000]]
+    nothing = [[0] * 6, [], [0], [0]]
+    assert [
+        [[part.value.int32 for part in entry.parts] for entry in each.statistics]
+        for each in containers
+    ] == [own, nothing, own, nothing]
+
+
+def work(lobby: Lobby, request: Request) -> int:
+    """About how many rows and statements SQLite goes through for a call."""
+    done = 0
+
+    def step() -> int:
+        nonlocal done
+        done += 1
+        return 0
+
+    sqlite = lobby.database._connection._sqlite
+    sqlite.set_progress_handler(step, 1)
+    try:
+        lobby.host.envelope(request)
+    finally:
+        sqlite.set_progress_handler(None, 1)
+    return done
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        ReadPlayerStats(queries=[StatQuery(statistic=1, parts=[1])], players=["testplayer1"] * 64),
+        ReadPlayerStats(queries=[StatQuery(statistic=1)], players=["testplayer1"] * 64),
+        result(s1=[part(1, 250, 0)]),
+    ],
+    ids=["one part", "no part", "a result"],
+)
+def test_what_else_a_player_has_stored_costs_nothing(
+    lobby: Lobby, kept: int, request_: Request
+) -> None:
+    """Anybody can store rows of statistics that nobody knows, and they stay in the file."""
+    before = work(lobby, request_)
+    rows = {(1000 + number // 256, number % 256): 1 for number in range(5000)}
+    lobby.database.statistics.record(kept, rows)
+    assert work(lobby, request_) <= before + 10
 
 
 # In single player

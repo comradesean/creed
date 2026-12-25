@@ -89,8 +89,17 @@ class Statistics:
                     ),
                 )
 
+    def value_of(self, principal: int, statistic: int, part: int) -> int:
+        """What is recorded, or 0. It costs the same however much the player has stored."""
+        row = self._connection.execute(
+            "SELECT value FROM statistics WHERE principal = ? AND statistic = ? AND part = ?",
+            (principal, statistic, part),
+        ).fetchone()
+        return 0 if row is None else int(row[0])
+
     def of(self, principal: int) -> dict[tuple[int, int], int]:
-        """Everything recorded for the player, by statistic and part."""
+        """Everything recorded for the player, by statistic and part. Not for answering a call: a
+        client can store any number of statistics, and all of them would be read."""
         rows = self._connection.execute(
             "SELECT statistic, part, value FROM statistics WHERE principal = ?", (principal,)
         )

@@ -69,6 +69,21 @@ def test_nothing_is_kept_for_a_number_that_no_player_has(database: Database) -> 
         database.statistics.record_single_player(105, 1, [value(1)])
 
 
+def test_one_value_is_read_by_player_statistic_and_part(database: Database, player: int) -> None:
+    other = database.players.principal_for("testplayer2")
+    database.statistics.record(player, {(1, 1): 1000, (2, 1): 7, (2, 2): 0xFFFF_FFFF})
+    database.statistics.record(other, {(2, 1): 8, (3, 1): 9})
+    value_of = database.statistics.value_of
+    assert [value_of(player, 1, 1), value_of(player, 2, 1), value_of(player, 2, 2)] == [
+        1000,
+        7,
+        0xFFFF_FFFF,
+    ]
+    assert value_of(other, 2, 1) == 8
+    # What is not recorded: a part, a statistic, a player.
+    assert value_of(player, 2, 3) == value_of(player, 3, 1) == value_of(105, 1, 1) == 0
+
+
 def value(
     property_id: int, value_int: int = 0, value_text: str = "", value_real: float = 0.0
 ) -> SinglePlayerValue:
