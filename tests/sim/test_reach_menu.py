@@ -15,13 +15,15 @@ from hashlib import sha1
 from pathlib import Path
 
 import pytest
+from server_log import ALL_IN_FILE, log_text
 
 from acb import app
 from acb.app import App
 from acb.builds import v1_00
-from acb.capture import Direction, Replay, read_capture, stop_event_log
+from acb.capture import Direction, Replay, read_capture
 from acb.config import Config
 from acb.formats import cxb
+from acb.log import stop_logging
 from acb.messages.authentication import Login, RequestTicket
 from acb.messages.contacts import RetrieveGameSessionFromContact
 from acb.messages.game_info import GetFileListOnGameStorage, GetFileListOnGameStorageReply
@@ -79,7 +81,7 @@ SINGLE_PLAYER: list[tuple[Request, type[Reply]]] = [
 @pytest.fixture(autouse=True)
 def _no_log_left_open() -> Iterator[None]:
     yield
-    stop_event_log()
+    stop_logging()
 
 
 @pytest.fixture
@@ -94,6 +96,7 @@ def server_config(folder: Path) -> Config:
         http_port=0,
         assets=ROOT / "runtime" / "assets",
         runs=folder / "runs",
+        logging=ALL_IN_FILE,
     )
 
 
@@ -152,7 +155,7 @@ def test_reach_menu(config: Config) -> None:
             asked.append((kind, name))
     login = [(Login, "Tracking"), (Login, "testplayer1"), (RequestTicket, "")]
     assert asked == login + [(kind, "") for kind in MENU]
-    log = (folder / "events.log").read_text(encoding="utf-8")
+    log = log_text(folder)
     assert log.count("port 15 (testplayer1) closed, disconnected") == 2
     assert "ERROR" not in log
 
@@ -207,8 +210,8 @@ def test_reach_menu_under_loss(outcomes: list[Outcome], seed: int) -> None:
 
 def test_no_call_runs_twice_under_loss(outcomes: list[Outcome], loss_folder: Path) -> None:
     """A client cannot see this, but the server's log can."""
-    [path] = loss_folder.glob("runs/*/events.log")
-    calls = re.findall(r"closed, disconnected[^:]*: (\d+) calls", path.read_text(encoding="utf-8"))
+    [folder] = loss_folder.glob("runs/*")
+    calls = re.findall(r"closed, disconnected[^:]*: (\d+) calls", log_text(folder))
     arrived = sum(outcome.problem is None for outcome in outcomes)
     assert calls.count(str(len(MENU))) == arrived
     assert set(calls) == {"2", str(len(MENU))}  # Login and RequestTicket on the other port

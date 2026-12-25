@@ -21,6 +21,7 @@ from acb.app import App
 from acb.builds import v1_00
 from acb.config import Config
 from acb.formats import BadArchive, cxb, scimitar
+from acb.log import LEVELS, Levels, LogSettings
 from acb.messages import Url
 from acb.messages.authentication import Login, LoginReply, RequestTicket, RequestTicketReply
 from acb.messages.common import ResultRange
@@ -336,7 +337,11 @@ async def simulate(
             return
         with TemporaryDirectory(prefix="acb-simulate-") as runs:
             config = Config(
-                login_port=0, secure_port=0, http_port=0, runs=Path(runs), log_level="WARNING"
+                login_port=0,
+                secure_port=0,
+                http_port=0,
+                runs=Path(runs),
+                logging=LogSettings(console=Levels(LEVELS["WARNING"])),
             )
             async with App(config) as own:
                 await play(ServerAddress(config.address, own.http_port))

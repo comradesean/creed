@@ -13,11 +13,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from server_log import ALL_IN_FILE, log_text
 
 from acb.app import App
-from acb.capture import stop_event_log
 from acb.config import Config
 from acb.game import GameSession, Sessions
+from acb.log import stop_logging
 from acb.messages.game_session import SessionSearchResult
 from acb.messages.nat_traversal import InitiateProbe
 from acb.prudp import Transport
@@ -38,7 +39,7 @@ type Names = tuple[str, str, str]
 @pytest.fixture(autouse=True)
 def _no_log_left_open() -> Iterator[None]:
     yield
-    stop_event_log()
+    stop_logging()
 
 
 @pytest.fixture
@@ -53,6 +54,7 @@ def server_config(folder: Path) -> Config:
         http_port=0,
         assets=ROOT / "runtime" / "assets",
         runs=folder / "runs",
+        logging=ALL_IN_FILE,
     )
 
 
@@ -92,10 +94,6 @@ def names_of(match: int) -> Names:
     return one, two, three
 
 
-def events(server: App) -> str:
-    return (server.run_folder / "events.log").read_text(encoding="utf-8")
-
-
 def test_a_match(config: Config) -> None:
     lines: list[str] = []
 
@@ -103,7 +101,7 @@ def test_a_match(config: Config) -> None:
         async with App(config) as server:
             await play_match(address(server), perfect_links(), lines.append)
             assert list(server.matchmaking.sessions) == []
-            assert "ERROR" not in events(server)
+            assert "ERROR" not in log_text(server.run_folder)
 
     run(test)
     assert lines[-1].startswith("simulated: testplayer1 and testplayer2 shared a match")
@@ -161,7 +159,7 @@ def test_a_match_hosted_on_port_14(config: Config) -> None:
     async def test() -> None:
         async with App(config) as server:
             await play_match(address(server), perfect_links(), print, host_port=14)
-            log = events(server)
+            log = log_text(server.run_folder)
             assert "port 14 (testplayer1) connected, identified by its ticket" in log
             assert "port 14 (testplayer2)" not in log
 

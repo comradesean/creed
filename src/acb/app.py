@@ -5,6 +5,7 @@ import errno
 import logging
 import os
 import signal
+import sys
 import time
 import traceback
 from collections import deque
@@ -18,11 +19,12 @@ from types import TracebackType
 from typing import Self
 
 from acb.builds.all import ALL_BUILDS
-from acb.capture import RunFolder, TrafficLog, start_event_log, stop_event_log
+from acb.capture import RunFolder, TrafficLog
 from acb.config import Config
 from acb.formats.npticket import BadTicket, TicketChecker, Trust
 from acb.formats.settings_archive import build_settings_archive
 from acb.game import Matchmaking, OnlinePlayer
+from acb.log import EventLog, clean_up, start_logging, stop_logging
 from acb.prudp import Address, Connection, TicketOffice, Transport, UdpPort
 from acb.rmc import ServerRequest
 from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
@@ -40,6 +42,7 @@ _MOST_WAITING = 1024
 _QUIET_ENDS = ("disconnected", "the server stopped")
 
 _log = logging.getLogger("acb.app")
+_events = EventLog("server")
 
 
 class StartError(Exception):
@@ -176,15 +179,29 @@ class App:
             # For the file. The command prints the error itself.
             _log.debug("the server did not start: %s", error)
             raise
-        _log.info(
-            "server started: login on UDP %d, secure server on UDP %d, HTTP on %d; "
-            "listening on %s, the game is told %s; logs in %s",
-            self.login_port,
-            self.secure_port,
-            self.http_port,
-            config.listen,
-            config.address,
-            self.run_folder,
+        _events.info(
+            "server.started",
+            "server started: login on UDP {login_port}, secure server on UDP {secure_port}, "
+            "HTTP on {http_port}; listening on {listen}, the game is told {told_address}; "
+            "logs in {run_folder}",
+            login_port=self.login_port,
+            secure_port=self.secure_port,
+            http_port=self.http_port,
+            listen=config.listen,
+            told_address=config.address,
+            run_folder=str(self.run_folder),
+            console_levels=str(config.logging.console),
+            file_levels=str(config.logging.file),
+            keep_runs=config.logging.keep_runs,
+            run_megabytes=config.logging.run_megabytes,
+            traffic_log=config.traffic_log,
+            ticket_trust=config.ticket_trust,
+            fragment_pace_ms=config.fragment_pace_ms,
+            peer_port_remap=config.peer_port_remap,
+            starting_xp=config.starting_xp,
+            cross_mode=config.cross_mode,
+            # With the compiler, on one line.
+            python=" ".join(sys.version.split()),
         )
         self._started = True
         _log.warning("players and statistics are not kept: they are gone when the server stops")
@@ -193,11 +210,15 @@ class App:
         config = self._config
         try:
             self.run_folder = RunFolder.create(config.runs, now=datetime.now()).path
-            parts.callback(stop_event_log)
-            start_event_log(self.run_folder, config.log_level)
+            # Before the start, so that it comes after all that is logged at the end.
+            parts.callback(stop_logging)
+            start_logging(self.run_folder, config.logging)
             parts.callback(self._log_end)
         except OSError as error:
             raise _runs_error(config, _reason(error)) from error
+        except RuntimeError as error:  # the system gives no more threads
+            raise StartError(str(error)) from error
+        clean_up(config.runs, config.logging.keep_runs, self.run_folder)
 
     def _open_parts(self, parts: AsyncExitStack[bool | None]) -> None:
         config = self._config

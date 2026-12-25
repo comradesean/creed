@@ -16,13 +16,17 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from server_log import ALL_IN_FILE, entries
+from server_log import log_text as events
 
 from acb import app
 from acb.app import App, StartError
 from acb.builds import v1_00
-from acb.capture import Direction, Replay, read_capture, stop_event_log
+from acb.capture import Direction, Replay, read_capture
 from acb.config import Config
 from acb.game import Matchmaking, OnlinePlayer
+from acb.log import Levels, LogSettings, stop_logging
+from acb.log.writer import FileSink, Writer
 from acb.messages import Url
 from acb.messages.authentication import Login, LoginReply
 from acb.messages.common import SessionKey, SessionProperty
@@ -74,7 +78,7 @@ SECRET = "invented-secret"
 @pytest.fixture(autouse=True)
 def _no_log_left_open() -> Iterator[None]:
     yield
-    stop_event_log()
+    stop_logging()
 
 
 @pytest.fixture
@@ -92,6 +96,7 @@ def make_config(folder: Path) -> Config:
         http_port=0,
         assets=folder / "assets",
         runs=folder / "runs",
+        logging=ALL_IN_FILE,
     )
 
 
@@ -168,10 +173,6 @@ def fetch(port: int, target: str = BOOTSTRAP) -> tuple[int, bytes]:
         return reply.status, reply.read()
 
 
-def events(folder: Path) -> str:
-    return (folder / "events.log").read_text(encoding="utf-8")
-
-
 def test_it_serves_http_and_both_udp_ports(
     config: Config, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -198,7 +199,7 @@ def test_it_serves_http_and_both_udp_ports(
 
     run(test)
     shown = capfd.readouterr().err
-    text = events(folder)
+    text = (folder / "events.jsonl").read_text(encoding="ascii")
     assert folder.parent == config.runs
     for number in ports:
         assert str(number) in next(line for line in shown.splitlines() if "server started" in line)
@@ -362,7 +363,7 @@ def test_the_traffic_log_replays(config: Config) -> None:
 def test_without_the_setting_there_is_no_traffic_log(config: Config) -> None:
     async def test() -> None:
         async with App(config) as server:
-            assert [path.name for path in server.run_folder.iterdir()] == ["events.log"]
+            assert [path.name for path in server.run_folder.iterdir()] == ["events.jsonl"]
 
     run(test)
 
@@ -393,7 +394,7 @@ def test_a_failure_with_one_datagram_does_not_stop_the_port(
     monkeypatch.setattr(Transport, "receive", receive)
     run(test)
     assert "RuntimeError" in events(folder)
-    assert SECRET not in events(folder)
+    assert SECRET not in (folder / "events.jsonl").read_text(encoding="ascii")
 
 
 def test_a_failing_pass_does_not_end_the_passes(
@@ -463,12 +464,13 @@ def test_datagrams_that_find_no_room_are_counted(
     assert "3 datagrams" in lines[1]
 
 
+@pytest.mark.parametrize("name", ["http-", "acb-log"])
 def test_a_thread_that_cannot_start_is_a_start_error(
-    config: Config, monkeypatch: pytest.MonkeyPatch
+    config: Config, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     async def test() -> None:
         def start(thread: threading.Thread) -> None:
-            if thread.name.startswith("http-"):
+            if thread.name.startswith(name):
                 raise RuntimeError("can't start new thread")
             original(thread)
 
@@ -480,6 +482,113 @@ def test_a_thread_that_cannot_start_is_a_start_error(
     before = set(threading.enumerate())
     run(test)
     assert set(threading.enumerate()) == before
+
+
+# The log
+
+
+def test_the_start_tells_the_settings(config: Config) -> None:
+    levels = Levels(logging.WARNING, {"server": logging.INFO})
+    settings = LogSettings(levels, Levels(), keep_runs=7, run_megabytes=8)
+
+    async def test() -> None:
+        async with App(replace(config, logging=settings, ticket_trust="off")) as server:
+            [started] = [e for e in entries(server.run_folder) if e["event"] == "server.started"]
+            assert (started["area"], started["level"]) == ("server", "INFO")
+            expected = {
+                "login_port": server.login_port,
+                "secure_port": server.secure_port,
+                "http_port": server.http_port,
+                "listen": "127.0.0.1",
+                "told_address": "127.0.0.1",
+                "run_folder": str(server.run_folder),
+                "console_levels": "WARNING, server INFO",
+                "file_levels": "INFO",
+                "keep_runs": 7,
+                "run_megabytes": 8,
+                "traffic_log": False,
+                "ticket_trust": "off",
+            }
+            assert {name: started[name] for name in expected} == expected
+            assert started["python"].startswith("3.")
+            assert "\n" not in started["python"]
+            # No other path, which could hold the name of the owner.
+            others = {name: each for name, each in started.items() if name != "run_folder"}
+            others["text"] = others["text"].replace(str(server.run_folder), "")
+            assert not [each for each in others.values() if str(config.runs.parent) in str(each)]
+
+    run(test)
+
+
+def test_a_start_cleans_up_and_logs_it(config: Config) -> None:
+    old = [config.runs / f"2026-01-0{day}-10-00-00" for day in (1, 2, 3)]
+    for folder in old:
+        folder.mkdir(parents=True)
+        (folder / "events.jsonl").touch()
+    (old[0] / "traffic.acbcap").touch()
+
+    async def test() -> None:
+        async with App(replace(config, logging=LogSettings(keep_runs=2))) as server:
+            assert sorted(config.runs.iterdir()) == [old[0], old[2], server.run_folder]
+            found = entries(server.run_folder)
+            [cleaned] = [each for each in found if each["event"] == "server.runs_cleaned"]
+            assert cleaned["count"] == 1
+
+    run(test)
+    assert (old[0] / "events.jsonl").exists()
+
+
+def test_a_failed_clean_up_does_not_stop_the_start(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(runs: Path, current: Path) -> list[Path]:
+        raise PermissionError
+
+    monkeypatch.setattr("acb.log.runs._older", refuse)
+
+    async def test() -> None:
+        async with App(config) as server:
+            found = entries(server.run_folder)
+            [failed] = [each for each in found if each["event"] == "server.runs_not_listed"]
+            assert failed["level"] == "WARNING"
+
+    run(test)
+
+
+def test_without_a_log_file_there_is_no_start(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(self: FileSink) -> None:
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(FileSink, "open", refuse)
+
+    async def test() -> None:
+        with pytest.raises(StartError, match=r"server\.runs.*denied"):
+            await App(config).__aenter__()
+
+    run(test)
+    assert not logging.getLogger("acb").handlers
+
+
+def test_a_log_that_is_not_written_in_time_does_not_fail_the_stop(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def late(writer: Writer, deadline: float) -> bool:
+        stop(writer, deadline)
+        return False
+
+    stop = Writer.stop
+    monkeypatch.setattr(Writer, "stop", late)
+    folder = Path()
+
+    async def test() -> None:
+        async with App(config) as server:
+            nonlocal folder
+            folder = server.run_folder
+
+    run(test)
+    assert entries(folder)[-1]["text"] == "server stopped"
 
 
 # Who is online

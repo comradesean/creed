@@ -10,16 +10,16 @@ import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 
-from acb.log.event import Event, Value, trace_of
+from acb.log.event import AREAS, Event, Value, trace_of
 
 _UNPRINTABLE = re.compile(r"[^ -~]")
 _SIMPLE_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def area_of(record: logging.LogRecord) -> str:
-    """The area a record belongs to. Loggers of others, such as asyncio's, are the server's."""
+    """The area a record belongs to. Loggers of no area, such as asyncio's, are the server's."""
     package, _, area = record.name.partition(".")
-    return area if package == "acb" and area else "server"
+    return area if package == "acb" and area in AREAS else "server"
 
 
 def as_json(record: logging.LogRecord) -> str:

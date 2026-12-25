@@ -23,6 +23,9 @@ from typing import NamedTuple, Protocol
 from acb.log.event import Event, Value
 from acb.log.format import as_json, as_line, error_of
 
+if sys.platform != "win32":
+    import fcntl
+
 _PARTS = 5
 #: How many seconds a stop waits, after its deadline, for a write to the file to end.
 _LAST_WAIT = 1.0
@@ -135,6 +138,11 @@ class FileSink:
         """Opens the current part if it is not open, and returns its size."""
         if self._open is None:
             self._open = open(self._path(self._parts[-1]), "a+b", buffering=0)  # noqa: SIM115
+            if sys.platform != "win32":
+                # Tells `clean_up` of another server that this one still runs. Windows deletes
+                # no open file.
+                with suppress(OSError):
+                    fcntl.flock(self._open, fcntl.LOCK_SH | fcntl.LOCK_NB)
             self._size = self._open.seek(0, os.SEEK_END)
             if self._size:
                 self._open.seek(-1, os.SEEK_END)

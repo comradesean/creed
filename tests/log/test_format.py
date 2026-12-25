@@ -164,7 +164,13 @@ def test_a_plain_record_becomes_a_message(caplog: pytest.LogCaptureFixture) -> N
 
 @pytest.mark.parametrize(
     ("logger", "area"),
-    [("acb.call", "call"), ("asyncio", "server"), ("acb", "server"), ("acbx.call", "server")],
+    [
+        ("acb.call", "call"),
+        ("asyncio", "server"),
+        ("acb", "server"),
+        ("acbx.call", "server"),
+        ("acb.prudp", "server"),
+    ],
 )
 def test_the_area_of_a_record(logger: str, area: str) -> None:
     assert area_of(logging.makeLogRecord({"name": logger})) == area

@@ -6,6 +6,7 @@ ref/captures; without any, the tests that need them are skipped.
 
 import os
 import socket
+import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,6 +14,9 @@ from pathlib import Path
 import pytest
 
 from acb.capture import Call, CaptureFile, Problem, Replay, read_capture
+
+# For server_log.py, which the tests of the whole server import.
+sys.path.insert(0, str(Path(__file__).parent))
 
 
 @dataclass(frozen=True)

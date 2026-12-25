@@ -1,5 +1,6 @@
 """The settings file: what it may say, and what a mistake in it gives."""
 
+import logging
 import tomllib
 from dataclasses import fields, replace
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from acb.config import Config, ConfigError, load_config
+from acb.log import AREAS, OFF, Levels, LogSettings
 
 ROOT = Path(__file__).parents[1]
 EXAMPLE = ROOT / "acb.example.toml"
@@ -29,7 +31,17 @@ def test_the_example_file_shows_every_setting() -> None:
     # `listen` is shown in a comment, because its default follows `address`.
     names = {"cross_mode_matchmaking": "cross_mode"}
     settings = [names.get(key, key) for key in [*shown, "listen"]]
-    assert sorted(settings) == sorted(field.name for field in fields(Config))
+    log = {"console", "file", "keep_runs", "run_megabytes"}
+    assert log == {field.name for field in fields(LogSettings)}
+    others = [name for name in settings if name not in log]
+    assert sorted([*others, "logging"]) == sorted(field.name for field in fields(Config))
+    assert tables["logging"].keys() == log
+
+
+def test_the_example_file_names_every_area() -> None:
+    text = EXAMPLE.read_text(encoding="utf-8")
+    comment = text[text.index("An area can differ") : text.index("[logging.console]")]
+    assert all(area in comment for area in AREAS)
 
 
 def test_the_defaults() -> None:
@@ -40,7 +52,6 @@ def test_the_defaults() -> None:
         secure_port=21031,
         http_port=80,
         assets=Path("runtime/assets"),
-        log_level="INFO",
         runs=Path("runs"),
         traffic_log=False,
         ticket_trust="off",
@@ -48,6 +59,7 @@ def test_the_defaults() -> None:
         peer_port_remap=False,
         starting_xp=1000,
         cross_mode=False,
+        logging=LogSettings(Levels(logging.INFO), Levels(logging.INFO), 30, 100),
     )
 
 
@@ -83,7 +95,6 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         secure_port = 2
         http_port = 65535
         assets = "a"
-        log_level = "debug"
         runs = "r"
         traffic_log = true
         ticket_trust = "enforce"
@@ -93,6 +104,16 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         [game]
         starting_xp = 0
         cross_mode_matchmaking = true
+        [logging.console]
+        default = "warning"
+        matchmaking = "Debug"
+        web = "off"
+        [logging.file]
+        default = "DEBUG"
+        player = "ERROR"
+        [logging]
+        keep_runs = 1
+        run_megabytes = 10000
         """,
     )
     assert config == Config(
@@ -102,7 +123,6 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         secure_port=2,
         http_port=65535,
         assets=tmp_path / "a",
-        log_level="DEBUG",
         runs=tmp_path / "r",
         traffic_log=True,
         ticket_trust="enforce",
@@ -110,6 +130,12 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         peer_port_remap=True,
         starting_xp=0,
         cross_mode=True,
+        logging=LogSettings(
+            console=Levels(logging.WARNING, {"matchmaking": logging.DEBUG, "web": OFF}),
+            file=Levels(logging.DEBUG, {"player": logging.ERROR}),
+            keep_runs=1,
+            run_megabytes=10_000,
+        ),
     )
 
 
@@ -153,7 +179,19 @@ def test_config_built_in_code_may_use_free_ports() -> None:
         ("[server]\nlisten = ''\n", "server.listen"),
         ("[server]\nassets = ''\n", "server.assets"),
         ("[server]\nruns = ''\n", "server.runs"),
-        ("[server]\nlog_level = 'LOUD'\n", "server.log_level"),
+        ("logging = 1\n", "logging"),
+        ("[logging]\nspeed = 1\n", "logging.speed"),
+        ("[logging]\nconsole = 'INFO'\n", "[logging.console]"),
+        ("[logging.console]\naccount = 'INFO'\n", "logging.console.account"),
+        ("[logging.console]\ndefault = 'LOUD'\n", "logging.console.default"),
+        ("[logging.console]\ndefault = 'CRITICAL'\n", "logging.console.default"),
+        ("[logging.file]\nweb = ''\n", "logging.file.web"),
+        ("[logging.file]\ncall = 10\n", "logging.file.call"),
+        ("[logging]\nkeep_runs = 0\n", "logging.keep_runs"),
+        ("[logging]\nkeep_runs = 10001\n", "logging.keep_runs"),
+        ("[logging]\nrun_megabytes = 0\n", "logging.run_megabytes"),
+        ("[logging]\nrun_megabytes = 10001\n", "logging.run_megabytes"),
+        ("[logging]\nrun_megabytes = true\n", "logging.run_megabytes"),
         ("[server]\nticket_trust = 'yes'\n", "server.ticket_trust"),
         ("[server]\nfragment_pace_ms = 0\n", "server.fragment_pace_ms"),
         ("[server]\nfragment_pace_ms = 21\n", "server.fragment_pace_ms"),
@@ -164,6 +202,13 @@ def test_a_mistake_names_the_setting(tmp_path: Path, text: str, names: str) -> N
         load(tmp_path, text)
     assert names in str(caught.value)
     assert "acb.toml" in str(caught.value)
+
+
+@pytest.mark.parametrize("value", ["'INFO'", "'LOUD'", "1"])
+def test_the_old_log_level_names_the_new_setting(tmp_path: Path, value: str) -> None:
+    text = r"acb\.toml: server\.log_level is now default under \[logging\.console\]$"
+    with pytest.raises(ConfigError, match=text):
+        load(tmp_path, f"[server]\nlog_level = {value}\n")
 
 
 def test_a_file_that_cannot_be_read_is_a_config_error(tmp_path: Path) -> None:

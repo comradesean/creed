@@ -16,10 +16,7 @@ secure_port = 21031
 http_port = 80
 # The folder with the settings trees, the privacy text and the public key.
 assets = "runtime/assets"
-# How much the console shows: DEBUG, INFO, WARNING, ERROR or CRITICAL.
-# events.log in the run's folder gets everything.
-log_level = "INFO"
-# Each run gets its own folder in here.
+# Each run gets its own folder in here, with its event log and its traffic log.
 runs = "runs"
 # Records every datagram in the run's folder. The file holds login tickets and
 # passwords: never share it.
@@ -42,3 +39,21 @@ starting_xp = 1000
 # in another mode than the one drawn. In Player Match the first search keeps to the chosen
 # mode. Backing out and searching for it again within 30 seconds counts as a second search.
 cross_mode_matchmaking = false
+
+# What the server says about itself, from the least important on: DEBUG, INFO, WARNING,
+# ERROR, or OFF for nothing. An area can differ from the default: server, web, connection,
+# call, matchmaking or player.
+[logging.console]
+default = "INFO"
+# matchmaking = "DEBUG"
+
+# The same for events.jsonl in the run's folder. It holds online IDs and addresses.
+[logging.file]
+default = "INFO"
+
+[logging]
+# Each start deletes the event logs of older runs, so that this many runs keep theirs. A run
+# with a traffic log is left whole, and no other file is deleted.
+keep_runs = 30
+# How large the event log of one run may get. Its oldest part goes first.
+run_megabytes = 100

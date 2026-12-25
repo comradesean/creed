@@ -2,11 +2,12 @@
 
 import ipaddress
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+from acb.log import AREAS, LEVELS, Levels, LogSettings
+
 _TRUST = ("off", "log", "enforce")
 _TYPE_NAMES = {str: "text", int: "a whole number", bool: "true or false"}
 
@@ -28,7 +29,6 @@ class Config:
     secure_port: int = 21031
     http_port: int = 80
     assets: Path = Path("runtime/assets")
-    log_level: str = "INFO"
     runs: Path = Path("runs")
     traffic_log: bool = False
     ticket_trust: str = "off"
@@ -38,6 +38,7 @@ class Config:
     starting_xp: int = 1000
     #: `cross_mode_matchmaking` in the file.
     cross_mode: bool = False
+    logging: LogSettings = field(default_factory=LogSettings)
 
     def __post_init__(self) -> None:
         address = _ipv4("server.address", self.address)
@@ -55,13 +56,13 @@ class Config:
                 raise ConfigError(f"server.{name} and {taken[port]} both use port {port}")
             if port:
                 taken[port] = f"server.{name}"
-        if self.log_level not in _LEVELS:
-            raise ConfigError(f"server.log_level must be one of {', '.join(_LEVELS)}")
         if self.ticket_trust not in _TRUST:
             raise ConfigError(f"server.ticket_trust must be one of {', '.join(_TRUST)}")
         _within("server.fragment_pace_ms", self.fragment_pace_ms, 1, 20)
         # A statistic is four bytes on the wire.
         _within("game.starting_xp", self.starting_xp, 0, 0xFFFF_FFFF)
+        _within("logging.keep_runs", self.logging.keep_runs, 1, 10_000)
+        _within("logging.run_megabytes", self.logging.run_megabytes, 1, 10_000)
 
 
 def _ipv4(name: str, value: str) -> ipaddress.IPv4Address:
@@ -107,6 +108,9 @@ class _Table:
         _within(f"{self.name}.{key}", value, 1, 65535)
         return value
 
+    def table(self, key: str) -> "_Table":
+        return _Table(f"{self.name}.{key}", self.left.pop(key, {}))
+
     def finish(self) -> None:
         if self.left:
             names = ", ".join(f"{self.name}.{key}" for key in self.left)
@@ -143,12 +147,38 @@ def load_config(path: Path | None) -> Config:
         raise ConfigError(f"{path}: {error}") from None
 
 
+def _levels(table: _Table) -> Levels:
+    def level(key: str) -> int:
+        name = table.take(key, "INFO").upper()
+        if name not in LEVELS:
+            raise ConfigError(f"{table.name}.{key} must be one of {', '.join(LEVELS)}")
+        return LEVELS[name]
+
+    given = [area for area in AREAS if area in table.left]
+    levels = Levels(level("default"), {area: level(area) for area in given})
+    table.finish()
+    return levels
+
+
+def _log_settings(table: _Table) -> LogSettings:
+    usual = LogSettings()
+    return LogSettings(
+        console=_levels(table.table("console")),
+        file=_levels(table.table("file")),
+        keep_runs=table.take("keep_runs", usual.keep_runs),
+        run_megabytes=table.take("run_megabytes", usual.run_megabytes),
+    )
+
+
 def _config(content: dict[str, Any], folder: Path) -> Config:
     server = _Table("server", content.pop("server", {}))
     rpcs3 = _Table("rpcs3", content.pop("rpcs3", {}))
     game = _Table("game", content.pop("game", {}))
+    log = _Table("logging", content.pop("logging", {}))
     if content:
         raise ConfigError(f"unknown setting: {', '.join(content)}")
+    if "log_level" in server.left:
+        raise ConfigError("server.log_level is now default under [logging.console]")
     usual = Config()
     config = Config(
         address=server.take("address", usual.address),
@@ -157,7 +187,6 @@ def _config(content: dict[str, Any], folder: Path) -> Config:
         secure_port=server.port("secure_port", usual.secure_port),
         http_port=server.port("http_port", usual.http_port),
         assets=folder / server.filled("assets", str(usual.assets)),
-        log_level=server.take("log_level", usual.log_level).upper(),
         runs=folder / server.filled("runs", str(usual.runs)),
         traffic_log=server.take("traffic_log", usual.traffic_log),
         ticket_trust=server.take("ticket_trust", usual.ticket_trust),
@@ -165,7 +194,8 @@ def _config(content: dict[str, Any], folder: Path) -> Config:
         peer_port_remap=rpcs3.take("peer_port_remap", usual.peer_port_remap),
         starting_xp=game.take("starting_xp", usual.starting_xp),
         cross_mode=game.take("cross_mode_matchmaking", usual.cross_mode),
+        logging=_log_settings(log),
     )
-    for table in (server, rpcs3, game):
+    for table in (server, rpcs3, game, log):
         table.finish()
     return config
