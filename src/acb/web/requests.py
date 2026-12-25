@@ -1,7 +1,7 @@
 """Reading the XML that the Uplay overlay posts, or that somebody else does in its place.
 
-Elements are found by their names without the namespace. docs/mainfeu-map.md, 3.2, has the
-documents that the overlay makes.
+Elements are found by their names without the prefix, in whatever namespace.
+docs/mainfeu-map.md, 3.2, has the documents that the overlay makes.
 """
 
 from dataclasses import dataclass, field
@@ -68,7 +68,7 @@ def _elements(body: bytes) -> list[_Element]:
     def start(name: str, attributes: object) -> None:
         parent = open_ones[-1] if open_ones else -1
         open_ones.append(len(elements))
-        elements.append(_Element(name.rpartition("}")[2], parent))
+        elements.append(_Element(name.rpartition(":")[2], parent))
 
     def end(name: str) -> None:
         open_ones.pop()
@@ -76,7 +76,9 @@ def _elements(body: bytes) -> list[_Element]:
     def text(data: str) -> None:
         elements[open_ones[-1]].pieces.append(data)
 
-    parser = expat.ParserCreate(namespace_separator="}")
+    # Without its support for namespaces: with that the parser puts the whole namespace before the
+    # name of every element and attribute, and a small body takes hundreds of megabytes.
+    parser = expat.ParserCreate()
     parser.XmlDeclHandler = declared
     parser.StartDoctypeDeclHandler = document_type
     parser.StartElementHandler = start

@@ -130,9 +130,10 @@ push the rest out of the file with that, nine kinds of events have a limit:
 - **Addresses with the number of another player:** 10 `addresses.of_another` in 10 seconds of all registrations
   together, and 10 of all hosts that publish theirs.
 - **Tokens of the Uplay overlay:** 20 `overlay.token_given` in 10 seconds, of all connections together.
-- **Web requests of the Uplay overlay:** in 10 seconds 20 `overlay.opened`, 20 `overlay.unknown_call`,
-  5 `overlay.storage_failed`, 20 `overlay.content_missing`, 20 `overlay.reward_bought` and 20
-  `overlay.refused`. Each has its own count, so that none hides another. The `overlay.content_missing` of the level DEBUG are counted apart from the warnings.
+- **Web requests of the Uplay overlay:** in 10 seconds 20 `overlay.opened`, 20 `overlay.unknown_call`, 5
+  `overlay.storage_failed`, 20 `overlay.content_missing`, 20 `overlay.reward_bought` and 20
+  `overlay.refused`. Each has its own count, so that none hides another. The `overlay.content_missing` of
+  the level DEBUG are counted apart from the warnings.
 
 Of all but the Ubisoft accounts the rest is counted. When the time is over, or at the stop, `port.events_left_out`,
 `web.events_left_out`, `server.storage_failures_left_out`, `statistics.not_stored_left_out`,
