@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from acb.builds.all import UNIDENTIFIED
+from acb.formats.npticket import Trust
 from acb.log import EventLog, Limit
 from acb.rmc import (
     DecodeError,
@@ -59,13 +60,15 @@ type _Handler[T] = Callable[[Any, T, Caller], Reply]
 
 
 class CallRefused(Exception):
-    """Raised by a handler to answer with an error."""
+    """Raised by a handler to answer with an error. Without `logged` the refusal leaves no event,
+    for a handler that limits them."""
 
-    def __init__(self, code: int) -> None:
+    def __init__(self, code: int, *, logged: bool = True) -> None:
         if not is_error(code) or not 0 < code <= 0xFFFFFFFF:
             raise ValueError(f"{code:#x} is not an error code")
         super().__init__(f"{code:#010x}")
         self.code = code
+        self.logged = logged
 
 
 class CallUnreadable(Exception):
@@ -115,6 +118,12 @@ class Service:
         for klass in reversed(cls.__mro__):
             handlers |= _own_handlers(klass)
         cls._handlers = handlers
+
+    def tick(self, now: float) -> None:
+        """Called again and again, for a service that limits its events."""
+
+    def close(self) -> None:
+        """Called once, when the server stops."""
 
 
 def _own_handlers(klass: type) -> dict[type[Request], str]:
@@ -207,17 +216,18 @@ class Dispatcher:
     """Gives each call to the service that handles its class or, failing that, its nearest
     base class: a later version of the game may replace a call by a subclass.
 
-    With `vouched_only`, that is so only for a `Caller.vouched`. Before that no handler runs but
-    those of the sign-in and the registration.
+    With `Trust.ENFORCE`, that is so only for a `Caller.vouched`. Before that no handler runs but
+    those of the sign-in and the registration. With `Trust.LOG` the log tells whom that would stop.
     """
 
-    def __init__(self, services: Sequence[Service], *, vouched_only: bool = False) -> None:
+    def __init__(self, services: Sequence[Service], *, trust: Trust = Trust.OFF) -> None:
+        self._services = tuple(services)
         self._handlers: dict[type, Callable[[Request, Caller], Reply]] = {}
         self._if_unreadable: dict[type, bytes | CallRefused] = {}
         self._if_storage_fails: dict[type, bytes | CallRefused] = {}
         self._if_handler_fails: dict[type, bytes | CallRefused] = {}
         self._if_not_vouched: dict[type, bytes | CallRefused] = {}
-        self._vouched_only = vouched_only
+        self._trust = trust
         self._not_vouched_events = Limit(_MOST_NOT_VOUCHED, _log_not_vouched_left_out)
         for service in services:
             self._if_unreadable |= _bodies(service, service.if_unreadable)
@@ -236,10 +246,14 @@ class Dispatcher:
     def tick(self, now: float) -> None:
         """Tells how many warnings were not logged, when their time is over."""
         self._not_vouched_events.tick(now)
+        for service in self._services:
+            service.tick(now)
 
     def close(self) -> None:
         """Tells it at once, for a server that stops."""
         self._not_vouched_events.close()
+        for service in self._services:
+            service.close()
 
     def _handler_for(self, request: type[Request]) -> Callable[[Request, Caller], Reply] | None:
         return next((self._handlers[b] for b in request.__mro__ if b in self._handlers), None)
@@ -248,8 +262,8 @@ class Dispatcher:
         """The reply to one message, or None if there is nothing to say.
 
         It never raises, as that would close the player's connection. Each message leaves
-        exactly one event of the area "call", but for those of a caller who is not vouched for:
-        `player.not_vouched_for` is limited.
+        exactly one event of the area "call", but for those that `enforce` refuses:
+        `player.not_vouched_for` and the events of a refused registration are limited.
         """
         started = time.perf_counter()
         try:
@@ -290,7 +304,8 @@ class Dispatcher:
         try:
             return self._run(call)
         except CallRefused as refusal:
-            _log_refusal(call, refusal.code)
+            if refusal.logged:
+                _log_refusal(call, refusal.code)
             return _error(envelope, refusal.code)
         except Exception as error:  # noqa: BLE001 - whatever a handler raises
             _log_error(call, error)
@@ -303,8 +318,12 @@ class Dispatcher:
         build = caller.session.build
         calls = UNIDENTIFIED if build is None else build.calls
         kind = call.kind = calls.find(envelope.protocol, envelope.method)
-        if self._vouched_only and not caller.vouched and envelope.protocol not in _ALWAYS_OPEN:
-            return self._not_vouched(call)
+        if not caller.vouched and envelope.protocol not in _ALWAYS_OPEN:
+            if self._trust is Trust.ENFORCE:
+                return self._not_vouched(call)
+            if self._trust is Trust.LOG and not caller.told_not_vouched:
+                caller.told_not_vouched = True
+                self._log_not_vouched(call, refused=False)
         if kind is None:
             body, body_cut = _body(envelope, logging.WARNING)
             _log.warning(
@@ -379,6 +398,11 @@ class Dispatcher:
         default: bytes | CallRefused = CallRefused(ACCESS_DENIED)
         if call.kind is not None:
             default = self._if_not_vouched.get(call.kind, default)
+        self._log_not_vouched(call, refused=isinstance(default, CallRefused))
+        return _instead(envelope, default)
+
+    def _log_not_vouched(self, call: _Call, *, refused: bool) -> None:
+        envelope = call.envelope
         if _player_log.enabled(logging.WARNING) and self._not_vouched_events.allows(
             time.monotonic()
         ):
@@ -391,9 +415,8 @@ class Dispatcher:
                 protocol=envelope.protocol,
                 method=envelope.method,
                 size=len(envelope.body),
-                refused=isinstance(default, CallRefused),
+                refused=refused,
             )
-        return _instead(envelope, default)
 
     def _unreadable(self, call: _Call, kind: type[Request], error: Exception) -> bytes:
         _log_unreadable(call, error)

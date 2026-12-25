@@ -36,7 +36,7 @@ class Players:
                 (name, now, now),
             ).fetchall()
             if starting_xp:
-                self._statistics.start(principal, starting_xp)
+                self._statistics.start(principal, starting_xp, now)
             return int(principal)
 
     def record_sign_in(self, principal: int) -> None:
@@ -70,6 +70,28 @@ class Players:
         if found is None or found[1] is None:
             return None
         return found[0] or "", str(found[1])
+
+    def with_psn_account(self, issuer: str, account: str) -> int | None:
+        """The player who is bound to this PSN account."""
+        found = self._connection.execute(
+            "SELECT principal FROM players WHERE psn_issuer = ? AND psn_account = ?",
+            (issuer, account),
+        ).fetchone()
+        return None if found is None else int(found[0])
+
+    def has_something(self, principal: int) -> bool:
+        """Whether a Ubisoft account, statistics or privileges are stored for the player. The
+        experience that everybody starts with does not count."""
+        # It is stored in the same second as the player, and a match changes the time.
+        [(found,)] = self._connection.execute(
+            "SELECT EXISTS (SELECT 1 FROM account_links WHERE principal = ?1)"
+            " OR EXISTS (SELECT 1 FROM privileges WHERE principal = ?1)"
+            " OR EXISTS (SELECT 1 FROM single_player_statistics WHERE principal = ?1)"
+            " OR EXISTS (SELECT 1 FROM statistics JOIN players USING (principal)"
+            " WHERE principal = ?1 AND NOT (statistic = 1 AND part = 1 AND updated = first_seen))",
+            (principal,),
+        ).fetchall()
+        return bool(found)
 
     def bind(self, principal: int, issuer: str, account: str) -> bool:
         """Binds the player to a PSN account for good. Whether that was done: not for one who is

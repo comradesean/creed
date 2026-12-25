@@ -37,15 +37,34 @@ PASSES = (
 )
 
 
+# The case that fails proves only that `verify` can say no to a good key and a signature in range.
+# It would also fail with a typing error in a number above, so it does not prove that the message
+# was the reason. The test after this one does, as it starts from the case that passes: a typing
+# error in that one would be noticed.
 @pytest.mark.parametrize(("vector", "passes"), [(CHANGED, False), (PASSES, True)])
 def test_secp192r1_against_published_vectors(
     vector: tuple[str, int, int, int, int], passes: bool
 ) -> None:
     message, x, y, r, s = vector
-    # Both keys are good, so that the first case fails for its message and nothing else.
+    # So the first case does not fail because of its key.
     assert SECP192R1.on_curve((x, y))
     digest = hashlib.sha1(bytes.fromhex(message)).digest()
     assert SECP192R1.verify((x, y), digest, der(r, s)) is passes
+
+
+@pytest.mark.parametrize("changed", ["message", "r", "s"])
+def test_a_published_vector_with_one_change_fails(changed: str) -> None:
+    text, x, y, r, s = PASSES
+    message = bytes.fromhex(text)
+    for bit in 0, 7, 100, 190:
+        flip = 1 << bit
+        one, two = r ^ flip if changed == "r" else r, s ^ flip if changed == "s" else s
+        data = message
+        if changed == "message":
+            data = (int.from_bytes(message) ^ flip).to_bytes(len(message))
+        assert (data, one, two) != (message, r, s)
+        assert 0 < one < SECP192R1.n and 0 < two < SECP192R1.n  # not refused for its range
+        assert not SECP192R1.verify((x, y), hashlib.sha1(data).digest(), der(one, two))
 
 
 @pytest.mark.parametrize("curve", CURVES, ids=lambda curve: curve.name)

@@ -12,7 +12,9 @@ from pathlib import Path
 import pytest
 from psn_tickets import (
     EXPIRES_MS,
+    OTHER_TITLE,
     PSN_ISSUER,
+    TITLE,
     body_fields,
     body_section,
     der,
@@ -22,6 +24,7 @@ from psn_tickets import (
     psn_key,
     psn_ticket,
     rpcn_key,
+    rpcn_ticket,
     ticket_of,
     tlv,
     wrap,
@@ -42,6 +45,7 @@ KEY_PREFIX = bytes.fromhex("304e301006072a8648ce3d020106052b81040020033a00")
 KEY = rpcn_key()
 PUBLIC = KEY.public
 PSN_KEY = psn_key()
+TITLES = (TITLE,)
 
 
 def point_bytes(point: tuple[int, int]) -> bytes:
@@ -63,7 +67,9 @@ def key_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def checked(key_file: Path, data: bytes) -> Signature:
-    return TicketChecker(Trust.ENFORCE, key_file, None).check(NpTicket.from_login_data(data))
+    return TicketChecker(Trust.ENFORCE, key_file, None, TITLES).check(
+        NpTicket.from_login_data(data)
+    )
 
 
 def test_each_value_is_its_name() -> None:
@@ -76,7 +82,7 @@ def test_the_fields_of_a_ticket() -> None:
     ticket = NpTicket.from_login_data(signed)
     assert ticket.online_id == "testplayer1"
     assert ticket.account_id == 1234
-    assert ticket.service_id == "XX0000-TEST00000_00"
+    assert ticket.service_id == TITLE
     assert ticket.issuer == "RPCN"
     assert ticket.expires == datetime.fromtimestamp(EXPIRES_MS / 1000, UTC)
     assert ticket.signed_bytes == body_section()
@@ -150,7 +156,7 @@ def test_another_issuer_is_foreign(key_file: Path) -> None:
 
 @pytest.mark.parametrize("trust", Trust)
 def test_only_enforce_refuses_and_only_a_valid_ticket_passes(key_file: Path, trust: Trust) -> None:
-    checker = TicketChecker(trust, key_file, None)
+    checker = TicketChecker(trust, key_file, None, TITLES)
     admitted = {result for result in Signature if checker.admits(result)}
     assert admitted == ({Signature.VALID} if trust is Trust.ENFORCE else set(Signature))
     assert checker.trust is trust
@@ -160,7 +166,8 @@ def test_only_enforce_refuses_and_only_a_valid_ticket_passes(key_file: Path, tru
 
 
 def psn_checker(key_file: Path, folder: Path, issuer: str = PSN_ISSUER.hex()) -> TicketChecker:
-    return TicketChecker(Trust.ENFORCE, key_file, write_keys(folder / "keys", issuer, PSN_KEY))
+    keys = write_keys(folder / "keys", issuer, PSN_KEY)
+    return TicketChecker(Trust.ENFORCE, key_file, keys, TITLES)
 
 
 def test_a_psn_ticket_with_our_key_is_valid(key_file: Path, tmp_path: Path) -> None:
@@ -225,6 +232,15 @@ def test_a_psn_signature_that_is_none_is_invalid(
         (b"a\nb", "610a62"),
         (b"\0\0\0\0", ""),
         (b"\0a", "0061"),
+        (b"aBcx", "aBcx"),
+        (b"abc\0", "abc"),
+        # Printable, but a file name takes letters and digits only.
+        (b"8-Ej", "382d456a"),
+        (b"8-E\0", "382d4500"),
+        # These read as the hex form of other bytes, and would have the same name.
+        (b"90a1b2c3", "3930613162326333"),
+        (b"abcd", "61626364"),
+        (b"ABCD", "41424344"),
     ],
 )
 def test_the_name_of_an_issuer(content: bytes, issuer: str) -> None:
@@ -240,7 +256,7 @@ def test_an_issuer_cannot_name_a_path(
     keys = write_keys(tmp_path / "keys", "abc", PSN_KEY)
     write_keys(tmp_path, "x", PSN_KEY)  # where "../x" would lead
     write_keys(keys / "a", "b", PSN_KEY)
-    checker = TicketChecker(Trust.ENFORCE, key_file, keys)
+    checker = TicketChecker(Trust.ENFORCE, key_file, keys, TITLES)
     data = psn_ticket(PSN_KEY, issuer=issuer.encode())
 
     def opened(*args: object, **kwargs: object) -> None:
@@ -257,7 +273,7 @@ def test_an_issuer_cannot_name_a_path(
 def test_without_psn_keys_there_is_only_rpcn(key_file: Path, tmp_path: Path, trust: Trust) -> None:
     for folder in None, tmp_path / "none":
         expected = [] if trust is Trust.OFF else ["RPCN"]
-        assert TicketChecker(trust, key_file, folder).issuers == expected
+        assert TicketChecker(trust, key_file, folder, TITLES).issuers == expected
     assert not (tmp_path / "none").exists()
 
 
@@ -269,6 +285,14 @@ def test_without_psn_keys_there_is_only_rpcn(key_file: Path, tmp_path: Path, tru
         ("my key.pem", PSN_KEY.pem),
         ("abcdefghijklmnopq.pem", PSN_KEY.pem),
         ("RPCN.pem", PSN_KEY.pem),
+        ("90A1B2C3.pem", PSN_KEY.pem),
+        ("90a1b2c3.PEM", PSN_KEY.pem),
+        ("90a1b2c3.Pem", PSN_KEY.pem),
+        ("8-Ej.pem", PSN_KEY.pem),
+        ("ABCD.pem", PSN_KEY.pem),
+        ("6e70.pem", PSN_KEY.pem),  # np
+        ("5250434e.pem", PSN_KEY.pem),  # RPCN
+        ("00000000.pem", PSN_KEY.pem),  # nobody
     ],
 )
 def test_a_psn_key_that_cannot_be_used_is_named(
@@ -278,13 +302,41 @@ def test_a_psn_key_that_cannot_be_used_is_named(
     (tmp_path / "readme.txt").write_bytes(b"of no interest")
     for trust in Trust.LOG, Trust.ENFORCE:
         with pytest.raises(BadTicket) as caught:
-            TicketChecker(trust, key_file, tmp_path)
+            TicketChecker(trust, key_file, tmp_path, TITLES)
         assert name in str(caught.value)
-    TicketChecker(Trust.OFF, key_file, tmp_path)
+    TicketChecker(Trust.OFF, key_file, tmp_path, TITLES)
+
+
+@pytest.mark.parametrize(
+    ("wrong", "right"), [("90A1B2C3", "90a1b2c3"), ("ABCD", "abcd"), ("6e70", "np")]
+)
+def test_the_right_name_of_a_key_file_is_told(
+    key_file: Path, tmp_path: Path, wrong: str, right: str
+) -> None:
+    with pytest.raises(BadTicket, match=rf"{right}\.pem"):
+        TicketChecker(Trust.LOG, key_file, write_keys(tmp_path, wrong, PSN_KEY), TITLES)
+
+
+@pytest.mark.parametrize(
+    "content", [PSN_ISSUER, b"8-Ej", b"aBcx", b"abcd", b"np\0\0", b"90a1b2c3", b"\x90\xa1\xb2\0"]
+)
+def test_every_issuer_can_have_a_key(key_file: Path, tmp_path: Path, content: bytes) -> None:
+    ticket = NpTicket.from_login_data(psn_ticket(PSN_KEY, issuer=content))
+    checker = psn_checker(key_file, tmp_path, ticket.issuer)
+    assert checker.issuers == ["RPCN", ticket.issuer]
+    assert checker.check(ticket) is Signature.VALID
+
+
+def test_only_a_ticket_for_one_of_the_titles_is_for_the_game(key_file: Path) -> None:
+    checker = TicketChecker(Trust.LOG, key_file, None, ["XX0000-TEST00000_01", TITLE])
+    assert checker.titles == ("XX0000-TEST00000_01", TITLE)
+    for title, expected in (TITLE, True), (OTHER_TITLE, False), ("", False), (TITLE[:-1], False):
+        ticket = NpTicket.from_login_data(rpcn_ticket(KEY, title=title))
+        assert checker.is_for_the_game(ticket) is expected
 
 
 def test_off_checks_nothing_and_needs_no_key(tmp_path: Path) -> None:
-    checker = TicketChecker(Trust.OFF, tmp_path / "none.pem", None)
+    checker = TicketChecker(Trust.OFF, tmp_path / "none.pem", None, TITLES)
     ticket = NpTicket.from_login_data(signed_login(signature=b""))
     assert checker.check(ticket) is Signature.UNCHECKED
 
@@ -292,7 +344,7 @@ def test_off_checks_nothing_and_needs_no_key(tmp_path: Path) -> None:
 @pytest.mark.parametrize("trust", [Trust.LOG, Trust.ENFORCE])
 def test_a_missing_key_is_refused(tmp_path: Path, trust: Trust) -> None:
     with pytest.raises(BadTicket):
-        TicketChecker(trust, tmp_path / "none.pem", None)
+        TicketChecker(trust, tmp_path / "none.pem", None, TITLES)
 
 
 def bad_keys() -> dict[str, bytes]:
@@ -319,11 +371,11 @@ def test_a_bad_key_is_refused(tmp_path: Path, name: str) -> None:
     path = tmp_path / "key.pem"
     path.write_bytes(bad_keys()[name])
     with pytest.raises(BadTicket):
-        TicketChecker(Trust.ENFORCE, path, None)
+        TicketChecker(Trust.ENFORCE, path, None, TITLES)
 
 
 def test_the_tracked_key_loads() -> None:
-    TicketChecker(Trust.ENFORCE, TRACKED_KEY, None)
+    TicketChecker(Trust.ENFORCE, TRACKED_KEY, None, TITLES)
 
 
 def test_every_cut_is_a_bad_ticket() -> None:
@@ -396,7 +448,7 @@ def outcome(checker: TicketChecker, body: bytes) -> str:
 
 
 def test_captured_tickets_are_valid(captured_calls: list[Call]) -> None:
-    checker = TicketChecker(Trust.ENFORCE, TRACKED_KEY, None)
+    checker = TicketChecker(Trust.ENFORCE, TRACKED_KEY, None, TITLES)
     registration = (RegisterEx.protocol, RegisterEx.method)
     counts = Counter(
         outcome(checker, call.envelope.body)

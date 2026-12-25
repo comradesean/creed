@@ -30,6 +30,7 @@ names them.
 import hashlib
 import re
 import struct
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum, auto
@@ -51,6 +52,7 @@ _RPCN = "RPCN"
 _KEY_SUFFIX = ".pem"
 #: What the file of a key may be called, before the suffix.
 _KEY_NAME = re.compile(r"[A-Za-z0-9]{1,16}")
+_HEX = re.compile(r"([0-9A-Fa-f]{2})+")
 _MOST_PADDING = 2  # bytes that Sony puts behind a signature, whose field always has one size
 
 
@@ -83,7 +85,8 @@ class NpTicket:
     online_id: str = field(repr=False)
     account_id: int = field(repr=False)
     service_id: str = field(repr=False)
-    #: The text, or the bytes in lower-case hex if they are none. Empty: nobody signed.
+    #: The text if it is letters and digits, else the bytes in lower-case hex. Empty: nobody
+    #: signed. It is also the name of the file with the key.
     issuer: str
     expires: datetime | None = field(repr=False)
     #: The body section as it arrived, header and all: what RPCN's signature covers.
@@ -170,9 +173,11 @@ def _text(content: bytes, name: str) -> str:
 
 
 def _issuer(content: bytes) -> str:
-    text = content.rstrip(b"\0")
-    if all(0x20 <= byte < 0x7F for byte in text):
-        return text.decode("ascii")
+    text = content.rstrip(b"\0").decode("latin-1")
+    # What reads as hex would have the same name as those other bytes, or one that differs only
+    # in capitals, which are the same file to Windows.
+    if text.isascii() and (not text or text.isalnum()) and not _HEX.fullmatch(text):
+        return text
     return content.hex()
 
 
@@ -195,14 +200,18 @@ def _moment(content: bytes) -> datetime | None:
 
 class TicketChecker:
     """Checks signatures against RPCN's published key, `ticket_public.pem`, and against the keys
-    in the folder `psn_keys`, each in `<issuer>.pem`. Without that folder there are none.
+    in the folder `psn_keys`, each in `<issuer>.pem`. Without that folder there are none. `titles`
+    are the service IDs of the game.
 
     All files are read here and none later: the issuer of a ticket comes from the client, and
     never becomes the name of a file to open.
     """
 
-    def __init__(self, trust: Trust, rpcn_key: Path, psn_keys: Path | None) -> None:
+    def __init__(
+        self, trust: Trust, rpcn_key: Path, psn_keys: Path | None, titles: Iterable[str]
+    ) -> None:
         self.trust = trust
+        self.titles = tuple(titles)
         self._rpcn_key = (0, 0)
         self._psn_keys: dict[str, tuple[int, int]] = {}
         if trust is Trust.OFF:
@@ -213,10 +222,7 @@ class TicketChecker:
             self._rpcn_key = read_public_key(file.read_bytes(), SECP224K1)
             file = psn_keys or file
             for file in _key_files(psn_keys):
-                if file.stem == _RPCN or not _KEY_NAME.fullmatch(file.stem):
-                    raise ValueError(
-                        "the name must be the issuer in 1 to 16 letters and digits, and not RPCN"
-                    )
+                _check_name(file)
                 self._psn_keys[file.stem] = read_public_key(file.read_bytes(), SECP192R1)
         except (OSError, ValueError) as error:
             raise BadTicket(f"ticket trust is {trust}, but {file}: {error}") from None
@@ -242,6 +248,11 @@ class TicketChecker:
             valid = SECP192R1.verify(key, digest, _without_padding(ticket.signature))
         return Signature.VALID if valid else Signature.INVALID
 
+    def is_for_the_game(self, ticket: NpTicket) -> bool:
+        """Whether the ticket was made for one of the titles. That is only what it says, until
+        the signature is found valid."""
+        return ticket.service_id in self.titles
+
     def admits(self, result: Signature) -> bool:
         """Whether a player may register whose ticket has such a signature.
 
@@ -255,9 +266,22 @@ def _key_files(folder: Path | None) -> list[Path]:
     if folder is None:
         return []
     try:
-        return sorted(file for file in folder.iterdir() if file.suffix == _KEY_SUFFIX)
+        return sorted(file for file in folder.iterdir() if file.suffix.lower() == _KEY_SUFFIX)
     except FileNotFoundError:
         return []
+
+
+def _check_name(file: Path) -> None:
+    """Refuses a file whose key would never be used, as no ticket has an issuer of that name."""
+    name = file.stem
+    issuer = _issuer(bytes.fromhex(name)) if _HEX.fullmatch(name) else name
+    if not _KEY_NAME.fullmatch(name) or not issuer or _RPCN in (name, issuer):
+        raise ValueError(
+            "the name must be the issuer in 1 to 16 letters and digits, or its bytes in "
+            "lower-case hex if it has others, and not RPCN"
+        )
+    if file.name != issuer + _KEY_SUFFIX:
+        raise ValueError(f"the file must be called {issuer}{_KEY_SUFFIX}")
 
 
 def _without_padding(signature: bytes) -> bytes:

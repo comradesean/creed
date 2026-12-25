@@ -286,8 +286,10 @@ Sources: Project Lighthouse's
 ticket of Sony's for it.
 
 The server looks for Sony's keys in the folder `psn_keys` in that of `server.data`, when it starts: one
-file `<issuer>.pem` for each, with the issuer in lower-case hex as above. A file there that cannot be
-used stops the start.
+file `<issuer>.pem` for each, with the issuer in lower-case hex as above. An issuer has exactly one such
+name. Only if its bytes are letters and digits that do not read as hex, as in `RPCN`, it is that text
+instead. A key file there that cannot be used stops the start, also one whose name no ticket could have,
+such as `719F1D4A.pem` or `719f1d4a.PEM`.
 
 ### Strict mode
 
@@ -296,13 +298,17 @@ used stops the start.
 | Value | What happens |
 |---|---|
 | `off` | No signature is checked, and nobody is refused or bound |
-| `log` | Nobody is refused. What `enforce` would refuse is a warning in the [log](logging.md). A valid ticket binds the player |
+| `log` | Nobody is refused. What `enforce` would refuse is a warning in the [log](logging.md): a registration each time, and of the calls without one the first of each connection. A valid ticket binds the player |
 | `enforce` | Only who proves the name gets in |
 
-With `enforce` a registration needs a ticket that can be read, has a valid signature, is not expired and
-has the name that the player signed in with. The first such ticket **binds** the player to its issuer and
-account. Later ones must be of the same account, so a player of RPCN and one of the PlayStation Network
-with the same name are not taken for each other: the first to come has the name. Without all that the call
+**Leave it at `log` until the players you know have been bound**, and only then switch to `enforce`. For
+each of them the log then has one `player.psn_account_bound`.
+
+With `enforce` a registration needs a ticket that can be read, has a valid signature, is not expired, has
+the name that the player signed in with and is for one of the titles in `server.titles`. The first such
+ticket **binds** the player to its issuer and account. Later ones must be of the same account, so a player
+of RPCN and one of the PlayStation Network with the same name are not taken for each other: the first to
+come has the name. A player gets in only if the binding in the database is theirs. Without all that the call
 is refused with `ACCESS_DENIED`. `Register` (method 1) carries no ticket and is always refused.
 
 Until then every call of the connection is refused with the same error, unread, but those of `0x0A` and
@@ -310,9 +316,27 @@ Until then every call of the connection is refused with the same error, unread, 
 `GetRewards` and `GetPrivileges` get empty lists: the game waits for them. A connection that signs in
 under another name must prove that one too.
 
-- **If the binding cannot be read, the player is refused.** If it cannot be written, or another player
-  has the account, the player gets in without one: the ticket has proved the name, and so must every
-  later one.
+- **The first to come gets what is stored.** A ticket proves that somebody has this name with RPCN or
+  Sony, but not that it is the one who played here before. If a player with a Ubisoft account, statistics or
+  privileges is bound for the first time, the warning `player.known_player_bound` names the player and the
+  issuer of the ticket. Ask the player you know whether that was them.
+- **One account has one player.** With `player.psn_account_not_bound` the account is another player's, whose
+  number the log tells. That happens when somebody changes their online ID, or uses two. Under the first
+  name they can still play. The same event comes for a ticket with the account number 0, and for a name that
+  is no player's, such as `Tracking`. Of those nobody can be bound.
+- **Another account than the bound one** is `player.psn_account_differs`: another person with the same name,
+  or the same one with a new account or on the other network. The server cannot tell which.
+- **A binding stays.** There is no command yet that releases or changes one.
+- **If the binding cannot be read, the player is refused.** If only writing it fails, because the database
+  is locked or the disk full, the player gets in without one: the ticket has proved the name, and the next
+  registration can bind it.
+- **The title** is the service ID in the ticket. `server.titles` lists those that count, by default only
+  `UP0001-BLUS30537_00`, which is the one in our recordings. Without this check, whoever runs a server
+  for another game could show the tickets of its players here. It does not stop somebody who runs another
+  server for this same game. We have seen no other edition, so what follows is a guess: it has another
+  service ID, which the warning `player.psn_ticket_of_another_title` tells, so that you can add it. It may
+  also have another key of Sony's, and so another issuer. The same person then looks like another account
+  here.
 - **Expiry** is measured by the clock of the server's PC. One that is wrong by a quarter of an hour
   refuses everybody.
 - **The check costs** 1 to 2 ms for each registration, during which the server does nothing else.
@@ -325,5 +349,5 @@ under another name must prove that one too.
 | Whose tickets? | All are signed by RPCN, valid, and not expired when they were recorded; each had more than 13 minutes left. 149 had the name of the ticket from the login port. The other recording began after that |
 | With whose ticket does `Tracking` (105) register? | With none that we saw. It signs in on the login port 853 times, and no connection to the secure port is known to be its own. 10 of those began before their recording, so whose they are is not known; 1 of them registers, and that ticket has a player's name |
 
-So `enforce` would have refused none of them. The tests replay them all against it. That a real game plays
+All 150 tickets are for `UP0001-BLUS30537_00`. So `enforce` would have refused none of them. The tests replay them all against it. That a real game plays
 on under `enforce` has not been shown.

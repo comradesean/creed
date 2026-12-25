@@ -20,7 +20,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from psn_tickets import PSN_ISSUER, psn_key, psn_ticket, rpcn_key, rpcn_ticket, write_keys
+from psn_tickets import (
+    OTHER_TITLE,
+    PSN_ISSUER,
+    TITLE,
+    psn_key,
+    psn_ticket,
+    rpcn_key,
+    rpcn_ticket,
+    write_keys,
+)
 from server_log import ALL_IN_FILE, caught, entries
 from server_log import log_text as events
 
@@ -377,6 +386,38 @@ def test_who_never_registers_can_do_nothing(config: Config) -> None:
     assert {(each["player"], each["level"]) for each in told} == {("testplayer1", "WARNING")}
     [left_out] = [each for each in found if each["event"] == "player.not_vouched_for_left_out"]
     assert left_out["count"] == 13
+
+
+def test_the_titles_decide_which_tickets_count(config: Config) -> None:
+    key = rpcn_key()
+    (config.assets / "ticket_public.pem").write_bytes(key.pem)
+    folders = []
+
+    def play(port: int, login: LoginReply) -> None:
+        player = Player(port)
+        with player.socket:
+            player.connect(challenge(login))
+            foreign = AnyValue("SonyNPTicket", rpcn_ticket(key))
+            for _ in range(7):
+                assert player.refusal(RegisterEx(urls=[], login_data=foreign)) == 0x80010009
+            genuine = AnyValue("SonyNPTicket", rpcn_ticket(key, title=OTHER_TITLE))
+            player.call(RegisterEx(urls=[], login_data=genuine), RegisterExReply)
+
+    async def test() -> None:
+        async with App(replace(config, ticket_trust="enforce", titles=(OTHER_TITLE,))) as server:
+            folders.append(server.run_folder)
+            login = await asyncio.to_thread(sign_in, server.login_port)
+            await asyncio.to_thread(play, server.secure_port, login)
+
+    run(test)
+    found = entries(folders[0])
+    [started] = [each for each in found if each["event"] == "server.started"]
+    assert started["titles"] == [OTHER_TITLE]
+    told = [each for each in found if each["event"] == "player.psn_ticket_of_another_title"]
+    assert [each["title"] for each in told] == [TITLE] * 5
+    assert len([each for each in found if each["event"] == "call.refused"]) == 5
+    [left_out] = [each for each in found if each["event"] == "player.refusals_left_out"]
+    assert (left_out["count"], left_out["address"]) == (2, "127.0.0.1")
 
 
 def test_a_psn_key_lies_beside_the_database(config: Config) -> None:
@@ -1517,6 +1558,13 @@ def damaged_psn_key(config: Config) -> Config:
     return replace(config, ticket_trust="log")
 
 
+def psn_key_with_a_name_that_no_ticket_has(config: Config) -> Config:
+    assert config.data
+    (config.assets / "ticket_public.pem").write_bytes(rpcn_key().pem)
+    write_keys(config.data / "psn_keys", "90A1B2C3", psn_key())
+    return replace(config, ticket_trust="log")
+
+
 def runs_is_a_file(config: Config) -> Config:
     config.runs.write_text("", encoding="utf-8")
     return config
@@ -1545,6 +1593,7 @@ BROKEN = [
     (damaged_news, "server.assets", "news.json"),
     (no_key, "server.ticket_trust", "ticket_public.pem"),
     (damaged_psn_key, "server.ticket_trust", "90a1b2c3.pem"),
+    (psn_key_with_a_name_that_no_ticket_has, "server.ticket_trust", "90A1B2C3.pem"),
     (runs_is_a_file, "server.runs", "runs"),
     (data_is_a_file, "server.data", "data"),
     (a_newer_database, "server.data", "acb.sqlite"),

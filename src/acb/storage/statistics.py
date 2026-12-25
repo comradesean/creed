@@ -40,12 +40,12 @@ class Statistics:
     def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
-    def start(self, principal: int, experience: int) -> None:
-        """Records what a new player begins with."""
+    def start(self, principal: int, experience: int, now: int) -> None:
+        """Records what a new player begins with, who is first seen `now`."""
         self._connection.execute(
             "INSERT INTO statistics (principal, statistic, part, value, updated)"
             " VALUES (?, ?, ?, ?, ?)",
-            (principal, *_EXPERIENCE, experience, int(time.time())),
+            (principal, *_EXPERIENCE, experience, now),
         )
 
     def record(self, principal: int, values: Mapping[tuple[int, int], int]) -> None:

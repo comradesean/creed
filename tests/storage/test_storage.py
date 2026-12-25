@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from acb.storage import Database, StorageError, try_database
+from acb.storage import Database, NewAccount, SinglePlayerValue, StorageError, try_database
 from acb.storage.database import _MIGRATIONS
 
 #: Every table but SQLite's own, with its columns; the key is in capitals.
@@ -267,6 +267,51 @@ def test_a_player_is_bound_once_and_an_account_to_one_player() -> None:
         assert players.bind(two, "90a1b2c3", largest)
         assert not players.bind(105, "RPCN", "7")
         assert players.psn_account(105) is None
+
+
+def test_who_has_a_psn_account(path: Path | None) -> None:
+    with closing(Database(path)) as database:
+        players = database.players
+        one = players.principal_for("testplayer1")
+        assert players.with_psn_account("RPCN", "5") is None
+        assert players.bind(one, "RPCN", "5")
+        assert players.with_psn_account("RPCN", "5") == one
+        assert players.with_psn_account("90a1b2c3", "5") is None
+        assert players.with_psn_account("RPCN", "6") is None
+
+
+@pytest.mark.parametrize("what", ["experience", "statistic", "campaign", "account", "privilege"])
+def test_who_has_something_to_lose(
+    path: Path | None, what: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 1_800_000_000
+    monkeypatch.setattr(time, "time", lambda: now)
+    with closing(Database(path)) as database:
+        players = database.players
+        one, two, three = (
+            players.principal_for(f"testplayer{number}", starting_xp=xp)
+            for number, xp in ((1, 1000), (2, 1000), (3, 0))
+        )
+        now += 1
+        # What everybody starts with does not count, nor that the player signed in again.
+        players.record_sign_in(one)
+        assert not any(map(players.has_something, (one, two, three, 105)))
+        if what == "experience":
+            database.statistics.record(one, {(1, 1): 250})
+        elif what == "statistic":
+            database.statistics.record(one, {(7, 2): 0})
+        elif what == "campaign":
+            value = SinglePlayerValue(1, 2, "", 0.0, 0, 0)
+            database.statistics.record_single_player(one, 1, [value])
+        elif what == "account":
+            database.accounts.create(
+                NewAccount("testplayer1", "player1@example.com", "invented1"), one
+            )
+        else:
+            players.grant(one, 1000)
+        assert players.has_something(one)
+        assert not players.has_something(two)
+        assert not players.has_something(three)
 
 
 def test_an_account_without_its_issuer_is_a_binding_too(tmp_path: Path) -> None:

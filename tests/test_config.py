@@ -62,6 +62,7 @@ def test_the_defaults() -> None:
         data=Path("data"),
         traffic_log=False,
         ticket_trust="off",
+        titles=("UP0001-BLUS30537_00",),
         fragment_pace_ms=2,
         peer_port_remap=False,
         starting_xp=1000,
@@ -114,6 +115,7 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         data = "d"
         traffic_log = true
         ticket_trust = "enforce"
+        titles = ["XX0000-TEST00000_00", "XX0000-TEST00000_01"]
         fragment_pace_ms = 20
         [rpcs3]
         peer_port_remap = true
@@ -156,6 +158,7 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         data=tmp_path / "d",
         traffic_log=True,
         ticket_trust="enforce",
+        titles=("XX0000-TEST00000_00", "XX0000-TEST00000_01"),
         fragment_pace_ms=20,
         peer_port_remap=True,
         starting_xp=0,
@@ -262,6 +265,13 @@ def test_config_built_in_code_may_use_free_ports() -> None:
         ("[logging]\nrun_megabytes = 10001\n", "logging.run_megabytes"),
         ("[logging]\nrun_megabytes = true\n", "logging.run_megabytes"),
         ("[server]\nticket_trust = 'yes'\n", "server.ticket_trust"),
+        ("[server]\ntitles = []\n", "server.titles"),
+        ("[server]\ntitles = 'UP0001-BLUS30537_00'\n", "server.titles"),
+        ("[server]\ntitles = [1]\n", "server.titles"),
+        ("[server]\ntitles = ['UP0001-BLUS30537_00', '']\n", "server.titles"),
+        ("[server]\ntitles = ['BLUS30537']\n", "server.titles"),
+        ("[server]\ntitles = ['up0001-blus30537_00']\n", "server.titles"),
+        ("[server]\ntitles = ['UP0001-BLUS30537_00 ']\n", "server.titles"),
         ("[server]\nfragment_pace_ms = 0\n", "server.fragment_pace_ms"),
         ("[server]\nfragment_pace_ms = 21\n", "server.fragment_pace_ms"),
     ],

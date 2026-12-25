@@ -24,8 +24,9 @@ NOTE = "note: "
 _TRUST_NOTES = {
     Trust.OFF: "PSN tickets are not checked, so anyone can log in under any name",
     Trust.LOG: "a PSN ticket with a wrong signature is only logged, so anyone can log in under "
-    "any name",
-    Trust.ENFORCE: "a player needs a valid PSN ticket issued by {issuers}. All others are refused, "
+    "any name. So is one for a title that is not in server.titles: {titles}",
+    Trust.ENFORCE: "a player needs a valid PSN ticket issued by {issuers}. It must be for a title "
+    "in server.titles: {titles}. All others are refused, "
     "also those with a PlayStation if there is no key for this game in psn_keys, in the folder of "
     "server.data",
 }
@@ -72,6 +73,6 @@ def check(config: Config) -> list[str]:
     trust = Trust(config.ticket_trust)
     if trust is Trust.ENFORCE and not issuers:
         return lines  # the error about the keys has told more
-    note = _TRUST_NOTES[trust].format(issuers=", ".join(issuers))
+    note = _TRUST_NOTES[trust].format(issuers=", ".join(issuers), titles=", ".join(config.titles))
     lines.append(f'{NOTE}server.ticket_trust is "{trust}": {note}')
     return lines

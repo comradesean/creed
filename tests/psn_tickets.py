@@ -17,6 +17,10 @@ EXPIRES_MS = 1_900_000_000_500  # in 2030
 #: The identifier of an invented signing key. Those of Sony have four bytes that are no text.
 PSN_ISSUER = bytes.fromhex("90a1b2c3")
 
+#: The service ID of the game, and one of no game.
+TITLE = "UP0001-BLUS30537_00"
+OTHER_TITLE = "XX0000-TEST00000_00"
+
 
 @dataclass(frozen=True)
 class Key:
@@ -74,7 +78,10 @@ def tlv(kind: int, data: bytes) -> bytes:
 
 
 def body_fields(
-    online_id: bytes = b"testplayer1", account: int = 1234, expires_ms: int = EXPIRES_MS
+    online_id: bytes = b"testplayer1",
+    account: int = 1234,
+    expires_ms: int = EXPIRES_MS,
+    title: str = TITLE,
 ) -> list[bytes]:
     return [
         tlv(8, b"1".ljust(20, b"\0")),  # serial
@@ -85,7 +92,7 @@ def body_fields(
         tlv(4, online_id.ljust(32, b"\0")),
         tlv(8, b"zz\0\0"),  # region
         tlv(4, b"un\0\0"),  # domain
-        tlv(8, b"XX0000-TEST00000_00".ljust(24, b"\0")),
+        tlv(8, title.encode().ljust(24, b"\0")),
         tlv(1, bytes(4)),  # status
     ]
 
@@ -115,10 +122,11 @@ def rpcn_ticket(
     *,
     expires: datetime | None = None,
     issuer: bytes = b"RPCN",
+    title: str = TITLE,
 ) -> bytes:
     """A ticket as RPCN signs it, over its body."""
     expires_ms = EXPIRES_MS if expires is None else int(expires.timestamp() * 1000)
-    body = body_section(body_fields(name.encode(), account, expires_ms))
+    body = body_section(body_fields(name.encode(), account, expires_ms, title))
     return wrap(ticket_of(body, footer_section(issuer, der(*key.sign(body)))))
 
 

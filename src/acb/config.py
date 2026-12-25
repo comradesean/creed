@@ -15,6 +15,8 @@ from acb.rmc import ReplyEnvelope
 from acb.services.project_legacy import ProjectLegacy
 
 _TRUST = ("off", "log", "enforce")
+#: Such as "UP0001-BLUS30537_00".
+_TITLE = re.compile(r"[A-Z0-9]{6}-[A-Z0-9]{9}_[A-Z0-9]{2}")
 _TYPE_NAMES = {str: "text", int: "a whole number", bool: "true or false"}
 
 
@@ -50,6 +52,8 @@ class Config:
     data: Path | None = Path("data")
     traffic_log: bool = False
     ticket_trust: str = "off"
+    #: The service IDs of the game, one of which a PSN ticket must be for.
+    titles: tuple[str, ...] = ("UP0001-BLUS30537_00",)
     fragment_pace_ms: int = 2
     #: `rpcs3.peer_port_remap` in the file: corrects the addresses that other players are given.
     peer_port_remap: bool = False
@@ -83,6 +87,15 @@ class Config:
                 taken[port] = f"server.{name}"
         if self.ticket_trust not in _TRUST:
             raise ConfigError(f"server.ticket_trust must be one of {', '.join(_TRUST)}")
+        if not self.titles:
+            raise ConfigError(
+                "server.titles must hold at least one service ID: with none, no ticket would count"
+            )
+        for title in self.titles:
+            if not _TITLE.fullmatch(title):
+                raise ConfigError(
+                    f'server.titles holds service IDs such as "UP0001-BLUS30537_00", not "{title}"'
+                )
         _within("server.fragment_pace_ms", self.fragment_pace_ms, 1, 20)
         # A statistic is four bytes on the wire.
         _within("game.starting_xp", self.starting_xp, 0, 0xFFFF_FFFF)
@@ -159,6 +172,12 @@ class _Table:
         values = self.left.pop(key, list(default))
         if type(values) is not list or any(type(value) is not int for value in values):
             raise ConfigError(f"{self.name}.{key} must be a list of whole numbers, such as [1, 2]")
+        return tuple(values)
+
+    def texts(self, key: str, default: tuple[str, ...]) -> tuple[str, ...]:
+        values = self.left.pop(key, list(default))
+        if type(values) is not list or any(type(value) is not str for value in values):
+            raise ConfigError(f'{self.name}.{key} must be a list of texts, such as ["a", "b"]')
         return tuple(values)
 
     def by_number(self) -> dict[int, int]:
@@ -268,6 +287,7 @@ def _config(content: dict[str, Any], folder: Path) -> Config:
         data=folder / server.filled("data", str(usual.data)),
         traffic_log=server.take("traffic_log", usual.traffic_log),
         ticket_trust=server.take("ticket_trust", usual.ticket_trust),
+        titles=server.texts("titles", usual.titles),
         fragment_pace_ms=server.take("fragment_pace_ms", usual.fragment_pace_ms),
         peer_port_remap=rpcs3.take("peer_port_remap", usual.peer_port_remap),
         starting_xp=game.take("starting_xp", usual.starting_xp),

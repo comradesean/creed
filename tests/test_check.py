@@ -40,6 +40,16 @@ def test_without_enforcing_anyone_can_log_in(config: Config, trust: str) -> None
     assert "anyone can log in under any name" in note
 
 
+@pytest.mark.parametrize("trust", ["log", "enforce"])
+def test_the_titles_are_told_where_they_count(config: Config, trust: str) -> None:
+    titles = ("XX0000-TEST00000_00", "XX0000-TEST00000_01")
+    [note] = check(replace(config, ticket_trust=trust, titles=titles))
+    assert "server.titles" in note
+    assert "XX0000-TEST00000_00, XX0000-TEST00000_01" in note
+    [note] = check(replace(config, ticket_trust=trust))
+    assert "UP0001-BLUS30537_00" in note
+
+
 def test_enforcing_names_the_issuers_that_have_a_key(config: Config) -> None:
     strict = replace(config, ticket_trust="enforce")
     [note] = check(strict)

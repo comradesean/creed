@@ -14,14 +14,19 @@ from typing import Any
 import pytest
 from consoles import NEWS
 from psn_tickets import (
+    OTHER_TITLE,
     PSN_ISSUER,
+    TITLE,
+    body_fields,
     body_section,
+    der,
     footer_section,
     psn_key,
     psn_ticket,
     rpcn_key,
     rpcn_ticket,
     ticket_of,
+    tlv,
     wrap,
     write_keys,
 )
@@ -29,10 +34,12 @@ from server_log import caught
 
 from acb.builds import v1_00
 from acb.capture import Datagram, Direction, Replay
+from acb.config import Config
 from acb.formats.catalog import Catalog
 from acb.formats.news_file import NewsFile
 from acb.formats.npticket import NpTicket, TicketChecker, Trust
 from acb.game import Matchmaking
+from acb.log import Who
 from acb.messages import Url
 from acb.messages.authentication import Login, LoginReply, RequestTicket, RequestTicketReply
 from acb.messages.common import StatValue, VariantType
@@ -66,7 +73,7 @@ from acb.rmc import (
 )
 from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
 from acb.services.project_legacy import ProjectLegacy
-from acb.storage import Database, Players, StorageError
+from acb.storage import Database, NewAccount, Players, SinglePlayerValue, StorageError
 from acb.wire import AnyValue
 
 TRACKED_KEY = Path(__file__).parents[2] / "runtime" / "assets" / "ticket_public.pem"
@@ -81,9 +88,9 @@ STATS = ReadPlayerStats(queries=[StatQuery(statistic=1, parts=[1])])
 class Client:
     """One connection."""
 
-    def __init__(self, server: "Server", name: str = "") -> None:
+    def __init__(self, server: "Server", name: str = "", address: str = "192.0.2.7") -> None:
         self._server = server
-        self.caller = Caller(("192.0.2.7", 3074), Session(v1_00.BUILD))
+        self.caller = Caller((address, 3074), Session(v1_00.BUILD))
         if name:
             self.sign_in(name)
 
@@ -130,7 +137,8 @@ class Server:
         if key is None:
             key = folder / "ticket_public.pem"
             key.write_bytes(RPCN.pem)
-        checker = TicketChecker(trust, key, write_keys(folder / "keys", PSN_ISSUER.hex(), SONY))
+        keys = write_keys(folder / "keys", PSN_ISSUER.hex(), SONY)
+        checker = TicketChecker(trust, key, keys, Config().titles)
         self.database = Database(file)
         self.matchmaking = Matchmaking(cross_mode=False)
         self.dispatcher = Dispatcher(
@@ -151,7 +159,7 @@ class Server:
                 news=NewsFile(NEWS),
                 project_legacy=ProjectLegacy(cash=77),
             ),
-            vouched_only=trust is Trust.ENFORCE,
+            trust=trust,
         )
 
     @property
@@ -191,6 +199,10 @@ WRONG: dict[str, tuple[Callable[[], bytes | None], str]] = {
         "player.psn_ticket_expired",
     ),
     "another name": (lambda: rpcn_ticket(RPCN, "testplayer2"), "player.psn_ticket_of_another"),
+    "another title": (
+        lambda: rpcn_ticket(RPCN, title=OTHER_TITLE),
+        "player.psn_ticket_of_another_title",
+    ),
     "another account": (lambda: rpcn_ticket(RPCN, account=5), "player.psn_account_differs"),
     "another issuer": (lambda: psn_ticket(SONY), "player.psn_account_differs"),
     "unknown issuer": (
@@ -246,6 +258,7 @@ def test_off_checks_binds_and_refuses_nothing(
         client = Client(server, NAME)
         assert client.registers(rpcn_ticket(RPCN))
         assert client.registers(rpcn_ticket(rpcn_key()))
+        assert client.registers(rpcn_ticket(RPCN, title=OTHER_TITLE))
         assert server.bound is None
         assert not client.is_refused(Register())
         assert not client.is_refused(STATS)
@@ -270,24 +283,237 @@ def test_who_is_bound_is_not_bound_again(server: Server, trust: Trust) -> None:
 
 @with_log
 def test_two_players_do_not_share_an_account(
-    server: Server, caplog: pytest.LogCaptureFixture
+    server: Server, trust: Trust, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A ticket that is valid for the name proves the name, so the second is let in, unbound."""
-    assert Client(server, NAME).registers(rpcn_ticket(RPCN))
+    """Or the second would play unbound, and lose the name to the next account that has it."""
+    owner = Client(server, NAME)
+    assert owner.registers(rpcn_ticket(RPCN))
     second = Client(server, "testplayer2")
-    assert second.registers(rpcn_ticket(RPCN, "testplayer2"))
-    assert second.caller.vouched
-    assert server.database.players.psn_account(second.caller.principal) is None
-    [event] = caught(caplog, "player.psn_account_not_bound")
-    assert event.who == second.caller.who
+    for _ in range(2):
+        caplog.clear()
+        assert second.registers(rpcn_ticket(RPCN, "testplayer2")) is (trust is Trust.LOG)
+        assert not second.caller.vouched
+        assert server.database.players.psn_account(second.caller.principal) is None
+        [event] = caught(caplog, "player.psn_account_not_bound")
+        assert event.who == second.caller.who
+        assert f"player {owner.caller.principal} has it" in str(event)
+        assert "docs/authentication.md" in str(event)
+        assert "1234" not in str(event)
     assert server.bound == ("RPCN", "1234")
+    # The rightful one comes with an account of its own.
+    assert Client(server, "testplayer2").registers(rpcn_ticket(RPCN, "testplayer2", 9))
+    assert server.database.players.psn_account(second.caller.principal) == ("RPCN", "9")
 
 
 @with_log
-def test_the_account_0_is_nobodys(server: Server, caplog: pytest.LogCaptureFixture) -> None:
-    assert Client(server, NAME).registers(rpcn_ticket(RPCN, account=0))
+def test_the_account_0_is_nobodys(
+    server: Server, trust: Trust, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = Client(server, NAME)
+    assert client.registers(rpcn_ticket(RPCN, account=0)) is (trust is Trust.LOG)
+    assert not client.caller.vouched
     assert server.bound is None
-    assert caught(caplog, "player.psn_account_not_bound")
+    [event] = caught(caplog, "player.psn_account_not_bound")
+    assert "names no account" in str(event)
+    # Not even if somebody wrote it into the database.
+    server.database.players.bind(client.caller.principal, "RPCN", "0")
+    assert client.registers(rpcn_ticket(RPCN, account=0)) is (trust is Trust.LOG)
+    assert not client.caller.vouched
+
+
+@with_log
+def test_who_is_no_stored_player_is_not_vouched_for(
+    server: Server, trust: Trust, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = Client(server, "Tracking")
+    assert client.caller.principal == 105
+    assert client.registers(rpcn_ticket(RPCN, "Tracking")) is (trust is Trust.LOG)
+    assert not client.caller.vouched
+    [event] = caught(caplog, "player.psn_account_not_bound")
+    assert "no player" in str(event)
+
+
+@with_log
+@pytest.mark.parametrize("account", ["1234", "5"])
+def test_who_was_bound_meanwhile_counts(
+    server: Server, trust: Trust, account: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """By another program, between the read and the write."""
+    bind = Players.bind
+
+    def late(self: Players, principal: int, issuer: str, number: str) -> bool:
+        assert bind(self, principal, "RPCN", account)
+        return bind(self, principal, issuer, number)
+
+    monkeypatch.setattr(Players, "bind", late)
+    client = Client(server, NAME)
+    same = account == "1234"
+    assert client.registers(rpcn_ticket(RPCN)) is (same or trust is Trust.LOG)
+    assert client.caller.vouched is same
+    assert server.bound == ("RPCN", account)
+
+
+@with_log
+def test_whose_account_was_taken_meanwhile_is_not_vouched_for(
+    server: Server, trust: Trust, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bind = Players.bind
+    other = Client(server, "testplayer2").caller.principal
+
+    def late(self: Players, principal: int, issuer: str, number: str) -> bool:
+        assert bind(self, other, issuer, number)
+        return bind(self, principal, issuer, number)
+
+    monkeypatch.setattr(Players, "bind", late)
+    client = Client(server, NAME)
+    assert client.registers(rpcn_ticket(RPCN)) is (trust is Trust.LOG)
+    assert not client.caller.vouched
+    assert server.bound is None
+
+
+@with_log
+@pytest.mark.parametrize("stored", ["", "statistics", "campaign", "account", "privileges"])
+@pytest.mark.parametrize("signer", ["RPCN", "Sony"])
+def test_the_first_binding_of_a_known_player_is_a_warning(
+    server: Server, caplog: pytest.LogCaptureFixture, stored: str, signer: str
+) -> None:
+    """Whoever comes first with the name gets what is stored under it."""
+    caplog.set_level(logging.INFO, "acb")
+    client = Client(server, NAME)
+    principal, database = client.caller.principal, server.database
+    if stored == "statistics":
+        database.statistics.record(principal, {(2, 1): 5})
+    elif stored == "campaign":
+        value = SinglePlayerValue(1, 2, "", 0.0, 0, 0)
+        database.statistics.record_single_player(principal, 1, [value])
+    elif stored == "account":
+        database.accounts.create(NewAccount(NAME, EMAIL, "invented1"), principal)
+    elif stored:
+        database.players.grant(principal, 1000)
+    ticket = rpcn_ticket(RPCN) if signer == "RPCN" else psn_ticket(SONY)
+    issuer = "RPCN" if signer == "RPCN" else PSN_ISSUER.hex()
+    for _ in range(2):
+        assert client.registers(ticket)
+        assert client.caller.vouched
+    assert server.bound == (issuer, "1234")
+    [bound] = caught(caplog, "player.psn_account_bound")
+    assert dict(bound.fields) == {"issuer": issuer}
+    warnings = caught(caplog, "player.known_player_bound")
+    assert len(warnings) == (1 if stored else 0)
+    for event in warnings:
+        assert event.who == client.caller.who
+        assert dict(event.fields) == {"issuer": issuer}
+        assert issuer in str(event)
+        assert "1234" not in str(event)
+
+
+# The title
+
+
+@with_log
+def test_a_ticket_for_another_title_binds_nobody(
+    server: Server, trust: Trust, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = Client(server, NAME)
+    assert client.registers(rpcn_ticket(RPCN, title=OTHER_TITLE)) is (trust is Trust.LOG)
+    assert not client.caller.vouched
+    assert server.bound is None
+    [event] = caught(caplog, "player.psn_ticket_of_another_title")
+    assert dict(event.fields) == {"title": OTHER_TITLE, "length": len(OTHER_TITLE)}
+    assert OTHER_TITLE in str(event)
+    assert "server.titles" in str(event)
+    assert client.registers(rpcn_ticket(RPCN, title=TITLE))
+    assert client.caller.vouched
+
+
+@with_log
+def test_the_title_is_logged_short_and_escaped(
+    server: Server, caplog: pytest.LogCaptureFixture
+) -> None:
+    fields = body_fields()
+    fields[8] = tlv(8, b"a\n\x1b[2J" + b"b" * 5000)
+    body = body_section(fields)
+    ticket = wrap(ticket_of(body, footer_section(b"RPCN", der(*RPCN.sign(body)))))
+    Client(server, NAME).registers(ticket)
+    [event] = caught(caplog, "player.psn_ticket_of_another_title")
+    assert event.fields["title"] == "a\n\x1b[2J" + "b" * 34
+    assert event.fields["length"] == 5006
+    assert str(event).isprintable()
+    assert len(str(event)) < 400
+
+
+# What of a refusal is logged
+
+
+def refusals(caplog: pytest.LogCaptureFixture) -> Counter[str]:
+    names = ("player.psn_", "player.no_psn", "player.refusals", "call.")
+    return Counter(event.name for event in caught(caplog) if event.name.startswith(names))
+
+
+def test_the_events_of_refused_registrations_are_limited(
+    server: Server, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, "acb")
+    client = Client(server, NAME)
+    forged = rpcn_ticket(rpcn_key())
+    foreign = rpcn_ticket(RPCN, "testplayer2")  # a valid one, which is INFO and then refused
+    caplog.clear()
+    for _ in range(10):
+        assert not client.registers(forged)
+        assert not client.registers(foreign)
+        assert client.is_refused(Register())
+    assert refusals(caplog) == {
+        "player.psn_ticket_checked": 4,
+        "player.psn_ticket_of_another": 2,
+        "player.no_psn_ticket": 1,
+        "call.refused": 5,
+    }
+    # Another address has its own limit, so that a flood hides nobody's reason.
+    caplog.clear()
+    other = Client(server, "testplayer3", "192.0.2.8")
+    assert not other.registers(rpcn_ticket(RPCN, "testplayer4"))
+    [event] = caught(caplog, "player.psn_ticket_of_another")
+    assert event.who == other.caller.who
+    # Who gets in is always logged, also from the address of the flood.
+    caplog.clear()
+    assert client.registers(rpcn_ticket(RPCN))
+    for name in "psn_ticket_checked", "psn_account_bound", "registered":
+        assert len(caught(caplog, f"player.{name}")) == 1
+    caplog.clear()
+    server.dispatcher.tick(time.monotonic() + 59)
+    assert not caught(caplog)
+    server.dispatcher.tick(time.monotonic() + 61)
+    [left_out] = caught(caplog)
+    assert (left_out.name, dict(left_out.fields)) == ("player.refusals_left_out", {"count": 25})
+    assert left_out.who == Who(address="192.0.2.7")
+    caplog.clear()
+    assert not client.registers(forged)
+    assert refusals(caplog) == {"player.psn_ticket_checked": 1, "call.refused": 1}
+
+
+def test_a_stop_tells_what_was_left_out(server: Server, caplog: pytest.LogCaptureFixture) -> None:
+    clients = [Client(server, NAME, f"192.0.2.{number}") for number in (7, 8, 9)]
+    for client, times in zip(clients, (6, 7, 5), strict=True):
+        for _ in range(times):
+            assert not client.registers(None)
+    server.dispatcher.close()
+    found = caught(caplog, "player.refusals_left_out")
+    assert [(e.who and e.who.address, e.fields["count"]) for e in found] == [
+        ("192.0.2.7", 1),
+        ("192.0.2.8", 2),
+    ]
+    server.dispatcher.close()
+    assert len(caught(caplog, "player.refusals_left_out")) == 2
+
+
+@pytest.mark.parametrize("trust", [Trust.LOG])
+def test_what_is_not_refused_is_not_limited(
+    server: Server, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = Client(server, NAME)
+    for _ in range(8):
+        assert client.registers(None)
+    assert len(caught(caplog, "player.no_psn_ticket")) == 8
 
 
 def test_a_registration_without_a_ticket_is_refused(
@@ -346,6 +572,20 @@ def test_a_binding_that_cannot_be_read_is_refused(
     assert event.fields["call"] == "RegisterEx"
 
 
+def test_a_known_reason_counts_also_while_nothing_can_be_written(tmp_path: Path) -> None:
+    file = tmp_path / "acb.sqlite"
+    server = Server(Trust.ENFORCE, tmp_path, file=file)
+    with closing(server.database), closing(sqlite3.connect(file, autocommit=True)) as other:
+        assert Client(server, NAME).registers(rpcn_ticket(RPCN))
+        second = Client(server, "testplayer2")
+        other.execute("BEGIN IMMEDIATE")
+        assert not second.registers(rpcn_ticket(RPCN, "testplayer2"))
+        assert not second.registers(rpcn_ticket(RPCN, "testplayer2", account=0))
+        assert not Client(server, "Tracking").registers(rpcn_ticket(RPCN, "Tracking"))
+        assert not second.caller.vouched
+        other.execute("ROLLBACK")
+
+
 def test_a_binding_that_cannot_be_written_keeps_nobody_out(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -400,6 +640,46 @@ def test_who_never_registers_can_do_nothing(
     forger.ask(ticket, RequestTicketReply)
     assert not owner.is_refused(result)
     assert not owner.is_refused(STATS)
+
+
+@pytest.mark.parametrize("trust", [Trust.LOG])
+def test_log_tells_of_who_never_registers(server: Server, caplog: pytest.LogCaptureFixture) -> None:
+    """Once for each connection, and the call is answered as with `off`."""
+    caplog.set_level(logging.DEBUG, "acb")
+    client = Client(server, NAME)
+    client.ask(RequestTicket(source_principal=0, target_principal=4096), RequestTicketReply)
+    assert not caught(caplog, "player.not_vouched_for")
+    for _ in range(3):
+        assert not client.is_refused(STATS)
+        assert not client.is_refused(GetAccount())
+    [event] = caught(caplog, "player.not_vouched_for")
+    assert event.who == client.caller.who
+    assert dict(event.fields) == {
+        "call": "ReadPlayerStats",
+        "protocol": STATS.protocol,
+        "method": STATS.method,
+        "size": len(STATS.encode()),
+        "refused": False,
+    }
+    assert len(caught(caplog, "call.answered")) >= 6
+    assert client.is_refused_raw(0x7E, 1)
+    assert len(caught(caplog, "call.unknown")) == 1
+    proven = Client(server, NAME)
+    assert proven.registers(rpcn_ticket(RPCN))
+    assert not proven.is_refused(STATS)
+    assert len(caught(caplog, "player.not_vouched_for")) == 1
+    for _ in range(12):
+        assert not Client(server, NAME).is_refused(STATS)
+    assert len(caught(caplog, "player.not_vouched_for")) == 10
+    server.dispatcher.close()
+    [left_out] = caught(caplog, "player.not_vouched_for_left_out")
+    assert dict(left_out.fields) == {"count": 3}
+
+
+@pytest.mark.parametrize("trust", [Trust.OFF])
+def test_off_does_not_tell_of_them(server: Server, caplog: pytest.LogCaptureFixture) -> None:
+    assert not Client(server, NAME).is_refused(STATS)
+    assert not caught(caplog, "player.not_vouched_for")
 
 
 def test_the_email_of_an_account_needs_a_verified_ticket(server: Server) -> None:

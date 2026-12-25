@@ -115,7 +115,7 @@ class Lobby:
                 matchmaking=self.matchmaking,
                 secure_server=SecureServer("192.0.2.10", 21031),
                 issue_ticket=lambda principal, name, target: b"a ticket",
-                checker=TicketChecker(Trust.OFF, Path(), None),
+                checker=TicketChecker(Trust.OFF, Path(), None, ()),
                 archives={},
                 privacy="",
                 starting_xp=1000,

@@ -118,7 +118,7 @@ def ticket_checker(config: Config) -> TicketChecker:
     rpcn_key = config.assets / "ticket_public.pem"
     psn_keys = None if config.data is None else config.data / "psn_keys"
     try:
-        return TicketChecker(Trust(config.ticket_trust), rpcn_key, psn_keys)
+        return TicketChecker(Trust(config.ticket_trust), rpcn_key, psn_keys, config.titles)
     except BadTicket as error:
         raise StartError(f"server.ticket_trust: {error}") from error
 
@@ -266,6 +266,7 @@ class App:
             run_megabytes=config.logging.run_megabytes,
             traffic_log=config.traffic_log,
             ticket_trust=config.ticket_trust,
+            titles=config.titles,
             fragment_pace_ms=config.fragment_pace_ms,
             peer_port_remap=config.peer_port_remap,
             starting_xp=config.starting_xp,
@@ -361,7 +362,7 @@ class App:
                 news=news,
                 project_legacy=config.project_legacy,
             ),
-            vouched_only=checker.trust is Trust.ENFORCE,
+            trust=checker.trust,
         )
         parts.callback(dispatcher.close)
         ports = []
@@ -483,7 +484,7 @@ async def _tick(ports: list[_Port], matchmaking: Matchmaking, dispatcher: Dispat
             matchmaking.tick()
         with _logged_errors("counting what the database refused"):
             tick_storage_failures(time.monotonic())
-        with _logged_errors("counting the calls of unproven players"):
+        with _logged_errors("counting the calls that were refused"):
             dispatcher.tick(time.monotonic())
 
 
