@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import io
+import os
 import sys
 from ipaddress import AddressValueError, IPv4Address
 from pathlib import Path
@@ -13,12 +14,19 @@ from acb.builds import v1_00
 from acb.capture import Call, Direction, Replay, read_capture
 from acb.check import ERROR, check
 from acb.config import ConfigError, load_config
+from acb.log import AREAS, LEVELS, Filter, NothingToShow, OutputClosed, show
 from acb.rmc import ErrorEnvelope, Protocol, ReplyEnvelope, RequestEnvelope
 from acb.sim import ScenarioFailed, ServerAddress, simulate
 
 
 def _number(text: str) -> int:
     return int(text, 0)
+
+
+def _text(text: str) -> str:
+    if not text:
+        raise argparse.ArgumentTypeError("it is empty")
+    return text
 
 
 def _share(text: str) -> float:
@@ -106,6 +114,19 @@ def _check(settings: Path | None) -> None:
     print("the server can start")
 
 
+def _logs(settings: Path | None, run: str, wanted: Filter, follow: bool) -> None:
+    def tell(text: str) -> None:
+        print(text, file=sys.stderr)
+
+    try:
+        show(load_config(settings).runs, run, wanted, sys.stdout, tell, follow=follow)
+    except OutputClosed:
+        # Python writes the rest at its exit, and would complain.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    except (ConfigError, NothingToShow, OSError) as error:
+        sys.exit(f"error: {error}")
+
+
 def _simulate(server: ServerAddress | None, loss: float, seed: int, players: int) -> None:
     try:
         asyncio.run(simulate(server, loss, seed, print, players=players))
@@ -162,6 +183,45 @@ def main(argv: list[str] | None = None) -> None:
         help="1 goes to the menu; 2 share a match, and a third looks at it from outside (default: "
         "%(default)s)",
     )
+    logs = commands.add_parser(
+        "logs",
+        parents=[settings],
+        help="show the log of a run, or only what you look for in it",
+        description="Show the event log of the newest run, as the console of the server shows it. "
+        "With several options, only what fits all of them. The log is private: it holds online IDs "
+        "and addresses.",
+    )
+    logs.add_argument("--run", type=_text, metavar="NAME", help="another run, by its folder's name")
+    logs.add_argument(
+        "--player",
+        type=_text,
+        metavar="NAME",
+        help="only this player: a name, in capitals or not, or a principal",
+    )
+    logs.add_argument("--connection", type=int, metavar="N", help="only this connection")
+    logs.add_argument("--session", type=int, metavar="N", help="only this session")
+    logs.add_argument(
+        "--area", action="append", choices=AREAS, help="only this area; may be given again"
+    )
+    logs.add_argument(
+        "--event",
+        action="append",
+        type=_text,
+        metavar="NAME",
+        help="only this event, such as session.left, or all of session; may be given again",
+    )
+    logs.add_argument(
+        "--level",
+        type=str.upper,
+        choices=[name for name in LEVELS if name != "OFF"],
+        default="DEBUG",
+        help="only events of this level and above",
+    )
+    logs.add_argument(
+        "--follow",
+        action="store_true",
+        help="go on with new events until Ctrl-C, and with a newer run unless --run is given",
+    )
     decode = commands.add_parser(
         "decode",
         help="list the calls in a capture, with their private contents",
@@ -181,6 +241,16 @@ def main(argv: list[str] | None = None) -> None:
             _check(arguments.config)
         case "simulate":
             _simulate(arguments.server, arguments.loss, arguments.seed, arguments.players)
+        case "logs":
+            wanted = Filter(
+                player=arguments.player or "",
+                connection=arguments.connection,
+                session=arguments.session,
+                areas=tuple(arguments.area or ()),
+                events=tuple(arguments.event or ()),
+                level=LEVELS[arguments.level],
+            )
+            _logs(arguments.config, arguments.run or "", wanted, arguments.follow)
         case "docs":
             _docs(arguments.check)
         case _:

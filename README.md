@@ -32,7 +32,11 @@ the package ([below](#the-python-package)), from the repository folder:
 .venv\Scripts\python -m acb serve      # runs the server until Ctrl-C
 .venv\Scripts\python -m acb simulate   # takes a simulated player to the menu, losing 20 % of datagrams
 .venv\Scripts\python -m acb simulate --players 2   # two simulated players share a match, a third looks on
+.venv\Scripts\python -m acb logs       # shows the log of the newest run; --follow goes on with new events
 ```
+
+[The log](docs/logging.md) has the options of `logs`, which find a player, a connection or a session, and
+every event by name.
 
 At 20 % loss a `simulate` run fails by chance about once in 1,300 runs, and with `--players 2`, where
 three players sign in, about once in 550. On a server given by `--server`, nobody else may have a public

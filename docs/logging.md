@@ -15,6 +15,49 @@ A running server writes each event to two outputs:
 The log holds online IDs and addresses, so it is private. Tickets, keys, passwords, tokens and codes
 are never in it, at any level. Of a call that can carry one, only the size is logged.
 
+## Looking into it
+
+From the repository folder, also while the server runs:
+
+```
+.venv\Scripts\python -m acb logs                                 # the newest run, as the console shows it
+.venv\Scripts\python -m acb logs --follow                        # and new events as they come, until Ctrl-C
+.venv\Scripts\python -m acb logs --player testplayer1 --level warning
+.venv\Scripts\python -m acb logs --run 2026-12-24-17-22-58 --session 1
+```
+
+| Option | Shows |
+|---|---|
+| `--run NAME` | Another run. `NAME` is that of its folder in `runs`, not a path |
+| `--player NAME` | The events about this player: a name, in capitals or not, or a principal |
+| `--connection N` | The events of this connection |
+| `--session N` | The events about this session, also those that have it in a list |
+| `--area AREA` | Only this area. May be given more than once |
+| `--event NAME` | Only this event. `session` stands for every `session.*`. May be given more than once |
+| `--level LEVEL` | This level and above |
+| `--follow` | Also what comes later |
+| `--config FILE` | The runs of the server with these settings, instead of `acb.toml` |
+
+With several options, only what fits all of them is shown. It can only show what the file got: for the
+events of `DEBUG`, set that under `[logging.file]` before the server starts.
+
+- **A player by name:** many events of sessions have only the principal. They are shown from the first
+  event on that has the name and the principal together, usually `player.signed_in`. Events in which
+  another player acts, such as a host who seats this one, belong to the other; `--session` shows both.
+- **Following:** when a newer run appears, the rest of the old one is shown, then
+  `a newer run has started: <name>`, and then the new one. A start that fails is a run too. To stay with
+  one run, name it with `--run`. Connections, sessions and principals are numbered anew in each run.
+- **Damaged lines**, such as the last one after a crash, are skipped, and their number is told at the end.
+  If the server is just writing a line, that one can count too. If parts of the log were deleted before
+  they could be read, it says so where they are missing.
+- Events go to the standard output, and everything else it says to the error output. If there is no run or
+  no event, the exit code is 1. With `--follow`, a run without events is waited for.
+- Runs of earlier versions have an `events.log`, which is plain text. The command says where it is; open it
+  in an editor.
+
+The command only reads, and the server can write and delete its files meanwhile. A part that the server
+deletes while the command still has to read it takes up space until then.
+
 ## Settings
 
 In `acb.toml`; [`acb.example.toml`](../acb.example.toml) has all of them with their defaults.
@@ -175,7 +218,7 @@ Each message of a game leaves exactly one event of the area `call`. In these, `b
 the message as hex, up to 512 bytes, and `body_cut` tells whether there was more. For a call that can
 carry a secret it is empty or missing.
 
-To follow one session, look for its number. Every event about one session has it as `session`, from
+To follow one session, use `--session` with its number. Every event about one session has it as `session`, from
 `session.created` to `session.ended`. `player.offline` can be about several, and has their numbers in
 `ended` and `left`; each session that a player leaves has its own `session.left` too. Many of these
 events have no connection and no name, only the `principal` of who acted. `player.signed_in` tells

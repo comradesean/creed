@@ -1,4 +1,7 @@
-"""Deletes the event logs of older runs, and nothing else. When in doubt, it keeps."""
+"""Finds the runs and the parts of their event logs, and deletes those of older runs.
+
+It deletes nothing else. When in doubt, it keeps.
+"""
 
 import os
 import re
@@ -20,6 +23,9 @@ _NUMBER = r"([2-9]|[1-9][0-9]+)"
 _RUN = re.compile(rf"([0-9]{{4}}(?:-[0-9]{{2}}){{5}})(?:-{_NUMBER})?")
 _PART = re.compile(rf"events(?:\.{_NUMBER})?\.jsonl")
 _RECORDING = ".acbcap"
+
+#: When a run started, and its number within that second.
+type Start = tuple[datetime, int]
 
 _events = EventLog("server")
 
@@ -65,18 +71,33 @@ def clean_up(runs: Path, keep: int, current: Path) -> int:
 
 def _older(runs: Path, current: Path) -> list[Path]:
     """The runs before `current`, the newest first."""
-    now = _start(current.name)
+    now = start_of(current.name)
     if now is None:
         return []
+    return runs_in(runs, lambda start: start < now)[::-1]
+
+
+def runs_in(runs: Path, wanted: Callable[[Start], bool] = lambda start: True) -> list[Path]:
+    """The folders of the runs whose start is wanted, the oldest first."""
     found = []
     for name in os.listdir(runs):
-        start = _start(name)
-        if start and start < now and _is_plain(runs / name, stat.S_ISDIR):
+        start = start_of(name)
+        if start and wanted(start) and is_folder(runs / name):
             found.append((start, runs / name))
-    return [path for _, path in sorted(found, reverse=True)]
+    return [path for _, path in sorted(found)]
 
 
-def _start(name: str) -> tuple[datetime, int] | None:
+def parts_in(folder: Path) -> list[tuple[int, Path]]:
+    """The parts of the event log in `folder` with their numbers, the oldest first."""
+    parts = []
+    for name in os.listdir(folder):
+        match = _PART.fullmatch(name)
+        if match and _is_plain(folder / name, stat.S_ISREG):
+            parts.append((int(match[1] or 1), folder / name))
+    return sorted(parts)
+
+
+def start_of(name: str) -> Start | None:
     """When the run of this name started, and its number within that second."""
     match = _RUN.fullmatch(name)
     if match is None:
@@ -89,23 +110,23 @@ def _start(name: str) -> tuple[datetime, int] | None:
 
 def _delete_events(folder: Path) -> bool:
     """Deletes the parts in `folder`, and `folder` if that was all. Returns whether it had any."""
-    names = os.listdir(folder)
-    if any(_RECORDING in name.lower() for name in names):
+    if any(_RECORDING in name.lower() for name in os.listdir(folder)):
         return False
-    parts = []
-    for name in names:
-        match = _PART.fullmatch(name)
-        if match and _is_plain(folder / name, stat.S_ISREG):
-            parts.append((int(match[1] or 1), folder / name))
+    parts = parts_in(folder)
     # A server that still runs has only its newest part open. As that comes first and cannot
     # be deleted, the others stay too.
-    for _, path in sorted(parts, reverse=True):
+    for _, path in reversed(parts):
         _refuse_if_written(path)
         path.unlink()
     if parts:
         with suppress(OSError):  # it is not empty
             folder.rmdir()
     return bool(parts)
+
+
+def is_folder(path: Path) -> bool:
+    """Whether it is a folder itself, and no link or junction to one."""
+    return _is_plain(path, stat.S_ISDIR)
 
 
 def _is_plain(path: Path, is_kind: Callable[[int], bool]) -> bool:
