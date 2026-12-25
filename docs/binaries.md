@@ -14,8 +14,15 @@ In `PS3_GAME/USRDIR/`, decrypted from their `.self` counterparts. Big-endian PPC
 | `UPlayBrowser.ppu.elf` | The Uplay overlay, spawned as a separate process. Speaks REST, not RMC. |
 
 **The `.elf` files are not in this repository, but decrypted copies do exist on the machine this is
-worked from** — a filesystem sweep on 2026-08-23 missed them and wrongly concluded otherwise for a few
-hours; that was a search failure, not an actual absence, and is not worth repeating. They are at
+worked from** — since 2026-12-25 the three of the disc build are in
+
+```
+F:\rpcs3\games\AC Brotherhood [BLUS30537]\PS3_GAME\USRDIR\
+```
+
+with the MD5s below. The folders under `rpcs3_testing` that the rest of this section names are gone, and
+so are the decrypted files of 01.05. The history: a filesystem sweep on 2026-08-23 missed them and wrongly concluded otherwise for a few
+hours; that was a search failure, not an actual absence, and is not worth repeating. They were at
 
 ```
 /mnt/f/rpcs3_testing/rpcs3-v0.0.41-19598-357b7d44_win64_msvc/games/AC Brotherhood [BLUS30537]/PS3_GAME/USRDIR/

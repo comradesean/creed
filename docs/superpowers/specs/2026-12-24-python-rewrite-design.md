@@ -305,7 +305,9 @@ Uplay moves into the same process, on one listener on port 80. What it must do i
 and `docs/accounts.md`:
 
 - the online configuration reply, with its exact spacing (the game scans for literal text)
-- the REST API that the overlay uses, including the session token in the base URL
+- the REST API that the overlay uses. The player is known by the token that `GetUserToken` gave the
+  overlay, which it sends in the header `Token` (found on 2026-12-25; before, the token was to be in the
+  base URL)
 - content files from `data/content`
 - credential edits stay off by default
 
@@ -340,7 +342,7 @@ are an error.
 - `[rpcs3]`: `peer_port_remap`, off by default as now
 - `[game]`: starting XP, sign-up units, granted privileges, cross-mode matchmaking
 - `[project_legacy]`: the Facebook link values
-- `[uplay]`: catalog, credential edits, session checking
+- `[uplay]`: credential edits
 
 Not carried over, because they were probes for research: fake sessions, the Uplay probe, upstream
 fetching, page substitution and variable patching. **[call]**
