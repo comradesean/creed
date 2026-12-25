@@ -59,7 +59,8 @@ _PRIVILEGES = {
 }
 
 _PASSWORD_RULES = {
-    AccountProblem.PASSWORD_FORMAT: "it needs a digit and something that is no digit",
+    AccountProblem.PASSWORD_FORMAT: "it must have a digit, something that is no digit, and at "
+    "most 16 characters",
     AccountProblem.NAME_IN_PASSWORD: "it must not hold the username",
 }
 

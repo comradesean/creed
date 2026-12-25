@@ -749,6 +749,18 @@ def test_a_form_is_stored_as_a_whole(editor: Shop, caplog: pytest.LogCaptureFixt
             "a password against the rules",
         ),
         (
+            {"FirstName": "Secret", "Password": "Secret-Secret-123"},
+            400,
+            "PasswordWrongFormat",
+            "a password against the rules",
+        ),
+        (
+            {"FirstName": "Secret", "Email": f"{'Secret' * 41}@example.com"},
+            400,
+            "InvalidParameter",
+            "no e-mail address",
+        ),
+        (
             {"FirstName": "Secret", "Password": ""},
             400,
             "PasswordWrongFormat",

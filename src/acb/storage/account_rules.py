@@ -7,6 +7,9 @@ from enum import Enum, auto
 
 from acb.storage.accounts import spelling_key
 
+_LONGEST_PASSWORD = 16  # where the field of the form ends
+_LONGEST_EMAIL = 254  # the longest that mail can be sent to
+
 
 class AccountProblem(Enum):
     NAME_FORMAT = auto()
@@ -27,10 +30,11 @@ def name_problems(username: str) -> list[AccountProblem]:
 
 
 def password_problems(password: str, username: str) -> list[AccountProblem]:
-    """What is wrong with a password for the account of this name."""
+    """What is wrong with a new password for the account of this name. Not for a sign-in: older
+    ones can be longer."""
     problems = []
     digits = sum(each in "0123456789" for each in password)
-    if digits in (0, len(password)):
+    if digits in (0, len(password)) or len(password) > _LONGEST_PASSWORD:
         problems.append(AccountProblem.PASSWORD_FORMAT)
     name = spelling_key(username)
     if name and name in spelling_key(password):
@@ -40,5 +44,11 @@ def password_problems(password: str, username: str) -> list[AccountProblem]:
 
 def email_problems(email: str) -> list[AccountProblem]:
     at, dot = email.rfind("@"), email.rfind(".")
-    wrong = len(email) < 5 or at < 1 or dot < 4 or dot < at or not email.isprintable()
-    return [AccountProblem.EMAIL_FORMAT] if wrong else []
+    right = (
+        5 <= len(email) <= _LONGEST_EMAIL
+        and at >= 1
+        and dot >= 4
+        and dot > at
+        and email.isprintable()
+    )
+    return [] if right else [AccountProblem.EMAIL_FORMAT]

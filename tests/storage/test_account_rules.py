@@ -38,6 +38,10 @@ def test_a_username(username: str, problems: list[AccountProblem]) -> None:
         ("12345678", [PASSWORD_FORMAT]),
         ("invented²", [PASSWORD_FORMAT]),  # no digit of the form
         ("", [PASSWORD_FORMAT]),
+        ("invented-secret1", []),  # sixteen
+        ("invented-sécret1", []),  # characters, not bytes
+        ("invented-secret12", [PASSWORD_FORMAT]),
+        ("x" * 17, [PASSWORD_FORMAT]),  # told once
         ("my-TESTplayer1", [NAME_IN_PASSWORD]),
         ("Élodie", [PASSWORD_FORMAT]),
     ],
@@ -56,6 +60,8 @@ def test_a_password_can_have_both_problems() -> None:
     [
         ("player1@example.com", []),
         ("a@bc.", []),
+        ("a" * 242 + "@example.com", []),  # 254
+        ("a" * 243 + "@example.com", [EMAIL_FORMAT]),
         ("a@b.", [EMAIL_FORMAT]),
         ("@abc.de", [EMAIL_FORMAT]),
         ("abcdefg.de", [EMAIL_FORMAT]),

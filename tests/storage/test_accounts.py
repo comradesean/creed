@@ -15,6 +15,7 @@ from acb.storage import (
     StorageError,
     hash_password,
     password_matches,
+    password_problems,
     spelling_key,
 )
 
@@ -168,6 +169,15 @@ def test_signing_in_by_email_or_name(database: Database, player: int, second: in
         assert accounts.sign_in(login, PASSWORD, second) == made
         assert accounts.of_player(second) == accounts.of_player(player) == made
         database._connection.execute("DELETE FROM account_links WHERE principal = ?", (second,))
+
+
+def test_a_password_from_before_the_limit_still_signs_in(database: Database, player: int) -> None:
+    """New ones have at most 16 characters."""
+    long = "invented-secret-of-old-1"
+    assert password_problems(long, NEW.username)
+    made = database.accounts.create(replace(NEW, password=long), player)
+    assert database.accounts.sign_in(NEW.username, long, player) == made
+    assert database.accounts.sign_in(NEW.username, long[:16], player) is None
 
 
 @pytest.mark.parametrize(

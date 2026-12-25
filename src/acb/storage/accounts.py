@@ -64,6 +64,7 @@ class Account:
     language: str = field(repr=False)
     opt_in: bool = field(repr=False)
     third_party_opt_in: bool = field(repr=False)
+    # Both names and the quote are text as the overlay's `escape` made it: a space is `%20`.
     first_name: str = field(repr=False)
     last_name: str = field(repr=False)
     gender: str = field(repr=False)

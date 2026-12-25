@@ -251,6 +251,7 @@ def test_a_new_password_unlocks_the_account(owner: Owner, typed: list[str]) -> N
         ([""], "digit"),
         (["no digits"], "digit"),
         (["123456"], "digit"),
+        (["invented-secret12"], "at most 16 characters"),
         ([f"X{FIRST.upper()}X"], "username"),
         (["secret 1\x16"], "Ctrl+V"),
         (["secret 1\u200b"], "Ctrl+V"),

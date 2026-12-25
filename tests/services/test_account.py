@@ -245,7 +245,10 @@ def test_a_birth_date_that_is_none_becomes_1_january_1980(lobby: Lobby, packed: 
         (form(password="12345678"), [2]),
         (form(password="invented\u0661"), [2]),  # a digit, but not one of the form
         (form(password=" 1"), []),
-        (form(password="my-TestPlayer1-word"), [7]),
+        (form(password="invented-sécret1"), []),  # sixteen characters
+        (form(password="invented-secret12"), [2]),
+        (form(email="a" * 243 + "@example.com"), [3]),
+        (form(password="my-TestPlayer1-w"), [7]),
         (form(username="Élodie", password="1e\u0301LODIE"), [7]),
         (form(username="ab", email="a", password="ab"), [0, 3, 2, 7]),
     ],

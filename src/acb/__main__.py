@@ -257,7 +257,8 @@ def _add_accounts(commands: _Commands, settings: argparse.ArgumentParser) -> Non
     password = accounts.add_parser(
         "set-password",
         parents=[settings],
-        help="ask for a new password for a Ubisoft account, which also unlocks it",
+        help="ask for a new password of at most 16 characters for a Ubisoft account, which also "
+        "unlocks it",
     )
     password.add_argument(
         "account", metavar="NAME", help="the account's username, e-mail address or number"

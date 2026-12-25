@@ -91,13 +91,15 @@ and trimming at registration but not at sign-in would lock out anyone who used o
 **The server's validation has to be a superset of the client's**, or a rejection appears out of nowhere
 on a field the player cannot see is wrong: username 3–15 bytes of UTF-8; e-mail at least 5 characters with
 the last `@` at index ≥1 and the last `.` at ≥4 and behind the `@`; password with at least one digit and
-one non-digit, and without the username in it. The field itself ends a password at 16 characters, and the
-server has no limit.
+one non-digit, at most 16 characters, and without the username in it. The field itself ends a password at
+16 characters. The server refuses a longer new one with code 2, and does so in the overlay and in
+`accounts set-password` too: whether the sign-in screen takes more is not known. At a sign-in it still takes an
+older password that is longer.
 
 The server refuses some things that the form may let through, so that it is harder to pass for another player
 or to block one: a username or an e-mail with a character that Python's `isprintable` refuses, such as a control
-character or a zero-width space (0 and 3), and a username with an `@` (0), as it could be somebody else's
-e-mail. Letters that look alike, and a few invisible characters that count as printable, are still let in. A country or language with such a character gets code 1.
+character or a zero-width space (0 and 3), an e-mail of more than 254 characters (3), and a username with an `@`
+(0), as it could be somebody else's e-mail. Letters that look alike, and a few invisible characters that count as printable, are still let in. A country or language with such a character gets code 1.
 
 All that is wrong with the form is told at once, in the order 0, 3, 2, 7. Only for a form without such a
 problem does the server look whether the name (8) or else the e-mail (10) is taken. Code 1 answers a call

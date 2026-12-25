@@ -70,7 +70,8 @@ Then it asks for the password twice, and shows nothing while you type. So it nee
 file or another program it stops. Never write the password behind the command, where it would stay in the
 history of the window.
 
-The rules are those of the game: at least one digit, something that is no digit, and not the username in it.
+The rules are those of the game: at least one digit, something that is no digit, at most 16 characters, and not
+the username in it. At a sign-in the server still takes an older password that is longer.
 Type it: pasting with Ctrl+V does not work there, and a password with a character that cannot be seen is refused.
 
 This also unlocks a locked account.
