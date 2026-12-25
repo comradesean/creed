@@ -867,12 +867,13 @@ def test_the_callers_own_identity_needs_no_database(menu: Menu) -> None:
 # The lobby
 
 
-def test_the_calls_with_nothing_to_tell(menu: Menu) -> None:
+def test_the_calls_with_nothing_to_tell(menu: Menu, caplog: pytest.LogCaptureFixture) -> None:
     assert menu.ask(SetLocaleCode(locale_code="en-US"), SetLocaleCodeReply).encode() == b""
     assert menu.ask(GetPrivileges(locale_code="en-US"), GetPrivilegesReply).privileges == []
     assert menu.ask(GetRewards(count=10, culture_name="en-US"), GetRewardsReply).rewards == []
     contacts = RetrieveGameSessionFromContact(session_type=1, names=["testplayer2"])
     assert menu.ask(contacts, RetrieveGameSessionFromContactReply).contacts == []
+    assert not caught(caplog, "call.unhandled")  # a crash gives some of the same empty lists
 
 
 def test_telemetry_is_wanted(menu: Menu) -> None:

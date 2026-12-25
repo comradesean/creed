@@ -45,6 +45,7 @@ from acb.services.dispatcher import (
     handles,
     log_storage_failed,
 )
+from acb.services.wire_text import to_wire
 from acb.storage import (
     Account,
     Database,
@@ -99,11 +100,6 @@ def privacy_statement(text: str) -> str:
     if len(statement) > _LONGEST_STATEMENT:
         raise ValueError(f"a privacy statement of {len(statement)} bytes is too long")
     return statement
-
-
-def to_wire(text: str) -> str:
-    """The bytes of UTF-8 go out as they are, as the Go server sent them."""
-    return text.encode().decode("latin-1")
 
 
 def _from_wire(text: str) -> str:

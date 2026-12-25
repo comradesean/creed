@@ -175,8 +175,8 @@ class Accounts:
     ) -> list[tuple[int, str]]:
         """Also unlocks a locked account. An empty password is a `ValueError`.
 
-        With `sign_out` it ends the links of all players to the account, and returns who they
-        were, as `signed_in` does.
+        Returns who was signed in to the account, as `signed_in` does. They stay so, unless
+        `sign_out` ends their links.
         """
         record = hash_password(password)  # before the lock, as it takes most of a second
         with self._connection.transaction():
@@ -184,11 +184,10 @@ class Accounts:
                 "UPDATE accounts SET password = ?, updated = ? WHERE account = ?",
                 (record, int(time.time()), account),
             )
-            if not sign_out:
-                return []
             players = self.signed_in(account)
-            self._connection.execute("DELETE FROM account_links WHERE account = ?", (account,))
-            return players
+            if sign_out:
+                self._connection.execute("DELETE FROM account_links WHERE account = ?", (account,))
+        return players
 
     def signed_in(self, account: int) -> list[tuple[int, str]]:
         """The number and the name of each player who is signed in to the account."""

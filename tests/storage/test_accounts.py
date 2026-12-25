@@ -266,13 +266,11 @@ def test_a_new_password_can_sign_everybody_out(
     accounts = database.accounts
     made = accounts.create(NEW, second)
     accounts.sign_in("testplayer1", PASSWORD, player)
-    assert accounts.signed_in(made.account) == [(player, "testplayer1"), (second, "testplayer2")]
-    accounts.set_password(made.account, "invented3")
+    both = [(player, "testplayer1"), (second, "testplayer2")]
+    assert accounts.signed_in(made.account) == both
+    assert accounts.set_password(made.account, "invented3") == both
     assert accounts.of_player(player) is not None
-    assert accounts.set_password(made.account, "invented4", sign_out=True) == [
-        (player, "testplayer1"),
-        (second, "testplayer2"),
-    ]
+    assert accounts.set_password(made.account, "invented4", sign_out=True) == both
     assert accounts.signed_in(made.account) == []
     assert accounts.set_password(made.account, "invented5", sign_out=True) == []
 

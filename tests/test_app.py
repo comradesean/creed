@@ -445,8 +445,6 @@ def test_a_psn_key_lies_beside_the_database(config: Config) -> None:
 def test_the_key_from_a_recording_lets_a_playstation_in(config: Config, tmp_path: Path) -> None:
     (config.assets / "ticket_public.pem").write_bytes(rpcn_key().pem)
     key = psn_key()
-    folders = []
-
     stranger = psn_key()
     stranger_issuer = bytes.fromhex("90a1b2c4")
     folders = []

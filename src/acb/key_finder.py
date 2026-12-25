@@ -8,6 +8,7 @@ key's number. Any other issuer is text from the client, and might be somebody's 
 """
 
 import re
+import sys
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -143,7 +144,7 @@ def _accounts(found: list[_Registration]) -> int:
 
 def _registrations(config: Config, recordings: Sequence[Path], say: Say) -> list[_Registration]:
     """The registrations with a ticket of Sony's for the game. It says how many there were, and
-    why the others do not count."""
+    why the others do not count. What cannot be read of a recording goes to standard error."""
     kept = []
     found: Counter[str] = Counter()
     opened = unread = 0
@@ -151,11 +152,11 @@ def _registrations(config: Config, recordings: Sequence[Path], say: Say) -> list
         try:
             capture = read_capture(path)
         except OSError as error:
-            say(f"{path}: {error.strerror}")
+            print(f"{path}: {error.strerror}", file=sys.stderr)
             continue
         opened += 1
         if capture.problem:
-            say(capture.problem)
+            print(capture.problem, file=sys.stderr)
         replay = Replay(capture.records)
         for call in replay:
             request = call.envelope

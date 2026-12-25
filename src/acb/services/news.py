@@ -25,9 +25,9 @@ from acb.messages.news import (
     NewsRecipient,
 )
 from acb.messages.ubi_news import GetNewsChannel, GetNewsChannelReply, NewsChannel
-from acb.services.account import to_wire
 from acb.services.caller import Caller
 from acb.services.dispatcher import Service, handles
+from acb.services.wire_text import to_wire
 
 _CHANNEL = NewsRecipient(id=2, recipient_type=2)  # type 2 is a gathering
 

@@ -27,9 +27,10 @@ from acb.messages.uplay_win import (
     SetActionsCompletedReply,
 )
 from acb.rmc import Reply, Request
-from acb.services.account import NewAccounts, to_wire
+from acb.services.account import NewAccounts
 from acb.services.caller import Caller
 from acb.services.dispatcher import CallRefused, Service, handles, log_storage_failed
+from acb.services.wire_text import to_wire
 from acb.storage import Database, StorageError
 
 _log = EventLog("account")

@@ -38,9 +38,10 @@ _MOST = 256  # rows or players, as for the multiplayer leaderboards
 
 
 class ChallengesService(Service):
-    # The game does not look at the reply to `SubmitStats`. The boards are not here: an empty one
-    # would show the player as first of one, but the game can tell that a call failed.
+    # The game does not look at the reply to `SubmitStats`.
     if_unreadable: ClassVar[Mapping[type[Request], Reply]] = {SubmitStats: SubmitStatsReply()}
+    # The boards are not here: an empty one would show the player as first of one, but the game can
+    # tell that a call failed.
     if_storage_fails = if_unreadable
 
     def __init__(self, database: Database) -> None:

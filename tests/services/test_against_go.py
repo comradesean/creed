@@ -8,7 +8,8 @@ LoginEx, Register and every account call but GetAccount have no captured reply.
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -16,6 +17,7 @@ from go_server import caller_of, differing_paths, dispatcher, is_call
 
 from acb.builds import v1_00
 from acb.capture import Call, Direction
+from acb.log import Event
 from acb.messages.authentication import Login, LoginReply, RequestTicket, RequestTicketReply
 from acb.messages.contacts import RetrieveGameSessionFromContact
 from acb.messages.game_info import GetFileListOnGameStorage, GetFileListOnGameStorageReply
@@ -132,6 +134,33 @@ CASES: list[tuple[str, type[Request], Callable[[Any], bool]]] = [
 ]
 
 
+class _Names(logging.Handler):
+    """Keeps the names of the events, and nothing that is in them."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.names: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        assert isinstance(record.msg, Event)
+        self.names.append(record.msg.name)
+
+
+@contextmanager
+def _only_names_logged() -> Iterator[list[str]]:
+    """The names of what is logged. pytest gets none of it: it shows what a failing test logged,
+    and that has names and addresses. Not a fixture, as pytest listens to every logger that does
+    not propagate when the test begins."""
+    log, handler = logging.getLogger("acb"), _Names()
+    log.propagate = False
+    log.addHandler(handler)
+    try:
+        yield handler.names
+    finally:
+        log.removeHandler(handler)
+        log.propagate = True
+
+
 def _newest(
     captured_files: list[Any], kind: type[Request], wanted: Callable[[Any], bool]
 ) -> tuple[Call, list[Call]]:
@@ -160,17 +189,16 @@ def _who(call: Call, others: list[Call]) -> Caller:
 )
 def test_a_reply_is_the_go_servers(
     captured_files: list[Any],
-    caplog: pytest.LogCaptureFixture,
     kind: type[Request],
     wanted: Callable[[Any], bool],
 ) -> None:
-    # pytest shows what a failing test logged, and that has names and addresses.
-    caplog.set_level(logging.CRITICAL + 1, "acb")
     call, others = _newest(captured_files, kind, wanted)
     assert call.request is not None
     assert isinstance(call.envelope, ReplyEnvelope)
-    answer = dispatcher(Database(None)).answer(call.request.encode(), _who(call, others))
+    with _only_names_logged() as events:
+        answer = dispatcher(Database(None)).answer(call.request.encode(), _who(call, others))
     assert answer is not None
+    assert "call.unhandled" not in events  # a crash gives some calls an empty list
     ours = decode_envelope(answer)
     assert isinstance(ours, ReplyEnvelope)
     assert ours.call_id == call.request.call_id

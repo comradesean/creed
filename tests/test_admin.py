@@ -38,7 +38,14 @@ from acb.messages.uplay_win import GetRewards, GetRewardsReply
 from acb.sim import scenario
 from acb.sim.client import Refused
 from acb.sim.link import LossyLink
-from acb.storage import Database, NewAccount, OwnedReward, passwords
+from acb.storage import (
+    Accounts,
+    Database,
+    NewAccount,
+    OwnedReward,
+    StorageError,
+    passwords,
+)
 from acb.wire import AnyValue
 
 CATALOG = """{"actions": [], "rewards": [
@@ -310,6 +317,27 @@ def test_a_failed_sign_out_leaves_the_old_password(owner: Owner, typed: list[str
     typed += [NEW, NEW]
     assert "disk full" in owner.error("accounts", "set-password", FIRST, "--sign-out")
     assert owner.can_sign_in(FIRST, OLD)
+
+
+@pytest.mark.parametrize("option", [[], ["--sign-out"]], ids=["", "sign-out"])
+def test_who_stays_signed_in_is_read_before_the_password_is_kept(
+    owner: Owner, typed: list[str], monkeypatch: pytest.MonkeyPatch, option: list[str]
+) -> None:
+    """If that fails, the command says that nothing was changed, and so it has to be."""
+    signed_in, asked = Accounts.signed_in, []
+
+    def failing(self: Accounts, account: int) -> list[tuple[int, str]]:
+        asked.append(account)
+        if len(asked) == 2:  # the first is before the password is asked for
+            raise StorageError("disk I/O error")
+        return signed_in(self, account)
+
+    monkeypatch.setattr(Accounts, "signed_in", failing)
+    typed += [NEW, NEW]
+    line = owner.error("accounts", "set-password", FIRST, *option)
+    assert "disk I/O error" in line
+    assert "nothing was changed" in line
+    assert len(asked) == 2
 
 
 def test_nobody_is_signed_out_whom_the_game_would_not_let_in_again(

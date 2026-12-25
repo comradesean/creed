@@ -783,12 +783,15 @@ def test_a_server_that_writes_all_the_time(
     # The server may be some events ahead, but not so many that parts go before they are seen.
     ahead = threading.Semaphore(12)
     sink = FileSink(runs / RUN, 5 * 5 * 150)  # five or so in each part
+    # Of a run without an event the viewer says so, which is right, but not what this is about.
+    begun = threading.Event()
 
     def serve() -> None:
         for number in range(last + 1):
             if not ahead.acquire(timeout=LONG):
                 return
             sink.write(numbered(number))
+            begun.set()
 
     def shown(line: str) -> None:
         ahead.release()
@@ -798,6 +801,7 @@ def test_a_server_that_writes_all_the_time(
     view.out.then = shown
     server = threading.Thread(target=serve)
     server.start()
+    assert begun.wait(LONG)
     show(runs, "", Filter(), view.out, view.told.append, follow=True, wait=lambda: None)
     server.join(LONG)
     sink.close()

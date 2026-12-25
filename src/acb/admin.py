@@ -129,22 +129,21 @@ def set_password(config: Config, login: str, say: Say, *, sign_out: bool = False
             raise CommandFailed(f"this password will not do: {reasons}. Nothing was changed")
         if _asked("The same again: ") != password:
             raise CommandFailed("the two were not the same, so nothing was changed")
-        signed_out = database.accounts.set_password(account.account, password, sign_out=sign_out)
-        # Again, as the owner may have taken a while.
-        staying = database.accounts.signed_in(account.account)
+        # Who it is now, as the owner may have taken a while.
+        signed_in = database.accounts.set_password(account.account, password, sign_out=sign_out)
     unlocked = ", which is no longer locked" if account.locked else ""
     say(f"The new password is set for {named}{unlocked}.")
-    if signed_out:
+    if sign_out and signed_in:
         say(
             "Until they sign in again, they earn no units and have no rewards. Signed out: "
-            f"{_players(signed_out)}."
+            f"{_players(signed_in)}."
         )
     elif sign_out:
         say("Nobody was signed in to it.")
-    elif staying:
+    elif signed_in:
         say(
             "Whoever is signed in stays so, also after a restart; --sign-out would end that. "
-            f"Still signed in: {_players(staying)}."
+            f"Still signed in: {_players(signed_in)}."
         )
 
 
