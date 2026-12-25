@@ -421,17 +421,24 @@ class _RequestHandler(BaseHTTPRequestHandler):
         self._respond(Response(code))
 
     def _respond(self, response: Response) -> None:
-        """The last byte waits for the log: so that has the answer before the client can act on
-        it, and never as a whole one if it was cut off."""
-        answer = self._head(response) + response.body
-        sent = self._send(answer[:-1])
-        if sent < len(answer) - 1:
+        """The last byte waits for the log, so that has the answer before the client can act on it.
+        If only this byte cannot be sent, the log has a whole answer that the client did not get.
+
+        The body is never copied: many clients may take a large one slowly.
+        """
+        head, body = memoryview(self._head(response)), memoryview(response.body)
+        size = len(head) + len(body)
+        if body:
+            sent = self._send(head, body[:-1])
+        else:
+            sent = self._send(head[:-1])
+        if sent < size - 1:
             if self.server.may_log(logging.INFO):
-                self._log_cut_off(response, sent, len(answer))
+                self._log_cut_off(response, sent, size)
             return
         if self.server.may_log(logging.INFO):
             self._log_request(response)
-        self._send(answer[-1:])
+        self._send((body or head)[-1:])
 
     def _head(self, response: Response) -> bytes:
         head = BytesIO()
@@ -445,27 +452,31 @@ class _RequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         return head.getvalue()
 
-    def _send(self, data: bytes) -> int:
-        """How much of it was taken. Less than all if the client is gone or too slow, or if the
-        server stops and the client does not take the next piece at once."""
+    def _send(self, *parts: memoryview) -> int:
+        """How many bytes of them were taken. Less than all if the client is gone or too slow, or
+        if the server stops and the client does not take the next piece at once."""
         end = time.monotonic() + _ANSWER_LIMIT
         progress = time.monotonic()
-        left = memoryview(data)
+        sent = 0
         try:
             self.connection.settimeout(_LOOK_UP)
-            while left:
-                try:
-                    left = left[self.connection.send(left[:_PIECE]) :]
-                    progress = time.monotonic()
-                except TimeoutError:
-                    pass
-                now = time.monotonic()
-                # After a try, so that who waits for a small answer still gets it at a stop.
-                if self.server.stopping or now >= min(end, progress + _TIME_LIMIT):
-                    break
+            for left in parts:
+                while left:
+                    try:
+                        taken = self.connection.send(left[:_PIECE])
+                        left = left[taken:]
+                        sent += taken
+                        progress = time.monotonic()
+                    except TimeoutError:
+                        pass
+                    now = time.monotonic()
+                    # After a try of each part, so that who waits for a small answer still gets it
+                    # at a stop.
+                    if left and (self.server.stopping or now >= min(end, progress + _TIME_LIMIT)):
+                        return sent
         except OSError:
             pass
-        return len(data) - len(left)
+        return sent
 
     def _log_cut_off(self, response: Response, sent: int, size: int) -> None:
         _log.info(

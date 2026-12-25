@@ -6,6 +6,7 @@ import socket
 import sys
 import threading
 import time
+import tracemalloc
 from collections.abc import Buffer, Callable, Iterator
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -615,11 +616,44 @@ def test_stop_does_not_wait_for_a_stalled_download(
     check_cut_off(one_event(caplog))
 
 
+def test_many_slow_readers_share_one_answer(server: HttpListener) -> None:
+    """Each waits with a part of it. No copy is made for any of them."""
+    large = bytes(2_000_000)
+    server._server.routes = {"/large": lambda request: Response(200, large)}
+    clients = [socket.socket() for _ in range(20)]
+    tracemalloc.start()
+    try:
+        for client in clients:
+            client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            client.settimeout(5)
+            client.connect(("127.0.0.1", server.port))
+            client.sendall(b"GET /large HTTP/1.1\r\n\r\n")
+        for client in clients:
+            assert client.recv(1000)
+        _, most = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+        for client in clients:
+            client.close()
+    assert most < len(large)
+
+
+@pytest.mark.parametrize("body", [BODY, b"x", b""])
+def test_a_stop_during_a_request_leaves_its_answer_whole(server: HttpListener, body: bytes) -> None:
+    def last(request: WebRequest) -> Response:
+        server._server.stopping = True
+        return Response(503, body)
+
+    server._server.routes = {PATH: last}
+    assert ask(server, PATH) == (503, None, body)
+
+
+@pytest.mark.parametrize(("path", "body"), [(PATH, BODY), ("/kept/", b"")])
 def test_an_answer_is_logged_before_the_client_has_all_of_it(
-    server: HttpListener, caplog: pytest.LogCaptureFixture
+    server: HttpListener, caplog: pytest.LogCaptureFixture, path: str, body: bytes
 ) -> None:
     for number in range(1, 50):
-        assert ask(server, PATH)[2] == BODY
+        assert ask(server, path)[2] == body
         assert len(caught(caplog, "web.request")) == number
 
 
