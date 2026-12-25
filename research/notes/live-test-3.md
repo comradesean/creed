@@ -30,6 +30,23 @@ Lines of the log below are from simulated players on a real server. `...` stands
 **Parts 1 to 3 belong together** and fit into one evening with one console. The others can be done at any later time,
 but do part 5 only after the players you know have been in the game once.
 
+**The settings change from part to part.** Each part says what to change. This table is for a look at `acb.toml` before
+you start a part, above all on another evening:
+
+| Part | `ticket_trust` | `traffic_log` | `address` | Also |
+|---|---|---|---|---|
+| 1, 2, 3 | `"log"` | `false`, or not there | As in the [preparation](#preparation) | |
+| 4 | `"log"` | `false` while you sign in, then `true` for the matches, and `false` at the end | This PC's network address | `peer_port_remap = true` for two RPCS3 |
+| 5 | `"log"` at first, then `"enforce"`, and `"log"` at the end | `false`, or not there | The one your consoles use | For the match with a second console: the settings and the patch of part 4 |
+| 6 | `"log"` | `false` while you sign in, then `true`, and `false` at the end | This PC's network address | |
+| 7 | `"log"` | `false`, or not there | The one your console uses | |
+| 8 | `"log"` | `false`, or not there | The one your console uses | `[project_legacy]`, only for this part |
+
+- A change of `acb.toml` counts only after the next start of the server.
+- **`address` must be the same as in the IP swap list of every RPCS3**, and as what the DNS server of a PS3 gives. Once
+  a console uses this PC's network address, leave that address in `acb.toml` until [the end](#at-the-end).
+- `sign_in_screen = false` stays in all parts, if you needed it in part 2.
+
 ## Known limits for this test
 
 - The Uplay overlay, with its shop, does not work. Units can only be seen with a command.
@@ -60,8 +77,8 @@ but do part 5 only after the players you know have been in the game once.
    Copy-Item acb.toml runs\acb.toml.before-test-3
    ```
 
-5. Replace what is in `acb.toml` (`notepad acb.toml`) by this. If RPCS3 runs on another PC, put the address of
-   this one there, as in [live test 1](live-test-1.md#if-the-address-is-not-127001).
+5. Replace what is in `acb.toml` (`notepad acb.toml`) by this. If RPCS3 runs on another PC, or a real PS3 plays, put
+   the address of this PC there, as in [live test 1](live-test-1.md#if-the-address-is-not-127001).
    If live test 1 ended with a `fragment_pace_ms` of its own, add that line under `[server]` too:
 
    ```toml
@@ -80,11 +97,11 @@ but do part 5 only after the players you know have been in the game once.
    Python server and move the file away:
 
    ```powershell
-   New-Item -ItemType Directory data\before-test-3
-   Move-Item data\acb.sqlite* data\before-test-3
+   if (New-Item -ItemType Directory data\before-test-3) { Move-Item data\acb.sqlite* data\before-test-3 }
    ```
 
-   What was played on the Python server until now is then only in that folder.
+   What was played on the Python server until now is then only in that folder. If it says that the folder exists,
+   nothing was moved: take another name for the folder, in both places.
 
 **In every part, before RPCS3 or the game in it is started again, copy its log** if something went wrong:
 `log\RPCS3.log` in the folder of RPCS3, into the newest folder in `runs`. A start overwrites it.
@@ -191,7 +208,7 @@ one. The server from part 1 still runs.
 
 4. Start the server and the game again. Does it reach the multiplayer menu now?
 5. Send: the screen, the folder in `runs` from before the restart, and whether the menu came with this setting.
-   Leave the setting there for the other parts, also in the settings of part 4.
+   Leave the setting there for the other parts, also in the settings of parts 4 and 6.
 6. **Skip the rest of part 2.** The new player has no Ubisoft account now, so `set-password --sign-out` is refused.
    Part 3 says what to do instead there.
 
@@ -292,38 +309,18 @@ means "add this to what there is", and the server does so.
 
 ### Before the matches
 
-Do this before step 2 of live test 2, which starts the server.
+Do this before step 2 of live test 2, which starts the server. If you have not done the [preparation](#preparation) of
+this guide yet, do it first.
 
-1. **Both players sign in to their Ubisoft accounts now, while nothing is recorded.** Start the server with the
-   settings of the [preparation](#preparation), but with the address that you found for live test 2, as the second
-   console cannot reach `127.0.0.1`. Set up both consoles as in step 1 there, and open multiplayer once on each. If the
-   game shows its screen to sign in, use it. Then see:
-
-   ```powershell
-   .venv\Scripts\python.exe -m acb accounts list
-   ```
-
-   Behind each of the two names there must be a number under `ACCOUNT`, not `none`. With `sign_in_screen = false` it
-   may be `none`, as the game does not ask then.
-2. Quit the game on both. Press Ctrl-C in the server's window, and wait for `server stopped`.
-3. **Copy the players**, as a wrong total would stay for good. Do this once, before the first match:
-
-   ```powershell
-   New-Item -ItemType Directory data\before-part-4
-   Copy-Item data\acb.sqlite* data\before-part-4
-   ```
-
-   If the first command says that the folder exists, there is a copy from an earlier try. Do not type the second then.
-   Take another name for the folder in both, and remember it.
-4. In step 2.2 of live test 2, use these settings in place of the ones there. The address is the one that you found
-   for live test 2. A `fragment_pace_ms` of yours goes under `[server]` again:
+1. Stop the server if it runs. **Replace what is in `acb.toml` by this.** The address is the one that you found for live
+   test 2. A `fragment_pace_ms` of yours goes under `[server]` again:
 
    ```toml
    [server]
    # This PC's address on the network. REPLACE IT.
    address = "192.0.2.10"
-   # Live test 2 needs the recording. The file holds tickets: never share it.
-   traffic_log = true
+   # The recording. It stays off until both players have signed in.
+   traffic_log = false
    ticket_trust = "log"
 
    [rpcs3]
@@ -338,8 +335,41 @@ Do this before step 2 of live test 2, which starts the server.
    # sign_in_screen = false
    ```
 
-5. **From now on type nothing on a screen to sign in.** If one comes all the same, quit the game, stop the server, set
-   `traffic_log = false` and do 1 and 2 again. Then set it back to `true`.
+2. **Both players sign in to their Ubisoft accounts now, while nothing is recorded.** Set up both consoles as in step 1
+   of live test 2. Start the server:
+
+   ```powershell
+   .venv\Scripts\python.exe -m acb serve
+   ```
+
+   Open multiplayer once on each console. If the game shows its screen to sign in, use it. Then type in a second
+   PowerShell window:
+
+   ```powershell
+   .venv\Scripts\python.exe -m acb accounts list
+   ```
+
+   Behind each of the two names there must be a number under `ACCOUNT`, not `none`. With `sign_in_screen = false` it
+   may be `none`, as the game does not ask then.
+3. Quit the game on both. Press Ctrl-C in the server's window, and wait for `server stopped`.
+4. **Copy the players**, as a wrong total would stay for good. Do it before the first match:
+
+   ```powershell
+   if (New-Item -ItemType Directory data\before-part-4) { Copy-Item data\acb.sqlite* data\before-part-4 }
+   Get-ChildItem data\before-part-4
+   ```
+
+   The list must have `acb.sqlite`. If the first command says that the folder exists, there is a copy from an earlier
+   try, and nothing was copied now. Then type both again with another name for the folder, in all three places, such as
+   `before-part-4b`. **Write the name down.**
+5. Set `traffic_log = true` in `acb.toml`: live test 2 needs the recording. The file holds tickets, so never share it.
+   **You have the settings for both guides now. Leave out steps 2.1 and 2.2 of live test 2** and go on with its step 2.3.
+6. **From now on type nothing on a screen to sign in.** If one comes all the same, quit the game on both, stop the
+   server and set `traffic_log = false`. Then:
+   - **No match was played yet:** do 2 to 5 again. The first copy does not have the account that you make now, so 4
+     needs a new copy, with another name for the folder. The new one counts from then on.
+   - **A match was played already:** do 2, 3 and 5 again, but not 4. The copy from before the match is the one that
+     counts. If you ever go back to it, that player has to sign in once more.
 
 ### The matches
 
@@ -361,8 +391,10 @@ Do this before step 2 of live test 2, which starts the server.
    .venv\Scripts\python.exe -m acb logs --event statistics.stored --run "<date and time>"
    ```
 
-8. When live test 2 is over too, put the settings of the [preparation](#preparation) back for the other parts, without
-   `traffic_log`. Keep `[accounts]` if you needed it.
+8. When live test 2 is over too, stop the server and set `traffic_log = false` in `acb.toml`. **Change nothing else.**
+   Both consoles use the network address now, and the match of part 5 needs `peer_port_remap` and the patch for two
+   players. So **leave out steps 8.5 and 8.6 of live test 2**, which take them away. [At the end](#at-the-end) of this
+   guide has them.
 
 **You should see:** one line for each player and match.
 
@@ -386,22 +418,43 @@ Do this before step 2 of live test 2, which starts the server.
 ### If the totals are wrong
 
 Go back to the players as they were before the matches. What came after the copy is lost for them, but stays in a
-folder for us to look at. Stop the server first, and use your own name for `before-part-4` if you took another:
+folder for us to look at.
 
-```powershell
-New-Item -ItemType Directory data\after-part-4
-Move-Item data\acb.sqlite* data\after-part-4
-Copy-Item data\before-part-4\acb.sqlite* data
-```
+1. Quit the game on both, press Ctrl-C in the server's window, and wait for `server stopped`.
+2. Type these four. In the first line put the name of your copy, if it is another one:
+
+   ```powershell
+   $copy = "before-part-4"
+   $away = "after-part-4"
+   if (New-Item -ItemType Directory "data\$away") { Move-Item data\acb.sqlite* "data\$away" }
+   if (Test-Path data\acb.sqlite*) { "NOT DONE: nothing was copied" } else { Copy-Item "data\$copy\acb.sqlite*" data }
+   ```
+
+3. **If `NOT DONE` comes,** the players of now are still in their place, and the copy was not used. Either the server
+   still runs: stop it. Or the folder was there from an earlier time. In both cases type all four again, with another
+   name in the second line, such as `after-part-4b`.
+4. See that the file is there. This must print `True`:
+
+   ```powershell
+   Test-Path data\acb.sqlite
+   ```
+
+   If it prints `False`, the name in the first line was wrong. Type the first and the last of the four again, with the
+   right one. Do not start the server before.
 
 Start the server again. The menu should show the experience from before the first match. Play no more matches until we
-have looked at it. Later, when nobody needs the two folders, delete them by hand in Explorer: they hold e-mail
+have looked at it. Later, when nobody needs the folders, delete them by hand in Explorer: they hold e-mail
 addresses and password hashes.
 
 ## Part 5: Strict mode
 
 With `enforce` only who has a valid ticket for a name gets in. [Strict mode](../../docs/authentication.md#strict-mode)
 explains it. **You need** RPCS3 with RPCN. A real PS3 cannot get in before part 6 is done.
+
+**The settings:** `ticket_trust = "log"`, and `traffic_log = false` or no such line. For the match of step 6 you need a
+second console too, the settings of [part 4](#before-the-matches) with `traffic_log = false`, and on two RPCS3 the patch
+for two players ([live test 2](live-test-2.md#1-set-up-both-consoles), steps 1.4 and 1.5). If part 4 was the last part
+you did, all of that is there. After a change start the server again.
 
 **Do, still with `ticket_trust = "log"`:**
 
@@ -413,7 +466,7 @@ explains it. **You need** RPCS3 with RPCN. A real PS3 cannot get in before part 
 
    The names of the folders come, and under each the warnings of that run. **Harmless** is
    `is offline, silent: sessions ended: ...`, also with another reason in place of `silent`: a player dropped out of a
-   match or a lobby, which has nothing to do with tickets. Other lines matter, see 3. A run from before the test had
+   match or a lobby, which has nothing to do with tickets. For every other line see 3. A run from before the test had
    `ticket_trust` at `off` and tells nothing. A folder without a log gives an `error:` line, which does not matter
    here.
 2. See who is bound:
@@ -424,10 +477,24 @@ explains it. **You need** RPCS3 with RPCN. A real PS3 cannot get in before part 
 
    **Every player you know must have `RPCN` under `BOUND TO`.** Whoever has `not bound` starts the game once and goes
    to the multiplayer menu, still with `log`.
-3. Two warnings of step 1 need a look before you go on. `before its first valid PSN ticket` comes once for a player
-   who had something here and was bound only now. After an import that is normal: ask whether it was them. `of another
-   account` means somebody else with the same name, or a new RPCN account. Read [who came
-   first](../../docs/players-and-accounts.md#somebody-else-with-the-same-name-came-first).
+3. Look up each other warning of step 1 here. With any but the first, `enforce` would not have let that player in:
+
+   | The line has | What it means | What to do before you go on |
+   |---|---|---|
+   | `before its first valid PSN ticket` | A player who had something here was bound only now. It comes once, and after an import it is normal | Ask whether it was them. If not, see [who came first](../../docs/players-and-accounts.md#somebody-else-with-the-same-name-came-first) |
+   | `of another account than the player is bound to` | Somebody else with the same name, or the same player with a new RPCN account | [Who came first](../../docs/players-and-accounts.md#somebody-else-with-the-same-name-came-first) |
+   | `cannot be bound to this player` | Mostly a changed online ID: the line names the player who has the account | [A changed online ID](../../docs/players-and-accounts.md#a-player-changed-their-online-id) |
+   | `registers without a PSN ticket` | The console was not signed in to RPCN | In RPCS3 set the PSN status to `RPCN`, sign in, and start the game again |
+   | `the PSN ticket is expired` | The clock of this PC is wrong, or the ticket was older than 15 minutes | Set the clock of Windows, and start the game again |
+   | `the PSN ticket is for the title` | Another edition of the game. The line has its ID | If it is your own game, put the ID beside the other under `[server]`: `titles = ["UP0001-BLUS30537_00", "THE ID IN THE LINE"]` |
+   | `the PSN ticket is for another name` | The console signed in under one name and has the ticket of another | Quit the game, sign in to RPCN again, and start the game |
+   | `PSN ticket signature: foreign_issuer` | A real PS3, whose key is not known yet | Do part 6 first. Until then `enforce` keeps this player out |
+   | `PSN ticket signature:` with another word, `cannot be read` or `no player can have its name` | A damaged or a forged ticket | Send the line without the name, and stay with `log` |
+   | `no PSN ticket has proved who it is` | A call from a console that did not register with a valid ticket. It mostly comes after one of the lines above, with the same name | Do what that line needs. If there is none, send the line without the name, and stay with `log` |
+   | Anything else | | Send it without the name |
+
+   A warning from an old run does not matter any more if the newest run with that player has none, but for the first
+   three.
 
 **Then:**
 
@@ -440,6 +507,8 @@ explains it. **You need** RPCS3 with RPCN. A real PS3 cannot get in before part 
 
 5. Start the game on the same console as before, and open multiplayer. Wait there for two minutes.
 6. If you have a second console, play a match.
+7. Quit the game and stop the server. **Set `ticket_trust` back to `"log"`** for the other parts. If all went well, you
+   can have `enforce` for good [at the end](#at-the-end).
 
 **You should see:** the multiplayer menu as always, and for your name:
 
@@ -449,21 +518,84 @@ explains it. **You need** RPCS3 with RPCN. A real PS3 cannot get in before part 
 
 **If not:** `.venv\Scripts\python.exe -m acb logs --area player --level warning` tells why. Is the clock of this PC
 right? A ticket is good for 15 minutes. Send the text of the warning without the name, and what the game showed. Then
-set `ticket_trust` back to `"log"` and restart the server: everybody can play again.
+do step 7 and start the server: everybody can play again.
 
 ## Part 6: A real PS3
 
-**Only with a real PS3 that is signed in to Sony's PSN.** Skip it otherwise.
+**Only with a real PS3 that is signed in to Sony's PSN.** Skip it otherwise. Nobody else may play meanwhile.
 
-**Do:** the steps in [Finding the key for this game](../../docs/authentication.md#finding-the-key-for-this-game).
+If this is the only part you do, do steps 2, 3 and 4 of the [preparation](#preparation) first.
 
-They turn the recording on. **Sign in to the Ubisoft account before that**, with `traffic_log = false`, and type
-nothing on a screen to sign in while it is on.
+**First sign in, while nothing is recorded:**
 
-**You should see** that the command says where the key is now.
+1. Find this PC's address: type `ipconfig` and note the "IPv4 Address" of your network. A PS3 cannot reach
+   `127.0.0.1`, so it needs this one. Below it is `192.0.2.10`, which is only an example.
+2. The PS3 has no IP swap list. In its network settings choose a DNS server that gives this address for
+   `onlineconfigservice.ubi.com`. If it played on this server before, that is done.
+3. Stop the server if it runs. Replace what is in `acb.toml` by this. A `fragment_pace_ms` of yours goes under
+   `[server]` again:
 
-**If not,** send which of its messages came. It prints no names. **The recording that it needs is the most private
-file of all:** it holds tickets. Never send it, and set `traffic_log` back to `false` afterwards.
+   ```toml
+   [server]
+   # This PC's address on the network. REPLACE IT.
+   address = "192.0.2.10"
+   # Lets the PS3 in, also without the key. With "enforce" it could not sign in.
+   ticket_trust = "log"
+   # The recording. It stays off until the player has signed in.
+   traffic_log = false
+
+   [logging.file]
+   default = "DEBUG"
+
+   # Only if you needed it in part 2, or the game gets stuck at its screen to sign in:
+   # take the # away from both lines.
+   # [accounts]
+   # sign_in_screen = false
+   ```
+
+4. Check, and start the server. If Windows asks, allow Python on private networks:
+
+   ```powershell
+   .venv\Scripts\python.exe -m acb check
+   .venv\Scripts\python.exe -m acb serve
+   ```
+
+5. Start the game on the PS3 and open multiplayer. If the game shows its screen to sign in or to make an account, use
+   it. [Part 2](#part-2-a-new-player) has the rules for the name and the password. Go on when you are at the multiplayer
+   menu.
+6. Quit the game. Press Ctrl-C in the server's window, and wait for `server stopped`.
+
+**Then the recording:**
+
+7. Set `traffic_log = true` in `acb.toml` and start the server again. **From now on type nothing on a screen to sign
+   in.** If one comes, quit the game, stop the server, set `traffic_log = false` and do 4 to 6 again.
+8. Start the game, open multiplayer up to its menu, and quit the game. **Do that twice:** one ticket is not enough. Then
+   press Ctrl-C in the server's window, wait for `server stopped`, and let the command look at the recording, which is in
+   the newest folder in `runs`:
+
+   ```powershell
+   $run = (Get-ChildItem runs -Directory | Sort-Object Name | Select-Object -Last 1).FullName
+   .venv\Scripts\python.exe -m acb psn-key "$run\traffic.acbcap"
+   ```
+
+   [Finding the key for this game](../../docs/authentication.md#finding-the-key-for-this-game) explains what it says.
+9. **Turn the recording off:** set `traffic_log = false` in `acb.toml` and start the server again. It also reads the new
+   key then. Leave `ticket_trust` at `"log"`.
+10. Start the game on the PS3 once more, open multiplayer, and look for the line below. Then quit the game and stop the
+    server.
+
+**You should see** that the command says where the key is now, and after step 10 in this list a line with `valid`:
+
+```powershell
+.venv\Scripts\python.exe -m acb logs --event player.psn_ticket_checked
+```
+
+```
+... INFO    player       #3 testplayer1  PSN ticket signature: valid, admitted: True
+```
+
+**If not,** send which of the messages of the command came. It prints no names. Do step 9 all the same. **The recording
+is the most private file of all:** it holds tickets. Never send it.
 
 ## Part 7: Challenge boards
 
@@ -529,8 +661,9 @@ than we think.
 
 ## Part 8: Project Legacy
 
-Optional. **You need title update 01.01.** Version 1.0 has no menu entry for it. Leave multiplayer closed in this
-part: the server's multiplayer side is made for 1.0.
+Optional. **You need title update 01.01.** Version 1.0 has no menu entry for it. If you moved the update away for live
+test 1, move it back for this part. Leave multiplayer closed in this part: the server's multiplayer side is made for
+1.0.
 
 **Do:**
 
@@ -544,6 +677,8 @@ part: the server's multiplayer side is made for 1.0.
    ```
 
 3. In the single-player game open "Sync to AC: Project Legacy" in the Animus menu. Note your florins before and after.
+4. Quit the game and stop the server. Take the two lines out of `acb.toml` again. If you go on with another part, move
+   the title update away again: all others need version 1.0.
 
 **You should see** 1000 florins more, once (less if this save was linked to a server before, as only what is above its
 old total is paid), and a line of `player` that says which recruits the player has. A second sync gives
@@ -558,10 +693,19 @@ nothing. **If not,** send what the page said, and the folder in `runs`.
    Copy-Item runs\acb.toml.before-test-3 acb.toml
    ```
 
+   If there was no `acb.toml` before the test, delete the one of the test instead. To keep the settings of the test, see
+   that `traffic_log` is `false` or not there. For `ticket_trust = "enforce"`, part 5 must have gone well. With a real
+   PS3 it also needs the key of part 6.
+
+   **Is `address` another one now than before?** Then put it into the IP swap list of each RPCS3 too, and into the DNS
+   server of a PS3. Otherwise the game does not find the server.
+
    After part 1 the players are in the Python server's database. What is played on the Go server from now on does not
    get there.
 3. If you moved a title update for the test, move it back.
-4. Keep every folder in `runs` of this test. Only the logs of the last 30 starts are kept.
+4. RPCS3: if you ticked the patch for two players, untick it on both (**Manage Game Patches**, *ACB - lobby minimum
+   players = 2 (TESTING ONLY)*, **Save**).
+5. Keep every folder in `runs` of this test. Only the logs of the last 30 starts are kept.
 
 ## When something fails
 

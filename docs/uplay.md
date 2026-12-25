@@ -849,9 +849,10 @@ Progress belongs to the Ubisoft account, not the console: `owned_rewards`, `done
 are resolved through `account_links`. The balance is not stored anywhere — it is `SUM(delta)` over the
 ledger, so the wallet and its history cannot disagree. The model is laid out in `docs/accounts.md`.
 
-`Units.buy` charges and grants in one transaction, so a failed insert cannot spend units, and
-buying something already owned succeeds without charging again — the overlay re-sends purchases it
-did not see acknowledged. A console that has never signed in to an account owns nothing, which is
+**Nothing can be bought on the Python server yet.** The shop is a part of the overlay, which comes with step 5 of the
+rewrite. `Units.buy` is there for it, and nothing calls it until then. It charges and grants in one transaction, so a
+failed insert cannot spend units, and buying something already owned succeeds without charging again: the overlay
+re-sends purchases it did not see acknowledged. A console that has never signed in to an account owns nothing, which is
 correct: it has never been able to reach the store to buy anything.
 
 In the Go server's database, the principal-keyed `uplay_wallet`, `uplay_rewards` and `uplay_actions`

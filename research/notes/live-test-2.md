@@ -20,7 +20,7 @@ console B: you will see their online IDs instead.
   4](live-test-3.md#part-4-two-consoles) looks at it closely and needs two consoles too: **do it on the same
   evening**, in place of step 3 here or right after it. Then do [Before the
   matches](live-test-3.md#before-the-matches) there **before step 2 here**: it copies the players, and has the
-  settings for both guides together, which take the place of those in step 2.2.
+  settings for both guides together. So leave out steps 2.1 and 2.2 here, and at the end 8.5 and 8.6.
 - Leaderboards are answered, but no game has opened one on this server. This test does not need them; live test 3
   opens them.
 - "UNREACHABLE" under Join Friends is decided in the game, not by the server. It is not a failure.
@@ -67,7 +67,8 @@ There is no log yet. **Pass:** both are set up. Do not start the game.
 
 Step 2 turns on a recording of everything that the consoles send. **It would hold the e-mail address and the password
 that somebody types on the game's own screen to sign in.** So both players sign in to their Ubisoft accounts before,
-without it. With live test 3 on the same evening, do [its steps](live-test-3.md#before-the-matches) in place of these:
+without it. With live test 3 on the same evening, do [its steps](live-test-3.md#before-the-matches) in place of these,
+and then go on here with step 2.3:
 
 1. Do step 2 here as far as 2.4, but with `traffic_log = false` in the settings.
 2. Open multiplayer on each console. If the game shows its screen to sign in or to make an account, use it. [Live test
@@ -367,7 +368,11 @@ not a failure.
    window, all in this one.
 4. RPCS3: copy `RPCS3.log` of both consoles into the newest run folder, as `RPCS3-A-end.log` and
    `RPCS3-B-end.log`.
-5. Put the saved settings back. If there were none, delete `acb.toml` instead.
+5. **With live test 3 on the same evening, or if you go on with it, leave out this step and the next.** It still needs
+   these settings and the patch, and has both steps [at its end](live-test-3.md#at-the-end). Only set
+   `traffic_log = false` in `acb.toml` now, and go on with 7.
+
+   Otherwise put the saved settings back. If there were none, delete `acb.toml` instead.
 
    ```powershell
    Copy-Item runs\acb.toml.saved acb.toml
