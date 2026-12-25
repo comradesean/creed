@@ -81,8 +81,8 @@ run_megabytes = 100
 ```
 
 The levels are `DEBUG`, `INFO`, `WARNING`, `ERROR`, and `OFF` for nothing. An output takes the events
-of its level and above. The areas are `server`, `web`, `connection`, `call`, `matchmaking` and
-`player`.
+of its level and above. The areas are `server`, `web`, `connection`, `call`, `matchmaking`,
+`player` and `statistics`.
 
 `run_megabytes` limits the log of one run. A long log continues in `events.2.jsonl` and so on, and
 the oldest part is deleted first.
@@ -269,8 +269,14 @@ A test compares this table with the code.
 | `settings.downloaded` | player | DEBUG | `build` | A game downloaded its settings archive, which tells its version |
 | `settings.file_unknown` | player | WARNING | `file`, `length` | A game asked for a file that is no settings archive. `file` is the start of its name, up to 100 characters, and `length` tells how many it has |
 | `settings.archive_missing` | player | ERROR | `file`, `length` | A game asked for the settings archive of a version that the server does not have. `file` and `length` are as above |
-| `statistics.too_many` | player | WARNING | `parts` | A game asked for more statistics at once than the server gives |
-| `statistics.dropped` | player | INFO | `statistics`, `parts` | A game sent so many statistics after a match. The server does not keep them yet |
+| `statistics.too_many` | statistics | WARNING | `parts` | A game asked for more statistics at once than the server gives |
+| `statistics.stored` | statistics | INFO | `statistics`, `parts`, `experience`, `total` | What a game sent after a match is stored: so many parts of so many statistics. `experience` is what the match earned, and `total` what the player has now. It stops at 4,294,967,295 |
+| `statistics.single_player_stored` | statistics | INFO | `board`, `properties` | So many values that the single-player game reported are stored |
+| `statistics.unknown_type` | statistics | WARNING | `count`, `statistic`, `part`, `type` | After a match a game sent so many values of a type that we have never seen it send. They are left out, and what was stored before stays. The last three are those of the first |
+| `statistics.unexpected_policy` | statistics | WARNING | `count`, `statistic`, `part`, `policy` | After a match a game asked for so many values to be stored in another way than we expect: `policy` is not 0 for experience, or not 2 for the rest. Experience is added and the rest replaced all the same. This would be the first sign that the rule is wrong. The last three are those of the first |
+| `statistics.result_too_long` | statistics | WARNING | `statistics`, `parts` | After a match a game sent more than 64 statistics, or more than 256 parts in one. Nothing of it is stored |
+| `statistics.of_nobody` | statistics | WARNING | `call` | Statistics came from somebody who is no stored player, such as the telemetry user. Nothing is stored |
+| `statistics.of_another` | statistics | WARNING | `claimed` | A single-player report names the player `claimed`, and not who sent it. It is stored for who sent it |
 
 Each message of a game leaves exactly one event of the area `call`. In these, `body` is the start of
 the message as hex, up to 512 bytes, and `body_cut` tells whether there was more. For a call that can

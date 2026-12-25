@@ -12,7 +12,7 @@ from types import MappingProxyType
 
 type Value = str | int | float | bool | None | tuple["Value", ...]
 
-AREAS = ("server", "web", "connection", "call", "matchmaking", "player")
+AREAS = ("server", "web", "connection", "call", "matchmaking", "player", "statistics")
 
 #: The names that an entry of the file has besides the fields, see `as_json`, and
 #: the arguments of a call that are not fields.

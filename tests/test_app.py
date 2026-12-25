@@ -33,7 +33,7 @@ from acb.log import Levels, LogSettings, Who, stop_logging
 from acb.log.writer import FileSink, Writer
 from acb.messages import Url
 from acb.messages.authentication import Login, LoginReply
-from acb.messages.common import SessionKey, SessionProperty
+from acb.messages.common import SessionKey, SessionProperty, StatValue, VariantType
 from acb.messages.game_info import GetFileListOnGameStorage, GetFileListOnGameStorageReply
 from acb.messages.game_session import (
     AddParticipants,
@@ -51,7 +51,14 @@ from acb.messages.nat_traversal import (
     RequestProbeInitiation,
     RequestProbeInitiationReply,
 )
-from acb.messages.player_stats import ReadPlayerStats, ReadPlayerStatsReply, StatQuery
+from acb.messages.player_stats import (
+    ReadPlayerStats,
+    ReadPlayerStatsReply,
+    SendPlayerStats,
+    StatQuery,
+    SubmittedPart,
+    SubmittedStatistic,
+)
 from acb.messages.secure import Register, RegisterReply
 from acb.prudp import (
     Connection,
@@ -327,6 +334,36 @@ def test_the_app_keeps_players_between_two_runs(config: Config) -> None:
             assert await asyncio.to_thread(experience, server.secure_port, login) == 1000
             [started] = [e for e in entries(server.run_folder) if e["event"] == "server.started"]
             assert started["players"] == 2
+
+    run(test)
+
+
+def test_a_resent_result_is_added_once(config: Config) -> None:
+    """The game sends the same packet again if it hears nothing."""
+
+    def play(port: int, login: LoginReply) -> int:
+        earned = StatValue(int32=250, type_tag=VariantType.INT32)
+        parts = [SubmittedPart(part=1, value=earned, write_policy=0)]
+        result = SendPlayerStats(statistics=[SubmittedStatistic(statistic=1, parts=parts)])
+        call = RequestEnvelope(result.protocol, 2, result.method, result.encode()).encode()
+        player = Player(port)
+        with player.socket:
+            player.connect(challenge(login))
+            player.sequence = 2
+            for _ in range(2):
+                player.send(PacketType.DATA, Flag.RELIABLE | Flag.HAS_SIZE, call)
+                player.receive(PacketType.DATA, ack=True)
+            request = ReadPlayerStats(queries=[StatQuery(statistic=1, parts=[1])])
+            [container] = player.call(request, ReadPlayerStatsReply).containers
+            total: int = container.statistics[0].parts[0].value.int32
+            return total
+
+    async def test() -> None:
+        async with App(config) as server:
+            login = await asyncio.to_thread(sign_in, server.login_port)
+            assert await asyncio.to_thread(play, server.secure_port, login) == 1250
+            stored = [e for e in entries(server.run_folder) if e["event"] == "statistics.stored"]
+            assert [(e["experience"], e["total"]) for e in stored] == [(250, 1250)]
 
     run(test)
 

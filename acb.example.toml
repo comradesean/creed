@@ -45,7 +45,7 @@ cross_mode_matchmaking = false
 
 # What the server says about itself, from the least important on: DEBUG, INFO, WARNING,
 # ERROR, or OFF for nothing. An area can differ from the default: server, web, connection,
-# call, matchmaking or player.
+# call, matchmaking, player or statistics.
 [logging.console]
 default = "INFO"
 # matchmaking = "DEBUG"

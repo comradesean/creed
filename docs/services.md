@@ -448,6 +448,9 @@ plus 72 entries of 14. Properties are numbered 1 to 72, contiguous.
 never been seen filled. Until which field a property uses is established, discarding two of the three
 would be discarding the evidence needed to work it out.
 
+The Python server keeps one row for each property of a board, always for the caller, whatever `pid` says.
+A property that is not sent stays, and the write policy is stored and not applied.
+
 **The request names a player and the server does not take its word for it.** Unlike the leaderboard
 submissions, this body carries an explicit `pid` — `65536` in the capture, matching the session on
 the same connection. The row is filed under the session's principal regardless; a request naming
@@ -618,8 +621,22 @@ another, distinguished by which statistic is being read — though the part iden
 the reference author's inference and are *not* corroborated by the PS3 binary.
 
 **SendPlayerStats** should be accepted even if discarded; refusing it makes the client treat the end
-of a match as a failure. One that cannot be read is accepted too. The Python server accepts it and
-drops it until step 4 of the rewrite, which stores it.
+of a match as a failure. So the reply is an empty success also for one that cannot be read, or that the
+server cannot store.
+
+The Python server stores it, all of one call or nothing:
+
+- **Statistic 1, experience, is added** to what is stored, every part of it, and stops at
+  4,294,967,295. The game keeps no lifetime total of it and sends what the match earned.
+- **Every other statistic replaces** what is stored. The game sends totals: it adds the match to what
+  `ReadPlayerStats` gave it. So a wrong figure that the server sends becomes permanent.
+- Parts that were not sent stay. If a part comes twice, the last one counts.
+- Only the `int32` of a value counts, as an unsigned number. The long and double members are leftovers of
+  the game's memory. A part of another type than 1 is left out.
+- The write policy changes nothing. The client sends 0 for experience and 2 for the rest. Another one is
+  logged, as it would be the first sign that these rules are wrong.
+
+If the database cannot be read, `ReadPlayerStats` is refused instead of answered with zeros.
 
 ### The leaderboard reads, methods 4–6
 

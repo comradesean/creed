@@ -15,15 +15,15 @@ the text says otherwise. `...` stands for a part that will differ. `testplayer1`
 
 ## Known limits for this test
 
-- **A match gives no lasting experience.** Each console sends its statistics at the end. The server
-  accepts them and drops them until step 4 of the rewrite.
+- **Nobody has seen a real match add its experience on this server.** Each console sends its statistics at
+  the end, and since step 4 of the rewrite the server stores them. Only simulated calls have shown that.
 - Leaderboards do not work. Do not open them.
 - "UNREACHABLE" under Join Friends is decided in the game, not by the server. It is not a failure.
 - The game wants six players. The RPCS3 patch in `patches` lowers that to two; our notes have
   no run of it yet. There is none for real consoles, where a ranked match needs six players. Whether a
   Player Match starts there with two is not known.
-- Uplay's overlay does not work, as in live test 1. The server keeps the players, in `data/acb.sqlite`,
-  but not yet what they earn.
+- Uplay's overlay does not work, as in live test 1. The server keeps the players and
+  what they earn in `data/acb.sqlite`.
 
 ## Preparation
 
@@ -191,10 +191,11 @@ condition.
 
 4. Look at the lobby on both. With the patch the counter should say `(2/2)`; without it, `(2/6)`.
 5. Play to the end of the match and wait for the results screen on both. Note what each shows. Look for
-   this line from each console. The two numbers are those of our captured match:
+   this line from each console. The numbers of statistics and parts are those of our captured match. Note
+   the experience, and whether the game shows the same total afterwards:
 
    ```
-   ... INFO    player       #3 testplayer1  sent 2 statistics with 26 parts after a match, not kept until step 4
+   ... INFO    statistics   #3 testplayer1  earned ... experience and now has ...; 2 statistics with 26 parts are stored
    ```
 
 6. Go back to the multiplayer menu on both. In our captured match, B took over the session on the way

@@ -780,33 +780,21 @@ def test_a_part_or_a_value_with_its_top_bit_set(menu: Menu) -> None:
 def submission() -> SendPlayerStats:
     """Two statistics with three parts in all."""
 
-    def part(which: int) -> SubmittedPart:
-        return SubmittedPart(part=which, value=number(4711), write_policy=2)
+    def part(which: int, policy: int = 2) -> SubmittedPart:
+        return SubmittedPart(part=which, value=number(4711), write_policy=policy)
 
     return SendPlayerStats(
         statistics=[
-            SubmittedStatistic(statistic=1, parts=[part(1)]),
+            SubmittedStatistic(statistic=1, parts=[part(1, 0)]),
             SubmittedStatistic(statistic=11, parts=[part(1), part(5)]),
         ]
     )
 
 
-def test_statistics_after_a_match_are_accepted_and_not_kept(
-    menu: Menu, caplog: pytest.LogCaptureFixture
-) -> None:
-    caplog.set_level(logging.INFO, "acb.player")
+def test_statistics_after_a_match_are_kept(menu: Menu) -> None:
     principal = menu.sign_in()
-    before = menu.database.statistics.of(principal)
-    caplog.clear()
     assert menu.ask(submission(), SendPlayerStatsReply) == SendPlayerStatsReply()
-    assert menu.database.statistics.of(principal) == before
-    [event] = caught(caplog, "statistics.dropped")
-    [record] = [r for r in caplog.records if r.name == "acb.player"]
-    assert (record.msg, record.levelno) == (event, logging.INFO)
-    assert event.who is not None and event.who.player == "testplayer1"
-    assert dict(event.fields) == {"statistics": 2, "parts": 3}
-    assert "not kept until step 4" in str(event)
-    assert "4711" not in caplog.text + repr(event)
+    assert menu.database.statistics.of(principal) == {(1, 1): 5711, (11, 1): 4711, (11, 5): 4711}
 
 
 @pytest.mark.parametrize("cut", [1, 40])
