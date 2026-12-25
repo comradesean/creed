@@ -36,6 +36,7 @@ Settings go in `acb.toml`, described in `acb.example.toml`. After installing the
 .venv\Scripts\python -m acb serve      # runs the server until Ctrl-C
 .venv\Scripts\python -m acb simulate   # takes a simulated player to the menu, losing 20 % of datagrams
 .venv\Scripts\python -m acb simulate --players 2   # two simulated players share a match, a third looks on
+.venv\Scripts\python -m acb simulate --overlay   # a simulated Uplay overlay buys a reward, and the game is told
 .venv\Scripts\python -m acb logs       # shows the log of the newest run; --follow goes on with new events
 .venv\Scripts\python -m acb psn-key RECORDING   # finds the key that checks the tickets of real PS3s
 .venv\Scripts\python -m acb accounts list   # shows the players and their Ubisoft accounts

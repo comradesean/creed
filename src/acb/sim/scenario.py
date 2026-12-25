@@ -15,7 +15,7 @@ import http.client
 import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from hashlib import sha1
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -84,8 +84,10 @@ Report = Callable[[str], None]
 
 _CONFIG_HOST = "onlineconfigservice.ubi.com"
 _CONFIG_PATH = "/OnlineConfigService.svc/GetOnlineConfig"
-_MULTIPLAYER = "1ebebc7e4d514f60a3f15f90029adf1e"  # docs/bootstrap.md
-_HTTP_LIMIT = 10.0  # seconds
+#: The programs that ask for their settings, docs/bootstrap.md.
+MULTIPLAYER = "1ebebc7e4d514f60a3f15f90029adf1e"
+SINGLE_PLAYER = "d2f9d73de80e4e10971ff979e9d25649"
+HTTP_LIMIT = 10.0  # seconds
 _ARCHIVE = v1_00.BUILD.settings_archive
 _CHANNEL_TYPE = 2  # of a `NewsRecipient`
 _IDENTITY_SIZE = 36  # what the game copies of an identity, 0x13d4d50
@@ -355,7 +357,7 @@ async def signed_in(
     """HTTP, then the login port, and a connection to the secure port, on the virtual port `vport`.
     In the end the console is gone without a word; `Player.client.close` before that says
     goodbye."""
-    host, port = await asyncio.to_thread(_login_server, server)
+    host, port = login_server(await asyncio.to_thread(online_config, server, MULTIPLAYER))
     report(f"HTTP: the login server is {host} port {port}")
     # 14 stays open beside the player's own port, as in the captures.
     telemetry = SimulatedClient(host, port, link, 14)
@@ -363,7 +365,7 @@ async def signed_in(
         await telemetry.connect()
         await _sign_in(telemetry, "Tracking")
         report("Login: Tracking, on virtual port 14")
-        secure, ticket = await _get_ticket(telemetry, host, port, link, name)
+        secure, ticket = await get_ticket(SimulatedClient(host, port, link, beside=telemetry), name)
         report(f"Login: {name} is {ticket.principal}, with a ticket for {secure[0]} {secure[1]}")
         client = SimulatedClient(*secure, link, vport)
         try:
@@ -376,11 +378,9 @@ async def signed_in(
         telemetry.vanish()
 
 
-async def _get_ticket(
-    telemetry: SimulatedClient, host: str, port: int, link: LossyLink, name: str
-) -> tuple[Address, Ticket]:
-    """The secure server's address and a ticket for it, for a player."""
-    client = SimulatedClient(host, port, link, beside=telemetry)
+async def get_ticket(client: SimulatedClient, name: str) -> tuple[Address, Ticket]:
+    """The secure server's address and a ticket for it, for a player. `client` is a new one to the
+    login port, and is gone afterwards."""
     try:
         await client.connect()
         login = await _sign_in(client, name)
@@ -418,9 +418,10 @@ async def _ask[R: Reply](client: SimulatedClient, request: Request, kind: type[R
     return reply
 
 
-def _login_server(server: ServerAddress) -> Address:
-    query = urlencode({"onlineConfigID": _MULTIPLAYER, "target": "client", "psnTicket": "none"})
-    connection = http.client.HTTPConnection(server.host, server.http_port, timeout=_HTTP_LIMIT)
+def online_config(server: ServerAddress, program: str) -> str:
+    """The reply to the first request of a program, which is known by its number."""
+    query = urlencode({"onlineConfigID": program, "target": "client", "psnTicket": "none"})
+    connection = http.client.HTTPConnection(server.host, server.http_port, timeout=HTTP_LIMIT)
     try:
         with closing(connection):
             connection.request("GET", f"{_CONFIG_PATH}?{query}", headers={"Host": _CONFIG_HOST})
@@ -431,21 +432,43 @@ def _login_server(server: ServerAddress) -> Address:
         raise ScenarioFailed(f"HTTP: no answer from {where}: {error}") from None
     if response.status != 200:
         raise ScenarioFailed(f"HTTP: status {response.status}")
-    # The game looks for this very text, and knows no other JSON.
-    found = re.search(r'"Name":"SandboxUrlPS3","Values":\["([^"]*)"', body)
-    url = Url.parse(found[1]) if found and ":/" in found[1] else None
+    return body
+
+
+def config_value(config: str, name: str) -> str:
+    """A setting in the reply, or nothing. The game looks for this very text, and knows no other
+    JSON."""
+    found = re.search(rf'"Name":"{re.escape(name)}","Values":\["([^"]*)"', config)
+    return found[1] if found else ""
+
+
+def login_server(config: str) -> Address:
+    value = config_value(config, "SandboxUrlPS3")
+    url = Url.parse(value) if ":/" in value else None
     if not (url and url.address and url.port):
         raise ScenarioFailed("HTTP: the reply does not name the login server")
     return url.address, url.port
 
 
 async def simulate(
-    server: ServerAddress | None, loss: float, seed: int, report: Report, *, players: int = 1
+    server: ServerAddress | None,
+    loss: float,
+    seed: int,
+    report: Report,
+    *,
+    players: int = 1,
+    overlay: bool = False,
 ) -> None:
-    """One player on the way to the menu, or two who share a match, on a bad network: for each
-    datagram that is lost, half of one is swapped and a quarter of one doubled. Without a `server`
-    it starts one of its own, which leaves nothing behind."""
-    from acb.sim.match import play_match  # it is made from the parts above
+    """One player on the way to the menu, two who share a match, or one who buys something in the
+    `overlay`, on a bad network: for each datagram that is lost, half of one is swapped and a
+    quarter of one doubled. Without a `server` it starts one of its own, which leaves nothing
+    behind. For the overlay it always does, with invented files."""
+    # They are made from the parts above.
+    from acb.sim.match import play_match
+    from acb.sim.overlay import make_invented_files, open_overlay
+
+    if overlay and (server or players != 1):
+        raise ValueError("the overlay needs a server of its own and one player")
 
     def link(number: int) -> LossyLink:
         return LossyLink(loss, duplicate=loss / 4, reorder=loss / 2, seed=number)
@@ -454,7 +477,9 @@ async def simulate(
     links = [link(seed)] if players == 1 else [link(3 * seed + each) for each in range(3)]
 
     async def play(server: ServerAddress) -> None:
-        if players == 1:
+        if overlay:
+            await open_overlay(server, links[0], report)
+        elif players == 1:
             await reach_menu(server, links[0], report)
         else:
             one, two, three = links
@@ -464,15 +489,19 @@ async def simulate(
         if server:
             await play(server)
             return
-        with TemporaryDirectory(prefix="acb-simulate-") as runs:
+        with TemporaryDirectory(prefix="acb-simulate-") as folder:
             config = Config(
                 login_port=0,
                 secure_port=0,
                 http_port=0,
-                runs=Path(runs),
+                runs=Path(folder),
                 data=None,
                 logging=LogSettings(console=Levels(LEVELS["WARNING"])),
             )
+            if overlay:
+                assets, data = Path(folder, "assets"), Path(folder, "data")
+                config = replace(config, assets=assets, data=data)
+                make_invented_files(config)
             async with App(config) as own:
                 await play(ServerAddress(config.address, own.http_port))
     finally:

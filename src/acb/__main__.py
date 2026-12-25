@@ -228,9 +228,11 @@ def _import_go(settings: Path | None, source: Path) -> None:
         sys.exit(f"error: {error}")
 
 
-def _simulate(server: ServerAddress | None, loss: float, seed: int, players: int) -> None:
+def _simulate(arguments: argparse.Namespace) -> None:
+    server, loss, seed = arguments.server, arguments.loss, arguments.seed
+    players, overlay = arguments.players, arguments.overlay
     try:
-        asyncio.run(simulate(server, loss, seed, print, players=players))
+        asyncio.run(simulate(server, loss, seed, print, players=players, overlay=overlay))
     except (ScenarioFailed, StartError) as error:
         sys.exit(f"error: simulated player: {error}")
 
@@ -349,6 +351,13 @@ def _check_usage(
         )
     if unknown:
         parser.error(f"unrecognized arguments: {' '.join(unknown)}")
+    if getattr(arguments, "overlay", False):
+        for option, given in (
+            ("--server", arguments.server is not None),
+            ("--players", arguments.players != 1),
+        ):
+            if given:
+                arguments.parser.error(f"--overlay does not go with {option}")
     if "list" in arguments:
         if arguments.list and arguments.player is not None:
             arguments.parser.error("--list goes alone")
@@ -374,11 +383,11 @@ def main(argv: list[str] | None = None) -> None:
     )
     simulated = commands.add_parser(
         "simulate",
-        help="take a simulated player to the multiplayer menu, or two through a match; exit 1 if "
-        "that fails",
-        description="Take a simulated player from the first request to the multiplayer menu, or "
-        "two through a match, on a network that loses, swaps and doubles datagrams. This does not "
-        "show that the game itself works.",
+        help="take a simulated player to the multiplayer menu, two through a match, or one "
+        "through the Uplay overlay; exit 1 if that fails",
+        description="Take a simulated player from the first request to the multiplayer menu, two "
+        "through a match, or one through the Uplay overlay, on a network that loses, swaps and "
+        "doubles datagrams. This does not show that the game itself works.",
     )
     simulated.add_argument(
         "--server",
@@ -405,6 +414,13 @@ def main(argv: list[str] | None = None) -> None:
         help="1 goes to the menu; 2 share a match, and a third looks at it from outside (default: "
         "%(default)s)",
     )
+    simulated.add_argument(
+        "--overlay",
+        action="store_true",
+        help="open a simulated Uplay overlay, buy a reward in it and find it in the game, on a "
+        "server of its own with invented files; not with --server or --players 2",
+    )
+    simulated.set_defaults(parser=simulated)
     logs = commands.add_parser(
         "logs",
         parents=[settings],
@@ -500,7 +516,7 @@ def main(argv: list[str] | None = None) -> None:
         case "check":
             _check(arguments.config)
         case "simulate":
-            _simulate(arguments.server, arguments.loss, arguments.seed, arguments.players)
+            _simulate(arguments)
         case "logs":
             wanted = Filter(
                 player=arguments.player or "",
