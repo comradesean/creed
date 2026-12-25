@@ -40,7 +40,7 @@ class Note(logging.Handler):
 async def main():
     everything = Levels(logging.DEBUG)
     config = Config(login_port=0, secure_port=0, http_port=0, assets=assets, runs=folder / "runs",
-                    logging=LogSettings(console=everything, file=everything))
+                    data=folder / "data", logging=LogSettings(console=everything, file=everything))
     async with App(config) as server:
         print(json.dumps([server.http_port, str(server.run_folder)]), flush=True)
         await asyncio.to_thread(sys.stdin.readline)

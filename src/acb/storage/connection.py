@@ -1,0 +1,106 @@
+"""The connection to SQLite that all repositories share."""
+
+import sqlite3
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from typing import Any, Self
+
+type _Value = str | bytes | int | float | None
+
+
+class StorageError(Exception):
+    """The database cannot be used; the message says why, without any value of a statement."""
+
+
+def _storage_error(error: sqlite3.Error) -> StorageError:
+    # The messages of SQLite name tables and columns. Those of Python's module, which have no
+    # code of SQLite, can quote a value.
+    from_sqlite = getattr(error, "sqlite_errorname", None) is not None
+    return StorageError(str(error) if from_sqlite else type(error).__name__)
+
+
+class _Cursor(sqlite3.Cursor):
+    """SQLite looks for the next row only when it is wanted, so that can fail as well."""
+
+    def execute(self, sql: str, parameters: Any = (), /) -> Self:
+        try:
+            return super().execute(sql, parameters)
+        except sqlite3.Error as error:
+            raise _storage_error(error) from None
+
+    def fetchone(self) -> Any:
+        try:
+            return super().fetchone()
+        except sqlite3.Error as error:
+            raise _storage_error(error) from None
+
+    def fetchmany(self, size: int | None = 1) -> list[Any]:
+        try:
+            return super().fetchmany(size)
+        except sqlite3.Error as error:
+            raise _storage_error(error) from None
+
+    def fetchall(self) -> list[Any]:
+        try:
+            return super().fetchall()
+        except sqlite3.Error as error:
+            raise _storage_error(error) from None
+
+    def __next__(self) -> Any:
+        try:
+            return super().__next__()
+        except sqlite3.Error as error:
+            raise _storage_error(error) from None
+
+
+class Connection:
+    """Raises `StorageError` for every `sqlite3.Error`. Only the thread that opened it may use it.
+
+    Outside of a `transaction`, each statement is kept at once.
+    """
+
+    def __init__(self, name: str) -> None:
+        """`name` is a path, or ":memory:"."""
+        try:
+            # A second is all the event loop can stand still for another program's lock.
+            self._sqlite = sqlite3.connect(name, timeout=1, autocommit=True)
+        except sqlite3.Error as error:
+            raise _storage_error(error) from None
+        self._in_transaction = False
+
+    def execute(self, sql: str, values: Sequence[_Value] = ()) -> sqlite3.Cursor:
+        # For some errors, such as a full disk, SQLite ends the transaction by itself. Whoever
+        # goes on after one would then write for good what belongs to the rest.
+        if self._in_transaction and not self._sqlite.in_transaction:
+            raise StorageError("the transaction has ended after an error")
+        try:
+            cursor = self._sqlite.cursor(_Cursor)
+        except sqlite3.Error as error:  # it is closed
+            raise _storage_error(error) from None
+        return cursor.execute(sql, values)
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """All that is written inside is kept, or none of it.
+
+        One inside another is a part of it: only the outermost decides.
+        """
+        if self._in_transaction:
+            yield
+            return
+        self.execute("BEGIN IMMEDIATE")
+        self._in_transaction = True
+        try:
+            yield
+            self.execute("COMMIT")
+        finally:
+            self._in_transaction = False
+            # Still open if the body or the commit failed.
+            if self._sqlite.in_transaction:
+                self.execute("ROLLBACK")
+
+    def close(self) -> None:
+        try:
+            self._sqlite.close()
+        except sqlite3.Error as error:
+            raise _storage_error(error) from None

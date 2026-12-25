@@ -24,8 +24,9 @@ not finished: **the Go server is still the one to play on**.
 Not finished. It aims to take version 1.0 from its first request to the multiplayer menu and into a
 match. The real game has reached the menu ([live test 1](research/notes/live-test-1.md)). A match has
 only been shared by simulated players so far; [live test 2](research/notes/live-test-2.md) is the guide
-for two consoles. It has no Uplay overlay, and it keeps nothing after it stops. Settings go in
-`acb.toml`, described in `acb.example.toml`. After installing the package
+for two consoles. It has no Uplay overlay. Players and their numbers are kept in
+`data/acb.sqlite`, which is private; what a match earns is not kept yet. Settings go in `acb.toml`,
+described in `acb.example.toml`. After installing the package
 ([below](#the-python-package)), from the repository folder:
 
 ```

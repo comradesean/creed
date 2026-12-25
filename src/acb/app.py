@@ -27,9 +27,14 @@ from acb.prudp import Address, Connection, TicketOffice, Transport, UdpPort
 from acb.rmc import ServerRequest
 from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
 from acb.services.account import AccountService
-from acb.services.dispatcher import encode_call
+from acb.services.dispatcher import (
+    close_storage_failures,
+    encode_call,
+    log_storage_failed,
+    tick_storage_failures,
+)
 from acb.services.secure import log_offline
-from acb.storage import Database, Players, StorageError
+from acb.storage import Database, Players, StorageError, try_database
 from acb.web import PATH, HttpListener, Route, online_config, online_config_route
 
 _TICK = 0.1  # seconds between two calls of `Transport.tick` and of `Matchmaking.tick`
@@ -86,18 +91,43 @@ def ticket_checker(config: Config) -> TicketChecker:
 
 def try_runs(config: Config) -> None:
     """Whether a run could have its folder. For `check`, so it leaves nothing behind."""
-    places = (config.runs, *config.runs.parents)
+    if problem := _folder_problem(config.runs):
+        raise _runs_error(config, problem)
+
+
+def try_data(config: Config) -> None:
+    """Whether the database could be opened or made. For `check`, so it leaves nothing behind."""
+    file = _database_file(config)
+    if file is None:
+        return
+    # SQLite needs files beside the database, so the folder matters also if that is there.
+    if problem := _folder_problem(file.parent):
+        raise StartError(f"server.data: no database in {file.parent}: {problem}")
+    try:
+        try_database(file)
+    except StorageError as error:
+        raise StartError(f"server.data: {error}") from error
+
+
+def _folder_problem(wanted: Path) -> str:
+    """Why nothing can be put in this folder, which need not be there yet, or nothing."""
+    places = (wanted, *wanted.parents)
     try:
         folder = next((path for path in places if path.exists()), None)
         if folder is None:  # such as a drive that is not there
-            raise _runs_error(config, f"{places[-1]} does not exist")
+            return f"{places[-1]} does not exist"
         if not folder.is_dir():
-            raise _runs_error(config, f"{folder} is not a folder")
+            return f"{folder} is not a folder"
         trial = folder / f".acb-check-{os.getpid()}"
         trial.mkdir()
         trial.rmdir()
     except OSError as error:
-        raise _runs_error(config, _reason(error)) from error
+        return _reason(error)
+    return ""
+
+
+def _database_file(config: Config) -> Path | None:
+    return None if config.data is None else config.data / "acb.sqlite"
 
 
 def _runs_error(config: Config, reason: str) -> StartError:
@@ -147,6 +177,7 @@ class App:
     run_folder: Path
     #: Who is online, and their sessions.
     matchmaking: Matchmaking
+    _players_at_start: int
 
     def __init__(self, config: Config) -> None:
         self._config = config
@@ -186,13 +217,15 @@ class App:
             "server.started",
             "server started: login on UDP {login_port}, secure server on UDP {secure_port}, "
             "HTTP on {http_port}; listening on {listen}, the game is told {told_address}; "
-            "logs in {run_folder}",
+            "logs in {run_folder}; {players} players in {database}",
             login_port=self.login_port,
             secure_port=self.secure_port,
             http_port=self.http_port,
             listen=config.listen,
             told_address=config.address,
             run_folder=str(self.run_folder),
+            database=str(_database_file(config) or "memory"),
+            players=self._players_at_start,
             console_levels=str(config.logging.console),
             file_levels=str(config.logging.file),
             keep_runs=config.logging.keep_runs,
@@ -207,10 +240,6 @@ class App:
             python=" ".join(sys.version.split()),
         )
         self._started = True
-        _log.warning(
-            "server.nothing_kept",
-            "players and statistics are not kept: they are gone when the server stops",
-        )
         # Only now, or starts that fail again and again would push out the logs of good runs.
         clean_up(config.runs, config.logging.keep_runs, self.run_folder)
 
@@ -244,11 +273,14 @@ class App:
                 raise StartError(f"server.traffic_log: {path}: {_reason(error)}") from error
             parts.callback(traffic.close)
             tap = traffic.record
+        # After the ports are closed, and before the log is.
+        parts.callback(close_storage_failures)
         try:
-            database = Database(None)
+            database = Database(_database_file(config))
+            parts.callback(database.close)
+            self._players_at_start = database.players.count()
         except StorageError as error:
-            raise StartError(str(error)) from error
-        parts.callback(database.close)
+            raise StartError(f"server.data: {error}") from error
 
         login = open_udp(config, "login_port", tap)
         parts.callback(login.close)
@@ -392,6 +424,8 @@ async def _tick(ports: list[_Port], matchmaking: Matchmaking) -> None:
             port.tick()
         with _logged_errors("looking after the sessions"):
             matchmaking.tick()
+        with _logged_errors("counting what the database refused"):
+            tick_storage_failures(time.monotonic())
 
 
 async def _cancel(task: asyncio.Task[None]) -> None:
@@ -442,10 +476,13 @@ class _Calls:
         )
 
     def identified(self, connection: Connection) -> None:
+        caller: Caller = connection.context
         # Without a ticket there is only a number, and the name is that of the player who has it.
         if not connection.name:
-            connection.name = self._players.name_of(connection.principal) or ""
-        caller: Caller = connection.context
+            try:
+                connection.name = self._players.name_of(connection.principal) or ""
+            except StorageError as error:
+                log_storage_failed("CONNECT", caller, error)
         caller.principal, caller.name = connection.principal, connection.name
 
     def message(self, connection: Connection, data: bytes) -> bytes | None:

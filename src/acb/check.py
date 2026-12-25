@@ -9,6 +9,7 @@ from acb.app import (
     privacy_text,
     settings_archives,
     ticket_checker,
+    try_data,
     try_runs,
 )
 from acb.config import Config
@@ -33,6 +34,7 @@ def check(config: Config) -> list[str]:
     """
     attempts: tuple[Callable[[], object], ...] = (
         lambda: try_runs(config),
+        lambda: try_data(config),
         lambda: settings_archives(config),
         lambda: privacy_text(config),
         lambda: ticket_checker(config),

@@ -13,6 +13,7 @@ from acb.__main__ import main
 from acb.check import check
 from acb.config import Config
 from acb.prudp import UdpPort
+from acb.storage import Database
 
 ASSETS = Path(__file__).parents[1] / "runtime" / "assets"
 
@@ -21,7 +22,8 @@ ASSETS = Path(__file__).parents[1] / "runtime" / "assets"
 def config(tmp_path: Path) -> Config:
     """The files in git are enough for a server."""
     runs = tmp_path / "runs"
-    return Config(login_port=0, secure_port=0, http_port=0, assets=ASSETS, runs=runs)
+    data = tmp_path / "data"
+    return Config(login_port=0, secure_port=0, http_port=0, assets=ASSETS, runs=runs, data=data)
 
 
 def errors(config: Config) -> list[str]:
@@ -76,15 +78,17 @@ def test_runs_that_is_not_writable(config: Config, monkeypatch: pytest.MonkeyPat
         raise PermissionError(13, "denied")
 
     monkeypatch.setattr(Path, "mkdir", refuse)
-    [line] = errors(config)
+    [line, data] = errors(config)
     assert "server.runs" in line
+    assert "server.data" in data
     assert "denied" in line
 
 
 def test_runs_on_a_drive_that_is_not_there(config: Config, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Path, "exists", lambda self: False)
-    [line] = errors(config)
+    [line, data] = errors(config)
     assert "server.runs" in line
+    assert "server.data" in data
     assert "does not exist" in line
 
 
@@ -93,9 +97,45 @@ def test_runs_that_cannot_be_looked_at(config: Config, monkeypatch: pytest.Monke
         raise PermissionError(13, "denied")
 
     monkeypatch.setattr(Path, "exists", refuse)
-    [line] = errors(config)
+    [line, data] = errors(config)
     assert "server.runs" in line
+    assert "server.data" in data
     assert "denied" in line
+
+
+def test_data_that_is_a_file(config: Config, tmp_path: Path) -> None:
+    (tmp_path / "data").write_text("", encoding="utf-8")
+    for data in (tmp_path / "data", tmp_path / "data" / "deeper"):
+        [line] = errors(replace(config, data=data))
+        assert "server.data" in line
+        assert str(tmp_path / "data") in line
+
+
+def test_a_database_that_cannot_be_used(config: Config) -> None:
+    assert config.data
+    config.data.mkdir()
+    file = config.data / "acb.sqlite"
+    file.write_bytes(b"not a database, " * 100)
+    [line] = errors(config)
+    assert "server.data" in line
+    assert str(file) in line
+    assert file.read_bytes() == b"not a database, " * 100
+
+
+def test_check_creates_no_database(config: Config, tmp_path: Path) -> None:
+    assert config.data
+    assert errors(config) == []
+    assert list(tmp_path.iterdir()) == []
+    with closing(Database(config.data / "acb.sqlite")) as database:
+        database.players.principal_for("testplayer1")
+    before = (config.data / "acb.sqlite").read_bytes()
+    assert errors(config) == []
+    assert [path.name for path in config.data.iterdir()] == ["acb.sqlite"]
+    assert (config.data / "acb.sqlite").read_bytes() == before
+
+
+def test_without_a_data_folder_there_is_nothing_to_try(config: Config) -> None:
+    assert errors(replace(config, data=None)) == []
 
 
 def test_nothing_is_left_in_or_for_runs(config: Config) -> None:
@@ -157,6 +197,7 @@ def test_the_command_fails_only_for_what_stops_the_server(
     main(write(tmp_path, text))
     assert capsys.readouterr().out.startswith("note: ")
     assert not (tmp_path / "runs").exists()
+    assert not (tmp_path / "data").exists()
     with pytest.raises(SystemExit) as caught:
         main(write(tmp_path, text.replace(str(ASSETS), "nothing")))
     assert caught.value.code == 1

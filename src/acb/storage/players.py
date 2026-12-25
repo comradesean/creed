@@ -1,47 +1,37 @@
 """The players and the number, the principal, that each is known by."""
 
-import sqlite3
-from collections.abc import Iterator
-from contextlib import contextmanager
+import time
 
+from acb.storage.connection import Connection
 from acb.storage.statistics import Statistics
 
 #: Quazal keeps the low numbers, and the pseudo-user of telemetry is 105.
 FIRST_PRINCIPAL = 65536
 
 
-@contextmanager
-def transaction(connection: sqlite3.Connection) -> Iterator[None]:
-    """All that is written inside is kept, or none of it."""
-    connection.execute("BEGIN IMMEDIATE")
-    try:
-        yield
-        connection.execute("COMMIT")
-    finally:
-        # Still open if the body or the commit failed.
-        if connection.in_transaction:
-            connection.execute("ROLLBACK")
-
-
 class Players:
-    def __init__(self, connection: sqlite3.Connection, statistics: Statistics) -> None:
+    def __init__(self, connection: Connection, statistics: Statistics) -> None:
         self._connection = connection
         self._statistics = statistics
 
     def principal_for(self, name: str, *, starting_xp: int = 0) -> int:
-        """The player's number. A name seen for the first time gets the next one.
+        """The number of a player who signs in. A name seen for the first time gets the next one.
 
         Only then is `starting_xp` recorded.
         """
-        with transaction(self._connection):
-            found = self._connection.execute(
-                "SELECT principal FROM players WHERE name = ?", (name,)
-            ).fetchone()
-            if found is not None:
-                return int(found[0])
-            (principal,) = self._connection.execute(
-                "INSERT INTO players (name) VALUES (?) RETURNING principal", (name,)
-            ).fetchall()[0]
+        now = int(time.time())
+        with self._connection.transaction():
+            principal = self.principal_of(name)
+            if principal is not None:
+                self._connection.execute(
+                    "UPDATE players SET last_seen = ? WHERE principal = ?", (now, principal)
+                )
+                return principal
+            [(principal,)] = self._connection.execute(
+                "INSERT INTO players (name, first_seen, last_seen) VALUES (?, ?, ?)"
+                " RETURNING principal",
+                (name, now, now),
+            ).fetchall()
             if starting_xp:
                 self._statistics.start(principal, starting_xp)
             return int(principal)
@@ -58,3 +48,12 @@ class Players:
             "SELECT name FROM players WHERE principal = ?", (principal,)
         ).fetchone()
         return None if found is None else str(found[0])
+
+    def has(self, principal: int) -> bool:
+        """Whether this is the number of a player."""
+        return self.name_of(principal) is not None
+
+    def count(self) -> int:
+        """How many players there are."""
+        (number,) = self._connection.execute("SELECT count(*) FROM players").fetchone()
+        return int(number)

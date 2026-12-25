@@ -27,7 +27,14 @@ from acb.rmc import (
     decode_envelope,
 )
 from acb.services import Caller, CallRefused, Dispatcher, Service, Session, handles
-from acb.services.dispatcher import _body, encode_call
+from acb.services.dispatcher import (
+    _body,
+    close_storage_failures,
+    encode_call,
+    log_storage_failed,
+    tick_storage_failures,
+)
+from acb.storage import StorageError
 
 PASSWORD = "hunter2 secret"
 FAILED = 0x80010009
@@ -46,6 +53,8 @@ class Echo(Service):
             raise CallRefused(0x80030064)
         if request.locale_code == "fail":
             raise RuntimeError("the reason")
+        if request.locale_code == "storage":
+            raise StorageError("database is locked")
         if request.locale_code == "wrong class":
             return GetPrivilegesReply()
         if request.locale_code == "nothing":
@@ -71,6 +80,8 @@ class Accounts(Service):
                 raise ValueError(f"no such password: {request.password}")
             except ValueError as error:
                 raise RuntimeError(request.password) from error
+        if request.login == "storage":
+            raise StorageError("database is locked")
         return LinkAccountReply()
 
 
@@ -351,14 +362,85 @@ def test_a_call_that_cannot_be_read_gets_the_reply_named_for_it(
     ],
     ids=["another reply", "no handler", "cannot be encoded"],
 )
-def test_a_wrong_reply_to_an_unreadable_call_is_found_at_the_start(
+def test_a_wrong_reply_in_the_place_of_a_handler_is_found_at_the_start(
     entries: dict[type[Request], Reply], problem: str
 ) -> None:
     class Wrong(Echo):
         if_unreadable = entries
 
-    with pytest.raises((TypeError, ValueError), match=problem):
-        Dispatcher([Accounts(), Wrong()])
+    class AlsoWrong(Echo):
+        if_storage_fails = entries
+
+    for service in (Wrong(), AlsoWrong()):
+        with pytest.raises((TypeError, ValueError), match=problem.replace("Wrong", r"\w*Wrong")):
+            Dispatcher([Accounts(), service])
+
+
+class Forgiving(Echo):
+    if_storage_fails: ClassVar = {SetLocaleCode: SetLocaleCodeReply()}
+
+
+def test_the_reply_of_if_storage_fails_is_sent(
+    caller: Caller, caplog: pytest.LogCaptureFixture
+) -> None:
+    dispatcher = Dispatcher([Forgiving()])
+    for _ in range(100):
+        answer = ask(dispatcher, caller, SetLocaleCode, locale("storage"))
+        assert answer == ReplyEnvelope(SetLocaleCode.protocol, 77, SetLocaleCode.method, b"")
+    [event] = caught(caplog)
+    assert event.name == "server.storage_failed"
+    assert dict(event.fields) == {"call": "SetLocaleCode", "reason": "database is locked"}
+    assert event.who == caller.who
+    assert "test_dispatcher.py" in event.trace
+    assert caplog.records[0].name == "acb.server"
+    assert caplog.records[0].levelno == logging.ERROR
+
+
+def test_without_such_a_reply_a_storage_failure_is_the_usual_error(
+    dispatcher: Dispatcher, caller: Caller, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert ask(dispatcher, caller, SetLocaleCode, locale("storage")) == error(SetLocaleCode)
+    # The call has its own event, as every call does.
+    assert [event.name for event in caught(caplog)] == ["server.storage_failed", "call.refused"]
+
+
+def test_one_call_does_not_hide_the_storage_failures_of_another(
+    dispatcher: Dispatcher, caller: Caller, caplog: pytest.LogCaptureFixture
+) -> None:
+    other = LinkAccount(login="storage", password=PASSWORD).encode()
+    for _ in range(3):
+        ask(dispatcher, caller, SetLocaleCode, locale("storage"))
+        ask(dispatcher, caller, LinkAccount, other)
+    failed = caught(caplog, "server.storage_failed")
+    assert [event.fields["call"] for event in failed] == ["SetLocaleCode", "LinkAccount"]
+    assert_no_password(caplog)
+
+
+def test_the_storage_failures_that_were_not_logged_are_counted(
+    caller: Caller, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 100.0
+    monkeypatch.setattr("acb.services.dispatcher.time.monotonic", lambda: now)
+
+    def fail(times: int) -> None:
+        for _ in range(times):
+            log_storage_failed("GetItem", caller, StorageError("disk I/O error"))
+
+    def left_out() -> list[dict[str, object]]:
+        return [dict(e.fields) for e in caught(caplog, "server.storage_failures_left_out")]
+
+    fail(5)
+    tick_storage_failures(now + 9)
+    assert left_out() == []
+    tick_storage_failures(now + 10)
+    assert left_out() == [{"call": "GetItem", "count": 4}]
+    now += 10
+    fail(3)
+    assert len(caught(caplog, "server.storage_failed")) == 2
+    close_storage_failures()
+    assert left_out()[1:] == [{"call": "GetItem", "count": 2}]
+    fail(1)  # after a stop everything begins anew
+    assert len(caught(caplog, "server.storage_failed")) == 3
 
 
 def test_a_build_is_found_by_its_archive() -> None:

@@ -28,12 +28,13 @@ ANY_AREA = {"log.unreadable": "that of the event"}
 #: The fields that hold no principal. A new field goes here, or into the lists of the viewer.
 NO_PRINCIPALS = """
     admitted attempt body body_cut build call call_id calls code connection_id console_levels count
-    cross_mode ended expected file file_levels found fragment_pace_ms given_up http_port identity
-    keep_runs kind left left_over length limit listen login_port marker method milliseconds mode
-    name names note optional output part parts path peer_port_remap port private private_slots
-    properties protocol public public_slots python reason reliable reply_size run_folder
-    run_megabytes seconds secure_port sent_again sequence service session signature size starting_xp
-    statistics status step still_waiting ticket_trust told_address traffic_log type vport waits
+    cross_mode database ended expected file file_levels found fragment_pace_ms given_up http_port
+    identity keep_runs kind left left_over length limit listen login_port marker method
+    milliseconds mode name names note optional output part parts path peer_port_remap players port
+    private private_slots properties protocol public public_slots python reason reliable reply_size
+    run_folder run_megabytes seconds secure_port sent_again sequence service session signature size
+    starting_xp statistics status step still_waiting ticket_trust told_address traffic_log type
+    vport waits
 """
 EVENT_NAME = re.compile(r"[a-z]+(_[a-z]+)*\.[a-z]+(_[a-z]+)*")
 

@@ -50,7 +50,8 @@ events of `DEBUG`, set that under `[logging.file]` before the server starts.
   shows both, a principal only the one.
 - **Following:** when a newer run appears, the rest of the old one is shown, then
   `a newer run has started: <name>`, and then the new one. A start that fails is a run too. To stay with
-  one run, name it with `--run`. Connections, sessions and principals are numbered anew in each run.
+  one run, name it with `--run`. Connections and sessions are numbered anew in each run. A
+  player keeps the principal for as long as the server keeps its database.
 - **Damaged lines**, such as the last one after a crash, are skipped, and their number is told at the end.
   If the server is just writing a line, that one can count too. If parts of the log were deleted before
   they could be read, it says so where they are missing.
@@ -107,15 +108,16 @@ selecting text in it, was not tried.
 ## What strangers can do to the log
 
 Whoever reaches the server's ports can make it log something, also without signing in. So that nobody can quickly
-push the rest out of the file with that, two kinds of events have a limit:
+push the rest out of the file with that, three kinds of events have a limit:
 
 - **Packets of no open connection:** 20 events in 10 seconds for each UDP port. They are `datagram.*`,
   `packet.*` and `connection.not_open`. One that is damaged or cannot be read counts here too, whoever sent
   it. A `packet.unexpected` of an open connection does not.
 - **HTTP requests:** 100 events in 10 seconds, of all `web.*` together.
+- **Failures of the database:** one `server.storage_failed` in 10 seconds for each kind of call.
 
-The rest is only counted. When the 10 seconds are over, or at the stop, `port.events_left_out` or
-`web.events_left_out` tells the number.
+The rest is only counted. When the 10 seconds are over, or at the stop, `port.events_left_out`,
+`web.events_left_out` or `server.storage_failures_left_out` tells the number.
 
 **What remains possible.** Everything on an open connection is logged without a limit, and a connection
 needs no account:
@@ -179,9 +181,10 @@ A test compares this table with the code.
 
 | Event | Area | Level | Fields | Meaning |
 |---|---|---|---|---|
-| `server.started` | server | INFO | `login_port`, `secure_port`, `http_port`, `listen`, `told_address`, `run_folder`, `console_levels`, `file_levels`, `keep_runs`, `run_megabytes`, `traffic_log`, `ticket_trust`, `fragment_pace_ms`, `peer_port_remap`, `starting_xp`, `cross_mode`, `python` | The server is ready, with these settings |
+| `server.started` | server | INFO | `login_port`, `secure_port`, `http_port`, `listen`, `told_address`, `run_folder`, `database`, `players`, `console_levels`, `file_levels`, `keep_runs`, `run_megabytes`, `traffic_log`, `ticket_trust`, `fragment_pace_ms`, `peer_port_remap`, `starting_xp`, `cross_mode`, `python` | The server is ready, with these settings. `database` is the file with the players, and `players` how many it has |
 | `server.not_started` | server | ERROR | `reason` | The start failed. After an error that the server does not expect, there is a `trace` in the place of the `reason` |
-| `server.nothing_kept` | server | WARNING | none | Players and statistics are only in memory |
+| `server.storage_failed` | server | ERROR | `call`, `reason` | The database could not be used for this call, for example because the disk is full or another program holds the file. What the call was to keep is lost. `CONNECT` stands for the look for a player's name when a game connects |
+| `server.storage_failures_left_out` | server | WARNING | `call`, `count` | So many more calls of this kind failed in the same way within 10 seconds and were not logged |
 | `server.stopped` | server | INFO | none | The server has stopped as it should |
 | `server.failed` | server | ERROR | none | The server was ended by an error, and this stands in the place of `server.stopped` |
 | `server.runs_cleaned` | server | INFO | `count` | The event logs of so many older runs were deleted |

@@ -1,7 +1,8 @@
 """What the server keeps between runs, in one SQLite database."""
 
-from acb.storage.database import Database, StorageError
+from acb.storage.connection import StorageError
+from acb.storage.database import Database, try_database
 from acb.storage.players import Players
 from acb.storage.statistics import Statistics
 
-__all__ = ["Database", "Players", "Statistics", "StorageError"]
+__all__ = ["Database", "Players", "Statistics", "StorageError", "try_database"]

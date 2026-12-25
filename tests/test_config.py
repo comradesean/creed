@@ -22,6 +22,7 @@ def load(folder: Path, text: str) -> Config:
 
 def test_the_example_file_equals_the_defaults() -> None:
     defaults = replace(Config(), assets=ROOT / "runtime/assets", runs=ROOT / "runs")
+    defaults = replace(defaults, data=ROOT / "data")
     assert load_config(EXAMPLE) == defaults
 
 
@@ -53,6 +54,7 @@ def test_the_defaults() -> None:
         http_port=80,
         assets=Path("runtime/assets"),
         runs=Path("runs"),
+        data=Path("data"),
         traffic_log=False,
         ticket_trust="off",
         fragment_pace_ms=2,
@@ -75,6 +77,7 @@ def test_acb_toml_in_the_current_folder_is_used(
     monkeypatch.chdir(tmp_path)
     assert load_config(None).starting_xp == 5
     assert load_config(None).runs == Path("runs")
+    assert load_config(None).data == Path("data")
 
 
 def test_relative_paths_start_at_the_folder_of_the_file(tmp_path: Path) -> None:
@@ -82,6 +85,7 @@ def test_relative_paths_start_at_the_folder_of_the_file(tmp_path: Path) -> None:
     config = load(tmp_path, f"[server]\nassets = 'mine'\nruns = '{other}'\n")
     assert config.assets == tmp_path / "mine"
     assert config.runs == Path(other)
+    assert config.data == tmp_path / "data"
 
 
 def test_every_setting_is_read(tmp_path: Path) -> None:
@@ -96,6 +100,7 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         http_port = 65535
         assets = "a"
         runs = "r"
+        data = "d"
         traffic_log = true
         ticket_trust = "enforce"
         fragment_pace_ms = 20
@@ -124,6 +129,7 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         http_port=65535,
         assets=tmp_path / "a",
         runs=tmp_path / "r",
+        data=tmp_path / "d",
         traffic_log=True,
         ticket_trust="enforce",
         fragment_pace_ms=20,

@@ -1,13 +1,15 @@
 """The SQLite database and its schema."""
 
-import sqlite3
+from contextlib import AbstractContextManager
 from pathlib import Path
 
-from acb.storage.players import FIRST_PRINCIPAL, Players, transaction
+from acb.storage.connection import Connection, StorageError
+from acb.storage.players import FIRST_PRINCIPAL, Players
 from acb.storage.statistics import Statistics
 
 # The statements that lead from one `user_version` to the next. A release is never
-# changed: a new one is added.
+# changed: a new one is added. All times are whole seconds since 1970, in UTC, and 0 is
+# "not known".
 _MIGRATIONS: tuple[tuple[str, ...], ...] = (
     (
         # AUTOINCREMENT: friends and sessions refer to a number, so none is used twice.
@@ -24,11 +26,121 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
             PRIMARY KEY (principal, statistic, part)
         ) WITHOUT ROWID""",
     ),
+    (
+        # The PSN account that a valid ticket proved. Its number has 64 unsigned bits, more than
+        # an INTEGER holds, so it is a decimal text.
+        "ALTER TABLE players ADD COLUMN psn_issuer TEXT",
+        "ALTER TABLE players ADD COLUMN psn_account TEXT",
+        "ALTER TABLE players ADD COLUMN first_seen INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE players ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE statistics ADD COLUMN updated INTEGER NOT NULL DEFAULT 0",
+        """CREATE TABLE privileges (
+            principal INTEGER NOT NULL REFERENCES players(principal) ON DELETE CASCADE,
+            privilege INTEGER NOT NULL,
+            granted INTEGER NOT NULL,
+            PRIMARY KEY (principal, privilege)
+        ) WITHOUT ROWID""",
+        # Each value as it came: which of the three a property uses is not known.
+        """CREATE TABLE single_player_statistics (
+            principal INTEGER NOT NULL REFERENCES players(principal) ON DELETE CASCADE,
+            board INTEGER NOT NULL,
+            property INTEGER NOT NULL,
+            value_int INTEGER NOT NULL,
+            value_text TEXT NOT NULL,
+            value_real REAL NOT NULL,
+            type_value INTEGER NOT NULL,
+            write_policy INTEGER NOT NULL,
+            updated INTEGER NOT NULL,
+            PRIMARY KEY (principal, board, property)
+        ) WITHOUT ROWID""",
+        # The Ubisoft account, which is not the player: several consoles may use one. The two
+        # keys are the name and the address in the one spelling that is compared. Without a
+        # password the account is locked. The date of birth is the number of the wire.
+        """CREATE TABLE accounts (
+            account INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            username_key TEXT NOT NULL UNIQUE,
+            email TEXT NOT NULL,
+            email_key TEXT NOT NULL UNIQUE,
+            password TEXT,
+            status INTEGER NOT NULL,
+            date_of_birth INTEGER NOT NULL DEFAULT 0,
+            country_code TEXT NOT NULL DEFAULT '',
+            language TEXT NOT NULL DEFAULT '',
+            opt_in INTEGER NOT NULL DEFAULT 0,
+            third_party_opt_in INTEGER NOT NULL DEFAULT 0,
+            first_name TEXT NOT NULL DEFAULT '',
+            last_name TEXT NOT NULL DEFAULT '',
+            gender TEXT NOT NULL DEFAULT '',
+            timezone TEXT NOT NULL DEFAULT '',
+            avatar TEXT NOT NULL DEFAULT '',
+            quote TEXT NOT NULL DEFAULT '',
+            created INTEGER NOT NULL,
+            updated INTEGER NOT NULL
+        )""",
+        """CREATE TABLE account_links (
+            principal INTEGER PRIMARY KEY REFERENCES players(principal) ON DELETE CASCADE,
+            account INTEGER NOT NULL REFERENCES accounts(account) ON DELETE CASCADE,
+            linked INTEGER NOT NULL,
+            last_sign_in INTEGER NOT NULL DEFAULT 0
+        )""",
+        # Every movement of units. The balance is their sum, and is kept nowhere else.
+        """CREATE TABLE ledger (
+            entry INTEGER PRIMARY KEY AUTOINCREMENT,
+            account INTEGER NOT NULL REFERENCES accounts(account) ON DELETE CASCADE,
+            at INTEGER NOT NULL,
+            delta INTEGER NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('action', 'reward', 'grant')),
+            code TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT ''
+        )""",
+        """CREATE TABLE owned_rewards (
+            account INTEGER NOT NULL REFERENCES accounts(account) ON DELETE CASCADE,
+            code TEXT NOT NULL,
+            platform TEXT NOT NULL,
+            purchased INTEGER NOT NULL,
+            PRIMARY KEY (account, code, platform)
+        ) WITHOUT ROWID""",
+        """CREATE TABLE done_actions (
+            account INTEGER NOT NULL REFERENCES accounts(account) ON DELETE CASCADE,
+            code TEXT NOT NULL,
+            completed INTEGER NOT NULL,
+            PRIMARY KEY (account, code)
+        ) WITHOUT ROWID""",
+        # Every submission, not only the best: that lower is better is not proven for every
+        # mission. `friends` is only how many the client named.
+        """CREATE TABLE challenge_scores (
+            entry INTEGER PRIMARY KEY AUTOINCREMENT,
+            principal INTEGER NOT NULL REFERENCES players(principal) ON DELETE CASCADE,
+            mission INTEGER NOT NULL,
+            milliseconds INTEGER NOT NULL,
+            friends INTEGER NOT NULL,
+            submitted INTEGER NOT NULL
+        )""",
+        "CREATE INDEX challenge_scores_board ON challenge_scores (mission, milliseconds)",
+        # `begin` and `end` are the numbers of the wire. Session numbers start again with the
+        # server, so `begin` is part of the key.
+        """CREATE TABLE match_reports (
+            principal INTEGER NOT NULL REFERENCES players(principal) ON DELETE CASCADE,
+            session INTEGER NOT NULL,
+            "begin" INTEGER NOT NULL,
+            "end" INTEGER NOT NULL,
+            host INTEGER NOT NULL,
+            has_quit INTEGER NOT NULL,
+            unique_player_max INTEGER NOT NULL,
+            game_mode INTEGER NOT NULL,
+            platform INTEGER NOT NULL,
+            score INTEGER NOT NULL,
+            kill_number INTEGER NOT NULL,
+            updated INTEGER NOT NULL,
+            PRIMARY KEY (principal, session, "begin")
+        ) WITHOUT ROWID""",
+    ),
 )
 
-
-class StorageError(Exception):
-    """The database cannot be used; the message says why."""
+# How every SQLite file begins, and where its `user_version` is (sqlite.org/fileformat2.html).
+_MAGIC = b"SQLite format 3\0"
+_VERSION = slice(60, 64)
 
 
 class Database:
@@ -40,33 +152,71 @@ class Database:
         try:
             if path is not None:
                 path.parent.mkdir(parents=True, exist_ok=True)
-            # A second is all the event loop can stand still for another program's lock.
-            self._connection = sqlite3.connect(name, timeout=1, autocommit=True)
+            self._connection = Connection(name)
             try:
-                self._prepare(name)
+                self._prepare()
             except BaseException:
                 self._connection.close()
                 raise
-        except (OSError, sqlite3.Error) as error:
-            raise StorageError(f"{name} cannot be used: {error}") from None
+        except (OSError, StorageError) as error:
+            raise _unusable(name, error) from None
         self.statistics = Statistics(self._connection)
         self.players = Players(self._connection, self.statistics)
 
-    def _prepare(self, name: str) -> None:
+    def _prepare(self) -> None:
         # Read first: a newer file must not be changed at all.
-        (version,) = self._connection.execute("PRAGMA user_version").fetchone()
-        if version > len(_MIGRATIONS):
-            raise StorageError(
-                f"{name} was made by a newer server (schema {version}, this one knows"
-                f" {len(_MIGRATIONS)})"
-            )
+        _refuse_newer(self._version())
         self._connection.execute("PRAGMA foreign_keys = ON")
         self._connection.execute("PRAGMA journal_mode = WAL")  # in memory it stays as it is
-        with transaction(self._connection):
+        if self._version() == len(_MIGRATIONS):
+            return
+        with self._connection.transaction():
+            # Again, as another program may have been faster.
+            version = self._version()
+            _refuse_newer(version)
             for statements in _MIGRATIONS[version:]:
                 for statement in statements:
                     self._connection.execute(statement)
             self._connection.execute(f"PRAGMA user_version = {len(_MIGRATIONS)}")
 
+    def _version(self) -> int:
+        (version,) = self._connection.execute("PRAGMA user_version").fetchone()
+        return int(version)
+
+    def transaction(self) -> AbstractContextManager[None]:
+        """All that the repositories write inside is kept, or none of it.
+
+        One inside another is a part of it: only the outermost decides.
+        """
+        return self._connection.transaction()
+
     def close(self) -> None:
         self._connection.close()
+
+
+def try_database(path: Path) -> None:
+    """Raises `StorageError` for a file that `Database` would refuse. It changes and makes
+    nothing: SQLite itself would put files of its own beside it. No file is no error."""
+    try:
+        with path.open("r+b") as file:  # as the server has to write
+            start = file.read(_VERSION.stop)
+        if start and not start.startswith(_MAGIC):
+            raise StorageError("file is not a database")
+        _refuse_newer(int.from_bytes(start[_VERSION], "big", signed=True))
+    except FileNotFoundError:
+        return
+    except (OSError, StorageError) as error:
+        raise _unusable(str(path), error) from None
+
+
+def _refuse_newer(version: int) -> None:
+    known = len(_MIGRATIONS)
+    if version > known:
+        raise StorageError(
+            f"it was made by a newer server (schema {version}, this one knows {known})"
+        )
+
+
+def _unusable(name: str, error: Exception) -> StorageError:
+    reason = (isinstance(error, OSError) and error.strerror) or str(error)
+    return StorageError(f"{name} cannot be used: {reason}")

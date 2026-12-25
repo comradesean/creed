@@ -1,12 +1,34 @@
 """The database: players, their numbers and their starting statistics."""
 
 import sqlite3
+import time
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
-from acb.storage import Database, StorageError
+from acb.storage import Database, StorageError, try_database
+from acb.storage.database import _MIGRATIONS
+
+#: Every table but SQLite's own, with its columns; the key is in capitals.
+SCHEMA = {
+    "players": "PRINCIPAL name psn_issuer psn_account first_seen last_seen",
+    "statistics": "PRINCIPAL STATISTIC PART value updated",
+    "privileges": "PRINCIPAL PRIVILEGE granted",
+    "single_player_statistics": "PRINCIPAL BOARD PROPERTY value_int value_text value_real "
+    "type_value write_policy updated",
+    "accounts": "ACCOUNT username username_key email email_key password status date_of_birth "
+    "country_code language opt_in third_party_opt_in first_name last_name gender timezone avatar "
+    "quote created updated",
+    "account_links": "PRINCIPAL account linked last_sign_in",
+    "ledger": "ENTRY account at delta kind code note",
+    "owned_rewards": "ACCOUNT CODE PLATFORM purchased",
+    "done_actions": "ACCOUNT CODE completed",
+    "challenge_scores": "ENTRY principal mission milliseconds friends submitted",
+    "match_reports": "PRINCIPAL SESSION BEGIN end host has_quit unique_player_max game_mode "
+    "platform score kill_number updated",
+}
 
 
 @pytest.fixture(params=["memory", "file"])
@@ -65,38 +87,157 @@ def test_a_player_is_made_whole_or_not_at_all(database: Database) -> None:
     assert database.players.principal_for("testplayer2", starting_xp=1) == 65536
 
 
-def test_a_file_keeps_its_players_and_says_its_version(tmp_path: Path) -> None:
+def test_who_is_a_player_and_how_many_there_are(database: Database) -> None:
+    assert (database.players.has(65536), database.players.count()) == (False, 0)
+    database.players.principal_for("testplayer1")
+    database.players.principal_for("testplayer2")
+    assert database.players.has(65536)
+    assert not database.players.has(65538)
+    assert database.players.count() == 2
+
+
+def test_only_a_sign_in_changes_when_a_player_was_last_seen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def seen() -> list[tuple[int, int]]:
+        with closing(sqlite3.connect(tmp_path / "acb.sqlite")) as raw:
+            return raw.execute("SELECT first_seen, last_seen FROM players").fetchall()
+
+    with closing(Database(tmp_path / "acb.sqlite")) as database:
+        monkeypatch.setattr(time, "time", lambda: 1000.9)
+        principal = database.players.principal_for("testplayer1")
+        assert seen() == [(1000, 1000)]
+        monkeypatch.setattr(time, "time", lambda: 2000.0)
+        database.players.principal_of("testplayer1")
+        database.players.name_of(principal)
+        database.players.has(principal)
+        assert seen() == [(1000, 1000)]
+        database.players.principal_for("testplayer1")
+        assert seen() == [(1000, 2000)]
+
+
+def test_a_player_and_their_experience_survive_a_new_database_object(tmp_path: Path) -> None:
     path = tmp_path / "acb.sqlite"
-    database = Database(path)
-    database.players.principal_for("testplayer1", starting_xp=1000)
-    database.close()
+    with closing(Database(path)) as database:
+        database.players.principal_for("testplayer1", starting_xp=1000)
+    with closing(Database(path)) as database:
+        assert database.players.principal_for("testplayer1", starting_xp=5) == 65536
+        assert database.players.principal_for("testplayer2") == 65537
+        assert database.statistics.of(65536) == {(1, 1): 1000}
 
-    with sqlite3.connect(path) as raw:
-        assert raw.execute("PRAGMA user_version").fetchone() == (1,)
-        tables = raw.execute("SELECT name FROM sqlite_schema WHERE type = 'table'").fetchall()
-        assert {name for (name,) in tables} - {"sqlite_sequence"} == {"players", "statistics"}
-    raw.close()
 
-    database = Database(path)
-    assert database.players.principal_for("testplayer1", starting_xp=1000) == 65536
-    assert database.players.principal_for("testplayer2") == 65537
+def schema(raw: sqlite3.Connection) -> dict[str, str]:
+    names = raw.execute(
+        "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+    ).fetchall()
+    return {
+        name: " ".join(
+            column.upper() if key else column
+            for _, column, _, _, _, key in raw.execute(f"PRAGMA table_info({name})")
+        )
+        for (name,) in names
+    }
+
+
+def test_schema_1_becomes_schema_2_with_its_rows(tmp_path: Path) -> None:
+    path = tmp_path / "acb.sqlite"
+    with closing(sqlite3.connect(path, autocommit=True)) as raw:
+        for statement in _MIGRATIONS[0]:
+            raw.execute(statement)
+        raw.execute("INSERT INTO players (name) VALUES ('testplayer1'), ('testplayer2')")
+        raw.execute("INSERT INTO statistics VALUES (65536, 1, 1, 1250)")
+        raw.execute("PRAGMA user_version = 1")
+    with closing(Database(path)) as database:
+        assert database.players.principal_of("testplayer2") == 65537
+        assert database.statistics.of(65536) == {(1, 1): 1250}
+        assert database.players.principal_for("testplayer3") == 65538
+    with closing(sqlite3.connect(path)) as raw:
+        assert raw.execute("PRAGMA user_version").fetchone() == (2,)
+        assert schema(raw) == SCHEMA
+        [(index,)] = raw.execute(
+            "SELECT sql FROM sqlite_schema WHERE type = 'index' AND sql IS NOT NULL"
+        ).fetchall()
+        assert index.endswith("ON challenge_scores (mission, milliseconds)")
+
+
+def test_what_belongs_to_a_player_or_an_account_goes_with_it(tmp_path: Path) -> None:
+    path = tmp_path / "acb.sqlite"
+    with closing(Database(path)) as database:
+        database.players.principal_for("testplayer1", starting_xp=1)
+    with closing(sqlite3.connect(path, autocommit=True)) as raw:
+        for table in SCHEMA.keys() - {"players", "accounts"}:
+            parents = {row[2]: row[6] for row in raw.execute(f"PRAGMA foreign_key_list({table})")}
+            named = {"principal": "players", "account": "accounts"}
+            expected = {named[c.lower()] for c in SCHEMA[table].split() if c.lower() in named}
+            assert parents == dict.fromkeys(expected, "CASCADE"), table
+        raw.execute("PRAGMA foreign_keys = ON")
+        raw.execute("DELETE FROM players")
+        assert raw.execute("SELECT count(*) FROM statistics").fetchone() == (0,)
+
+
+def test_a_transaction_of_the_database_holds_the_repositories(database: Database) -> None:
+    with pytest.raises(ZeroDivisionError), database.transaction():
+        database.players.principal_for("testplayer1", starting_xp=1000)
+        raise ZeroDivisionError
+    assert database.players.count() == 0
+    with database.transaction():
+        database.players.principal_for("testplayer1", starting_xp=1000)
     assert database.statistics.of(65536) == {(1, 1): 1000}
-    database.close()
+
+
+def test_a_locked_file_gives_a_storage_error(tmp_path: Path) -> None:
+    path = tmp_path / "acb.sqlite"
+    with closing(Database(path)) as database:
+        principal = database.players.principal_for("testplayer1", starting_xp=1000)
+        with closing(sqlite3.connect(path, autocommit=True)) as other:
+            other.execute("BEGIN IMMEDIATE")
+            with pytest.raises(StorageError, match="locked"):
+                database.players.principal_for("testplayer2")
+            # Reading goes on meanwhile.
+            assert database.statistics.of(principal) == {(1, 1): 1000}
+            other.execute("ROLLBACK")
+        assert database.players.principal_for("testplayer2") == 65537
 
 
 def test_a_file_of_a_newer_server_is_refused_and_left_alone(tmp_path: Path) -> None:
     path = tmp_path / "acb.sqlite"
     raw = sqlite3.connect(path)
-    raw.execute("PRAGMA user_version = 2")
+    raw.execute("PRAGMA user_version = 3")
     raw.close()
     before = path.read_bytes()
-    with pytest.raises(StorageError, match="newer"):
-        Database(path)
+    for attempt in (Database, try_database):
+        with pytest.raises(StorageError, match=r"acb\.sqlite.*newer.*schema 3, this one knows 2"):
+            attempt(path)
     assert path.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_a_file_that_is_no_database_is_named(tmp_path: Path) -> None:
     path = tmp_path / "acb.sqlite"
     path.write_bytes(b"not a database, " * 100)
-    with pytest.raises(StorageError, match="acb.sqlite"):
-        Database(path)
+    for attempt in (Database, try_database):
+        with pytest.raises(StorageError, match=r"acb\.sqlite.*not a database"):
+            attempt(path)
+
+
+def test_trying_a_file_changes_and_makes_nothing(tmp_path: Path) -> None:
+    path = tmp_path / "acb.sqlite"
+    try_database(path)
+    assert list(tmp_path.iterdir()) == []
+    path.touch()
+    try_database(path)  # SQLite takes an empty file for a new one
+    assert path.read_bytes() == b""
+    with closing(Database(path)) as database:
+        database.players.principal_for("testplayer1")
+        try_database(path)  # also while a server has it open
+    before = path.read_bytes()
+    try_database(path)
+    assert path.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_a_folder_in_the_place_of_the_file_is_named(tmp_path: Path) -> None:
+    for attempt in (Database, try_database):
+        with pytest.raises(StorageError) as caught:
+            attempt(tmp_path)
+        assert str(tmp_path) in str(caught.value)

@@ -4,6 +4,7 @@ Nothing here shows that the game itself works: that takes a live test.
 """
 
 import asyncio
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -95,6 +96,7 @@ def server_config(folder: Path) -> Config:
         http_port=0,
         assets=ROOT / "runtime" / "assets",
         runs=folder / "runs",
+        data=folder / "data",
         logging=ALL_IN_FILE,
     )
 
@@ -440,6 +442,16 @@ def test_a_simulation_leaves_nothing_behind(
     assert ARCHIVE_SHA1 in said(lines, "GetItem")
     assert "simulated" in lines[-1]
     assert list(tmp_path.iterdir()) == []
+
+
+def test_simulate_touches_no_data_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = Path("runtime", "assets", "gamesettings")
+    shutil.copytree(ROOT / settings, tmp_path / settings)
+    monkeypatch.chdir(tmp_path)
+    lines: list[str] = []
+    run(lambda: simulate(None, 0.0, 1, lines.append))
+    assert "simulated" in lines[-1]
+    assert [path.name for path in tmp_path.iterdir()] == ["runtime"]
 
 
 def simulate_command(*arguments: str) -> "subprocess.CompletedProcess[str]":

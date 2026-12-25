@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from acb.builds.all import UNIDENTIFIED
-from acb.log import EventLog
+from acb.log import EventLog, Limit
 from acb.rmc import (
     DecodeError,
     ErrorEnvelope,
@@ -23,8 +23,10 @@ from acb.rmc import (
     is_error,
 )
 from acb.services.caller import Caller
+from acb.storage import StorageError
 
 _log = EventLog("call")
+_server_log = EventLog("server")
 
 #: The `result` of the replies that have one.
 SUCCESS = 0x00010001
@@ -83,6 +85,9 @@ class Service:
     #: reply of its own. The `Dispatcher` checks the entries.
     if_unreadable: ClassVar[Mapping[type[Request], Reply]] = {}
 
+    #: The same for a call whose handler raises `StorageError`, as the database cannot be used.
+    if_storage_fails: ClassVar[Mapping[type[Request], Reply]] = {}
+
     #: Names, not functions, so that a subclass can override a handler as usual.
     _handlers: ClassVar[dict[type[Request], str]] = {}
 
@@ -104,18 +109,65 @@ def _own_handlers(klass: type) -> dict[type[Request], str]:
     return found
 
 
-def _unreadable_replies(service: Service) -> dict[type[Request], bytes]:
-    """The bodies of `Service.if_unreadable`. A wrong entry would otherwise show only when a
-    client sends such a call."""
+def _bodies(service: Service, replies: Mapping[type[Request], Reply]) -> dict[type[Request], bytes]:
+    """The bodies of `Service.if_unreadable` or `if_storage_fails`. A wrong entry would otherwise
+    show only when such a call comes."""
     name = type(service).__name__
     bodies = {}
-    for kind, reply in service.if_unreadable.items():
+    for kind, reply in replies.items():
         if not any(base in service._handlers for base in kind.__mro__):
             raise TypeError(f"{name} does not handle {kind.__name__}")
         if type(reply).request is not kind:
             raise TypeError(f"{name}: {type(reply).__name__} is not the reply to {kind.__name__}")
         bodies[kind] = reply.encode()
     return bodies
+
+
+# For each call by its name, as one that fails must not hide that another does too.
+_storage_failures: dict[str, Limit] = {}
+
+
+def log_storage_failed(call: str, caller: Caller, error: StorageError) -> None:
+    """Logs that `call` could not use the database, once in 10 seconds for each call.
+
+    For whoever catches a `StorageError`. The `Dispatcher` does it for the others. `call` is the
+    name of a message class, never what a client sent.
+    """
+    limit = _storage_failures.get(call)
+    if limit is None:
+
+        def tell(count: int) -> None:
+            _server_log.warning(
+                "server.storage_failures_left_out",
+                "{call}: the database could not be used {count} more times",
+                call=call,
+                count=count,
+            )
+
+        limit = _storage_failures[call] = Limit(1, tell)
+    if not limit.allows(time.monotonic()):
+        return
+    _server_log.error(
+        "server.storage_failed",
+        "{call}: the database cannot be used ({reason})",
+        who=caller.who,
+        error=error,
+        call=call,
+        reason=str(error),
+    )
+
+
+def tick_storage_failures(now: float) -> None:
+    """Tells how many failures were not logged, when their time is over."""
+    for limit in _storage_failures.values():
+        limit.tick(now)
+
+
+def close_storage_failures() -> None:
+    """Tells it at once, for a server that stops. The next one begins anew."""
+    for limit in _storage_failures.values():
+        limit.close()
+    _storage_failures.clear()
 
 
 class Dispatcher:
@@ -125,8 +177,10 @@ class Dispatcher:
     def __init__(self, services: Sequence[Service]) -> None:
         self._handlers: dict[type, Callable[[Request, Caller], Reply]] = {}
         self._if_unreadable: dict[type, bytes] = {}
+        self._if_storage_fails: dict[type, bytes] = {}
         for service in services:
-            self._if_unreadable |= _unreadable_replies(service)
+            self._if_unreadable |= _bodies(service, service.if_unreadable)
+            self._if_storage_fails |= _bodies(service, service.if_storage_fails)
             for kind, name in service._handlers.items():
                 if kind in self._handlers:
                     raise TypeError(f"two services handle {kind.__name__}")
@@ -245,7 +299,15 @@ class Dispatcher:
             default = self._if_unreadable.get(kind)
             return _error(envelope, ACCESS_DENIED) if default is None else _reply(envelope, default)
         call.left_over = len(rest)
-        reply = handler(request, caller)
+        try:
+            reply = handler(request, caller)
+        except StorageError as error:
+            log_storage_failed(kind.__name__, caller, error)
+            default = self._if_storage_fails.get(kind)
+            if default is None:
+                raise CallRefused(ACCESS_DENIED) from None
+            _log_answer(call, len(default))
+            return _reply(envelope, default)
         expected = calls.reply_to(kind)
         if type(reply) is not expected:
             raise TypeError(

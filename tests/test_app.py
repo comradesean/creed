@@ -8,6 +8,7 @@ import logging
 import os
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -67,10 +68,11 @@ from acb.prudp import (
 from acb.prudp import Login as Ticket
 from acb.rmc import Reply, ReplyEnvelope, Request, RequestEnvelope, decode_envelope
 from acb.services import Caller, Dispatcher
+from acb.services.dispatcher import close_storage_failures, tick_storage_failures
 from acb.sim import scenario
 from acb.sim.client import SimulatedClient
 from acb.sim.link import LossyLink
-from acb.storage import Database
+from acb.storage import Database, Players, StorageError
 
 ARCHIVE = v1_00.BUILD.settings_archive
 BOOTSTRAP = "/OnlineConfigService.svc/GetOnlineConfig"
@@ -99,6 +101,7 @@ def make_config(folder: Path) -> Config:
         http_port=0,
         assets=folder / "assets",
         runs=folder / "runs",
+        data=folder / "data",
         logging=ALL_IN_FILE,
     )
 
@@ -206,7 +209,7 @@ def test_it_serves_http_and_both_udp_ports(
     assert folder.parent == config.runs
     for number in ports:
         assert str(number) in next(line for line in shown.splitlines() if "server started" in line)
-    assert shown.count("are not kept") == 1
+    assert f"0 players in {config.data / 'acb.sqlite'}" in shown
     assert shown.splitlines()[-1].endswith("server stopped")
     assert SECRET not in shown + text
 
@@ -301,6 +304,93 @@ def test_a_ticket_from_the_login_port_opens_the_secure_port(config: Config) -> N
             assert container.statistics[0].parts[0].value.int32 == 1000
 
     run(test)
+
+
+def test_the_app_keeps_players_between_two_runs(config: Config) -> None:
+    def experience(port: int, login: LoginReply) -> int:
+        player = Player(port)
+        with player.socket:
+            player.connect(challenge(login, "testplayer2"))
+            request = ReadPlayerStats(queries=[StatQuery(statistic=1, parts=[1])])
+            [container] = player.call(request, ReadPlayerStatsReply).containers
+            assert (container.principal, container.player_name) == (65537, "testplayer2")
+            value: int = container.statistics[0].parts[0].value.int32
+            return value
+
+    async def test() -> None:
+        async with App(config) as server:
+            await asyncio.to_thread(sign_in, server.login_port)
+            await asyncio.to_thread(sign_in, server.login_port, "testplayer2")
+        async with App(replace(config, starting_xp=5)) as server:
+            login = await asyncio.to_thread(sign_in, server.login_port, "testplayer2")
+            assert login.principal == 65537
+            assert await asyncio.to_thread(experience, server.secure_port, login) == 1000
+            [started] = [e for e in entries(server.run_folder) if e["event"] == "server.started"]
+            assert started["players"] == 2
+
+    run(test)
+
+
+def test_a_database_in_memory_is_gone_after_the_run(config: Config, tmp_path: Path) -> None:
+    async def test() -> None:
+        for _ in range(2):
+            async with App(replace(config, data=None)) as server:
+                login = await asyncio.to_thread(sign_in, server.login_port)
+                assert login.principal == 65536
+                [started] = [
+                    e for e in entries(server.run_folder) if e["event"] == "server.started"
+                ]
+                assert (started["players"], started["database"]) == (0, "memory")
+
+    run(test)
+    assert not (tmp_path / "data").exists()
+
+
+def test_storage_failures_are_counted_by_the_passes_and_at_the_stop(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = Path()
+
+    def ten_seconds_later(now: float) -> None:
+        tick_storage_failures(now + 10)
+
+    def fail(self: Players, name: str, *, starting_xp: int = 0) -> int:
+        raise StorageError("database is locked")
+
+    def log_in(port: int) -> None:
+        player = Player(port)
+        with player.socket:
+            player.connect()
+            for _ in range(3):
+                player.sequence += 1
+                request = Login(username="testplayer1")
+                envelope = RequestEnvelope(
+                    request.protocol, player.sequence, request.method, request.encode()
+                )
+                player.send(PacketType.DATA, Flag.RELIABLE | Flag.HAS_SIZE, envelope.encode())
+                player.receive(PacketType.DATA, ack=False)
+
+    async def test() -> None:
+        async with App(config) as server:
+            nonlocal folder
+            folder = server.run_folder
+            await asyncio.to_thread(log_in, server.login_port)
+            monkeypatch.setattr(app, "tick_storage_failures", ten_seconds_later)
+            while not left_out(folder):
+                await asyncio.sleep(0.05)
+            monkeypatch.undo()
+            monkeypatch.setattr(Players, "principal_for", fail)
+            await asyncio.to_thread(log_in, server.login_port)
+
+    def left_out(folder: Path) -> list[int]:
+        name = "server.storage_failures_left_out"
+        return [each["count"] for each in entries(folder) if each["event"] == name]
+
+    monkeypatch.setattr(Players, "principal_for", fail)
+    run(test)
+    assert left_out(folder) == [2, 2]
+    failed = [each for each in entries(folder) if each["event"] == "server.storage_failed"]
+    assert [each["call"] for each in failed] == ["Login", "Login"]
 
 
 def test_one_matchmaking_with_the_setting_for_both_ports(
@@ -617,7 +707,7 @@ def test_a_thread_that_cannot_start_is_a_start_error(
 # The log
 
 
-def test_the_start_tells_the_settings(config: Config) -> None:
+def test_the_start_tells_the_settings(config: Config, tmp_path: Path) -> None:
     levels = Levels(logging.WARNING, {"server": logging.INFO})
     settings = LogSettings(levels, Levels(), keep_runs=7, run_megabytes=8)
 
@@ -632,6 +722,8 @@ def test_the_start_tells_the_settings(config: Config) -> None:
                 "listen": "127.0.0.1",
                 "told_address": "127.0.0.1",
                 "run_folder": str(server.run_folder),
+                "database": str(tmp_path / "data" / "acb.sqlite"),
+                "players": 0,
                 "console_levels": "WARNING, server INFO",
                 "file_levels": "INFO",
                 "keep_runs": 7,
@@ -643,8 +735,10 @@ def test_the_start_tells_the_settings(config: Config) -> None:
             assert started["python"].startswith("3.")
             assert "\n" not in started["python"]
             # No other path, which could hold the name of the owner.
-            others = {name: each for name, each in started.items() if name != "run_folder"}
-            others["text"] = others["text"].replace(str(server.run_folder), "")
+            paths = {name: str(started.pop(name)) for name in ("run_folder", "database")}
+            others = dict(started)
+            for path in paths.values():
+                others["text"] = others["text"].replace(path, "")
             assert not [each for each in others.values() if str(config.runs.parent) in str(each)]
 
     run(test)
@@ -704,7 +798,7 @@ def ends(config: Config, error: BaseException | None) -> list[dict[str, Any]]:
         assert caught is error or isinstance(caught, asyncio.CancelledError)
     [folder] = config.runs.iterdir()
     found = [each for each in entries(folder) if each["area"] == "server"]
-    return found[2:]  # without `server.started` and `server.nothing_kept`
+    return found[1:]  # without `server.started`
 
 
 def test_a_crash_is_no_normal_stop(config: Config) -> None:
@@ -915,12 +1009,12 @@ def is_closed(server: App, client: SimulatedClient, vport: int, reason: str) -> 
 
 
 def problems(folder: Path) -> list[str]:
-    """The warnings and errors, without the one of each start and those of the simulated ticket."""
-    expected = "are not kept", "PSN ticket of 31 bytes cannot be read"
+    """The warnings and errors, without those of the simulated ticket."""
+    expected = "PSN ticket of 31 bytes cannot be read"
     return [
         line
         for line in events(folder).splitlines()
-        if ("WARNING" in line or "ERROR" in line) and not any(text in line for text in expected)
+        if ("WARNING" in line or "ERROR" in line) and expected not in line
     ]
 
 
@@ -1200,6 +1294,22 @@ def test_the_name_of_an_identified_connection(given: str, known: bool, expected:
         assert one.name == expected
 
 
+def test_a_name_that_cannot_be_read_leaves_the_player_known_by_number(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    database = Database(None)
+    handler = calls(database)
+    one = connection(15)
+    handler.opened(one)
+    one.principal = 65536
+    database.close()
+    handler.identified(one)
+    assert (caller(one).principal, caller(one).name) == (65536, "")
+    [event] = caught(caplog, "server.storage_failed")
+    assert event.fields["call"] == "CONNECT"
+    close_storage_failures()
+
+
 @pytest.mark.parametrize(
     ("reason", "level"),
     [
@@ -1270,6 +1380,20 @@ def runs_is_a_file(config: Config) -> Config:
     return config
 
 
+def data_is_a_file(config: Config) -> Config:
+    assert config.data
+    config.data.write_text("", encoding="utf-8")
+    return config
+
+
+def a_newer_database(config: Config) -> Config:
+    assert config.data
+    config.data.mkdir()
+    with closing(sqlite3.connect(config.data / "acb.sqlite")) as raw:
+        raw.execute("PRAGMA user_version = 1000")
+    return config
+
+
 BROKEN = [
     (no_tree, "server.assets", Path(ARCHIVE).stem),
     (empty_tree, "server.assets", Path(ARCHIVE).stem),
@@ -1277,6 +1401,8 @@ BROKEN = [
     (privacy_that_is_no_text, "server.assets", "privacy.txt"),
     (no_key, "server.ticket_trust", "ticket_public.pem"),
     (runs_is_a_file, "server.runs", "runs"),
+    (data_is_a_file, "server.data", "data"),
+    (a_newer_database, "server.data", "acb.sqlite"),
 ]
 
 

@@ -30,6 +30,8 @@ class Config:
     http_port: int = 80
     assets: Path = Path("runtime/assets")
     runs: Path = Path("runs")
+    #: The folder of the database. `None` keeps all in memory, which only code can ask for.
+    data: Path | None = Path("data")
     traffic_log: bool = False
     ticket_trust: str = "off"
     fragment_pace_ms: int = 2
@@ -188,6 +190,7 @@ def _config(content: dict[str, Any], folder: Path) -> Config:
         http_port=server.port("http_port", usual.http_port),
         assets=folder / server.filled("assets", str(usual.assets)),
         runs=folder / server.filled("runs", str(usual.runs)),
+        data=folder / server.filled("data", str(usual.data)),
         traffic_log=server.take("traffic_log", usual.traffic_log),
         ticket_trust=server.take("ticket_trust", usual.ticket_trust),
         fragment_pace_ms=server.take("fragment_pace_ms", usual.fragment_pace_ms),

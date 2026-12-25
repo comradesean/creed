@@ -22,7 +22,8 @@ the text says otherwise. `...` stands for a part that will differ. `testplayer1`
 - The game wants six players. The RPCS3 patch in `patches` lowers that to two; our notes have
   no run of it yet. There is none for real consoles, where a ranked match needs six players. Whether a
   Player Match starts there with two is not known.
-- Uplay's overlay does not work, and nothing is kept when the server stops, as in live test 1.
+- Uplay's overlay does not work, as in live test 1. The server keeps the players, in `data/acb.sqlite`,
+  but not yet what they earn.
 
 ## Preparation
 

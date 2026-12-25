@@ -69,7 +69,7 @@ class Filter:
     _principals: set[int] = field(default_factory=set, init=False)
 
     def start_run(self) -> None:
-        """To be called before each run, as each gives out its principals anew."""
+        """To be called before each run, as another database may be behind it."""
         self._principals.clear()
 
     def wants(self, entry: Mapping[str, object]) -> bool:

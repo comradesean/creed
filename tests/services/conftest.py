@@ -11,6 +11,15 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from consoles import Lobby
 
+from acb.services.dispatcher import close_storage_failures
+
+
+@pytest.fixture(autouse=True)
+def _every_storage_failure_is_the_first() -> Iterator[None]:
+    """The limit on their events is one for the whole program."""
+    yield
+    close_storage_failures()
+
 
 @pytest.fixture
 def remap() -> bool:

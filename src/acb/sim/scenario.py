@@ -341,6 +341,7 @@ async def simulate(
                 secure_port=0,
                 http_port=0,
                 runs=Path(runs),
+                data=None,
                 logging=LogSettings(console=Levels(LEVELS["WARNING"])),
             )
             async with App(config) as own:

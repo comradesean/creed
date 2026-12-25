@@ -1,20 +1,23 @@
 """The multiplayer statistics of each player: one value for each statistic and part."""
 
-import sqlite3
+import time
+
+from acb.storage.connection import Connection
 
 # Statistic 1 is experience, and its part 1 the figure the levels are counted from.
 _EXPERIENCE = (1, 1)
 
 
 class Statistics:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def start(self, principal: int, experience: int) -> None:
         """Records what a new player begins with."""
         self._connection.execute(
-            "INSERT INTO statistics (principal, statistic, part, value) VALUES (?, ?, ?, ?)",
-            (principal, *_EXPERIENCE, experience),
+            "INSERT INTO statistics (principal, statistic, part, value, updated)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (principal, *_EXPERIENCE, experience, int(time.time())),
         )
 
     def of(self, principal: int) -> dict[tuple[int, int], int]:

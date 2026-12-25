@@ -53,6 +53,7 @@ def server_config(folder: Path) -> Config:
         http_port=0,
         assets=ROOT / "runtime" / "assets",
         runs=folder / "runs",
+        data=folder / "data",
         logging=ALL_IN_FILE,
     )
 
