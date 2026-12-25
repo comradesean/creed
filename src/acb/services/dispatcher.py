@@ -124,15 +124,15 @@ def _bodies(service: Service, replies: Mapping[type[Request], Reply]) -> dict[ty
 
 
 # For each call by its name, as one that fails must not hide that another does too. And for each
-# player who lost something, by principal.
-_storage_failures: dict[str | int, Limit] = {}
+# player who lost something, by the call and the principal.
+_storage_failures: dict[str | tuple[str, int], Limit] = {}
 
 
-def may_log_storage_failure(group: str | int, tell: Callable[[int], None]) -> bool:
+def may_log_storage_failure(group: str | tuple[str, int], tell: Callable[[int], None]) -> bool:
     """Whether one more event of this group may be logged, which is one in 10 seconds.
 
-    `group` is the name of a call, or the principal of a player. `tell` logs how many were left
-    out; that of the first call for a group is kept.
+    `group` is the name of a call, or that and the principal of a player. `tell` logs how many
+    were left out; that of the first call for a group is kept.
     """
     limit = _storage_failures.get(group)
     if limit is None:

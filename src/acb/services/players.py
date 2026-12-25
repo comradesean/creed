@@ -216,7 +216,7 @@ def _count_statistics(values: Mapping[tuple[int, int], int]) -> int:
 
 def _log_lost(values: Mapping[tuple[int, int], int], caller: Caller, error: StorageError) -> None:
     """Says what a player lost."""
-    if may_log_lost(caller):
+    if may_log_lost(caller, "SendPlayerStats"):
         _log.error(
             "statistics.not_stored",
             "earned {experience} experience, which is lost, with {parts} parts of {statistics} "

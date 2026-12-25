@@ -223,7 +223,7 @@ def test_the_lost_results_that_are_not_logged_are_counted(
     assert not caught(caplog, "statistics.not_stored_left_out")
     tick_storage_failures(time.monotonic() + 11)
     [event] = caught(caplog, "statistics.not_stored_left_out")
-    assert dict(event.fields) == {"count": 2}
+    assert dict(event.fields) == {"count": 2, "call": "SendPlayerStats"}
     assert event.who is not None
     assert (event.who.player, event.who.principal) == ("testplayer1", lobby.host.principal)
     send(lobby, result(s1=[part(1, 250, 0)]))

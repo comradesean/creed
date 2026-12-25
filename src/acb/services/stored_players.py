@@ -33,17 +33,18 @@ def check_claim(claimed: int, caller: Caller, call: str) -> None:
         )
 
 
-def may_log_lost(caller: Caller) -> bool:
-    """Whether one more loss of this player may be logged, which is one in 10 seconds for each: a
+def may_log_lost(caller: Caller, call: str) -> bool:
+    """Whether one more loss may be logged, which is one in 10 seconds for each player and call: a
     whole match ends at one time. How many were left out is told later."""
     player = Who(player=caller.name, principal=caller.principal)
 
     def tell(count: int) -> None:
         _log.warning(
             "statistics.not_stored_left_out",
-            "lost {count} more results",
+            "lost {count} more results sent by {call}",
             who=player,
+            call=call,
             count=count,
         )
 
-    return may_log_storage_failure(caller.principal, tell)
+    return may_log_storage_failure((call, caller.principal), tell)

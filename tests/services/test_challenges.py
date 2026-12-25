@@ -70,6 +70,13 @@ def submit(console: Console, milliseconds: int, mission: int = 7) -> None:
     assert console.ask(request, SubmitStatsReply) == SubmitStatsReply()
 
 
+def send_result(console: Console) -> None:
+    """What a match earned: 250 experience."""
+    earned = SubmittedPart(part=1, value=StatValue(int32=250, type_tag=VariantType.INT32))
+    result = SendPlayerStats(statistics=[SubmittedStatistic(statistic=1, parts=[earned])])
+    assert console.ask(result, SendPlayerStatsReply) == SendPlayerStatsReply()
+
+
 def raw(console: Console, lobby: Lobby, kind: type[Request], body: bytes) -> bytes:
     """The body of the reply to these very bytes."""
     call = RequestEnvelope(kind.protocol, 3, kind.method, body)
@@ -149,11 +156,29 @@ def test_each_player_whose_score_is_lost_is_named(
     assert len(caught(caplog, "server.storage_failed")) == 1
     tick_storage_failures(time.monotonic() + 11)
     [event] = caught(caplog, "statistics.not_stored_left_out")
-    assert dict(event.fields) == {"count": 1}
+    assert dict(event.fields) == {"count": 1, "call": "SubmitStats"}
     assert event.who is not None
     assert event.who.principal == host.principal
     assert not caught(caplog, "statistics.challenge_stored")
     assert scores(lobby) == []
+
+
+def test_a_lost_score_does_not_hide_a_lost_result(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture
+) -> None:
+    write_protect(lobby)
+    for _ in range(2):
+        submit(lobby.host, 5000)
+        send_result(lobby.host)
+    [score] = caught(caplog, "statistics.challenge_not_stored")
+    [result] = caught(caplog, "statistics.not_stored")
+    assert (score.fields["milliseconds"], result.fields["experience"]) == (5000, 250)
+    tick_storage_failures(time.monotonic() + 11)
+    left_out = caught(caplog, "statistics.not_stored_left_out")
+    assert [dict(event.fields) for event in left_out] == [
+        {"count": 1, "call": "SubmitStats"},
+        {"count": 1, "call": "SendPlayerStats"},
+    ]
 
 
 def test_a_score_is_named_too_if_nothing_can_be_read(
@@ -221,8 +246,8 @@ def test_the_rows_near_a_player_stay_inside_the_board(lobby: Lobby) -> None:
 def test_who_is_not_on_the_board_gets_its_top(lobby: Lobby) -> None:
     fill(lobby, 3)
     assert near(lobby, 70000, 2) == [1, 2]
-    lobby.database.players.principal_for("testplayer9")
-    assert near(lobby, 65544, 2) == [1, 2]
+    without_a_score = lobby.database.players.principal_for("testplayer9")
+    assert near(lobby, without_a_score, 2) == [1, 2]
 
 
 def test_every_principal_of_a_row_has_an_identity(lobby: Lobby) -> None:
@@ -342,9 +367,7 @@ def test_a_lost_match_report_does_not_hide_a_lost_result(
     """1.05 sends both at the end of a match, and only the result is worth anything."""
     write_protect(newer)
     assert newer.host.ask(SendInformation(), SendInformationReply) == SendInformationReply()
-    earned = SubmittedPart(part=1, value=StatValue(int32=250, type_tag=VariantType.INT32))
-    result = SendPlayerStats(statistics=[SubmittedStatistic(statistic=1, parts=[earned])])
-    assert newer.host.ask(result, SendPlayerStatsReply) == SendPlayerStatsReply()
+    send_result(newer.host)
     failed = [event.fields["call"] for event in caught(caplog, "server.storage_failed")]
     assert failed == ["SendInformation", "SendPlayerStats"]
     assert len(caught(caplog, "statistics.not_stored")) == 1

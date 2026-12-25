@@ -70,7 +70,7 @@ class ChallengesService(Service):
                     friends=friends,
                 )
         except StorageError as error:
-            if may_log_lost(caller):
+            if may_log_lost(caller, "SubmitStats"):
                 _log.error(
                     "statistics.challenge_not_stored",
                     "sent {milliseconds} ms for challenge {mission}, which is lost: the "
