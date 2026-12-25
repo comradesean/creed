@@ -3,6 +3,7 @@
 import asyncio
 import gc
 import http.client
+import json
 import logging
 import os
 import signal
@@ -15,6 +16,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager, closing
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 from server_log import ALL_IN_FILE, caught, entries
@@ -665,6 +667,78 @@ def test_the_reason_of_a_failed_start_is_in_the_file(
     assert (entry["level"], entry["area"]) == ("ERROR", "server")
     assert reasons[0] in entry["text"]
     assert str(port) in entry["text"]
+
+
+def test_an_unexpected_error_at_the_start_is_in_the_file(
+    config: Config, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    def fail() -> None:
+        raise ZeroDivisionError(SECRET)
+
+    monkeypatch.setattr(app, "TicketOffice", fail)
+
+    async def test() -> None:
+        with pytest.raises(ZeroDivisionError, match=SECRET):
+            await App(config).__aenter__()
+
+    run(test)
+    [folder] = config.runs.iterdir()
+    [entry] = entries(folder)
+    assert (entry["event"], entry["level"]) == ("server.not_started", "ERROR")
+    assert entry["text"].endswith(": ZeroDivisionError")
+    assert "in fail" in entry["trace"]
+    assert SECRET not in json.dumps(entry) + capfd.readouterr().err
+
+
+def ends(config: Config, error: BaseException | None) -> list[dict[str, Any]]:
+    """The events of the area "server" after the start, of an `App` that ends by `error`."""
+
+    async def test() -> None:
+        async with App(config):
+            if error:
+                raise error
+
+    try:
+        asyncio.run(test())
+    except BaseException as caught:  # noqa: BLE001 - whatever the test gives
+        assert caught is error or isinstance(caught, asyncio.CancelledError)
+    [folder] = config.runs.iterdir()
+    found = [each for each in entries(folder) if each["area"] == "server"]
+    return found[2:]  # without `server.started` and `server.nothing_kept`
+
+
+def test_a_crash_is_no_normal_stop(config: Config) -> None:
+    [failed] = ends(config, RuntimeError(SECRET))
+    assert (failed["event"], failed["level"]) == ("server.failed", "ERROR")
+    assert failed["text"].endswith(": RuntimeError")
+    assert "in test" in failed["trace"]
+    assert SECRET not in json.dumps(failed)
+
+
+@pytest.mark.parametrize("error", [None, asyncio.CancelledError(), KeyboardInterrupt()], ids=repr)
+def test_a_cancelled_run_is_a_normal_stop(config: Config, error: BaseException | None) -> None:
+    [stopped] = ends(config, error)
+    assert (stopped["event"], stopped["level"]) == ("server.stopped", "INFO")
+
+
+def test_a_part_that_cannot_be_closed_is_no_normal_stop(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(self: Database) -> None:
+        close(self)
+        raise error
+
+    close, error = Database.close, RuntimeError(SECRET)
+    monkeypatch.setattr(Database, "close", fail)
+
+    async def test() -> None:
+        async with App(config):
+            pass
+
+    with pytest.raises(RuntimeError, match=SECRET):
+        asyncio.run(test())
+    [folder] = config.runs.iterdir()
+    assert entries(folder)[-1]["event"] == "server.failed"
 
 
 def test_a_flood_of_bad_datagrams_does_not_fill_the_log(config: Config) -> None:

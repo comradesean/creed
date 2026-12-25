@@ -178,9 +178,10 @@ A test compares this table with the code.
 | Event | Area | Level | Fields | Meaning |
 |---|---|---|---|---|
 | `server.started` | server | INFO | `login_port`, `secure_port`, `http_port`, `listen`, `told_address`, `run_folder`, `console_levels`, `file_levels`, `keep_runs`, `run_megabytes`, `traffic_log`, `ticket_trust`, `fragment_pace_ms`, `peer_port_remap`, `starting_xp`, `cross_mode`, `python` | The server is ready, with these settings |
-| `server.not_started` | server | ERROR | `reason` | The start failed |
+| `server.not_started` | server | ERROR | `reason` | The start failed. After an error that the server does not expect, there is a `trace` in the place of the `reason` |
 | `server.nothing_kept` | server | WARNING | none | Players and statistics are only in memory |
 | `server.stopped` | server | INFO | none | The server has stopped as it should |
+| `server.failed` | server | ERROR | none | The server was ended by an error, and this stands in the place of `server.stopped` |
 | `server.runs_cleaned` | server | INFO | `count` | The event logs of so many older runs were deleted |
 | `server.runs_not_cleaned` | server | WARNING | `count`, `kind` | Those of so many older runs could not be deleted, or not all. `kind` is the type of the first error |
 | `server.runs_not_listed` | server | WARNING | `kind` | The folder of the runs could not be read, so nothing was deleted |

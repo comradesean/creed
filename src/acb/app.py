@@ -179,6 +179,9 @@ class App:
                 "server.not_started", "the server did not start: {reason}", reason=str(error)
             )
             raise
+        except Exception as error:
+            _log.error("server.not_started", "the server did not start", error=error)
+            raise
         _log.info(
             "server.started",
             "server started: login on UDP {login_port}, secure server on UDP {secure_port}, "
@@ -218,7 +221,7 @@ class App:
             # Before the start, so that it comes after all that is logged at the end.
             parts.callback(stop_logging)
             start_logging(self.run_folder, config.logging)
-            parts.callback(self._log_end)
+            parts.push(self._log_end)
             loop = asyncio.get_running_loop()
             parts.callback(loop.set_exception_handler, loop.get_exception_handler())
             loop.set_exception_handler(_log_loop_error)
@@ -298,8 +301,19 @@ class App:
         except RuntimeError as error:  # the system gives no more threads
             raise StartError(str(error)) from error
 
-    def _log_end(self) -> None:
-        if self._started:
+    def _log_end(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        trace: TracebackType | None,
+    ) -> None:
+        """`error` may also come from a part that could not be closed."""
+        if not self._started:
+            return
+        # Ctrl-C and a cancelled run are no `Exception`. They end the server as it should.
+        if isinstance(error, Exception):
+            _log.error("server.failed", "the server was ended by an error", error=error)
+        else:
             _log.info("server.stopped", "server stopped")
 
 
