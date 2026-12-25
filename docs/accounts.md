@@ -4,10 +4,11 @@ How a player registers a Ubisoft account on the console, how the password is sto
 how Uplay progress is bound to the account rather than to the console.
 
 **Which server this describes.** The registration, the passwords, the sign-in and `GetAccount` are those of
-the Python server, `src/acb/services/account.py` and `src/acb/storage/accounts.py`. That was shown with
-simulated players only; what is said to be live or observed was seen with the Go server. The units, the
-welcome page, the pages of the overlay and the session token still describe the Go server, as do all
-settings called `ACB_...`: the Python server gets them in later steps.
+the Python server, `src/acb/services/account.py` and `src/acb/storage/accounts.py`. So are the units, the
+rewards, the actions and the welcome page: `src/acb/services/rewards.py` and `src/acb/storage/units.py`. That
+was shown with simulated players only; what is said to be live or observed was seen with the Go server. The
+pages of the overlay and the session token still describe the Go server, as do all settings called
+`ACB_...`: the Python server gets them in later steps.
 
 [auth-model.md](auth-model.md) is the investigation that preceded this: it establishes the five state
 bytes, which assertions send the console to the link app, and what is fatal. This document records what
@@ -136,12 +137,14 @@ list unread. The controller's constructor initialises that byte to 1 (`0x1456C4`
 default `UbiUserFirstWelcom = "1"`, so the new-account text is what you get unless we say otherwise.
 
 The client asks the identical question from both paths, so only the server can tell them apart.
-`services.NewRegistrations` records a successful `CreateUbiAccount`; method 7 consumes the mark and
-answers with the catalog for a console that just registered, and with an empty list for everyone else.
-The mark is in memory and is consumed by the first reading — the two calls are seconds apart in one
-session, and a mark that outlived a restart would tell a returning player they had just signed up.
+`NewAccounts` in `src/acb/services/account.py` remembers the principal of a player who made an account.
+Method 7 takes that mark and answers with the catalog of actions for such a player, and with an empty list
+for everyone else. The mark is in memory and is gone after the first reading — the two calls are seconds
+apart in one session, and a mark that outlived a restart would tell a returning player they had just signed
+up. Only the last 1,000 are remembered. Without `uplay/catalog.json` the list is always empty, so every
+player gets the text for a returning one.
 
-This is worth stating plainly because the server used to answer method 7 with the catalog every time,
+This is worth stating plainly because the Go server used to answer method 7 with the catalog every time,
 so every sign-in claimed the account was new and had just earned units it had not.
 
 ### The privacy statement
@@ -159,18 +162,23 @@ game's own and cannot be changed, which is why the shipped file opens by saying 
 Ubisoft's. A missing or blank file falls back to a single line saying the server publishes none —
 **never to an empty string**, which is the crash in constraint 2.
 
-On success the account is created and **linked to the calling principal immediately**, both in one
-transaction, and the reply has the whole account. The linking is not optional: `GetAccount` is called again
-within a second or two, and an account that reports itself unlinked one call after being created produces
-"Uplay could not be initialized". The Go server also credits the registration bonus here.
+On success the account is created and **linked to the calling principal immediately**, and the reply has
+the whole account. The linking is not optional: `GetAccount` is called again within a second or two, and
+an account that reports itself unlinked one call after being created produces "Uplay could not be
+initialized".
 
-`ACB_UBI_SIGNUP_BONUS` (default **10**) is the credit. Without it the store is a list of things the player
-cannot buy, because nothing yet completes an action.
+The account starts with 10 Uplay units, the number in the game's own text, and the player can be granted
+privileges at the same moment:
 
-The same moment can also grant privileges: `ACB_GRANT_ONLINE_PASS` and five more `ACB_GRANT_*`
-settings, each off by default, hand the named privilege to the account at registration rather than
-requiring a separate `tools/grant.py` pass afterwards. See [`services.md`](services.md)'s
-Privileges section for what each one unlocks.
+```toml
+[game]
+sign_up_units = 10
+granted_privileges = []
+```
+
+With 0 units the ledger gets no entry. The privileges go to the player and not to the account; see
+[`services.md`](services.md)'s Privileges section for what each number stands for. Account, link, units and
+privileges are written in one transaction: if one fails, there is no account.
 
 ## Passwords
 
@@ -258,24 +266,31 @@ answered if the database fails, whatever the setting says.
 
 ## Progress belongs to the account
 
-`ubi_owned_rewards`, `ubi_done_actions` and `ubi_ledger` are all keyed on the Ubisoft account.
+`owned_rewards`, `done_actions` and `ledger` are all keyed on the Ubisoft account. Players who are signed in to
+the same one share them.
 
 **The balance is not stored.** It is `SUM(delta)` over the ledger, so the wallet and its history cannot
-disagree — there is no second copy to drift. Every credit and every purchase writes a row carrying what
-happened, what caused it, and when:
+disagree — there is no second copy to drift. A sum below 0 is shown as 0. Every movement of units writes a
+row with the amount of that day, so a new price in the catalog does not change the past:
 
 | Column | Purpose |
 |---|---|
 | `account` | whose units |
 | `delta` | signed; negative is a purchase |
-| `reason` | what caused it — `registration bonus`, an action name, a reward name |
+| `kind` | `action`, `reward`, or `grant` for what nothing in the game caused |
+| `code` | the code of the action or the reward |
+| `note` | why, for a grant — `registration bonus` |
 | `at` | when |
 
 That is what makes "when did I get these points, and what did I spend them on" answerable, which a
 stored integer never could.
 
-`MigrateProgressToAccount` moves pre-existing principal-keyed progress onto the linked account. It is
-idempotent: running it twice moves nothing the second time.
+An action is paid once and a reward bought once, each in one transaction with its row. What costs or pays
+nothing has no row. Nothing can be bought yet: that is done in the overlay, which the Python server does not
+serve.
+
+In the Go server, `MigrateProgressToAccount` moves older progress, which was kept by principal, onto the
+linked account.
 
 ## Profile editing over REST
 

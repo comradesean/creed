@@ -187,8 +187,9 @@ A test compares this table with the code.
 
 | Event | Area | Level | Fields | Meaning |
 |---|---|---|---|---|
-| `server.started` | server | INFO | `login_port`, `secure_port`, `http_port`, `listen`, `told_address`, `run_folder`, `database`, `players`, `console_levels`, `file_levels`, `keep_runs`, `run_megabytes`, `traffic_log`, `ticket_trust`, `fragment_pace_ms`, `peer_port_remap`, `starting_xp`, `cross_mode`, `sign_in_screen`, `python` | The server is ready, with these settings. `database` is the file with the players, and `players` how many it has |
+| `server.started` | server | INFO | `login_port`, `secure_port`, `http_port`, `listen`, `told_address`, `run_folder`, `database`, `players`, `console_levels`, `file_levels`, `keep_runs`, `run_megabytes`, `traffic_log`, `ticket_trust`, `fragment_pace_ms`, `peer_port_remap`, `starting_xp`, `cross_mode`, `sign_up_units`, `granted_privileges`, `sign_in_screen`, `python` | The server is ready, with these settings. `database` is the file with the players, and `players` how many it has |
 | `server.not_started` | server | ERROR | `reason` | The start failed. After an error that the server does not expect, there is a `trace` in the place of the `reason` |
+| `server.catalog_missing` | server | WARNING | `file` | The file with the Uplay rewards and actions is not there. The server goes on without: no action earns units, and an owned reward has only its code |
 | `server.storage_failed` | server | ERROR | `call`, `reason` | The database could not be used for this call, for example because the disk is full or another program holds the file. What the call was to keep is lost. A known player can still sign in, and only the time of it is not kept. `CONNECT` stands for the look for a player's name when a game connects |
 | `server.storage_failures_left_out` | server | WARNING | `call`, `count` | So many more calls of this kind failed in the same way within 10 seconds and were not logged |
 | `server.stopped` | server | INFO | none | The server has stopped as it should |
@@ -236,7 +237,7 @@ A test compares this table with the code.
 | `call.answered` | call | DEBUG | `call`, `protocol`, `method`, `size`, `reply_size`, `milliseconds` | A call was answered. The sizes are in bytes |
 | `call.left_over` | call | WARNING | `call`, `protocol`, `method`, `size`, `left_over`, `reply_size`, `milliseconds`, `body`, `body_cut` | A call was answered, but had more bytes than we know of |
 | `call.refused` | call | WARNING | `call`, `protocol`, `method`, `code`, `size`, `left_over`, `body`, `body_cut` | A call was answered with the error `code`. The last three only if bytes were left over |
-| `call.unhandled` | call | ERROR | `call`, `protocol`, `method`, `size`, `left_over`, `body`, `body_cut` | An error in the server while it answered a call. The game got an error |
+| `call.unhandled` | call | ERROR | `call`, `protocol`, `method`, `size`, `left_over`, `body`, `body_cut` | An error in the server while it answered a call. The game got an error, or an empty list for `GetRewards` and `GetPrivileges` |
 | `call.unreadable` | call | WARNING | `call`, `protocol`, `method`, `size`, `reason`, `body`, `body_cut` | A known call whose contents cannot be read. `reason` is missing if the call can carry a secret |
 | `call.unknown` | call | WARNING | `call`, `protocol`, `method`, `size`, `body`, `body_cut` | A call that this version of the game does not have |
 | `call.no_handler` | call | WARNING | `call`, `protocol`, `method`, `size`, `body`, `body_cut` | A known call that the server cannot answer yet |
@@ -275,7 +276,8 @@ A test compares this table with the code.
 | `settings.downloaded` | player | DEBUG | `build` | A game downloaded its settings archive, which tells its version |
 | `settings.file_unknown` | player | WARNING | `file`, `length` | A game asked for a file that is no settings archive. `file` is the start of its name, up to 100 characters, and `length` tells how many it has |
 | `settings.archive_missing` | player | ERROR | `file`, `length` | A game asked for the settings archive of a version that the server does not have. `file` and `length` are as above |
-| `account.created` | account | INFO | `account` | A player made a Ubisoft account, and is signed in to it. `account` is its number in the database |
+| `account.created` | account | INFO | `account`, `units`, `privileges` | A player made a Ubisoft account, and is signed in to it. `account` is its number in the database, `units` are the Uplay units that it starts with, and `privileges` the numbers of what the player was granted with it |
+| `account.action_completed` | account | INFO | `action`, `units`, `account` | A player did a Uplay action for the first time, and the Ubisoft account got these units for it. `action` is its code in `uplay/catalog.json`. The game reports its actions again at each start, which leaves no such event |
 | `account.signed_in` | account | INFO | `account` | A player signed in to a Ubisoft account. The next `GetAccount` of this player finds it |
 | `account.sign_in_refused` | account | WARNING | none | A player could not sign in to a Ubisoft account. The log does not tell why, or with which name |
 | `account.too_many_attempts` | account | WARNING | `call`, `count` | From this IP address there were `count` sign-ins, right or wrong, or as many new accounts, within a minute. For now more calls of this kind are refused without a look at them, also a sign-in with the right password. Told once |

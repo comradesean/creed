@@ -236,9 +236,8 @@ nothing found nothing.
   .venv\Scripts\python.exe -m acb logs --event call.no_handler
   ```
 
-  Until step 5 of the rewrite, the Uplay calls of protocol 0x78 do not count: `GetUserToken`,
-  `GetActions`, `SetActionCompleted` and `SetActionsCompleted`. Write them down in the results if they
-  come.
+  When this test was made, the server did not answer the Uplay calls of protocol 0x78 other than
+  `GetRewards` yet, so they did not count. Now they do.
 - **Your name** did not sign in again by itself while the game waited at the menu. `Tracking` does not
   count, nor does the pair of each program, nor the restart of step 5, which is ours. This lists every
   sign-in with its time:

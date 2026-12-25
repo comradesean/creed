@@ -19,6 +19,7 @@ from typing import Any, Self
 from acb.builds.all import ALL_BUILDS
 from acb.capture import RunFolder, TrafficLog
 from acb.config import Config
+from acb.formats.catalog import Catalog, load_catalog
 from acb.formats.npticket import BadTicket, TicketChecker, Trust
 from acb.formats.settings_archive import build_settings_archive
 from acb.game import Matchmaking, OnlinePlayer
@@ -80,6 +81,21 @@ def privacy_text(config: Config) -> str:
     except (OSError, ValueError) as error:
         raise StartError(f"server.assets: {path}: {_reason(error)}") from error
     return text
+
+
+def catalog_file(config: Config) -> Path:
+    return config.assets / "uplay" / "catalog.json"
+
+
+def uplay_catalog(config: Config) -> Catalog | None:
+    """The Uplay rewards and actions. `None` without the file, which is no error."""
+    path = catalog_file(config)
+    try:
+        return load_catalog(path)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        raise StartError(f"server.assets: {path}: {_reason(error)}") from error
 
 
 def ticket_checker(config: Config) -> TicketChecker:
@@ -236,6 +252,8 @@ class App:
             peer_port_remap=config.peer_port_remap,
             starting_xp=config.starting_xp,
             cross_mode=config.cross_mode,
+            sign_up_units=config.sign_up_units,
+            granted_privileges=config.granted_privileges,
             sign_in_screen=config.sign_in_screen,
             # With the compiler, on one line.
             python=" ".join(sys.version.split()),
@@ -265,6 +283,13 @@ class App:
         archives = settings_archives(config)
         privacy = privacy_text(config)
         checker = ticket_checker(config)
+        catalog = uplay_catalog(config)
+        if catalog is None:
+            _log.warning(
+                "server.catalog_missing",
+                "there is no {file}, so no Uplay action earns units",
+                file=str(catalog_file(config)),
+            )
         tap = None
         if config.traffic_log:
             path = self.run_folder / "traffic.acbcap"
@@ -309,6 +334,9 @@ class App:
                 starting_xp=config.starting_xp,
                 remap_peer_port=config.peer_port_remap,
                 sign_in_screen=config.sign_in_screen,
+                catalog=catalog or Catalog(),
+                sign_up_units=config.sign_up_units,
+                granted_privileges=config.granted_privileges,
             )
         )
         ports = []

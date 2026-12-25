@@ -94,6 +94,9 @@ class Service:
     #: The same for a call whose handler raises `StorageError`, as the database cannot be used.
     if_storage_fails: ClassVar[Mapping[type[Request], Reply | CallRefused]] = {}
 
+    #: The same for a call whose handler fails in a way that nobody expected.
+    if_handler_fails: ClassVar[Mapping[type[Request], Reply | CallRefused]] = {}
+
     #: Names, not functions, so that a subclass can override a handler as usual.
     _handlers: ClassVar[dict[type[Request], str]] = {}
 
@@ -118,7 +121,7 @@ def _own_handlers(klass: type) -> dict[type[Request], str]:
 def _bodies(
     service: Service, replies: Mapping[type[Request], Reply | CallRefused]
 ) -> dict[type[Request], bytes | CallRefused]:
-    """The bodies of `Service.if_unreadable` or `if_storage_fails`, or the errors. A wrong
+    """The bodies of `Service.if_unreadable` or one of the others like it, or the errors. A wrong
     entry would otherwise show only when such a call comes."""
     name = type(service).__name__
     bodies: dict[type[Request], bytes | CallRefused] = {}
@@ -199,9 +202,11 @@ class Dispatcher:
         self._handlers: dict[type, Callable[[Request, Caller], Reply]] = {}
         self._if_unreadable: dict[type, bytes | CallRefused] = {}
         self._if_storage_fails: dict[type, bytes | CallRefused] = {}
+        self._if_handler_fails: dict[type, bytes | CallRefused] = {}
         for service in services:
             self._if_unreadable |= _bodies(service, service.if_unreadable)
             self._if_storage_fails |= _bodies(service, service.if_storage_fails)
+            self._if_handler_fails |= _bodies(service, service.if_handler_fails)
             for kind, name in service._handlers.items():
                 if kind in self._handlers:
                     raise TypeError(f"two services handle {kind.__name__}")
@@ -263,6 +268,8 @@ class Dispatcher:
             return _error(envelope, refusal.code)
         except Exception as error:  # noqa: BLE001 - whatever a handler raises
             _log_error(call, error)
+            if call.kind in self._if_handler_fails:
+                return _instead(envelope, self._if_handler_fails[call.kind])
             return _error(envelope, ACCESS_DENIED)
 
     def _run(self, call: _Call) -> bytes:
@@ -341,9 +348,7 @@ class Dispatcher:
     def _unreadable(self, call: _Call, kind: type[Request], error: Exception) -> bytes:
         _log_unreadable(call, error)
         default = self._if_unreadable.get(kind, CallRefused(ACCESS_DENIED))
-        if isinstance(default, CallRefused):
-            return _error(call.envelope, default.code)
-        return _reply(call.envelope, default)
+        return _instead(call.envelope, default)
 
 
 @dataclass
@@ -368,6 +373,13 @@ def _reply(envelope: RequestEnvelope, body: bytes) -> bytes:
 
 def _error(envelope: RequestEnvelope, code: int) -> bytes:
     return ErrorEnvelope(envelope.protocol, envelope.call_id, code).encode()
+
+
+def _instead(envelope: RequestEnvelope, default: bytes | CallRefused) -> bytes:
+    """What stands in the place of a handler's reply."""
+    if isinstance(default, CallRefused):
+        return _error(envelope, default.code)
+    return _reply(envelope, default)
 
 
 def _log_answer(call: _Call, reply_size: int) -> None:

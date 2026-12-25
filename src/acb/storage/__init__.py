@@ -15,6 +15,7 @@ from acb.storage.match_reports import MatchReport, MatchReports
 from acb.storage.passwords import hash_password, password_matches
 from acb.storage.players import Players
 from acb.storage.statistics import SinglePlayerValue, Statistics
+from acb.storage.units import OwnedReward, Purchase, Units
 
 __all__ = [
     "Account",
@@ -27,11 +28,14 @@ __all__ = [
     "MatchReports",
     "NameTaken",
     "NewAccount",
+    "OwnedReward",
     "Players",
+    "Purchase",
     "SinglePlayerValue",
     "Standing",
     "Statistics",
     "StorageError",
+    "Units",
     "board_columns",
     "hash_password",
     "password_matches",

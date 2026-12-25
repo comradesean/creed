@@ -65,6 +65,22 @@ def test_a_privacy_text_that_does_not_fit(config: Config, tmp_path: Path) -> Non
     assert "privacy.txt" in line
 
 
+def test_a_damaged_catalog(config: Config, tmp_path: Path) -> None:
+    (tmp_path / "uplay").mkdir()
+    (tmp_path / "uplay" / "catalog.json").write_text('{"rewards": []}', encoding="utf-8")
+    [_, line] = errors(replace(config, assets=tmp_path))
+    assert "server.assets" in line
+    assert "catalog.json" in line
+    assert "actions" in line
+
+
+def test_a_missing_catalog_is_only_a_note(config: Config, tmp_path: Path) -> None:
+    lines = check(replace(config, assets=tmp_path))
+    [note] = [line for line in lines if "catalog.json" in line]
+    assert note.startswith("note: ")
+    assert not [line for line in check(config) if "catalog.json" in line]
+
+
 def test_runs_that_is_a_file(config: Config) -> None:
     config.runs.write_text("", encoding="utf-8")
     for runs in (config.runs, config.runs / "deeper"):

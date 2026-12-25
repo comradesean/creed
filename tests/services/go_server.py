@@ -9,6 +9,7 @@ from typing import Any
 
 from acb.builds import v1_00
 from acb.capture import Call
+from acb.formats.catalog import Catalog
 from acb.formats.npticket import NpTicket, TicketChecker, Trust
 from acb.formats.settings_archive import build_settings_archive
 from acb.game import Matchmaking
@@ -92,5 +93,8 @@ def dispatcher(database: Database, *, remap_peer_port: bool = False) -> Dispatch
             starting_xp=1000,
             remap_peer_port=remap_peer_port,
             sign_in_screen=True,
+            catalog=Catalog(),
+            sign_up_units=10,
+            granted_privileges=(),
         )
     )

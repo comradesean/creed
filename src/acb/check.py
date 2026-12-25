@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 from acb.app import (
     StartError,
+    catalog_file,
     open_http,
     open_udp,
     privacy_text,
@@ -11,6 +12,7 @@ from acb.app import (
     ticket_checker,
     try_data,
     try_runs,
+    uplay_catalog,
 )
 from acb.config import Config
 from acb.formats.npticket import Trust
@@ -32,17 +34,24 @@ def check(config: Config) -> list[str]:
 
     It opens each port for a moment, so a server that is running has its own reported as in use.
     """
+    lines = []
+
+    def try_catalog() -> None:
+        if uplay_catalog(config) is None:
+            file = catalog_file(config)
+            lines.append(f"{NOTE}there is no {file}, so no Uplay action earns units")
+
     attempts: tuple[Callable[[], object], ...] = (
         lambda: try_runs(config),
         lambda: try_data(config),
         lambda: settings_archives(config),
         lambda: privacy_text(config),
         lambda: ticket_checker(config),
+        try_catalog,
         lambda: open_udp(config, "login_port").close(),
         lambda: open_udp(config, "secure_port").close(),
         lambda: open_http(config, {}).stop(),
     )
-    lines = []
     for attempt in attempts:
         try:
             attempt()

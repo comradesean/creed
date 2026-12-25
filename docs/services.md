@@ -166,14 +166,25 @@ permit online play"). The rest are named after downloadable content:
 
 The identifiers are an enum in the multiplayer binary, `PlayerProgressionManager::KeyIDs` at
 `0x2234b08`: `PLAY_ONLINE` 1, `LGS01`–`LGS04` 1000–1003, `SKIN01`–`SKIN04` 1004–1007, `UPLAY` 1008.
-So **1002, 1003, 1007 and 1008 exist and we do not grant them.** No comparison against any privilege
+So **1002, 1003, 1007 and 1008 exist too**, and what they unlock is not known. No comparison against any privilege
 identifier could be found in the code; see
 [field-semantics.md](field-semantics.md).
 
 1000, 1001, 1004, 1005 and 1006 are Animus Project Update 3.0 / The Da Vinci Disappearance content —
 two Templar Lairs, an armor skin and two of the update's six new multiplayer characters (the other
-four, Dama Rossa, Knight, Marquis and Pariah, have no identified identifier). `ACB_GRANT_*` (see
-`.env.example`) grants any of these five, plus the Online Pass, to every account at registration.
+four, Dama Rossa, Knight, Marquis and Pariah, have no identified identifier).
+
+The server gives each player what the database holds for that player, by number. A privilege belongs to the
+player and not to the Ubisoft account. The description is the name in the enum, such as `LGS01`, or the
+number itself if the enum lacks it. If the database fails or the call cannot be read, the list is empty,
+as refusing this call strands the client. To grant some to every player who makes a Ubisoft account:
+
+```toml
+[game]
+granted_privileges = [1000, 1004]
+```
+
+They are given when the account is made, so a player who has one already gets nothing from a change here.
 
 ## News, 0x1F
 
@@ -346,8 +357,13 @@ u32  count
 An empty list means nothing redeemed. The entitlements that gate *multiplayer* content come through
 `Privileges` instead; these codes gate single-player unlocks.
 
-The list is read from the player database, which is also what the Uplay browser overlay writes to
-when it sells a reward over HTTP. A purchase is never handed back to the game in band — it re-asks
+The list has every reward that the player's Ubisoft account owns, with `purchased` true and the platform
+`PS3`. The texts come from `uplay/catalog.json` in the folder that `server.assets` names; a reward that the
+catalog lacks has only its code. A player without an account owns nothing. **The reply is never an error:**
+if anything fails, the list is empty, and the game finds the rewards at its next start.
+
+The Uplay browser overlay will write to the same table when it sells a reward over HTTP, which the Python
+server does not do yet. A purchase is never handed back to the game in band — it re-asks
 here at the next boot — so this call is the only path by which one reaches the game. See
 [uplay.md](uplay.md).
 
@@ -356,10 +372,20 @@ answered to the single-player executable, not to the lobby. Only three fields ar
 (platform code, purchased, and the reward's own code) and an empty list is harmless; see
 [field-semantics.md](field-semantics.md).
 
-**Method 7** takes a culture name and returns the actions the player can complete to earn units —
-the same structure as `GetRewards` minus the reward type, with a third string on each platform entry
-whose purpose is unknown. Methods 9 and 11 are also implemented. None of the three has a recovered
-name; their reply shapes were read from the overlay's decoder. See [uplay.md](uplay.md).
+The other calls. None has a recovered name; their reply shapes were read from the overlay's decoder. An
+action is the same structure as a reward minus the reward type, with a third string on each platform entry
+whose purpose is unknown.
+
+| Method | Sends | Answered with |
+|---|---|---|
+| 7 `GetActions` | culture name | The whole catalog of actions once after the player made an account, and else an empty list. [Only that difference is read](accounts.md#the-welcome-page-and-why-it-needs-a-memory) |
+| 8 `SetActionCompleted` | action code, culture name | That action, completed. An unknown code comes back alone and pays nothing |
+| 9 `SetActionsCompleted` | list of action codes, culture name | The whole catalog, with what the account has done |
+| 11 `GetUserToken` | nothing | An empty string |
+
+An action pays its award once for each Ubisoft account, however often it is reported. For a player without an
+account, or if the database fails, 8 and 9 are answered all the same and nothing is stored. The game sends
+all codes again at its next sign-in. See [uplay.md](uplay.md).
 
 ## TrackingExt, 0x6F
 

@@ -1,4 +1,4 @@
-"""The players and the number, the principal, that each is known by."""
+"""The players and the number, the principal, that each is known by, and their privileges."""
 
 import time
 
@@ -60,6 +60,22 @@ class Players:
     def has(self, principal: int) -> bool:
         """Whether this is the number of a player."""
         return self.name_of(principal) is not None
+
+    def privileges(self, principal: int) -> list[int]:
+        """The numbers of what the player was granted, the lowest first."""
+        rows = self._connection.execute(
+            "SELECT privilege FROM privileges WHERE principal = ? ORDER BY privilege", (principal,)
+        )
+        return [int(privilege) for (privilege,) in rows]
+
+    def grant(self, principal: int, privilege: int) -> bool:
+        """Whether the player did not have it before."""
+        new = self._connection.execute(
+            "INSERT INTO privileges (principal, privilege, granted) VALUES (?, ?, ?)"
+            " ON CONFLICT DO NOTHING RETURNING privilege",
+            (principal, privilege, int(time.time())),
+        ).fetchall()
+        return bool(new)
 
     def count(self) -> int:
         """How many players there are."""

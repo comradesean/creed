@@ -27,15 +27,15 @@ MESSAGE = "log.message"
 ANY_AREA = {"log.unreadable": "that of the event"}
 #: The fields that hold no principal. A new field goes here, or into the lists of the viewer.
 NO_PRINCIPALS = """
-    account admitted attempt board body body_cut build call call_id calls code connection_id
+    account action admitted attempt board body body_cut build call call_id calls code connection_id
     console_levels count cross_mode database ended expected experience file file_levels found
-    fragment_pace_ms friends given_up has_quit http_port identity keep_runs kills kind left
-    left_over length limit listen login_port marker method milliseconds mission mode name names note
-    optional output part parts path peer_port_remap players policy port private private_slots
-    properties protocol public public_slots python reason reliable reply_size run_folder
-    run_megabytes score seconds secure_port sent_again sequence service session sign_in_screen
-    signature size starting_xp statistic statistics status step still_waiting ticket_trust
-    told_address total traffic_log type value vport waits
+    fragment_pace_ms friends given_up granted_privileges has_quit http_port identity keep_runs
+    kills kind left left_over length limit listen login_port marker method milliseconds mission
+    mode name names note optional output part parts path peer_port_remap players policy port
+    private private_slots privileges properties protocol public public_slots python reason reliable
+    reply_size run_folder run_megabytes score seconds secure_port sent_again sequence service
+    session sign_in_screen sign_up_units signature size starting_xp statistic statistics status
+    step still_waiting ticket_trust told_address total traffic_log type units value vport waits
 """
 EVENT_NAME = re.compile(r"[a-z]+(_[a-z]+)*\.[a-z]+(_[a-z]+)*")
 

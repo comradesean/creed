@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from acb.log import AREAS, LEVELS, Levels, LogSettings
+from acb.messages.privileges import PrivilegeKey
 
 _TRUST = ("off", "log", "enforce")
 _TYPE_NAMES = {str: "text", int: "a whole number", bool: "true or false"}
@@ -40,6 +41,10 @@ class Config:
     starting_xp: int = 1000
     #: `cross_mode_matchmaking` in the file.
     cross_mode: bool = False
+    #: Uplay units that a new Ubisoft account starts with.
+    sign_up_units: int = 10
+    #: What a player is granted who makes a Ubisoft account: numbers of `PrivilegeKey`.
+    granted_privileges: tuple[int, ...] = ()
     #: `accounts.sign_in_screen`: tells a player without a Ubisoft account so.
     sign_in_screen: bool = True
     logging: LogSettings = field(default_factory=LogSettings)
@@ -65,6 +70,11 @@ class Config:
         _within("server.fragment_pace_ms", self.fragment_pace_ms, 1, 20)
         # A statistic is four bytes on the wire.
         _within("game.starting_xp", self.starting_xp, 0, 0xFFFF_FFFF)
+        # The Go server kept them in four bytes with a sign.
+        _within("game.sign_up_units", self.sign_up_units, 0, 0x7FFF_FFFF)
+        if unknown := set(self.granted_privileges) - set(PrivilegeKey):
+            known = ", ".join(f"{key:d}" for key in PrivilegeKey)
+            raise ConfigError(f"game.granted_privileges can hold {known}, and not {min(unknown)}")
         _within("logging.keep_runs", self.logging.keep_runs, 1, 10_000)
         _within("logging.run_megabytes", self.logging.run_megabytes, 1, 10_000)
 
@@ -111,6 +121,12 @@ class _Table:
         value = self.take(key, default)
         _within(f"{self.name}.{key}", value, 1, 65535)
         return value
+
+    def whole_numbers(self, key: str, default: tuple[int, ...]) -> tuple[int, ...]:
+        values = self.left.pop(key, list(default))
+        if type(values) is not list or any(type(value) is not int for value in values):
+            raise ConfigError(f"{self.name}.{key} must be a list of whole numbers, such as [1, 2]")
+        return tuple(values)
 
     def table(self, key: str) -> "_Table":
         return _Table(f"{self.name}.{key}", self.left.pop(key, {}))
@@ -200,6 +216,8 @@ def _config(content: dict[str, Any], folder: Path) -> Config:
         peer_port_remap=rpcs3.take("peer_port_remap", usual.peer_port_remap),
         starting_xp=game.take("starting_xp", usual.starting_xp),
         cross_mode=game.take("cross_mode_matchmaking", usual.cross_mode),
+        sign_up_units=game.take("sign_up_units", usual.sign_up_units),
+        granted_privileges=game.whole_numbers("granted_privileges", usual.granted_privileges),
         sign_in_screen=accounts.take("sign_in_screen", usual.sign_in_screen),
         logging=_log_settings(log),
     )

@@ -9,6 +9,7 @@ from acb.storage.leaderboards import Leaderboards
 from acb.storage.match_reports import MatchReports
 from acb.storage.players import FIRST_PRINCIPAL, Players
 from acb.storage.statistics import Statistics
+from acb.storage.units import Units
 
 # The statements that lead from one `user_version` to the next. A release is never
 # changed: a new one is added. All times are whole seconds since 1970, in UTC, and 0 is
@@ -167,6 +168,7 @@ class Database:
         self.statistics = Statistics(self._connection)
         self.players = Players(self._connection, self.statistics)
         self.accounts = Accounts(self._connection)
+        self.units = Units(self._connection)
         self.leaderboards = Leaderboards(self._connection)
         self.match_reports = MatchReports(self._connection)
 

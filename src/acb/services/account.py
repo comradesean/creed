@@ -9,7 +9,7 @@ decoded before anything else is done with it, as trimming could cut a character 
 """
 
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import ClassVar
 
@@ -85,6 +85,9 @@ _NO_STATEMENT = "This server publishes no privacy statement."
 _UNREADABLE = "The server could not read the request for its privacy statement."
 _LONGEST_STATEMENT = 0xFFFF - 1  # a string's length has 16 bits and counts the closing zero
 
+_REGISTRATION_BONUS = "registration bonus"  # the note of its entry, as in the Go server
+_MOST_NEW_ACCOUNTS = 1000  # that are remembered
+
 _MOST_ATTEMPTS = 5
 _ATTEMPT_SECONDS = 60.0
 
@@ -92,13 +95,13 @@ _ATTEMPT_SECONDS = 60.0
 def privacy_statement(text: str) -> str:
     """The statement as it goes out. `ValueError` if it is too long."""
     # An empty string crashed the console, and to the client a zero ends the text.
-    statement = _to_wire(text.replace("\0", "").strip() or _NO_STATEMENT)
+    statement = to_wire(text.replace("\0", "").strip() or _NO_STATEMENT)
     if len(statement) > _LONGEST_STATEMENT:
         raise ValueError(f"a privacy statement of {len(statement)} bytes is too long")
     return statement
 
 
-def _to_wire(text: str) -> str:
+def to_wire(text: str) -> str:
     """The bytes of UTF-8 go out as they are, as the Go server sent them."""
     return text.encode().decode("latin-1")
 
@@ -162,6 +165,30 @@ class _Attempts:
         return recent
 
 
+class NewAccounts:
+    """The players who just made an account, until the game asks.
+
+    It does so within seconds, and in the same way after a sign-in, so only the server can tell
+    the two apart. After a restart nobody is new. If many never ask, the oldest are forgotten.
+    """
+
+    def __init__(self) -> None:
+        self._principals: dict[int, None] = {}  # the oldest first
+
+    def add(self, principal: int) -> None:
+        self._principals.pop(principal, None)
+        self._principals[principal] = None
+        if len(self._principals) > _MOST_NEW_ACCOUNTS:
+            del self._principals[next(iter(self._principals))]
+
+    def take(self, principal: int) -> bool:
+        """Whether the player is one of them, which is true only once."""
+        if principal not in self._principals:
+            return False
+        del self._principals[principal]
+        return True
+
+
 class AccountService(Service):
     if_unreadable: ClassVar[Mapping[type[Request], Reply | CallRefused]] = {
         GetAccount: GetAccountReply(account=UbiAccount(), exists=True),
@@ -187,19 +214,28 @@ class AccountService(Service):
         self,
         database: Database,
         privacy: str,
+        new_accounts: NewAccounts,
         *,
         sign_in_screen: bool,
+        sign_up_units: int,
+        granted_privileges: Sequence[int],
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """`privacy` is the statement shown before an account is created, or empty.
 
-        Without `sign_in_screen`, a player who has no account is said to have one.
+        Without `sign_in_screen`, a player who has no account is said to have one. A new account
+        gets the `sign_up_units`, and who made it the `granted_privileges`. The player is added to
+        `new_accounts`.
         """
         self._database = database
         self._accounts = database.accounts
         self._players = database.players
+        self._units = database.units
         self._privacy = privacy_statement(privacy)
+        self._new_accounts = new_accounts
         self._sign_in_screen = sign_in_screen
+        self._sign_up_units = sign_up_units
+        self._granted_privileges = tuple(granted_privileges)
         self._sign_ins = _Attempts(clock)
         self._creations = _Attempts(clock)
 
@@ -279,6 +315,10 @@ class AccountService(Service):
         try:
             with self._database.transaction():
                 account = self._accounts.create(new, caller.principal)
+                if self._sign_up_units:
+                    self._units.credit(account.account, self._sign_up_units, _REGISTRATION_BONUS)
+                for privilege in self._granted_privileges:
+                    self._players.grant(caller.principal, privilege)
         except NameTaken:
             return _refusal(_NAME_TAKEN)
         except EmailTaken:
@@ -287,11 +327,15 @@ class AccountService(Service):
             self._creations.add(address)  # as the password may have been hashed
             raise
         self._creations.add(address)
+        self._new_accounts.add(caller.principal)
         _log.info(
             "account.created",
-            "made the Ubisoft account {account} and is signed in to it",
+            "made the Ubisoft account {account} and is signed in to it; it starts with {units} "
+            "Uplay units",
             who=caller.who,
             account=account.account,
+            units=self._sign_up_units,
+            privileges=self._granted_privileges,
         )
         return CreateAccountReply(account=_reported(account, caller))
 
@@ -378,14 +422,14 @@ def _reported(account: Account, caller: Caller) -> UbiAccount:
     """The gender stays 0: no mapping from the stored letter to the number is known."""
     return UbiAccount(
         account_id=_account_id(caller),
-        username=_to_wire(account.username),
+        username=to_wire(account.username),
         status=UbiAccountStatus(basic_status=account.status),
-        email=_to_wire(account.email),
+        email=to_wire(account.email),
         date_of_birth=Moment(account.date_of_birth),
-        country_code=_to_wire(account.country_code),
+        country_code=to_wire(account.country_code),
         opt_in=account.opt_in,
         third_party_opt_in=account.third_party_opt_in,
-        first_name=_to_wire(account.first_name),
-        last_name=_to_wire(account.last_name),
-        preferred_language=_to_wire(account.language),
+        first_name=to_wire(account.first_name),
+        last_name=to_wire(account.last_name),
+        preferred_language=to_wire(account.language),
     )

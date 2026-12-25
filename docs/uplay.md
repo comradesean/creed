@@ -2,11 +2,17 @@
 
 Everything established about the Uplay rewards path, including what turned out to be wrong.
 
+**Which server this describes.** The calls of protocol `0x78`, the catalog and the storage are those of the
+Python server: `src/acb/services/rewards.py`, `src/acb/formats/catalog.py` and `src/acb/storage/units.py`. That
+was shown with simulated players only; what is said to be live or observed was seen with the Go server. The
+overlay, its REST API and its content still describe the Go server, as does everything called `ACB_...`
+or `internal/...`.
+
 ## State of play
 
 | Piece | Status |
 |---|---|
-| `UplayWin.GetRewards` (RMC `0x78` m5) | implemented, served from the player database |
+| `UplayWin.GetRewards` (RMC `0x78` m5) | implemented, served from the database |
 | `UplayWin` method 7 | solved, and it is the **link app's** call, not the overlay's: only its length is read, and that picks the welcome page's new-account text |
 | The overlay package | bootstrap restored, hover fixed, splash recovered — see [uplay-package.md](uplay-package.md) |
 | `UplayWin` method 11 | solved: it returns one string, and any well-formed string is accepted |
@@ -43,16 +49,16 @@ Neither needs a host or port of its own. The REST calls arrive on the same liste
 config bootstrap, because the URLs we advertise for them carry no port.
 
 A purchase is never handed back to the game in band. The overlay buys over HTTP and the game re-reads
-ownership over RMC the next time it starts, so both must read the same tables. That is why
-`UplayWin.Lookup`, `UplayWin.ActionLookup` and the REST handlers all go through `internal/store`.
-Method 7 and the REST `Actions/` templates answer from the same catalog and the same completion
+ownership over RMC the next time it starts, so both must read the same tables. That is why, in the Go
+server, `UplayWin.Lookup`, `UplayWin.ActionLookup` and the REST handlers all go through `internal/store`.
+Method 9 and the REST `Actions/` templates answer from the same catalog and the same completion
 table, so the overlay sees one story whichever way it asks.
 
-The RMC row and the REST row are also two separate processes: `UplayWin` runs in `cmd/acbserver`,
-Profile services REST runs in `cmd/uplayserver`. They coordinate through nothing but the shared
-database file — no in-memory state crosses between them — which is why `internal/store` opens sqlite
-in WAL mode rather than the default rollback journal; two processes reading and writing the same file
-at once is the ordinary case, not an edge case.
+In the Go server the RMC row and the REST row are also two separate processes: `UplayWin` runs in
+`cmd/acbserver`, Profile services REST runs in `cmd/uplayserver`. They coordinate through nothing but
+the shared database file — no in-memory state crosses between them — which is why `internal/store` opens
+sqlite in WAL mode rather than the default rollback journal; two processes reading and writing the same
+file at once is the ordinary case, not an edge case.
 
 ## How the overlay is launched
 
@@ -566,11 +572,11 @@ corresponds to is **not** identified. See `field-semantics.md` for addresses.
 
 `mp_scimitar_fin.elf` never registers `0x78` — this is answered to `EBOOT.elf`, not the lobby.
 
-**Method 7** is the overlay's action list: what the player can do to earn units, and which of those
-they have already done. It takes one string. The request stub at `0x13fb84` writes the method id and
-then a single `0x30498c` string write and nothing else, and the facade's matching REST template is
-`Actions/{cultureName}/`, so the string is a culture name and the question is "every action, in this
-language" rather than a per-game one.
+**Method 7** returns a list of actions. Its caller, the link app, reads [only whether the list is
+empty](#three-more-that-each-cost-a-run). It takes one string. The request stub at `0x13fb84` writes the
+method id and then a single `0x30498c` string write and nothing else, and the facade's matching REST
+template is `Actions/{cultureName}/`, so the string is a culture name and the question is "every action,
+in this language" rather than a per-game one.
 
 The reply is a list of the `GetRewards` structure minus `rewardTypeName`, with a third string on each
 platform entry:
@@ -597,10 +603,8 @@ The third string on the platform entry corresponds to nothing we serve over REST
 because an empty string decodes as well as any other and the overlay may be reading a date or a key
 there.
 
-The server answers it from the action catalog with the player's completions marked, out of the same
-table the REST `SetAchievementCompleted` writes to. Unlike `GetRewards` the whole catalog goes out
-whether completed or not: the overlay is drawing a list of what there is to earn, not checking an
-entitlement.
+The server answers it with the whole action catalog once after the player made an account, and with an
+empty list otherwise.
 
 **Method 11** is called at startup before anything else on this protocol, with an empty request body,
 so it takes no arguments. Its name is still unrecovered — `UplayWin` has no DDL tree in any binary and
@@ -612,8 +616,8 @@ single call to the string reader `0x3046c0` with a loop bound of 1. Nothing prec
 follows it. `0x3046c0` reads a `u16` byte count then that many bytes, and validates **nothing** beyond
 having the bytes: no length floor, no character test, no parse. So any well-formed string is accepted,
 including the empty one (`010000`, a count of 1 and the NUL it counts) and a zero-length one (`0000`).
-The value is stored on the RendezVous services object at `+4`; what it means there is not established,
-which is why `ACB_UPLAY_METHOD11` now sets the string's *value* rather than choosing an encoding.
+The value is stored on the RendezVous services object at `+4`; what it means there is not established. The
+server sends an empty one.
 
 **A wrong theory died here, and it is worth recording why.** Five reply shapes were each judged
 "rejected" because the overlay fell silent afterwards, and the silence was blamed on a wedged state
@@ -635,8 +639,8 @@ future method needs no fresh disassembly. "Action" below means the structure und
 | 5 | `0x13f5e8` → `0x3f9d44` → `0x1709ac` | list of Reward — **implemented** |
 | 6 | `0x13f5fc` → `0x3fa014` → `0x1709ac` | list of Reward, identical to 5 |
 | 7 | `0x13f610` → `0x3fa2e4` → `0x3f898c` | list of Action — **implemented** |
-| 8 | `0x13f624` → `0x3fa5a0` → `0x170710` | one Action, **not** a list |
-| 9 | `0x13f638` → `0x3fa7f8` → `0x3f898c` | list of Action — **implemented**, as an empty list |
+| 8 | `0x13f624` → `0x3fa5a0` → `0x170710` | one Action, **not** a list — **implemented** |
+| 9 | `0x13f638` → `0x3fa7f8` → `0x3f898c` | list of Action — **implemented** |
 | 10 | `0x13f64c` → `0x3faab4` → `0x3f898c` | list of Action |
 | 11 | `0x13f660` → `0x3046c0` | one string — **implemented** |
 | 12 | `0x13f6f4` → `0x304420` | one string, copied into a **fixed 28-byte** destination |
@@ -646,10 +650,10 @@ future method needs no fresh disassembly. "Action" below means the structure und
 Anything else falls to `0x13f828`, which builds `0x80010002` — the same error an unimplemented method
 already produces, so the client's own default and ours agree.
 
-Two things follow. **Method 9's empty list was a guess that happens to be shape-correct**: it decodes
-through `0x3f898c`, the same reader as method 7, so what we send is well formed and only its contents
-are open. And **method 12's 28-byte destination is a hard limit** — whether it is a `char[28]` or a
-class with inline storage was not determined, so a longer string should not be sent to find out.
+Two things follow. Method 9 decodes through `0x3f898c`, the same reader as method 7, so both get the
+same list of actions. And **method 12's 28-byte destination is a hard limit** — whether it is a
+`char[28]` or a class with inline storage was not determined, so a longer string should not be sent to
+find out.
 
 Methods 1–6, 8, 10 and 12–14 have **no request stub in `UPlayBrowser.ppu.elf`**, so the overlay never
 sends them. That is not the same as unused: method 5 is called live by `EBOOT.elf`, which has its own
@@ -840,26 +844,30 @@ principal and logs anything else.
 
 ## Storage
 
-Progress belongs to the Ubisoft account, not the console: `ubi_owned_rewards`, `ubi_done_actions` and
-`ubi_ledger` are keyed on the account the overlay is signed in to, and the game's reads by principal
-are resolved through `ubi_links`. The balance is not stored anywhere — it is `SUM(delta)` over the
+Progress belongs to the Ubisoft account, not the console: `owned_rewards`, `done_actions` and
+`ledger` are keyed on the account the player is signed in to, and the game's reads by principal
+are resolved through `account_links`. The balance is not stored anywhere — it is `SUM(delta)` over the
 ledger, so the wallet and its history cannot disagree. The model is laid out in `docs/accounts.md`.
 
-`UbiPurchaseReward` charges and grants in one transaction, so a failed insert cannot spend units, and
+`Units.buy` charges and grants in one transaction, so a failed insert cannot spend units, and
 buying something already owned succeeds without charging again — the overlay re-sends purchases it
 did not see acknowledged. A console that has never signed in to an account owns nothing, which is
 correct: it has never been able to reach the store to buy anything.
 
-The principal-keyed `uplay_wallet`, `uplay_rewards` and `uplay_actions` tables are pre-account legacy.
-`MigrateProgressToAccount` drains them onto the linked account at startup — the wallet becomes one
-ledger entry saying where it came from — and the old rows stay behind as evidence.
+In the Go server's database, the principal-keyed `uplay_wallet`, `uplay_rewards` and `uplay_actions`
+tables are pre-account legacy. `MigrateProgressToAccount` drains them onto the linked account at startup
+— the wallet becomes one ledger entry saying where it came from — and the old rows stay behind as
+evidence.
 
-The catalog (`runtime/assets/uplay/catalog.json`) is content, not player data. The five codes are compiled
-into the game and cannot be renamed. The names, descriptions and prices are **transcribed from video
-of the retail store**, so they are recovered rather than inferred — and every price matched the
-number already there from the PC reference server's seed data, arrived at independently, which is
-what confirms the order the codes go in and so the reward-to-artwork mapping resting on it. The
-actions are still invented: no list of ACB Uplay actions was recovered from any binary.
+The catalog (`runtime/assets/uplay/catalog.json`) is content, not player data. The server reads it at
+the start: a damaged file stops it, and `python -m acb check` tells where the mistake is. Without the
+file the server starts with a warning; then no action earns units, and a reward has only its code. The
+five codes are compiled into the game and cannot be renamed. The names, descriptions and prices are
+**transcribed from video of the retail store**, so they are recovered rather than inferred — and every
+price matched the number already there from the PC reference server's seed data, arrived at
+independently, which is what confirms the order the codes go in and so the reward-to-artwork mapping
+resting on it. The actions are still invented: no list of ACB Uplay actions was recovered from any
+binary.
 
 ### Reward text has no localised form, and cannot have one
 
@@ -994,10 +1002,10 @@ controller at `+0x6C` and frees the list without reading an element. That byte p
 page's text — non-empty gives "Congratulations, you now have your very own Ubisoft account!" with
 "you've just earned 10 Uplay Units", empty gives the returning player's "Thanks for playing with us!".
 
-The client issues the identical call from its registration tail and its sign-in tail, so it cannot
-say which happened; the server has to remember. `services.NewRegistrations` records a successful
-`CreateUbiAccount` and method 7 consumes the mark, answering with the catalog for a console that just
-registered and with an empty list for everyone else.
+The client issues the identical call from its registration tail and its sign-in tail, so it cannot say
+which happened; the server has to remember. `NewAccounts` in `src/acb/services/account.py` marks a
+player who made an account and method 7 consumes the mark, answering with the catalog for a console that
+just registered and with an empty list for everyone else.
 
 Measured, because the attribution above was wrong: across eleven captured sessions method 7 appears
 only in the two where the link app ran and never in the nine without, while method 9 — which answers
@@ -1214,10 +1222,11 @@ spinner; this is the channel that turns silence into a readable failure.
 ### The entitlement channel already works
 
 `Privileges.GetPrivileges` answers with whatever a principal has actually been granted -- see
-`internal/services.KnownPrivileges` for the ten-identifier catalogue and `tools/grant.py` for handing
-one to an existing account -- and the game honours them: privilege 1004 unlocks Ezio's Helmschmied
-Drachen Armor, observed in game after granting the whole catalogue for the test. The ids are the
-client's own `PlayerProgressionManager::KeyIDs` at `0x2234b08`. Note 1008 is `Uplay`.
+[services.md](services.md#privileges-0x23) for the ten identifiers and the setting that grants them with
+a new account; `tools/grant.py` is for the database of the Go server only -- and the game honours them:
+privilege 1004 unlocks Ezio's Helmschmied Drachen Armor, observed in game after granting the whole
+catalogue for the test. The ids are the client's own `PlayerProgressionManager::KeyIDs` at `0x2234b08`.
+Note 1008 is `Uplay`.
 
 This is the same shape the Uplay rewards take: the server asserts, the game unlocks. Those arrive by a
 different call, `UplayWin.GetRewards`, as codes `ACBREWARD02`-`ACBREWARD06`. It has answered `count=0`
@@ -1422,8 +1431,8 @@ re-announcing an unchanged set looks precisely like this. The remaining objectio
 matched no action code in the catalogue — was worse, because the codes in that catalogue were this
 project's own invention rather than anything Ubisoft shipped.
 
-The server now records what the report carries. The same codes arrive every login, so each grant is
-made once and the call reports how many it was the first to credit.
+The server records what the report carries. The same codes arrive every login, so each action is paid once.
+The log has an `account.action_completed` for each that was new.
 
 `runtime/assets/uplay/catalog.json` has been corrected to carry the real codes. **Which number is
 which action is not established** — the four are numbered in the order they already sat in, which is

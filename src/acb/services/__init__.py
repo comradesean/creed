@@ -4,11 +4,12 @@ the dispatcher in front of them.
 Everything here runs on the one thread that calls `Dispatcher.answer`.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 
+from acb.formats.catalog import Catalog
 from acb.formats.npticket import TicketChecker
 from acb.game import Matchmaking
-from acb.services.account import AccountService
+from acb.services.account import AccountService, NewAccounts
 from acb.services.authentication import AuthenticationService, SecureServer
 from acb.services.caller import Caller, Session
 from acb.services.challenges import ChallengesService, MatchReportsService
@@ -20,6 +21,7 @@ from acb.services.lobby import LobbyService
 from acb.services.nat_traversal import NatTraversalService
 from acb.services.news import NewsService
 from acb.services.players import PlayersService
+from acb.services.rewards import RewardsService
 from acb.services.secure import SecureService, port_correction
 from acb.services.settings import SettingsService
 from acb.storage import Database
@@ -48,6 +50,9 @@ def game_services(
     starting_xp: int,
     remap_peer_port: bool,
     sign_in_screen: bool,
+    catalog: Catalog,
+    sign_up_units: int,
+    granted_privileges: Sequence[int],
 ) -> list[Service]:
     """The services from the sign-in to the match.
 
@@ -57,20 +62,30 @@ def game_services(
     `remap_peer_port` corrects the port that RPCS3 gets wrong in the addresses that other players
     are given. The reply to a registration has the port that we saw.
 
-    `sign_in_screen` tells a player without a Ubisoft account so.
+    `sign_in_screen` tells a player without a Ubisoft account so. `sign_up_units` are Uplay units
+    for a new account, and `granted_privileges` are for the player who made it.
     """
+    new_accounts = NewAccounts()
     correct_port = port_correction(remap_peer_port)
     return [
         AuthenticationService(database.players, secure_server, issue_ticket, starting_xp),
         SecureService(checker, matchmaking, correct_port),
         SettingsService(archives),
-        AccountService(database, privacy, sign_in_screen=sign_in_screen),
+        AccountService(
+            database,
+            privacy,
+            new_accounts,
+            sign_in_screen=sign_in_screen,
+            sign_up_units=sign_up_units,
+            granted_privileges=granted_privileges,
+        ),
+        RewardsService(database, catalog, new_accounts),
         NewsService(),
         PlayersService(database),
         LeaderboardsService(database.leaderboards),
         ChallengesService(database),
         MatchReportsService(database),
-        LobbyService(),
+        LobbyService(database.players),
         GameSessionService(matchmaking, correct_port),
         NatTraversalService(matchmaking.players),
         ContactsService(matchmaking, database.players),

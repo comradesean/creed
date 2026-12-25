@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from acb.builds import v1_00
+from acb.formats.catalog import Catalog
 from acb.formats.npticket import TicketChecker, Trust
 from acb.game import Matchmaking, OnlinePlayer
 from acb.messages import Url
@@ -89,6 +90,18 @@ class Lobby:
     def __init__(self, remap_peer_port: bool = False) -> None:
         self.database = Database(None)
         self.matchmaking = Matchmaking(cross_mode=False)
+        self._remap_peer_port = remap_peer_port
+        self.serve()
+        self.host, self.guest, self.other = (Console(self, number) for number in (1, 2, 3))
+
+    def serve(
+        self,
+        *,
+        catalog: Catalog | None = None,
+        sign_up_units: int = 10,
+        granted_privileges: tuple[int, ...] = (),
+    ) -> None:
+        """Has the lobby served by new services with these settings."""
         self.dispatcher = Dispatcher(
             game_services(
                 database=self.database,
@@ -99,11 +112,13 @@ class Lobby:
                 archives={},
                 privacy="",
                 starting_xp=1000,
-                remap_peer_port=remap_peer_port,
+                remap_peer_port=self._remap_peer_port,
                 sign_in_screen=True,
+                catalog=catalog or Catalog(),
+                sign_up_units=sign_up_units,
+                granted_privileges=granted_privileges,
             )
         )
-        self.host, self.guest, self.other = (Console(self, number) for number in (1, 2, 3))
 
 
 def listed(properties: dict[int, int]) -> list[SessionProperty]:

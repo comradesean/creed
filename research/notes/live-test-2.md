@@ -369,8 +369,7 @@ The test passes when both hold:
   Each folder is named, and under it come its calls without a handler. A name with nothing under it is
   good.
 
-  Only the Uplay calls of protocol 0x78 do not count, until step 5 of the rewrite: `GetUserToken`,
-  `GetActions`, `SetActionCompleted` and `SetActionsCompleted`. Every other line does.
+  The Uplay calls of protocol 0x78 count too, since the server answers them.
 
 Steps 4 to 7 answer questions. A result other than the hoped-for one there is worth as much as a pass,
 if it is written down.
@@ -457,7 +456,7 @@ Write A and B, never an online ID: this file is shared.
 | Pass criterion | Met? |
 |---|---|
 | Both consoles on the results screen of one match | |
-| No known call without a handler, except 0x78 | |
+| No known call without a handler | |
 
 `0x70`, `0x0B` 2 and `0x03` 3: came or not, and in which step:
 

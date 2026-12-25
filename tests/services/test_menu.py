@@ -14,6 +14,7 @@ import pytest
 from server_log import caught
 
 from acb.builds import v1_00
+from acb.formats.catalog import Catalog
 from acb.formats.npticket import NpTicket, Signature
 from acb.game import Matchmaking
 from acb.log import as_json
@@ -127,6 +128,9 @@ class Menu:
                 starting_xp=1000,
                 remap_peer_port=False,
                 sign_in_screen=True,
+                catalog=Catalog(),
+                sign_up_units=10,
+                granted_privileges=(),
             )
         )
         self.caller = Caller(("192.0.2.7", 3074), Session())

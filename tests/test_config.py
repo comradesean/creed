@@ -61,6 +61,8 @@ def test_the_defaults() -> None:
         peer_port_remap=False,
         starting_xp=1000,
         cross_mode=False,
+        sign_up_units=10,
+        granted_privileges=(),
         sign_in_screen=True,
         logging=LogSettings(Levels(logging.INFO), Levels(logging.INFO), 30, 100),
     )
@@ -110,6 +112,8 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         [game]
         starting_xp = 0
         cross_mode_matchmaking = true
+        sign_up_units = 0
+        granted_privileges = [1008, 1]
         [accounts]
         sign_in_screen = false
         [logging.console]
@@ -139,6 +143,8 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         peer_port_remap=True,
         starting_xp=0,
         cross_mode=True,
+        sign_up_units=0,
+        granted_privileges=(1008, 1),
         sign_in_screen=False,
         logging=LogSettings(
             console=Levels(logging.WARNING, {"matchmaking": logging.DEBUG, "web": OFF}),
@@ -181,6 +187,12 @@ def test_config_built_in_code_may_use_free_ports() -> None:
         ("[game]\nstarting_xp = -1\n", "game.starting_xp"),
         ("[game]\ncross_mode_matchmaking = 1\n", "game.cross_mode_matchmaking"),
         ("[game]\nstarting_xp = 4294967296\n", "game.starting_xp"),
+        ("[game]\nsign_up_units = -1\n", "game.sign_up_units"),
+        ("[game]\nsign_up_units = 2147483648\n", "game.sign_up_units"),
+        ("[game]\ngranted_privileges = 1\n", "game.granted_privileges"),
+        ("[game]\ngranted_privileges = [true]\n", "game.granted_privileges"),
+        ("[game]\ngranted_privileges = ['1']\n", "game.granted_privileges"),
+        ("[game]\ngranted_privileges = [1, 2]\n", "game.granted_privileges"),
         ("[server]\nlogin_port = 0\n", "server.login_port"),
         ("[server]\nsecure_port = 65536\n", "server.secure_port"),
         ("[server]\nhttp_port = -80\n", "server.http_port"),

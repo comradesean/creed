@@ -387,9 +387,27 @@ def test_a_wrong_reply_in_the_place_of_a_handler_is_found_at_the_start(
     class AlsoWrong(Echo):
         if_storage_fails = entries
 
-    for service in (Wrong(), AlsoWrong()):
-        with pytest.raises((TypeError, ValueError), match=problem.replace("Wrong", r"\w*Wrong")):
+    class WrongAsWell(Echo):
+        if_handler_fails = entries
+
+    for service in (Wrong(), AlsoWrong(), WrongAsWell()):
+        with pytest.raises((TypeError, ValueError), match=problem.replace("Wrong", r"\w*Wrong\w*")):
             Dispatcher([Accounts(), service])
+
+
+def test_the_reply_of_if_handler_fails_is_sent(
+    caller: Caller, caplog: pytest.LogCaptureFixture
+) -> None:
+    class Unshaken(Echo):
+        if_handler_fails: ClassVar = {SetLocaleCode: SetLocaleCodeReply()}
+
+    dispatcher = Dispatcher([Unshaken()])
+    for text in "fail", "wrong class":
+        answer = ask(dispatcher, caller, SetLocaleCode, locale(text))
+        assert answer == ReplyEnvelope(SetLocaleCode.protocol, 77, SetLocaleCode.method, b"")
+    assert [event.name for event in caught(caplog)] == ["call.unhandled"] * 2
+    # Only for what nobody expected.
+    assert ask(dispatcher, caller, SetLocaleCode, locale("storage")) == error(SetLocaleCode)
 
 
 class Forgiving(Echo):

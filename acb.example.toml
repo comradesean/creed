@@ -14,7 +14,7 @@ address = "127.0.0.1"
 login_port = 21030
 secure_port = 21031
 http_port = 80
-# The folder with the settings trees, the privacy text and the public key.
+# The folder with the settings trees, the privacy text, the public key and the Uplay catalog.
 assets = "runtime/assets"
 # Each run gets its own folder in here, with its event log and its traffic log.
 runs = "runs"
@@ -42,6 +42,11 @@ starting_xp = 1000
 # in another mode than the one drawn. In Player Match the first search keeps to the chosen
 # mode. Backing out and searching for it again within 30 seconds counts as a second search.
 cross_mode_matchmaking = false
+# Uplay units that a new Ubisoft account starts with. The game's own text says 10.
+sign_up_units = 10
+# Extras that players are granted when they make a Ubisoft account, by number, such as
+# [1000, 1004]. docs/services.md, "Privileges", tells what each number stands for.
+granted_privileges = []
 
 [accounts]
 # Tells a player without a Ubisoft account so, and the game then opens its screen to sign in or

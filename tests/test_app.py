@@ -102,6 +102,9 @@ def make_config(folder: Path) -> Config:
     tree = folder / "assets" / "gamesettings" / Path(ARCHIVE).stem
     tree.mkdir(parents=True)
     (tree / "globalparams.xml").write_text("<invented/>", encoding="utf-8")
+    catalog = folder / "assets" / "uplay" / "catalog.json"
+    catalog.parent.mkdir()
+    catalog.write_text('{"rewards": [], "actions": []}', encoding="utf-8")
     return Config(
         login_port=0,
         secure_port=0,
@@ -1408,6 +1411,11 @@ def privacy_that_is_no_text(config: Config) -> Config:
     return config
 
 
+def damaged_catalog(config: Config) -> Config:
+    (config.assets / "uplay" / "catalog.json").write_text("{", encoding="utf-8")
+    return config
+
+
 def no_key(config: Config) -> Config:
     return replace(config, ticket_trust="enforce")
 
@@ -1436,6 +1444,7 @@ BROKEN = [
     (empty_tree, "server.assets", Path(ARCHIVE).stem),
     (long_privacy, "server.assets", "privacy.txt"),
     (privacy_that_is_no_text, "server.assets", "privacy.txt"),
+    (damaged_catalog, "server.assets", "catalog.json"),
     (no_key, "server.ticket_trust", "ticket_public.pem"),
     (runs_is_a_file, "server.runs", "runs"),
     (data_is_a_file, "server.data", "data"),
@@ -1455,6 +1464,20 @@ def test_what_cannot_be_used_is_named(
 
     run(test)
     assert not logging.getLogger("acb").handlers
+
+
+def test_without_a_catalog_the_server_starts_with_a_warning(config: Config) -> None:
+    file = config.assets / "uplay" / "catalog.json"
+    file.unlink()
+
+    async def test() -> None:
+        async with App(config) as server:
+            found = entries(server.run_folder)
+        [warning] = [each for each in found if each["event"] == "server.catalog_missing"]
+        assert warning["level"] == "WARNING"
+        assert warning["file"] == str(file)
+
+    run(test)
 
 
 def test_an_address_of_another_machine_is_named(config: Config) -> None:

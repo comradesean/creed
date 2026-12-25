@@ -40,7 +40,7 @@ from acb.rmc import (
     decode_envelope,
 )
 from acb.services import Caller, Dispatcher, Session
-from acb.services.account import AccountService, privacy_statement
+from acb.services.account import AccountService, NewAccounts, privacy_statement
 from acb.storage import StorageError
 
 NOT_FOUND = 0x80090004
@@ -78,10 +78,23 @@ def serve(
     lobby: Lobby, *, screen: bool = True, privacy: str = "", clock: Clock | None = None
 ) -> None:
     """Has the lobby served by an `AccountService` with these settings."""
-    service = AccountService(
-        lobby.database, privacy, sign_in_screen=screen, clock=clock or time.monotonic
+    lobby.dispatcher = Dispatcher(
+        [account_service(lobby, screen=screen, privacy=privacy, clock=clock)]
     )
-    lobby.dispatcher = Dispatcher([service])
+
+
+def account_service(
+    lobby: Lobby, *, screen: bool = True, privacy: str = "", clock: Clock | None = None
+) -> AccountService:
+    return AccountService(
+        lobby.database,
+        privacy,
+        NewAccounts(),
+        sign_in_screen=screen,
+        sign_up_units=10,
+        granted_privileges=(),
+        clock=clock or time.monotonic,
+    )
 
 
 def create(console: Console, account: UbiAccount | None = None) -> list[int]:
@@ -443,7 +456,7 @@ def test_after_five_new_accounts_more_are_refused_without_hashing(
 
 def test_the_counter_forgets_an_address_after_a_minute(lobby: Lobby) -> None:
     clock = Clock()
-    service = AccountService(lobby.database, "", sign_in_screen=True, clock=clock)
+    service = account_service(lobby, clock=clock)
     counter = service._sign_ins
     for number in range(100):
         counter.add(f"192.0.2.{number}")
@@ -625,7 +638,7 @@ def test_the_events(lobby: Lobby, caplog: pytest.LogCaptureFixture) -> None:
     found = [each for each in caplog.records if each.name == "acb.account"]
     events = [event for event in caught(caplog) if event.name.startswith("account.")]
     assert [(e.name, r.levelname, dict(e.fields)) for e, r in zip(events, found, strict=True)] == [
-        ("account.created", "INFO", {"account": 1}),
+        ("account.created", "INFO", {"account": 1, "units": 10, "privileges": ()}),
         ("account.signed_in", "INFO", {"account": 1}),
         ("account.sign_in_refused", "WARNING", {}),
     ]
