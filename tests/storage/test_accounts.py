@@ -13,6 +13,7 @@ from acb.storage import (
     NameTaken,
     NewAccount,
     StorageError,
+    password_matches,
     spelling_key,
 )
 
@@ -232,6 +233,48 @@ def test_a_locked_account(database: Database, player: int, second: int) -> None:
         accounts.create(replace(OTHER, email=NEW.email), second)
     accounts.set_password(made.account, "invented3")
     assert accounts.sign_in("testplayer1", "invented3", second) is not None
+
+
+@pytest.mark.parametrize("record", ["scrypt$another", None], ids=["changed", "locked"])
+def test_a_password_that_was_replaced_while_it_was_checked(
+    database: Database,
+    player: int,
+    second: int,
+    monkeypatch: pytest.MonkeyPatch,
+    record: str | None,
+) -> None:
+    """The check takes most of a second, and the owner may set another meanwhile."""
+    accounts = database.accounts
+    accounts.create(NEW, player)
+    other = accounts.create(OTHER, second)
+
+    def matches(password: str, checked: str) -> bool:
+        right = password_matches(password, checked)
+        database._connection.execute(
+            "UPDATE accounts SET password = ? WHERE account = 1", (record,)
+        )
+        return right
+
+    monkeypatch.setattr("acb.storage.accounts.password_matches", matches)
+    assert accounts.sign_in("testplayer1", PASSWORD, second) is None
+    assert accounts.of_player(second) == other
+
+
+def test_a_new_password_can_sign_everybody_out(
+    database: Database, player: int, second: int
+) -> None:
+    accounts = database.accounts
+    made = accounts.create(NEW, second)
+    accounts.sign_in("testplayer1", PASSWORD, player)
+    assert accounts.signed_in(made.account) == [(player, "testplayer1"), (second, "testplayer2")]
+    accounts.set_password(made.account, "invented3")
+    assert accounts.of_player(player) is not None
+    assert accounts.set_password(made.account, "invented4", sign_out=True) == [
+        (player, "testplayer1"),
+        (second, "testplayer2"),
+    ]
+    assert accounts.signed_in(made.account) == []
+    assert accounts.set_password(made.account, "invented5", sign_out=True) == []
 
 
 def test_a_new_password_takes_the_place_of_the_old(database: Database, player: int) -> None:

@@ -343,6 +343,22 @@ def test_a_locked_account_cannot_be_signed_in_to_or_taken(lobby: Lobby) -> None:
     assert create(lobby.guest, form("testplayer2")) == [10]
 
 
+def test_a_sign_in_with_a_password_that_was_just_replaced(
+    lobby: Lobby, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    create(lobby.host)
+
+    def matches(password: str, record: str) -> bool:
+        lobby.database._connection.execute("UPDATE accounts SET password = 'another'")
+        return True
+
+    monkeypatch.setattr("acb.storage.accounts.password_matches", matches)
+    refused_once(lobby.guest)
+    assert account_of(lobby.guest).exists is False
+    assert caught(caplog, "account.sign_in_refused")
+    assert not caught(caplog, "account.signed_in")
+
+
 def test_a_sign_in_without_the_database_is_the_usual_refusal(
     lobby: Lobby, caplog: pytest.LogCaptureFixture
 ) -> None:

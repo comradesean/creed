@@ -193,8 +193,9 @@ scrypt$14$8$5$<salt>$<key>      salt and key in base64
 The comparison is `hmac.compare_digest`. What never matches: an empty password, a record that cannot be
 read, and an account without a password. Such an account is **locked**: nobody can sign in to it, and
 its name and e-mail stay taken. The owner unlocks it, or replaces a forgotten password, with
-`python -m acb accounts set-password` ([guide](players-and-accounts.md#a-new-password)). That signs nobody out: the
-password is only asked for at a sign-in. The Go server used argon2id, which the standard library does not have, so its
+`python -m acb accounts set-password` ([guide](players-and-accounts.md#a-new-password)). By itself that
+signs nobody out, as the password is only asked for at a sign-in; `--sign-out` also ends the links of all players to
+the account. A sign-in that checked the old password while the new one was set is refused. The Go server used argon2id, which the standard library does not have, so its
 hashes cannot be checked here.
 
 **A password is never logged**, nor its length, nor a name or an e-mail address. The log has the number of

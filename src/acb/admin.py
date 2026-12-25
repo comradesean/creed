@@ -99,28 +99,53 @@ def list_accounts(config: Config, say: Say) -> None:
             say(_row(account))
 
 
-def set_password(config: Config, login: str, say: Say) -> None:
-    """Asks for the password twice. It may take its time: the database is not locked meanwhile."""
+def set_password(config: Config, login: str, say: Say, *, sign_out: bool = False) -> None:
+    """Asks for the password twice. It may take its time: the database is not locked meanwhile.
+
+    `sign_out` also signs out every player who is signed in to the account.
+    """
+    if sign_out and not config.sign_in_screen:
+        raise CommandFailed(
+            "accounts.sign_in_screen is false in the settings, so the game would not ask who is "
+            "signed out to sign in again: --sign-out needs it to be true. Nothing was changed"
+        )
     with _opened(config) as database:
         account = _account(database.accounts, login)
         if not _has_console():
             raise CommandFailed(_NO_CONSOLE)
         named = f"account {account.account} {_shown(account.username)}"
-        say(f"A new password for {named}, which is not shown while you type:")
+        players = _players(database.accounts.signed_in(account.account))
+        here = f"signed in to it: {players}" if players else "no player is signed in to it"
+        say(f"This is {named}; {here}.")
+        say("The new password is not shown while you type.")
         password = _asked("New password: ")
+        if not password.isprintable():
+            raise CommandFailed(
+                "the password has a character that cannot be seen. Pasting with Ctrl+V does not "
+                "work here: type it. Nothing was changed"
+            )
         if problems := password_problems(password, account.username):
             reasons = ", and ".join(_PASSWORD_RULES[code] for code in problems)
             raise CommandFailed(f"this password will not do: {reasons}. Nothing was changed")
         if _asked("The same again: ") != password:
             raise CommandFailed("the two were not the same, so nothing was changed")
-        # It hashes first and writes then, in one statement.
-        database.accounts.set_password(account.account, password)
+        signed_out = database.accounts.set_password(account.account, password, sign_out=sign_out)
+        # Again, as the owner may have taken a while.
+        staying = database.accounts.signed_in(account.account)
     unlocked = ", which is no longer locked" if account.locked else ""
     say(f"The new password is set for {named}{unlocked}.")
-    say(
-        "Players who are signed in to it stay so, also after a restart. Only the next sign-in "
-        "needs the new password."
-    )
+    if signed_out:
+        say(
+            "Until they sign in again, they earn no units and have no rewards. Signed out: "
+            f"{_players(signed_out)}."
+        )
+    elif sign_out:
+        say("Nobody was signed in to it.")
+    elif staying:
+        say(
+            "Whoever is signed in stays so, also after a restart; --sign-out would end that. "
+            f"Still signed in: {_players(staying)}."
+        )
 
 
 def release(config: Config, player: str, say: Say) -> None:
@@ -188,14 +213,13 @@ def grant_units(config: Config, player: str, amount: str, say: Say) -> None:
         )
     with _opened(config) as database, database.transaction():
         account = _account_of(database, player)
-        before = database.units.balance(account.account)
         database.units.credit(account.account, delta, _NOTE)
-        after = database.units.balance(account.account)
-    say(f"account {account.account} {_shown(account.username)} now has {after} units.")
-    if before + delta < 0:
+        total = database.units.total(account.account)
+    say(f"account {account.account} {_shown(account.username)} now has {max(total, 0)} units.")
+    if total < 0:
         say(
-            "That took more than there were. What is missing is taken from the next units that the "
-            "account gets."
+            f"The sum of all it got and spent is {total}, so the next {-total} units that it gets "
+            "only make up for that."
         )
 
 
@@ -331,6 +355,10 @@ def _has_console() -> bool:
 
     handle = ctypes.c_void_p(msvcrt.get_osfhandle(sys.stdin.fileno()))
     return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(ctypes.c_ulong())))
+
+
+def _players(players: Sequence[tuple[int, str]]) -> str:
+    return ", ".join(f"player {principal} {_shown(name)}" for principal, name in players)
 
 
 def _row(account: Account) -> str:

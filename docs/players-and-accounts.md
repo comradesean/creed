@@ -9,6 +9,7 @@ Type the commands in a PowerShell window, in the folder of the repository. They 
 ```
 .venv\Scripts\python -m acb accounts list
 .venv\Scripts\python -m acb accounts set-password testplayer1
+.venv\Scripts\python -m acb accounts set-password testplayer1 --sign-out
 .venv\Scripts\python -m acb accounts release testplayer1
 .venv\Scripts\python -m acb grant privilege --list
 .venv\Scripts\python -m acb grant privilege testplayer1 1000 1004
@@ -63,16 +64,31 @@ players who are signed in to the same one share them.
 ```
 
 `testplayer1` is here the username of the Ubisoft account. Its e-mail address or its number do as well. The command
-asks for the password twice, and shows nothing while you type. So it needs a console window: with its input from a
+first shows which account that is and who is signed in to it: if it is not the one you mean, press Ctrl+C.
+Then it asks for the password twice, and shows nothing while you type. So it needs a console window: with its input from a
 file or another program it stops. Never write the password behind the command, where it would stay in the
 history of the window.
 
 The rules are those of the game: at least one digit, something that is no digit, and not the username in it.
+Type it: pasting with Ctrl+V does not work there, and a password with a character that cannot be seen is refused.
 
 This also unlocks a locked account.
 
-**Nobody is signed out by it.** Whoever is signed in to the account stays so, also after a restart of the server,
-as the game asks for the password only at a sign-in. There is no command that signs a player out of an account.
+**By itself it signs nobody out.** Whoever is signed in to the account stays so, also after a restart of the server,
+as the game asks for the password only at a sign-in. The command names them. If somebody else is among them:
+
+```
+.venv\Scripts\python -m acb accounts set-password testplayer1 --sign-out
+```
+
+This sets the password and signs **every** player out of the account, the rightful one too. They have to sign in again
+with the new password.
+
+- **It takes effect at once,** unlike `release`. Until a player signs in again, what they do in the game earns no
+  units, and they have no rewards. The account keeps what it has.
+- **They need the game's own sign-in screen,** and that it works without the Uplay overlay has not been shown yet.
+- With `sign_in_screen = false` under `[accounts]` in `acb.toml` the option is refused: the game would be told that
+  everybody has an account, and never ask.
 
 ## A player changed their online ID
 
@@ -119,6 +135,9 @@ player you know whether that was them. If it was not, they now get `player.psn_a
 What the other one did as this player stays. They could also see the e-mail address of the Ubisoft account
 in the game.
 
+The warning `player.known_player_bound` does not come for a player who had only a Ubisoft account and was signed out
+of it: nothing is stored under the name any more.
+
 **After a release without a restart** whoever is online keeps playing until the game registers again, and that can
 bind the same account again. That is why step 2 is there.
 
@@ -135,7 +154,7 @@ bind the same account again. That is why step 2 is there.
 ```
 
 One command gives or takes up to 1,000,000. If you take more than there are, the account shows 0, and what is
-missing is taken from the units that it gets next.
+missing is taken from the units that it gets next. The command says how many that are.
 
 **Rewards** (`grant reward`) go by code, to the Ubisoft account too, and cost it nothing. `--list` shows the catalog,
 `uplay/catalog.json` in the folder of `server.assets`, with the price in units.
@@ -151,6 +170,6 @@ These commands do not know it. `tools/grant.py` is for that database only, and m
 ## What was shown
 
 Every command here was run as written against a database with invented players, `set-password` in a console window of
-its own. That a running server sees a grant, and a new name gets in after a release, was shown with simulated
+its own. That a running server sees a grant and a sign-out, and a new name gets in after a release, was shown with simulated
 players. **None of it was tried with the real game** and this server. With the Go server, the armor (1004) and the
 rewards appeared in the game after they were granted ([uplay.md](uplay.md)).

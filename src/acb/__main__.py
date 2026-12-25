@@ -175,7 +175,7 @@ def _accounts(arguments: argparse.Namespace) -> None:
         case "list":
             list_accounts(config, print)
         case "set-password":
-            set_password(config, arguments.account, print)
+            set_password(config, arguments.account, print, sign_out=arguments.sign_out)
         case _:
             release(config, arguments.player, print)
 
@@ -226,6 +226,11 @@ def _add_accounts(commands: _Commands, settings: argparse.ArgumentParser) -> Non
     )
     password.add_argument(
         "account", metavar="NAME", help="the account's username, e-mail address or number"
+    )
+    password.add_argument(
+        "--sign-out",
+        action="store_true",
+        help="also sign out every player who is signed in to the account",
     )
     password.set_defaults(parser=password)
     releasing = accounts.add_parser(

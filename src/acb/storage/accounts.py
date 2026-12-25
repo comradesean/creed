@@ -17,12 +17,15 @@ _AVATAR = "9"
 _GENDER = "M"
 _BORN = 1980 << 26 | 1 << 22 | 1 << 17  # 1 January 1980, as the wire packs it
 
+# With a password record as ?4, only while the account still has that one.
 _LINK = """INSERT INTO account_links (principal, account, linked, last_sign_in)
-    VALUES (?, ?, ?, ?)
+    SELECT ?1, account, ?3, ?3 FROM accounts
+    WHERE account = ?2 AND (?4 IS NULL OR password = ?4)
     ON CONFLICT (principal) DO UPDATE SET
         linked = iif(account = excluded.account, linked, excluded.linked),
         account = excluded.account,
-        last_sign_in = excluded.last_sign_in"""
+        last_sign_in = excluded.last_sign_in
+    RETURNING principal"""
 
 
 class NameTaken(Exception):
@@ -139,18 +142,18 @@ class Accounts:
     def sign_in(self, login: str, password: str, principal: int) -> Account | None:
         """Links the player to the account with this e-mail or, if there is none, this username.
 
-        `None` if there is neither, or the password is wrong, or the account is locked.
+        `None` if there is neither, or the password is wrong, or the account is locked. So too if
+        the password was replaced while this one was checked, which takes most of a second.
         """
         account = self.by_email(login) or self.by_username(login)
-        if account is None or account.locked:
+        if account is None:
             return None
         [(record,)] = self._connection.execute(
             "SELECT password FROM accounts WHERE account = ?", (account.account,)
         ).fetchall()
-        if not password_matches(password, record):
+        if record is None or not password_matches(password, record):
             return None
-        self._link(principal, account.account)
-        return account
+        return account if self._link(principal, account.account, record) else None
 
     def by_number(self, account: int) -> Account | None:
         return self._find("account = ?", account)
@@ -167,21 +170,44 @@ class Accounts:
     def email_taken(self, email: str) -> bool:
         return self.by_email(email) is not None
 
-    def set_password(self, account: int, password: str) -> None:
-        """Also unlocks a locked account. An empty password is a `ValueError`."""
-        self._connection.execute(
-            "UPDATE accounts SET password = ?, updated = ? WHERE account = ?",
-            (hash_password(password), int(time.time()), account),
+    def set_password(
+        self, account: int, password: str, *, sign_out: bool = False
+    ) -> list[tuple[int, str]]:
+        """Also unlocks a locked account. An empty password is a `ValueError`.
+
+        With `sign_out` it ends the links of all players to the account, and returns who they
+        were, as `signed_in` does.
+        """
+        record = hash_password(password)  # before the lock, as it takes most of a second
+        with self._connection.transaction():
+            self._connection.execute(
+                "UPDATE accounts SET password = ?, updated = ? WHERE account = ?",
+                (record, int(time.time()), account),
+            )
+            if not sign_out:
+                return []
+            players = self.signed_in(account)
+            self._connection.execute("DELETE FROM account_links WHERE account = ?", (account,))
+            return players
+
+    def signed_in(self, account: int) -> list[tuple[int, str]]:
+        """The number and the name of each player who is signed in to the account."""
+        rows = self._connection.execute(
+            "SELECT principal, name FROM account_links JOIN players USING (principal)"
+            " WHERE account = ? ORDER BY principal",
+            (account,),
         )
+        return [(int(principal), str(name)) for principal, name in rows]
 
     def all(self) -> list[Account]:
         """Every account, the oldest first."""
         rows = self._connection.execute(f"SELECT {_FIELDS} FROM accounts ORDER BY account")
         return [_account(row) for row in rows]
 
-    def _link(self, principal: int, account: int) -> None:
-        now = int(time.time())
-        self._connection.execute(_LINK, (principal, account, now, now))
+    def _link(self, principal: int, account: int, record: str | None = None) -> bool:
+        """Whether that was done: with a `record`, not if the account has another by now."""
+        values = (principal, account, int(time.time()), record)
+        return bool(self._connection.execute(_LINK, values).fetchall())
 
     def _find(self, condition: str, value: str | int) -> Account | None:
         row = self._connection.execute(

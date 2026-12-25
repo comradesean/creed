@@ -29,11 +29,15 @@ class Units:
         self._connection = connection
 
     def balance(self, account: int) -> int:
-        """The sum of the ledger, or 0 if that is below."""
+        """What the account can spend: the sum of the ledger, or 0 if that is below."""
+        return max(self.total(account), 0)
+
+    def total(self, account: int) -> int:
+        """The sum of the ledger, which is below 0 if more was taken than there was."""
         [(total,)] = self._connection.execute(
             "SELECT coalesce(sum(delta), 0) FROM ledger WHERE account = ?", (account,)
         ).fetchall()
-        return max(int(total), 0)
+        return int(total)
 
     def credit(self, account: int, delta: int, note: str) -> None:
         """Gives units that nothing in the game earned, or takes some if `delta` is below 0."""

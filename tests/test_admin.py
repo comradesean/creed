@@ -18,13 +18,22 @@ import pytest
 from psn_tickets import rpcn_key, rpcn_ticket
 
 from acb.__main__ import main
+from acb.admin import set_password
 from acb.app import App
 from acb.builds import v1_00
 from acb.config import load_config
 from acb.log import LEVELS, Levels, LogSettings, stop_logging
 from acb.messages.privileges import GetPrivileges, GetPrivilegesReply
 from acb.messages.secure import RegisterEx, RegisterExReply
-from acb.messages.ubi_account import CreateAccount, CreateAccountReply, UbiAccount
+from acb.messages.ubi_account import (
+    CreateAccount,
+    CreateAccountReply,
+    GetAccount,
+    GetAccountReply,
+    LinkAccount,
+    LinkAccountReply,
+    UbiAccount,
+)
 from acb.messages.uplay_win import GetRewards, GetRewardsReply
 from acb.sim import scenario
 from acb.sim.client import Refused
@@ -212,7 +221,10 @@ def test_a_new_password(owner: Owner, typed: list[str], login: str) -> None:
     typed += [NEW, NEW]
     shown = owner.run("accounts", "set-password", login)
     assert "account 1 " in shown
-    assert "stay" in shown  # whoever is signed in
+    *_, last = shown.splitlines()
+    assert f'player 65536 "{FIRST}"' in last  # who stays signed in
+    assert "--sign-out" in last
+    assert owner.look(lambda each: each.accounts.of_player(65536)) is not None
     assert owner.can_sign_in(FIRST, NEW)
     assert not owner.can_sign_in(FIRST, OLD)
     assert owner.can_sign_in(SECOND, OLD)
@@ -233,6 +245,8 @@ def test_a_new_password_unlocks_the_account(owner: Owner, typed: list[str]) -> N
         (["no digits"], "digit"),
         (["123456"], "digit"),
         ([f"X{FIRST.upper()}X"], "username"),
+        (["secret 1\x16"], "Ctrl+V"),
+        (["secret 1\u200b"], "Ctrl+V"),
         ([EOFError], "no password"),
         ([NEW, KeyboardInterrupt], "no password"),
     ],
@@ -243,6 +257,70 @@ def test_a_password_that_is_not_taken(
     typed += answers
     assert expected in owner.error("accounts", "set-password", FIRST)
     assert typed == []
+
+
+@pytest.mark.parametrize("signed_in", [True, False])
+def test_whose_account_it_is_is_shown_before_the_password_is_asked(
+    owner: Owner, monkeypatch: pytest.MonkeyPatch, signed_in: bool
+) -> None:
+    owner.execute("UPDATE players SET name = 'a\u200bb' WHERE principal = 65536")
+    if not signed_in:
+        owner.execute("DELETE FROM account_links")
+    said: list[str] = []
+    before: list[str] = []
+
+    def ask(prompt: str) -> str:
+        before[:] = before or said
+        return NEW
+
+    monkeypatch.setattr("acb.admin._has_console", lambda: True)
+    monkeypatch.setattr(getpass, "getpass", ask)
+    set_password(load_config(owner.settings), "player1@example.com", said.append)
+    text = "\n".join(before)
+    assert f'account 1 "{FIRST}"' in text
+    assert ('player 65536 "a\\u{200b}b"' in text) is signed_in
+    assert ("no player is signed in" in text) is not signed_in
+    assert "\u200b" not in "".join(said)
+
+
+def test_a_new_password_that_signs_everybody_out(owner: Owner, typed: list[str]) -> None:
+    owner.look(lambda each: each.accounts.sign_in(FIRST, OLD, 65538))
+    typed += [NEW, NEW]
+    last = owner.run("accounts", "set-password", FIRST, "--sign-out").splitlines()[-1]
+    assert f'player 65536 "{FIRST}"' in last
+    assert f'player 65538 "{THIRD}"' in last
+    for principal, account in (65536, None), (65537, 2), (65538, None):
+        found = owner.look(lambda each, who=principal: each.accounts.of_player(who))
+        assert (found and found.account) == account
+    assert owner.can_sign_in(FIRST, NEW)
+
+
+def test_signing_out_when_nobody_is_signed_in(owner: Owner, typed: list[str]) -> None:
+    owner.execute("DELETE FROM account_links WHERE account = 1")
+    typed += [NEW, NEW]
+    shown = owner.run("accounts", "set-password", FIRST, "--sign-out")
+    assert "Nobody was signed in" in shown.splitlines()[-1]
+
+
+def test_a_failed_sign_out_leaves_the_old_password(owner: Owner, typed: list[str]) -> None:
+    owner.execute(
+        "CREATE TRIGGER full BEFORE DELETE ON account_links"
+        " BEGIN SELECT RAISE(FAIL, 'disk full'); END"
+    )
+    typed += [NEW, NEW]
+    assert "disk full" in owner.error("accounts", "set-password", FIRST, "--sign-out")
+    assert owner.can_sign_in(FIRST, OLD)
+
+
+def test_nobody_is_signed_out_whom_the_game_would_not_let_in_again(
+    owner: Owner, typed: list[str]
+) -> None:
+    with owner.settings.open("a", encoding="utf-8") as settings:
+        settings.write("[accounts]\nsign_in_screen = false\n")
+    line = owner.error("accounts", "set-password", FIRST, "--sign-out")
+    assert "accounts.sign_in_screen" in line
+    typed += [NEW, NEW]
+    owner.run("accounts", "set-password", FIRST)
 
 
 def test_an_unknown_account_is_told_before_a_password_is_asked(
@@ -312,8 +390,9 @@ def test_getpass_may_not_fall_back_to_an_echo(
     assert "console" in owner.error("accounts", "set-password", FIRST)
 
 
+@pytest.mark.parametrize("option", [[], ["--sign-out"]], ids=["", "sign-out"])
 def test_the_password_is_hashed_before_the_lock(
-    owner: Owner, typed: list[str], monkeypatch: pytest.MonkeyPatch
+    owner: Owner, typed: list[str], monkeypatch: pytest.MonkeyPatch, option: list[str]
 ) -> None:
     hash_password = passwords.hash_password
 
@@ -325,7 +404,7 @@ def test_the_password_is_hashed_before_the_lock(
 
     monkeypatch.setattr("acb.storage.accounts.hash_password", hashing)
     typed += [NEW, NEW]
-    owner.run("accounts", "set-password", FIRST)
+    owner.run("accounts", "set-password", FIRST, *option)
     assert owner.can_sign_in(FIRST, NEW)
 
 
@@ -387,9 +466,11 @@ def test_granting_units(owner: Owner) -> None:
     ]
 
 
-def test_taking_more_units_than_there_are_is_told(owner: Owner) -> None:
-    assert "more than" not in owner.run("grant", "units", FIRST, "5")
-    assert "more than" in owner.run("grant", "units", FIRST, "-6")
+def test_a_debt_is_told_until_it_is_paid(owner: Owner) -> None:
+    for amount, total in ("30", 30), ("-80", -50), ("10", -40), ("40", 0), ("5", 5):
+        shown = owner.run("grant", "units", FIRST, amount)
+        assert f"has {max(total, 0)} units" in shown
+        assert (f"{total}" in shown) and ("sum" in shown) is (total < 0)
 
 
 @pytest.mark.parametrize(
@@ -635,6 +716,23 @@ def test_a_grant_is_seen_by_a_running_app(served: Owner) -> None:
 
     run_server(served, test)
     assert served.look(lambda each: each.units.balance(1)) == 5
+
+
+def test_a_sign_out_is_seen_by_a_running_app(served: Owner, typed: list[str]) -> None:
+    async def test(server: App) -> None:
+        async with signed_in(server, FIRST) as player:
+            await player.register()
+            await player.ask(GetAccount(), GetAccountReply)
+            typed.extend([NEW, NEW])
+            command = "accounts", "set-password", FIRST, "--sign-out"
+            await asyncio.to_thread(served.run, *command)
+            assert not (await player.ask(GetAccount(), GetAccountReply)).exists
+            with pytest.raises(Refused):
+                await player.ask(LinkAccount(login=FIRST, password=OLD), LinkAccountReply)
+            await player.ask(LinkAccount(login=FIRST, password=NEW), LinkAccountReply)
+            assert (await player.ask(GetAccount(), GetAccountReply)).exists
+
+    run_server(served, test)
 
 
 def test_a_grant_waits_while_the_server_makes_an_account(
