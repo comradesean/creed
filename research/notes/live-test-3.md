@@ -42,6 +42,8 @@ you start a part, above all on another evening:
 | 7 | `"log"` | `false`, or not there | The one your console uses | |
 | 8 | `"log"` | `false`, or not there | The one your console uses | `[project_legacy]`, only for this part |
 
+- **Every part needs `default = "DEBUG"` under `[logging.file]`**, as in the [preparation](#preparation). Without it
+  the searches of the log can find nothing although all is well.
 - A change of `acb.toml` counts only after the next start of the server.
 - **`address` must be the same as in the IP swap list of every RPCS3**, and as what the DNS server of a PS3 gives. Once
   a console uses this PC's network address, leave that address in `acb.toml` until [the end](#at-the-end).
@@ -251,7 +253,7 @@ If the account was refused, the game shows a reason. Send its words, and whether
 5. In multiplayer open PROGRESSION, then the leaderboards. Open two different boards. On each, switch between
    WORLDWIDE and FRIENDS, and press the button for ME. Wait for up to half a minute each time.
 6. Do step 5 again as the player from part 1, who has old results.
-7. The news. Save the file, and open it:
+7. The news. Save the file, once only, and open it:
 
    ```powershell
    Copy-Item runtime\assets\news.json runs\news.json.before-test-3
@@ -313,7 +315,7 @@ Do this before step 2 of live test 2, which starts the server. If you have not d
 this guide yet, do it first.
 
 1. Stop the server if it runs. **Replace what is in `acb.toml` by this.** The address is the one that you found for live
-   test 2. A `fragment_pace_ms` of yours goes under `[server]` again:
+   test 2. If you have a `fragment_pace_ms` or `titles` line of your own, put it under `[server]` again:
 
    ```toml
    [server]
@@ -532,8 +534,8 @@ If this is the only part you do, do steps 2, 3 and 4 of the [preparation](#prepa
    `127.0.0.1`, so it needs this one. Below it is `192.0.2.10`, which is only an example.
 2. The PS3 has no IP swap list. In its network settings choose a DNS server that gives this address for
    `onlineconfigservice.ubi.com`. If it played on this server before, that is done.
-3. Stop the server if it runs. Replace what is in `acb.toml` by this. A `fragment_pace_ms` of yours goes under
-   `[server]` again:
+3. Stop the server if it runs. Replace what is in `acb.toml` by this. If you have a `fragment_pace_ms` or `titles` line
+   of your own, put it under `[server]` again:
 
    ```toml
    [server]
