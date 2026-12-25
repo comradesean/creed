@@ -21,6 +21,7 @@ from acb.services.dispatcher import (
     handles,
     log_storage_failed,
 )
+from acb.services.own_urls import OwnUrls
 from acb.storage import Players, StorageError
 
 _log = EventLog("player")
@@ -76,6 +77,7 @@ class SecureService(Service):
         self._players = players
         self._matchmaking = matchmaking
         self._correct_port = correct_port
+        self._own_urls = OwnUrls()
         # By IP address: when the time of a limit is over. The first to end comes first.
         self._refusals: dict[str, tuple[float, Limit]] = {}
 
@@ -88,15 +90,20 @@ class SecureService(Service):
         return self._registered(request, caller, RegisterExReply)
 
     def tick(self, now: float) -> None:
+        self._own_urls.tick(now)
+        self._end_refusals(now)
+
+    def close(self) -> None:
+        self._own_urls.close()
+        self._end_refusals(math.inf)
+
+    def _end_refusals(self, now: float) -> None:
         while self._refusals:
             address, (end, limit) = next(iter(self._refusals.items()))
             if now < end:
                 break
             del self._refusals[address]
             limit.close()
-
-    def close(self) -> None:
-        self.tick(math.inf)
 
     def _may_log_refusal(self, address: str) -> bool:
         """Whether one more refused registration from this IP address may be logged. Each has its
@@ -111,7 +118,7 @@ class SecureService(Service):
             )
 
         now = time.monotonic()
-        self.tick(now)
+        self._end_refusals(now)
         if address not in self._refusals:
             limit = Limit(_MOST_REFUSALS, tell, _REFUSAL_SECONDS)
             self._refusals[address] = now + _REFUSAL_SECONDS, limit
@@ -276,8 +283,9 @@ class SecureService(Service):
         caller.session.build = None
         # Never 0: it becomes the client's RVCID, and at 0 it does not attempt NAT traversal.
         connection_id = 1 + secrets.randbelow(0xFFFFFFFF)
-        public_url = _public_url(request.urls, caller.address)
-        self._arrive(caller, [self._correct_port(url) for url in request.urls], public_url)
+        urls = self._own_urls.of(request.urls, caller, type(request).__name__)
+        public_url = _public_url(urls, caller.address)
+        self._arrive(caller, [self._correct_port(url) for url in urls], public_url)
         _log.info(
             "player.registered",
             "registered as connection {connection_id}",

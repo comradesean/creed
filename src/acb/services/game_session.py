@@ -48,6 +48,7 @@ from acb.messages.game_session import (
 )
 from acb.services.caller import Caller
 from acb.services.dispatcher import ACCESS_DENIED, CallRefused, Service, handles
+from acb.services.own_urls import OwnUrls
 
 _log = EventLog("matchmaking")
 
@@ -87,6 +88,13 @@ class GameSessionService(Service):
         self._sessions = matchmaking.sessions
         self._invitations = matchmaking.invitations
         self._correct_port = correct_port
+        self._own_urls = OwnUrls()
+
+    def tick(self, now: float) -> None:
+        self._own_urls.tick(now)
+
+    def close(self) -> None:
+        self._own_urls.close()
 
     @handles(CreateSession)
     def create(self, request: CreateSession, caller: Caller) -> CreateSessionReply:
@@ -183,7 +191,8 @@ class GameSessionService(Service):
     def publish(self, request: RegisterUrls, caller: Caller) -> RegisterUrlsReply:
         if len(request.urls) > MOST_URLS:
             raise CallRefused(ACCESS_DENIED)
-        urls = [self._correct_port(url) for url in request.urls]
+        own = self._own_urls.of(request.urls, caller, RegisterUrls.__name__)
+        urls = [self._correct_port(url) for url in own]
         if self._sessions.publish(caller.principal, urls) is None:
             _log.warning(
                 "addresses.dropped",

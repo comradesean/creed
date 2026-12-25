@@ -901,3 +901,12 @@ def test_every_captured_registration_passes_enforce(
     # Only counts: a failure must not show a name.
     assert registrations
     assert results == {True: len(registrations)}
+
+
+def test_a_refused_registration_does_not_tell_whose_addresses_it_had(
+    server: Server, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Nothing of it is used, and its events have a limit of their own."""
+    client = Client(server, NAME)
+    assert client.is_refused(RegisterEx(urls=[Url("prudp", {"PID": "5"})]))
+    assert not caught(caplog, "addresses.of_another")

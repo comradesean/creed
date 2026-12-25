@@ -109,7 +109,7 @@ selecting text in it, was not tried.
 ## What strangers can do to the log
 
 Whoever reaches the server's ports can make it log something, also without signing in. So that nobody can quickly
-push the rest out of the file with that, six kinds of events have a limit:
+push the rest out of the file with that, seven kinds of events have a limit:
 
 - **Packets of no open connection:** 20 events in 10 seconds for each UDP port. They are `datagram.*`,
   `packet.*` and `connection.not_open`. One that is damaged or cannot be read counts here too, whoever sent
@@ -127,10 +127,12 @@ push the rest out of the file with that, six kinds of events have a limit:
   about the ticket, `player.psn_ticket_checked` and `call.refused`. As each address has its own count, a
   flood from one does not hide why a player at another was refused. A registration that succeeds is always
   logged.
+- **Addresses with the number of another player:** 10 `addresses.of_another` in 10 seconds of all registrations
+  together, and 10 of all hosts that publish theirs.
 
 Of all but the Ubisoft accounts the rest is counted. When the time is over, or at the stop, `port.events_left_out`,
 `web.events_left_out`, `server.storage_failures_left_out`, `statistics.not_stored_left_out`,
-`player.not_vouched_for_left_out` or `player.refusals_left_out` tells the number.
+`player.not_vouched_for_left_out`, `player.refusals_left_out` or `addresses.of_another_left_out` tells the number.
 
 **What remains possible.** Everything on an open connection is logged without a limit, and a connection
 needs no account:
@@ -267,6 +269,8 @@ A test compares this table with the code.
 | `session.build_unknown` | matchmaking | WARNING | `session` | A player made a session, but the server does not know its version of the game, so nobody finds the session |
 | `session.marker_unexpected` | matchmaking | WARNING | `session`, `marker`, `build`, `expected` | A new session has another marker than its version of the game sends |
 | `addresses.dropped` | matchmaking | WARNING | none | A player published addresses, but has no session to take them |
+| `addresses.of_another` | matchmaking | WARNING | `call`, `count`, `claimed` | A game registered or published `count` addresses with a `PID` that is not its player's. The server put the player's own there. `claimed` is the first of the others, or 0 if it is no number. Our captures have no such call |
+| `addresses.of_another_left_out` | matchmaking | WARNING | `count` | So many more of these within 10 seconds were not logged |
 | `invitation.recipients_offline` | matchmaking | INFO | `principal`, `session`, `count` | `principal` invited players of whom so many are not online and got no invitation. `session` is the number that the game named; the server does not check it |
 | `introduction.requested` | matchmaking | INFO | `introduced`, `offline`, `unreachable` | A player asked to be introduced to others, so that they can connect. The lists tell who was told, who is offline and to whom nothing can be sent. A request that names nobody else leaves no such event |
 | `introduction.unregistered` | matchmaking | WARNING | none | A game asked for that before it registered |
