@@ -11,7 +11,7 @@ Whatever is not as expected stops the import, with nothing written.
 import hashlib
 import shutil
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
@@ -35,6 +35,7 @@ type _Tally = dict[int, tuple[int, ...]]
 _BESIDE = ("-wal", "-shm", "-journal")
 # The note of the entry that the old server made of a wallet (internal/store/ubiprogress.go).
 _CARRIED = "carried over from the console this account signed in from"
+_GUIDE = 'See "If the import stops" in docs/players-and-accounts.md'
 
 
 class ImportFailed(Exception):
@@ -58,6 +59,7 @@ class ImportReport:
     counts: Mapping[str, tuple[int, int]]  # rows read, and rows written
     left_out: Mapping[str, int]
     already_there: Mapping[str, int]  # rows that the old server had moved to its newer tables
+    profile: tuple[int, int] | None  # entries of an old kind of profile: taken over, and not
     accounts: tuple[ImportedAccount, ...]
     unknown_privileges: int
     next_principal: int
@@ -91,11 +93,12 @@ _I32 = _whole(-(1 << 31), (1 << 31) - 1)
 _U32 = _whole(0, (1 << 32) - 1)
 _I64 = _whole(-(1 << 63), (1 << 63) - 1)
 _ID = _whole(1, (1 << 63) - 1)
-_TIME = _whole(0, (1 << 62) - 1)  # also a date of birth, which the wire packs into 38 bits
+_TIME = _whole(0, (1 << 62) - 1)
+_BORN = _whole(0, (1 << 63) - 1)  # whatever 64 bits the client sent, if Go could store them
 _UNITS = _whole(-(1 << 32) + 1, (1 << 32) - 1)
 _FLAG = _whole(0, 1)
 _PSN_ACCOUNT = _whole(-(1 << 63), (1 << 63) - 1, may_be_null=True)
-_TEXT = _Kind("a text", str, _is_unicode)
+_TEXT = _Kind("a text in UTF-8", str, _is_unicode)
 _REAL = _Kind("a number", float)
 _LEDGER_KIND = _Kind("action, reward or grant", str, ("action", "reward", "grant").__contains__)
 
@@ -183,7 +186,7 @@ _TABLES = {
             "username": ("username", _TEXT),
             "email": ("email", _TEXT),
             "status": ("status", _U32),
-            "date_of_birth": ("date_of_birth", _TIME),
+            "date_of_birth": ("date_of_birth", _BORN),
             "country_code": ("country_code", _TEXT),
             "language": ("language", _TEXT),
             "opt_in": ("opt_in", _FLAG),
@@ -302,14 +305,25 @@ _TABLES = {
 }
 _ALLOCATOR = _Table({"id": ("", _I64), "next": ("", _U32)}, key=("id",))
 _SEQUENCE = _Table({"name": ("", _TEXT), "seq": ("", _I64)}, key=("name",))
+# How older versions kept what `_PROFILE` has: a row for each, by the client's name for it.
+_OLD_PROFILE = _Table(
+    {
+        "account": ("", _ID),
+        "field": ("", _TEXT),
+        "value": ("", _TEXT),
+        "updated": ("", _TIME),
+    },
+    key=("account", "field"),
+)
 _KEYS = {name: each.key for name, each in _TABLES.items()} | {
     "allocator": _ALLOCATOR.key,
     "sqlite_sequence": _SEQUENCE.key,
+    "ubi_profile": _OLD_PROFILE.key,
 }
 
-# Who is online, whose an overlay is, and the key of the old server's own tickets. Then two that
-# only older versions made: a profile, which has become columns, and the players by address.
-_LEFT_OUT = ("presence", "uplay_sessions", "server_keys", "ubi_profile", "console_players")
+# Who is online, whose an overlay is, and the key of the old server's own tickets. Then the players
+# by address, which only older versions kept.
+_LEFT_OUT = ("presence", "uplay_sessions", "server_keys", "console_players")
 
 
 @dataclass(frozen=True)
@@ -319,6 +333,7 @@ class _Old:
     rows: Mapping[str, list[_Row]]  # of the `_TABLES`
     tallies: Mapping[str, _Tally]  # of those that have a new table
     left_out: Mapping[str, int]
+    profile: list[_Row] | None  # `None` without the table
     next_principal: int
     highest: Mapping[str, int]  # the highest number ever given, by table
 
@@ -333,6 +348,7 @@ def import_go(source: Path, target: Path) -> ImportReport:
             with _reading(source):
                 old = _read(copy)
         rows = _converted(old)
+        profile = None if old.profile is None else _take_profile(old.profile, rows["ubi_accounts"])
         highest = {
             "players": max(old.next_principal, FIRST_PRINCIPAL) - 1,
             "accounts": old.highest.get("ubi_accounts", 0),
@@ -360,6 +376,7 @@ def import_go(source: Path, target: Path) -> ImportReport:
         counts=counts,
         left_out=old.left_out,
         already_there={name: len(old.rows[name]) for name, each in _TABLES.items() if not each.new},
+        profile=profile,
         accounts=tuple(
             ImportedAccount(row["id"], row["username"], tuple(signed_in[row["id"]]))
             for row in old.rows["ubi_accounts"]
@@ -388,6 +405,12 @@ def import_database(config: Config, source: Path, say: Say) -> None:
         "Rows that the old server had moved to these tables before: "
         f"{_listed(report.already_there)}"
     )
+    if report.profile:
+        taken, not_taken = report.profile
+        say(
+            f"Old profile entries taken over: {taken}, and not taken over: {not_taken}. Those are "
+            "empty, or older than what the account has, or of a kind that is not kept."
+        )
     say(f"Left out, as this server has no use for it: {_listed(report.left_out)}")
     say(f"The next new player gets the number {report.next_principal}.")
     if report.accounts:
@@ -482,7 +505,7 @@ def _read(copy: Path) -> _Old:
         }
         if not {"accounts", "allocator"} <= there:
             raise ImportFailed("this is not a database of the Go server")
-        known = {*_TABLES, *_LEFT_OUT, "allocator"}
+        known = {*_TABLES, *_LEFT_OUT, "allocator", "ubi_profile"}
         for name in sorted(there - known):
             if not name.startswith("sqlite_") and (count := _count(old, name)):
                 raise ImportFailed(
@@ -508,6 +531,7 @@ def _read(copy: Path) -> _Old:
                 if each.new and name in there
             },
             left_out={name: _count(old, name) for name in _LEFT_OUT if name in there},
+            profile=_rows(old, "ubi_profile", _OLD_PROFILE) if "ubi_profile" in there else None,
             next_principal=allocator[0]["next"],
             highest={row["name"]: row["seq"] for row in given},
         )
@@ -549,7 +573,7 @@ def _check_value(name: str, each: _Table, row: _Row, column: str) -> None:
     if value is None and kind.may_be_null:
         return
     if type(value) is not kind.type or not kind.fits(value):
-        raise ImportFailed(f"{_named(name, row)}: {column} is not {kind.name}")
+        raise ImportFailed(f"{_named(name, row)}: {column} is not {kind.name}. {_GUIDE}")
 
 
 def _named(name: str, row: _Row) -> str:
@@ -619,8 +643,22 @@ def _converted(old: _Old) -> dict[str, list[_Row]]:
 def _check_alone(found: dict[str, str], key: str, who: str, whose: str, what: str) -> None:
     if (other := found.setdefault(key, who)) != who:
         raise ImportFailed(
-            f"{whose} {other} and {who} have the same {what}, which only one can have"
+            f"{whose} {other} and {who} have the same {what}, which only one can have. {_GUIDE}"
         )
+
+
+def _take_profile(entries: list[_Row], accounts: list[_Row]) -> tuple[int, int]:
+    """Fills what the accounts do not have from the old kind of profile. How many entries were
+    taken, and how many not. A date of birth is among those: there it is a text."""
+    columns = {name.replace("_", ""): name for name in _PROFILE}
+    by_number = {row["account"]: row for row in accounts}
+    taken = 0
+    for entry in entries:
+        account, column = by_number.get(entry["account"]), columns.get(entry["field"].lower())
+        if account and column and entry["value"] and not account[column]:
+            account[column] = entry["value"]
+            taken += 1
+    return taken, len(entries) - taken
 
 
 def _check_moved(rows: Mapping[str, list[_Row]]) -> None:
@@ -631,9 +669,10 @@ def _check_moved(rows: Mapping[str, list[_Row]]) -> None:
         (row["account"], row["code"], row["platform_code"]) for row in rows["ubi_owned_rewards"]
     }
     actions = {(row["account"], row["code"]) for row in rows["ubi_done_actions"]}
-    carried = {
+    # Each entry stands for one wallet. An account can have the players of several.
+    carried = Counter(
         (row["account"], row["delta"]) for row in rows["ubi_ledger"] if row["note"] == _CARRIED
-    }
+    )
     with_units = {row["account"] for row in rows["ubi_ledger"]}
     experience = {
         row["principal"]: row["value"]
@@ -650,7 +689,9 @@ def _check_moved(rows: Mapping[str, list[_Row]]) -> None:
                 case "uplay_actions":
                     there = (account, row["code"]) in actions
                 case "uplay_wallet":
-                    there = not row["tokens"] or (account, row["tokens"]) in carried
+                    wallet = account, row["tokens"]
+                    there = not row["tokens"] or carried[wallet] > 0
+                    carried[wallet] -= 1
                 case _:
                     there = row["xp"] <= experience.get(row["principal"], 0)
             if not there:
@@ -672,7 +713,13 @@ def _check_moved(rows: Mapping[str, list[_Row]]) -> None:
                 )
             else:
                 advice = "Start the old server once, which moves it, and stop it again"
-            raise ImportFailed(f"{_named(name, row)} is not in the newer tables. {advice}")
+            what = {
+                "uplay_wallet": f", with {row.get('tokens')} units,",
+                "progression": f", with {row.get('xp')} experience,",
+            }.get(name, "")
+            raise ImportFailed(
+                f"{_named(name, row)}{what} is not in the newer tables. {advice}. {_GUIDE}"
+            )
 
 
 # Writing

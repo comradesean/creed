@@ -439,15 +439,38 @@ def test_an_older_file(old: Old) -> None:
     rows["leaderboard_submissions"] = [
         {**row, "np_account": PSN1, "ubi_account": 1} for row in ROWS["leaderboard_submissions"]
     ]
-    rows["ubi_profile"] = [{"account": 1, "field": "quote", "value": "x", "updated": T}] * 1
+    values = {"quote": "a line", "FirstName": "Invented", "dateofbirth": "01-02-1980", "avatar": ""}
+    rows["ubi_profile"] = [
+        {"account": 1, "field": field, "value": value, "updated": T}
+        for field, value in values.items()
+    ]
     rows["console_players"] = [{"address": "192.0.2.7", "principal": PLAYER1, "seen": T}]
     old.write_schema(schema, rows)
     report = old.run()
     assert report.counts["ubi_accounts"] == (2, 2)
     assert report.counts["leaderboard_submissions"] == (2, 2)
     assert report.counts["virgin_sessions"] == (0, 0)
-    assert report.left_out["ubi_profile"] == report.left_out["console_players"] == 1
-    assert old.new(f"SELECT DISTINCT {', '.join(PROFILE)} FROM accounts") == [("",) * 6]
+    assert report.left_out["console_players"] == 1
+    assert report.profile == (2, 2)
+    assert old.new(f"SELECT {', '.join(PROFILE)} FROM accounts") == [
+        ("Invented", "", "", "", "", "a line"),
+        ("",) * 6,
+    ]
+
+
+def test_an_old_profile_does_not_replace_a_newer_one(old: Old) -> None:
+    make = next(each for each in RETIRED.split(";") if "ubi_profile" in each)
+    old.write(ROWS, make, "INSERT INTO ubi_profile VALUES (1, 'quote', 'an older line', 1)")
+    assert old.run().profile == (0, 1)
+    assert old.new("SELECT quote FROM accounts") == [("an invented line",), ("",)]
+
+
+@pytest.mark.parametrize("born", [1, 1 << 40, (1 << 63) - 1])
+def test_any_date_of_birth_that_the_old_server_could_keep(old: Old, born: int) -> None:
+    old.write(ROWS, f"UPDATE ubi_accounts SET date_of_birth = {born} WHERE id = 1")
+    old.run()
+    found = old.look(lambda each: each.accounts.by_number(1))
+    assert found is not None and found.date_of_birth == born
 
 
 # What stops it
@@ -579,6 +602,48 @@ def test_what_the_old_server_has_not_moved_yet(old: Old, table: str, changes: li
     old.write(ROWS, *changes)
     line = old.failure()
     assert table in line and "65536" in line
+    assert "docs/players-and-accounts.md" in line
+
+
+def two_wallets(amount: int) -> dict[str, Sequence[Row]]:
+    """Of two players who are signed in to one account. The old server moved the first."""
+    links = [
+        {"principal": each, "account": 1, "linked_at": T, "last_signin": T}
+        for each in (PLAYER1, PLAYER2)
+    ]
+    wallets = [
+        {"principal": PLAYER1, "tokens": 30, "updated": T},
+        {"principal": PLAYER2, "tokens": amount, "updated": T},
+    ]
+    return ROWS | {"ubi_links": links, "uplay_wallet": wallets}
+
+
+@pytest.mark.parametrize("amount", [30, 7])
+def test_one_entry_stands_for_one_wallet(old: Old, amount: int) -> None:
+    old.write(two_wallets(amount))
+    line = old.failure()
+    assert "uplay_wallet (principal 65537)" in line
+    assert f"{amount} units" in line
+    assert "docs/players-and-accounts.md" in line
+
+
+def test_two_wallets_that_were_both_moved(old: Old) -> None:
+    entry = {"id": 9, "account": 1, "at": T, "delta": 30, "kind": "grant", "note": CARRIED}
+    old.write(two_wallets(30) | {"ubi_ledger": [*ROWS["ubi_ledger"], entry]})
+    assert old.run().already_there["uplay_wallet"] == 2
+    old.target.unlink()
+    old.write(two_wallets(0))
+    old.run()
+
+
+def test_what_two_players_of_one_account_both_had_is_one_thing(old: Old) -> None:
+    """The account has a reward or it does not, and an action is paid for once."""
+    more: dict[str, Sequence[Row]] = {
+        name: [*ROWS[name], {**ROWS[name][0], "principal": PLAYER2}]
+        for name in ("uplay_rewards", "uplay_actions")
+    }
+    old.write(two_wallets(0) | more)
+    assert old.run().counts["ubi_owned_rewards"] == (2, 2)
 
 
 def test_a_target_that_is_there(old: Old) -> None:
@@ -751,6 +816,23 @@ def test_whoever_comes_first_for_an_old_name_is_warned_about(old: Old, seen: int
     assert first == seen
 
 
+KINDS = "statistics", "sp_statistics", "privileges", "leaderboard_submissions", "virgin_sessions"
+
+
+@pytest.mark.parametrize("table", ["", "ubi_links", *KINDS])
+def test_whatever_an_imported_player_has_causes_the_warning(old: Old, table: str) -> None:
+    rows: dict[str, Sequence[Row]] = {
+        "accounts": [player(PLAYER1, "testplayer1", None)],
+        "allocator": ROWS["allocator"],
+        "ubi_accounts": ROWS["ubi_accounts"],
+    }
+    if table:
+        rows[table] = [row for row in ROWS[table] if row["principal"] == PLAYER1]
+    old.write(rows)
+    old.run()
+    assert old.look(lambda each: each.players.has_something(PLAYER1)) is bool(table)
+
+
 @pytest.fixture
 def settings(tmp_path: Path) -> Path:
     """With what the server needs. Its database is where `Old` has its target."""
@@ -829,8 +911,20 @@ def test_what_the_command_says(
     assert ["1", '"TestPlayer1"', "player", "65536", '"testplayer1"'] in lines
     assert ["4", '"test@player\\u{200b}2', '"', "player", "65537", '"testplayer2"'] in lines
     assert "can play on" in shown.out
+    assert "profile" not in shown.out
     for private in "example.com", str(PSN1), str(PSN2), "argon2id", "\u200b":
         assert private not in shown.out
+
+
+def test_the_command_tells_what_became_of_the_old_profile(
+    old: Old, settings: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make = next(each for each in RETIRED.split(";") if "ubi_profile" in each)
+    old.write(ROWS, make, "INSERT INTO ubi_profile VALUES (4, 'quote', 'a secret line', 1)")
+    main(["import-go", str(old.file), "--config", str(settings)])
+    out = capsys.readouterr().out
+    assert "Old profile entries taken over: 1, and not taken over: 0" in out
+    assert "secret" not in out
 
 
 def test_the_command_fails_with_one_line(

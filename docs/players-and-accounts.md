@@ -206,7 +206,8 @@ Keep the old database. What is played on the Go server after the import does not
 **Before you set `ticket_trust` to `enforce`:** the Go server did not check whose ticket it was, so somebody else could
 have been recorded as the owner of a name. If a player you know gets `player.psn_account_differs`, end the
 binding with `accounts release`. A player who had no PSN account in the old database is bound by the first valid ticket,
-and the log then has the warning `player.known_player_bound`.
+and the log then has the warning `player.known_player_bound`. So that it also comes for a player who only has the
+experience that everybody started with, the import sets the time of that figure one second later.
 
 ### If the import stops
 
@@ -218,6 +219,10 @@ It says why in one line. Then there is no new database, and you can try again.
 | a file such as `acb.sqlite-wal` is there without `acb.sqlite` | It belongs to a database that was moved away. Move it to that database |
 | `changed while it was copied` | The Go server or the Uplay server still runs. Stop it |
 | `Start the old server once` | The file is from before there were Ubisoft accounts. Start the Go server, stop it, and import again |
+| `uplay_wallet`: `The account had other units already` | The player's units from before there were accounts. The old server never added them to this account, so its own balance did not contain them either. If the player used another account before, that one can have them already. [Change a copy](#change-a-copy), and give them after the import if they are nowhere |
+| `uplay_wallet`, `uplay_rewards` or `uplay_actions`: `The player is signed in to no Ubisoft account` | What the player had before there were accounts. The old server showed none of it to a player without an account either. [Change a copy](#change-a-copy) |
+| `progression`: `The statistics have less experience` | A figure from a very old version. The old server did not use it any more: what the player saw there is in the statistics, and is taken over. [Change a copy](#change-a-copy) |
+| `is not a text in UTF-8` | A game sent a text that cannot be read, such as in a registration. Nobody can say what it was, so replace it in [a copy](#change-a-copy) |
 | two players `have the same PSN account` | Mostly somebody who changed their online ID. Decide which of the two keeps the binding, and [change a copy](#change-a-copy) |
 | two accounts `have the same username` or `e-mail address` | The new server takes two spellings for one, such as those that differ in the width of the letters. Rename one in [a copy](#change-a-copy) |
 | anything else | The file is damaged, or holds something that the Go server does not write. Nothing is lost: keep the file, and ask |
@@ -235,14 +240,63 @@ New-Item -ItemType Directory runtime\data\changed
 Copy-Item runtime\data\acbserver.sqlite, runtime\data\acbserver.sqlite-wal, runtime\data\acbserver.sqlite-shm runtime\data\changed
 ```
 
-The first of these ends the binding of player 65541 there, and the second renames account 2:
+Then run the commands that fit, with the number that the import named in the place of the one here. Each changes only
+the copy.
+
+**A PSN account that two players have.** This ends the binding of player 65541:
 
 ```
 .venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('UPDATE accounts SET np_account = NULL WHERE principal = 65541'); c.commit(); c.close()"
+```
+
+**Two accounts with one username.** This renames account 2. For an e-mail address write `email` in the place of
+`username`:
+
+```
 .venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('UPDATE ubi_accounts SET username = ? WHERE id = 2', ['testplayer2b']); c.commit(); c.close()"
 ```
 
-For an e-mail address write `email` in the place of `username`. Then import the copy:
+**A wallet that is in no ledger.** First note the player and the units that the import named. This empties the wallet
+of player 65537:
+
+```
+.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('UPDATE uplay_wallet SET tokens = 0 WHERE principal = 65537'); c.commit(); c.close()"
+```
+
+If the player is to have the units after all, give them after the import, but not if an account that the player used
+before has them already. The player needs a Ubisoft account for that:
+
+```
+.venv\Scripts\python -m acb grant units testplayer2 50
+```
+
+**Rewards and actions of a player without an account.** Note the reward codes that the import names: it names one at a
+time. These remove the rewards and the actions of player 65538:
+
+```
+.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('DELETE FROM uplay_rewards WHERE principal = 65538'); c.commit(); c.close()"
+.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('DELETE FROM uplay_actions WHERE principal = 65538'); c.commit(); c.close()"
+```
+
+When the player has an account on the new server, `grant reward` gives a reward. An action earns its units when the
+player completes it again.
+
+**Experience that is not in the statistics.** This removes the old figure of player 65536:
+
+```
+.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('DELETE FROM progression WHERE principal = 65536'); c.commit(); c.close()"
+```
+
+**A text that is not UTF-8.** The import names the table, the row and the column. This empties the column `country_code`
+of account 2:
+
+```
+.venv\Scripts\python -c "import sqlite3; c = sqlite3.connect('runtime/data/changed/acbserver.sqlite'); c.execute('UPDATE ubi_accounts SET country_code = ? WHERE id = 2', ['']); c.commit(); c.close()"
+```
+
+Do not empty a username or an e-mail address, but write another one, as above.
+
+Then import the copy. If it stops again, for another row, change the same copy again:
 
 ```
 .venv\Scripts\python -m acb import-go runtime\data\changed\acbserver.sqlite
@@ -261,4 +315,5 @@ players. **None of it was tried with the real game** and this server. With the G
 rewards appeared in the game after they were granted ([uplay.md](uplay.md)).
 
 The move from the Go server was run as written, step by step, on an invented old database, with a simulated player who
-then signed in and found what was theirs. The Go server itself was not started for it.
+then signed in and found what was theirs. So was every command for a copy, on a file that
+stops the import in each of those ways. The Go server itself was not started for it.
