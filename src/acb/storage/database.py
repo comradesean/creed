@@ -186,7 +186,9 @@ class Database:
     def transaction(self) -> AbstractContextManager[None]:
         """All that the repositories write inside is kept, or none of it.
 
-        One inside another is a part of it: only the outermost decides.
+        One inside another is a part of it: only the outermost decides. So whoever catches an
+        error of an inner one must not go on in the outer, or what the inner one wrote before the
+        error is kept.
         """
         return self._connection.transaction()
 

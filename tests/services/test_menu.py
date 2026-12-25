@@ -2,9 +2,13 @@
 tickets are invented."""
 
 import logging
+import sqlite3
 import struct
+import time
 from collections.abc import Iterator
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from server_log import caught
@@ -121,8 +125,8 @@ class Checker:
 class Menu:
     """The services, and a caller for them."""
 
-    def __init__(self, privacy: str = "") -> None:
-        self.database = Database(None)
+    def __init__(self, privacy: str = "", file: Path | None = None) -> None:
+        self.database = Database(file)
         self.issued: list[tuple[int, str, int]] = []
         self.checker = Checker()
         self.matchmaking = Matchmaking(cross_mode=False)
@@ -247,6 +251,40 @@ def test_a_login_is_logged(menu: Menu, caplog: pytest.LogCaptureFixture) -> None
     assert event.who.player == "testplayer1"
     assert dict(event.fields) == {"signed_in_as": principal}
     assert "ticket 1" not in caplog.text
+
+
+@pytest.mark.parametrize("kind", [Login, LoginEx])
+def test_while_the_database_is_locked_only_known_players_sign_in(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, kind: type[Login] | type[LoginEx]
+) -> None:
+    file = tmp_path / "acb.sqlite"
+    menu = Menu(file=file)
+    with closing(menu.database), closing(sqlite3.connect(file, autocommit=True)) as other:
+        assert menu.sign_in() == 65536
+        menu.caller = Caller(("192.0.2.7", 3074), Session())
+        other.execute("BEGIN IMMEDIATE")
+        reply = LoginReply if kind is Login else LoginExReply
+        assert menu.ask(kind(username="testplayer1"), reply).principal == 65536
+        assert (menu.caller.principal, menu.caller.name) == (65536, "testplayer1")
+        [failed] = caught(caplog, "server.storage_failed")
+        assert dict(failed.fields) == {"call": kind.__name__, "reason": "database is locked"}
+        menu.caller = Caller(("192.0.2.8", 3074), Session())
+        assert menu.refusal(kind(username="testplayer2")) == DENIED
+        assert (menu.caller.principal, menu.caller.name) == (0, "")
+        other.execute("ROLLBACK")
+        assert menu.sign_in("testplayer2") == 65537
+
+
+def test_a_sign_in_records_when_it_was(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    file = tmp_path / "acb.sqlite"
+    menu = Menu(file=file)
+    with closing(menu.database), closing(sqlite3.connect(file)) as other:
+        for now in 1000, 2000:
+            monkeypatch.setattr(time, "time", lambda now=now: now)
+            menu.sign_in()
+        assert other.execute("SELECT first_seen, last_seen FROM players").fetchall() == [
+            (1000, 2000)
+        ]
 
 
 def test_a_name_of_sixteen_characters_is_accepted(menu: Menu) -> None:

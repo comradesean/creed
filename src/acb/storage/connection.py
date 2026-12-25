@@ -83,7 +83,9 @@ class Connection:
     def transaction(self) -> Iterator[None]:
         """All that is written inside is kept, or none of it.
 
-        One inside another is a part of it: only the outermost decides.
+        One inside another is a part of it: only the outermost decides. So whoever catches an
+        error of an inner one must not go on in the outer, or what the inner one wrote before the
+        error is kept.
         """
         if self._in_transaction:
             yield

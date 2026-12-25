@@ -14,8 +14,15 @@ from acb.messages.authentication import (
     RequestTicketReply,
 )
 from acb.services.caller import Caller, is_player_name
-from acb.services.dispatcher import ACCESS_DENIED, SUCCESS, CallRefused, Service, handles
-from acb.storage import Players
+from acb.services.dispatcher import (
+    ACCESS_DENIED,
+    SUCCESS,
+    CallRefused,
+    Service,
+    handles,
+    log_storage_failed,
+)
+from acb.storage import Players, StorageError
 
 _log = EventLog("player")
 
@@ -64,17 +71,24 @@ class AuthenticationService(Service):
 
     @handles(Login)
     def login(self, request: Login, caller: Caller) -> LoginReply:
-        return self._sign_in(request.username, caller, LoginReply)
+        return self._sign_in(request, caller, LoginReply)
 
     @handles(LoginEx)
     def login_ex(self, request: LoginEx, caller: Caller) -> LoginExReply:
-        return self._sign_in(request.username, caller, LoginExReply)
+        return self._sign_in(request, caller, LoginExReply)
 
-    def _sign_in[R: LoginReply](self, name: str, caller: Caller, reply: type[R]) -> R:
+    def _sign_in[R: LoginReply](
+        self, request: Login | LoginEx, caller: Caller, reply: type[R]
+    ) -> R:
+        name = request.username
         if name == _TRACKING:
             principal = _TRACKING_PRINCIPAL
         elif is_player_name(name):
             principal = self._players.principal_for(name, starting_xp=self._starting_xp)
+            try:
+                self._players.record_sign_in(principal)
+            except StorageError as error:  # no reason to keep a known player out
+                log_storage_failed(type(request).__name__, caller, error)
         else:
             _log.warning(
                 "player.name_refused",

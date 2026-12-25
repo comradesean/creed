@@ -102,11 +102,12 @@ There is no log yet. **Pass:** both are set up. Do not start the game.
    If Windows asks, allow Python on private networks. Look for your address in this line:
 
    ```
-   ... INFO    server       server started: login on UDP 21030, secure server on UDP 21031, HTTP on 80; listening on 0.0.0.0, the game is told 192.0.2.10; logs in runs\<date and time>
+   ... INFO    server       server started: login on UDP 21030, secure server on UDP 21031, HTTP on 80; listening on 0.0.0.0, the game is told 192.0.2.10; logs in runs\<date and time>; 0 players in data\acb.sqlite
    ```
 
-   Write down the folder name after `runs\` at its end. It is the first run folder of this test, and each
-   start of `serve` makes another.
+   Write down the folder name after `logs in runs\`, up to the semicolon. It is the first run folder of
+   this test, and each start of `serve` makes another. After it come how many players the server knows
+   already, and the file it keeps them in.
 
 5. Open **two more** PowerShell windows in the repository folder. They show the log as it comes, and
    **every line to look for below appears in one of them**. In the first, the **log window**:
@@ -131,7 +132,7 @@ There is no log yet. **Pass:** both are set up. Do not start the game.
    nothing new until it moves again, and then the rest comes.
 
    If the server is ever restarted, both windows say `a newer run has started: ...` and go on with it by
-   themselves. Then do 2.6 to 2.8 again: the players may swap their numbers, and the sessions count from
+   themselves. Then do 2.6 to 2.8 again. The players keep their numbers, but the sessions count from
    1 again.
 
 6. Start the game on console A and open multiplayer. Wait for the menu, then look for:
@@ -143,7 +144,8 @@ There is no log yet. **Pass:** both are set up. Do not start the game.
 
 7. Write down the number after `principal`. Most lines about sessions call the player by it: it stands
    where others have `#3` and the name. `#3` is the number of the connection, and each new connection gets
-   the next one. Your numbers may differ from the ones here. `Tracking` with 105 is no player.
+   the next one. Your numbers may differ from the ones here, and a player who was on
+   this server before keeps the earlier one. `Tracking` with 105 is no player.
 8. Do the same on console B, which gets another number, here 65537.
 9. The tutorial, on A only. On the way to the menu the game may offer a tutorial session. **Accept it on A
    and decline it on B.** If A is at the menu already, leave multiplayer there and open it again. Look for:

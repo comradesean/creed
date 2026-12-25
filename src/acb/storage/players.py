@@ -15,17 +15,19 @@ class Players:
         self._statistics = statistics
 
     def principal_for(self, name: str, *, starting_xp: int = 0) -> int:
-        """The number of a player who signs in. A name seen for the first time gets the next one.
+        """The player's number. A name seen for the first time gets the next one.
 
-        Only then is `starting_xp` recorded.
+        Only then is anything written, `starting_xp` too, so a known player is found also while
+        the file is locked or the disk full.
         """
+        principal = self.principal_of(name)
+        if principal is not None:
+            return principal
         now = int(time.time())
         with self._connection.transaction():
+            # Again, as another program may have been faster.
             principal = self.principal_of(name)
             if principal is not None:
-                self._connection.execute(
-                    "UPDATE players SET last_seen = ? WHERE principal = ?", (now, principal)
-                )
                 return principal
             [(principal,)] = self._connection.execute(
                 "INSERT INTO players (name, first_seen, last_seen) VALUES (?, ?, ?)"
@@ -35,6 +37,12 @@ class Players:
             if starting_xp:
                 self._statistics.start(principal, starting_xp)
             return int(principal)
+
+    def record_sign_in(self, principal: int) -> None:
+        """Keeps when the player was last seen."""
+        self._connection.execute(
+            "UPDATE players SET last_seen = ? WHERE principal = ?", (int(time.time()), principal)
+        )
 
     def principal_of(self, name: str) -> int | None:
         """The number of a player who has one. Unlike `principal_for` it makes nobody up."""

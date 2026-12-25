@@ -13,7 +13,8 @@ new server.
 
 - Uplay's overlay does not work. It comes with step 5 of the rewrite.
 - Hosting, joining and searching for matches are not part of this test. Live test 2 covers them.
-- Nothing is kept: players and statistics are gone when the server stops.
+- Nothing is kept: players and statistics are gone when the server stops. *Changed in step 4, after this
+  test: the server now keeps the players in `data\acb.sqlite`.*
 - A new player starts with 1000 XP (the setting `starting_xp`).
 
 ## Preparation
@@ -95,6 +96,9 @@ warning is expected.
 ... INFO    server       server started: login on UDP 21030, secure server on UDP 21031, HTTP on 80; listening on 127.0.0.1, the game is told 127.0.0.1; logs in runs\<date and time>
 ... WARNING server       players and statistics are not kept: they are gone when the server stops
 ```
+
+*Since step 4 there is no such warning. The first line ends with the number of players and the file they
+are kept in instead, such as `; 0 players in data\acb.sqlite`.*
 
 Leave this window open. Ctrl-C in it stops the server. It then prints a line that contains `closed, the
 server stopped, after` for each connection that is still open, and `server stopped` as the last line.

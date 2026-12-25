@@ -111,8 +111,9 @@ def test_only_a_sign_in_changes_when_a_player_was_last_seen(
         database.players.principal_of("testplayer1")
         database.players.name_of(principal)
         database.players.has(principal)
-        assert seen() == [(1000, 1000)]
         database.players.principal_for("testplayer1")
+        assert seen() == [(1000, 1000)]
+        database.players.record_sign_in(principal)
         assert seen() == [(1000, 2000)]
 
 
@@ -193,7 +194,10 @@ def test_a_locked_file_gives_a_storage_error(tmp_path: Path) -> None:
             other.execute("BEGIN IMMEDIATE")
             with pytest.raises(StorageError, match="locked"):
                 database.players.principal_for("testplayer2")
+            with pytest.raises(StorageError, match="locked"):
+                database.players.record_sign_in(principal)
             # Reading goes on meanwhile.
+            assert database.players.principal_for("testplayer1") == principal
             assert database.statistics.of(principal) == {(1, 1): 1000}
             other.execute("ROLLBACK")
         assert database.players.principal_for("testplayer2") == 65537
