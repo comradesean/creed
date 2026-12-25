@@ -350,14 +350,15 @@ Two things cost time here and are worth stating plainly:
   a coincidence of version number against the disc archive's entry count, and reading it as the count
   produced an index that almost worked -- 110 of 111 entries validating -- which is far more
   misleading than one that fails outright.
-- **Sizes are authoritative, not derivable.** The data region tiles without overlap, so a size can
-  usually be inferred from the next offset; but the disc archive has one entry followed by slack,
-  which that method silently overstates.
+- **The bytes between the sizes and the data are the name table, not padding.** Behind it the data
+  follows without gaps in both archives, up to the last byte of the file. An earlier version of this
+  page said that the disc archive has slack after one entry. It has none (measured on 2026-12-25).
 
 Entries are named by a file list stored as one of the entries: CRLF separated, holding exactly
 `count` names including its own. It is at no fixed index -- entry 9 in the disc archive, entry 5 in
 the downloaded one -- and at no fixed position within itself, since one archive lists its own name
-first and the other last. It is found by content.
+first and the other last. No field points at it, but the hash of its own name, `FileList.txt`, finds
+it in the index like any other entry. The Go tool looks for it by content instead.
 
 **The list is in data layout order, not index order.** The two differ in both archives. Checking each
 declared extension against the file's magic confirms the layout-order reading with no mismatches on

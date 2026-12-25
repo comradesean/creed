@@ -39,8 +39,11 @@ _HEADER = struct.Struct("<16s4I")
 _INDEX_ROW = 8 + 4 + 4 + 1
 _LIST = "FileList.txt"
 _LINE_END = "\r\n"
-# No archive seen has other characters in a name, so how it would encode them is not known.
-_NAME = re.compile(r"[ -~]+")
+# The archives seen have some 120 entries. The limits keep a made-up one from filling the memory.
+_MOST_ENTRIES = 65_536
+# No archive seen has other characters in a name, so how it would encode them is not known. A file's
+# name has at most 255 on Windows.
+_NAME = re.compile(r"[ -~]{1,255}")
 
 _ZLIB = b"\x78"  # how a zlib stream with the usual window begins
 _LEVEL = 6  # the one that gives the original package
@@ -85,6 +88,8 @@ class BigFile:
         _, version, magic, count, number = _HEADER.unpack_from(data)
         if magic != _MAGIC:
             raise BadBigFile(f"the number at 0x14 is {magic:#010x} and not {_MAGIC:#010x}")
+        if count > _MOST_ENTRIES:
+            raise BadBigFile(f"it has {count} entries, and at most {_MOST_ENTRIES} are read")
         start = _HEADER.size + count * _INDEX_ROW
         if start > len(data):
             raise BadBigFile(f"an index of {count} entries does not fit in {len(data)} bytes")
@@ -103,9 +108,7 @@ class BigFile:
         place = places.get(_hash(_LIST), -1)
         if place < 0:
             raise BadBigFile(f"no entry has the hash of {_LIST}, which lists the names")
-        names = _listed(data[offsets[place] : offsets[place] + sizes[place]])
-        if len(names) != count:
-            raise BadBigFile(f"{_LIST} has {len(names)} names for {count} entries")
+        names = _listed(data[offsets[place] : offsets[place] + sizes[place]], count)
         entries: dict[str, _Entry] = {}
         end = start
         for name in names:
@@ -143,7 +146,10 @@ class BigFile:
             self._entries[name].content = content
             return
         if name == _LIST or not _NAME.fullmatch(name):
-            raise ValueError(f"not a name for an entry: {name!r}")
+            shown = repr(name) if len(name) < 50 else f"one of {len(name)} characters"
+            raise ValueError(f"not a name for an entry: {shown}")
+        if len(self._entries) >= _MOST_ENTRIES:
+            raise ValueError(f"the archive has {_MOST_ENTRIES} entries, which is the most")
         for other in self._entries:
             if _hash(other) == _hash(name):
                 raise ValueError(f"{name} has the same hash as {other}")
@@ -216,11 +222,15 @@ def _hash(name: str) -> int:
     return zlib.crc32(name.encode("ascii"))
 
 
-def _listed(content: bytes) -> Sequence[str]:
-    names = content.decode("latin-1").removesuffix(_LINE_END).split(_LINE_END)
+def _listed(content: bytes, count: int) -> Sequence[str]:
+    """The names in the list, which must be `count`. They are counted before memory is taken."""
+    text = content.decode("latin-1").removesuffix(_LINE_END)
+    if (found := text.count(_LINE_END) + 1) != count:
+        raise BadBigFile(f"{_LIST} has {found} names for {count} entries")
+    names = text.split(_LINE_END)
     for number, name in enumerate(names, 1):
         if not _NAME.fullmatch(name):
-            raise BadBigFile(f"name {number} in {_LIST} is empty or has an odd character")
+            raise BadBigFile(f"name {number} in {_LIST} is empty, too long or has an odd character")
     return names
 
 

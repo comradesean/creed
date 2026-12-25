@@ -3,10 +3,12 @@ the archives are invented, and packed here by hand."""
 
 import re
 import struct
+import tracemalloc
 import zlib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from hashlib import sha1
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -33,7 +35,7 @@ def archive(entries: Sequence[tuple[str, bytes]] = ENTRIES, listed: bytes | None
     offset = HEADER + 17 * count
     rows = []
     for place, ((name, _), content) in enumerate(zip(entries, contents, strict=True)):
-        rows.append((crc(name), offset, len(content), place))
+        rows.append((crc(name), offset, len(content), place % 256))
         offset += len(content)
     rows.sort()
     return b"".join(
@@ -68,6 +70,21 @@ def patched(data: bytes, offset: int, layout: str, *values: int | bytes) -> byte
     return bytes(changed)
 
 
+def many(count: int) -> bytes:
+    """An archive of `count` empty entries. Names of four characters never share a hash."""
+    return archive([(LIST, b""), *((f"{number:04x}", b"") for number in range(count - 1))])
+
+
+def peak(work: Callable[[], object]) -> int:
+    """The most bytes that `work` holds at once."""
+    tracemalloc.start()
+    try:
+        work()
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
 @pytest.fixture
 def file(tmp_path: Path) -> Path:
     path = tmp_path / "Main.pkz.cpf"
@@ -75,14 +92,16 @@ def file(tmp_path: Path) -> Path:
     return path
 
 
-def failure(capsys: pytest.CaptureFixture[str], *arguments: str | Path) -> str:
+def failure(
+    capsys: pytest.CaptureFixture[str], *arguments: str | Path, told_before: str = ""
+) -> str:
     """What a command says that fails, which is one line."""
     with pytest.raises(SystemExit) as stopped:
         main(["overlay", *map(str, arguments)])
     assert isinstance(stopped.value.code, str)  # it goes to stderr, and the exit code is 1
     assert "\n" not in stopped.value.code
     assert stopped.value.code.startswith("error: ")
-    assert capsys.readouterr().out == ""
+    assert capsys.readouterr().out == told_before
     return stopped.value.code
 
 
@@ -137,12 +156,27 @@ def test_a_replaced_entry_moves_the_others() -> None:
     assert big_file.write() == archive([("Main/one.feu", b"longer than before"), *ENTRIES[1:]])
 
 
-@pytest.mark.parametrize("name", ["", LIST, "a\r\nb", "\x1b[2J", "é"])
+@pytest.mark.parametrize("name", ["", LIST, "a\r\nb", "\x1b[2J", "é", "a" * 256])
 def test_a_name_that_the_list_cannot_hold_is_not_put(name: str) -> None:
     big_file = BigFile.read(archive())
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as refused:
         big_file.put(name, b"x")
+    assert len(str(refused.value)) < 100
     assert big_file.write() == archive()
+
+
+def test_the_longest_name_is_put_and_read() -> None:
+    big_file = BigFile.read(archive())
+    big_file.put("a" * 255, b"x")
+    assert BigFile.read(big_file.write()).get("a" * 255) == b"x"
+
+
+def test_put_adds_no_more_entries_than_are_read() -> None:
+    big_file = BigFile.read(many(65_536))
+    with pytest.raises(ValueError, match="65536"):
+        big_file.put("one more", b"x")
+    big_file.put("0000", b"x")
+    assert BigFile.read(big_file.write()).get("0000") == b"x"
 
 
 def test_two_names_with_one_hash_are_not_put() -> None:
@@ -190,6 +224,9 @@ DAMAGE = {
         "Main/3.xml",
     ),
     "name with an escape": (archive([(LIST, b""), ("\x1b[2J", b"")]), "name 2"),
+    "long name": (archive([(LIST, b""), ("a" * 256, b"")]), "name 2"),
+    "too many entries": (many(65_537), "65537 entries"),
+    "too many names": (archive([(LIST, b"")], b"ab\r\n" * 100_000), "100000 names"),
     "zlib cut off": (compress(GOOD, 6)[:-1], "cut off"),
     "zlib damaged": (compress(GOOD, 6)[:-4] + b"abcd", "zlib"),
     "zlib and more": (compress(GOOD, 6) + b"x", "after"),
@@ -204,6 +241,17 @@ def test_a_damaged_archive_is_refused(damage: str) -> None:
     with pytest.raises(BadBigFile, match=re.escape(told)) as refused:
         BigFile.read(data)
     assert str(refused.value).isprintable()
+    assert len(str(refused.value)) < 200
+
+
+def test_names_are_counted_before_they_are_taken_apart() -> None:
+    data, _ = DAMAGE["too many names"]
+
+    def read() -> None:
+        with pytest.raises(BadBigFile):
+            BigFile.read(data)
+
+    assert peak(read) < 4 * len(data)
 
 
 @pytest.mark.skipif(not PACKAGE.exists(), reason=f"no original package at {PACKAGE}")
@@ -313,6 +361,41 @@ def test_extract_refuses_two_names_for_one_place(
     assert list(tmp_path.iterdir()) == [file]
 
 
+def test_extract_refuses_a_deep_name(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    name = "a/" * 130 + "a"
+    file = tmp_path / "in.big"
+    file.write_bytes(archive([(LIST, b""), (name, b"1")]))
+    assert name not in failure(capsys, "extract", file, tmp_path / "out")
+    assert list(tmp_path.iterdir()) == [file]
+
+
+def test_extract_checks_many_folders_in_little_memory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("acb.overlay.SIZE_LIMIT", 2_000_000)  # as much is set aside to read a file
+    deep = [(f"{number:04}/" + "a/" * 124 + "x", b"") for number in range(1000)]
+    file = tmp_path / "in.big"
+    file.write_bytes(archive([(LIST, b""), *deep, ("b/c", b""), ("b", b"")]))
+    # The names alone are less than 1 MB, all their folders 20 times as much.
+    assert peak(lambda: failure(capsys, "extract", file, tmp_path / "out")) < 5_000_000
+
+
+def test_extract_says_that_the_folder_is_incomplete(
+    file: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = Path.open
+
+    def full(path: Path, *arguments: Any, **named: Any) -> Any:
+        if path.name == "3.xml":
+            raise OSError(28, "No space left on device", str(path))
+        return real(path, *arguments, **named)
+
+    monkeypatch.setattr(Path, "open", full)
+    told = failure(capsys, "extract", file, tmp_path / "out")
+    assert "incomplete" in told and "No space left" in told and str(tmp_path / "out") in told
+    assert (tmp_path / "out/Main/one.feu").read_bytes() == b"first"
+
+
 def test_extract_refuses_a_folder_in_use(
     file: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -332,7 +415,9 @@ def test_verify_passes_a_good_archive(
     if not packed:
         file.write_bytes(archive())
     main(["overlay", "verify", str(file)])
-    assert "4 entries" in capsys.readouterr().out
+    first, second = capsys.readouterr().out.splitlines()
+    assert first == f"writing {file} again to compare; a large one takes minutes"
+    assert "4 entries" in second
 
 
 @pytest.mark.parametrize(
@@ -341,7 +426,6 @@ def test_verify_passes_a_good_archive(
         (DAMAGE["wrong hash"][0], "hash"),
         (DAMAGE["unsorted index"][0], "not sorted"),
         (DAMAGE["entry without a name"][0], "2 names"),
-        (zlib.compress(GOOD, 0), "other bytes"),
     ],
 )
 def test_verify_fails(
@@ -350,6 +434,15 @@ def test_verify_fails(
     file.write_bytes(data)
     message = failure(capsys, "verify", file)
     assert told in message and str(file) in message
+
+
+def test_verify_fails_if_writing_gives_other_bytes(
+    file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    file.write_bytes(zlib.compress(GOOD, 0))
+    before = f"writing {file} again to compare; a large one takes minutes\n"
+    message = failure(capsys, "verify", file, told_before=before)
+    assert "other bytes" in message and str(file) in message
 
 
 @pytest.mark.parametrize("command", ["list", "extract", "verify"])
