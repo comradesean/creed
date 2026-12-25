@@ -593,3 +593,98 @@ def test_a_call_of_the_server() -> None:
     probe = InitiateProbe(url=Url("prudp", {"address": "192.0.2.1", "port": "3658"}))
     call = decode_envelope(encode_call(probe, 7))
     assert call == RequestEnvelope(Protocol.NAT_TRAVERSAL_RELAY, 7, 2, probe.encode())
+
+
+# The limit on what one address can log
+
+
+def unknown(dispatcher: Dispatcher, caller: Caller) -> None:
+    ask(dispatcher, caller, GetItem, b"")  # which has no handler here
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The time that the dispatcher sees, for a test to change."""
+    now = [100.0]
+    monkeypatch.setattr("acb.services.dispatcher.time.monotonic", lambda: now[0])
+    return now
+
+
+def test_a_flood_of_unknown_calls_is_counted(
+    dispatcher: Dispatcher, caller: Caller, caplog: pytest.LogCaptureFixture, clock: list[float]
+) -> None:
+    for _ in range(1000):  # each is answered all the same
+        unknown(dispatcher, caller)
+    assert [event.name for event in caught(caplog)] == ["call.no_handler"] * 200
+    caplog.clear()
+    dispatcher.tick(109.9)
+    assert not caplog.records
+    dispatcher.tick(110.0)
+    [event] = caught(caplog)
+    assert (event.name, event.fields["count"]) == ("call.events_left_out", 800)
+    assert event.who == Who(address="192.0.2.7")
+    clock[0] = 110.0
+    unknown(dispatcher, caller)
+    assert len(caught(caplog, "call.no_handler")) == 1
+
+
+def test_one_flood_does_not_hide_another_players_event(
+    dispatcher: Dispatcher, caller: Caller, caplog: pytest.LogCaptureFixture, clock: list[float]
+) -> None:
+    for number in range(300):
+        caller = Caller(("192.0.2.7", 3074 + number), Session())  # one flood, though
+        unknown(dispatcher, caller)
+    caplog.clear()
+    unknown(dispatcher, caller)
+    assert not caplog.records
+    other = Caller(("192.0.2.8", 3074), Session())
+    unknown(dispatcher, other)
+    [event] = caught(caplog)
+    assert (event.name, event.who) == ("call.no_handler", other.who)
+
+
+@pytest.mark.parametrize(
+    ("message", "name"),
+    [
+        (b"\0", "call.malformed"),
+        (ErrorEnvelope(Protocol.SECURE, 1, FAILED).encode(), "call.error_received"),
+        (ReplyEnvelope(Protocol.SECURE, 1, 1, b"").encode(), "call.reply_received"),
+        (RequestEnvelope(Protocol.LOCALIZATION, 1, 99, b"").encode(), "call.unknown"),
+        (envelope(InitiateProbe, b""), "call.server_only"),
+        (envelope(SetLocaleCode, b"\xff"), "call.unreadable"),
+        (envelope(SetLocaleCode, locale("en-US") + b"!"), "call.left_over"),
+        (envelope(SetLocaleCode, locale("refuse")), "call.refused"),
+        (envelope(SetLocaleCode, locale("fail")), "call.unhandled"),
+    ],
+    ids=lambda value: value if isinstance(value, str) else "",
+)
+def test_every_event_about_a_call_counts(
+    dispatcher: Dispatcher,
+    caller: Caller,
+    caplog: pytest.LogCaptureFixture,
+    clock: list[float],
+    message: bytes,
+    name: str,
+) -> None:
+    caplog.set_level(logging.INFO, "acb.call")
+    dispatcher.answer(message, caller)
+    assert [event.name for event in caught(caplog)] == [name]
+    for _ in range(199):
+        unknown(dispatcher, caller)
+    caplog.clear()
+    dispatcher.answer(message, caller)
+    assert not caplog.records
+    dispatcher.close()
+    [event] = caught(caplog)
+    assert (event.name, event.fields["count"]) == ("call.events_left_out", 1)
+
+
+def test_a_call_that_is_answered_does_not_count(
+    dispatcher: Dispatcher, caller: Caller, caplog: pytest.LogCaptureFixture, clock: list[float]
+) -> None:
+    caplog.set_level(logging.DEBUG, "acb.call")
+    for _ in range(300):
+        ask(dispatcher, caller, SetLocaleCode, locale("en-US"))
+    assert len(caught(caplog, "call.answered")) == 300
+    unknown(dispatcher, caller)
+    assert len(caught(caplog, "call.no_handler")) == 1

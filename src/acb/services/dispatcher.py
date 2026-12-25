@@ -10,7 +10,7 @@ from typing import Any, ClassVar
 
 from acb.builds.all import UNIDENTIFIED
 from acb.formats.npticket import Trust
-from acb.log import EventLog, Limit
+from acb.log import EventLog, Limit, LimitByAddress, Who
 from acb.messages.secure import Register
 from acb.rmc import (
     DecodeError,
@@ -53,6 +53,10 @@ _SECRET = frozenset(
 #: What leads to a registration, and so is open to a connection that nothing vouches for yet.
 _ALWAYS_OPEN = frozenset({Protocol.AUTHENTICATION, Protocol.SECURE})
 _MOST_NOT_VOUCHED = 10  # events in 10 seconds, of all connections together
+
+# Events of the area "call" in 10 seconds for each IP address, without those of the level DEBUG. A
+# console made at most 45 calls in that time (122 captures), and nearly all of them leave none.
+_MOST_EVENTS = 200
 
 _MARK = "_acb_handles"
 _MOST_BODY = 512  # bytes of a body that the log gets
@@ -230,6 +234,7 @@ class Dispatcher:
         self._if_not_vouched: dict[type, bytes | CallRefused] = {}
         self._trust = trust
         self._not_vouched_events = Limit(_MOST_NOT_VOUCHED, _log_not_vouched_left_out)
+        self._events = LimitByAddress(_MOST_EVENTS, _log_left_out)
         for service in services:
             self._if_unreadable |= _bodies(service, service.if_unreadable)
             self._if_storage_fails |= _bodies(service, service.if_storage_fails)
@@ -247,14 +252,21 @@ class Dispatcher:
     def tick(self, now: float) -> None:
         """Tells how many warnings were not logged, when their time is over."""
         self._not_vouched_events.tick(now)
+        self._events.tick(now)
         for service in self._services:
             service.tick(now)
 
     def close(self) -> None:
         """Tells it at once, for a server that stops."""
         self._not_vouched_events.close()
+        self._events.close()
         for service in self._services:
             service.close()
+
+    def _may_log(self, caller: Caller, level: int = logging.WARNING) -> bool:
+        """Whether one more event about a call from this address may be logged. To be asked before
+        it is made, as that takes most of the time that an unknown call costs."""
+        return _log.enabled(level) and self._events.allows(caller.address[0], time.monotonic())
 
     def _handler_for(self, request: type[Request]) -> Callable[[Request, Caller], Reply] | None:
         return next((self._handlers[b] for b in request.__mro__ if b in self._handlers), None)
@@ -263,53 +275,58 @@ class Dispatcher:
         """The reply to one message, or None if there is nothing to say.
 
         It never raises, as that would close the player's connection. Each message leaves
-        exactly one event of the area "call", but for those that `enforce` refuses:
-        `player.not_vouched_for` and the events of a refused registration are limited.
+        exactly one event of the area "call", but for those that `enforce` refuses and those of an
+        address that causes too many: `player.not_vouched_for` and the events of a refused
+        registration are limited too.
         """
         started = time.perf_counter()
         try:
             envelope = decode_envelope(data)
         except DecodeError as error:
-            _log.warning(
-                "call.malformed",
-                "sent {size} bytes that are no call: {reason}",
-                who=caller.who,
-                size=len(data),
-                reason=str(error),
-            )
+            if self._may_log(caller):
+                _log.warning(
+                    "call.malformed",
+                    "sent {size} bytes that are no call: {reason}",
+                    who=caller.who,
+                    size=len(data),
+                    reason=str(error),
+                )
             return None
         if isinstance(envelope, ErrorEnvelope):
-            _log.warning(
-                "call.error_received",
-                "answered call {call_id} of {service} with error {code:#010x}",
-                who=caller.who,
-                call_id=envelope.call_id,
-                service=_service(envelope.protocol),
-                protocol=envelope.protocol,
-                code=envelope.code,
-            )
+            if self._may_log(caller):
+                _log.warning(
+                    "call.error_received",
+                    "answered call {call_id} of {service} with error {code:#010x}",
+                    who=caller.who,
+                    call_id=envelope.call_id,
+                    service=_service(envelope.protocol),
+                    protocol=envelope.protocol,
+                    code=envelope.code,
+                )
             return None
         if isinstance(envelope, ReplyEnvelope):
-            _log.info(
-                "call.reply_received",
-                "answered call {call_id}, {call}, with {size} bytes",
-                who=caller.who,
-                call_id=envelope.call_id,
-                call=_name(UNIDENTIFIED.find(envelope.protocol, envelope.method), envelope),
-                protocol=envelope.protocol,
-                method=envelope.method,
-                size=len(envelope.body),
-            )
+            if self._may_log(caller, logging.INFO):
+                _log.info(
+                    "call.reply_received",
+                    "answered call {call_id}, {call}, with {size} bytes",
+                    who=caller.who,
+                    call_id=envelope.call_id,
+                    call=_name(UNIDENTIFIED.find(envelope.protocol, envelope.method), envelope),
+                    protocol=envelope.protocol,
+                    method=envelope.method,
+                    size=len(envelope.body),
+                )
             return None
         call = _Call(envelope, caller, started)
         try:
             return self._run(call)
         except CallRefused as refusal:
-            if refusal.logged:
+            if refusal.logged and self._may_log(caller):
                 _log_refusal(call, refusal.code)
             return _error(envelope, refusal.code)
         except Exception as error:  # noqa: BLE001 - whatever a handler raises
-            _log_error(call, error)
+            if self._may_log(caller, logging.ERROR):
+                _log_error(call, error)
             if call.kind in self._if_handler_fails:
                 return _instead(envelope, self._if_handler_fails[call.kind])
             return _error(envelope, ACCESS_DENIED)
@@ -326,47 +343,50 @@ class Dispatcher:
                 caller.told_not_vouched = True
                 self._log_not_vouched(call, refused=False)
         if kind is None:
-            body, body_cut = _body(envelope, logging.WARNING)
-            _log.warning(
-                "call.unknown",
-                "sent an unknown call: {call}, {size} bytes [{body}]",
-                who=caller.who,
-                call=_name(kind, envelope),
-                protocol=envelope.protocol,
-                method=envelope.method,
-                size=len(envelope.body),
-                body=body,
-                body_cut=body_cut,
-            )
+            if self._may_log(caller):
+                body, body_cut = _body(envelope, logging.WARNING)
+                _log.warning(
+                    "call.unknown",
+                    "sent an unknown call: {call}, {size} bytes [{body}]",
+                    who=caller.who,
+                    call=_name(kind, envelope),
+                    protocol=envelope.protocol,
+                    method=envelope.method,
+                    size=len(envelope.body),
+                    body=body,
+                    body_cut=body_cut,
+                )
             return _error(envelope, ACCESS_DENIED)
         if issubclass(kind, ServerRequest):
-            body, body_cut = _body(envelope, logging.WARNING)
-            _log.warning(
-                "call.server_only",
-                "sent {call}, which only a server sends: {size} bytes [{body}]",
-                who=caller.who,
-                call=kind.__name__,
-                protocol=envelope.protocol,
-                method=envelope.method,
-                size=len(envelope.body),
-                body=body,
-                body_cut=body_cut,
-            )
+            if self._may_log(caller):
+                body, body_cut = _body(envelope, logging.WARNING)
+                _log.warning(
+                    "call.server_only",
+                    "sent {call}, which only a server sends: {size} bytes [{body}]",
+                    who=caller.who,
+                    call=kind.__name__,
+                    protocol=envelope.protocol,
+                    method=envelope.method,
+                    size=len(envelope.body),
+                    body=body,
+                    body_cut=body_cut,
+                )
             return _error(envelope, ACCESS_DENIED)
         handler = self._handler_for(kind)
         if handler is None:
-            body, body_cut = _body(envelope, logging.WARNING)
-            _log.warning(
-                "call.no_handler",
-                "sent {call}, which has no handler: {size} bytes [{body}]",
-                who=caller.who,
-                call=kind.__name__,
-                protocol=envelope.protocol,
-                method=envelope.method,
-                size=len(envelope.body),
-                body=body,
-                body_cut=body_cut,
-            )
+            if self._may_log(caller):
+                body, body_cut = _body(envelope, logging.WARNING)
+                _log.warning(
+                    "call.no_handler",
+                    "sent {call}, which has no handler: {size} bytes [{body}]",
+                    who=caller.who,
+                    call=kind.__name__,
+                    protocol=envelope.protocol,
+                    method=envelope.method,
+                    size=len(envelope.body),
+                    body=body,
+                    body_cut=body_cut,
+                )
             return _error(envelope, ACCESS_DENIED)
         if issubclass(kind, Register):
             # It has to prove anew who this is, also if it cannot be read or its handler fails.
@@ -385,7 +405,7 @@ class Dispatcher:
             default = self._if_storage_fails.get(kind, CallRefused(ACCESS_DENIED))
             if isinstance(default, CallRefused):
                 raise CallRefused(default.code) from None
-            _log_answer(call, len(default))
+            self._log_answer(call, len(default))
             return _reply(envelope, default)
         expected = calls.reply_to(kind)
         if type(reply) is not expected:
@@ -393,8 +413,14 @@ class Dispatcher:
                 f"{type(reply).__name__} is not the {expected.__name__} the client reads"
             )
         answer = reply.encode()
-        _log_answer(call, len(answer))
+        self._log_answer(call, len(answer))
         return _reply(envelope, answer)
+
+    def _log_answer(self, call: _Call, reply_size: int) -> None:
+        if not call.left_over:
+            _log_answered(call, reply_size)
+        elif self._may_log(call.caller):
+            _log_left_over(call, reply_size)
 
     def _not_vouched(self, call: _Call) -> bytes:
         """The answer to a call whose body nobody looks at."""
@@ -423,7 +449,8 @@ class Dispatcher:
             )
 
     def _unreadable(self, call: _Call, kind: type[Request], error: Exception) -> bytes:
-        _log_unreadable(call, error)
+        if self._may_log(call.caller):
+            _log_unreadable(call, error)
         default = self._if_unreadable.get(kind, CallRefused(ACCESS_DENIED))
         return _instead(call.envelope, default)
 
@@ -443,6 +470,15 @@ def _log_not_vouched_left_out(count: int) -> None:
     _player_log.warning(
         "player.not_vouched_for_left_out",
         "{count} more calls came from connections that no PSN ticket vouches for",
+        count=count,
+    )
+
+
+def _log_left_out(address: str, count: int) -> None:
+    _log.warning(
+        "call.events_left_out",
+        "{count} more events about calls left out",
+        who=Who(address=address),
         count=count,
     )
 
@@ -467,27 +503,33 @@ def _instead(envelope: RequestEnvelope, default: bytes | CallRefused) -> bytes:
     return _reply(envelope, default)
 
 
-def _log_answer(call: _Call, reply_size: int) -> None:
+def _milliseconds(call: _Call) -> float:
+    return round((time.perf_counter() - call.started) * 1000, 3)
+
+
+def _log_left_over(call: _Call, reply_size: int) -> None:
     envelope = call.envelope
-    milliseconds = round((time.perf_counter() - call.started) * 1000, 3)
-    if call.left_over:
-        body, body_cut = _body(envelope, logging.WARNING)
-        _log.warning(
-            "call.left_over",
-            "{call} of {size} bytes had {left_over} bytes left over, answered with {reply_size} "
-            "in {milliseconds} ms [{body}]",
-            who=call.caller.who,
-            call=_name(call.kind, envelope),
-            protocol=envelope.protocol,
-            method=envelope.method,
-            size=len(envelope.body),
-            left_over=call.left_over,
-            reply_size=reply_size,
-            milliseconds=milliseconds,
-            body=body,
-            body_cut=body_cut,
-        )
-        return
+    milliseconds = _milliseconds(call)
+    body, body_cut = _body(envelope, logging.WARNING)
+    _log.warning(
+        "call.left_over",
+        "{call} of {size} bytes had {left_over} bytes left over, answered with {reply_size} "
+        "in {milliseconds} ms [{body}]",
+        who=call.caller.who,
+        call=_name(call.kind, envelope),
+        protocol=envelope.protocol,
+        method=envelope.method,
+        size=len(envelope.body),
+        left_over=call.left_over,
+        reply_size=reply_size,
+        milliseconds=milliseconds,
+        body=body,
+        body_cut=body_cut,
+    )
+
+
+def _log_answered(call: _Call, reply_size: int) -> None:
+    envelope = call.envelope
     _log.debug(
         "call.answered",
         "{call} of {size} bytes answered with {reply_size} in {milliseconds} ms",
@@ -497,7 +539,7 @@ def _log_answer(call: _Call, reply_size: int) -> None:
         method=envelope.method,
         size=len(envelope.body),
         reply_size=reply_size,
-        milliseconds=milliseconds,
+        milliseconds=_milliseconds(call),
     )
 
 

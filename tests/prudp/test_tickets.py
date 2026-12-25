@@ -4,15 +4,12 @@ The last test reads the private captures and reports only counts and lengths.
 """
 
 import hmac
-import logging
 import struct
 from collections import Counter
 from typing import Any
 
 import pytest
-from server_log import caught
 
-from acb.log import Who
 from acb.prudp import (
     FALLBACK_KEY,
     Challenge,
@@ -156,18 +153,11 @@ def test_the_key_is_asked_for_by_the_ticket_body() -> None:
     assert asked == [_BODY]
 
 
-def test_a_wrong_hmac_is_logged_and_does_not_refuse(caplog: pytest.LogCaptureFixture) -> None:
+def test_a_wrong_hmac_does_not_refuse() -> None:
     payload = bytearray(seal_challenge(_LOGIN, _BODY, 2, 3))
     payload[-1] ^= 1
-    who = Who(4, "192.0.2.1:3074")
-    challenge = open_challenge(bytes(payload), _key_for, who)
+    challenge = open_challenge(bytes(payload), _key_for)
     assert challenge == Challenge(_BODY, 105, 2, 3, verified=False)
-    assert [record.levelno for record in caplog.records] == [logging.WARNING]
-    [event] = caught(caplog)
-    assert (event.name, event.who) == ("connection.wrong_hmac", who)
-    assert dict(event.fields) == {"size": len(payload)}
-    assert _LOGIN.session_key.hex() not in caplog.text
-    assert _BODY.hex() not in caplog.text
 
 
 @pytest.mark.parametrize("cut", range(_PAYLOAD_SIZE))

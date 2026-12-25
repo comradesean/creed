@@ -235,6 +235,25 @@ emulator that is a *paused* emulator; on resume the game believes it is in a ses
 dropped, which presents exactly like the server-restart symptom above and heals the same way, by the
 client re-bootstrapping.
 
+### Places for connections
+
+The Python server only. Anybody can send SYN packets, also from invented addresses, so each UDP port has 2,048
+places for connections, and 128 of them for one IP address. A console had at most 14 different connections in a
+whole capture. When all are taken, one connection gives way to the new one. It ends as after a silence, with its
+session, and the log has `connection.closed` with the reason `gave way`.
+
+- **A player never gives way:** a connection on the secure port whose CONNECT proved a login ticket of this server.
+- **Of the others the one goes that was silent longest.** First come those that never made a call. While these
+  have less than half of the places, those that did make one come first, so that a newcomer, who has yet to
+  make a call, finds a place.
+- **On the login port every connection can give way,** also after its Login. A console needs it for seconds
+  only.
+- **If only players are left,** the SYN or CONNECT gets no answer, and the log has `connection.no_place`. The game
+  sends it again.
+
+What this does not stop: who receives one login ticket can show it from many invented addresses, and so take all
+places of the secure port. Then no newcomer gets in, for as long as it goes on. Players who are in stay in.
+
 ### The connection signature is our own address
 
 There is no secret in it, and nothing per-session. The client computes the value it will accept from

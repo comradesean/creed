@@ -443,6 +443,7 @@ class App:
                 tickets=tickets,
                 enforce=checker.trust is Trust.ENFORCE,
                 numbers=numbers,
+                keeps_players=udp is secure,
             )
             calls.send = transport.push
             port = _Port(udp, transport, budget, asyncio.get_running_loop())

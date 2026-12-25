@@ -1,8 +1,8 @@
-"""The limit on events that anybody can cause."""
+"""The limits on events that anybody can cause."""
 
 import threading
 
-from acb.log import Limit
+from acb.log import Limit, LimitByAddress
 
 
 def test_the_first_are_let_through_and_the_rest_are_counted() -> None:
@@ -72,3 +72,45 @@ def test_threads_that_share_a_limit() -> None:
         thread.join()
     limit.close()
     assert (sum(allowed), told) == (100, [3900])
+
+
+# A limit for each address
+
+
+def test_each_address_has_its_own_limit() -> None:
+    told: list[tuple[str, int]] = []
+    limits = LimitByAddress(2, lambda address, count: told.append((address, count)))
+    assert [limits.allows("a", 100.0) for _ in range(5)] == [True] * 2 + [False] * 3
+    assert limits.allows("b", 105.0)
+    limits.tick(109.9)
+    assert (told, len(limits)) == ([], 2)
+    # Told without another event, and forgotten.
+    limits.tick(110.0)
+    assert (told, len(limits)) == ([("a", 3)], 1)
+    assert limits.allows("a", 110.0)
+    limits.tick(120.0)
+    assert (told, len(limits)) == ([("a", 3)], 0)
+
+
+def test_the_end_tells_what_was_left_out_of_each_address() -> None:
+    told: list[tuple[str, int]] = []
+    limits = LimitByAddress(1, lambda address, count: told.append((address, count)), 3600)
+    for address in "aabbb":
+        limits.allows(address, 0.0)
+    limits.close()
+    limits.close()
+    assert told == [("a", 1), ("b", 2)]
+
+
+def test_ever_new_addresses_share_one_limit_in_the_end() -> None:
+    told: list[tuple[str, int]] = []
+    limits = LimitByAddress(2, lambda address, count: told.append((address, count)))
+    assert limits.allows("known", 0.0)
+    allowed = [limits.allows(f"address {number}", 1.0) for number in range(20_000)]
+    assert len(limits) == 1000
+    assert allowed == [True] * 998 + [True] * 2 + [False] * 19_000
+    # The flood took nothing from who was there before it.
+    assert limits.allows("known", 1.0)
+    limits.tick(11.0)
+    assert (told, len(limits)) == ([("", 19_000)], 0)
+    assert limits.allows("address 19999", 11.0)

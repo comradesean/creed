@@ -109,11 +109,18 @@ selecting text in it, was not tried.
 ## What strangers can do to the log
 
 Whoever reaches the server's ports can make it log something, also without signing in. So that nobody can quickly
-push the rest out of the file with that, ten kinds of events have a limit:
+push the rest out of the file with that, thirteen kinds of events have a limit:
 
 - **Packets of no open connection:** 20 events in 10 seconds for each UDP port. They are `datagram.*`,
   `packet.*` and `connection.not_open`. One that is damaged or cannot be read counts here too, whoever sent
-  it. A `packet.unexpected` of an open connection does not.
+  it. A `packet.unexpected` of an open connection does not. `connection.no_place` is one of them too.
+- **Calls:** 200 events of the area `call` in 10 seconds for each IP address, without those of the level DEBUG.
+  An unknown call is answered all the same.
+- **Warnings about connections:** 200 in 10 seconds for each IP address and UDP port, such as those about a
+  ticket, and a `packet.unexpected` of an open connection.
+- **Connections that come and go:** 100 `connection.opened`, `connection.closed` and
+  `connection.calls_forgotten` of the level INFO in 10 seconds for each UDP port, of all addresses together.
+  The end of a connection that showed a valid login ticket and made a call does not count, and is always logged.
 - **Addresses that keep the server too busy:** one `port.address_over_budget` and one
   `port.address_over_share` in 60 seconds for each IP address, and 5 in 10 seconds of both and of all
   addresses together.
@@ -140,22 +147,26 @@ push the rest out of the file with that, ten kinds of events have a limit:
   apart from the warnings.
 
 Of all but the Ubisoft accounts the rest is counted. When the time is over, or at the stop, `port.events_left_out`,
+`connection.events_left_out`, `call.events_left_out`,
 `port.budget_events_left_out`, `web.events_left_out`, `server.storage_failures_left_out`,
 `statistics.not_stored_left_out`, `player.not_vouched_for_left_out`, `player.refusals_left_out`,
 `addresses.of_another_left_out` or `overlay.events_left_out` tells the number.
 
-**What remains possible.** Everything on an open connection is logged without a limit, and a connection
-needs no account:
+The limits for each IP address of calls, connections and refused registrations know at most 1,000 addresses at a time.
+All that come while so many are known share one limit, and its number has no address.
 
-- Opening and closing connections again and again. Each time leaves `connection.opened` and
-  `connection.closed`, and warnings about the ticket if that is wrong and `ticket_trust` still admits it.
-- Starting connections from ever new ports or invented addresses without opening them. Each leaves a
-  `connection.closed` when it was silent for a minute.
-- Sending calls or odd packets on an open connection. Each leaves an event, and one about a call that the
-  server does not know can take more than 2 KB. A Login needs no password, so signing in is no hurdle.
+**What remains possible.** Somebody who means harm can still fill `run_megabytes`, only more slowly, and the
+oldest events go first:
 
-Somebody who means harm can still fill `run_megabytes` in this way, and the oldest events go first. So do not
-let the internet reach a server whose log matters. Step 6 of the rewrite will look at this.
+- **From many addresses.** The sender address of a UDP packet can be invented, and a limit for each address
+  does not stop who has a thousand. In a trial a flood from ever new addresses left 1,200 warnings about
+  connections and 1,200 about calls in 10 seconds, about 1 MB. An event about an honest player can then be
+  among those left out.
+- **By signing in.** A Login needs no password, and each leaves a `player.signed_in` without a limit. So do
+  other things that a player does on purpose, such as registering or creating sessions. One address can keep
+  the server busy for a fifth of the time at most, which slows this down.
+
+So keep a copy of a log that matters.
 
 ## What is deleted, and what is kept
 
@@ -237,12 +248,14 @@ A test compares this table with the code.
 | `web.request_failed` | web | ERROR | none | An error in the server while it answered a request |
 | `web.events_left_out` | web | WARNING | `port`, `count` | So many more events about requests came within 10 seconds and were not logged |
 | `connection.opened` | connection | INFO | `vport`, `identity` | A game connected. `vport` is its virtual port, 14 or 15, and `identity` says how the player is known |
-| `connection.closed` | connection | DEBUG, INFO, WARNING | `vport`, `reason`, `seconds`, `calls`, `sent_again`, `given_up`, `still_waiting` | A connection ended after so many seconds. `sent_again`, `given_up` and `still_waiting` count packets. A warning if the game may have missed something; `DEBUG` if it only repeated its first packet |
+| `connection.closed` | connection | DEBUG, INFO, WARNING | `vport`, `reason`, `seconds`, `calls`, `sent_again`, `given_up`, `still_waiting` | A connection ended after so many seconds. `sent_again`, `given_up` and `still_waiting` count packets. A warning if the game may have missed something; `DEBUG` if it only repeated its first packet. The reason `gave way` means that all places were taken, see [the places for connections](transport.md#places-for-connections) |
 | `connection.resent` | connection | DEBUG | `sequence`, `part`, `reliable`, `attempt` | A packet was not acknowledged in time and was sent again, for the `attempt`th time |
 | `connection.given_up` | connection | DEBUG | `sequence`, `part`, `reliable`, `attempt`, `optional` | A packet was never acknowledged. The connection ends, unless it was `optional`, a call of the server's own |
 | `connection.calls_forgotten` | connection | INFO | `vport`, `count` | So many of the server's own calls were never acknowledged. The connection goes on |
 | `connection.call_too_long` | connection | WARNING | `vport`, `size` | A call of the server's own does not fit in a packet and was not sent |
 | `connection.not_open` | connection | WARNING | `vport`, `kind` | A game uses a connection that is not open here, for example after a restart of the server. Told once; the game signs in again by itself |
+| `connection.no_place` | connection | WARNING | `vport`, `limit` | A game gets no connection, as players who signed in have all places: the 2,048 of this UDP port, or the 128 of this IP address. It gets no answer, and tries again by itself. See [the places for connections](transport.md#places-for-connections) |
+| `connection.events_left_out` | connection | WARNING | `port`, `count` | So many more events about connections on this UDP port came within 10 seconds and were not logged. With an `address` they are the warnings about this IP address. Without one they are what was normal about connections of nobody we know, or warnings about many addresses together |
 | `connection.other_signature` | connection | WARNING | `vport`, `signature`, `expected` | The game reached the server at another address than the one in the settings |
 | `connection.challenge_unreadable` | connection | WARNING | `vport`, `reason` | The proof of the ticket in a CONNECT cannot be read |
 | `connection.wrong_hmac` | connection | WARNING | `size` | The proof of the ticket is wrong |
@@ -271,6 +284,7 @@ A test compares this table with the code.
 | `call.server_only` | call | WARNING | `call`, `protocol`, `method`, `size`, `body`, `body_cut` | A game sent a call that only the server makes |
 | `call.reply_received` | call | INFO | `call`, `protocol`, `method`, `call_id`, `size` | A game answered a call of the server's own |
 | `call.error_received` | call | WARNING | `service`, `protocol`, `call_id`, `code` | A game answered a call of the server's own with an error |
+| `call.events_left_out` | call | WARNING | `count` | So many more events about calls from this IP address came within 10 seconds and were not logged. Without an `address` they are of many addresses together |
 | `call.malformed` | call | WARNING | `size`, `reason` | A message that is no call at all |
 | `session.created` | matchmaking | INFO | `principal`, `session`, `mode`, `type` | A player made a session and hosts it. `mode` and `type` are those the host named; either may be missing |
 | `session.updated` | matchmaking | DEBUG | `principal`, `session`, `properties` | A player changed these properties of a session. Only their numbers are logged |
@@ -306,7 +320,7 @@ A test compares this table with the code.
 | `player.psn_account_bound` | player | INFO | `issuer` | Its valid PSN ticket is the first of this player, who belongs to that PSN account from now on. `issuer` is who signed the ticket: `RPCN`, or the number of a key of Sony's |
 | `player.known_player_bound` | player | WARNING | `issuer` | Comes with `player.psn_account_bound` if a Ubisoft account, statistics, scores, match reports or privileges were already stored for this player. They belong to whoever has that PSN account now. If that is not the player you know, see [strict mode](authentication.md#strict-mode) |
 | `player.not_vouched_for` | player | WARNING | `call`, `protocol`, `method`, `size`, `refused` | A call from a connection that no valid PSN ticket vouches for. With `ticket_trust = "enforce"` it was not looked at, and `refused` is false only for the few calls that the game waits for, which get an empty or general answer. With `"log"` it was answered as usual, `refused` is false, and only the first such call of each connection is told |
-| `player.refusals_left_out` | player | WARNING | `count` | So many more registrations from this IP address were refused within a minute, without an event for each |
+| `player.refusals_left_out` | player | WARNING | `count` | So many more registrations from this IP address were refused within a minute, without an event for each. Without an `address` they are of many addresses together |
 | `player.not_vouched_for_left_out` | player | WARNING | `count` | So many more of these within 10 seconds were not logged |
 | `player.online` | player | INFO | none | A registration of a player began, and others can reach the player |
 | `player.offline` | player | INFO, WARNING | `reason`, `ended`, `left` | A registration ended, once for each `player.online`. The reason is why its connection closed, that the connection registered as somebody else, or that the player registered again and so is still online. `ended` and `left` are the numbers of the sessions that ended with it and that go on without the player. A warning if it cost a session and the player did not say goodbye |

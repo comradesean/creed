@@ -1281,6 +1281,22 @@ def test_what_waits_when_the_budget_ends_is_dropped() -> None:
     assert not taker.taken
 
 
+def test_only_the_secure_port_keeps_players(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def test() -> None:
+        async with App(config) as server:
+            assert keeps == {server.login_port: False, server.secure_port: True}
+
+    def make(*args: Any, **kwargs: Any) -> Transport:
+        keeps[kwargs["port"]] = kwargs["keeps_players"]
+        return Transport(*args, **kwargs)
+
+    keeps: dict[int, bool] = {}
+    monkeypatch.setattr(app, "Transport", make)
+    run(test)
+
+
 def test_a_dropped_request_is_answered_later(config: Config, budgets: list[Budget]) -> None:
     def play(port: int) -> None:
         player = Player(port)
@@ -1410,7 +1426,11 @@ def test_eight_simulated_players_at_one_address(config: Config, budgets: list[Bu
     run(test)
     assert len([line for line in reports if "reached the multiplayer menu" in line]) == 8
     assert budgets[0].refused == 0
-    assert "port.address_over_budget" not in {each["event"] for each in entries(folder)}
+    found = entries(folder)
+    limits = {"port.address_over_budget", "port.address_over_share", "connection.no_place"}
+    assert not limits & {each["event"] for each in found}
+    assert not [each for each in found if each["event"].endswith("events_left_out")]
+    assert "gave way" not in {each.get("reason") for each in found}
 
 
 def test_the_stop_tells_how_many_addresses_were_left_out(

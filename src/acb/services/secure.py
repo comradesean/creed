@@ -1,7 +1,6 @@
 """Protocol 0x0B: registration on the secure port."""
 
 import logging
-import math
 import secrets
 import time
 from collections.abc import Callable
@@ -9,7 +8,7 @@ from datetime import UTC, datetime
 
 from acb.formats.npticket import BadTicket, NpTicket, Signature, TicketChecker, Trust
 from acb.game import MOST_URLS, Departure, Matchmaking, OnlinePlayer
-from acb.log import EventLog, Limit, Who, address_text
+from acb.log import EventLog, LimitByAddress, Who, address_text
 from acb.messages import Url
 from acb.messages.secure import Register, RegisterEx, RegisterExReply, RegisterReply
 from acb.services.caller import Caller, is_player_name
@@ -78,8 +77,11 @@ class SecureService(Service):
         self._matchmaking = matchmaking
         self._correct_port = correct_port
         self._own_urls = OwnUrls()
-        # By IP address: when the time of a limit is over. The first to end comes first.
-        self._refusals: dict[str, tuple[float, Limit]] = {}
+        # Each address has its own count, so that a flood does not hide why somebody else was
+        # refused.
+        self._refusal_events = LimitByAddress(
+            _MOST_REFUSALS, _log_refusals_left_out, _REFUSAL_SECONDS
+        )
 
     @handles(Register)
     def register(self, request: Register, caller: Caller) -> RegisterReply:
@@ -91,38 +93,11 @@ class SecureService(Service):
 
     def tick(self, now: float) -> None:
         self._own_urls.tick(now)
-        self._end_refusals(now)
+        self._refusal_events.tick(now)
 
     def close(self) -> None:
         self._own_urls.close()
-        self._end_refusals(math.inf)
-
-    def _end_refusals(self, now: float) -> None:
-        while self._refusals:
-            address, (end, limit) = next(iter(self._refusals.items()))
-            if now < end:
-                break
-            del self._refusals[address]
-            limit.close()
-
-    def _may_log_refusal(self, address: str) -> bool:
-        """Whether one more refused registration from this IP address may be logged. Each has its
-        own count, so that a flood does not hide why somebody else was refused."""
-
-        def tell(count: int) -> None:
-            _log.warning(
-                "player.refusals_left_out",
-                "{count} more registrations from this address were refused",
-                who=Who(address=address),
-                count=count,
-            )
-
-        now = time.monotonic()
-        self._end_refusals(now)
-        if address not in self._refusals:
-            limit = Limit(_MOST_REFUSALS, tell, _REFUSAL_SECONDS)
-            self._refusals[address] = now + _REFUSAL_SECONDS, limit
-        return self._refusals[address][1].allows(now)
+        self._refusal_events.close()
 
     def _proves(self, request: Register, caller: Caller, events: _Events) -> bool:
         """Whether the PSN ticket in the request, which only a `RegisterEx` can have, proves that
@@ -273,7 +248,7 @@ class SecureService(Service):
         proven = fits and self._proves(request, caller, events)
         # Before anything changes: the player may be online on another connection.
         refused = not fits or (self._checker.trust is Trust.ENFORCE and not proven)
-        logged = not refused or self._may_log_refusal(caller.address[0])
+        logged = not refused or self._refusal_events.allows(caller.address[0], time.monotonic())
         if logged:
             for log in events:
                 log()
@@ -321,6 +296,15 @@ class SecureService(Service):
         if previous is not None and players.has(previous):
             gone = self._matchmaking.depart(previous)
             log_offline(_who(previous), "its connection registered as somebody else", gone)
+
+
+def _log_refusals_left_out(address: str, count: int) -> None:
+    _log.warning(
+        "player.refusals_left_out",
+        "{count} more registrations were refused",
+        who=Who(address=address),
+        count=count,
+    )
 
 
 def _log_bound(who: Who, issuer: str, known: bool) -> None:
