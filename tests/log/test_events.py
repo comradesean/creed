@@ -1,6 +1,7 @@
 """Every event has a literal name and text, and its row in docs/logging.md."""
 
 import ast
+import logging
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -9,6 +10,7 @@ from string import Formatter
 
 import pytest
 
+from acb.log import AREAS, EventLog
 from acb.log.event import _RESERVED
 
 ROOT = Path(__file__).parents[2]
@@ -287,6 +289,11 @@ def test_only_the_modules_of_the_list_log_in_another_way() -> None:
         if not name.startswith("log/") and logs_plainly(path.read_text(encoding="utf-8")):
             plain.add(name)
     assert plain == PLAIN
+
+
+def test_tests_run_with_every_level_on() -> None:
+    """So a call with a wrong field fails in any test that reaches it, see conftest.py."""
+    assert all(EventLog(area).enabled(logging.DEBUG) for area in AREAS)
 
 
 HEAD = '_log = EventLog("web")\n'

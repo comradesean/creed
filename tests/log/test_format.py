@@ -66,6 +66,15 @@ def test_a_principal_without_who_stands_in_its_place(caplog: pytest.LogCaptureFi
     assert entry["principal"] == 65536
 
 
+def test_a_list_is_text_for_a_reader_and_a_list_in_the_file(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    EVENTS.info("player.offline", "ended {ended}, left {left}", ended=[1, 2], left=[])
+    entry = written(caplog)
+    assert (entry["ended"], entry["left"]) == ([1, 2], [])
+    assert entry["text"] == "ended 1, 2, left none"
+
+
 def test_an_event_as_a_line(caplog: pytest.LogCaptureFixture) -> None:
     EVENTS.info("session.created", CREATED, who=WHO, session=1, mode=5, type=2)
     assert as_line(written(caplog)) == (

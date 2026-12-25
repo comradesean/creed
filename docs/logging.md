@@ -74,7 +74,7 @@ It is on one line in the file. These can be in every event, besides the fields o
 |---|---|
 | `time` | In UTC. The console shows local time |
 | `level`, `area`, `event` | As in the table below |
-| `text` | What the console shows |
+| `text` | What the console shows. A list, such as of players, reads `1, 2` there, and an empty one `none`; as a field it stays a list |
 | `connection` | The number of the connection. It counts from 1 in each run, over both UDP ports. A game that connects again gets a new one |
 | `address`, `player`, `principal` | Whom the event is about, as far as it is known by then |
 | `trace` | After an error in the server: the type of each exception and where it was raised. Their messages can quote what a client sent, so they are left out; only `call.unhandled` has them, and not for a call that can carry a secret |

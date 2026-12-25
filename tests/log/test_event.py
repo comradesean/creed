@@ -87,7 +87,20 @@ def test_a_list_that_changes_later_is_kept_as_it_was(caplog: pytest.LogCaptureFi
     players.clear()
     event = logged(caplog)
     assert event.fields["principals"] == (1, (2, 3))
-    assert str(event) == "(1, (2, 3)) left"
+    assert str(event) == "1, (2, 3) left"
+
+
+@pytest.mark.parametrize(
+    ("principals", "shown"),
+    [([], "none"), ([65536], "65536"), ([65536, 65537], "65536, 65537"), (["a", None], "a, None")],
+)
+def test_a_list_reads_as_a_list(
+    principals: list[object], shown: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    EVENTS.info("session.left", "left by {principals}", principals=principals)
+    event = logged(caplog)
+    assert str(event) == f"left by {shown}"
+    assert event.fields["principals"] == tuple(principals)
 
 
 def test_an_event_cannot_be_changed(caplog: pytest.LogCaptureFixture) -> None:

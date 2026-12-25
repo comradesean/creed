@@ -40,7 +40,7 @@ class Event:
     """The `msg` of a log record. Nothing can change it, so any thread may write it."""
 
     name: str
-    #: A `str.format` text over the fields.
+    #: A `str.format` text over the fields. A list reads "1, 2", and an empty one "none".
     template: str
     who: Who | None
     fields: Mapping[str, Value]
@@ -49,7 +49,14 @@ class Event:
     trace: str = ""
 
     def __str__(self) -> str:
-        return self.template.format_map(self.fields)
+        return self.template.format_map({n: _shown(value) for n, value in self.fields.items()})
+
+
+def _shown(value: Value) -> Value:
+    """A list as a reader wants it."""
+    if isinstance(value, tuple):
+        return ", ".join(map(str, value)) or "none"
+    return value
 
 
 class EventLog:

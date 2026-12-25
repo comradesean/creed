@@ -4,6 +4,7 @@ Captures are private and not in git. They are read from the folder ACB_CAPTURES 
 ref/captures; without any, the tests that need them are skipped.
 """
 
+import logging
 import os
 import socket
 from collections.abc import Callable, Iterator
@@ -28,6 +29,15 @@ def _replay(path: Path) -> Replayed:
     replay = Replay(file.records)
     calls = list(replay)
     return Replayed(path, file, calls, replay.problems)
+
+
+@pytest.fixture(autouse=True)
+def _every_level_on(caplog: pytest.LogCaptureFixture) -> None:
+    """Has every event made and turned into its text, so that a test that reaches a wrong call
+    fails, whatever its level. A test that wants another level sets it."""
+    caplog.set_level(logging.DEBUG, "acb")
+    # `caplog` shows warnings and above, as usual, until a test asks for more.
+    caplog.handler.setLevel(logging.WARNING)
 
 
 type HoldPort = Callable[..., socket.socket]
