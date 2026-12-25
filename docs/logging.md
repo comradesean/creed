@@ -106,7 +106,7 @@ selecting text in it, was not tried.
 
 ## What strangers can do to the log
 
-Whoever reaches the server's ports can make it log something, also without signing in. So that nobody can
+Whoever reaches the server's ports can make it log something, also without signing in. So that nobody can quickly
 push the rest out of the file with that, two kinds of events have a limit:
 
 - **Packets of no open connection:** 20 events in 10 seconds for each UDP port. They are `datagram.*`,
