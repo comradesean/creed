@@ -7,8 +7,9 @@ how Uplay progress is bound to the account rather than to the console.
 the Python server, `src/acb/services/account.py` and `src/acb/storage/accounts.py`. So are the units, the
 rewards, the actions and the welcome page: `src/acb/services/rewards.py` and `src/acb/storage/units.py`. That
 was shown with simulated players only; what is said to be live or observed was seen with the Go server. The
-pages of the overlay and the session token still describe the Go server, as do all settings called
-`ACB_...`: the Python server gets them in later steps.
+pages of the overlay (but not the buying of rewards, which [uplay.md](uplay.md#buying-a-reward) has) and the
+session token still describe the Go server, as do all settings called `ACB_...`: the Python server gets them in
+later steps.
 
 [auth-model.md](auth-model.md) is the investigation that preceded this: it establishes the five state
 bytes, which assertions send the console to the link app, and what is fatal. This document records what
@@ -258,8 +259,10 @@ A player with a link gets the stored account and `exists` true. The password is 
 which player asks.
 
 A player without one is told the truth: only the identifier, and `exists` false. That sends the console to
-its sign-in screen. **That this screen works with the Python server has not been shown**: of the Uplay
-overlay that has the menu and the files, but not yet the buying of rewards and the editing of the profile. If players get stuck there:
+its sign-in screen. The Uplay overlay does the same: it stops at its login screen, asks for no token and never
+gets to its menu (seen with version 1.0 in RPCS3 on 2026-12-25). **That a player can sign in there with the Python
+server has not been shown.** Of the overlay's own pages the server does not save edits of the profile yet. If players
+get stuck there:
 
 ```toml
 [accounts]

@@ -16,8 +16,8 @@ def account_id(principal: int) -> str:
 class OverlayTokens:
     """Gives each game connection at most one token, which names its player until it ends.
 
-    The overlay gets the token over its game connection and sends it with every web request. Only
-    hashes are kept, so nothing here can tell a token.
+    The overlay gets the token over its game connection and sends it with its web requests, but
+    for the downloads of its package. Only hashes are kept, so nothing here can tell a token.
     """
 
     def __init__(self) -> None:

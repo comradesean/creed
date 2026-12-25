@@ -80,9 +80,10 @@ class Units:
         """Charges for a reward and keeps it, both or nothing.
 
         The overlay sends a purchase again if it saw no answer, so an owned reward costs nothing.
+        For whatever platform it is owned, the overlay shows it as bought.
         """
         with self._connection.transaction():
-            if OwnedReward(code, platform) in self.owned(account):
+            if any(each.code == code for each in self.owned(account)):
                 return Purchase.OWNED
             if self.balance(account) < price:
                 return Purchase.TOO_FEW

@@ -176,7 +176,7 @@ class RewardsService(Service):
 
     @handles(GetUserToken)
     def user_token(self, request: GetUserToken, caller: Caller) -> GetUserTokenReply:
-        """The overlay sends the token with every web request, until this connection ends.
+        """The overlay sends the token with its web requests. It ends with this connection.
 
         Only a registered player gets one, which the pseudo-user of telemetry never is.
         """

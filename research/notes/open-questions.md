@@ -35,7 +35,6 @@ a class. The overlay may have some: see the first row.
 | Where are the first and third text of the `GetTOS` reply used? | No reader found | Send "AAA", the page and "CCC". Look for either text on any registration screen |
 | Should `sort_expression` or `culture_name` change the `0x78` 5 `GetRewards` reply? | "Code" in all 58 calls; the culture is of the form xx-XX. Static search is exhausted | Set the console to another language and look at `culture_name`. Send the rewards in reverse order: does the screen sort them? |
 | What is the unknown text of a reward's or action's platform? | Decoder only (docs/uplay.md) | Send "AAA" there with one reward and look for it on the Uplay screen |
-| Does the overlay send the token of `0x78` 11 as the HTTP header `Token`? | Read in the program: `0x1366c8`, `0x16a924`, `0xdf2f0`, `0x196200` (docs/uplay.md). Not yet seen on the wire | Open the overlay once. The log should show `overlay.token_given`, and then `web.request` with the same `token_label`. A `-` there means no |
 | What do `Gathering`'s policy argument, flags and state do? | Its two makers write 0, or bit 0 of the flags (`0x13d7774`, `0x13e6e8c`) | Set each to 1 in the reply of `0x21` 1. Does the news still load? |
 
 ## Values and meanings: matches and statistics

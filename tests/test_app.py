@@ -73,7 +73,12 @@ from acb.messages.player_stats import (
 )
 from acb.messages.secure import Register, RegisterEx, RegisterExReply, RegisterReply
 from acb.messages.ubi_account import CreateAccount, CreateAccountReply, UbiAccount
-from acb.messages.uplay_win import GetUserToken, GetUserTokenReply
+from acb.messages.uplay_win import (
+    GetRewards,
+    GetRewardsReply,
+    GetUserToken,
+    GetUserTokenReply,
+)
 from acb.prudp import (
     Connection,
     Flag,
@@ -93,7 +98,7 @@ from acb.services.dispatcher import close_storage_failures, tick_storage_failure
 from acb.sim import scenario
 from acb.sim.client import SimulatedClient
 from acb.sim.link import LossyLink
-from acb.storage import Database, Players, StorageError
+from acb.storage import Database, OwnedReward, Players, StorageError
 from acb.web import HttpListener, Response, Route, WebRequest
 from acb.wire import AnyValue
 
@@ -227,10 +232,15 @@ def challenge(login: LoginReply, name: str = "testplayer1") -> bytes:
 
 
 def fetch(
-    port: int, target: str = BOOTSTRAP, headers: Mapping[str, str] | None = None
+    port: int,
+    target: str = BOOTSTRAP,
+    headers: Mapping[str, str] | None = None,
+    body: bytes | None = None,
 ) -> tuple[int, bytes]:
+    """With a `body` it is a POST."""
     with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as client:
-        client.request("GET", target, headers=dict(headers or {}))
+        method = "GET" if body is None else "POST"
+        client.request(method, target, body, headers=dict(headers or {}))
         reply = client.getresponse()
         return reply.status, reply.read()
 
@@ -1631,6 +1641,109 @@ def test_the_overlay_gets_the_menu_of_its_player(config: Config) -> None:
             found = entries(server.run_folder)
             opened = [e["player_known"] for e in found if e["event"] == "overlay.opened"]
             assert opened == [True, False]
+
+    run(test)
+
+
+@pytest.fixture
+def shop(config: Config) -> Config:
+    """With one reward for 20 units, and 30 for each new account."""
+    reward = {
+        "code": "ACBREWARD02",
+        "name": "Invented Robes",
+        "description": "Wear them.",
+        "tokenCost": 20,
+        "rewardTypeName": "Single Player",
+        "gameCode": "AC_BH",
+    }
+    catalog = config.assets / "uplay" / "catalog.json"
+    catalog.write_text(json.dumps({"rewards": [reward], "actions": []}), encoding="utf-8")
+    return replace(config, sign_up_units=30)
+
+
+async def token_of_new_account(player: scenario.Player) -> str:
+    form = UbiAccount(username="testplayer1", password="invented1", email="player1@example.com")
+    reply = await player.ask(CreateAccount(account=form), CreateAccountReply)
+    assert reply.problems == []
+    return (await player.ask(GetUserToken(), GetUserTokenReply)).token
+
+
+def buy(port: int, token: str) -> tuple[int, str | None]:
+    """The status, and the balance or the name of the fault."""
+    body = (
+        b'<BuyRewardRESTXML xmlns="http://tempuri.org/"><accountType>UplayPoint</accountType>'
+        b"<rewardCode>ACBREWARD02</rewardCode></BuyRewardRESTXML>"
+    )
+    status, answer = fetch(port, f"{SERVICE}/Rewards/PS3", {"Token": token}, body)
+    root = ElementTree.fromstring(answer)
+    return status, root.text if status == 200 else root.findtext("FaultDesc")
+
+
+def bought(config: Config) -> tuple[list[int], list[OwnedReward]]:
+    """What the database of a stopped server has of the only account."""
+    with closing(Database(config.data / "acb.sqlite")) as database:
+        entries = database.units.entries(1)
+        return [entry.delta for entry in entries], database.units.owned(1)
+
+
+def test_twenty_purchases_at_once_charge_once(shop: Config) -> None:
+    answers: list[tuple[int, str | None]] = []
+    together = threading.Barrier(20)
+
+    async def test() -> None:
+        async with App(shop) as server, console(server, "testplayer1") as player:
+            token = await token_of_new_account(player)
+
+            def one() -> None:
+                together.wait(5)
+                answers.append(buy(server.http_port, token))
+
+            threads = [threading.Thread(target=one) for _ in range(20)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                await asyncio.to_thread(thread.join, 10)
+            found = [e["event"] for e in entries(server.run_folder)]
+            assert found.count("overlay.reward_bought") == 1
+
+    run(test)
+    assert answers == [(200, "10")] * 20
+    assert bought(shop) == ([-20, 30], [OwnedReward("ACBREWARD02", "PS3")])
+
+
+def test_an_ended_token_buys_nothing(shop: Config) -> None:
+    async def test() -> None:
+        async with App(shop) as server, console(server, "testplayer1") as player:
+            token = await token_of_new_account(player)
+            target, headers = f"{SERVICE}/PS3/ACB/en-US/", {"Token": token}
+            status, menu = await asyncio.to_thread(fetch, server.http_port, target, headers)
+            assert status == 200
+            assert ElementTree.fromstring(menu).findtext("AccountBalance") == "30"
+            await player.client.close()
+            await until(lambda: server.overlay_tokens.player(token) is None)
+            answer = await asyncio.to_thread(buy, server.http_port, token)
+            assert answer == (403, "Uplay: UbiAccountNotFound")
+
+    run(test)
+    assert bought(shop) == ([30], [])
+
+
+def test_the_game_is_told_of_the_reward(shop: Config) -> None:
+    """It asks at its next start, over a connection of its own."""
+
+    async def rewards(player: scenario.Player) -> list[str]:
+        reply = await player.ask(GetRewards(count=100, culture_name="en-US"), GetRewardsReply)
+        return [each.code for each in reply.rewards]
+
+    async def test() -> None:
+        async with App(shop) as server:
+            async with console(server, "testplayer1") as player:
+                token = await token_of_new_account(player)
+                assert await rewards(player) == []
+                answer = await asyncio.to_thread(buy, server.http_port, token)
+                assert answer == (200, "10")
+            async with console(server, "testplayer1") as player:
+                assert await rewards(player) == ["ACBREWARD02"]
 
     run(test)
 

@@ -7,7 +7,16 @@ import pytest
 
 from acb.formats.catalog import Catalog, CatalogAction, CatalogReward
 from acb.storage import Account, LedgerEntry
-from acb.web.documents import Holder, fault, history, menu, no_help, pictures, text_value
+from acb.web.documents import (
+    Holder,
+    decimal_value,
+    fault,
+    history,
+    menu,
+    no_help,
+    pictures,
+    text_value,
+)
 
 CATALOG = Catalog(
     rewards=(
@@ -160,3 +169,9 @@ def test_the_pictures_are_those_that_the_menu_names() -> None:
     found = pictures(catalog)
     assert set(found) == {url.text for url in document.iter("Url")}
     assert len(found) == 4
+
+
+def test_a_number_is_a_bare_decimal() -> None:
+    root = fromstring(decimal_value(10))
+    assert root.tag == "{http://schemas.microsoft.com/2003/10/Serialization/}decimal"
+    assert (root.text, len(root)) == ("10", 0)

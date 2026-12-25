@@ -147,6 +147,18 @@ def test_a_reward_is_bought_once(database: Database, units: Units, account: int)
     assert units.owned(account) == [OwnedReward("ACBREWARD02", "PS3")]
 
 
+def test_a_reward_is_owned_under_every_platform(
+    database: Database, units: Units, account: int, second: int
+) -> None:
+    units.give(account, "ACBREWARD02", "PC")
+    for buyer in account, second:
+        units.credit(buyer, 50, "")
+    assert units.buy(account, "ACBREWARD02", "PS3", 20) is Purchase.OWNED
+    assert units.balance(account) == 50
+    assert units.owned(account) == [OwnedReward("ACBREWARD02", "PC")]
+    assert units.buy(second, "ACBREWARD02", "PS3", 20) is Purchase.BOUGHT
+
+
 def test_too_few_units_buy_nothing(database: Database, units: Units, account: int) -> None:
     units.credit(account, 19, "")
     assert units.buy(account, "ACBREWARD02", "PS3", 20) is Purchase.TOO_FEW

@@ -1753,7 +1753,7 @@ Reply: `GetUserTokenReply`
 | --- | --- | --- | --- |
 | `token` | String | confirmed | UPlayBrowser.ppu.elf 1.0 arm 0x13f660, string reader 0x3046c0; asked for at 0x1366c8, kept at RVOS+4, handed on at 0x16a924 to 0xdf2f0, sent as the header at 0x196200 |
 
-- `token`: The overlay sends it as the HTTP header `Token` with every web request. Any string is accepted.
+- `token`: The overlay sends it as the HTTP header `Token` with all its web requests but the two for its package, which come first. Any string is accepted.
 
 ## ACB_PROXY_GAME_PROFILE (0x79)
 

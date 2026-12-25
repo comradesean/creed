@@ -119,8 +119,8 @@ class GetUserToken(Request, protocol=Protocol.UPLAY_WIN, method=11):
 
 
 class GetUserTokenReply(Reply, to=GetUserToken):
-    #: The overlay sends it as the HTTP header `Token` with every web request. Any string is
-    #: accepted.
+    #: The overlay sends it as the HTTP header `Token` with all its web requests but the two for
+    #: its package, which come first. Any string is accepted.
     token = String(evidence=_TOKEN)
 
 

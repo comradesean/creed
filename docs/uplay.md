@@ -5,10 +5,12 @@ Everything established about the Uplay rewards path, including what turned out t
 **Which server this describes.** The calls of protocol `0x78`, the catalog and the storage are those of the
 Python server: `src/acb/services/rewards.py`, `src/acb/formats/catalog.py` and `src/acb/storage/units.py`. That
 was shown with simulated players only; what is said to be live or observed was seen with the Go server. Of the
-REST API it answers the menu, the history, the help and `GetSecureURL`, in `src/acb/web/overlay_api.py`, which
-was shown only by comparison with the menu of the Go server. The overlay's files come from the folder `content`
-of `server.data`, by `src/acb/web/content.py`; it changes none of them and fetches nothing. All else
-about the REST API and the content still describes the Go server, as does everything called `ACB_...` or `internal/...`.
+REST API it answers the menu, the history, the help, `GetSecureURL` and the purchase of a reward, in
+`src/acb/web/overlay_api.py`. The menu was compared with that of the Go server, and the real overlay opened with it
+(version 1.0 in RPCS3, 2026-12-25). A purchase was shown with simulated requests only. The overlay's files come
+from the folder `content` of `server.data`, by `src/acb/web/content.py`; it changes none of them and fetches
+nothing. All else about the REST API and the content still describes the Go server, as does everything called
+`ACB_...` or `internal/...`.
 
 ## State of play
 
@@ -17,7 +19,7 @@ about the REST API and the content still describes the Go server, as does everyt
 | `UplayWin.GetRewards` (RMC `0x78` m5) | implemented, served from the database |
 | `UplayWin` method 7 | solved, and it is the **link app's** call, not the overlay's: only its length is read, and that picks the welcome page's new-account text |
 | The overlay package | bootstrap restored, hover fixed, splash recovered — see [uplay-package.md](uplay-package.md) |
-| `UplayWin` method 11 | solved: it returns one string, which the overlay sends as the header `Token` with every web request, see [below](#authentication-on-the-rest-surface). Any well-formed string is accepted |
+| `UplayWin` method 11 | solved: it returns one string, which the overlay sends as the header `Token` with its web requests, see [below](#authentication-on-the-rest-surface). Any well-formed string is accepted |
 | Every other arm of `0x78` | reply shapes read; see the table under [The RMC side](#the-rmc-side) |
 | Overlay login | already succeeds. Read live: login status 2, gate byte 1 -- the console is signed in |
 | Overlay identity over RMC | fixed; `GetAccount` returns a real principal and GUID |
@@ -838,14 +840,21 @@ is recoverable from the first field.
 
 ### Authentication on the REST surface
 
-**The token of `GetUserToken`, in the HTTP header `Token`.** Read in `UPlayBrowser.ppu.elf` 1.0, and not yet
-seen on the wire, as the Go server logged no headers:
+**The token of `GetUserToken`, in the HTTP header `Token`.** Read in `UPlayBrowser.ppu.elf` 1.0:
 
 | Address | What happens |
 |---|---|
 | `0x1366c8` | sends `GetUserToken` (`0x78` method 11). The reply is kept at `RVOS+4` |
 | `0x16a924` | step 7 of the start hands it to the download module, `0xdf2f0` |
-| `0x196200` | sends it as the header `Token` with every request. It is the only place that calls `cellHttpSendRequest`. Only the online configuration has a client of its own, which sends no `Token` |
+| `0x196200` | sends it as the header `Token`. It is the only place that calls `cellHttpSendRequest`. Only the online configuration has a client of its own, which sends no `Token` |
+
+Seen on the wire with version 1.0 in RPCS3 on 2026-12-25:
+
+- The two downloads of the package, `Main.pkg` and `Main.pkz.cpf`, come 0.1 to 0.3 seconds after `GetUserToken`,
+  **without** the header.
+- All later requests have it: the texts, the list of icons, the menu, the help, the pictures and the avatar's icon.
+- A player without a Ubisoft account does not get that far. With `exists` false in the reply to `GetAccount` the
+  overlay stops at its login screen and asks for no token.
 
 The Python server gives each game connection a random token, which names its player until the connection ends. The
 Go server answered with an empty string and never looked at the header. That is why this section said for long
@@ -862,11 +871,43 @@ Progress belongs to the Ubisoft account, not the console: `owned_rewards`, `done
 are resolved through `account_links`. The balance is not stored anywhere — it is `SUM(delta)` over the
 ledger, so the wallet and its history cannot disagree. The model is laid out in `docs/accounts.md`.
 
-**Nothing can be bought on the Python server yet.** The shop is a part of the overlay, which comes with step 5 of the
-rewrite. `Units.buy` is there for it, and nothing calls it until then. It charges and grants in one transaction, so a
-failed insert cannot spend units, and buying something already owned succeeds without charging again: the overlay
-re-sends purchases it did not see acknowledged. A console that has never signed in to an account owns nothing, which is
-correct: it has never been able to reach the store to buy anything.
+### Buying a reward
+
+`POST XML/UplayUserId/Rewards/{platform}`. From the page's code, the body is
+
+```xml
+<BuyRewardRESTXML xmlns="http://tempuri.org/">
+  <accountType>UplayPoint</accountType>
+  <rewardCode>ACBREWARD02</rewardCode>
+</BuyRewardRESTXML>
+```
+
+and the page takes the text of the reply's root as the new balance. As the Go server did, the Python server answers with
+a `<decimal>`. **No purchase from the real overlay has reached the Python server yet.**
+
+- The price is that of the catalog. Nothing in the request changes it.
+- The charge, the reward and the new balance are one transaction in one call on the event loop. If any of it fails,
+  nothing is bought. A request that got 503 because the server was busy is never carried out later.
+- A reward is bought once for each account. To buy it again succeeds and costs nothing, under whatever platform name the
+  account has it: a repeated request must not charge twice.
+- The game is not told. It asks with `GetRewards` at its next start.
+
+A refusal has a status other than 200 and a fault with the number 26. From the page's code, it shows nothing for a
+refusal without a body, and most other numbers end the overlay. The text after the colon chooses the message. For the
+three names used here the page has none of their own, so it should show its general one, `Msg_empty_invalid`
+([mainfeu-map.md](mainfeu-map.md), 3.1):
+
+| Status | `FaultDesc` | Why |
+|---|---|---|
+| 400 | `Uplay: InvalidParameter` | the body is not XML in UTF-8 or UTF-16, has a document type, or names no reward |
+| 402 | `Uplay: InvalidParameter` | too few units |
+| 403 | `Uplay: UbiAccountNotFound` | no valid token, or a player without a Ubisoft account, also with `sign_in_screen = false` |
+| 404 | `Uplay: InvalidParameter` | a reward that is not in the catalog, or another platform than `PS3` |
+| 503 | `Uplay: LspError` | the server was too busy, or the database failed |
+
+The log has `overlay.reward_bought`, `overlay.refused` with the reason, or `overlay.storage_failed`.
+
+### Older tables, and the catalog
 
 In the Go server's database, the principal-keyed `uplay_wallet`, `uplay_rewards` and `uplay_actions`
 tables are pre-account legacy. `MigrateProgressToAccount` drains them onto the linked account at startup

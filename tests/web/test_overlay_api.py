@@ -1,8 +1,10 @@
 """What the overlay's web service answers, with the test in the place of the event loop."""
 
+import asyncio
 import itertools
 import logging
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from xml.etree.ElementTree import Element, fromstring
@@ -30,6 +32,7 @@ ROOT = Path(__file__).parents[2]
 BASE = "/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/XML/"
 MENU = "UplayUserId/PS3/ACB/en-US/"
 HISTORY = "UplayUserId/History/en-US/"
+BUY = "UplayUserId/Rewards/PS3"
 
 #: Those of tests/fixtures/uplay_menu.md, as is all that `shop` stores.
 CATALOG = Catalog(
@@ -53,6 +56,14 @@ CATALOG = Catalog(
         CatalogAction("2", "Not Yet", "Do it once.", 40, "AC_BH"),
     ),
 )
+
+
+def purchase(code: str) -> bytes:
+    """As the page makes it (docs/mainfeu-map.md, 3.2)."""
+    return (
+        '<BuyRewardRESTXML xmlns="http://tempuri.org/"><accountType>UplayPoint</accountType>'
+        f"<rewardCode>{code}</rewardCode></BuyRewardRESTXML>"
+    ).encode()
 
 
 class Here(OnLoop):
@@ -105,10 +116,21 @@ class Shop:
         path: str,
         token: str | None = None,
         method: str = "GET",
+        body: bytes = b"",
         **query: str,
     ) -> Response:
         token = self.token if token is None else token
-        return self.api.answer(WebRequest(method, BASE + path, query, b"", token))
+        return self.api.answer(WebRequest(method, BASE + path, query, body, token))
+
+    def buy(self, code: str = "ACBREWARD02", path: str = BUY, token: str | None = None) -> Response:
+        return self.ask(path, token, "POST", purchase(code))
+
+    def written(self) -> list[list[tuple[object, ...]]]:
+        """All that a purchase could change."""
+        return [
+            self.database._connection.execute(f"SELECT * FROM {table}").fetchall()
+            for table in ("ledger", "owned_rewards")
+        ]
 
     def document(self, path: str = MENU, token: str | None = None, **query: str) -> Element:
         answer = self.ask(path, token, **query)
@@ -139,6 +161,15 @@ def shop(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> I
     yield shop
     shop.database.close()
     close_overlay_events()
+
+
+@pytest.fixture
+def buyer(shop: Shop) -> Shop:
+    """The same player with 30 units and no reward."""
+    for table in "ledger", "owned_rewards", "done_actions":
+        shop.database._connection.execute(f"DELETE FROM {table}")
+    shop.database.units.credit(1, 30, "invented")
+    return shop
 
 
 def insert_action(shop: Shop, account: int, code: str, at: int) -> None:
@@ -307,6 +338,12 @@ def test_another_players_id_is_refused(shop: Shop, caplog: pytest.LogCaptureFixt
     assert opened.fields["player_known"] is False
     answer = shop.ask(f"{other}/History/en-US/")
     assert (answer.status, answer.body) == (403, refusal("UbiAccountNotFound").body)
+    [refused] = caught(caplog, "overlay.refused")
+    assert dict(refused.fields) == {
+        "token_label": label(shop.token),
+        "call": "History",
+        "reason": "no valid token of this player",
+    }
 
 
 # The history
@@ -357,12 +394,208 @@ def test_a_history_that_cannot_be_read_is_refused(
     shop.loop.busy = True
     refused = refusal("LspError", 503)
     assert shop.ask(HISTORY) == refused
-    assert not caught(caplog, "overlay.storage_failed")
+    [busy] = caught(caplog)
+    assert (busy.name, busy.fields["call"]) == ("overlay.refused", "History")
     shop.loop.busy = False
     monkeypatch.setattr(shop.database.units, "entries", fail)
     assert shop.ask(HISTORY) == refused
     [failed] = caught(caplog, "overlay.storage_failed")
     assert dict(failed.fields) == {"call": "History", "reason": "invented"}
+
+
+# Buying
+
+
+def balance_in(answer: Response) -> str | None:
+    assert answer.status == 200
+    assert answer.headers["Content-Type"] == "text/xml; charset=utf-8"
+    root = fromstring(answer.body)
+    assert root.tag == "{http://schemas.microsoft.com/2003/10/Serialization/}decimal"
+    return root.text
+
+
+def test_a_purchase_charges_once(buyer: Shop, caplog: pytest.LogCaptureFixture) -> None:
+    for _ in range(2):
+        assert balance_in(buyer.buy()) == "10"
+    ledger, owned = buyer.written()
+    assert [row[3:6] for row in ledger[1:]] == [(-20, "reward", "ACBREWARD02")]
+    assert [row[1:3] for row in owned] == [("ACBREWARD02", "PS3")]
+    [bought] = caught(caplog, "overlay.reward_bought")
+    assert dict(bought.fields) == {
+        "token_label": label(buyer.token),
+        "reward": "ACBREWARD02",
+        "price": 20,
+        "balance": 10,
+        "account": 1,
+    }
+    assert not caught(caplog, "overlay.refused")
+    root = buyer.document()
+    assert fields(root, "AccountBalance") == ["10"]
+    assert fields(root, "Rewards/Reward/Platforms/*/Purchased") == ["false", "true"]
+    assert codes(buyer.document(HISTORY))[0] == "ACBREWARD02"
+
+
+def test_the_last_units_can_be_spent(buyer: Shop) -> None:
+    buyer.database.units.credit(1, -10, "")
+    assert balance_in(buyer.buy()) == "0"
+
+
+def test_the_price_is_that_of_the_catalog(buyer: Shop) -> None:
+    body = purchase("ACBREWARD02").replace(b"<accountType>", b"<Value>1</Value><accountType>")
+    assert balance_in(buyer.ask(BUY, None, "POST", body, Value="1", price="1")) == "10"
+
+
+@pytest.mark.parametrize("path", ["uplayuserid/rewards/ps3/", "UPLAYUSERID/REWARDS/PS3"])
+def test_a_purchase_is_found_in_any_case(buyer: Shop, path: str) -> None:
+    assert balance_in(buyer.buy(path=path)) == "10"
+    assert buyer.database.units.owned(1)[0].platform == "PS3"
+
+
+def test_owned_under_another_platform_costs_nothing(
+    buyer: Shop, caplog: pytest.LogCaptureFixture
+) -> None:
+    buyer.database.units.give(1, "ACBREWARD02", "PC")
+    before = buyer.written()
+    assert balance_in(buyer.buy()) == "30"
+    assert buyer.written() == before
+    assert not caught(caplog)
+
+
+@pytest.mark.parametrize(
+    ("case", "status", "name", "reason"),
+    [
+        ("no token", 403, "UbiAccountNotFound", "no valid token of this player"),
+        ("ended token", 403, "UbiAccountNotFound", "no valid token of this player"),
+        ("other player", 403, "UbiAccountNotFound", "no valid token of this player"),
+        ("no account", 403, "UbiAccountNotFound", "without a Ubisoft account"),
+        ("unknown reward", 404, "InvalidParameter", "an unknown reward"),
+        ("other platform", 404, "InvalidParameter", "another platform"),
+        ("too few units", 402, "InvalidParameter", "too few units"),
+        ("no code", 400, "InvalidParameter", "no code of a reward"),
+        ("no XML", 400, "InvalidParameter", "it is no XML that can be read"),
+        ("document type", 400, "InvalidParameter", "it has a document type"),
+        ("busy", 503, "LspError", "the server was too busy"),
+    ],
+)
+def test_a_purchase_is_refused(
+    buyer: Shop,
+    caplog: pytest.LogCaptureFixture,
+    case: str,
+    status: int,
+    name: str,
+    reason: str,
+) -> None:
+    token, path, body = buyer.token, BUY, purchase("ACBREWARD02")
+    match case:
+        case "no token":
+            token = ""
+        case "ended token":
+            buyer.tokens.end(1)
+        case "other player":
+            path = f"{account_id(buyer.principal + 1)}/Rewards/PS3"
+        case "no account":
+            buyer.database._connection.execute("DELETE FROM account_links")
+        case "unknown reward":
+            body = purchase("Secret")
+        case "other platform":
+            path = "UplayUserId/Rewards/Secret"
+        case "too few units":
+            buyer.database.units.credit(1, -11, "")
+        case "no code":
+            body = b"<Secret/>"
+        case "no XML":
+            body = b"rewardCode=Secret"
+        case "document type":
+            body = b"<!DOCTYPE Secret>" + body
+        case "busy":
+            buyer.loop.busy = True
+    before = buyer.written()
+    answer = buyer.ask(path, token, "POST", body)
+    assert answer == refusal(name, status)
+    root = fromstring(answer.body)
+    assert (root.findtext("FaultNum"), root.findtext("FaultDesc")) == ("26", f"Uplay: {name}")
+    assert buyer.written() == before
+    [refused] = caught(caplog)
+    assert (refused.name, dict(refused.fields)) == (
+        "overlay.refused",
+        {"token_label": label(token), "call": "BuyReward", "reason": reason},
+    )
+    assert "Secret" not in str(refused) + repr(refused)
+
+
+@pytest.mark.parametrize("statement", ["ledger", "owned_rewards", "balance", "commit"])
+def test_a_database_that_fails_leaves_no_half_purchase(
+    buyer: Shop,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    statement: str,
+) -> None:
+    connection, units = buyer.database._connection, buyer.database.units
+    before = buyer.written()
+    with monkeypatch.context() as patch:
+        if statement == "balance":  # the new one, after the charge
+            read = units.balance
+
+            def balance(account: int) -> int:
+                if units.owned(account):
+                    raise StorageError("invented")
+                return read(account)
+
+            patch.setattr(units, "balance", balance)
+        elif statement == "commit":
+            execute = connection.execute
+            patch.setattr(
+                connection,
+                "execute",
+                lambda sql, *values: fail() if sql == "COMMIT" else execute(sql, *values),
+            )
+        else:
+            connection.execute(
+                f"CREATE TRIGGER broken AFTER INSERT ON {statement}"
+                " BEGIN SELECT RAISE(ABORT, 'invented'); END"
+            )
+        assert buyer.buy() == refusal("LspError", 503)
+    assert buyer.written() == before
+    [failed] = caught(caplog)
+    assert (failed.name, dict(failed.fields)) == (
+        "overlay.storage_failed",
+        {"call": "BuyReward", "reason": "invented"},
+    )
+    connection.execute("DROP TRIGGER IF EXISTS broken")
+    assert balance_in(buyer.buy()) == "10"
+
+
+def test_a_purchase_that_was_too_late_never_charges(buyer: Shop) -> None:
+    loop = asyncio.new_event_loop()
+    try:
+        api = OverlayApi(
+            buyer.database, CATALOG, buyer.tokens, OnLoop(loop, 0.01), credential_edits=False
+        )
+        request = WebRequest("POST", BASE + BUY, {}, purchase("ACBREWARD02"), buyer.token)
+        before = buyer.written()
+        assert api.answer(request) == refusal("LspError", 503)  # as nobody runs the loop
+        loop.run_until_complete(asyncio.sleep(0.01))
+        assert buyer.written() == before
+    finally:
+        loop.close()
+
+
+def test_refusals_do_not_hide_a_purchase(buyer: Shop, caplog: pytest.LogCaptureFixture) -> None:
+    for _ in range(25):
+        buyer.buy(token="")
+    buyer.buy()
+    assert len(caught(caplog, "overlay.refused")) == 20
+    assert len(caught(caplog, "overlay.reward_bought")) == 1
+    for code in range(22):
+        buyer.serve(Catalog((replace(CATALOG.rewards[0], code=f"INVENTED{code}", price=0),)))
+        assert buyer.buy(f"INVENTED{code}").status == 200
+    assert len(caught(caplog, "overlay.reward_bought")) == 20
+    close_overlay_events()
+    left_out = [dict(event.fields) for event in caught(caplog, "overlay.events_left_out")]
+    assert sorted(left_out, key=lambda each: str(each["kind"])) == [
+        {"kind": "overlay.refused", "count": 5},
+        {"kind": "overlay.reward_bought", "count": 3},
+    ]
 
 
 # The other calls
@@ -394,7 +627,9 @@ def test_a_secure_url_is_the_url(shop: Shop, path: str) -> None:
         ("GET", "65536/PS3/ACB/en-US"),
         ("GET", "getHelpSections/ACB/PS3"),
         ("POST", MENU),
-        ("POST", "UplayUserId/Rewards/PS3"),
+        ("GET", "UplayUserId/Rewards/PS3"),
+        ("POST", "UplayUserId/Rewards"),
+        ("POST", "Secret/Rewards/PS3"),
         ("POST", "UplayUserId/Profile"),
         ("POST", "UplayUserId/UserInfos"),
     ],

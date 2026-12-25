@@ -26,7 +26,8 @@ match. The real game has reached the menu ([live test 1](research/notes/live-tes
 only been shared by simulated players so far; [live test 2](research/notes/live-test-2.md) is the guide
 for two consoles. Players, their Ubisoft accounts and what they earn are kept in `data/acb.sqlite`, which
 is private. That they are still there after a restart was shown with simulated players only, and [live
-test 3](research/notes/live-test-3.md) is the guide for the real game. There is no Uplay overlay yet.
+test 3](research/notes/live-test-3.md) is the guide for the real game. The Uplay overlay
+opens and shows its menu. It does not save the profile yet, and nothing has been bought in the real one so far.
 Settings go in `acb.toml`, described in `acb.example.toml`. After installing the package
 ([below](#the-python-package)), from the repository folder:
 

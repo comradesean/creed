@@ -1,4 +1,5 @@
-"""The web service that the Uplay overlay asks for its menu, its history and its help.
+"""The web service that the Uplay overlay asks for its menu, its history and its help, and where
+it buys rewards.
 
 Its paths begin with the setting `uplay_WebServiceBaseUrl` of the bootstrap reply and `XML/`. Who
 asks is known only from the token: `UplayUserId` in a path is what the overlay writes for
@@ -11,14 +12,15 @@ import time
 from collections.abc import Callable
 from functools import partial
 
-from acb.formats.catalog import Catalog
+from acb.formats.catalog import Catalog, CatalogReward
 from acb.game import OverlayTokens, account_id
 from acb.log import EventLog, Limit, label
-from acb.storage import Database, LedgerEntry, StorageError
+from acb.storage import Database, LedgerEntry, Purchase, StorageError
 from acb.web import documents
 from acb.web.documents import Holder, plain
 from acb.web.listener import Response, WebRequest
 from acb.web.on_loop import LoopBusy, OnLoop
+from acb.web.requests import BadRequest, read_value
 
 _PREFIX = "/uplayservices/uplayfacade/profileservicesfacaderestxml.svc/rest/xml/"
 _HEADERS = {"Content-Type": "text/xml; charset=utf-8"}
@@ -27,6 +29,11 @@ _ANYBODY = "uplayuserid"
 _ACCOUNT_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _PLAIN_NUMBER = re.compile(r"[0-9]{1,9}")
 _MOST_ENTRIES = 500  # of the history
+_PLATFORM = "PS3"  # of the rewards that can be bought. The game skips those of any other
+
+_NO_TOKEN = "no valid token of this player"
+_NO_ACCOUNT = "without a Ubisoft account"
+_BUSY = "the server was too busy"
 
 # In 10 seconds, as anybody can cause them.
 _MOST_EVENTS = 20
@@ -35,6 +42,16 @@ _MOST_FAILURES = 5
 _PLAIN_NAME = re.compile(r"[\w./-]{0,100}", re.ASCII)
 
 _log = EventLog("overlay")
+
+
+class _Refused(Exception):
+    """A call that is not done. The overlay gets the `name` of a fault, the log the `reason`."""
+
+    def __init__(self, name: str, status: int, reason: str) -> None:
+        super().__init__(reason)
+        self.name = name
+        self.status = status
+        self.reason = reason
 
 
 class OverlayApi:
@@ -51,6 +68,7 @@ class OverlayApi:
     ) -> None:
         self._database = database
         self._catalog = catalog
+        self._rewards = {each.code: each for each in catalog.rewards}
         self._tokens = tokens
         self._on_loop = on_loop
         self._credential_edits = credential_edits
@@ -63,7 +81,11 @@ class OverlayApi:
         name, call = found
         try:
             return call()
+        except _Refused as refused:
+            _log_refused(name, request, refused.reason)
+            return refusal(refused.name, refused.status)
         except LoopBusy:
+            _log_refused(name, request, _BUSY)
             return refusal("LspError", 503)
         except StorageError as error:
             _log_storage_failed(name, error)
@@ -87,6 +109,8 @@ class OverlayApi:
             case ["GET", user, _, _, _] if _is_user(user):
                 _, platform, game, _ = parts
                 return "menu", partial(self._menu, request, user, platform, game)
+            case ["POST", user, "rewards", platform] if _is_user(user):
+                return "BuyReward", partial(self._buy, request, user, platform)
         return None
 
     def _menu(self, request: WebRequest, user: str, platform: str, game: str) -> Response:
@@ -103,15 +127,15 @@ class OverlayApi:
         try:
             principal, holder = self._on_loop.call(read)
         except LoopBusy:
-            reason = "the server was too busy"
+            reason = _BUSY
         except StorageError as error:
             _log_storage_failed("menu", error)
             reason = "the database failed"
         else:
             if not principal:
-                reason = "no valid token of this player"
+                reason = _NO_TOKEN
             elif holder is None:
-                reason = "without a Ubisoft account"
+                reason = _NO_ACCOUNT
             else:
                 reason = "with a Ubisoft account"
         if _log.enabled(logging.INFO) and _menus.allows(time.monotonic()):
@@ -131,19 +155,48 @@ class OverlayApi:
         most = min(_number(request.query.get("max"), _MOST_ENTRIES), _MOST_ENTRIES)
         start = _number(request.query.get("start"), 0)
 
-        def read() -> list[LedgerEntry] | None:
-            principal = self._player(request, user)
-            if principal is None:
-                return None
+        def read() -> list[LedgerEntry]:
+            principal = self._known_player(request, user)
             account = self._database.accounts.of_player(principal)
             if account is None:
                 return []
             return self._database.units.entries(account.account, most, start)
 
-        entries = self._on_loop.call(read)
-        if entries is None:
-            return refusal("UbiAccountNotFound", 403)
-        return _xml(documents.history(self._catalog, entries))
+        return _xml(documents.history(self._catalog, self._on_loop.call(read)))
+
+    def _buy(self, request: WebRequest, user: str, platform: str) -> Response:
+        """The answer is the new balance. The overlay sends a purchase again if it saw no answer,
+        so one that was made before is answered in the same way, and costs nothing."""
+        try:
+            code = read_value(request.body, "rewardCode")
+        except BadRequest as error:
+            raise _Refused("InvalidParameter", 400, str(error)) from None
+        if code is None:
+            raise _Refused("InvalidParameter", 400, "no code of a reward")
+        if platform.upper() != _PLATFORM:
+            raise _Refused("InvalidParameter", 404, "another platform")
+        reward = self._rewards.get(code)
+        if reward is None:
+            raise _Refused("InvalidParameter", 404, "an unknown reward")
+
+        def charge() -> tuple[int, Purchase, int]:
+            principal = self._known_player(request, user)
+            units = self._database.units
+            # The new balance belongs to it: if that cannot be read, nothing is bought.
+            with self._database.transaction():
+                account = self._database.accounts.of_player(principal)
+                if account is None:
+                    raise _Refused("UbiAccountNotFound", 403, _NO_ACCOUNT)
+                number = account.account
+                purchase = units.buy(number, reward.code, _PLATFORM, reward.price)
+                return number, purchase, units.balance(number)
+
+        account, purchase, balance = self._on_loop.call(charge)
+        if purchase is Purchase.TOO_FEW:
+            raise _Refused("InvalidParameter", 402, "too few units")
+        if purchase is Purchase.BOUGHT:
+            _log_bought(request, reward, balance, account)
+        return _xml(documents.decimal_value(balance))
 
     # What follows runs on the event loop.
 
@@ -152,6 +205,12 @@ class OverlayApi:
         principal = self._tokens.player(request.token)
         if principal is None or user not in (_ANYBODY, account_id(principal)):
             return None
+        return principal
+
+    def _known_player(self, request: WebRequest, user: str) -> int:
+        principal = self._player(request, user)
+        if principal is None:
+            raise _Refused("UbiAccountNotFound", 403, _NO_TOKEN)
         return principal
 
     def _holder(self, principal: int) -> Holder | None:
@@ -211,7 +270,17 @@ _unknown_calls = Limit(_MOST_EVENTS, partial(_log_left_out, "overlay.unknown_cal
 _failures = Limit(_MOST_FAILURES, partial(_log_left_out, "overlay.storage_failed"))
 _missing_files = Limit(_MOST_EVENTS, partial(_log_left_out, "overlay.content_missing"))
 _expected_missing = Limit(_MOST_EVENTS, _log_expected_left_out)
-_LIMITS = (_menus, _unknown_calls, _failures, _missing_files, _expected_missing)
+_purchases = Limit(_MOST_EVENTS, partial(_log_left_out, "overlay.reward_bought"))
+_refusals = Limit(_MOST_EVENTS, partial(_log_left_out, "overlay.refused"))
+_LIMITS = (
+    _menus,
+    _unknown_calls,
+    _failures,
+    _missing_files,
+    _expected_missing,
+    _purchases,
+    _refusals,
+)
 
 
 def log_unknown_call(request: WebRequest) -> None:
@@ -236,6 +305,31 @@ def log_missing_file(name: str, *, expected: bool) -> None:
             "overlay.content_missing",
             "a Uplay overlay asked for {file}, which is not there",
             file=(found and found[0]) or "?",
+        )
+
+
+def _log_bought(request: WebRequest, reward: CatalogReward, balance: int, account: int) -> None:
+    if _log.enabled(logging.INFO) and _purchases.allows(time.monotonic()):
+        _log.info(
+            "overlay.reward_bought",
+            "a Uplay overlay with the token {token_label} bought the reward {reward} for {price} "
+            "units; the Ubisoft account {account} has {balance} left",
+            token_label=label(request.token),
+            reward=reward.code,
+            price=reward.price,
+            balance=balance,
+            account=account,
+        )
+
+
+def _log_refused(call: str, request: WebRequest, reason: str) -> None:
+    if _log.enabled(logging.INFO) and _refusals.allows(time.monotonic()):
+        _log.info(
+            "overlay.refused",
+            "{call} of a Uplay overlay with the token {token_label} was refused: {reason}",
+            call=call,
+            token_label=label(request.token),
+            reason=reason,
         )
 
 

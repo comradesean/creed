@@ -103,9 +103,11 @@ def pictures(catalog: Catalog) -> list[str]:
 
 
 def text_value(text: str) -> bytes:
-    root = Element("string", xmlns=_SCALARS)
-    root.text = plain(text)
-    return _document(root)
+    return _scalar("string", text)
+
+
+def decimal_value(number: int) -> bytes:
+    return _scalar("decimal", str(number))
 
 
 def fault(name: str) -> bytes:
@@ -113,6 +115,12 @@ def fault(name: str) -> bytes:
     root = Element("Fault")
     # The overlay takes what follows the colon and one more character.
     _fill(root, {"FaultNum": _VALIDATION, "FaultDesc": f"Uplay: {name}"})
+    return _document(root)
+
+
+def _scalar(kind: str, text: str) -> bytes:
+    root = Element(kind, xmlns=_SCALARS)
+    root.text = plain(text)
     return _document(root)
 
 

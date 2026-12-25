@@ -406,9 +406,9 @@ account, or if the database fails, 8 and 9 are answered all the same and nothing
 all codes again at its next sign-in. See [uplay.md](uplay.md).
 
 **What the token is for.** The overlay asks for it at `0x1366c8` and keeps the reply at `RVOS+4`. A later step of its
-start (`0x16a924`) hands it to the download module (`0xdf2f0`), and `0x196200` sends it as the HTTP header `Token` with
-every web request. This was read in `UPlayBrowser.ppu.elf` 1.0 and not yet seen on the wire. The server keeps only a
-hash of each token, in memory. A connection has at most one. It ends with the connection, and before that
+start (`0x16a924`) hands it to the download module (`0xdf2f0`), and `0x196200` sends it as the HTTP header `Token`. This was read in
+`UPlayBrowser.ppu.elf` 1.0, and seen on the wire on 2026-12-25: all web requests have it but the first two, the
+[downloads of the package](uplay.md#authentication-on-the-rest-surface). The server keeps only a hash of each token, in memory. A connection has at most one. It ends with the connection, and before that
 if the connection signs in as another player, or if a registration ends what an earlier one had proved with a
 PSN ticket. A registration that proves the same player again leaves it.
 
