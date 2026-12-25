@@ -66,6 +66,8 @@ class Config:
     granted_privileges: tuple[int, ...] = ()
     #: `accounts.sign_in_screen`: tells a player without a Ubisoft account so.
     sign_in_screen: bool = True
+    #: `uplay.credential_edits`: lets the overlay change passwords and e-mail addresses.
+    credential_edits: bool = False
     project_legacy: ProjectLegacy = field(default_factory=ProjectLegacy)
     logging: LogSettings = field(default_factory=LogSettings)
 
@@ -269,6 +271,7 @@ def _config(content: dict[str, Any], folder: Path) -> Config:
     rpcs3 = _Table("rpcs3", content.pop("rpcs3", {}))
     game = _Table("game", content.pop("game", {}))
     accounts = _Table("accounts", content.pop("accounts", {}))
+    uplay = _Table("uplay", content.pop("uplay", {}))
     legacy = _Table("project_legacy", content.pop("project_legacy", {}))
     log = _Table("logging", content.pop("logging", {}))
     if content:
@@ -295,9 +298,10 @@ def _config(content: dict[str, Any], folder: Path) -> Config:
         sign_up_units=game.take("sign_up_units", usual.sign_up_units),
         granted_privileges=game.whole_numbers("granted_privileges", usual.granted_privileges),
         sign_in_screen=accounts.take("sign_in_screen", usual.sign_in_screen),
+        credential_edits=uplay.take("credential_edits", usual.credential_edits),
         project_legacy=_project_legacy(legacy),
         logging=_log_settings(log),
     )
-    for table in (server, rpcs3, game, accounts, legacy, log):
+    for table in (server, rpcs3, game, accounts, uplay, legacy, log):
         table.finish()
     return config

@@ -30,6 +30,7 @@ from acb.config import ConfigError, load_config
 from acb.import_go import ImportFailed, import_database
 from acb.key_finder import KEY_NUMBER, find_psn_key
 from acb.log import AREAS, LEVELS, Filter, NothingToShow, OutputClosed, show
+from acb.messages.uplay_win import GetUserToken
 from acb.rmc import ErrorEnvelope, Protocol, ReplyEnvelope, RequestEnvelope
 from acb.sim import ScenarioFailed, ServerAddress, simulate
 
@@ -69,6 +70,9 @@ def _line(call: Call, method: int | None) -> str:
             kind, rest = "request", envelope.body.hex()
         case ReplyEnvelope():
             kind, rest = "reply", envelope.body.hex()
+            if (envelope.protocol, envelope.method) == (GetUserToken.protocol, GetUserToken.method):
+                # Whoever has the token of an open overlay is its player.
+                rest = f"<{len(envelope.body)} bytes with a token>"
         case ErrorEnvelope():
             kind, rest = "error", f"code={envelope.code:#010x}"
     shown = "?" if method is None else str(method)

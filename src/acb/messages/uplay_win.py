@@ -15,6 +15,10 @@ _PLATFORM = "UPlayBrowser.ppu.elf 1.0 element reader 0x170940"
 _LIST = "UPlayBrowser.ppu.elf 1.0 list reader 0x3f898c"
 _LOGGED = "body in a server log, docs/uplay.md"
 _COMPLETED = f"EBOOT 1.0 writer 0x4422b8; {_LOGGED}"
+_TOKEN = (
+    "UPlayBrowser.ppu.elf 1.0 arm 0x13f660, string reader 0x3046c0; asked for at 0x1366c8, kept "
+    "at RVOS+4, handed on at 0x16a924 to 0xdf2f0, sent as the header at 0x196200"
+)
 _ALL_COMPLETED = f"EBOOT 1.0 writer 0x4420b0; {_LOGGED}"
 
 
@@ -110,15 +114,14 @@ class SetActionsCompletedReply(Reply, to=SetActionsCompleted):
 
 
 class GetUserToken(Request, protocol=Protocol.UPLAY_WIN, method=11):
-    """Asked at start-up. Left unanswered, the game has reported Uplay as unavailable."""
+    """The overlay asks at its start. Left unanswered, the game has reported Uplay as
+    unavailable."""
 
 
 class GetUserTokenReply(Reply, to=GetUserToken):
-    #: Any string is accepted. What the overlay does with it is not known.
-    token = String(
-        evidence="UPlayBrowser.ppu.elf 1.0 arm 0x13f660, string reader 0x3046c0",
-        meaning="hypothesis",
-    )
+    #: The overlay sends it as the HTTP header `Token` with every web request. Any string is
+    #: accepted.
+    token = String(evidence=_TOKEN)
 
 
 CALLS = (

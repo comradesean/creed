@@ -83,7 +83,7 @@ run_megabytes = 100
 
 The levels are `DEBUG`, `INFO`, `WARNING`, `ERROR`, and `OFF` for nothing. An output takes the events
 of its level and above. The areas are `server`, `web`, `connection`, `call`, `matchmaking`,
-`player`, `account` and `statistics`.
+`player`, `account`, `overlay` and `statistics`.
 
 `run_megabytes` limits the log of one run. A long log continues in `events.2.jsonl` and so on, and
 the oldest part is deleted first.
@@ -109,7 +109,7 @@ selecting text in it, was not tried.
 ## What strangers can do to the log
 
 Whoever reaches the server's ports can make it log something, also without signing in. So that nobody can quickly
-push the rest out of the file with that, seven kinds of events have a limit:
+push the rest out of the file with that, eight kinds of events have a limit:
 
 - **Packets of no open connection:** 20 events in 10 seconds for each UDP port. They are `datagram.*`,
   `packet.*` and `connection.not_open`. One that is damaged or cannot be read counts here too, whoever sent
@@ -129,10 +129,12 @@ push the rest out of the file with that, seven kinds of events have a limit:
   logged.
 - **Addresses with the number of another player:** 10 `addresses.of_another` in 10 seconds of all registrations
   together, and 10 of all hosts that publish theirs.
+- **Tokens of the Uplay overlay:** 20 `overlay.token_given` in 10 seconds, of all connections together.
 
 Of all but the Ubisoft accounts the rest is counted. When the time is over, or at the stop, `port.events_left_out`,
 `web.events_left_out`, `server.storage_failures_left_out`, `statistics.not_stored_left_out`,
-`player.not_vouched_for_left_out`, `player.refusals_left_out` or `addresses.of_another_left_out` tells the number.
+`player.not_vouched_for_left_out`, `player.refusals_left_out`, `addresses.of_another_left_out` or
+`overlay.tokens_left_out` tells the number.
 
 **What remains possible.** Everything on an open connection is logged without a limit, and a connection
 needs no account:
@@ -196,7 +198,7 @@ A test compares this table with the code.
 
 | Event | Area | Level | Fields | Meaning |
 |---|---|---|---|---|
-| `server.started` | server | INFO | `login_port`, `secure_port`, `http_port`, `listen`, `told_address`, `run_folder`, `database`, `players`, `console_levels`, `file_levels`, `keep_runs`, `run_megabytes`, `traffic_log`, `ticket_trust`, `titles`, `fragment_pace_ms`, `peer_port_remap`, `starting_xp`, `cross_mode`, `sign_up_units`, `granted_privileges`, `sign_in_screen`, `project_legacy`, `python` | The server is ready, with these settings. `database` is the file with the players, and `players` how many it has |
+| `server.started` | server | INFO | `login_port`, `secure_port`, `http_port`, `listen`, `told_address`, `run_folder`, `database`, `players`, `console_levels`, `file_levels`, `keep_runs`, `run_megabytes`, `traffic_log`, `ticket_trust`, `titles`, `fragment_pace_ms`, `peer_port_remap`, `starting_xp`, `cross_mode`, `sign_up_units`, `granted_privileges`, `sign_in_screen`, `credential_edits`, `project_legacy`, `python` | The server is ready, with these settings. `database` is the file with the players, and `players` how many it has |
 | `server.not_started` | server | ERROR | `reason` | The start failed. After an error that the server does not expect, there is a `trace` in the place of the `reason` |
 | `server.catalog_missing` | server | WARNING | `file` | The file with the Uplay rewards and actions is not there. The server goes on without: no action earns units, and an owned reward has only its code |
 | `server.news_changed` | server | INFO | `file`, `count` | The menu shows other news than before, and so many items: the server has started, the file was edited, or the time of an item has come. A `count` of 0 means that the list in the file is empty. The server looks at each call for news, so this comes with the first one after an edit |
@@ -219,7 +221,7 @@ A test compares this table with the code.
 | `log.failed` | server | WARNING | `output`, `kind` | The console or the file could not be written. The other one says so |
 | `log.unreadable` | that of the event | WARNING | `name`, `kind` | The event `name` could not be written, for an error of the type `kind`. This stands in its place |
 | `log.message` | server | DEBUG, INFO, WARNING, ERROR | none | A line without a name of its own, such as from Python's libraries |
-| `web.request` | web | INFO | `method`, `path`, `status`, `session`, `note` | An HTTP request was answered. The path is without its query. `session` is a label of the token that the Uplay overlay sent, never the token itself, or `-` without one. It has nothing to do with the sessions of matchmaking. `note` names the program that asked, if that is known |
+| `web.request` | web | INFO | `method`, `path`, `status`, `token_label`, `note` | An HTTP request was answered. The path is without its query. `token_label` stands for the token that the Uplay overlay sent, as in `overlay.token_given`, or is `-` without one. The status 503 means that the server was too busy, or was stopping, and did nothing. `note` names the program that asked, if that is known |
 | `web.too_slow` | web | INFO | none | A client did not send its whole request in time |
 | `web.hung_up` | web | DEBUG | none | A client was gone before its answer |
 | `web.request_failed` | web | ERROR | none | An error in the server while it answered a request |
@@ -306,6 +308,8 @@ A test compares this table with the code.
 | `account.signed_in` | account | INFO | `account` | A player signed in to a Ubisoft account. The next `GetAccount` of this player finds it |
 | `account.sign_in_refused` | account | WARNING | none | A player could not sign in to a Ubisoft account. The log does not tell why, or with which name |
 | `account.too_many_attempts` | account | WARNING | `call`, `count` | From this IP address there were `count` sign-ins, right or wrong, or as many new accounts, within a minute. For now more calls of this kind are refused without a look at them, also a sign-in with the right password. Told once |
+| `overlay.token_given` | overlay | INFO | `token_label` | The Uplay overlay asked for its token over its game connection and got one, which is valid until this connection ends or asks again. `token_label` is the start of its SHA-256, never the token itself. The `web.request` of this overlay have the same |
+| `overlay.tokens_left_out` | overlay | WARNING | `count` | So many more tokens were given within 10 seconds and were not logged |
 | `statistics.too_many` | statistics | WARNING | `parts` | A game asked for more statistics at once than the server gives |
 | `statistics.more_boards` | statistics | WARNING | `count` | A game asked for so many leaderboards of its friends in one call, which we have never seen. It gets only the first |
 | `statistics.stored` | statistics | INFO | `statistics`, `parts`, `experience`, `total` | What a game sent after a match is stored: so many parts of so many statistics. `experience` is what the match earned, and `total` what the player has now. It stops at 4,294,967,295 |

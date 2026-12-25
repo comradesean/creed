@@ -15,7 +15,7 @@ or `internal/...`.
 | `UplayWin.GetRewards` (RMC `0x78` m5) | implemented, served from the database |
 | `UplayWin` method 7 | solved, and it is the **link app's** call, not the overlay's: only its length is read, and that picks the welcome page's new-account text |
 | The overlay package | bootstrap restored, hover fixed, splash recovered — see [uplay-package.md](uplay-package.md) |
-| `UplayWin` method 11 | solved: it returns one string, and any well-formed string is accepted |
+| `UplayWin` method 11 | solved: it returns one string, which the overlay sends as the header `Token` with every web request, see [below](#authentication-on-the-rest-surface). Any well-formed string is accepted |
 | Every other arm of `0x78` | reply shapes read; see the table under [The RMC side](#the-rmc-side) |
 | Overlay login | already succeeds. Read live: login status 2, gate byte 1 -- the console is signed in |
 | Overlay identity over RMC | fixed; `GetAccount` returns a real principal and GUID |
@@ -642,7 +642,7 @@ future method needs no fresh disassembly. "Action" below means the structure und
 | 8 | `0x13f624` → `0x3fa5a0` → `0x170710` | one Action, **not** a list — **implemented** |
 | 9 | `0x13f638` → `0x3fa7f8` → `0x3f898c` | list of Action — **implemented** |
 | 10 | `0x13f64c` → `0x3faab4` → `0x3f898c` | list of Action |
-| 11 | `0x13f660` → `0x3046c0` | one string — **implemented** |
+| 11 | `0x13f660` → `0x3046c0` | one string, the token for the web requests — **implemented** |
 | 12 | `0x13f6f4` → `0x304420` | one string, copied into a **fixed 28-byte** destination |
 | 13 | `0x13f790` | one u32 |
 | 14 | `0x13f814` → `0x3fb8fc` → `0x170c2c` | a list of a larger nested structure |
@@ -833,10 +833,18 @@ is recoverable from the first field.
 
 ### Authentication on the REST surface
 
-There is none. The requests carry no ticket, token or signature; identity is the `{userId}` path
-segment, and the only `Authorization` strings in `UPlayBrowser.ppu.elf` belong to libcurl. Argument
-from absence, so **inferred**, confidence medium-high — and consistent with the overlay running on a
-console that has already authenticated over Rendez-Vous.
+**The token of `GetUserToken`, in the HTTP header `Token`.** Read in `UPlayBrowser.ppu.elf` 1.0, and not yet
+seen on the wire, as the Go server logged no headers:
+
+| Address | What happens |
+|---|---|
+| `0x1366c8` | sends `GetUserToken` (`0x78` method 11). The reply is kept at `RVOS+4` |
+| `0x16a924` | step 7 of the start hands it to the download module, `0xdf2f0` |
+| `0x196200` | sends it as the header `Token` with every request. It is the only place that calls `cellHttpSendRequest`. Only the online configuration has a client of its own, which sends no `Token` |
+
+The Python server gives each game connection a random token, which names its player until the connection ends. The
+Go server answered with an empty string and never looked at the header. That is why this section said for long
+that there is no authentication. The `{userId}` path segment proves nothing.
 
 What arrives in `{userId}` is **unconfirmed**. The disc-era client reads it from a variable named
 `UplayUserId`, supplied by the native host. The server accepts the account GUID or a bare decimal

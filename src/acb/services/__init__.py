@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from acb.formats.catalog import Catalog
 from acb.formats.news_file import NewsFile
 from acb.formats.npticket import TicketChecker
-from acb.game import Matchmaking
+from acb.game import Matchmaking, OverlayTokens
 from acb.services.account import AccountService, NewAccounts
 from acb.services.authentication import AuthenticationService, SecureServer
 from acb.services.caller import Caller, Session
@@ -44,6 +44,7 @@ def game_services(
     *,
     database: Database,
     matchmaking: Matchmaking,
+    overlay_tokens: OverlayTokens,
     secure_server: SecureServer,
     issue_ticket: Callable[[int, str, int], bytes],
     checker: TicketChecker,
@@ -83,7 +84,7 @@ def game_services(
             sign_up_units=sign_up_units,
             granted_privileges=granted_privileges,
         ),
-        RewardsService(database, catalog, new_accounts),
+        RewardsService(database, catalog, new_accounts, overlay_tokens),
         NewsService(news),
         ProjectLegacyService(project_legacy),
         PlayersService(database),

@@ -1742,7 +1742,8 @@ Reply: `SetActionsCompletedReply`
 
 client → server. In no capture; a server log holds whole bodies of the request.
 
-Asked at start-up. Left unanswered, the game has reported Uplay as unavailable.
+The overlay asks at its start. Left unanswered, the game has reported Uplay as
+unavailable.
 
 No parameters.
 
@@ -1750,9 +1751,9 @@ Reply: `GetUserTokenReply`
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `token` | String | hypothesis | UPlayBrowser.ppu.elf 1.0 arm 0x13f660, string reader 0x3046c0 |
+| `token` | String | confirmed | UPlayBrowser.ppu.elf 1.0 arm 0x13f660, string reader 0x3046c0; asked for at 0x1366c8, kept at RVOS+4, handed on at 0x16a924 to 0xdf2f0, sent as the header at 0x196200 |
 
-- `token`: Any string is accepted. What the overlay does with it is not known.
+- `token`: The overlay sends it as the HTTP header `Token` with every web request. Any string is accepted.
 
 ## ACB_PROXY_GAME_PROFILE (0x79)
 

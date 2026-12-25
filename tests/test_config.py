@@ -70,6 +70,7 @@ def test_the_defaults() -> None:
         sign_up_units=10,
         granted_privileges=(),
         sign_in_screen=True,
+        credential_edits=False,
         project_legacy=ProjectLegacy(
             save_id=1, cash=0, collections=0, landmarks=0, contracts=0, assassins={}
         ),
@@ -126,6 +127,8 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         granted_privileges = [1008, 1]
         [accounts]
         sign_in_screen = false
+        [uplay]
+        credential_edits = true
         [project_legacy]
         save_id = 18446744073709551615
         cash = 4294967295
@@ -166,6 +169,7 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         sign_up_units=0,
         granted_privileges=(1008, 1),
         sign_in_screen=False,
+        credential_edits=True,
         project_legacy=ProjectLegacy(
             save_id=2**64 - 1,
             cash=0xFFFF_FFFF,
@@ -207,6 +211,9 @@ def test_config_built_in_code_may_use_free_ports() -> None:
         ("[game]\nspeed = 1\n", "game.speed"),
         ("[accounts]\nspeed = 1\n", "accounts.speed"),
         ("[accounts]\nsign_in_screen = 1\n", "accounts.sign_in_screen"),
+        ("uplay = 1\n", "uplay"),
+        ("[uplay]\nspeed = 1\n", "uplay.speed"),
+        ("[uplay]\ncredential_edits = 1\n", "uplay.credential_edits"),
         ("[server]\naddress = 1\n", "server.address"),
         ("[server]\ntraffic_log = 1\n", "server.traffic_log"),
         ("[server]\nlogin_port = '1'\n", "server.login_port"),

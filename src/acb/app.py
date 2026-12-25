@@ -23,7 +23,7 @@ from acb.formats.catalog import Catalog, load_catalog
 from acb.formats.news_file import NewsFile
 from acb.formats.npticket import BadTicket, TicketChecker, Trust
 from acb.formats.settings_archive import build_settings_archive
-from acb.game import Matchmaking, OnlinePlayer
+from acb.game import Matchmaking, OnlinePlayer, OverlayTokens
 from acb.log import EventLog, clean_up, start_logging, stop_logging
 from acb.prudp import Address, Connection, TicketOffice, Transport, UdpPort
 from acb.rmc import ServerRequest
@@ -37,7 +37,7 @@ from acb.services.dispatcher import (
 )
 from acb.services.secure import log_offline
 from acb.storage import Database, Players, StorageError, try_database
-from acb.web import PATH, HttpListener, Route, online_config, online_config_route
+from acb.web import PATH, HttpListener, OnLoop, Route, online_config, online_config_route
 
 _TICK = 0.1  # seconds between two calls of `Transport.tick` and of `Matchmaking.tick`
 # Datagrams that wait for the event loop. More are dropped, as a full socket would do, and the
@@ -218,6 +218,9 @@ class App:
     run_folder: Path
     #: Who is online, and their sessions.
     matchmaking: Matchmaking
+    #: Which players the open Uplay overlays belong to.
+    overlay_tokens: OverlayTokens
+    _on_loop: OnLoop
     _players_at_start: int
 
     def __init__(self, config: Config) -> None:
@@ -281,6 +284,7 @@ class App:
             sign_up_units=config.sign_up_units,
             granted_privileges=config.granted_privileges,
             sign_in_screen=config.sign_in_screen,
+            credential_edits=config.credential_edits,
             project_legacy=str(config.project_legacy),
             # With the compiler, on one line.
             python=" ".join(sys.version.split()),
@@ -351,10 +355,12 @@ class App:
         tickets = TicketOffice()
         numbers = count(1)
         self.matchmaking = Matchmaking(cross_mode=config.cross_mode)
+        self.overlay_tokens = OverlayTokens()
         dispatcher = Dispatcher(
             game_services(
                 database=database,
                 matchmaking=self.matchmaking,
+                overlay_tokens=self.overlay_tokens,
                 secure_server=SecureServer(config.address, self.secure_port),
                 issue_ticket=tickets.issue,
                 checker=checker,
@@ -374,7 +380,7 @@ class App:
         parts.callback(dispatcher.close)
         ports = []
         for udp in (login, secure):
-            calls = _Calls(dispatcher, database.players, self.matchmaking)
+            calls = _Calls(dispatcher, database.players, self.matchmaking, self.overlay_tokens)
             transport = Transport(
                 calls,
                 udp,
@@ -391,6 +397,10 @@ class App:
         parts.push_async_callback(
             _cancel, asyncio.create_task(_tick(ports, self.matchmaking, dispatcher))
         )
+        # The first to be closed: the stop of the listener waits for its requests, and on this
+        # thread. One that waited for the event loop meanwhile would never end.
+        self._on_loop = OnLoop(asyncio.get_running_loop())
+        parts.callback(self._on_loop.close)
         try:
             for port in ports:
                 port.start()
@@ -519,15 +529,22 @@ class _Shared:
 
 class _Calls:
     """The `Handler` of one port: knows the `Caller` of each connection, has its calls answered,
-    and tells the matchmaking when its player is gone."""
+    and tells the matchmaking when its player is gone. A token of the overlay ends with it."""
 
     #: `Transport.push`. The transport is made with its handler, so this is set after it.
     send: Callable[[Connection, bytes], bool]
 
-    def __init__(self, dispatcher: Dispatcher, players: Players, matchmaking: Matchmaking) -> None:
+    def __init__(
+        self,
+        dispatcher: Dispatcher,
+        players: Players,
+        matchmaking: Matchmaking,
+        overlay_tokens: OverlayTokens,
+    ) -> None:
         self._dispatcher = dispatcher
         self._players = players
         self._matchmaking = matchmaking
+        self._overlay_tokens = overlay_tokens
         self._shared: dict[Address, _Shared] = {}
 
     def opened(self, connection: Connection) -> None:
@@ -560,6 +577,7 @@ class _Calls:
         return reply
 
     def closed(self, connection: Connection, reason: str) -> None:
+        self._overlay_tokens.end(connection.number)
         shared = self._shared[connection.address]
         shared.connections -= 1
         if not shared.connections:

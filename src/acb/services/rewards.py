@@ -3,13 +3,18 @@
 All of it belongs to the Ubisoft account that the player is signed in to. The game asks for the
 rewards at each start and waits for the answer. That is the only way in which one that was bought
 in the overlay reaches it.
+
+The overlay also gets the token here by which the web server knows its player.
 """
 
+import logging
+import time
 from collections.abc import Mapping, Sequence
 from typing import ClassVar
 
 from acb.formats.catalog import Catalog, CatalogAction
-from acb.log import EventLog
+from acb.game import OverlayTokens
+from acb.log import EventLog, Limit, label
 from acb.messages.uplay_win import (
     Action,
     ActionPlatform,
@@ -34,6 +39,9 @@ from acb.services.wire_text import to_wire
 from acb.storage import Database, StorageError
 
 _log = EventLog("account")
+_overlay_log = EventLog("overlay")
+
+_MOST_TOKEN_EVENTS = 20  # in 10 seconds, of all connections together
 
 #: Of a reward. The game skips those of any other.
 PLATFORM = "PS3"
@@ -44,20 +52,37 @@ class RewardsService(Service):
         GetRewards: GetRewardsReply(),
         GetActions: GetActionsReply(),
         SetActionsCompleted: SetActionsCompletedReply(),
+        GetUserToken: GetUserTokenReply(),
     }
-    # With an error the game would not start. Without its rewards it finds them the next time.
+    # With an error the game would not start. Without its rewards it finds them the next time. The
+    # overlay would not start either, and without a token it opens without a player.
     if_storage_fails: ClassVar[Mapping[type[Request], Reply | CallRefused]] = {
-        GetRewards: GetRewardsReply()
+        GetRewards: GetRewardsReply(),
+        GetUserToken: GetUserTokenReply(),
     }
     if_handler_fails = if_storage_fails
     if_not_vouched = if_storage_fails
 
-    def __init__(self, database: Database, catalog: Catalog, new_accounts: NewAccounts) -> None:
+    def __init__(
+        self,
+        database: Database,
+        catalog: Catalog,
+        new_accounts: NewAccounts,
+        tokens: OverlayTokens,
+    ) -> None:
         self._accounts = database.accounts
         self._units = database.units
         self._rewards = {each.code: each for each in catalog.rewards}
         self._actions = {each.code: each for each in catalog.actions}
         self._new_accounts = new_accounts
+        self._tokens = tokens
+        self._token_events = Limit(_MOST_TOKEN_EVENTS, _log_tokens_left_out)
+
+    def tick(self, now: float) -> None:
+        self._token_events.tick(now)
+
+    def close(self) -> None:
+        self._token_events.close()
 
     @handles(GetRewards)
     def rewards(self, request: GetRewards, caller: Caller) -> GetRewardsReply:
@@ -151,8 +176,26 @@ class RewardsService(Service):
 
     @handles(GetUserToken)
     def user_token(self, request: GetUserToken, caller: Caller) -> GetUserTokenReply:
-        """The overlay takes any text. What it does with it is not known."""
-        return GetUserTokenReply()
+        """The overlay sends the token with every web request, until this connection ends."""
+        if not caller.principal:
+            return GetUserTokenReply()
+        token = self._tokens.give(caller.connection, caller.principal)
+        if _overlay_log.enabled(logging.INFO) and self._token_events.allows(time.monotonic()):
+            _overlay_log.info(
+                "overlay.token_given",
+                "the Uplay overlay got the token {token_label}",
+                who=caller.who,
+                token_label=label(token),
+            )
+        return GetUserTokenReply(token=token)
+
+
+def _log_tokens_left_out(count: int) -> None:
+    _overlay_log.warning(
+        "overlay.tokens_left_out",
+        "{count} more tokens were given to Uplay overlays",
+        count=count,
+    )
 
 
 def _action(entry: CatalogAction, completed: bool) -> Action:

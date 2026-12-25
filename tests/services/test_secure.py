@@ -38,7 +38,7 @@ from acb.config import Config
 from acb.formats.catalog import Catalog
 from acb.formats.news_file import NewsFile
 from acb.formats.npticket import NpTicket, TicketChecker, Trust
-from acb.game import Matchmaking
+from acb.game import Matchmaking, OverlayTokens
 from acb.log import Who
 from acb.messages import Url
 from acb.messages.authentication import Login, LoginReply, RequestTicket, RequestTicketReply
@@ -60,7 +60,12 @@ from acb.messages.ubi_account import (
     LinkAccount,
     UbiAccount,
 )
-from acb.messages.uplay_win import GetRewards, GetRewardsReply
+from acb.messages.uplay_win import (
+    GetRewards,
+    GetRewardsReply,
+    GetUserToken,
+    GetUserTokenReply,
+)
 from acb.rmc import (
     ErrorEnvelope,
     Protocol,
@@ -145,6 +150,7 @@ class Server:
             game_services(
                 database=self.database,
                 matchmaking=self.matchmaking,
+                overlay_tokens=OverlayTokens(),
                 secure_server=SecureServer("192.0.2.10", 21031),
                 issue_ticket=lambda principal, name, target: b"a ticket",
                 checker=checker,
@@ -799,9 +805,12 @@ def test_every_call_waits_but_those_the_game_cannot_wait_for(server: Server) -> 
                 assert envelope.body == GetRewardsReply().encode()
             if call is GetPrivileges:
                 assert envelope.body == GetPrivilegesReply().encode()
+            if call is GetUserToken:
+                assert envelope.body == GetUserTokenReply().encode()
     legacy = {(c.protocol, c.method) for c in v1_00.BUILD.calls if c.protocol == 0x79}
     assert len(legacy) == 9
-    assert answered == legacy | {(0x78, GetRewards.method), (0x23, GetPrivileges.method)}
+    others = GetRewards, GetUserToken, GetPrivileges
+    assert answered == legacy | {(call.protocol, call.method) for call in others}
     assert client.is_refused_raw(0x7E, 1)  # one that no version has
     assert len(owner.ask(GetPrivileges(), GetPrivilegesReply).privileges) == 1
 

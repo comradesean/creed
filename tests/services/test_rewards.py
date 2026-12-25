@@ -8,6 +8,8 @@ from consoles import Console, Lobby
 from server_log import caught
 
 from acb.formats.catalog import Catalog, CatalogAction, CatalogReward
+from acb.formats.npticket import Trust
+from acb.log import label
 from acb.messages.privileges import GetPrivileges, GetPrivilegesReply, Privilege
 from acb.messages.ubi_account import (
     CreateAccount,
@@ -36,6 +38,7 @@ from acb.rmc import Reply, ReplyEnvelope, Request, RequestEnvelope, decode_envel
 from acb.services import Dispatcher
 from acb.services.account import NewAccounts
 from acb.services.rewards import RewardsService
+from acb.storage import StorageError
 
 PASSWORD = "invented1"
 
@@ -294,8 +297,81 @@ def test_the_new_accounts_that_are_remembered_have_a_limit() -> None:
     assert new.take(4999)
 
 
-def test_the_token_is_empty(lobby: Lobby) -> None:
-    assert lobby.host.ask(GetUserToken(), GetUserTokenReply).token == ""
+# GetUserToken
+
+
+def token_of(console: Console) -> str:
+    text: str = console.ask(GetUserToken(), GetUserTokenReply).token
+    return text
+
+
+def test_the_token_is_that_of_the_connection(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture
+) -> None:
+    lobby.host.caller.connection, lobby.guest.caller.connection = 4, 5
+    first, other, second = token_of(lobby.host), token_of(lobby.guest), token_of(lobby.host)
+    assert lobby.tokens.player(first) is None
+    assert lobby.tokens.player(other) == lobby.guest.principal
+    assert lobby.tokens.player(second) == lobby.host.principal
+    given = caught(caplog, "overlay.token_given")
+    assert [dict(event.fields) for event in given] == [
+        {"token_label": label(token)} for token in (first, other, second)
+    ]
+    assert [event.who for event in given[:2]] == [lobby.host.caller.who, lobby.guest.caller.who]
+    for token in first, other, second:
+        assert token not in caplog.text + repr(given)
+
+
+def test_who_is_not_signed_in_gets_an_empty_token(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture
+) -> None:
+    lobby.host.caller.principal = 0
+    assert token_of(lobby.host) == ""
+    assert not caught(caplog, "overlay.token_given")
+
+
+def test_the_token_is_empty_and_no_error_whatever_fails(
+    lobby: Lobby, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An error would end the start of the overlay."""
+
+    def failing(error: Exception) -> None:
+        def give(connection: int, principal: int) -> str:
+            raise error
+
+        monkeypatch.setattr(lobby.tokens, "give", give)
+
+    failing(RuntimeError("invented"))
+    assert token_of(lobby.host) == ""
+    failing(StorageError("invented"))
+    assert token_of(lobby.host) == ""
+    empty = GetUserTokenReply()
+    for replies in (
+        RewardsService.if_unreadable,
+        RewardsService.if_not_vouched,
+        RewardsService.if_storage_fails,
+        RewardsService.if_handler_fails,
+    ):
+        assert replies[GetUserToken] == empty
+
+
+def test_enforce_gives_a_token_only_to_who_is_vouched_for(lobby: Lobby) -> None:
+    service = RewardsService(lobby.database, CATALOG, NewAccounts(), lobby.tokens)
+    lobby.dispatcher = Dispatcher([service], trust=Trust.ENFORCE)
+    assert token_of(lobby.host) == ""
+    lobby.host.caller.vouch()
+    assert lobby.tokens.player(token_of(lobby.host)) == lobby.host.principal
+
+
+def test_many_tokens_leave_few_events_and_their_number(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture
+) -> None:
+    for _ in range(25):
+        assert token_of(lobby.host)
+    assert len(caught(caplog, "overlay.token_given")) == 20
+    lobby.dispatcher.close()
+    [left_out] = caught(caplog, "overlay.tokens_left_out")
+    assert dict(left_out.fields) == {"count": 5}
 
 
 def test_every_uplay_call_has_a_handler(lobby: Lobby) -> None:
@@ -305,7 +381,9 @@ def test_every_uplay_call_has_a_handler(lobby: Lobby) -> None:
 
 def test_without_a_catalog_rewards_keep_their_codes(lobby: Lobby) -> None:
     lobby.database.units.give(sign_up(lobby.host), "ACBREWARD02", "PS3")
-    lobby.dispatcher = Dispatcher([RewardsService(lobby.database, Catalog(), NewAccounts())])
+    lobby.dispatcher = Dispatcher(
+        [RewardsService(lobby.database, Catalog(), NewAccounts(), lobby.tokens)]
+    )
     assert [each.code for each in rewards(lobby.host)] == ["ACBREWARD02"]
     assert report(lobby.host, ["1"]) == []
 

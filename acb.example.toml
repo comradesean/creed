@@ -72,6 +72,12 @@ granted_privileges = []
 # has an account, and the screen stays away.
 sign_in_screen = true
 
+[uplay]
+# Whether players may change the password and the e-mail address of their Ubisoft account in the
+# Uplay overlay. With false both are refused. This server does not serve the overlay yet, so for
+# now it changes nothing.
+credential_edits = false
+
 # "Sync to AC: Project Legacy", on the Facebook page of the Animus in the single-player game.
 # Version 1.0 has no menu entry for it: that comes with title update 01.01. Every player gets
 # the same values. Each is a total, and the game pays only what is above the total in the save.
@@ -98,7 +104,7 @@ contracts = 0
 
 # What the server says about itself, from the least important on: DEBUG, INFO, WARNING,
 # ERROR, or OFF for nothing. An area can differ from the default: server, web, connection,
-# call, matchmaking, player, account or statistics.
+# call, matchmaking, player, account, overlay or statistics.
 [logging.console]
 default = "INFO"
 # matchmaking = "DEBUG"

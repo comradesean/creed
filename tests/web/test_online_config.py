@@ -85,7 +85,7 @@ def test_the_log_names_the_program_and_nothing_else_of_the_query(
         "method": "GET",
         "path": PATH,
         "status": 200,
-        "session": "-",
+        "token_label": "-",
         "note": program,
     }
     assert str(event) == f"GET {PATH}: 200, {program}"

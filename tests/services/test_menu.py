@@ -18,7 +18,7 @@ from acb.builds import v1_00
 from acb.formats.catalog import Catalog
 from acb.formats.news_file import NewsFile
 from acb.formats.npticket import NpTicket, Signature, Trust
-from acb.game import Matchmaking
+from acb.game import Matchmaking, OverlayTokens
 from acb.log import as_json
 from acb.messages import Moment, Url
 from acb.messages.authentication import (
@@ -125,6 +125,7 @@ class Menu:
             game_services(
                 database=self.database,
                 matchmaking=self.matchmaking,
+                overlay_tokens=OverlayTokens(),
                 secure_server=SecureServer("192.0.2.10", 21031),
                 issue_ticket=self.issue,
                 checker=self.checker,  # type: ignore[arg-type]

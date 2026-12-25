@@ -13,7 +13,7 @@ from acb.formats.catalog import Catalog
 from acb.formats.news_file import NewsFile
 from acb.formats.npticket import NpTicket, TicketChecker, Trust
 from acb.formats.settings_archive import build_settings_archive
-from acb.game import Matchmaking
+from acb.game import Matchmaking, OverlayTokens
 from acb.messages.game_session import RegisterUrls
 from acb.messages.secure import RegisterEx
 from acb.messages.ubi_account import GetAccount, GetAccountReply
@@ -87,6 +87,7 @@ def dispatcher(database: Database, *, remap_peer_port: bool = False) -> Dispatch
         game_services(
             database=database,
             matchmaking=Matchmaking(cross_mode=False),
+            overlay_tokens=OverlayTokens(),
             secure_server=SecureServer("192.0.2.10", 21031),
             issue_ticket=lambda principal, name, target: b"a ticket",
             checker=TicketChecker(Trust.OFF, Path(), None, ()),

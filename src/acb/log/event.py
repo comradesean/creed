@@ -21,6 +21,7 @@ AREAS = (
     "matchmaking",
     "player",
     "account",
+    "overlay",
     "statistics",
 )
 

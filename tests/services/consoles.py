@@ -8,7 +8,7 @@ from acb.builds import v1_00
 from acb.formats.catalog import Catalog
 from acb.formats.news_file import NewsFile
 from acb.formats.npticket import TicketChecker, Trust
-from acb.game import Matchmaking, OnlinePlayer
+from acb.game import Matchmaking, OnlinePlayer, OverlayTokens
 from acb.messages import Url
 from acb.messages.common import SessionKey, SessionProperty
 from acb.messages.game_session import (
@@ -95,6 +95,7 @@ class Lobby:
     def __init__(self, remap_peer_port: bool = False) -> None:
         self.database = Database(None)
         self.matchmaking = Matchmaking(cross_mode=False)
+        self.tokens = OverlayTokens()
         self._remap_peer_port = remap_peer_port
         self.serve()
         self.host, self.guest, self.other = (Console(self, number) for number in (1, 2, 3))
@@ -113,6 +114,7 @@ class Lobby:
             game_services(
                 database=self.database,
                 matchmaking=self.matchmaking,
+                overlay_tokens=self.tokens,
                 secure_server=SecureServer("192.0.2.10", 21031),
                 issue_ticket=lambda principal, name, target: b"a ticket",
                 checker=TicketChecker(Trust.OFF, Path(), None, ()),

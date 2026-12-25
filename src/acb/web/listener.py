@@ -16,6 +16,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from email import errors
 from email.message import Message
 from http import HTTPMethod, HTTPStatus
 from http.server import BaseHTTPRequestHandler
@@ -24,6 +25,7 @@ from typing import Any
 from urllib.parse import parse_qsl, unquote_to_bytes, urlsplit
 
 from acb.log import EventLog, Limit, Who, address_text, label
+from acb.web.on_loop import LoopBusy
 
 # Our limits on what a client sends before its answer: all of it in this time and size.
 _TIME_LIMIT = 10.0  # seconds
@@ -42,6 +44,14 @@ _PLAIN_PATH = re.compile(r"[\w./:-]{0,200}", re.ASCII)
 _PLAIN_NUMBER = re.compile(r"[0-9]+")
 _HALF_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{1,64}")
+# What the parser notes about a header line that it cannot read. After the first of these it takes
+# all lines that follow for a body, so a length or a token among them would be missed.
+_BROKEN_HEAD = (
+    errors.MissingHeaderBodySeparatorDefect,
+    errors.FirstHeaderLineIsContinuationDefect,
+    errors.MisplacedEnvelopeHeaderDefect,
+    errors.InvalidHeaderDefect,
+)
 
 _log = EventLog("web")
 
@@ -65,7 +75,7 @@ class Response:
     note: str = ""  # for the log
 
 
-#: Answers a request. It runs on the thread of that request.
+#: Answers a request. It runs on the thread of that request. `LoopBusy` becomes a 503.
 type Route = Callable[[WebRequest], Response]
 
 
@@ -259,7 +269,9 @@ class _RequestHandler(BaseHTTPRequestHandler):
             self.rfile = BytesIO(head)
             self.handle_one_request()
             if self._refused and (
-                "Content-Length" in self.headers or "Transfer-Encoding" in self.headers
+                self._has_broken_head()
+                or "Content-Length" in self.headers
+                or "Transfer-Encoding" in self.headers
             ):
                 self._drain()
 
@@ -362,13 +374,20 @@ class _RequestHandler(BaseHTTPRequestHandler):
             return
         try:
             response = route(WebRequest(method, path, query, body, self._token()))
+        except LoopBusy:
+            response = Response(HTTPStatus.SERVICE_UNAVAILABLE)
         except Exception as error:  # noqa: BLE001 - whatever the route raises
             self.server.log_failure(self.client_address, error)
             response = Response(HTTPStatus.INTERNAL_SERVER_ERROR)
         self._respond(response)
 
+    def _has_broken_head(self) -> bool:
+        return any(isinstance(defect, _BROKEN_HEAD) for defect in self.headers.defects)
+
     def _body_length(self) -> int:
         """Raises `ValueError` for a body whose end cannot be told for sure."""
+        if self._has_broken_head():
+            raise ValueError("a header line that cannot be read")
         if "Transfer-Encoding" in self.headers:
             raise ValueError("an encoded body")
         lengths = self.headers.get_all("Content-Length", [])
@@ -411,7 +430,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 method=method,
                 path=self._plain_path(),
                 status=response.status,
-                session=label(self._token()),
+                token_label=label(self._token()),
                 note=response.note,
             )
         else:
@@ -422,7 +441,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 method=method,
                 path=self._plain_path(),
                 status=response.status,
-                session=label(self._token()),
+                token_label=label(self._token()),
             )
 
     def _plain_path(self) -> str:

@@ -13,7 +13,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager, closing
 from dataclasses import replace
 from pathlib import Path
@@ -39,8 +39,8 @@ from acb.app import App, StartError
 from acb.builds import v1_00
 from acb.capture import Direction, Replay, read_capture
 from acb.config import Config
-from acb.game import Matchmaking, OnlinePlayer
-from acb.log import Levels, LogSettings, Who, stop_logging
+from acb.game import Matchmaking, OnlinePlayer, OverlayTokens
+from acb.log import Levels, LogSettings, Who, label, stop_logging
 from acb.log.writer import FileSink, Writer
 from acb.messages import Url
 from acb.messages.authentication import Login, LoginReply
@@ -71,6 +71,7 @@ from acb.messages.player_stats import (
     SubmittedStatistic,
 )
 from acb.messages.secure import Register, RegisterEx, RegisterExReply, RegisterReply
+from acb.messages.uplay_win import GetUserToken, GetUserTokenReply
 from acb.prudp import (
     Connection,
     Flag,
@@ -91,6 +92,7 @@ from acb.sim import scenario
 from acb.sim.client import SimulatedClient
 from acb.sim.link import LossyLink
 from acb.storage import Database, Players, StorageError
+from acb.web import HttpListener, Response, Route, WebRequest
 from acb.wire import AnyValue
 
 ARCHIVE = v1_00.BUILD.settings_archive
@@ -207,9 +209,11 @@ def challenge(login: LoginReply, name: str = "testplayer1") -> bytes:
     return seal_challenge(Ticket(login.principal, name, key), body, connection_id=1, number=41)
 
 
-def fetch(port: int, target: str = BOOTSTRAP) -> tuple[int, bytes]:
+def fetch(
+    port: int, target: str = BOOTSTRAP, headers: Mapping[str, str] | None = None
+) -> tuple[int, bytes]:
     with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as client:
-        client.request("GET", target)
+        client.request("GET", target, headers=dict(headers or {}))
         reply = client.getresponse()
         return reply.status, reply.read()
 
@@ -940,6 +944,7 @@ def test_the_start_tells_the_settings(config: Config, tmp_path: Path) -> None:
                 "run_megabytes": 8,
                 "traffic_log": False,
                 "ticket_trust": "off",
+                "credential_edits": False,
             }
             assert {name: started[name] for name in expected} == expected
             assert started["python"].startswith("3.")
@@ -1452,6 +1457,143 @@ def test_the_server_calls_a_player_and_numbers_its_calls(config: Config) -> None
     run(test)
 
 
+# The overlay
+
+
+def test_get_user_token_gives_a_token(config: Config) -> None:
+    async def test() -> None:
+        async with App(config) as server, console(server, "testplayer1") as player:
+            token = (await player.ask(GetUserToken(), GetUserTokenReply)).token
+            assert server.overlay_tokens.player(token) == player.principal
+            [given] = [e for e in entries(server.run_folder) if e["event"] == "overlay.token_given"]
+            assert (given["area"], given["level"]) == ("overlay", "INFO")
+            assert (given["token_label"], given["player"]) == (label(token), "testplayer1")
+
+    run(test)
+
+
+def test_with_enforce_only_a_valid_ticket_gets_a_token(config: Config) -> None:
+    key = rpcn_key()
+    (config.assets / "ticket_public.pem").write_bytes(key.pem)
+    tokens = []
+
+    def ask_twice(port: int, login: LoginReply) -> None:
+        player = Player(port)
+        with player.socket:
+            player.connect(challenge(login))
+            tokens.append(player.call(GetUserToken(), GetUserTokenReply).token)
+            genuine = AnyValue("SonyNPTicket", rpcn_ticket(key))
+            player.call(RegisterEx(urls=[], login_data=genuine), RegisterExReply)
+            tokens.append(player.call(GetUserToken(), GetUserTokenReply).token)
+
+    async def test() -> None:
+        async with App(replace(config, ticket_trust="enforce")) as server:
+            login = await asyncio.to_thread(sign_in, server.login_port)
+            await asyncio.to_thread(ask_twice, server.secure_port, login)
+            assert tokens[0] == ""
+            assert server.overlay_tokens.player(tokens[1]) == login.principal
+
+    run(test)
+
+
+@pytest.mark.parametrize("silent", [True, False], ids=["silent", "goodbye"])
+def test_a_lost_connection_ends_the_token(
+    config: Config, silence: Callable[[], None], silent: bool
+) -> None:
+    async def test() -> None:
+        async with (
+            App(config) as server,
+            console(server, "testplayer1") as lost,
+            console(server, "testplayer2") as other,
+        ):
+            token = (await lost.ask(GetUserToken(), GetUserTokenReply)).token
+            kept = (await other.ask(GetUserToken(), GetUserTokenReply)).token
+            tokens = server.overlay_tokens
+            assert tokens.player(token) == lost.principal
+            if silent:
+                lost.client.vanish()
+                silence()
+            else:
+                await lost.client.close()
+            await until(lambda: tokens.player(token) is None, other)
+            reason = "silent" if silent else "disconnected"
+            assert is_closed(server, lost.client, 15, reason)
+            assert tokens.player(kept) == other.principal
+
+    run(test)
+
+
+def test_no_token_is_logged(config: Config, capfd: pytest.CaptureFixture[str]) -> None:
+    """With everything turned on. The recording has it, as it has passwords, but no command
+    shows it from there."""
+    folder, token = Path(), ""
+
+    async def test() -> None:
+        async with App(settings) as server, console(server, "testplayer1") as player:
+            nonlocal folder, token
+            folder = server.run_folder
+            token = (await player.ask(GetUserToken(), GetUserTokenReply)).token
+            headers = {"Token": token}
+            status, _ = await asyncio.to_thread(fetch, server.http_port, "/u/Uplay/", headers)
+            assert status == 404
+
+    everything = Levels(logging.DEBUG)
+    logs = LogSettings(console=everything, file=everything)
+    settings = replace(config, traffic_log=True, logging=logs)
+    run(test)
+    [asked] = [e for e in entries(folder) if e.get("path") == "/u/Uplay/"]
+    assert asked["token_label"] == label(token)
+    main(["decode", str(folder / "traffic.acbcap"), "--protocol", "0x78"])
+    shown = capfd.readouterr()
+    assert "reply UPLAY_WIN method=11" in shown.out
+    text = (folder / "events.jsonl").read_text(encoding="ascii")
+    assert label(token) in text
+    for secret in token, token.encode().hex():
+        assert secret not in text + shown.out + shown.err
+
+
+def test_a_stop_answers_who_waits(config: Config, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Requests that wait for the event loop, while the event loop waits for the listener."""
+    ran: list[bool] = []
+    answers: list[tuple[int, bytes]] = []
+
+    def wait(request: WebRequest) -> Response:
+        return server._on_loop.call(work)
+
+    def work() -> Response:
+        ran.append(True)
+        return Response(200)
+
+    def open_http(config: Config, routes: Mapping[str, Route]) -> HttpListener:
+        return original(config, {**routes, "/wait": wait})
+
+    async def test() -> None:
+        await server.__aenter__()
+        threads = [
+            threading.Thread(target=lambda: answers.append(fetch(server.http_port, "/wait")))
+            for _ in range(20)
+        ]
+        for thread in threads:
+            thread.start()
+        # Without a pause for the event loop, which would do the work.
+        limit = time.monotonic() + 4
+        while len(server._on_loop._waiting) < 20 and time.monotonic() < limit:
+            time.sleep(0.01)  # noqa: ASYNC251
+        assert len(server._on_loop._waiting) == 20
+        start = time.perf_counter()
+        await server.__aexit__(None, None, None)
+        assert time.perf_counter() - start < 2
+        for thread in threads:
+            await asyncio.to_thread(thread.join, 5)
+
+    original = app.open_http
+    monkeypatch.setattr(app, "open_http", open_http)
+    server = App(config)
+    run(test)
+    assert answers == [(503, b"")] * 20
+    assert not ran
+
+
 # What a connection's caller is
 
 
@@ -1461,7 +1603,7 @@ def connection(vport: int, address: tuple[str, int] = ("192.0.2.7", 3074)) -> Co
 
 def calls(database: Database, matchmaking: Matchmaking | None = None) -> app._Calls:
     matchmaking = matchmaking or Matchmaking(cross_mode=False)
-    return app._Calls(Dispatcher([]), database.players, matchmaking)
+    return app._Calls(Dispatcher([]), database.players, matchmaking, OverlayTokens())
 
 
 def caller(connection: Connection) -> Caller:

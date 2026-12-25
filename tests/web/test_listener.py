@@ -185,11 +185,36 @@ def test_a_body_over_64_kb_is_413(server: HttpListener, kept: Kept) -> None:
         ["Content-Length: " + "9" * 5000],
         ["Transfer-Encoding: chunked"],
         ["Transfer-Encoding: chunked", "Content-Length: 5"],
+        # The parser stops at a line that it cannot read, and drops the rest or takes it for a body.
+        ["Content-Length : 5"],
+        ["Transfer-Encoding : chunked"],
+        ["junk", "Content-Length: 5"],
+        ["\x0bjunk", "Content-Length: 5"],
+        ["\xe9: 5", "Content-Length: 5"],
+        [": 5", "Content-Length: 5"],
     ],
 )
 def test_a_bad_length_is_400(server: HttpListener, kept: Kept, headers: list[str]) -> None:
     assert send(server, post(*headers) + b"12345").startswith(b"HTTP/1.1 400 ")
     assert not kept.requests
+
+
+@pytest.mark.parametrize("line", ["junk", "Content-Length : 5"])
+def test_a_broken_head_is_400_whatever_was_sent_behind_it(
+    server: HttpListener, kept: Kept, caplog: pytest.LogCaptureFixture, line: str
+) -> None:
+    """The client gets its answer although nobody reads the body."""
+    head = post(f"Token: {TOKEN}", line, "Content-Length: 1000000")
+    assert send(server, head + b"x" * 1_000_000).startswith(b"HTTP/1.1 400 ")
+    assert not kept.requests
+    assert TOKEN not in caplog.text + repr(caught(caplog))
+
+
+def test_a_strange_content_type_is_no_broken_head(server: HttpListener, kept: Kept) -> None:
+    """The parser finds fault with the body it does not have."""
+    head = post("Content-Length: 5").replace(b"text/html; charset=utf-8", b"multipart/mixed")
+    assert send(server, head + b"12345").startswith(b"HTTP/1.1 200 ")
+    assert [request.body for request in kept.requests] == [b"12345"]
 
 
 def test_a_slow_body_is_given_up(
@@ -272,7 +297,7 @@ def test_no_log_line_holds_a_token(
         "method": method,
         "path": target,
         "status": status,
-        "session": label(TOKEN),
+        "token_label": label(TOKEN),
     }
     assert TOKEN not in caplog.text + repr(event)
     assert "yyyyy" not in caplog.text + repr(event)
@@ -284,7 +309,7 @@ def test_a_token_of_5_kb_is_not_logged(
 ) -> None:
     assert ask(server, PATH, headers={"Token": TOKEN * 200})[0] == 200
     [event] = caught(caplog)
-    assert event.fields["session"] == "-"
+    assert event.fields["token_label"] == "-"
     assert TOKEN not in caplog.text + repr(event)
 
 
@@ -297,7 +322,7 @@ def test_an_error_in_a_route_shows_no_token(
     assert answer.startswith(b"HTTP/1.1 500 ")
     failed, answered = caught(caplog)
     assert (failed.name, failed.error) == ("web.request_failed", "RuntimeError")
-    assert answered.fields["session"] == label(TOKEN)
+    assert answered.fields["token_label"] == label(TOKEN)
     for secret in (TOKEN, "secret"):
         assert secret.encode() not in answer
         assert secret not in caplog.text + repr(failed) + repr(answered)
