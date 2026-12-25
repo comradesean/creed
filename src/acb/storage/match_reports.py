@@ -1,0 +1,71 @@
+"""What version 1.05 reports about each match. Nothing in the game reads it back."""
+
+import time
+from dataclasses import dataclass
+
+from acb.storage.connection import Connection
+
+# Who quits sends 4 and 0 in place of the mode and the players, so these stay as the match began.
+_RECORD = """INSERT INTO match_reports (principal, session, "begin", "end", host, has_quit,
+        unique_player_max, game_mode, platform, score, kill_number, updated)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (principal, session, "begin") DO UPDATE SET
+        "end" = excluded."end",
+        host = excluded.host,
+        has_quit = excluded.has_quit,
+        unique_player_max = iif(excluded.has_quit, unique_player_max, excluded.unique_player_max),
+        game_mode = iif(excluded.has_quit, game_mode, excluded.game_mode),
+        platform = excluded.platform,
+        score = excluded.score,
+        kill_number = excluded.kill_number,
+        updated = excluded.updated"""
+
+
+@dataclass(frozen=True)
+class MatchReport:
+    """One report, with the numbers as they came."""
+
+    session: int  # 64 unsigned bits, as `begin` and `end`
+    begin: int
+    end: int  # 0 in the report that a match begins with
+    host: bool
+    has_quit: bool
+    unique_player_max: int
+    game_mode: int
+    platform: int
+    score: int
+    kill_number: int
+
+
+class MatchReports:
+    def __init__(self, connection: Connection) -> None:
+        self._connection = connection
+
+    def record(self, principal: int, report: MatchReport) -> None:
+        """Keeps the report in the place of an earlier one about the same match.
+
+        Session numbers start again with the server, so a match is known by its `begin` too. Both
+        reports of each match in tests/fixtures/virgin_bodies.hex have the same.
+        """
+        self._connection.execute(
+            _RECORD,
+            (
+                principal,
+                _signed(report.session),
+                _signed(report.begin),
+                _signed(report.end),
+                report.host,
+                report.has_quit,
+                report.unique_player_max,
+                report.game_mode,
+                report.platform,
+                report.score,
+                report.kill_number,
+                int(time.time()),
+            ),
+        )
+
+
+def _signed(number: int) -> int:
+    """The same 64 bits as SQLite's INTEGER, which is signed. The Go server stored them so too."""
+    return number - (1 << 64) if number >> 63 else number

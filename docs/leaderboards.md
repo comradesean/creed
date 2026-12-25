@@ -18,6 +18,9 @@ Addresses are **runtime** (file offset + `0x10000`) unless marked otherwise. Dis
 were read and agree structurally everywhere they were compared; the load-bearing claims were verified
 in the **update** build, which is where the leaderboard menus exist.
 
+The boards of the single-player challenges are another protocol, `0x73`: see
+[services.md](services.md#ac2romeleaderboard-0x73).
+
 ## The method names are Ubisoft's
 
 The update build keeps assert strings the disc build strips. `TaskRDV_Statistics.cpp` names five read

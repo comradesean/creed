@@ -1,5 +1,7 @@
-"""The multiplayer leaderboards. None is stored: each is ranked when asked for."""
+"""The multiplayer leaderboards, and those of the single-player challenges. None is stored: each is
+ranked when asked for."""
 
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -33,6 +35,16 @@ _CALCULATED = {
 _AVERAGE = 22
 _HIGHEST = 0xFFFF_FFFF  # what the 32 bits of a value hold
 
+# Each player's best and, of equal ones, the first. `entry` grows with each submission, whatever
+# the clock does.
+_CHALLENGE = """WITH scores AS (
+        SELECT principal, milliseconds, entry,
+            row_number() OVER (PARTITION BY principal ORDER BY milliseconds, entry) AS place
+        FROM challenge_scores WHERE mission = ?
+    )
+    SELECT principal, name, milliseconds FROM scores JOIN players USING (principal)
+    WHERE place = 1 ORDER BY milliseconds, entry"""
+
 
 @dataclass(frozen=True)
 class Standing:
@@ -42,6 +54,16 @@ class Standing:
     name: str
     rank: int  # from 1
     values: Mapping[int, int]  # by part, for each of the board's `board_columns`
+
+
+@dataclass(frozen=True)
+class ChallengeRank:
+    """A player on the board of a challenge."""
+
+    principal: int
+    name: str
+    rank: int  # from 1
+    milliseconds: int
 
 
 def board_columns(part: int) -> tuple[int, ...]:
@@ -71,6 +93,23 @@ class Leaderboards:
         return [
             Standing(principal, name, rank, dict(zip(shown, values, strict=True)))
             for rank, (principal, name, *values) in enumerate(found, 1)
+        ]
+
+    def submit(self, principal: int, mission: int, milliseconds: int, friends: int) -> None:
+        """Keeps a score of a challenge, also a worse one: that lower is better is not proven for
+        every mission. `friends` is how many the client named."""
+        self._connection.execute(
+            "INSERT INTO challenge_scores (principal, mission, milliseconds, friends, submitted)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (principal, mission, milliseconds, friends, int(time.time())),
+        )
+
+    def challenge(self, mission: int) -> list[ChallengeRank]:
+        """Everybody with a score, by their lowest. Of equals, who set it first is ahead."""
+        found = self._connection.execute(_CHALLENGE, (mission,))
+        return [
+            ChallengeRank(principal, name, rank, milliseconds)
+            for rank, (principal, name, milliseconds) in enumerate(found, 1)
         ]
 
 

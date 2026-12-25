@@ -115,7 +115,7 @@ push the rest out of the file with that, three kinds of events have a limit:
   it. A `packet.unexpected` of an open connection does not.
 - **HTTP requests:** 100 events in 10 seconds, of all `web.*` together.
 - **Failures of the database:** one `server.storage_failed` in 10 seconds for each kind of call, and
-  one `statistics.not_stored` for each player.
+  one `statistics.not_stored` or `statistics.challenge_not_stored` for each player.
 
 The rest is only counted. When the 10 seconds are over, or at the stop, `port.events_left_out`,
 `web.events_left_out`, `server.storage_failures_left_out` or `statistics.not_stored_left_out` tells the
@@ -275,14 +275,17 @@ A test compares this table with the code.
 | `statistics.more_boards` | statistics | WARNING | `count` | A game asked for so many leaderboards of its friends in one call, which we have never seen. It gets only the first |
 | `statistics.stored` | statistics | INFO | `statistics`, `parts`, `experience`, `total` | What a game sent after a match is stored: so many parts of so many statistics. `experience` is what the match earned, and `total` what the player has now. It stops at 4,294,967,295 |
 | `statistics.not_stored` | statistics | ERROR | `statistics`, `parts`, `experience`, `reason` | The database could not be used, and what this player sent after a match is lost: so many parts of so many statistics, and this experience |
-| `statistics.not_stored_left_out` | statistics | WARNING | `count` | So many more results of this player were lost within 10 seconds and were not logged |
+| `statistics.not_stored_left_out` | statistics | WARNING | `count` | So many more results of this player, of matches or challenges, were lost within 10 seconds and were not logged |
 | `statistics.negative_experience` | statistics | WARNING | `count`, `part`, `value` | After a match a game sent so many negative values of experience, which we have never seen. They are not added. The last two are those of the first |
 | `statistics.single_player_stored` | statistics | INFO | `board`, `properties` | So many values that the single-player game reported are stored |
 | `statistics.unknown_type` | statistics | WARNING | `count`, `statistic`, `part`, `type` | After a match a game sent so many values of a type that we have never seen it send. They are left out, and what was stored before stays. The last three are those of the first |
 | `statistics.unexpected_policy` | statistics | WARNING | `count`, `statistic`, `part`, `policy` | After a match a game asked for so many values to be stored in another way than we expect: `policy` is not 0 for experience, or not 2 for the rest. Experience is added and the rest replaced all the same. This would be the first sign that the rule is wrong. The last three are those of the first |
 | `statistics.result_too_long` | statistics | WARNING | `statistics`, `parts` | After a match a game sent more than 64 statistics, or more than 256 parts in one. Nothing of it is stored |
 | `statistics.of_nobody` | statistics | WARNING | `call` | Statistics came from somebody who is no stored player, such as the telemetry user. Nothing is stored |
-| `statistics.of_another` | statistics | WARNING | `claimed` | A single-player report names the player `claimed`, and not who sent it. It is stored for who sent it |
+| `statistics.of_another` | statistics | WARNING | `call`, `claimed` | A report, of the single-player game or about a match, names the player `claimed`, and not who sent it. It is stored for who sent it |
+| `statistics.challenge_stored` | statistics | INFO | `mission`, `milliseconds`, `friends` | What the single-player game sent for a challenge is stored. That `milliseconds` is a time in every mission is not proven. `friends` is how many friends the game named |
+| `statistics.challenge_not_stored` | statistics | ERROR | `mission`, `milliseconds`, `reason` | The database could not be used, and what this player sent for a challenge is lost |
+| `statistics.match_reported` | statistics | INFO | `session`, `ended`, `has_quit`, `score`, `kills` | A game of version 1.05 reported a match, which is stored. It does so when a match begins, and with `ended` true when it is over. That the last three mean what their names say is not proven |
 
 Each message of a game leaves exactly one event of the area `call`. In these, `body` is the start of
 the message as hex, up to 512 bytes, and `body_cut` tells whether there was more. For a call that can

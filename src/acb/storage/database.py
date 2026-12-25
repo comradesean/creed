@@ -5,6 +5,7 @@ from pathlib import Path
 
 from acb.storage.connection import Connection, StorageError
 from acb.storage.leaderboards import Leaderboards
+from acb.storage.match_reports import MatchReports
 from acb.storage.players import FIRST_PRINCIPAL, Players
 from acb.storage.statistics import Statistics
 
@@ -119,7 +120,8 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
             submitted INTEGER NOT NULL
         )""",
         "CREATE INDEX challenge_scores_board ON challenge_scores (mission, milliseconds)",
-        # `begin` and `end` are the numbers of the wire. Session numbers start again with the
+        # `begin` and `end` are the numbers of the wire. They and `session` have 64 unsigned
+        # bits, of which the upper half is negative here. Session numbers start again with the
         # server, so `begin` is part of the key.
         """CREATE TABLE match_reports (
             principal INTEGER NOT NULL REFERENCES players(principal) ON DELETE CASCADE,
@@ -164,6 +166,7 @@ class Database:
         self.statistics = Statistics(self._connection)
         self.players = Players(self._connection, self.statistics)
         self.leaderboards = Leaderboards(self._connection)
+        self.match_reports = MatchReports(self._connection)
 
     def _prepare(self) -> None:
         # Read first: a newer file must not be changed at all.

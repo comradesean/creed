@@ -327,7 +327,7 @@ def test_a_report_is_always_the_callers(
     assert host.ask(report, WritePlayerStatsReply) == WritePlayerStatsReply()
     assert single_player_rows(tmp_path) == [(host.principal, 3, 4)]
     [event] = caught(caplog, "statistics.of_another")
-    assert dict(event.fields) == {"claimed": guest.principal}
+    assert dict(event.fields) == {"claimed": guest.principal, "call": "WritePlayerStats"}
 
 
 # Who may store

@@ -397,21 +397,29 @@ land on the end. The values agree with each other too, and that is what identifi
 than merely fitting them:
 
 - an **opening** report carries `begin` with `end` zero and no outcome;
-- a **closing** report repeats the same `pid` and `sessionID` with `end` filled and `hasQuit` set;
+- a **closing** report repeats the same `pid`, `sessionID` and `begin` with `end` filled. In all nine
+  pairs of the recorded bodies `begin` is the same;
+- three closing reports, all from one console, have `hasQuit` set. They send 4 as `gameMode` and 0 as
+  `uniquePlayerMax`, whatever the opening report said;
 - a finished match carries `score` 3450 and `killNumber` 2, on a report where `host` is true.
 
 The name and field names came from an outside documentation set (see below); the confirmation above
 is from this project's own captures.
 
-`virgin_sessions` holds one row per session, **upserted** on `(principal, session_id)` — the client
-sends the same session twice, and the closing report must land on the opening row rather than beside
-it. `begin` and `end` are stored as the packed datetime words that arrived rather than converted:
-nothing reads them back, and keeping the number that was sent makes the decode reversible if the
-packing is later read differently.
+The Python server keeps one row for each match in `match_reports`:
 
-The report carries an explicit `pid`, and it is filed under the session's principal regardless. A
-report naming another player is logged as worth seeing rather than obeyed — the same stance taken on
-the registration ticket and on the single-player stats.
+- **The key is the player, `sessionID` and `begin`.** Session numbers start again with the server, and
+  the recorded bodies have number 3 for two matches. The Go server left `begin` out of the key, so the
+  second match replaced the first.
+- **The second report of a match replaces the first.** One with `hasQuit` leaves `gameMode` and
+  `uniquePlayerMax` as they were.
+- `begin` and `end` are stored as the packed numbers that arrived: nothing reads them back, and the
+  packing could still turn out to be another one. A number above 2^63 - 1 is negative in the database,
+  whose integers are signed.
+
+The report is always stored for the player who sent it, whatever `pid` says. One that names another
+player is logged as `statistics.of_another`. The reply is an empty success also if the report cannot be
+read or stored.
 
 **This is telemetry in the plain sense.** There are no reading methods to pair with it, and nothing
 in the game consumes what is stored.
@@ -456,8 +464,8 @@ submissions, this body carries an explicit `pid` — `65536` in the capture, mat
 the same connection. The row is filed under the session's principal regardless; a request naming
 someone else is logged as worth seeing rather than obeyed.
 
-`sp_statistics` holds one row per property, **replaced** on each write rather than appended. That is
-the opposite of `leaderboard_submissions` and for the opposite reason: the client sends its whole set
+`single_player_statistics` holds one row per property, **replaced** on each write rather than appended.
+That is the opposite of `challenge_scores` and for the opposite reason: the client sends its whole set
 every time, as its own current totals, so each call is a complete picture rather than an event.
 `writePolicy` is recorded and deliberately not applied — the multiplayer meaning (2 replaces, 0 adds
 a delta) has not been shown to hold here, and nothing reads these back.
@@ -488,56 +496,44 @@ UNIMPLEMENTED`. It arrives just after the Project Legacy sync (`UpdateSaveGame` 
 identical whether the call errored or not — which the DDL now explains, rather than merely being
 consistent with.
 
-**All six methods are implemented**, and submissions are persisted.
+**All six methods are implemented**, in `src/acb/services/challenges.py`.
 
-`SubmitStats` records against the caller's principal — the request carries no player identifier of
-its own, so the session is the only thing that says whose score it is. A storage failure is logged
-and swallowed rather than returned: the client reads no reply, so an RMC error would reach nobody.
+`SubmitStats` is stored for the caller: the request names no player. The reply is an empty success in
+every case, also if the call cannot be read or the score not be stored. A lost score is logged as
+`statistics.challenge_not_stored`. Somebody who is no stored player, such as the telemetry user, stores
+nothing.
 
-A score carries no identity of its own beyond the principal, and deliberately so. The principal is
-the join key to both of the player's outside identities — `accounts.np_account` for PlayStation
-Network or RPCN, `ubi_links` for the Ubisoft account — so copying either onto the row would
-duplicate what a join already answers. That holds across an online-ID change too: a rename mints a
-fresh principal, but the old `accounts` row survives carrying the same `np_account`, so both
-principals still resolve to one person. (An earlier version of this stored both on the row, on the
-mistaken belief that a rename stranded them.)
+Every submission is kept, in `challenge_scores`, and the best of each player is only found when a board
+is read: what `missionType` selects is not established, and neither is whether a lower figure is better
+on every board. The DDL calls the field `timeInMilliseconds`, which is why the reads rank ascending. If
+one of the two bands turns out to carry a score, only the order was wrong. Of the friend list only the
+length is kept.
 
-That join only works because the network account identifier is now recorded at all: it arrives in
-the `Secure.RegisterEx` ticket and nowhere else in the protocol, and until 2026-08-25 it was decoded
-for the log and dropped, leaving `accounts.np_account` null on every row. A ticket naming a
-different player than the session is still not recorded.
-
-Every submission is kept, in `leaderboard_submissions`, rather than reduced to a best-per-player on
-arrival. The reduction happens on read instead, and that split is deliberate: what `missionType`
-selects is not established, and neither is whether a lower figure is better on every board. The DDL
-calls the field `timeInMilliseconds`, which is why the reads rank ascending — but if one of the two
-bands turns out to carry a score rather than a time, only the ordering was wrong, and every
-submission is still there to re-derive it from.
-
-The five reading methods answer off that table:
+The five reading methods answer from that table:
 
 | Method | Answers with |
 |---|---|
-| `GetFriendScores` | the named players' rows as `StatboardEntry` — no rank |
-| `GetPlayerRanks` | the named players' rows as `LeaderboardEntry` — with rank |
-| `GetRanksCount` | how many players hold a score on the board |
-| `GetRanks` | one page, by the request's `ResultRange` |
-| `GetRanksNearPlayer` | a window centred on one player, slid to stay inside the board |
+| `GetFriendScores` | the named players' rows as `StatboardEntry`, without a rank |
+| `GetPlayerRanks` | the named players' rows as `LeaderboardEntry`, with their rank on the whole board |
+| `GetRanksCount` | how many players have a score on the board |
+| `GetRanks` | one page, by the request's `ResultRange`, whose offset counts from 0 |
+| `GetRanksNearPlayer` | `count` rows around one player, moved to stay inside the board |
 
-One row per player, their best run, ties broken by who got there first so that an existing rank
-never moves because someone else matched it later. A player with no score who asks
-`GetRanksNearPlayer` gets the top of the board: the request is the screen asking "show me where I
-am", and an empty reply is a blank screen.
+- **Each player is on a board once**, with their lowest figure. Named players come in the order of the
+  board, not of the request.
+- **Of equal figures the one that was set first is ahead**, so nobody loses a rank to somebody who
+  matches it later. The Go server compared when each player had first submitted *any* figure.
+- **The rows hold real principals**, unlike those of `HermesPlayerStats`. Each is a stored player, so a
+  `LookupSceNpIds` for it finds a name.
+- More than 256 rows or named players are refused.
 
-**Rows without a name are dropped from every reply.** The client resolves each row's principal
-through `SonyNP` (`0x53`) and formats the row around what comes back; a principal it cannot resolve
-is the crash already recorded against the `HermesPlayerStats` leaderboards. A nameless row cannot
-resolve. The ranks around a dropped row are left as they were — that player really does hold the
-place, and renumbering would misreport everyone below.
+**What the game does with these replies is a guess**, as no call of a reading method was ever recorded.
+These choices rest on it:
 
-Without a player database the service still answers: submissions are logged and dropped, and every
-board reads back empty. An RMC error here is what paints "server is not available"; an empty board
-is what every board genuinely looks like before anyone has played.
+- `GetRanksNearPlayer` for a player without a score gives the top of the board, as an empty reply would
+  probably be an empty screen.
+- If the database fails, a board is empty and its size 0. An error would probably make the game say that
+  the server is not available, as it does for the multiplayer leaderboards.
 
 **None of the five reading methods has ever been observed from this build.** They are implemented
 from the DDL, against the flat no-header structure encoding that the `HermesPlayerStats` replies are

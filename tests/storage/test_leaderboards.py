@@ -1,10 +1,11 @@
 """Who is on a leaderboard, in which order, and with which values."""
 
+import time
 from collections.abc import Iterator
 
 import pytest
 
-from acb.storage import Database, Standing, StorageError
+from acb.storage import ChallengeRank, Database, Standing, StorageError
 
 
 @pytest.fixture
@@ -106,3 +107,99 @@ def test_a_board_of_a_closed_database_is_an_error(database: Database) -> None:
     database.close()
     with pytest.raises(StorageError):
         database.leaderboards.board(11, 2)
+
+
+# The single-player challenges
+
+
+def submit(database: Database, number: int, milliseconds: int, mission: int = 7) -> int:
+    principal = database.players.principal_for(f"testplayer{number}")
+    database.leaderboards.submit(principal, mission, milliseconds, friends=0)
+    return principal
+
+
+def challenge(database: Database, mission: int = 7) -> list[tuple[str, int, int]]:
+    board = database.leaderboards.challenge(mission)
+    return [(each.name, each.rank, each.milliseconds) for each in board]
+
+
+def test_a_challenge_has_each_player_once_with_the_lowest_value(database: Database) -> None:
+    slow = submit(database, 1, 9000)
+    submit(database, 1, 5000)
+    submit(database, 1, 7000)
+    fast = submit(database, 2, 3000)
+    assert database.leaderboards.challenge(7) == [
+        ChallengeRank(fast, "testplayer2", 1, 3000),
+        ChallengeRank(slow, "testplayer1", 2, 5000),
+    ]
+
+
+def test_of_equal_values_the_first_is_ahead(database: Database) -> None:
+    for name in "testplayer1", "testplayer2", "testplayer3":
+        database.players.principal_for(name)
+    for number in 3, 1, 2:
+        submit(database, number, 4000)
+    # To set it again changes nothing.
+    submit(database, 3, 4000)
+    assert challenge(database) == [
+        ("testplayer3", 1, 4000),
+        ("testplayer1", 2, 4000),
+        ("testplayer2", 3, 4000),
+    ]
+
+
+def test_a_better_time_set_later_does_not_win_a_tie(database: Database) -> None:
+    """The Go server compared when each player first submitted any value."""
+    submit(database, 1, 9000)
+    submit(database, 2, 4000)
+    submit(database, 1, 4000)
+    assert challenge(database) == [("testplayer2", 1, 4000), ("testplayer1", 2, 4000)]
+
+
+def test_the_order_of_a_tie_does_not_need_the_clock(
+    database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(time, "time", lambda: 2000.0)
+    submit(database, 1, 4000)
+    monkeypatch.setattr(time, "time", lambda: 1000.0)
+    submit(database, 2, 4000)
+    assert challenge(database) == [("testplayer1", 1, 4000), ("testplayer2", 2, 4000)]
+
+
+def test_every_submission_is_kept(database: Database, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(time, "time", lambda: 1234.5)
+    principal = database.players.principal_for("testplayer1")
+    for milliseconds, friends in (5000, 0), (9000, 2), (5000, 0):
+        database.leaderboards.submit(principal, 7, milliseconds, friends)
+    rows = database._connection.execute(
+        "SELECT principal, mission, milliseconds, friends, submitted FROM challenge_scores"
+        " ORDER BY entry"
+    ).fetchall()
+    assert rows == [
+        (principal, 7, 5000, 0, 1234),
+        (principal, 7, 9000, 2, 1234),
+        (principal, 7, 5000, 0, 1234),
+    ]
+
+
+def test_each_mission_has_its_own_challenge(database: Database) -> None:
+    submit(database, 1, 1000)
+    submit(database, 2, 2000, mission=0xFFFF_FFFF)
+    assert challenge(database) == [("testplayer1", 1, 1000)]
+    assert challenge(database, 0xFFFF_FFFF) == [("testplayer2", 1, 2000)]
+    assert challenge(database, 103) == []
+
+
+def test_the_values_of_a_challenge_are_unsigned(database: Database) -> None:
+    for number, value in enumerate([0xFFFF_FFFF, 0, 0x8000_0000, 1], 1):
+        submit(database, number, value)
+    assert [value for _, _, value in challenge(database)] == [0, 1, 0x8000_0000, 0xFFFF_FFFF]
+
+
+def test_a_challenge_of_a_closed_database_is_an_error(database: Database) -> None:
+    principal = submit(database, 1, 1000)
+    database.close()
+    with pytest.raises(StorageError):
+        database.leaderboards.challenge(7)
+    with pytest.raises(StorageError):
+        database.leaderboards.submit(principal, 7, 1000, 0)

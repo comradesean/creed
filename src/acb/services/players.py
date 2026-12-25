@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import ClassVar
 
-from acb.log import EventLog, Who
+from acb.log import EventLog
 from acb.messages import Moment
 from acb.messages.common import VariantType
 from acb.messages.player_stats import (
@@ -27,14 +27,9 @@ from acb.messages.sony_np import (
 )
 from acb.rmc import Reply, Request
 from acb.services.caller import Caller
-from acb.services.dispatcher import (
-    ACCESS_DENIED,
-    CallRefused,
-    Service,
-    handles,
-    may_log_storage_failure,
-)
+from acb.services.dispatcher import ACCESS_DENIED, CallRefused, Service, handles
 from acb.services.stat_parts import EXPERIENCE, stat_part, write_policy
+from acb.services.stored_players import check_claim, is_stored_player, may_log_lost
 from acb.storage import Database, SinglePlayerValue, StorageError
 
 _log = EventLog("statistics")
@@ -109,7 +104,7 @@ class PlayersService(Service):
             return SendPlayerStatsReply()
         values = _values(sent, caller)
         try:
-            if self._is_stored_player(caller, "SendPlayerStats") and values:
+            if is_stored_player(self._players, caller, "SendPlayerStats") and values:
                 self._store_result(values, caller)
         except StorageError as error:
             if values:
@@ -138,15 +133,9 @@ class PlayersService(Service):
         self, request: WritePlayerStats, caller: Caller
     ) -> WritePlayerStatsReply:
         """The report is the caller's, whatever its `pid` says. The game reads no reply."""
-        if not self._is_stored_player(caller, "WritePlayerStats"):
+        if not is_stored_player(self._players, caller, "WritePlayerStats"):
             return WritePlayerStatsReply()
-        if request.pid not in (0, caller.principal):
-            _log.warning(
-                "statistics.of_another",
-                "sent a single-player report in the name of {claimed}, which counts as its own",
-                who=caller.who,
-                claimed=request.pid,
-            )
+        check_claim(request.pid, caller, "WritePlayerStats")
         # By property, so the last of two equal ones counts.
         values = {
             each.property_id: SinglePlayerValue(
@@ -171,18 +160,6 @@ class PlayersService(Service):
                 properties=len(values),
             )
         return WritePlayerStatsReply()
-
-    def _is_stored_player(self, caller: Caller, call: str) -> bool:
-        """False for Tracking, and for a connection that never signed in."""
-        if self._players.has(caller.principal):
-            return True
-        _log.warning(
-            "statistics.of_nobody",
-            "sent {call}, but is no player that the server keeps, so nothing is stored",
-            who=caller.who,
-            call=call,
-        )
-        return False
 
     def _container(
         self, name: str, queries: list[StatQuery], caller: Caller, now: Moment
@@ -238,18 +215,8 @@ def _count_statistics(values: Mapping[tuple[int, int], int]) -> int:
 
 
 def _log_lost(values: Mapping[tuple[int, int], int], caller: Caller, error: StorageError) -> None:
-    """Says what a player lost, once in 10 seconds for each: a whole match ends at one time."""
-    player = Who(player=caller.name, principal=caller.principal)
-
-    def tell(count: int) -> None:
-        _log.warning(
-            "statistics.not_stored_left_out",
-            "lost {count} more results of a match",
-            who=player,
-            count=count,
-        )
-
-    if may_log_storage_failure(caller.principal, tell):
+    """Says what a player lost."""
+    if may_log_lost(caller):
         _log.error(
             "statistics.not_stored",
             "earned {experience} experience, which is lost, with {parts} parts of {statistics} "
