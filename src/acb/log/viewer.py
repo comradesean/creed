@@ -10,7 +10,7 @@ import sys
 import time
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 from io import BufferedReader
@@ -31,7 +31,7 @@ _LOOK = 0.25
 #: What `as_line` needs. In every entry these are texts.
 _NEEDED = ("time", "level", "area", "event", "text")
 
-#: How often a part that cannot be opened is tried, and the seconds between two tries.
+#: How often a part or a folder that is refused is tried, and the seconds between two tries.
 _TRIES = 5
 _TRY_AGAIN = 0.05
 
@@ -354,20 +354,18 @@ class _Parts:
 
     def _try_to_open(self, path: Path) -> BufferedReader | None:
         """Opens a part, or returns None if it is gone."""
-        left = _TRIES
-        while True:
+
+        def once() -> BufferedReader | None:
             try:
                 return _opened(path)
             except FileNotFoundError:
                 return None
             except PermissionError:
-                # Windows answers so while the file is being deleted.
-                if not self._is_listed(path.name):
-                    return None
-                left -= 1
-                if not left:
+                if self._is_listed(path.name):
                     raise
-            time.sleep(_TRY_AGAIN)
+                return None
+
+        return _patiently(once)
 
     def _is_listed(self, name: str) -> bool:
         try:
@@ -377,9 +375,22 @@ class _Parts:
 
     def _new_parts(self) -> list[tuple[int, Path]]:
         try:
-            return [part for part in parts_in(self._folder) if part[0] > self.found]
+            parts = _patiently(lambda: parts_in(self._folder))
         except FileNotFoundError:
             return []
+        return [part for part in parts if part[0] > self.found]
+
+
+def _patiently[T](action: Callable[[], T]) -> T:
+    """Tries again for a moment while it is refused.
+
+    Windows answers so while a file or a folder is being deleted.
+    """
+    for _ in range(_TRIES - 1):
+        with suppress(PermissionError):
+            return action()
+        time.sleep(_TRY_AGAIN)
+    return action()
 
 
 def _opened(path: Path) -> BufferedReader:

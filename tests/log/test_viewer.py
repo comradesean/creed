@@ -574,6 +574,85 @@ def test_a_part_that_stays_unreadable_is_an_error(
     assert 1 < len(asked) < 10
 
 
+class Refusing:
+    """Refuses to list the folder of the run, as Windows does while it is being removed."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, folder: Path, refusals: int) -> None:
+        self.asked = 0
+        self._really = os.listdir
+        self._folder = folder
+        self._refusals = refusals
+        monkeypatch.setattr(os, "listdir", self._listdir)
+
+    def _listdir(self, path: Path) -> list[str]:
+        if path == self._folder:
+            self.asked += 1
+            if self.asked <= self._refusals:
+                raise PermissionError(13, "refused", str(path))
+        return self._really(path)
+
+
+def test_a_folder_that_can_be_listed_a_moment_later_is_shown(
+    runs: Path, view: View, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(runs / RUN, numbered(1, 2), ONE_EACH)
+    Refusing(monkeypatch, runs / RUN, 2)
+    view.show()
+    assert view.numbers() == [1, 2]
+    assert view.told == []
+
+
+def test_a_folder_that_is_gone_after_a_refusal_has_no_events(
+    runs: Path, view: View, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(runs / RUN, numbered(1), ONE_EACH)
+    really = os.listdir
+
+    def listdir(path: Path) -> list[str]:
+        if path == runs / RUN and path.exists():
+            (path / "events.jsonl").unlink()
+            path.rmdir()
+            raise PermissionError(13, "refused", str(path))
+        return really(path)
+
+    monkeypatch.setattr(os, "listdir", listdir)
+    with pytest.raises(NothingToShow, match="has no events"):
+        view.show()
+
+
+def test_a_part_is_passed_over_if_its_folder_goes_with_it(
+    runs: Path, view: View, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both are refused: first to open the part, then to list the folder."""
+    write(runs / RUN, numbered(1, 2, 3), ONE_EACH)
+    really = viewer._opened
+    folder: list[Refusing] = []
+
+    def opened(path: Path) -> io.BufferedReader:
+        if path.name == "events.2.jsonl":
+            if not folder:
+                path.unlink()
+                folder.append(Refusing(monkeypatch, runs / RUN, 1))
+            raise PermissionError(13, "refused", str(path))
+        return really(path)
+
+    monkeypatch.setattr(viewer, "_opened", opened)
+    view.show()
+    assert view.numbers() == [1, 3]
+    assert view.told == ["events are missing here: a part of the log had been deleted"]
+
+
+@pytest.mark.parametrize("follow", [False, True])
+def test_a_folder_that_stays_refused_is_an_error(
+    runs: Path, view: View, monkeypatch: pytest.MonkeyPatch, follow: bool
+) -> None:
+    write(runs / RUN, numbered(1), ONE_EACH)
+    folder = Refusing(monkeypatch, runs / RUN, 1000)
+    with pytest.raises(PermissionError):
+        view.show(follow=follow)
+    assert 1 < folder.asked < 10
+
+
 class Buffered(io.StringIO):
     """An output of which only what was flushed can be seen."""
 
