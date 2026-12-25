@@ -21,7 +21,7 @@ from io import BytesIO
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
-from acb.log import EventLog, Who
+from acb.log import EventLog, Who, address_text
 
 # Our limits on what a client sends before its answer: all of it in this time and size.
 _TIME_LIMIT = 10.0  # seconds
@@ -153,17 +153,23 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
         """Without the message of the exception, which may quote the request."""
         error = sys.exception()
         if isinstance(error, OSError):  # the client is gone
-            _log.debug("web.hung_up", "hung up", who=_who(client_address), error=error)
+            _log.debug(
+                "web.hung_up",
+                "hung up",
+                who=Who(address=address_text(*client_address)),
+                error=error,
+            )
         else:
             _log_error(client_address, error)
 
 
 def _log_error(address: tuple[str, int], error: BaseException | None) -> None:
-    _log.error("web.request_failed", "a request failed", who=_who(address), error=error)
-
-
-def _who(address: tuple[str, int]) -> Who:
-    return Who(address=f"{address[0]}:{address[1]}")
+    _log.error(
+        "web.request_failed",
+        "a request failed",
+        who=Who(address=address_text(*address)),
+        error=error,
+    )
 
 
 class _RequestHandler(BaseHTTPRequestHandler):
@@ -200,7 +206,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 _log.info(
                     "web.too_slow",
                     "sent no whole request in time",
-                    who=_who(self.client_address),
+                    who=Who(address=address_text(*self.client_address)),
                 )
                 return None
             try:
@@ -241,7 +247,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
             _log.info(
                 "web.request",
                 "{method} {path}: {status}, {note}",
-                who=_who(self.client_address),
+                who=Who(address=address_text(*self.client_address)),
                 method=method,
                 path=self._plain_path(),
                 status=response.status,
@@ -251,7 +257,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
             _log.info(
                 "web.request",
                 "{method} {path}: {status}",
-                who=_who(self.client_address),
+                who=Who(address=address_text(*self.client_address)),
                 method=method,
                 path=self._plain_path(),
                 status=response.status,

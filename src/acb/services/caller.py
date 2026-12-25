@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 from acb.builds import GameBuild
 from acb.game import OnlinePlayer
-from acb.log import Who
+from acb.log import Who, address_text
 from acb.rmc import ServerRequest
 
 _LONGEST_NAME = 16  # an online ID, as a `SceNpId` holds it
@@ -46,7 +46,7 @@ class Caller:
             or who.player != self.name
             or who.connection != self.connection
         ):
-            address = f"{self.address[0]}:{self.address[1]}"
+            address = address_text(*self.address)
             who = self._who = Who(self.connection, address, self.name, self.principal)
         return who
 

@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 from acb.formats.npticket import BadTicket, NpTicket, Signature, TicketChecker
 from acb.game import MOST_URLS, Departure, Matchmaking, OnlinePlayer
-from acb.log import EventLog, Who
+from acb.log import EventLog, Who, address_text
 from acb.messages import Url
 from acb.messages.secure import Register, RegisterEx, RegisterExReply, RegisterReply
 from acb.services.caller import Caller, is_player_name
@@ -170,7 +170,7 @@ def log_offline(who: Who, reason: str, gone: Departure, *, quiet: bool = False) 
 def _who(player: OnlinePlayer) -> Who:
     """Not that of the caller, which may be another player or on another connection."""
     seen = player.public_url.params  # with the address we saw, see `_public_url`
-    address = f"{seen['address']}:{seen['port']}"
+    address = address_text(seen["address"], seen["port"])
     return Who(player.connection, address, player.name, player.principal)
 
 

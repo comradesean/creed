@@ -35,6 +35,11 @@ class Who:
     principal: int = 0
 
 
+def address_text(host: str, port: int | str) -> str:
+    """How `Who.address` is written."""
+    return f"{host}:{port}"
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Event:
     """The `msg` of a log record. Nothing can change it, so any thread may write it."""

@@ -18,7 +18,7 @@ from ipaddress import IPv4Address
 from itertools import islice
 from typing import Any, Protocol
 
-from acb.log import EventLog, Who
+from acb.log import EventLog, Who, address_text
 from acb.prudp.inbox import Inbox
 from acb.prudp.outbox import Outbox, Outgoing
 from acb.prudp.packet import (
@@ -77,7 +77,7 @@ class Connection:
         self.name = ""
         self.context: Any = None
 
-        self._who = Who(number, _text(address))
+        self._who = Who(number, address_text(*address))
         self._offered = offered  # our signature
         self._opened = now
         self._heard = now
@@ -184,7 +184,7 @@ class Transport:
             _log.warning(
                 "datagram.too_long",
                 "sent a datagram of {size} bytes, dropped",
-                who=Who(address=_text(address)),
+                who=Who(address=address_text(*address)),
                 size=len(data),
             )
             return
@@ -195,7 +195,7 @@ class Transport:
             _log.warning(
                 "packet.unreadable",
                 "sent a packet that cannot be read: {reason}",
-                who=Who(address=_text(address)),
+                who=Who(address=address_text(*address)),
                 reason=str(error),
             )
         else:
@@ -203,7 +203,7 @@ class Transport:
                 _log.warning(
                     "datagram.too_many_packets",
                     "sent more than {limit} packets at once, the rest is dropped",
-                    who=Who(address=_text(address)),
+                    who=Who(address=address_text(*address)),
                     limit=_MAX_PACKETS,
                 )
         for packet, raw in packets:
@@ -213,7 +213,7 @@ class Transport:
                 _log.warning(
                     "packet.wrong_checksum",
                     "sent a packet with a wrong checksum",
-                    who=Who(address=_text(address)),
+                    who=Who(address=address_text(*address)),
                 )
 
     def tick(self, now: float) -> None:
@@ -293,7 +293,7 @@ class Transport:
                 _log.warning(
                     "packet.unexpected",
                     "port {vport} sent a {kind} packet of {size} bytes, dropped",
-                    who=connection.who if connection else Who(address=_text(address)),
+                    who=connection.who if connection else Who(address=address_text(*address)),
                     vport=packet.source.port,
                     kind=packet.type.name,
                     size=len(packet.raw_payload),
@@ -318,7 +318,7 @@ class Transport:
             "port {vport} sent {kind} on a connection that is not open here, dropped. "
             "Either the server was restarted or closed the connection itself, see above. "
             "The game signs in again by itself",
-            who=connection.who if connection else Who(address=_text(address)),
+            who=connection.who if connection else Who(address=address_text(*address)),
             vport=packet.source.port,
             kind=packet.type.name,
         )
@@ -601,10 +601,6 @@ class Transport:
                         attempt=packet.attempts,
                     )
                 self._send(connection, again)
-
-
-def _text(address: Address) -> str:
-    return f"{address[0]}:{address[1]}"
 
 
 @contextmanager
