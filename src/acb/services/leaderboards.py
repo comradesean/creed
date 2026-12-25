@@ -23,9 +23,15 @@ from acb.messages.player_stats import (
 )
 from acb.rmc import Reply, Request
 from acb.services.caller import Caller
-from acb.services.dispatcher import ACCESS_DENIED, CallRefused, Service, handles
+from acb.services.dispatcher import (
+    ACCESS_DENIED,
+    CallRefused,
+    Service,
+    handles,
+    log_storage_failed,
+)
 from acb.services.stat_parts import stat_part
-from acb.storage import Leaderboards, Standing, board_columns
+from acb.storage import Leaderboards, Standing, StorageError, board_columns
 
 _log = EventLog("statistics")
 
@@ -36,12 +42,13 @@ _MOST_NAMES = 256
 _HIGHEST_PART = 255  # one byte in the reply
 
 _PAGE = 10  # the rows that the screen shows at once
-_ABOVE = 10  # the ranks above the player that the ME button gets, as the game's own requests do
+_ABOVE = 10  # the least ranks above the player for the ME button, as in the game's own requests
 _ADDED_BY_ME = 20  # what the ME button adds to the size of its page: mp 01.05 0x265508
 
 
 class LeaderboardsService(Service):
-    # For an error the game says that the server is not available. An empty list is safe.
+    # For an error the game says that the server is not available. An empty list is safe,
+    # but not for the ME button: see `for_player`.
     if_storage_fails: ClassVar[Mapping[type[Request], Reply]] = {
         ReadLeaderboardByRange: ReadLeaderboardByRangeReply(),
         ReadLeaderboardForPlayer: ReadLeaderboardForPlayerReply(),
@@ -69,7 +76,14 @@ class LeaderboardsService(Service):
         """The player's own row, which every screen asks for first, or the ME button."""
         _refuse_more(request.count, _MOST_ROWS)
         name = request.player_name
-        board = self._board(request.board)
+        try:
+            board = self._board(request.board)
+        except StorageError as error:
+            if request.count <= 1:
+                raise
+            # The ME button waits for ever if it gets less than a page.
+            log_storage_failed(type(request).__name__, caller, error)
+            board = []
         own = next((standing for standing in board if standing.name == name), None)
         if request.count > 1:
             rank = own.rank if own else len(board) + 1
@@ -120,14 +134,18 @@ def _refuse_more(number: int, most: int) -> None:
         raise CallRefused(ACCESS_DENIED)
 
 
+def _start_of_page(rank: int, page: int) -> int:
+    return (rank - 1) // page * page + 1
+
+
 def _end_of_page(rank: int, page: int) -> int:
-    return (rank - 1) // page * page + page
+    return _start_of_page(rank, page) + page - 1
 
 
 def _around(
     board: Sequence[Standing], rank: int, name: str, request: ReadLeaderboardForPlayer
 ) -> list[Standing]:
-    """What the ME button needs: the player's row, and all ranks to the end of their page.
+    """What the ME button needs: the player's row, and all ranks of their page.
 
     Where the board ends before that, rows of zeros without a name follow. A player who is not on
     the board gets the first of them, with the name: the game looks for it.
@@ -136,7 +154,8 @@ def _around(
     if page <= 0:
         page = _PAGE
     total = len(board)
-    start = max(rank - _ABOVE, 1)
+    # A page of more than 11 rows can begin further up.
+    start = max(min(rank - _ABOVE, _start_of_page(rank, page)), 1)
     end = max(min(start + request.count - 1, total), _end_of_page(rank, page))
     zeros = dict.fromkeys(board_columns(request.board.part), 0)
     padding = [

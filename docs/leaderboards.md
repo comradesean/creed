@@ -281,8 +281,9 @@ the RMC layer goes silent, which is exactly the observed hang.
 So the serve after step 3 must hit the cache, which pins what the reply had to be:
 
 - **Row 0's rank must be at or above the player's page start.** The client's own convention —
-  its by-range window pads 10 up — keeps `rank − 10` safe, since a page start is never more than
-  `pageSize − 1` below the rank.
+  its by-range window pads 10 up — keeps `rank − 10` safe for a page of up to 11 rows, since a page
+  start is never more than `pageSize − 1` below the rank. For a larger page, which was never seen,
+  the window has to begin at the page start if that is further up.
 - **The window must reach the player's page end**: `+148 >= pageStart + pageSize − 1`, and +148
   can never exceed `rank0 + rows − 1` nor the trailing `u32`. On a board with fewer rows than one
   page — or a player on a partial last page — **no truthful reply satisfies this**. The retail
@@ -295,11 +296,11 @@ So the serve after step 3 must hit the cache, which pins what the reply had to b
   terminate.
 
 What this server therefore serves for method 5 with `count > 1`: a contiguous window from
-`max(1, rank−10)`, real rows to the board's end, then **blank placeholder rows** (empty name,
-principal 0, every column part present and zero) through the player's page end when the board
-falls short, under a trailing `u32` raised to the window's last rank. A player not on the board is
-seated in a named placeholder at rank total+1. The placeholders draw as blank rows below the real
-board until the next real fetch replaces them; that is the client's requirement, not a choice. The
+`max(1, min(rank−10, pageStart))`, real rows to the board's end, then **blank placeholder
+rows** (empty name, principal 0, every column part present and zero) through the player's page end
+when the board falls short, under a trailing `u32` raised to the window's last rank. A player not on
+the board is seated in a named placeholder at rank total+1. The placeholders draw as blank rows below
+the real board until the next real fetch replaces them; that is the client's requirement, not a choice. The
 page size behind the count is `count − 20` (established for the observed 30); a count of 2–20
 never leaves this build, and 10 is inferred for that shape.
 
@@ -486,15 +487,15 @@ are followed exactly. The choices the evidence did not force are these:
   window's last rank when the board is smaller, and on method 6 it is the row count rounded up to its
   page's end.
 - **Method 5 with `count > 1` is served as the padded scroll-to-me window** specified under "The
-  ME button": from ten ranks above the player, through their page's end, blank placeholder rows
-  past the board's true bottom, and a named placeholder seat for a player not on the board. That
-  holds for a board with nobody on it too.
+  ME button": from ten ranks above the player, or the start of their page if that is higher up,
+  through their page's end, blank placeholder rows past the board's true bottom, and a named
+  placeholder seat for a player not on the board. That holds for a board with nobody on it too.
 - **An empty board is a success reply**, per "An empty board is safe to ship": no data, an unknown
   player in method 5 with `count` 1 and unknown names in method 6 never give an RMC error. Unknown
   names get no element rather than an invented one.
-- **If the database fails, every method answers with an empty list and a total of 0**, the ME button
-  too, where the Go server sent its padded window. That the ME screen draws then is inferred from the
-  completion's empty path (`0x27722c`), and has not been seen.
+- **If the database fails, the board counts as empty**: an empty list and a total of 0, but for the ME
+  button the padded window of an empty board, as in the Go server. With too few rows that screen
+  waits for ever.
 - **Each row carries every part its board's screen fetches** (see "The screen fetches three parts per
   row"), placeholder rows included, with unrecorded parts served as zero and derived parts recomputed
   like the ranked ones. A part outside the table names a board this client does not have; it is served

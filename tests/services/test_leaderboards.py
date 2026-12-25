@@ -225,6 +225,8 @@ def test_me_on_an_empty_board(lobby: Lobby) -> None:
         (12, 12, 20, 2, 20, 20),  # a page of 10, as the count tells none
         (45, 27, 2, 17, 30, 45),
         (3, 1, 256, 1, 236, 236),
+        (45, 20, 40, 1, 40, 45),  # a page of 20, which begins more than 10 ranks above
+        (45, 32, 32, 22, 45, 45),  # a page of 12, which begins less than 10 ranks above
     ],
 )
 def test_the_window_of_me(
@@ -237,6 +239,18 @@ def test_the_window_of_me(
     assert names(rows) == [
         f"testplayer{rank}" if rank <= known else "" for rank in range(first, last + 1)
     ]
+
+
+def test_a_page_of_up_to_11_rows_begins_within_10_ranks(lobby: Lobby) -> None:
+    """So the window begins 10 ranks above the player, as it did on the console."""
+    fill(lobby, 60)
+    for count in range(2, 32):
+        page = count - 20 if count > 20 else 10
+        for rank in range(1, 61):
+            start = max(rank - 10, 1)
+            end = max(min(start + count - 1, 60), (rank - 1) // page * page + page)
+            rows, total = for_player(lobby, f"testplayer{rank}", count)
+            assert (ranks(rows), total) == (list(range(start, end + 1)), max(60, end))
 
 
 # By names
@@ -289,7 +303,6 @@ def test_failing_storage_gives_an_empty_list(
     lobby.database.close()
     assert by_range(lobby, 1, 20) == ([], 0)
     assert for_player(lobby, "testplayer1", 1) == ([], 0)
-    assert for_player(lobby, "testplayer1", 30) == ([], 0)
     assert by_names(lobby, "testplayer1") == ([], 0)
     failed = caught(caplog, "server.storage_failed")
     assert [event.fields["call"] for event in failed] == [
@@ -298,6 +311,28 @@ def test_failing_storage_gives_an_empty_list(
         "ReadLeaderboardByNames",
     ]
     assert {r.levelno for r in caplog.records} == {logging.ERROR}
+
+
+def test_me_with_failing_storage_gets_the_page_of_an_empty_board(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An empty list could leave the screen waiting for ever."""
+
+    def shape(answer: Answer) -> list[object]:
+        rows, total = answer
+        return [total, names(rows), ranks(rows), [values(row) for row in rows]]
+
+    empty = shape(for_player(lobby, "testplayer1", 30))
+    fill(lobby, 3)
+    lobby.database.close()
+    assert not caplog.records
+    failed = shape(for_player(lobby, "testplayer1", 30))
+    assert failed == empty
+    zeros = {2: 0, 1: 0, 3: 0}
+    assert failed == [10, ["testplayer1", *[""] * 9], list(range(1, 11)), [zeros] * 10]
+    [event] = caught(caplog, "server.storage_failed")
+    assert event.who == lobby.host.caller.who
+    assert event.fields["call"] == "ReadLeaderboardForPlayer"
 
 
 @pytest.mark.parametrize(
