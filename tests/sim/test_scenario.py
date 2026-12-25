@@ -28,6 +28,7 @@ from acb.sim.scenario import (
     make_progress,
     read_progress,
     report_action,
+    report_match,
     signed_in,
 )
 from acb.storage import Database
@@ -102,26 +103,39 @@ def run(test: Callable[[], Awaitable[None]]) -> None:
     asyncio.run(limited())
 
 
+def bindings(server: App) -> int:
+    """How many players this run of the server has bound to a PSN account."""
+    events = [entry["event"] for entry in entries(server.run_folder)]
+    return events.count("player.psn_account_bound")
+
+
 def test_progress_survives_a_restart(config: Config) -> None:
-    # The other player is the older one, and so would be ahead of an equal.
+    # The scores are totals, 450 and 500. If the server added them to the ones before, it would have
+    # 850 and 800, and the other player would be ahead.
     earned = Progress(
         principal=65537,
         username="testplayer1",
-        experience=1250,
+        experience=1350,
         actions=frozenset({ACTION}),
         rank=1,
     )
-    kept = 10 + AWARD, ("RPCN", "1001") if config.ticket_trust == "enforce" else None
+    strict = config.ticket_trust == "enforce"
+    kept = 10 + AWARD, ("RPCN", "1001") if strict else None
+
+    async def play_other(player: Player) -> None:
+        await make_progress(player, OTHER, 100, 400, ACTION)
+        await report_match(player, 50, 50)
+
+    async def play(player: Player) -> Progress:
+        await make_progress(player, FORM, 250, 300, ACTION)
+        await report_match(player, 100, 200)
+        return await read_progress(player)
 
     async def before() -> None:
         async with App(config) as server:
-            await visit(
-                server, OTHER, 1, lambda player: make_progress(player, OTHER, 100, 400, ACTION)
-            )
-            made = await visit(
-                server, FORM, 2, lambda player: make_progress(player, FORM, 250, 500, ACTION)
-            )
-            assert made == earned
+            await visit(server, OTHER, 1, play_other)
+            assert await visit(server, FORM, 2, play) == earned
+            assert bindings(server) == (2 if strict else 0)
 
     async def after() -> None:
         async with App(config) as server:
@@ -130,9 +144,11 @@ def test_progress_survives_a_restart(config: Config) -> None:
             await visit(server, FORM, 4, lambda player: report_action(player, ACTION))
             assert await visit(server, FORM, 5, read_progress) == earned
             other = await visit(server, OTHER, 6, read_progress)
-            assert (other.principal, other.experience, other.rank) == (65536, 1100, 2)
+            assert (other.principal, other.experience, other.rank) == (65536, 1150, 2)
             [started] = [e for e in entries(server.run_folder) if e["event"] == "server.started"]
             assert started["players"] == 2
+            # A lost binding would be made again by the next ticket, and look as if it had stayed.
+            assert bindings(server) == 0
 
     run(before)
     assert stored(config, 65537) == kept

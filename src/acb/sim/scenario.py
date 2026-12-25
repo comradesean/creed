@@ -271,19 +271,22 @@ async def make_progress(
         codes = [problem.code for problem in made.problems]
         raise ScenarioFailed(f"CreateAccount: refused with the problems {codes}")
     player.report("CreateAccount: made")
+    await report_match(player, experience, score)
+    await report_action(player, action)
+    return await read_progress(player)
+
+
+async def report_match(player: Player, experience: int, score: int) -> None:
+    """The result of a match that earned this much."""
     before = await _total(player, _EXPERIENCE)
     # As the game does: what the match earned, and the new total of the rest.
     total = await _total(player, _SCORE) + score
     result = [_submitted(_EXPERIENCE, experience, _ADD), _submitted(_SCORE, total, _REPLACE)]
     await player.ask(SendPlayerStats(statistics=result), SendPlayerStatsReply)
     player.report(f"SendPlayerStats: {experience} experience after {before}")
-    await report_action(player, action)
-    progress = await read_progress(player)
-    if progress.experience != before + experience:
-        raise ScenarioFailed(
-            f"ReadPlayerStats: {progress.experience} experience, not {before + experience}"
-        )
-    return progress
+    now = await _total(player, _EXPERIENCE)
+    if now != before + experience:
+        raise ScenarioFailed(f"ReadPlayerStats: {now} experience, not {before + experience}")
 
 
 async def report_action(player: Player, action: str) -> None:
