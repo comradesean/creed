@@ -114,11 +114,17 @@ def news_file(config: Config) -> tuple[NewsFile, list[str]]:
         raise StartError(f"server.assets: {path}: {_reason(error)}") from error
 
 
+def psn_keys_folder(config: Config) -> Path | None:
+    """Where the keys of Sony lie that `ticket_checker` reads."""
+    return None if config.data is None else config.data / "psn_keys"
+
+
 def ticket_checker(config: Config) -> TicketChecker:
     rpcn_key = config.assets / "ticket_public.pem"
-    psn_keys = None if config.data is None else config.data / "psn_keys"
     try:
-        return TicketChecker(Trust(config.ticket_trust), rpcn_key, psn_keys, config.titles)
+        return TicketChecker(
+            Trust(config.ticket_trust), rpcn_key, psn_keys_folder(config), config.titles
+        )
     except BadTicket as error:
         raise StartError(f"server.ticket_trust: {error}") from error
 

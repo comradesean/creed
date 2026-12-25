@@ -34,6 +34,7 @@ from server_log import ALL_IN_FILE, caught, entries
 from server_log import log_text as events
 
 from acb import app
+from acb.__main__ import main
 from acb.app import App, StartError
 from acb.builds import v1_00
 from acb.capture import Direction, Replay, read_capture
@@ -439,6 +440,34 @@ def test_a_psn_key_lies_beside_the_database(config: Config) -> None:
             await asyncio.to_thread(play, server.secure_port, login)
 
     run(test)
+
+
+def test_the_key_from_a_recording_lets_a_playstation_in(config: Config, tmp_path: Path) -> None:
+    (config.assets / "ticket_public.pem").write_bytes(rpcn_key().pem)
+    key = psn_key()
+    folders = []
+
+    def play(port: int, login: LoginReply, times: int) -> None:
+        for serial in range(times):
+            player = Player(port)
+            with player.socket:
+                player.connect(challenge(login))
+                genuine = AnyValue("SonyNPTicket", psn_ticket(key, serial=serial))
+                player.call(RegisterEx(urls=[], login_data=genuine), RegisterExReply)
+
+    async def test(config: Config, times: int) -> None:
+        async with App(config) as server:
+            folders.append(server.run_folder)
+            login = await asyncio.to_thread(sign_in, server.login_port)
+            await asyncio.to_thread(play, server.secure_port, login, times)
+
+    run(lambda: test(replace(config, traffic_log=True), 2))
+    settings = tmp_path / "acb.toml"
+    settings.write_text("[server]\ndata = 'data'\n", encoding="utf-8")
+    main(["psn-key", "--config", str(settings), str(folders[0] / "traffic.acbcap")])
+    run(lambda: test(replace(config, ticket_trust="enforce"), 1))
+    [checked] = [e for e in entries(folders[1]) if e["event"] == "player.psn_ticket_checked"]
+    assert (checked["signature"], checked["admitted"]) == ("valid", True)
 
 
 def test_the_app_keeps_players_between_two_runs(config: Config) -> None:

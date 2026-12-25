@@ -10,7 +10,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from acb.capture import TrafficLog
 from acb.formats.ecdsa import SECP192R1, SECP224K1, Curve, write_public_key
+from acb.messages.secure import RegisterEx
+from acb.prudp import Flag, PacketType, VPort, encode_packet
+from acb.rmc import RequestEnvelope
+from acb.wire import AnyValue
 
 EXPIRES_MS = 1_900_000_000_500  # in 2030
 
@@ -82,9 +87,10 @@ def body_fields(
     account: int = 1234,
     expires_ms: int = EXPIRES_MS,
     title: str = TITLE,
+    serial: int = 1,
 ) -> list[bytes]:
     return [
-        tlv(8, b"1".ljust(20, b"\0")),  # serial
+        tlv(8, str(serial).encode().ljust(20, b"\0")),
         tlv(1, struct.pack(">I", 0x100)),  # issuer identifier
         tlv(7, struct.pack(">Q", max(0, expires_ms - 900_000))),
         tlv(7, struct.pack(">Q", expires_ms)),
@@ -131,11 +137,16 @@ def rpcn_ticket(
 
 
 def psn_ticket(
-    key: Key, name: str = "testplayer1", account: int = 1234, *, issuer: bytes = PSN_ISSUER
+    key: Key,
+    name: str = "testplayer1",
+    account: int = 1234,
+    *,
+    issuer: bytes = PSN_ISSUER,
+    serial: int = 1,
 ) -> bytes:
     """A ticket as Sony signs it: over all that is before the signature, whose field always has
     56 bytes."""
-    body = body_section(body_fields(name.encode(), account))
+    body = body_section(body_fields(name.encode(), account, serial=serial))
     while True:
         unsigned = ticket_of(body, footer_section(issuer, bytes(56)))[:-56]
         signature = der(*key.sign(unsigned))
@@ -148,3 +159,24 @@ def write_keys(folder: Path, issuer: str, key: Key) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{issuer}.pem").write_bytes(key.pem)
     return folder
+
+
+def record(path: Path, *logins: bytes, class_name: str = "SonyNPTicket") -> Path:
+    """A recording in which each of `logins` registers, on a connection of its own."""
+    bodies = [RegisterEx(urls=[], login_data=AnyValue(class_name, login)) for login in logins]
+    return record_bodies(path, *(body.encode() for body in bodies))
+
+
+def record_bodies(path: Path, *bodies: bytes) -> Path:
+    """The same, with the whole body of each registration."""
+    source, dest = VPort(3, 15), VPort(3, 1)
+    recording = TrafficLog(path)
+    for number, body in enumerate(bodies):
+        call = RequestEnvelope(RegisterEx.protocol, 1, RegisterEx.method, body).encode()
+        syn = encode_packet(source, dest, PacketType.SYN, Flag.NEED_ACK | Flag.HAS_SIZE)
+        flags = Flag.RELIABLE | Flag.NEED_ACK | Flag.HAS_SIZE
+        data = encode_packet(source, dest, PacketType.DATA, flags, sequence=1, payload=call)
+        for packet in syn, data:
+            recording.record(True, ("192.0.2.7", 3074 + number), packet)
+    recording.close()
+    return path

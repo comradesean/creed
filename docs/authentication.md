@@ -283,13 +283,40 @@ Sources: Project Lighthouse's
 [NPTicket](https://github.com/LittleBigRefresh/NPTicket).
 
 **For this game that is expected, not shown.** No project we found publishes its key, and we have no
-ticket of Sony's for it.
+ticket of Sony's for it. The command below computes the key as soon as there are two.
 
 The server looks for Sony's keys in the folder `psn_keys` in that of `server.data`, when it starts: one
 file `<issuer>.pem` for each, with the issuer in lower-case hex as above. An issuer has exactly one such
 name. Only if its bytes are letters and digits that do not read as hex, as in `RPCN`, it is that text
 instead. A key file there that cannot be used stops the start, also one whose name no ticket could have,
 such as `719F1D4A.pem` or `719f1d4a.PEM`.
+
+#### Finding the key for this game
+
+`python -m acb psn-key` computes it from two recorded tickets. It is a public key: it can check tickets, not
+make them. **This needs the real game** and has only been tried with invented tickets and keys:
+
+1. You need a real PS3 that is signed in to Sony's PSN and plays on your server. RPCS3 will not do: its
+   tickets are RPCN's. Let nobody else play meanwhile. The server will later believe whoever made these
+   tickets, and somebody else could register with two that they signed themselves.
+2. Set `traffic_log = true` under `[server]` in `acb.toml` and restart the server.
+3. Start the game, open multiplayer up to its menu, and quit the game. Then do it once more: one ticket gives
+   two candidates, and only a second, different one tells which is the key. It does not matter if the server
+   refuses the player, as `enforce` does without the key: the ticket is recorded all the same.
+4. Give the command the recording, or several if the server was restarted in between:
+
+   ```
+   .venv\Scripts\python -m acb psn-key runs\<start>\traffic.acbcap
+   ```
+
+   It writes `<issuer>.pem` into `psn_keys` and says so. It never replaces a file that holds something else.
+5. Restart the server with `ticket_trust` at `log`, and see `python -m acb check`. When the PS3 comes again, the
+   log should have `player.psn_ticket_checked` with `valid`.
+6. Set `traffic_log` back to `false`. Keep the recordings to yourself: they hold tickets and passwords.
+
+The command prints counts and issuers, but no name, account or ticket. If it says that the tickets are **not
+signed as expected**, no single key signed them all: Sony may sign this game's tickets in another way than
+above, or one of the tickets is forged or damaged.
 
 ### Strict mode
 

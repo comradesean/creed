@@ -34,6 +34,7 @@ installing the package ([below](#the-python-package)), from the repository folde
 .venv\Scripts\python -m acb simulate   # takes a simulated player to the menu, losing 20 % of datagrams
 .venv\Scripts\python -m acb simulate --players 2   # two simulated players share a match, a third looks on
 .venv\Scripts\python -m acb logs       # shows the log of the newest run; --follow goes on with new events
+.venv\Scripts\python -m acb psn-key RECORDING   # finds the key that checks the tickets of real PS3s
 ```
 
 **The log.** The server says what it does in named events, in its window and in a file.

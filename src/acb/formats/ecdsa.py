@@ -106,7 +106,7 @@ class Curve:
 
     def verify(self, key: tuple[int, int], digest: bytes, signature: bytes) -> bool:
         """Whether `signature`, two integers in DER, signs `digest`. It never raises."""
-        parsed = _parse_signature(signature)
+        parsed = parse_signature(signature)
         if parsed is None or not self.on_curve(key):
             return False
         r, s = parsed
@@ -191,7 +191,8 @@ def _key_prefix(curve: Curve) -> bytes:
     return bytes([_SEQUENCE, len(algorithm) + 2 + point]) + start
 
 
-def _parse_signature(signature: bytes) -> tuple[int, int] | None:
+def parse_signature(signature: bytes) -> tuple[int, int] | None:
+    """r and s of a signature in DER, in any range. `None` for anything else."""
     content = _element(signature, _SEQUENCE)
     if content is None or content[1]:
         return None

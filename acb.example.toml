@@ -33,8 +33,9 @@ traffic_log = false
 #   a valid ticket for a name gets what is stored under it.
 # "enforce": only who has a valid, fresh ticket for the name gets in. That is known for RPCS3 with
 #   RPCN. For a PlayStation the server needs the key that Sony signs this game's tickets with, in
-#   the folder psn_keys in `data`. Without it, players with a PlayStation cannot play. The clock
-#   of this PC must be right, as a ticket is valid for 15 minutes.
+#   the folder psn_keys in `data`. Without it, players with a PlayStation cannot play. The command
+#   python -m acb psn-key finds it, see docs/authentication.md, "Finding the key for this game". The
+#   clock of this PC must be right, as a ticket is valid for 15 minutes.
 ticket_trust = "off"
 # The games whose PSN tickets count with "log" and "enforce", by service ID, at least one. The
 # default is the American edition, the only one we have seen. If another edition has another ID, the

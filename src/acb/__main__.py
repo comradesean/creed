@@ -5,19 +5,25 @@ import asyncio
 import io
 import os
 import sys
+from collections import Counter, defaultdict
+from collections.abc import Sequence
 from ipaddress import AddressValueError, IPv4Address
 from pathlib import Path
 from typing import TextIO
 
 from acb import docs, evidence
-from acb.app import StartError, serve
+from acb.app import StartError, psn_keys_folder, serve
 from acb.builds import v1_00
-from acb.capture import Call, Direction, Replay, read_capture
+from acb.capture import Call, Cause, Direction, Replay, read_capture
 from acb.check import ERROR, check
 from acb.config import ConfigError, load_config
+from acb.formats.npticket import RPCN, BadTicket, NpTicket, psn_key_file
+from acb.formats.psn_key import NoKey, different, find_key, store_key
 from acb.log import AREAS, LEVELS, Filter, NothingToShow, OutputClosed, show
+from acb.messages.secure import RegisterEx
 from acb.rmc import ErrorEnvelope, Protocol, ReplyEnvelope, RequestEnvelope
 from acb.sim import ScenarioFailed, ServerAddress, simulate
+from acb.wire import DecodeError
 
 
 def _number(text: str) -> int:
@@ -141,6 +147,117 @@ def _discard(output: TextIO) -> None:
     os.close(nowhere)
 
 
+def _registered_tickets(recordings: Sequence[Path]) -> list[NpTicket]:
+    """The tickets of Sony in the recordings. It prints how many registrations there were, and
+    why the others do not count. Nothing that a registration says is shown."""
+    tickets = []
+    found: Counter[str] = Counter()
+    opened = unread = 0
+    for path in recordings:
+        try:
+            capture = read_capture(path)
+        except OSError as error:
+            print(f"{path}: {error.strerror}", file=sys.stderr)
+            continue
+        opened += 1
+        if capture.problem:
+            print(capture.problem, file=sys.stderr)
+        replay = Replay(capture.records)
+        for call in replay:
+            request = call.envelope
+            if (
+                call.direction != Direction.INBOUND
+                or not isinstance(request, RequestEnvelope)
+                or (request.protocol, request.method) != (RegisterEx.protocol, RegisterEx.method)
+            ):
+                continue
+            try:
+                login = RegisterEx.decode(request.body).login_data
+                if login.class_name != "SonyNPTicket":
+                    found["without a PSN ticket"] += 1
+                    continue
+                ticket = NpTicket.from_login_data(login.contents)
+            except (DecodeError, BadTicket):
+                found["that cannot be read"] += 1
+                continue
+            if ticket.issuer == RPCN:
+                found["with a ticket of RPCN, skipped: its key is known"] += 1
+            elif not ticket.issuer:
+                found["with a ticket that nobody signed"] += 1
+            else:
+                found["with a ticket of another issuer"] += 1
+                tickets.append(ticket)
+        unread += sum(problem.cause != Cause.BAD_CHECKSUM for problem in replay.problems)
+    print(f"{_count(opened, 'recording')} with {_count(found.total(), 'registration')}")
+    for what, times in found.items():
+        print(f"  {times} {what}")
+    if unread:
+        print(f"  {_count(unread, 'other piece')} of traffic could not be read")
+    return tickets
+
+
+def _count(number: int, what: str) -> str:
+    return f"{number} {what}" if number == 1 else f"{number} {what}s"
+
+
+def _find_key(folder: Path, issuer: str, tickets: Sequence[NpTicket]) -> bool:
+    """Writes the key of one issuer, and says so. False if it was there already."""
+    registrations = _count(len(tickets), "registration")
+    try:
+        file = psn_key_file(folder, issuer)
+    except ValueError:
+        # Its name is not shown: it is not the number of a key.
+        raise NoKey(f"the issuer of {registrations} cannot have a key here") from None
+    count = len(different(tickets))
+    print(f"issuer {issuer}: {registrations}, {_count(count, 'different ticket')}")
+    if count < 2:
+        raise NoKey(
+            "two different tickets are needed: start the game once more with traffic_log = true, "
+            "and give both recordings"
+        )
+    key = find_key(tickets)
+    if key is None:
+        raise NoKey("these tickets are not signed as expected, so no key was found")
+    try:
+        new = store_key(file, key)
+    except OSError as error:
+        raise NoKey(f"{file} was not written: {error.strerror}") from None
+    print(f"the key is now in {file}" if new else f"the key is already there: {file}")
+    return new
+
+
+def _psn_key(settings: Path | None, recordings: Sequence[Path]) -> None:
+    try:
+        folder = psn_keys_folder(load_config(settings))
+    except ConfigError as error:
+        sys.exit(f"error: {error}")
+    assert folder is not None  # settings from a file, and the defaults, always have one
+    by_issuer: defaultdict[str, list[NpTicket]] = defaultdict(list)
+    for ticket in _registered_tickets(recordings):
+        by_issuer[ticket.issuer].append(ticket)
+    failed = not by_issuer
+    if failed:
+        print(
+            f"{ERROR}no ticket of Sony's PSN was found. It takes a real PS3 that is signed in to "
+            "PSN, and two starts of the game with traffic_log = true"
+        )
+    wrote = False
+    for issuer, tickets in by_issuer.items():
+        try:
+            wrote |= _find_key(folder, issuer, tickets)
+        except NoKey as error:
+            print(f"{ERROR}{error}")
+            failed = True
+    if wrote:
+        print(
+            "The server will believe whoever made these tickets. Keep a key only if nobody but "
+            "your own console played in the recordings.\n"
+            "Next: restart the server. python -m acb check says whether it can start."
+        )
+    if failed:
+        sys.exit(1)
+
+
 def _simulate(server: ServerAddress | None, loss: float, seed: int, players: int) -> None:
     try:
         asyncio.run(simulate(server, loss, seed, print, players=players))
@@ -245,6 +362,22 @@ def main(argv: list[str] | None = None) -> None:
     decode.add_argument("file", type=Path)
     decode.add_argument("--protocol", type=_number, help="only this protocol number")
     decode.add_argument("--method", type=_number, help="only this method number")
+    finder = commands.add_parser(
+        "psn-key",
+        parents=[settings],
+        help="find the key that checks the PSN tickets of real PS3s, from two recorded tickets",
+        description="Compute the public key that Sony signs this game's tickets with, and write it "
+        "to psn_keys in the folder of server.data. It takes the recordings of two starts of the "
+        "game on your own PS3, signed in to PSN. The key can check tickets, not make them. Exit 1 "
+        "if a key is missing afterwards. This prints no name and no ticket.",
+    )
+    finder.add_argument(
+        "recordings",
+        type=Path,
+        nargs="+",
+        metavar="RECORDING",
+        help="a traffic.acbcap, which a run of the server has with traffic_log = true",
+    )
     reference = commands.add_parser("docs", help="write the protocol reference from the classes")
     reference.add_argument("--check", action="store_true", help="exit 1 if it is out of date")
     arguments = parser.parse_args(argv)
@@ -265,6 +398,8 @@ def main(argv: list[str] | None = None) -> None:
                 level=LEVELS[arguments.level],
             )
             _logs(arguments.config, arguments.run or "", wanted, arguments.follow)
+        case "psn-key":
+            _psn_key(arguments.config, arguments.recordings)
         case "docs":
             _docs(arguments.check)
         case _:

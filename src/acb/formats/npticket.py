@@ -48,7 +48,8 @@ _ONLINE_ID = 5
 _SERVICE_ID = 8
 _WRAPPER = struct.Struct("<IIH")
 _ENTRY = struct.Struct(">HH")
-_RPCN = "RPCN"
+#: The issuer of the tickets of RPCN.
+RPCN = "RPCN"
 _KEY_SUFFIX = ".pem"
 #: What the file of a key may be called, before the suffix.
 _KEY_NAME = re.compile(r"[A-Za-z0-9]{1,16}")
@@ -198,6 +199,18 @@ def _moment(content: bytes) -> datetime | None:
         raise BadTicket("expiry time is out of range") from None
 
 
+def psn_signature(ticket: NpTicket) -> tuple[bytes, bytes]:
+    """The digest that Sony signs, and the signature in DER."""
+    return hashlib.sha1(ticket.whole).digest(), _without_padding(ticket.signature)
+
+
+def psn_key_file(folder: Path, issuer: str) -> Path:
+    """Where the key of an issuer belongs. `ValueError` for one that cannot have a key here."""
+    file = folder / f"{issuer}{_KEY_SUFFIX}"
+    _check_name(file)
+    return file
+
+
 class TicketChecker:
     """Checks signatures against RPCN's published key, `ticket_public.pem`, and against the keys
     in the folder `psn_keys`, each in `<issuer>.pem`. Without that folder there are none. `titles`
@@ -230,22 +243,21 @@ class TicketChecker:
     @property
     def issuers(self) -> list[str]:
         """Those whose signatures can be checked."""
-        return [] if self.trust is Trust.OFF else [_RPCN, *self._psn_keys]
+        return [] if self.trust is Trust.OFF else [RPCN, *self._psn_keys]
 
     def check(self, ticket: NpTicket) -> Signature:
         if self.trust is Trust.OFF:
             return Signature.UNCHECKED
         if not ticket.issuer:
             return Signature.UNSIGNED
-        if ticket.issuer == _RPCN:
+        if ticket.issuer == RPCN:
             digest = hashlib.sha224(ticket.signed_bytes).digest()
             valid = SECP224K1.verify(self._rpcn_key, digest, ticket.signature)
         else:
             key = self._psn_keys.get(ticket.issuer)
             if key is None:
                 return Signature.FOREIGN_ISSUER
-            digest = hashlib.sha1(ticket.whole).digest()
-            valid = SECP192R1.verify(key, digest, _without_padding(ticket.signature))
+            valid = SECP192R1.verify(key, *psn_signature(ticket))
         return Signature.VALID if valid else Signature.INVALID
 
     def is_for_the_game(self, ticket: NpTicket) -> bool:
@@ -275,7 +287,7 @@ def _check_name(file: Path) -> None:
     """Refuses a file whose key would never be used, as no ticket has an issuer of that name."""
     name = file.stem
     issuer = _issuer(bytes.fromhex(name)) if _HEX.fullmatch(name) else name
-    if not _KEY_NAME.fullmatch(name) or not issuer or _RPCN in (name, issuer):
+    if not _KEY_NAME.fullmatch(name) or not issuer or RPCN in (name, issuer):
         raise ValueError(
             "the name must be the issuer in 1 to 16 letters and digits, or its bytes in "
             "lower-case hex if it has others, and not RPCN"

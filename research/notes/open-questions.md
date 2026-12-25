@@ -80,6 +80,12 @@ a class. The overlay may have some: see the first row.
 | Does the game read the identity in our `LookupSceNpIds` (`0x53` 1) reply rightly? | It was answered in [live test 1](live-test-1.md) and the game went on to the menu. Whether the name was shown rightly everywhere was not noted | Live test 2: your own name and that of the other player, wherever they are shown |
 | Are 10 attempts, about 3 s, enough before a packet is given up? | The slowest acknowledgement of a fragment in the captures took 2.5 s ([measurements](2026-12-24-transport-measurements.md)). Nothing was given up in [live test 1](live-test-1.md), with RPCS3 on the PC of the server | Live test 2, with a second PC: count `given up` in the closing lines, which `python -m acb logs --event connection.closed` lists |
 
+## Tickets of real consoles
+
+| Question | Tried | Live test and what to look for |
+|---|---|---|
+| Does Sony sign this game's tickets with ECDSA on secp192r1 over SHA-1, and with which key? | Other projects found that for other games ([Sony's signature](../../docs/authentication.md#sonys-signature)). We have no ticket of Sony's, and found no published key for this game. `python -m acb psn-key` was tried with invented tickets only | A real PS3 signed in to Sony's PSN, `traffic_log = true`, and two starts of the game up to the multiplayer menu. Then `psn-key` with the recording ([the steps](../../docs/authentication.md#finding-the-key-for-this-game)). "The key is now in" settles it, and the issuer should be four bytes in hex. "Not signed as expected" means another curve, digest or range of bytes. If both starts bring "1 different ticket", the console kept its ticket: sign out of PSN and in again |
+
 ## The new server in a match
 
 [live-test-2.md](live-test-2.md) has the steps.
