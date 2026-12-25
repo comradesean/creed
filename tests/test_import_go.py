@@ -6,6 +6,7 @@ import hashlib
 import re
 import shutil
 import sqlite3
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import replace
@@ -784,6 +785,37 @@ def test_a_file_that_comes_while_it_copies(old: Old, monkeypatch: pytest.MonkeyP
     monkeypatch.setattr("acb.import_go.shutil.copyfile", copy_and_change)
     with pytest.raises(ImportFailed, match="[Ss]top the old server"):
         old.run()
+
+
+@pytest.mark.parametrize("ending", ["", "-shm"])
+def test_an_old_file_that_cannot_be_read(
+    old: Old, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    """Windows refuses to read what another program has locked, and names no file."""
+    old.write()
+    digest = importer._digest
+
+    def fail(file: Path) -> bytes:
+        if file == Path(f"{old.file}{ending}"):
+            raise PermissionError(13, "Permission denied")
+        return digest(file)
+
+    monkeypatch.setattr(importer, "_digest", fail)
+    line = old.failure()
+    assert "Permission denied" in line
+    assert "old server may still run" in line
+    assert str(old.file) in line
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere a lock does not stop a reader")
+def test_an_old_server_in_the_middle_of_a_write(old: Old) -> None:
+    old.write()
+    with closing(sqlite3.connect(old.file, autocommit=True)) as server:
+        server.execute("BEGIN IMMEDIATE")
+        with pytest.raises(ImportFailed, match="old server may still run"):
+            old.run()
+        old.assert_nothing_is_there()
+        server.execute("ROLLBACK")
 
 
 def test_files_that_are_no_old_database(old: Old, tmp_path: Path) -> None:

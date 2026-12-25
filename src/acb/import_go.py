@@ -475,6 +475,13 @@ def _copy(source: Path, copy: Path) -> None:
         same = same and before == [_digest(each) for each in files]
     except FileNotFoundError:  # SQLite deletes those beside it when the last program closes it
         same = False
+    except PermissionError as error:
+        # So Windows says it if another program has locked a part of a file, as SQLite does while
+        # it writes.
+        raise ImportFailed(
+            f"{source} cannot be read ({error.strerror}). The old server may still run, and be in "
+            "the middle of a write. Stop it first"
+        ) from None
     if not same:
         raise ImportFailed(f"{source} changed while it was copied. Stop the old server first")
 
