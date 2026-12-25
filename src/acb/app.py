@@ -20,6 +20,7 @@ from acb.builds.all import ALL_BUILDS
 from acb.capture import RunFolder, TrafficLog
 from acb.config import Config
 from acb.formats.catalog import Catalog, load_catalog
+from acb.formats.news_file import NewsFile
 from acb.formats.npticket import BadTicket, TicketChecker, Trust
 from acb.formats.settings_archive import build_settings_archive
 from acb.game import Matchmaking, OnlinePlayer
@@ -94,6 +95,21 @@ def uplay_catalog(config: Config) -> Catalog | None:
         return load_catalog(path)
     except FileNotFoundError:
         return None
+    except (OSError, ValueError) as error:
+        raise StartError(f"server.assets: {path}: {_reason(error)}") from error
+
+
+def news_file(config: Config) -> tuple[NewsFile, list[str]]:
+    """The news of the menu, and what the owner should know about its file.
+
+    The file may come later, and an item that cannot be shown is left out. Neither is an error.
+    """
+    path = config.assets / "news.json"
+    news = NewsFile(path)
+    try:
+        return news, [f"{path}: {problem}" for problem in news.check()]
+    except FileNotFoundError:
+        return news, [f"there is no {path}, so the menu shows no news"]
     except (OSError, ValueError) as error:
         raise StartError(f"server.assets: {path}: {_reason(error)}") from error
 
@@ -255,6 +271,7 @@ class App:
             sign_up_units=config.sign_up_units,
             granted_privileges=config.granted_privileges,
             sign_in_screen=config.sign_in_screen,
+            project_legacy=str(config.project_legacy),
             # With the compiler, on one line.
             python=" ".join(sys.version.split()),
         )
@@ -290,6 +307,8 @@ class App:
                 "there is no {file}, so no Uplay action earns units",
                 file=str(catalog_file(config)),
             )
+        news, _ = news_file(config)
+        news.items()  # which logs what is wrong with the file, now and not at the first call
         tap = None
         if config.traffic_log:
             path = self.run_folder / "traffic.acbcap"
@@ -337,6 +356,8 @@ class App:
                 catalog=catalog or Catalog(),
                 sign_up_units=config.sign_up_units,
                 granted_privileges=config.granted_privileges,
+                news=news,
+                project_legacy=config.project_legacy,
             )
         )
         ports = []

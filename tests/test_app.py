@@ -105,6 +105,8 @@ def make_config(folder: Path) -> Config:
     catalog = folder / "assets" / "uplay" / "catalog.json"
     catalog.parent.mkdir()
     catalog.write_text('{"rewards": [], "actions": []}', encoding="utf-8")
+    news = folder / "assets" / "news.json"
+    news.write_text('{"version": 1, "items": []}', encoding="utf-8")
     return Config(
         login_port=0,
         secure_port=0,
@@ -1416,6 +1418,11 @@ def damaged_catalog(config: Config) -> Config:
     return config
 
 
+def damaged_news(config: Config) -> Config:
+    (config.assets / "news.json").write_text("{", encoding="utf-8")
+    return config
+
+
 def no_key(config: Config) -> Config:
     return replace(config, ticket_trust="enforce")
 
@@ -1445,6 +1452,7 @@ BROKEN = [
     (long_privacy, "server.assets", "privacy.txt"),
     (privacy_that_is_no_text, "server.assets", "privacy.txt"),
     (damaged_catalog, "server.assets", "catalog.json"),
+    (damaged_news, "server.assets", "news.json"),
     (no_key, "server.ticket_trust", "ticket_public.pem"),
     (runs_is_a_file, "server.runs", "runs"),
     (data_is_a_file, "server.data", "data"),
@@ -1476,6 +1484,26 @@ def test_without_a_catalog_the_server_starts_with_a_warning(config: Config) -> N
         [warning] = [each for each in found if each["event"] == "server.catalog_missing"]
         assert warning["level"] == "WARNING"
         assert warning["file"] == str(file)
+
+    run(test)
+
+
+def test_the_news_file_is_looked_at_when_the_server_starts(config: Config) -> None:
+    file = config.assets / "news.json"
+    file.unlink()
+
+    async def problems() -> list[dict[str, Any]]:
+        async with App(config) as server:
+            return [each for each in entries(server.run_folder) if "news" in each["event"]]
+
+    async def test() -> None:
+        [missing] = await problems()
+        assert (missing["event"], missing["level"]) == ("server.news_unusable", "WARNING")
+        assert missing["file"] == str(file)
+        file.write_text('{"version": 1, "items": [{"title": ""}]}', encoding="utf-8")
+        [bad] = await problems()
+        assert (bad["event"], bad["level"]) == ("server.news_item_left_out", "WARNING")
+        assert (bad["file"], bad["item"]) == (str(file), 1)
 
     run(test)
 

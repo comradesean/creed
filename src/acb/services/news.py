@@ -4,9 +4,11 @@ The client asks News about the channel that UbiNews named, by its id. No text he
 an empty string has crashed a console.
 """
 
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from acb.formats.news_file import NewsFile, NewsItem
 from acb.messages import Moment
 from acb.messages.common import Gathering, ParticipationPolicy
 from acb.messages.news import (
@@ -23,15 +25,19 @@ from acb.messages.news import (
     NewsRecipient,
 )
 from acb.messages.ubi_news import GetNewsChannel, GetNewsChannelReply, NewsChannel
+from acb.services.account import to_wire
 from acb.services.caller import Caller
 from acb.services.dispatcher import Service, handles
 
 _CHANNEL = NewsRecipient(id=2, recipient_type=2)  # type 2 is a gathering
-_ITEM = 1  # the id of the only item
-_TEXT = "Welcome to Ubisoft news channel"
 
 
 class NewsService(Service):
+    """The id of an item is its place in the list, from 1."""
+
+    def __init__(self, news: NewsFile) -> None:
+        self._news = news
+
     @handles(GetNewsChannel)
     def news_channel(self, request: GetNewsChannel, caller: Caller) -> GetNewsChannelReply:
         """The values are those of the PC community server."""
@@ -61,34 +67,49 @@ class NewsService(Service):
 
     @handles(GetNumberOfNews)
     def number_of_news(self, request: GetNumberOfNews, caller: Caller) -> GetNumberOfNewsReply:
-        return GetNumberOfNewsReply(count=int(request.recipient == _CHANNEL))
+        return GetNumberOfNewsReply(count=len(self._items_for(request.recipient)))
 
     @handles(GetNewsHeaders)
     def news_headers(self, request: GetNewsHeaders, caller: Caller) -> GetNewsHeadersReply:
-        wanted = request.range.offset == 0 and request.range.size > 0
-        if request.recipient != _CHANNEL or not wanted:
-            return GetNewsHeadersReply()
-        return GetNewsHeadersReply(headers=[NewsHeader(**_item(caller))])
+        start, size = request.range.offset, request.range.size
+        page = self._items_for(request.recipient)[start : start + size]
+        return GetNewsHeadersReply(
+            headers=[
+                NewsHeader(**_header(number, item, caller))
+                for number, item in enumerate(page, start + 1)
+            ]
+        )
 
     @handles(GetNewsMessages)
     def news_messages(self, request: GetNewsMessages, caller: Caller) -> GetNewsMessagesReply:
-        """An id we never gave out is left out."""
-        if _ITEM not in request.ids:
-            return GetNewsMessagesReply()
-        return GetNewsMessagesReply(messages=[NewsMessage(**_item(caller), body=_TEXT)])
+        """An id we never gave out is left out, and one that is asked for twice comes once."""
+        items = dict(enumerate(self._news.items(), 1))
+        return GetNewsMessagesReply(
+            messages=[
+                NewsMessage(
+                    **_header(number, items[number], caller), body=to_wire(items[number].body)
+                )
+                for number in dict.fromkeys(request.ids)
+                if number in items
+            ]
+        )
+
+    def _items_for(self, recipient: NewsRecipient) -> tuple[NewsItem, ...]:
+        return self._news.items() if recipient == _CHANNEL else ()
 
 
-def _item(caller: Caller) -> dict[str, Any]:
+def _header(number: int, item: NewsItem, caller: Caller) -> dict[str, Any]:
     """The fields that the header and the message share."""
+    # The console's clock may be behind ours, and an item from the future may be hidden.
+    a_day_ago = datetime.fromtimestamp(time.time(), UTC) - timedelta(days=1)
     return {
-        "id": _ITEM,
+        "id": number,
         "recipient_id": _CHANNEL.id,
         "recipient_type": _CHANNEL.recipient_type,
         # A principal that the client can look up.
         "sender_principal": caller.principal,
-        # The console's clock may be behind ours, and an item from the future may be hidden.
-        "published": Moment.from_datetime(datetime.now(UTC) - timedelta(days=1)),
-        "text": _TEXT,
+        "published": Moment.from_datetime(item.date or a_day_ago),
+        "text": to_wire(item.title),
         "publisher_name": "Ubisoft",
-        "link": "This server publishes no news link.",
+        "link": to_wire(item.link),
     }

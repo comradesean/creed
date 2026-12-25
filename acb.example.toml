@@ -14,7 +14,8 @@ address = "127.0.0.1"
 login_port = 21030
 secure_port = 21031
 http_port = 80
-# The folder with the settings trees, the privacy text, the public key and the Uplay catalog.
+# The folder with the settings trees, the privacy text, the public key, the Uplay catalog
+# and the news. The news, news.json, may be edited while the server runs.
 assets = "runtime/assets"
 # Each run gets its own folder in here, with its event log and its traffic log.
 runs = "runs"
@@ -54,6 +55,29 @@ granted_privileges = []
 # serve yet, has not been shown. If players get stuck there, false tells the game that everybody
 # has an account, and the screen stays away.
 sign_in_screen = true
+
+# "Sync to AC: Project Legacy", on the Facebook page of the Animus in the single-player game.
+# Version 1.0 has no menu entry for it: that comes with title update 01.01. Every player gets
+# the same values. Each is a total, and the game pays only what is above the total in the save.
+# docs/facebook.md tells more.
+[project_legacy]
+# The number that a save is linked by. Any will do but 0, which stops everything.
+save_id = 1
+# Florins.
+cash = 0
+# CAUTION: any value above 0 gives both capes, the Venetian and the Medici, for good. Nothing
+# takes them out of a save again.
+collections = 0
+# Landmarks bought, one bit for each of the 13: 0x0080 is the Mausoleo di Augusto, and 0x1FFF
+# are all.
+landmarks = 0
+# Contracts completed, one bit for each of the 25: 0x1FFFFFF are all.
+contracts = 0
+
+# The experience of recruits, as id = xp, such as 3 = 1200. The ids belong to a save, and one
+# that a save does not have gives nothing. So leave this empty, unless the server is for one
+# player: the game reports its recruits after a sync, as player.recruits_reported in the log.
+[project_legacy.assassins]
 
 # What the server says about itself, from the least important on: DEBUG, INFO, WARNING,
 # ERROR, or OFF for nothing. An area can differ from the default: server, web, connection,

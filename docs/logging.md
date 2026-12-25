@@ -187,9 +187,12 @@ A test compares this table with the code.
 
 | Event | Area | Level | Fields | Meaning |
 |---|---|---|---|---|
-| `server.started` | server | INFO | `login_port`, `secure_port`, `http_port`, `listen`, `told_address`, `run_folder`, `database`, `players`, `console_levels`, `file_levels`, `keep_runs`, `run_megabytes`, `traffic_log`, `ticket_trust`, `fragment_pace_ms`, `peer_port_remap`, `starting_xp`, `cross_mode`, `sign_up_units`, `granted_privileges`, `sign_in_screen`, `python` | The server is ready, with these settings. `database` is the file with the players, and `players` how many it has |
+| `server.started` | server | INFO | `login_port`, `secure_port`, `http_port`, `listen`, `told_address`, `run_folder`, `database`, `players`, `console_levels`, `file_levels`, `keep_runs`, `run_megabytes`, `traffic_log`, `ticket_trust`, `fragment_pace_ms`, `peer_port_remap`, `starting_xp`, `cross_mode`, `sign_up_units`, `granted_privileges`, `sign_in_screen`, `project_legacy`, `python` | The server is ready, with these settings. `database` is the file with the players, and `players` how many it has |
 | `server.not_started` | server | ERROR | `reason` | The start failed. After an error that the server does not expect, there is a `trace` in the place of the `reason` |
 | `server.catalog_missing` | server | WARNING | `file` | The file with the Uplay rewards and actions is not there. The server goes on without: no action earns units, and an owned reward has only its code |
+| `server.news_changed` | server | INFO | `file`, `count` | The menu shows other news than before, and so many items: the server has started, the file was edited, or the time of an item has come. The server looks at each call for news, so this comes with the first one after an edit |
+| `server.news_item_left_out` | server | WARNING | `file`, `item`, `reason` | One item of the news file is not shown, and the others are. `item` is its place in the file, from 1. Told once, and again if it comes back after it was repaired |
+| `server.news_unusable` | server | WARNING | `file`, `kept`, `reason` | The news file is missing or damaged, or has no item that can be shown. The menu keeps the `kept` items it had. Right after an edit this can come because the editor was not done, and then nothing is wrong. Told once for each `reason`, and again if it comes back after it was repaired |
 | `server.storage_failed` | server | ERROR | `call`, `reason` | The database could not be used for this call, for example because the disk is full or another program holds the file. What the call was to keep is lost. A known player can still sign in, and only the time of it is not kept. `CONNECT` stands for the look for a player's name when a game connects |
 | `server.storage_failures_left_out` | server | WARNING | `call`, `count` | So many more calls of this kind failed in the same way within 10 seconds and were not logged |
 | `server.stopped` | server | INFO | none | The server has stopped as it should |
@@ -237,7 +240,7 @@ A test compares this table with the code.
 | `call.answered` | call | DEBUG | `call`, `protocol`, `method`, `size`, `reply_size`, `milliseconds` | A call was answered. The sizes are in bytes |
 | `call.left_over` | call | WARNING | `call`, `protocol`, `method`, `size`, `left_over`, `reply_size`, `milliseconds`, `body`, `body_cut` | A call was answered, but had more bytes than we know of |
 | `call.refused` | call | WARNING | `call`, `protocol`, `method`, `code`, `size`, `left_over`, `body`, `body_cut` | A call was answered with the error `code`. The last three only if bytes were left over |
-| `call.unhandled` | call | ERROR | `call`, `protocol`, `method`, `size`, `left_over`, `body`, `body_cut` | An error in the server while it answered a call. The game got an error, or an empty list for `GetRewards` and `GetPrivileges` |
+| `call.unhandled` | call | ERROR | `call`, `protocol`, `method`, `size`, `left_over`, `body`, `body_cut` | An error in the server while it answered a call. The game got an error, an empty list for `GetRewards` and `GetPrivileges`, or the usual answer for Project Legacy |
 | `call.unreadable` | call | WARNING | `call`, `protocol`, `method`, `size`, `reason`, `body`, `body_cut` | A known call whose contents cannot be read. `reason` is missing if the call can carry a secret |
 | `call.unknown` | call | WARNING | `call`, `protocol`, `method`, `size`, `body`, `body_cut` | A call that this version of the game does not have |
 | `call.no_handler` | call | WARNING | `call`, `protocol`, `method`, `size`, `body`, `body_cut` | A known call that the server cannot answer yet |
@@ -273,6 +276,9 @@ A test compares this table with the code.
 | `player.psn_ticket_of_another` | player | WARNING | none | Its PSN ticket has another name than the player |
 | `player.online` | player | INFO | none | A registration of a player began, and others can reach the player |
 | `player.offline` | player | INFO, WARNING | `reason`, `ended`, `left` | A registration ended, once for each `player.online`. The reason is why its connection closed, that the connection registered as somebody else, or that the player registered again and so is still online. `ended` and `left` are the numbers of the sessions that ended with it and that go on without the player. A warning if it cost a session and the player did not say goodbye |
+| `player.recruits_reported` | player | INFO | `count`, `recruits` | After a sync with Project Legacy the single-player game told which recruits the player has: the id, level and experience of each, of 50 at most. The ids are those that `[project_legacy.assassins]` takes. Nothing is stored |
+| `player.contracts_reported` | player | INFO | `unlocked`, `succeeded` | The same for the contracts, with one bit for each of the 25. Nothing is stored |
+| `player.save_reported` | player | INFO | `save_time` | The single-player game wrote a save that is linked to Project Legacy. `save_time` is the number it sent. Nothing is stored |
 | `settings.downloaded` | player | DEBUG | `build` | A game downloaded its settings archive, which tells its version |
 | `settings.file_unknown` | player | WARNING | `file`, `length` | A game asked for a file that is no settings archive. `file` is the start of its name, up to 100 characters, and `length` tells how many it has |
 | `settings.archive_missing` | player | ERROR | `file`, `length` | A game asked for the settings archive of a version that the server does not have. `file` and `length` are as above |

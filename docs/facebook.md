@@ -10,8 +10,10 @@ offset you can go and look at.
 >
 > Installing 01.01 makes the menu entry **"Sync to AC: Project Legacy"** appear, and clicking it puts
 > protocol `0x79` on the wire for the first time. The server now answers it —
-> [`internal/services/facebook.go`](../internal/services/facebook.go), configured by the environment
-> variables in §7.
+> [`src/acb/services/project_legacy.py`](../src/acb/services/project_legacy.py), configured by the
+> settings in §7. What is reported from a console below was seen with the Go server
+> ([`internal/services/facebook.go`](../internal/services/facebook.go)); the Python server gives the same
+> replies in tests, and no console has asked it yet.
 >
 > What this supersedes, precisely:
 >
@@ -226,8 +228,8 @@ Facebook UI state, and nothing on the wire is consulted before `FacebookIsEnable
 
 ## 7. The `0x79` protocol, for when it is needed
 
-`ProtoACBProxyGameProfile = 0x79`, implemented in
-[`internal/services/facebook.go`](../internal/services/facebook.go). Method names from
+`Protocol.ACB_PROXY_GAME_PROFILE = 0x79`, implemented in
+[`src/acb/services/project_legacy.py`](../src/acb/services/project_legacy.py). Method names from
 `docs/ddl/EBOOT.ddl.md`; the wire layouts are in
 [`protocol/reference.md`](protocol/reference.md), under `ACB_PROXY_GAME_PROFILE`.
 
@@ -301,25 +303,31 @@ zeroes that one result, raises `FacebookServerUnavailable`, stops the chain and 
 Nothing here touches a sequencer or tears down the session. So the implementation can be forgiving —
 the only thing worth care is not raising `Collections` by accident.
 
+The Python server refuses none of the nine calls: one that it cannot read gets the same reply as any
+other. The three updates are logged (`player.recruits_reported`, `player.contracts_reported` and
+`player.save_reported` in [logging.md](logging.md)) and nothing of them is kept.
+
 ### Configuration
 
 One profile serves every player: we are recreating the *linking*, not Project Legacy, and the canvas
 app that owned these numbers is gone.
 
-Each field is a setting in **`.env`**, beside the binary — copy [`.env.example`](../.env.example),
-which documents all six with the same detail as this section. `.env` is gitignored; the template is
-not. A missing file is fine and leaves every default in place. A real environment variable of the same
-name overrides the file, so a one-off run does not need the file edited and put back, and `-env` points
-somewhere else. Numbers accept `0x` and `0b` prefixes.
+Each field is a setting under `[project_legacy]` in **`acb.toml`**; copy
+[`acb.example.toml`](../acb.example.toml). What is left out keeps its default, and a change needs a
+restart. Numbers may be written with `0x` and `0b`. A value that the reply or the game's table cannot hold
+stops the start, and the error names the setting.
 
-| Variable | Default | Meaning |
+| Setting | Default | Meaning |
 |---|---|---|
-| `ACB_FACEBOOK_SGID` | 1 | The save handle. Must not be zero. |
-| `ACB_FACEBOOK_CASH` | 0 | Florin lifetime total. |
-| `ACB_FACEBOOK_COLLECTIONS` | 0 | Non-zero grants both capes, once, irreversibly. |
-| `ACB_FACEBOOK_LANDMARKS` | 0 | 13 bits. Everything is `0x1FFF`. |
-| `ACB_FACEBOOK_CONTRACTS` | 0 | 25 bits. Everything is `0x01FFFFFF`. |
-| `ACB_FACEBOOK_ASSASSINS` | empty | `id:xp,id:xp`. **Leave empty** — see below. |
+| `save_id` | 1 | The save handle, the `sgid` above. Must not be zero. |
+| `cash` | 0 | Florin lifetime total. |
+| `collections` | 0 | Non-zero grants both capes, once, irreversibly. |
+| `landmarks` | 0 | 13 bits. Everything is `0x1FFF`. |
+| `contracts` | 0 | 25 bits. Everything is `0x1FFFFFF`. |
+| `[project_legacy.assassins]` | empty | A table of `id = xp`. **Leave empty** — see below. |
+
+The Go server has the same six as `ACB_FACEBOOK_*` in `.env`, described in
+[`.env.example`](../.env.example).
 
 ### The three tables, read out of the shipped data
 
@@ -346,7 +354,7 @@ member descriptor's `+0x00` tag: **`0x02000001` means the field is in the shippe
 The grant is **pure cash**: commit reads `Reward`, sets `Unlocked` and adds to the purse. It never
 touches the `WorldUpgradeSettings` the entry points at, so nothing is renovated.
 
-**Confirmed on console.** With `LANDMARKS=0x0080` on a save far enough in, the sync reported *"Owner
+**Confirmed on console.** With `landmarks = 0x0080` on a save far enough in, the sync reported *"Owner
 of the Mausoleo di Augusto in both Assassin's Creed Project Legacy and Assassin's Creed Brotherhood"*
 and paid **10,000 florins** — the exact figure this table gives for bit 7. So the extraction is right,
 and **bit 7 is the Mausoleo di Augusto**.
@@ -365,7 +373,7 @@ without decoding Oasis:
 `0x01FFFFFF`, **36,000 florins and 27,900 XP**. Rewards cluster at 500/1,000/1,500/2,000 with bit 5
 paying 5,000 and 2,500 XP.
 
-**Confirmed on console.** `CONTRACTS=0x00000001` reported *"Special Event: Destructive Criticism
+**Confirmed on console.** `contracts = 0x1` reported *"Special Event: Destructive Criticism
 complete"* and paid **500 florins and 100 XP** — again exactly what the table gives for bit 0. So
 **bit 0 is "Destructive Criticism"**, and the game calls these *special events* on screen rather than
 contracts. The same naming recipe applies: set one bit, sync, read the sentence.
@@ -400,7 +408,7 @@ available" from indexes that were real:
 settings that paid nothing on an early save paid out in full on a later one, with no change to the
 server. So a bit doing nothing is far more likely to mean "this save has not got there yet" than
 "the mask is wrong" — which is the opposite of the conclusion drawn the first time, when
-`CONTRACTS=5` and a handful of guessed recruit ids produced silence and the indexes were blamed.
+`contracts = 5` and a handful of guessed recruit ids produced silence and the indexes were blamed.
 
 Test on a save with real progress before doubting a value.
 
@@ -495,5 +503,5 @@ indirections to chase in this binary.
 - `docs/findings-log.md` — the overlay-scoped conclusion this document re-scopes
 - `docs/ddl/EBOOT.ddl.md` — the `0x79` signatures
 - `docs/rmc.md` — protocol numbering
-- `internal/rmc/protocol.go` — `ProtoACBProxyGameProfile`
+- `src/acb/rmc/protocols.py` — `Protocol.ACB_PROXY_GAME_PROFILE`
 - `internal/onlineconfig/service.go` — already sends both keys `EBOOT.elf` reads

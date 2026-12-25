@@ -81,6 +81,27 @@ def test_a_missing_catalog_is_only_a_note(config: Config, tmp_path: Path) -> Non
     assert not [line for line in check(config) if "catalog.json" in line]
 
 
+def test_a_damaged_news_file(config: Config, tmp_path: Path) -> None:
+    (tmp_path / "news.json").write_text('{"version": 2, "items": []}', encoding="utf-8")
+    [_, line] = errors(replace(config, assets=tmp_path))
+    assert "server.assets" in line
+    assert "news.json" in line
+    assert "version" in line
+
+
+def test_a_missing_news_file_and_a_bad_item_are_only_notes(config: Config, tmp_path: Path) -> None:
+    def note() -> str:
+        [line] = [each for each in check(replace(config, assets=tmp_path)) if "news.json" in each]
+        assert line.startswith("note: ")
+        return line
+
+    assert "there is no" in note()
+    text = '{"version": 1, "items": [{"title": "Good"}, {"body": "text"}]}'
+    (tmp_path / "news.json").write_text(text, encoding="utf-8")
+    assert "item 2" in note()
+    assert "title" in note()
+
+
 def test_runs_that_is_a_file(config: Config) -> None:
     config.runs.write_text("", encoding="utf-8")
     for runs in (config.runs, config.runs / "deeper"):

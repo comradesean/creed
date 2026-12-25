@@ -7,6 +7,7 @@ Everything here runs on the one thread that calls `Dispatcher.answer`.
 from collections.abc import Callable, Mapping, Sequence
 
 from acb.formats.catalog import Catalog
+from acb.formats.news_file import NewsFile
 from acb.formats.npticket import TicketChecker
 from acb.game import Matchmaking
 from acb.services.account import AccountService, NewAccounts
@@ -21,6 +22,7 @@ from acb.services.lobby import LobbyService
 from acb.services.nat_traversal import NatTraversalService
 from acb.services.news import NewsService
 from acb.services.players import PlayersService
+from acb.services.project_legacy import ProjectLegacy, ProjectLegacyService
 from acb.services.rewards import RewardsService
 from acb.services.secure import SecureService, port_correction
 from acb.services.settings import SettingsService
@@ -53,6 +55,8 @@ def game_services(
     catalog: Catalog,
     sign_up_units: int,
     granted_privileges: Sequence[int],
+    news: NewsFile,
+    project_legacy: ProjectLegacy,
 ) -> list[Service]:
     """The services from the sign-in to the match.
 
@@ -80,7 +84,8 @@ def game_services(
             granted_privileges=granted_privileges,
         ),
         RewardsService(database, catalog, new_accounts),
-        NewsService(),
+        NewsService(news),
+        ProjectLegacyService(project_legacy),
         PlayersService(database),
         LeaderboardsService(database.leaderboards),
         ChallengesService(database),

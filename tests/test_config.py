@@ -9,6 +9,7 @@ import pytest
 
 from acb.config import Config, ConfigError, load_config
 from acb.log import AREAS, OFF, Levels, LogSettings
+from acb.services.project_legacy import ProjectLegacy
 
 ROOT = Path(__file__).parents[1]
 EXAMPLE = ROOT / "acb.example.toml"
@@ -34,9 +35,13 @@ def test_the_example_file_shows_every_setting() -> None:
     settings = [names.get(key, key) for key in [*shown, "listen"]]
     log = {"console", "file", "keep_runs", "run_megabytes"}
     assert log == {field.name for field in fields(LogSettings)}
-    others = [name for name in settings if name not in log]
-    assert sorted([*others, "logging"]) == sorted(field.name for field in fields(Config))
+    legacy = {field.name for field in fields(ProjectLegacy)}
+    others = [name for name in settings if name not in log | legacy]
+    assert sorted([*others, "logging", "project_legacy"]) == sorted(
+        field.name for field in fields(Config)
+    )
     assert tables["logging"].keys() == log
+    assert tables["project_legacy"].keys() == legacy
 
 
 def test_the_example_file_names_every_area() -> None:
@@ -64,6 +69,9 @@ def test_the_defaults() -> None:
         sign_up_units=10,
         granted_privileges=(),
         sign_in_screen=True,
+        project_legacy=ProjectLegacy(
+            save_id=1, cash=0, collections=0, landmarks=0, contracts=0, assassins={}
+        ),
         logging=LogSettings(Levels(logging.INFO), Levels(logging.INFO), 30, 100),
     )
 
@@ -116,6 +124,15 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         granted_privileges = [1008, 1]
         [accounts]
         sign_in_screen = false
+        [project_legacy]
+        save_id = 18446744073709551615
+        cash = 4294967295
+        collections = 1
+        landmarks = 0x1FFF
+        contracts = 0x1FFFFFF
+        [project_legacy.assassins]
+        0 = 4294967295
+        4294967295 = 0
         [logging.console]
         default = "warning"
         matchmaking = "Debug"
@@ -146,6 +163,14 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         sign_up_units=0,
         granted_privileges=(1008, 1),
         sign_in_screen=False,
+        project_legacy=ProjectLegacy(
+            save_id=2**64 - 1,
+            cash=0xFFFF_FFFF,
+            collections=1,
+            landmarks=0x1FFF,
+            contracts=0x01FF_FFFF,
+            assassins={0: 0xFFFF_FFFF, 0xFFFF_FFFF: 0},
+        ),
         logging=LogSettings(
             console=Levels(logging.WARNING, {"matchmaking": logging.DEBUG, "web": OFF}),
             file=Levels(logging.DEBUG, {"player": logging.ERROR}),
@@ -193,6 +218,26 @@ def test_config_built_in_code_may_use_free_ports() -> None:
         ("[game]\ngranted_privileges = [true]\n", "game.granted_privileges"),
         ("[game]\ngranted_privileges = ['1']\n", "game.granted_privileges"),
         ("[game]\ngranted_privileges = [1, 2]\n", "game.granted_privileges"),
+        ("project_legacy = 1\n", "project_legacy"),
+        ("[project_legacy]\nspeed = 1\n", "project_legacy.speed"),
+        ("[project_legacy]\nsave_id = 0\n", "project_legacy.save_id"),
+        ("[project_legacy]\nsave_id = 18446744073709551616\n", "project_legacy.save_id"),
+        ("[project_legacy]\ncash = -1\n", "project_legacy.cash"),
+        ("[project_legacy]\ncash = 4294967296\n", "project_legacy.cash"),
+        ("[project_legacy]\ncollections = true\n", "project_legacy.collections"),
+        ("[project_legacy]\ncollections = 4294967296\n", "project_legacy.collections"),
+        ("[project_legacy]\nlandmarks = 0x2000\n", "project_legacy.landmarks"),
+        ("[project_legacy]\ncontracts = 0x2000000\n", "project_legacy.contracts"),
+        ("[project_legacy]\nassassins = 1\n", "project_legacy.assassins"),
+        ("[project_legacy.assassins]\nEzio = 1\n", "project_legacy.assassins.Ezio"),
+        ("[project_legacy.assassins]\n-1 = 1\n", "project_legacy.assassins.-1"),
+        ("[project_legacy.assassins]\n07 = 1\n", "project_legacy.assassins.07"),
+        ("[project_legacy.assassins]\n'²' = 1\n", "project_legacy.assassins.²"),
+        ("[project_legacy.assassins]\n4294967296 = 1\n", "project_legacy.assassins.4294967296"),
+        ("[project_legacy.assassins]\n3 = -1\n", "project_legacy.assassins.3"),
+        ("[project_legacy.assassins]\n3 = 4294967296\n", "project_legacy.assassins.3"),
+        ("[project_legacy.assassins]\n3 = '5'\n", "project_legacy.assassins.3"),
+        ("[project_legacy.assassins]\n3 = true\n", "project_legacy.assassins.3"),
         ("[server]\nlogin_port = 0\n", "server.login_port"),
         ("[server]\nsecure_port = 65536\n", "server.secure_port"),
         ("[server]\nhttp_port = -80\n", "server.http_port"),

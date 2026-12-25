@@ -217,18 +217,33 @@ sizes instead — that a page of 1 identified the ticker, and that the ticker th
 first item — and both were wrong. Every `size=1` before 2026-08-24 simply meant this server had one
 item to publish.
 
-What is published comes from `runtime/assets/news.json` (`ACB_NEWS_PATH`), re-read when its contents
-change so an operator can edit it without a restart. There is no second, single-line setting: one
-existed, said less, and was removed. Each item carries a title, a body, a link and a date of its own, and the whole
-feed is trimmed to what fits one packet — a fragmented reply that never completes is one of the two
-known ways to hang this client on a loading screen.
+What is published comes from `news.json` in the folder of the setting `server.assets`, so
+`runtime/assets/news.json` by default. The Python server (`src/acb/formats/news_file.py`) reads it at
+each call and compares its contents, so an edit needs no restart:
+
+- **An item** has a `title`, and may have a `body` (else the title), a `link` (else a line that says there
+  is none) and a `date` in UTC: `2026-08-23`, `2026-08-23 14:30` or RFC 3339. Without one it is dated
+  a day before the call. Texts go out as UTF-8.
+- **Left out, with a warning, and the others stay:** an item without a title, with a value of the wrong
+  kind or a bad date, or with a date in the future. The last one appears by itself once its time has come.
+- **The list ends** before the item that would bring it over 946 bytes, at 55 bytes for each item and the
+  length of its texts in UTF-8. That is what one packet holds — a fragmented reply that never completes
+  is one of the two known ways to hang this client on a loading screen.
+- **A file that is missing, damaged, larger than 64 KB or without a single good item** changes nothing
+  while the server runs: the items from before stay. So emptying the list does not take the news away;
+  that needs a restart. At the start, a missing file means no news until there is one, and a
+  damaged one stops the start.
+- **The id** of an item is its place among the items that are published, from 1.
+
+`python -m acb check` says what is wrong with the file.
 
 **Several items work, and so does editing them mid-session.** A three-item feed published on
 2026-08-24 appeared as three posts, each drawing its own title and its own authored date (22/08,
 23/08 and 24/08); a date written with a time (`2026-08-23 09:30`) is accepted and displayed as the
 day alone. The file was edited while the server ran and the change went out on the next request
 without a restart. The client fetches bodies only for items it does not have: on that reload it
-asked `GetNewsMessages` for ids `[2 3]`, having kept item 1 from before.
+asked `GetNewsMessages` for ids `[2 3]`, having kept item 1 from before. This was seen with the Go server;
+for the Python server only tests show it.
 
 **The list follows the order it is sent in, not the dates.** Reordering the file reorders the screen
 while the dates stay attached to their own items, so a date is display text and the sequence is the

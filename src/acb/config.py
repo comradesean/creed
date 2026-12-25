@@ -1,6 +1,7 @@
 """The server's settings, read from `acb.toml`. `acb.example.toml` describes each one."""
 
 import ipaddress
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -8,6 +9,7 @@ from typing import Any
 
 from acb.log import AREAS, LEVELS, Levels, LogSettings
 from acb.messages.privileges import PrivilegeKey
+from acb.services.project_legacy import ProjectLegacy
 
 _TRUST = ("off", "log", "enforce")
 _TYPE_NAMES = {str: "text", int: "a whole number", bool: "true or false"}
@@ -47,6 +49,7 @@ class Config:
     granted_privileges: tuple[int, ...] = ()
     #: `accounts.sign_in_screen`: tells a player without a Ubisoft account so.
     sign_in_screen: bool = True
+    project_legacy: ProjectLegacy = field(default_factory=ProjectLegacy)
     logging: LogSettings = field(default_factory=LogSettings)
 
     def __post_init__(self) -> None:
@@ -75,8 +78,23 @@ class Config:
         if unknown := set(self.granted_privileges) - set(PrivilegeKey):
             known = ", ".join(f"{key:d}" for key in PrivilegeKey)
             raise ConfigError(f"game.granted_privileges can hold {known}, and not {min(unknown)}")
+        _check_legacy(self.project_legacy)
         _within("logging.keep_runs", self.logging.keep_runs, 1, 10_000)
         _within("logging.run_megabytes", self.logging.run_megabytes, 1, 10_000)
+
+
+def _check_legacy(legacy: ProjectLegacy) -> None:
+    """The highest are what the replies can hold, or what the game's two tables can."""
+    name = "project_legacy"
+    # With 0 the game takes the save for unlinked and asks for nothing else.
+    _within(f"{name}.save_id", legacy.save_id, 1, 0xFFFF_FFFF_FFFF_FFFF)
+    _within(f"{name}.cash", legacy.cash, 0, 0xFFFF_FFFF)
+    _within(f"{name}.collections", legacy.collections, 0, 0xFFFF_FFFF)
+    _within(f"{name}.landmarks", legacy.landmarks, 0, 0x1FFF)
+    _within(f"{name}.contracts", legacy.contracts, 0, 0x01FF_FFFF)
+    for recruit, xp in legacy.assassins.items():
+        _within(f"the id in {name}.assassins.{recruit}", recruit, 0, 0xFFFF_FFFF)
+        _within(f"{name}.assassins.{recruit}", xp, 0, 0xFFFF_FFFF)
 
 
 def _ipv4(name: str, value: str) -> ipaddress.IPv4Address:
@@ -127,6 +145,16 @@ class _Table:
         if type(values) is not list or any(type(value) is not int for value in values):
             raise ConfigError(f"{self.name}.{key} must be a list of whole numbers, such as [1, 2]")
         return tuple(values)
+
+    def by_number(self) -> dict[int, int]:
+        """All that is left of a table of `number = number`."""
+        found = {}
+        for key in list(self.left):
+            # One way to write each, so that none can be there twice.
+            if not re.fullmatch(r"0|[1-9][0-9]{0,18}", key):
+                raise ConfigError(f"{self.name}.{key}: {key} must be a whole number, such as 7")
+            found[int(key)] = self.take(key, 0)
+        return found
 
     def table(self, key: str) -> "_Table":
         return _Table(f"{self.name}.{key}", self.left.pop(key, {}))
@@ -190,11 +218,24 @@ def _log_settings(table: _Table) -> LogSettings:
     )
 
 
+def _project_legacy(table: _Table) -> ProjectLegacy:
+    usual = ProjectLegacy()
+    return ProjectLegacy(
+        save_id=table.take("save_id", usual.save_id),
+        cash=table.take("cash", usual.cash),
+        collections=table.take("collections", usual.collections),
+        landmarks=table.take("landmarks", usual.landmarks),
+        contracts=table.take("contracts", usual.contracts),
+        assassins=table.table("assassins").by_number(),
+    )
+
+
 def _config(content: dict[str, Any], folder: Path) -> Config:
     server = _Table("server", content.pop("server", {}))
     rpcs3 = _Table("rpcs3", content.pop("rpcs3", {}))
     game = _Table("game", content.pop("game", {}))
     accounts = _Table("accounts", content.pop("accounts", {}))
+    legacy = _Table("project_legacy", content.pop("project_legacy", {}))
     log = _Table("logging", content.pop("logging", {}))
     if content:
         raise ConfigError(f"unknown setting: {', '.join(content)}")
@@ -219,8 +260,9 @@ def _config(content: dict[str, Any], folder: Path) -> Config:
         sign_up_units=game.take("sign_up_units", usual.sign_up_units),
         granted_privileges=game.whole_numbers("granted_privileges", usual.granted_privileges),
         sign_in_screen=accounts.take("sign_in_screen", usual.sign_in_screen),
+        project_legacy=_project_legacy(legacy),
         logging=_log_settings(log),
     )
-    for table in (server, rpcs3, game, accounts, log):
+    for table in (server, rpcs3, game, accounts, legacy, log):
         table.finish()
     return config

@@ -11,10 +11,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from consoles import NEWS
 from server_log import caught
 
 from acb.builds import v1_00
 from acb.formats.catalog import Catalog
+from acb.formats.news_file import NewsFile
 from acb.formats.npticket import NpTicket, Signature
 from acb.game import Matchmaking
 from acb.log import as_json
@@ -81,6 +83,7 @@ from acb.rmc import (
     decode_envelope,
 )
 from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
+from acb.services.project_legacy import ProjectLegacy
 from acb.storage import Database
 from acb.wire import AnyValue
 
@@ -131,6 +134,8 @@ class Menu:
                 catalog=Catalog(),
                 sign_up_units=10,
                 granted_privileges=(),
+                news=NewsFile(NEWS),
+                project_legacy=ProjectLegacy(),
             )
         )
         self.caller = Caller(("192.0.2.7", 3074), Session())

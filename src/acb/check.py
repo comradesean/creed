@@ -5,6 +5,7 @@ from collections.abc import Callable
 from acb.app import (
     StartError,
     catalog_file,
+    news_file,
     open_http,
     open_udp,
     privacy_text,
@@ -41,6 +42,10 @@ def check(config: Config) -> list[str]:
             file = catalog_file(config)
             lines.append(f"{NOTE}there is no {file}, so no Uplay action earns units")
 
+    def try_news() -> None:
+        _, notes = news_file(config)
+        lines.extend(f"{NOTE}{note}" for note in notes)
+
     attempts: tuple[Callable[[], object], ...] = (
         lambda: try_runs(config),
         lambda: try_data(config),
@@ -48,6 +53,7 @@ def check(config: Config) -> list[str]:
         lambda: privacy_text(config),
         lambda: ticket_checker(config),
         try_catalog,
+        try_news,
         lambda: open_udp(config, "login_port").close(),
         lambda: open_udp(config, "secure_port").close(),
         lambda: open_http(config, {}).stop(),

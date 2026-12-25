@@ -6,6 +6,7 @@ import pytest
 
 from acb.builds import v1_00
 from acb.formats.catalog import Catalog
+from acb.formats.news_file import NewsFile
 from acb.formats.npticket import TicketChecker, Trust
 from acb.game import Matchmaking, OnlinePlayer
 from acb.messages import Url
@@ -27,7 +28,11 @@ from acb.rmc import (
     decode_envelope,
 )
 from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
+from acb.services.project_legacy import ProjectLegacy
 from acb.storage import Database
+
+#: The news file in git, with one item.
+NEWS = Path(__file__).parents[2] / "runtime" / "assets" / "news.json"
 
 #: Public, with two slots, mode 4.
 PROPERTIES = {3: 2, 4: 0, 0x64: 9, 0x65: 7, 0x66: 0, 0x67: 1, 0x6B: 1, 0x6C: 4, 0x6E: 1, 0x70: 0}
@@ -100,6 +105,8 @@ class Lobby:
         catalog: Catalog | None = None,
         sign_up_units: int = 10,
         granted_privileges: tuple[int, ...] = (),
+        news: NewsFile | None = None,
+        project_legacy: ProjectLegacy | None = None,
     ) -> None:
         """Has the lobby served by new services with these settings."""
         self.dispatcher = Dispatcher(
@@ -117,6 +124,8 @@ class Lobby:
                 catalog=catalog or Catalog(),
                 sign_up_units=sign_up_units,
                 granted_privileges=granted_privileges,
+                news=news or NewsFile(NEWS),
+                project_legacy=project_legacy or ProjectLegacy(),
             )
         )
 

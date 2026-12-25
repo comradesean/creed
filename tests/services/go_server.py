@@ -10,6 +10,7 @@ from typing import Any
 from acb.builds import v1_00
 from acb.capture import Call
 from acb.formats.catalog import Catalog
+from acb.formats.news_file import NewsFile
 from acb.formats.npticket import NpTicket, TicketChecker, Trust
 from acb.formats.settings_archive import build_settings_archive
 from acb.game import Matchmaking
@@ -18,11 +19,12 @@ from acb.messages.secure import RegisterEx
 from acb.messages.ubi_account import GetAccount, GetAccountReply
 from acb.rmc import ReplyEnvelope, Request, RequestEnvelope
 from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
+from acb.services.project_legacy import ProjectLegacy
 from acb.storage import Database
 from acb.wire import Record, Url
 
 _ARCHIVE = v1_00.BUILD.settings_archive
-_SETTINGS = Path(__file__).parents[2] / "runtime" / "assets" / "gamesettings"
+_ASSETS = Path(__file__).parents[2] / "runtime" / "assets"
 
 
 def is_call(envelope: object, kind: type[Request]) -> bool:
@@ -88,7 +90,9 @@ def dispatcher(database: Database, *, remap_peer_port: bool = False) -> Dispatch
             secure_server=SecureServer("192.0.2.10", 21031),
             issue_ticket=lambda principal, name, target: b"a ticket",
             checker=TicketChecker(Trust.OFF, Path()),
-            archives={_ARCHIVE: build_settings_archive(_SETTINGS / Path(_ARCHIVE).stem)},
+            archives={
+                _ARCHIVE: build_settings_archive(_ASSETS / "gamesettings" / Path(_ARCHIVE).stem)
+            },
             privacy="",
             starting_xp=1000,
             remap_peer_port=remap_peer_port,
@@ -96,5 +100,8 @@ def dispatcher(database: Database, *, remap_peer_port: bool = False) -> Dispatch
             catalog=Catalog(),
             sign_up_units=10,
             granted_privileges=(),
+            # The file that the Go server read when the newest replies were captured.
+            news=NewsFile(_ASSETS / "news.json"),
+            project_legacy=ProjectLegacy(),
         )
     )
