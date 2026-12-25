@@ -192,7 +192,9 @@ scrypt$14$8$5$<salt>$<key>      salt and key in base64
 
 The comparison is `hmac.compare_digest`. What never matches: an empty password, a record that cannot be
 read, and an account without a password. Such an account is **locked**: nobody can sign in to it, and
-its name and e-mail stay taken. The Go server used argon2id, which the standard library does not have, so its
+its name and e-mail stay taken. The owner unlocks it, or replaces a forgotten password, with
+`python -m acb accounts set-password` ([guide](players-and-accounts.md#a-new-password)). That signs nobody out: the
+password is only asked for at a sign-in. The Go server used argon2id, which the standard library does not have, so its
 hashes cannot be checked here.
 
 **A password is never logged**, nor its length, nor a name or an e-mail address. The log has the number of
@@ -279,14 +281,14 @@ row with the amount of that day, so a new price in the catalog does not change t
 | `delta` | signed; negative is a purchase |
 | `kind` | `action`, `reward`, or `grant` for what nothing in the game caused |
 | `code` | the code of the action or the reward |
-| `note` | why, for a grant — `registration bonus` |
+| `note` | why, for a grant — `registration bonus`, or `changed by the owner of the server` after [`grant units`](players-and-accounts.md#extras-units-and-rewards) |
 | `at` | when |
 
 That is what makes "when did I get these points, and what did I spend them on" answerable, which a
 stored integer never could.
 
 An action is paid once and a reward bought once, each in one transaction with its row. What costs or pays
-nothing has no row. Nothing can be bought yet: that is done in the overlay, which the Python server does not
+nothing has no row, and neither has a reward that the owner gives with `grant reward`. Nothing can be bought yet: that is done in the overlay, which the Python server does not
 serve.
 
 In the Go server, `MigrateProgressToAccount` moves older progress, which was kept by principal, onto the

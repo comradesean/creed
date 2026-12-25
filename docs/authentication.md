@@ -366,7 +366,10 @@ under another name must prove that one too.
   is no player's, such as `Tracking`. Of those nobody can be bound.
 - **Another account than the bound one** is `player.psn_account_differs`: another person with the same name,
   or the same one with a new account or on the other network. The server cannot tell which.
-- **A binding stays.** There is no command yet that releases or changes one.
+- **A binding stays** until you end it with `python -m acb accounts release PLAYER`. The next valid ticket for the
+  name then makes a new one. Who is online keeps playing until the next registration.
+  [Players and accounts](players-and-accounts.md#a-player-changed-their-online-id) has both cases step by step: a
+  changed online ID, and somebody else with the same name who came first. `accounts list` shows who is bound.
 - **If the binding cannot be read, the player is refused.** If only writing it fails, because the database
   is locked or the disk full, the player gets in without one: the ticket has proved the name, and the next
   registration can bind it.

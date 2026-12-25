@@ -35,7 +35,13 @@ installing the package ([below](#the-python-package)), from the repository folde
 .venv\Scripts\python -m acb simulate --players 2   # two simulated players share a match, a third looks on
 .venv\Scripts\python -m acb logs       # shows the log of the newest run; --follow goes on with new events
 .venv\Scripts\python -m acb psn-key RECORDING   # finds the key that checks the tickets of real PS3s
+.venv\Scripts\python -m acb accounts list   # shows the players and their Ubisoft accounts
+.venv\Scripts\python -m acb grant privilege --list   # shows the extras that a player can be given
 ```
+
+**Players and accounts.** `accounts` also sets a new password and lets a player with a changed online ID in, and
+`grant` gives extras, Uplay units and rewards. Both work while the server runs.
+[Players and accounts](docs/players-and-accounts.md) is the guide.
 
 **The log.** The server says what it does in named events, in its window and in a file.
 
@@ -123,7 +129,7 @@ tools/                 make_fixtures.py (anonymous test messages, from private c
                         settings-archive round trip, for verifying internal/cxb+internal/scimitar
                         against an independent implementation), grant.py (an operator's tool for
                         granting an existing player a privilege, reward or unit balance directly
-                        against the database), ppuhash.py (computes the PPU executable hash
+                        against the Go server's database), ppuhash.py (computes the PPU executable hash
                         RPCS3 files a patch under, so a patch can be aimed at a build without booting
                         it), feu/ (the .feu/SWF decompiler and patch scripts
                         used to build the Uplay overlay content mirror)

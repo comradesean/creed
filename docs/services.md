@@ -186,7 +186,8 @@ as refusing this call strands the client. To grant some to every player who make
 granted_privileges = [1000, 1004]
 ```
 
-They are given when the account is made, so a player who has one already gets nothing from a change here.
+They are given when the account is made, so a player who has one already gets nothing from a change here. To give
+some to one player: `python -m acb grant privilege` ([guide](players-and-accounts.md#extras-units-and-rewards)).
 
 ## News, 0x1F
 

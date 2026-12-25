@@ -11,6 +11,17 @@ from pathlib import Path
 from typing import TextIO
 
 from acb import docs, evidence
+from acb.admin import (
+    CommandFailed,
+    grant_privileges,
+    grant_rewards,
+    grant_units,
+    list_accounts,
+    list_privileges,
+    list_rewards,
+    release,
+    set_password,
+)
 from acb.app import StartError, serve
 from acb.builds import v1_00
 from acb.capture import Call, Direction, Replay, read_capture
@@ -158,11 +169,116 @@ def _key_number(text: str) -> str:
     return text.lower()
 
 
+def _accounts(arguments: argparse.Namespace) -> None:
+    config = load_config(arguments.config)
+    match arguments.accounts_command:
+        case "list":
+            list_accounts(config, print)
+        case "set-password":
+            set_password(config, arguments.account, print)
+        case _:
+            release(config, arguments.player, print)
+
+
+def _grant(arguments: argparse.Namespace) -> None:
+    config = load_config(arguments.config)
+    match arguments.grant_command:
+        case "privilege" if arguments.list:
+            list_privileges(print)
+        case "privilege":
+            grant_privileges(config, arguments.player, arguments.what, print)
+        case "units":
+            grant_units(config, arguments.player, arguments.amount, print)
+        case _ if arguments.list:
+            list_rewards(config, print)
+        case _:
+            grant_rewards(config, arguments.player, arguments.what, print)
+
+
 def _simulate(server: ServerAddress | None, loss: float, seed: int, players: int) -> None:
     try:
         asyncio.run(simulate(server, loss, seed, print, players=players))
     except (ScenarioFailed, StartError) as error:
         sys.exit(f"error: simulated player: {error}")
+
+
+type _Commands = argparse._SubParsersAction[argparse.ArgumentParser]
+
+_PLAYER_HELP = "the player's name, or the number that accounts list shows"
+
+
+def _add_accounts(commands: _Commands, settings: argparse.ArgumentParser) -> None:
+    accounts = commands.add_parser(
+        "accounts",
+        help="list the players and their accounts, set a password, release a PSN account",
+        description="Look after the players and their Ubisoft accounts, also while the server "
+        "runs. docs/players-and-accounts.md is the guide.",
+    ).add_subparsers(dest="accounts_command", required=True)
+    accounts.add_parser(
+        "list",
+        parents=[settings],
+        help="show each player with its number, its PSN binding and its Ubisoft account",
+    )
+    password = accounts.add_parser(
+        "set-password",
+        parents=[settings],
+        help="ask for a new password for a Ubisoft account, which also unlocks it",
+    )
+    password.add_argument(
+        "account", metavar="NAME", help="the account's username, e-mail address or number"
+    )
+    password.set_defaults(parser=password)
+    releasing = accounts.add_parser(
+        "release",
+        parents=[settings],
+        help="end a player's binding to a PSN account, so that the next valid ticket makes a "
+        "new one",
+    )
+    releasing.add_argument("player", metavar="PLAYER", help=_PLAYER_HELP)
+
+
+def _add_grant(commands: _Commands, settings: argparse.ArgumentParser) -> None:
+    grant = commands.add_parser(
+        "grant",
+        help="give a player extras, Uplay units or Uplay rewards",
+        description="Give a player something that was not earned, also while the server runs. "
+        "docs/players-and-accounts.md is the guide.",
+    ).add_subparsers(dest="grant_command", required=True)
+    for name, thing, what in (
+        ("privilege", "ID", "extras, such as maps and characters, by number"),
+        ("reward", "CODE", "Uplay rewards without charge, by code"),
+    ):
+        some = grant.add_parser(name, parents=[settings], help=f"give {what}")
+        some.add_argument(
+            "--list", action="store_true", help="show what there is, and give nothing"
+        )
+        some.add_argument("player", metavar="PLAYER", nargs="?", help=_PLAYER_HELP)
+        some.add_argument("what", metavar=thing, nargs="*", help="one or more of those in --list")
+        some.set_defaults(parser=some)
+    units = grant.add_parser(
+        "units", parents=[settings], help="add Uplay units to the player's Ubisoft account"
+    )
+    units.add_argument("player", metavar="PLAYER", help=_PLAYER_HELP)
+    units.add_argument("amount", metavar="AMOUNT", help="how many; below 0 takes units away")
+
+
+def _check_usage(
+    parser: argparse.ArgumentParser, arguments: argparse.Namespace, unknown: list[str]
+) -> None:
+    """What argparse does not check itself, or not as it should. Ends the program if it is wrong.
+    `unknown` are the arguments that no command takes."""
+    if unknown and getattr(arguments, "accounts_command", "") == "set-password":
+        # One of them may be a password, which must not be repeated.
+        arguments.parser.error(
+            "give only the NAME. The password is asked for, it is not an argument"
+        )
+    if unknown:
+        parser.error(f"unrecognized arguments: {' '.join(unknown)}")
+    if "list" in arguments:
+        if arguments.list and arguments.player is not None:
+            arguments.parser.error("--list goes alone")
+        if not arguments.list and not arguments.what:
+            arguments.parser.error("give a PLAYER and what to grant, or --list")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -285,9 +401,12 @@ def main(argv: list[str] | None = None) -> None:
         metavar="RECORDING",
         help="a traffic.acbcap, which a run of the server has with traffic_log = true",
     )
+    _add_accounts(commands, settings)
+    _add_grant(commands, settings)
     reference = commands.add_parser("docs", help="write the protocol reference from the classes")
     reference.add_argument("--check", action="store_true", help="exit 1 if it is out of date")
-    arguments = parser.parse_args(argv)
+    arguments, unknown = parser.parse_known_args(argv)
+    _check_usage(parser, arguments, unknown)
     match arguments.command:
         case "serve":
             _serve(arguments.config)
@@ -307,6 +426,11 @@ def main(argv: list[str] | None = None) -> None:
             _logs(arguments.config, arguments.run or "", wanted, arguments.follow)
         case "psn-key":
             _psn_key(arguments.config, arguments.issuer, arguments.recordings)
+        case "accounts" | "grant" as command:
+            try:
+                (_accounts if command == "accounts" else _grant)(arguments)
+            except (ConfigError, StartError, CommandFailed) as error:
+                sys.exit(f"error: {error}")
         case "docs":
             _docs(arguments.check)
         case _:

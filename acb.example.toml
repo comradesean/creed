@@ -30,7 +30,8 @@ traffic_log = false
 # "log": the same, but what "enforce" would refuse is a warning in the log. A valid ticket binds
 #   the player to its PSN account, which "enforce" holds it to later. Leave it at "log" until the
 #   players you know have been bound, and only then switch to "enforce": whoever comes first with
-#   a valid ticket for a name gets what is stored under it.
+#   a valid ticket for a name gets what is stored under it. python -m acb accounts list shows who
+#   is bound, and accounts release undoes it, see docs/players-and-accounts.md.
 # "enforce": only who has a valid, fresh ticket for the name gets in. That is known for RPCS3 with
 #   RPCN. For a PlayStation the server needs the key that Sony signs this game's tickets with, in
 #   the folder psn_keys in `data`. Without it, players with a PlayStation cannot play. The command
@@ -61,6 +62,7 @@ cross_mode_matchmaking = false
 sign_up_units = 10
 # Extras that players are granted when they make a Ubisoft account, by number, such as
 # [1000, 1004]. docs/services.md, "Privileges", tells what each number stands for.
+# To give some to a player who has an account: python -m acb grant privilege.
 granted_privileges = []
 
 [accounts]

@@ -61,12 +61,12 @@ _log = EventLog("account")
 #: for success (UPlayBrowser.ppu.elf 1.0, 0x13acd4).
 _ACCOUNT_NOT_FOUND = 0x80090004
 
-# The codes of a `UbiAccountProblem`.
+#: The codes of a `UbiAccountProblem`.
 _NAME_FORMAT = 0
 _FAILED = 1  # the screen has no message for it, and shows a general one
-_PASSWORD_FORMAT = 2
+PASSWORD_FORMAT = 2
 _EMAIL_FORMAT = 3
-_NAME_IN_PASSWORD = 7
+NAME_IN_PASSWORD = 7
 _NAME_TAKEN = 8
 _EMAIL_TAKEN = 10
 
@@ -74,9 +74,9 @@ _EMAIL_TAKEN = 10
 _DESCRIPTIONS = {
     _NAME_FORMAT: "IGA_Creation_UsernameFormat",
     _FAILED: "InvalidParameter",
-    _PASSWORD_FORMAT: "PasswordWrongFormat",
+    PASSWORD_FORMAT: "PasswordWrongFormat",
     _EMAIL_FORMAT: "EmailWrongFormat",
-    _NAME_IN_PASSWORD: "PasswordWithinUsername",
+    NAME_IN_PASSWORD: "PasswordWithinUsername",
     _NAME_TAKEN: "UsernameNotAvailable",
     _EMAIL_TAKEN: "EmailNotAvailable",
 }
@@ -368,7 +368,7 @@ class AccountService(Service):
     def validate_password(self, request: ValidatePassword, caller: Caller) -> ValidatePasswordReply:
         """Only whether it holds the name, as in the Go server. The screen checks the rest."""
         password, username = _from_wire(request.password), _from_wire(request.username)
-        problems = _problems(_NAME_IN_PASSWORD) if _holds(password, username) else []
+        problems = _problems(NAME_IN_PASSWORD) if _holds(password, username) else []
         return ValidatePasswordReply(problems=problems)
 
     @handles(ValidateEmail)
@@ -386,9 +386,9 @@ def password_problems(password: str, username: str) -> list[int]:
     codes = []
     digits = sum(each in "0123456789" for each in password)
     if digits in (0, len(password)):
-        codes.append(_PASSWORD_FORMAT)
+        codes.append(PASSWORD_FORMAT)
     if _holds(password, username):
-        codes.append(_NAME_IN_PASSWORD)
+        codes.append(NAME_IN_PASSWORD)
     return codes
 
 

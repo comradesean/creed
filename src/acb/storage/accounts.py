@@ -141,8 +141,7 @@ class Accounts:
 
         `None` if there is neither, or the password is wrong, or the account is locked.
         """
-        key = spelling_key(login)
-        account = self._find("email_key = ?", key) or self._find("username_key = ?", key)
+        account = self.by_email(login) or self.by_username(login)
         if account is None or account.locked:
             return None
         [(record,)] = self._connection.execute(
@@ -153,6 +152,12 @@ class Accounts:
         self._link(principal, account.account)
         return account
 
+    def by_number(self, account: int) -> Account | None:
+        return self._find("account = ?", account)
+
+    def by_email(self, email: str) -> Account | None:
+        return self._find("email_key = ?", spelling_key(email))
+
     def by_username(self, username: str) -> Account | None:
         return self._find("username_key = ?", spelling_key(username))
 
@@ -160,7 +165,7 @@ class Accounts:
         return self.by_username(username) is not None
 
     def email_taken(self, email: str) -> bool:
-        return self._find("email_key = ?", spelling_key(email)) is not None
+        return self.by_email(email) is not None
 
     def set_password(self, account: int, password: str) -> None:
         """Also unlocks a locked account. An empty password is a `ValueError`."""

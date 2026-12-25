@@ -1,9 +1,12 @@
 """The connection to SQLite that all repositories share."""
 
+import os
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any, Self
+from urllib.parse import quote
 
 type _Value = str | bytes | int | float | None
 
@@ -17,6 +20,14 @@ def _storage_error(error: sqlite3.Error) -> StorageError:
     # code of SQLite, can quote a value.
     from_sqlite = getattr(error, "sqlite_errorname", None) is not None
     return StorageError(str(error) if from_sqlite else type(error).__name__)
+
+
+def _uri_of_existing(path: Path) -> str:
+    """With it SQLite makes no file (sqlite.org/uri.html)."""
+    place = path.absolute().as_posix()
+    if not place.startswith("/"):  # it has a drive
+        place = f"/{place}"
+    return f"file://{quote(os.fsencode(place))}?mode=rw"
 
 
 class _Cursor(sqlite3.Cursor):
@@ -59,11 +70,13 @@ class Connection:
     Outside of a `transaction`, each statement is kept at once.
     """
 
-    def __init__(self, name: str) -> None:
-        """`name` is a path, or ":memory:"."""
+    def __init__(self, name: str, *, create: bool = True, wait: float = 1) -> None:
+        """`name` is a path, or ":memory:". Without `create` it is the path of a file, and one that
+        is not there is an error. `wait` is how many seconds each statement waits for another
+        program's lock: one is all that the server's event loop can stand still for."""
+        place = name if create else _uri_of_existing(Path(name))
         try:
-            # A second is all the event loop can stand still for another program's lock.
-            self._sqlite = sqlite3.connect(name, timeout=1, autocommit=True)
+            self._sqlite = sqlite3.connect(place, timeout=wait, autocommit=True, uri=not create)
         except sqlite3.Error as error:
             raise _storage_error(error) from None
         self._in_transaction = False

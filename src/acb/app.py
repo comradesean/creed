@@ -137,7 +137,7 @@ def try_runs(config: Config) -> None:
 
 def try_data(config: Config) -> None:
     """Whether the database could be opened or made. For `check`, so it leaves nothing behind."""
-    file = _database_file(config)
+    file = database_file(config)
     if file is None:
         return
     # SQLite needs files beside the database, so the folder matters also if that is there.
@@ -166,7 +166,8 @@ def _folder_problem(wanted: Path) -> str:
     return ""
 
 
-def _database_file(config: Config) -> Path | None:
+def database_file(config: Config) -> Path | None:
+    """`None` if the server keeps everything in memory."""
     return None if config.data is None else config.data / "acb.sqlite"
 
 
@@ -264,7 +265,7 @@ class App:
             listen=config.listen,
             told_address=config.address,
             run_folder=str(self.run_folder),
-            database=str(_database_file(config) or "memory"),
+            database=str(database_file(config) or "memory"),
             players=self._players_at_start,
             console_levels=str(config.logging.console),
             file_levels=str(config.logging.file),
@@ -330,7 +331,7 @@ class App:
         # After the ports are closed, and before the log is.
         parts.callback(close_storage_failures)
         try:
-            database = Database(_database_file(config))
+            database = Database(database_file(config))
             parts.callback(database.close)
             self._players_at_start = database.players.count()
         except StorageError as error:

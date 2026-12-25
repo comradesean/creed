@@ -106,6 +106,19 @@ class Players:
         ).fetchall()
         return bool(done)
 
+    def release(self, principal: int) -> str | None:
+        """Ends the binding to a PSN account, so that the next valid ticket makes a new one. The
+        issuer of the account, or `None` if the player was not bound."""
+        with self._connection.transaction():
+            bound = self.psn_account(principal)
+            if bound is None:
+                return None
+            self._connection.execute(
+                "UPDATE players SET psn_issuer = NULL, psn_account = NULL WHERE principal = ?",
+                (principal,),
+            )
+        return bound[0]
+
     def privileges(self, principal: int) -> list[int]:
         """The numbers of what the player was granted, the lowest first."""
         rows = self._connection.execute(
@@ -121,6 +134,11 @@ class Players:
             (principal, privilege, int(time.time())),
         ).fetchall()
         return bool(new)
+
+    def all(self) -> list[tuple[int, str]]:
+        """The number and the name of every player, the lowest number first."""
+        rows = self._connection.execute("SELECT principal, name FROM players ORDER BY principal")
+        return [(int(principal), str(name)) for principal, name in rows]
 
     def count(self) -> int:
         """How many players there are."""

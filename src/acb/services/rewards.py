@@ -34,7 +34,8 @@ from acb.storage import Database, StorageError
 
 _log = EventLog("account")
 
-_PLATFORM = "PS3"  # the game skips a reward of any other
+#: Of a reward. The game skips those of any other.
+PLATFORM = "PS3"
 
 
 class RewardsService(Service):
@@ -67,7 +68,7 @@ class RewardsService(Service):
 
     def _reward(self, code: str) -> Reward:
         """The game reads only the code, so a reward that left the catalog still counts."""
-        platforms = [RewardPlatform(platform_code=_PLATFORM, purchased=True)]
+        platforms = [RewardPlatform(platform_code=PLATFORM, purchased=True)]
         entry = self._rewards.get(code)
         if entry is None:
             return Reward(code=to_wire(code), platforms=platforms)
@@ -165,4 +166,4 @@ def _action(entry: CatalogAction, completed: bool) -> Action:
 
 
 def _platforms(completed: bool) -> list[ActionPlatform]:
-    return [ActionPlatform(platform_code=_PLATFORM, completed=completed)]
+    return [ActionPlatform(platform_code=PLATFORM, completed=completed)]

@@ -1,0 +1,156 @@
+# Players and accounts: the owner's commands
+
+How you look after the players of the Python server: see who they are, set a password, let a changed online ID
+in, and give somebody extras, units or rewards. What was tried, and how, is [at the end](#what-was-shown).
+
+Type the commands in a PowerShell window, in the folder of the repository. They use the database that
+`acb.toml` names, as `serve` does; `--config FILE` takes other settings.
+
+```
+.venv\Scripts\python -m acb accounts list
+.venv\Scripts\python -m acb accounts set-password testplayer1
+.venv\Scripts\python -m acb accounts release testplayer1
+.venv\Scripts\python -m acb grant privilege --list
+.venv\Scripts\python -m acb grant privilege testplayer1 1000 1004
+.venv\Scripts\python -m acb grant units testplayer1 50
+.venv\Scripts\python -m acb grant reward --list
+.venv\Scripts\python -m acb grant reward testplayer1 ACBREWARD02 ACBREWARD05
+```
+
+- **The server may run meanwhile,** and need not be restarted. If it is writing, a command waits for up to 10
+  seconds.
+- **All or nothing.** If anything is wrong, a command says so in one line that begins with `error:`, changes
+  nothing and ends with exit status 1. If it was called in a wrong way, it shows how, with exit status 2.
+- **No command makes or updates the database.** If there is none yet, or it is of an older version of the
+  server, start the server once.
+- **What they print is private:** it has online IDs. E-mail addresses, passwords and the numbers of PSN accounts
+  are never shown.
+
+## Who is who
+
+`accounts list` shows one line for each player:
+
+```
+PLAYER  NAME           BOUND TO         ACCOUNT
+65536   "testplayer1"  RPCN             1  "testplayer1"
+65537   "testplayer2"  issuer 90a1b2c3  2  locked  "testplayer2"
+65538   "testplayer3"  not bound        none
+```
+
+| Column | What it is |
+|---|---|
+| `PLAYER` | The number of the player, which never changes |
+| `NAME` | The online ID |
+| `BOUND TO` | Who issued the ticket that proved the name: `RPCN`, or the number of a key of Sony's. See [Strict mode](authentication.md#strict-mode) |
+| `ACCOUNT` | The number of the Ubisoft account that the player is signed in to, and its username. `locked`: it has no password, so nobody can sign in to it |
+
+Accounts that no player is signed in to follow below.
+
+**Two names can look the same**, such as one with a Cyrillic `а` in it, but their numbers differ. A character that
+would not be seen is shown as its number, such as `\u{200b}`.
+
+Wherever a command takes a player, give the name exactly as in the list, or the number. If what you give is the
+name of one player and the number of another, the command names both and does nothing. Use the number for a name
+that begins with `-`.
+
+Experience, statistics and extras belong to the player. Units and rewards belong to the Ubisoft account, and
+players who are signed in to the same one share them.
+
+## A new password
+
+```
+.venv\Scripts\python -m acb accounts set-password testplayer1
+```
+
+`testplayer1` is here the username of the Ubisoft account. Its e-mail address or its number do as well. The command
+asks for the password twice, and shows nothing while you type. So it needs a console window: with its input from a
+file or another program it stops. Never write the password behind the command, where it would stay in the
+history of the window.
+
+The rules are those of the game: at least one digit, something that is no digit, and not the username in it.
+
+This also unlocks a locked account.
+
+**Nobody is signed out by it.** Whoever is signed in to the account stays so, also after a restart of the server,
+as the game asks for the password only at a sign-in. There is no command that signs a player out of an account.
+
+## A player changed their online ID
+
+With `ticket_trust` at `enforce` they cannot get in under the new name, and the log has the warning
+`player.psn_account_not_bound`: "player 65536 has it". Their PSN or RPCN account still belongs to the player with
+the old name.
+
+1. Look up the number from the warning in `accounts list`. Ask them whether that was their old name.
+2. Release the **old** name, or its number:
+
+   ```
+   .venv\Scripts\python -m acb accounts release testplayer1
+   ```
+
+3. They start the game again. Their first registration binds the new name, which `accounts list` then shows.
+
+To the server the new name is a new player: experience, statistics and extras stay with the old one, and no command
+moves them. If the game opens its screen to sign in, they can sign in to their Ubisoft account, and have
+its units and rewards again.
+
+The old name is not bound now. Whoever comes with a valid ticket for it gets what is stored under it.
+
+## Somebody else with the same name came first
+
+RPCN and Sony's network each have their own names, so two people can have the same one. The first with a valid ticket
+is bound. If the player already had something here, the log has the warning `player.known_player_bound`. Ask the
+player you know whether that was them. If it was not, they now get `player.psn_account_differs`, and with
+`enforce` they cannot get in.
+
+1. Compare the network of your player with `BOUND TO` in `accounts list`.
+2. Stop the server, so that the other one is no longer online.
+3. Release the name:
+
+   ```
+   .venv\Scripts\python -m acb accounts release testplayer1
+   ```
+
+4. If the other one came from Sony's network, move the file `<issuer>.pem` out of `psn_keys`, in the folder of
+   `server.data`, for now. Then nobody from there can be bound. For RPCN there is no such way: your player has
+   to be faster.
+5. Start the server, and have your player start the game at once.
+6. `accounts list` now has to show the right network. Put the key back and restart the server.
+
+What the other one did as this player stays. They could also see the e-mail address of the Ubisoft account
+in the game.
+
+**After a release without a restart** whoever is online keeps playing until the game registers again, and that can
+bind the same account again. That is why step 2 is there.
+
+## Extras, units and rewards
+
+**Extras** (`grant privilege`) go by number, and `--list` shows them. What is known about them is in
+[services.md](services.md#privileges-0x23). To give some to everybody who makes a Ubisoft account, use
+`granted_privileges` in `acb.toml`.
+
+**Units** (`grant units`) go to the Ubisoft account that the player is signed in to. A number below 0 takes some away:
+
+```
+.venv\Scripts\python -m acb grant units testplayer1 -20
+```
+
+One command gives or takes up to 1,000,000. If you take more than there are, the account shows 0, and what is
+missing is taken from the units that it gets next.
+
+**Rewards** (`grant reward`) go by code, to the Ubisoft account too, and cost it nothing. `--list` shows the catalog,
+`uplay/catalog.json` in the folder of `server.assets`, with the price in units.
+
+For units and rewards the player must have made a Ubisoft account in the game, or signed in to one. The game asks for
+extras and rewards when it starts, so a player who is in the game has to start it again. No command takes an extra or
+a reward back.
+
+## The Go server's database
+
+These commands do not know it. `tools/grant.py` is for that database only, and must not be used on `acb.sqlite`.
+
+## What was shown
+
+Every command here was run as written against a database with invented players, `set-password` in a console window of
+its own. That a running server sees a grant, and a new name gets in after a release, was shown with simulated
+players. **None of it was tried with the real game** and this server. With the Go server, the armor (1004) and the
+rewards appeared in the game after they were granted ([uplay.md](uplay.md)).

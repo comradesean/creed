@@ -1223,7 +1223,8 @@ spinner; this is the channel that turns silence into a readable failure.
 
 `Privileges.GetPrivileges` answers with whatever a principal has actually been granted -- see
 [services.md](services.md#privileges-0x23) for the ten identifiers and the setting that grants them with
-a new account; `tools/grant.py` is for the database of the Go server only -- and the game honours them:
+a new account; `python -m acb grant privilege` gives them to one player
+([guide](players-and-accounts.md)), and `tools/grant.py` is for the database of the Go server only -- and the game honours them:
 privilege 1004 unlocks Ezio's Helmschmied Drachen Armor, observed in game after granting the whole
 catalogue for the test. The ids are the client's own `PlayerProgressionManager::KeyIDs` at `0x2234b08`.
 Note 1008 is `Uplay`.

@@ -256,3 +256,11 @@ def test_the_reprs_hold_nothing_personal(database: Database, player: int) -> Non
     shown = repr(NEW) + repr(database.accounts.create(NEW, player))
     hidden = (PASSWORD, "testplayer1", "player1", "us", str(NEW.date_of_birth))
     assert not any(f"'{each}" in shown or f"={each}" in shown for each in hidden)
+
+
+def test_an_account_by_number_and_by_email(database: Database, player: int) -> None:
+    made = database.accounts.create(OTHER, player)
+    assert database.accounts.by_number(made.account) == made
+    assert database.accounts.by_number(made.account + 1) is None
+    assert database.accounts.by_email(f" {made.email.upper()}") == made
+    assert database.accounts.by_email(made.username) is None

@@ -324,3 +324,46 @@ def test_an_account_without_its_issuer_is_a_binding_too(tmp_path: Path) -> None:
             other.execute("UPDATE players SET psn_account = '5'")
         assert database.players.psn_account(one) == ("", "5")
         assert not database.players.bind(one, "RPCN", "5")
+
+
+def test_a_released_player_can_be_bound_again() -> None:
+    with closing(Database(None)) as database:
+        players = database.players
+        first, second = (players.principal_for(name) for name in ("testplayer1", "testplayer2"))
+        assert players.release(first) is None
+        assert players.bind(first, "RPCN", "1234")
+        assert players.release(second) is None
+        assert players.release(first) == "RPCN"
+        assert players.psn_account(first) is None
+        assert players.bind(second, "RPCN", "1234")
+        assert players.bind(first, "RPCN", "5")
+
+
+def test_everybody_by_number() -> None:
+    with closing(Database(None)) as database:
+        assert database.players.all() == []
+        for name in "testplayer2", "testplayer1":
+            database.players.principal_for(name)
+        assert database.players.all() == [(65536, "testplayer2"), (65537, "testplayer1")]
+
+
+def test_a_file_that_must_be_there(tmp_path: Path) -> None:
+    path = tmp_path / "data %41#" / "acb.sqlite"
+    with pytest.raises(StorageError, match="does not exist"):
+        Database(path, create=False)
+    assert not path.parent.exists()
+    with closing(Database(path)) as database:
+        database.players.principal_for("testplayer1")
+    with closing(Database(path, create=False)) as database:
+        assert database.players.principal_of("testplayer1") == 65536
+        with pytest.raises(StorageError, match="FOREIGN KEY"):
+            database.players.grant(7, 1000)
+
+
+def test_a_file_that_must_be_there_is_not_updated(tmp_path: Path) -> None:
+    path = tmp_path / "acb.sqlite"
+    path.touch()  # the version of an empty file is 0
+    with pytest.raises(StorageError, match="start the server"):
+        Database(path, create=False)
+    assert path.read_bytes() == b""
+    assert list(tmp_path.iterdir()) == [path]

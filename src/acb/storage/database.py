@@ -151,15 +151,21 @@ _VERSION = slice(60, 64)
 class Database:
     """The open database. Only the thread that opened it may use it."""
 
-    def __init__(self, path: Path | None) -> None:
-        """Opens the file, or makes it with its folders. `None` keeps everything in memory."""
+    def __init__(self, path: Path | None, *, create: bool = True, wait: float = 1) -> None:
+        """Opens the file, or makes it with its folders. `None` keeps everything in memory.
+
+        Without `create` it has to be there with the schema of this version, and is neither made
+        nor updated. `wait` is how many seconds each statement waits for another program's lock.
+        """
         name = ":memory:" if path is None else str(path)
         try:
-            if path is not None:
+            if path is not None and create:
                 path.parent.mkdir(parents=True, exist_ok=True)
-            self._connection = Connection(name)
+            elif path is not None and not path.exists():
+                raise StorageError("it does not exist. To make it, start the server once")
+            self._connection = Connection(name, create=create, wait=wait)
             try:
-                self._prepare()
+                self._prepare(create)
             except BaseException:
                 self._connection.close()
                 raise
@@ -172,10 +178,18 @@ class Database:
         self.leaderboards = Leaderboards(self._connection)
         self.match_reports = MatchReports(self._connection)
 
-    def _prepare(self) -> None:
+    def _prepare(self, update: bool) -> None:
         # Read first: a newer file must not be changed at all.
-        _refuse_newer(self._version())
+        version = self._version()
+        _refuse_newer(version)
+        if version < len(_MIGRATIONS) and not update:
+            raise StorageError(
+                f"it is of an older server (schema {version}, this one knows {len(_MIGRATIONS)})."
+                " To update it, start the server once"
+            )
         self._connection.execute("PRAGMA foreign_keys = ON")
+        if not update:
+            return
         self._connection.execute("PRAGMA journal_mode = WAL")  # in memory it stays as it is
         if self._version() == len(_MIGRATIONS):
             return
