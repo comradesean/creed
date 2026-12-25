@@ -83,9 +83,9 @@ a class. The overlay may have some: see the first row.
 
 | Question | Tried | Live test and what to look for |
 |---|---|---|
-| Is one introduction (`0x03` 2) for each request enough? | The Go server sent the host two in the captured match, one for each address of the host. The Python server sends one | Live test 2, step 3: after `is introduced to player`, the host's `AddParticipants` |
-| Does the other player take over when the host leaves the lobby? | All 4 captured `MigrateSession` came before the old host left ([measurements](2026-12-24-session-measurements.md)). That the game goes on with our reply is not shown | Live test 2, step 4: `taken over by player`, and whether the other console stays |
-| Does a player take over from a host that vanished, and how soon? | Never captured. The server keeps such a session without a host until one of its players calls `MigrateSession` or `RegisterUrls`, for 5 minutes at most, or the last one leaves. It ends sooner if the old host leaves a second session behind | Live test 2, step 5: `taken over by player` or `ended` within two minutes |
+| Is one introduction (`0x03` 2) for each request enough? | The Go server sent the host two in the captured match, one for each address of the host. The Python server sends one | Live test 2, step 3: after `is introduced to`, `joined by` with the other player's number |
+| Does the other player take over when the host leaves the lobby? | All 4 captured `MigrateSession` came before the old host left ([measurements](2026-12-24-session-measurements.md)). That the game goes on with our reply is not shown | Live test 2, step 4: `taken over from`, and whether the other console stays |
+| Does a player take over from a host that vanished, and how soon? | Never captured. The server keeps such a session without a host until one of its players calls `MigrateSession` or `RegisterUrls`, for 5 minutes at most, or the last one leaves. It ends sooner if the old host leaves a second session behind | Live test 2, step 5: `taken over from` or `ended` within two minutes |
 | Do two lone hosts merge on this server? | Seen once, with the Go server (docs/play-now-lifecycle.md, section 8) | Live test 2, step 6: with the same mode, one session ends after 20 to 30 s and its player is in the other |
 | Does the RPCS3 patch for two players work? | Checked against the program; our notes record no run of it (docs/client-patches.md, 1.9) | Live test 2, step 3: the lobby counter says `(2/2)` and the match starts |
 

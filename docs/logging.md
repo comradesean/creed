@@ -101,6 +101,8 @@ selecting text in it, was not tried.
   for a game that is just downloading its settings.
 - **If the server is stopped** while its window is stuck, it ends after about 2 seconds, and the rest goes to
   the file only. If it is killed instead, what waited is missing.
+- **A file on a drive that hangs**, such as a network drive, does not stop the game either, and events wait
+  in the same way. But it can hold up the stop of the server for as long as it hangs.
 
 ## What strangers can do to the log
 

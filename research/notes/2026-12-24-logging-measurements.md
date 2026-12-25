@@ -31,16 +31,18 @@ In microseconds, from the lowest run to the highest:
 | File and console, with pauses | 108 to 216 | 46 to 83 * | 298 to 2,852 | 89 to 533 * |
 
 - An event that is off stays under the limit of 1 µs in the mean, measured in a row as on the day of the
-  design (0.2 µs then, and 13.6 µs for a written one). It costs about twice what it did, as the names of
-  the fields are gathered before the level is checked. **With pauses it is above 1 µs**, before as well as
-  now.
-- To the file only, there is little difference in the mean. With the console it is about two to eight
-  times cheaper.
+  design (0.2 µs then, and 13.6 µs for a written one). In a row it costs about 2.5 times what it did, as the
+  names of the fields are gathered before the level is checked, and with pauses about 1.4 times. **With
+  pauses it is above 1 µs**, before as well as now.
+- To the file only, there is little difference in the mean.
+- With the console it is cheaper now: in a row 3.4 to 7.9 times, and with pauses 1.3 to 4.7 times. Each is
+  the least and the most that the runs of the table allow.
 - Single calls took much longer, before and now: up to 32 ms now and 65 ms before.
 
 ## When the writer works off many events at once
 
-That happens after the console was stuck. The writer needs Python's interpreter lock for each event, and
+That happens after the console was stuck, or after the file hung, such as on a network drive. The writer
+needs Python's interpreter lock for each event, and
 the other threads wait for it. Here a pipe that nobody read held the writer up, until 9,800 events
 waited, close to the 10,000 that fit. Then the pipe was read. In milliseconds:
 
@@ -63,10 +65,15 @@ settings download has 35 fragments. One that falls into that moment is sent abou
 half a second. Nothing is lost by it, and the longest gap is well below the 300 ms after which a packet is
 sent again. But the notes on the Go server say that a pace of 6 ms once failed with the real game, for
 reasons that were never proven. So we cannot say that the game takes such a download. It needs three things
-together: a console that was stuck, thousands of events since then, and a download at the moment when it
-moves again. A run in which two simulated players did all of live test 2 logged 318 events at `DEBUG`, so
-thousands take a long time. If it matters one day, the writer can take the waiting events in smaller
-batches, with a pause after each.
+together: a console or a file that was stuck, thousands of events since then, and a download at the moment
+when it moves again. In normal play thousands take a long time: a run in which two simulated players
+did all of live test 2 logged 318 events at `DEBUG`. A flood makes 10,000 in half a second.
+
+**A pause for the writer was tried and left out.** With a backlog it paused for 1 ms after every 50 events.
+Between two fragments there were then 2.4 ms in the mean instead of 15, and a backlog was written about
+0.15 s later. But in a flood of 10 s the writer did not keep up any more: 56,000 to 106,000 events were
+dropped, `server.stopped` among them, and none without the pause. A complete log matters more than the pace
+in that rare moment.
 
 ## Matches
 
