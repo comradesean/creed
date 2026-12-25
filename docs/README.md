@@ -31,6 +31,7 @@ called out.
 | [`proto-open-questions.md`](proto-open-questions.md) | Historical: the open list as of 2026-08-25. What is open now is in [`../research/notes/open-questions.md`](../research/notes/open-questions.md) |
 | [`implementation-notes.md`](implementation-notes.md) | Mistakes that cost time, and what the symptoms looked like |
 | [`capture.md`](capture.md) | Running a session against a real client and reading what comes back |
+| [`logging.md`](logging.md) | What the Python server logs: the settings, what is deleted, and every event by name |
 | [`findings-log.md`](findings-log.md) | How each of the above was established, in the order it was found |
 | [`methodology.md`](methodology.md) | The sources and techniques themselves, as recipes to repeat on a new question, build or title |
 

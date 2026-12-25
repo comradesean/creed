@@ -6,7 +6,6 @@ research/notes/2026-12-24-transport-measurements.md and in the design.
 """
 
 import errno
-import logging
 import socket
 import sys
 import threading
@@ -15,6 +14,7 @@ from collections import deque
 from collections.abc import Callable
 from contextlib import suppress
 
+from acb.log import EventLog
 from acb.prudp.outbox import Outgoing
 from acb.prudp.packet import VPort
 from acb.prudp.transport import Address
@@ -26,7 +26,7 @@ _BUFFER = 65535  # the largest datagram, so that none is cut off or an error
 _MAX_ERRORS = 100  # in a row, before the receiver pauses
 _PAUSE = 0.05  # seconds between two tries from then on
 
-_log = logging.getLogger("acb.prudp")
+_log = EventLog("connection")
 
 
 class PortBusy(OSError):
@@ -98,7 +98,12 @@ class UdpPort:
         if self._receiver:
             self._receiver.join()
         if self.errors:
-            _log.info("UDP port %d had %d socket errors", self.number, self.errors)
+            _log.info(
+                "port.socket_errors",
+                "UDP port {port} had {count} socket errors",
+                port=self.number,
+                count=self.errors,
+            )
 
     def send(self, address: Address, data: bytes, packet: Outgoing | None = None) -> None:
         with self._changed:
@@ -146,8 +151,12 @@ class UdpPort:
                 deliver(data, address)
             except Exception as error:  # noqa: BLE001 - the port must go on
                 if not self._closing:
-                    # Without its message, which may quote what the client sent.
-                    _log.error("%s while handing on a datagram", type(error).__name__)
+                    _log.error(
+                        "port.receiver_failed",
+                        "UDP port {port}: handing on a datagram failed",
+                        error=error,
+                        port=self.number,
+                    )
 
     def _send_queued(self) -> None:
         while True:
@@ -195,7 +204,12 @@ class UdpPort:
             tap(inbound, address, data)
         except Exception as error:  # noqa: BLE001 - the port must go on
             self._tap = None
-            _log.error("%s: no more datagrams are recorded", type(error).__name__)
+            _log.error(
+                "port.recording_ended",
+                "UDP port {port}: no more datagrams are recorded",
+                error=error,
+                port=self.number,
+            )
 
 
 def _bind(host: str, port: int) -> socket.socket:

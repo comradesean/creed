@@ -9,14 +9,18 @@ import pkgutil
 import re
 from collections.abc import Iterator
 from importlib import import_module
+from pathlib import Path
 from typing import Any
 
 import pytest
+from server_log import caught
 
 from acb import messages
+from acb.log import Levels, LogSettings, start_logging, stop_logging
 from acb.messages.common import SessionKey
-from acb.rmc import Request, RequestEnvelope
-from acb.services import Caller, Dispatcher, Session
+from acb.messages.ubi_account import LinkAccount
+from acb.rmc import Reply, Request, RequestEnvelope
+from acb.services import Caller, Dispatcher, Service, Session, handles
 from acb.wire import AnyData, Buffer, Bytes, Field, List, Map, Nested, QBuffer, Record
 
 #: A field with one of these in its name is taken for a secret.
@@ -107,10 +111,45 @@ def test_every_harmless_field_exists() -> None:
 def test_only_the_size_of_a_secret_is_logged(
     caplog: pytest.LogCaptureFixture, kind: type[Request]
 ) -> None:
-    caplog.set_level(logging.DEBUG, "acb.services")
+    caplog.set_level(logging.DEBUG, "acb")
     body = kind().encode() + b"hunter2"
     call = RequestEnvelope(kind.protocol, 1, kind.method, body)
     Dispatcher([]).answer(call.encode(), Caller(("192.0.2.7", 3074), Session()))
-    assert f"{len(body)} bytes" in caplog.text
-    assert body.hex() not in caplog.text
-    assert b"hunter2".hex() not in caplog.text
+    [event] = caught(caplog)
+    assert event.fields["size"] == len(body)
+    assert f"{len(body)} bytes" in str(event)
+    # The repr has every field, and the trace too.
+    assert body.hex() not in caplog.text + repr(event)
+    assert b"hunter2".hex() not in caplog.text + repr(event)
+
+
+def test_no_secret_is_in_either_output(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    """With everything turned on, and also when the handler fails and quotes the call."""
+
+    class Failing(Service):
+        @handles(LinkAccount)
+        def link(self, request: LinkAccount, caller: Caller) -> Reply:
+            raise RuntimeError(f"cannot link {request!r} with {request.password}")
+
+    everything = Levels(logging.DEBUG)
+    start_logging(tmp_path, LogSettings(console=everything, file=everything))
+    try:
+        caller = Caller(("192.0.2.7", 3074), Session())
+        for dispatcher in Dispatcher([]), Dispatcher([Failing()]):
+            for kind in SECRET:
+                body = kind().encode() + b"hunter2"
+                call = RequestEnvelope(kind.protocol, 1, kind.method, body)
+                dispatcher.answer(call.encode(), caller)
+            body = LinkAccount(login="testplayer1", password="hunter2").encode()
+            call = RequestEnvelope(LinkAccount.protocol, 1, LinkAccount.method, body)
+            dispatcher.answer(call.encode(), caller)
+    finally:
+        stop_logging()
+    file = (tmp_path / "events.jsonl").read_text(encoding="ascii")
+    console = capfd.readouterr().err
+    expected = 2 * (len(SECRET) + 1)
+    assert len(file.splitlines()) == len(console.splitlines()) == expected
+    assert file.count('"call.unhandled"') == 2  # the call with and without what is left over
+    for secret in ("hunter2", b"hunter2".hex()):
+        assert secret not in file
+        assert secret not in console

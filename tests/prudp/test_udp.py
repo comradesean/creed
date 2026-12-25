@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator
 from contextlib import closing
 
 import pytest
+from server_log import caught
 
 from acb.prudp import Address, Outgoing, PortBusy, UdpPort, VPort, udp
 
@@ -109,8 +110,11 @@ def test_a_failing_receiver_does_not_stop_it(
         for _ in range(2):
             client.sendto(b"hello", ("127.0.0.1", port.number))
             received.get(timeout=5)
-    assert "RuntimeError" in caplog.text
-    assert "hunter2" not in caplog.text
+    failed = caught(caplog, "port.receiver_failed")
+    assert {event.error for event in failed} == {"RuntimeError"}
+    assert {event.fields["port"] for event in failed} == {port.number}
+    assert "in deliver" in failed[0].trace
+    assert "hunter2" not in caplog.text + "".join(event.trace for event in failed)
 
 
 def test_43_paced_packets_take_at_least_80_ms_and_keep_their_order(
@@ -342,4 +346,6 @@ def test_the_tap_sees_both_directions_and_may_fail(
         port.send(address, b"more")
         assert client.recv(100) == b"more"
     assert seen == [(True, address, b"in"), (False, address, b"out")]
-    assert "OSError" in caplog.text
+    [event] = caught(caplog)
+    assert (event.name, event.error) == ("port.recording_ended", "OSError")
+    assert "the disk is full" not in caplog.text + event.trace

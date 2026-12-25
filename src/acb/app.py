@@ -7,7 +7,6 @@ import os
 import signal
 import sys
 import time
-import traceback
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AsyncExitStack, contextmanager
@@ -16,7 +15,7 @@ from datetime import datetime
 from itertools import count
 from pathlib import Path
 from types import TracebackType
-from typing import Self
+from typing import Any, Self
 
 from acb.builds.all import ALL_BUILDS
 from acb.capture import RunFolder, TrafficLog
@@ -24,7 +23,7 @@ from acb.config import Config
 from acb.formats.npticket import BadTicket, TicketChecker, Trust
 from acb.formats.settings_archive import build_settings_archive
 from acb.game import Matchmaking, OnlinePlayer
-from acb.log import EventLog, clean_up, start_logging, stop_logging
+from acb.log import EventLog, Who, clean_up, start_logging, stop_logging
 from acb.prudp import Address, Connection, TicketOffice, Transport, UdpPort
 from acb.rmc import ServerRequest
 from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
@@ -41,8 +40,8 @@ _MOST_WAITING = 1024
 # How a connection ends when nothing went wrong.
 _QUIET_ENDS = ("disconnected", "the server stopped")
 
-_log = logging.getLogger("acb.app")
-_events = EventLog("server")
+_log = EventLog("server")
+_players = EventLog("player")
 
 
 class StartError(Exception):
@@ -177,11 +176,11 @@ class App:
             self._open_parts(parts)
         except StartError as error:
             # The command prints the error as well, but only to its window.
-            _events.error(
+            _log.error(
                 "server.not_started", "the server did not start: {reason}", reason=str(error)
             )
             raise
-        _events.info(
+        _log.info(
             "server.started",
             "server started: login on UDP {login_port}, secure server on UDP {secure_port}, "
             "HTTP on {http_port}; listening on {listen}, the game is told {told_address}; "
@@ -206,7 +205,10 @@ class App:
             python=" ".join(sys.version.split()),
         )
         self._started = True
-        _log.warning("players and statistics are not kept: they are gone when the server stops")
+        _log.warning(
+            "server.nothing_kept",
+            "players and statistics are not kept: they are gone when the server stops",
+        )
         # Only now, or starts that fail again and again would push out the logs of good runs.
         clean_up(config.runs, config.logging.keep_runs, self.run_folder)
 
@@ -218,6 +220,9 @@ class App:
             parts.callback(stop_logging)
             start_logging(self.run_folder, config.logging)
             parts.callback(self._log_end)
+            loop = asyncio.get_running_loop()
+            parts.callback(loop.set_exception_handler, loop.get_exception_handler())
+            loop.set_exception_handler(_log_loop_error)
         except OSError as error:
             raise _runs_error(config, _reason(error)) from error
         except RuntimeError as error:  # the system gives no more threads
@@ -255,6 +260,7 @@ class App:
 
         # One for both ports: a ticket from the login port is shown at the other.
         tickets = TicketOffice()
+        numbers = count(1)
         self.matchmaking = Matchmaking(cross_mode=config.cross_mode)
         dispatcher = Dispatcher(
             game_services(
@@ -279,6 +285,7 @@ class App:
                 port=udp.number,
                 tickets=tickets,
                 enforce=config.ticket_trust == Trust.ENFORCE,
+                numbers=numbers,
             )
             calls.send = transport.push
             port = _Port(udp, transport, asyncio.get_running_loop())
@@ -294,7 +301,17 @@ class App:
 
     def _log_end(self) -> None:
         if self._started:
-            _log.info("server stopped")
+            _log.info("server.stopped", "server stopped")
+
+
+def _log_loop_error(loop: asyncio.AbstractEventLoop, context: dict[str, Any]) -> None:
+    """In the place of asyncio's own report, which shows the message of the error and the
+    arguments of the callback: both can hold what a client sent."""
+    _log.error(
+        "server.loop_error",
+        "something failed on the event loop, outside of what looks after it",
+        error=context.get("exception"),
+    )
 
 
 class _Port:
@@ -317,16 +334,22 @@ class _Port:
         self._udp.close()
         self._waiting.clear()  # calls of `_take` may still come, and find nothing
         if self._dropped:
-            _log.warning("UDP port %d dropped %d datagrams", self._udp.number, self._dropped)
+            _log.warning(
+                "server.datagrams_dropped",
+                "UDP port {port} dropped {count} datagrams",
+                port=self._udp.number,
+                count=self._dropped,
+            )
 
     def _deliver(self, data: bytes, address: Address) -> None:
         # Only this thread adds to them, so there cannot be more than that.
         if len(self._waiting) >= _MOST_WAITING:
             if not self._dropped:
                 _log.warning(
-                    "UDP port %d: %d datagrams wait already, so more are dropped",
-                    self._udp.number,
-                    len(self._waiting),
+                    "server.datagrams_waiting",
+                    "UDP port {port}: {count} datagrams wait already, so more are dropped",
+                    port=self._udp.number,
+                    count=len(self._waiting),
                 )
             self._dropped += 1
             return
@@ -360,14 +383,12 @@ async def _cancel(task: asyncio.Task[None]) -> None:
 
 
 @contextmanager
-def _logged_errors(what: str) -> Iterator[None]:
+def _logged_errors(step: str) -> Iterator[None]:
     """Keeps one failure from stopping a port."""
     try:
         yield
     except Exception as error:  # noqa: BLE001 - the port must go on
-        # Without its message, which may quote what a client sent.
-        trace = "".join(traceback.format_tb(error.__traceback__))
-        _log.error("%s failed: %s\n%s", what, type(error).__name__, trace)
+        _log.error("server.step_failed", "{step} failed", error=error, step=step)
 
 
 @dataclass
@@ -399,7 +420,9 @@ class _Calls:
         def push(request: ServerRequest) -> bool:
             return self.send(connection, encode_call(request, next(numbers)))
 
-        connection.context = Caller(connection.address, shared.session, push=push)
+        connection.context = Caller(
+            connection.address, shared.session, push=push, connection=connection.number
+        )
 
     def identified(self, connection: Connection) -> None:
         # Without a ticket there is only a number, and the name is that of the player who has it.
@@ -423,20 +446,21 @@ class _Calls:
         caller: Caller = connection.context
         # Only a registration makes a player, so the login connection and Tracking have none.
         if caller.player is not None:
-            self._depart(caller.player, reason)
+            self._depart(caller.player, caller.who, reason)
 
-    def _depart(self, player: OnlinePlayer, reason: str) -> None:
+    def _depart(self, player: OnlinePlayer, who: Who, reason: str) -> None:
         """Most ends cost nobody a session, and those are not logged: a warning for each would
         hide the ones that matter."""
         gone = self._matchmaking.depart(player)
         if gone.ended or gone.left:
-            _log.log(
+            _players.log(
                 logging.INFO if reason in _QUIET_ENDS else logging.WARNING,
-                "player %d is gone, %s: sessions ended %s, left %s",
-                player.principal,
-                reason,
-                gone.ended,
-                gone.left,
+                "player.gone",
+                "is gone, {reason}: sessions ended {ended}, left {left}",
+                who=who,
+                reason=reason,
+                ended=gone.ended,
+                left=gone.left,
             )
 
 

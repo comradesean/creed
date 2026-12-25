@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 
 from acb.builds import GameBuild
 from acb.game import OnlinePlayer
+from acb.log import Who
 from acb.rmc import ServerRequest
 
 _LONGEST_NAME = 16  # an online ID, as a `SceNpId` holds it
@@ -32,6 +33,22 @@ class Caller:
     #: Sends a call of the server's own to this client; whether that was possible.
     push: Callable[[ServerRequest], bool] = _no_connection
     player: OnlinePlayer | None = None  # its registration
+    connection: int = 0  # its number in this run
+    _who: Who | None = field(default=None, init=False, repr=False, compare=False)
+
+    @property
+    def who(self) -> Who:
+        """For the log. Made anew only when something about it has changed, as every call asks."""
+        who = self._who
+        if (
+            who is None
+            or who.principal != self.principal
+            or who.player != self.name
+            or who.connection != self.connection
+        ):
+            address = f"{self.address[0]}:{self.address[1]}"
+            who = self._who = Who(self.connection, address, self.name, self.principal)
+        return who
 
     def __str__(self) -> str:
         who = f" ({self.name or self.principal})" if self.principal else ""

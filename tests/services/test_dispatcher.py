@@ -4,9 +4,11 @@ import logging
 from typing import ClassVar
 
 import pytest
+from server_log import caught
 
 from acb.builds import v1_00
 from acb.builds.all import ALL_BUILDS, UNIDENTIFIED, build_for_archive
+from acb.log import Who
 from acb.messages import Url
 from acb.messages.localization import SetLocaleCode, SetLocaleCodeReply
 from acb.messages.nat_traversal import InitiateProbe
@@ -25,7 +27,7 @@ from acb.rmc import (
     decode_envelope,
 )
 from acb.services import Caller, CallRefused, Dispatcher, Service, Session, handles
-from acb.services.dispatcher import encode_call
+from acb.services.dispatcher import _body, encode_call
 
 PASSWORD = "hunter2 secret"
 FAILED = 0x80010009
@@ -91,14 +93,18 @@ def ask(dispatcher: Dispatcher, caller: Caller, kind: type[Request], body: bytes
     call = RequestEnvelope(kind.protocol, 77, kind.method, body).encode()
     answer = dispatcher.answer(call, caller)
     assert answer is not None
-    envelope = decode_envelope(answer)
-    assert isinstance(envelope, ReplyEnvelope | ErrorEnvelope)
-    assert (envelope.protocol, envelope.call_id) == (kind.protocol, 77)
-    return envelope
+    reply = decode_envelope(answer)
+    assert isinstance(reply, ReplyEnvelope | ErrorEnvelope)
+    assert (reply.protocol, reply.call_id) == (kind.protocol, 77)
+    return reply
 
 
 def locale(text: str) -> bytes:
     return SetLocaleCode(locale_code=text).encode()
+
+
+def envelope(kind: type[Request], body: bytes) -> bytes:
+    return RequestEnvelope(kind.protocol, 1, kind.method, body).encode()
 
 
 def error(kind: type[Request], code: int = FAILED) -> ErrorEnvelope:
@@ -129,8 +135,10 @@ def test_a_failing_handler_answers_with_an_error_and_the_next_call_works(
     dispatcher: Dispatcher, caller: Caller, caplog: pytest.LogCaptureFixture, text: str
 ) -> None:
     assert ask(dispatcher, caller, SetLocaleCode, locale(text)) == error(SetLocaleCode)
-    [record] = [r for r in caplog.records if r.levelno == logging.ERROR]
-    assert record.exc_info  # the traceback
+    assert [r.levelno for r in caplog.records] == [logging.ERROR]
+    [failed] = caught(caplog, "call.unhandled")
+    assert failed.trace.startswith("Traceback")
+    assert ("the reason" in failed.trace) == (text == "fail")
     assert isinstance(ask(dispatcher, caller, SetLocaleCode, locale("en-US")), ReplyEnvelope)
 
 
@@ -142,12 +150,26 @@ def test_a_reply_that_cannot_be_encoded_is_an_error(dispatcher: Dispatcher, call
 def test_an_unknown_call_is_logged_with_its_body(
     dispatcher: Dispatcher, caller: Caller, caplog: pytest.LogCaptureFixture
 ) -> None:
-    for protocol, method in (Protocol.LOCALIZATION, 99), (0x1234, 1), (0x27, 0xFFFFFFFF):
+    for protocol, method, name in (
+        (Protocol.LOCALIZATION, 99, "LOCALIZATION method 99"),
+        (0x1234, 1, "protocol 0x1234 method 1"),
+        (0x27, 0xFFFFFFFF, "LOCALIZATION method 4294967295"),
+    ):
         caplog.clear()
         call = RequestEnvelope(protocol, 5, method, b"\xab\xcd").encode()
         answer = dispatcher.answer(call, caller)
         assert answer == ErrorEnvelope(protocol, 5, FAILED).encode()
-        assert "abcd" in caplog.text
+        [event] = caught(caplog)
+        assert event.name == "call.unknown"
+        assert dict(event.fields) == {
+            "call": name,
+            "protocol": protocol,
+            "method": method,
+            "size": 2,
+            "body": "abcd",
+            "body_cut": False,
+        }
+        assert str(event) == f"sent an unknown call: {name}, 2 bytes [abcd]"
 
 
 def test_a_call_without_a_handler_is_logged_with_its_body(
@@ -156,8 +178,10 @@ def test_a_call_without_a_handler_is_logged_with_its_body(
     assert not dispatcher.handles(GetItem)
     body = GetItem(name="a file").encode()
     assert ask(dispatcher, caller, GetItem, body) == error(GetItem)
-    assert "GetItem" in caplog.text
-    assert body.hex() in caplog.text
+    [event] = caught(caplog, "call.no_handler")
+    assert (event.fields["call"], event.fields["body"]) == ("GetItem", body.hex())
+    assert "GetItem" in str(event)
+    assert body.hex() in str(event)
 
 
 def test_a_server_request_from_a_client_is_refused(
@@ -165,7 +189,9 @@ def test_a_server_request_from_a_client_is_refused(
 ) -> None:
     body = InitiateProbe().encode()
     assert ask(dispatcher, caller, InitiateProbe, body) == error(InitiateProbe)
-    assert "InitiateProbe" in caplog.text
+    [event] = caught(caplog, "call.server_only")
+    assert (event.fields["call"], event.fields["body"]) == ("InitiateProbe", body.hex())
+    assert "InitiateProbe" in str(event)
 
 
 def test_parameters_that_cannot_be_read_are_refused(
@@ -173,7 +199,9 @@ def test_parameters_that_cannot_be_read_are_refused(
 ) -> None:
     assert ask(dispatcher, caller, SetLocaleCode, locale("en")[:-1]) == error(SetLocaleCode)
     assert not echo.seen
-    assert "SetLocaleCode.locale_code" in caplog.text
+    [event] = caught(caplog, "call.unreadable")
+    assert "SetLocaleCode.locale_code" in str(event.fields["reason"])
+    assert event.fields["body"] == locale("en")[:-1].hex()
 
 
 def test_leftover_bytes_are_logged_and_the_call_is_run(
@@ -182,21 +210,34 @@ def test_leftover_bytes_are_logged_and_the_call_is_run(
     reply = ask(dispatcher, caller, SetLocaleCode, locale("en") + b"\1\2\3")
     assert isinstance(reply, ReplyEnvelope)
     assert len(echo.seen) == 1
-    assert "3 bytes left over" in caplog.text
+    [event] = caught(caplog, "call.left_over")
+    body = locale("en") + b"\1\2\3"
+    assert (event.fields["left_over"], event.fields["body"]) == (3, body.hex())
+    assert "3 bytes left over" in str(event)
 
 
 def test_replies_and_errors_from_a_client_are_logged_and_not_answered(
     dispatcher: Dispatcher, caller: Caller, caplog: pytest.LogCaptureFixture
 ) -> None:
-    caplog.set_level(logging.DEBUG, "acb.services")
+    caplog.set_level(logging.DEBUG, "acb")
     probe = InitiateProbe
-    for message in (
-        ReplyEnvelope(probe.protocol, 1, probe.method, b"").encode(),
-        ErrorEnvelope(probe.protocol, 1, FAILED).encode(),
+    for message, name, text in (
+        (
+            ReplyEnvelope(probe.protocol, 1, probe.method, b"").encode(),
+            "call.reply_received",
+            "answered call 1, InitiateProbe, with 0 bytes",
+        ),
+        (
+            ErrorEnvelope(probe.protocol, 1, FAILED).encode(),
+            "call.error_received",
+            "answered call 1 of NAT_TRAVERSAL_RELAY with error 0x80010009",
+        ),
     ):
         caplog.clear()
         assert dispatcher.answer(message, caller) is None
-        assert len(caplog.records) == 1
+        [event] = caught(caplog)
+        assert (event.name, str(event)) == (name, text)
+        assert (event.fields["protocol"], event.fields["call_id"]) == (probe.protocol, 1)
 
 
 @pytest.mark.parametrize("data", [b"", b"\0", b"\xff" * 40, bytes(4), b"\5\0\0\0\x8a\1\0\0\0"])
@@ -204,7 +245,10 @@ def test_what_is_no_call_is_logged_and_not_answered(
     dispatcher: Dispatcher, caller: Caller, caplog: pytest.LogCaptureFixture, data: bytes
 ) -> None:
     assert dispatcher.answer(data, caller) is None
-    assert f"{len(data)} bytes that are no call" in caplog.text
+    [event] = caught(caplog)
+    assert (event.name, event.fields["size"]) == ("call.malformed", len(data))
+    assert event.fields["reason"]
+    assert f"{len(data)} bytes that are no call" in str(event)
 
 
 @pytest.mark.parametrize("protocol", [0x0A, 0x0B, 0x19, 0x1D, 0x23])
@@ -216,10 +260,13 @@ def test_of_a_secret_protocol_only_the_size_is_logged(
     protocol: int,
     method: int,
 ) -> None:
-    caplog.set_level(logging.DEBUG, "acb.services")
+    caplog.set_level(logging.DEBUG, "acb")
     body = PASSWORD.encode()
     dispatcher.answer(RequestEnvelope(protocol, 1, method, body).encode(), caller)
-    assert f"{len(body)} bytes" in caplog.text
+    [event] = caught(caplog)
+    assert event.fields["size"] == len(body)
+    assert not event.fields.get("body")
+    assert f"{len(body)} bytes" in str(event)
     assert_no_password(caplog)
 
 
@@ -233,7 +280,7 @@ def assert_no_password(caplog: pytest.LogCaptureFixture) -> None:
 def test_no_password_is_logged(
     dispatcher: Dispatcher, caller: Caller, caplog: pytest.LogCaptureFixture
 ) -> None:
-    caplog.set_level(logging.DEBUG, "acb.services")
+    caplog.set_level(logging.DEBUG, "acb")
     good = LinkAccount(login="testplayer1", password=PASSWORD).encode()
     failing = LinkAccount(login="fail", password=PASSWORD).encode()
     assert isinstance(ask(dispatcher, caller, LinkAccount, good), ReplyEnvelope)
@@ -242,10 +289,10 @@ def test_no_password_is_logged(
     assert ask(dispatcher, caller, LinkAccount, failing) == error(LinkAccount)
     assert_no_password(caplog)
     # What is left still says what went wrong and where, for both exceptions.
-    last = caplog.records[-1].getMessage()
-    assert "RuntimeError" in last
-    assert "ValueError" in last
-    assert "test_dispatcher.py" in last
+    last = caught(caplog)[-1]
+    assert (last.name, last.error) == ("call.unhandled", "RuntimeError")
+    assert "after ValueError" in last.trace
+    assert "test_dispatcher.py" in last.trace
 
 
 def test_the_calls_are_those_of_the_build(dispatcher: Dispatcher, caller: Caller) -> None:
@@ -290,7 +337,9 @@ def test_a_call_that_cannot_be_read_gets_the_reply_named_for_it(
 
     answer = ask(Dispatcher([Lenient()]), caller, SetLocaleCode, locale("en")[:-1])
     assert answer == ReplyEnvelope(SetLocaleCode.protocol, 77, SetLocaleCode.method, b"")
-    assert "sent SetLocaleCode that cannot be read" in caplog.text
+    [event] = caught(caplog)
+    assert event.name == "call.unreadable"
+    assert "sent SetLocaleCode that cannot be read" in str(event)
 
 
 @pytest.mark.parametrize(
@@ -322,6 +371,106 @@ def test_a_build_is_found_by_its_archive() -> None:
 def test_an_unidentified_client_may_make_the_calls_of_every_build() -> None:
     assert set(v1_00.BUILD.calls) < set(UNIDENTIFIED)
     assert SendInformation in set(UNIDENTIFIED)
+
+
+@pytest.mark.parametrize(
+    ("data", "name", "level"),
+    [
+        (envelope(SetLocaleCode, locale("en")), "call.answered", "DEBUG"),
+        (envelope(SetLocaleCode, locale("en") + b"x"), "call.left_over", "WARNING"),
+        (envelope(SetLocaleCode, locale("refuse")), "call.refused", "WARNING"),
+        (envelope(SetLocaleCode, locale("refuse") + b"x"), "call.refused", "WARNING"),
+        (envelope(SetLocaleCode, locale("fail")), "call.unhandled", "ERROR"),
+        (envelope(SetLocaleCode, locale("fail") + b"x"), "call.unhandled", "ERROR"),
+        (envelope(SetLocaleCode, locale("wrong class")), "call.unhandled", "ERROR"),
+        (envelope(SetLocaleCode, b""), "call.unreadable", "WARNING"),
+        (envelope(LinkAccount, b"x"), "call.unreadable", "WARNING"),
+        (envelope(LinkAccount, LinkAccount(login="fail").encode()), "call.unhandled", "ERROR"),
+        (envelope(GetItem, b"x"), "call.no_handler", "WARNING"),
+        (envelope(InitiateProbe, b"x"), "call.server_only", "WARNING"),
+        (RequestEnvelope(0x1234, 1, 1, b"x").encode(), "call.unknown", "WARNING"),
+        (ReplyEnvelope(0x1234, 1, 1, b"x").encode(), "call.reply_received", "INFO"),
+        (ErrorEnvelope(0x1234, 1, FAILED).encode(), "call.error_received", "WARNING"),
+        (b"nonsense", "call.malformed", "WARNING"),
+    ],
+    ids=range(16),
+)
+def test_every_message_leaves_exactly_one_event(
+    dispatcher: Dispatcher,
+    caller: Caller,
+    caplog: pytest.LogCaptureFixture,
+    data: bytes,
+    name: str,
+    level: str,
+) -> None:
+    caplog.set_level(logging.DEBUG, "acb")
+    caller.connection, caller.principal, caller.name = 4, 65536, "testplayer1"
+    dispatcher.answer(data, caller)
+    [record] = caplog.records
+    assert (record.name, record.levelname) == ("acb.call", level)
+    [event] = caught(caplog, name)
+    assert event.who == Who(4, "192.0.2.7:3074", "testplayer1", 65536)
+
+
+def test_an_answered_call_has_its_sizes_and_time(
+    dispatcher: Dispatcher, caller: Caller, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, "acb")
+    ask(dispatcher, caller, SetLocaleCode, locale("en"))
+    [event] = caught(caplog, "call.answered")
+    fields = dict(event.fields)
+    milliseconds = fields.pop("milliseconds")
+    assert isinstance(milliseconds, float)
+    assert 0 <= milliseconds < 10_000
+    assert fields == {
+        "call": "SetLocaleCode",
+        "protocol": Protocol.LOCALIZATION,
+        "method": SetLocaleCode.method,
+        "size": len(locale("en")),
+        "reply_size": 0,
+    }
+
+
+@pytest.mark.parametrize("extra", [b"", b"\1\2\3"])
+def test_a_refusal_has_its_code_and_what_was_left_over(
+    dispatcher: Dispatcher, caller: Caller, caplog: pytest.LogCaptureFixture, extra: bytes
+) -> None:
+    body = locale("refuse") + extra
+    ask(dispatcher, caller, SetLocaleCode, body)
+    [event] = caught(caplog)
+    assert (event.name, event.fields["code"]) == ("call.refused", 0x80030064)
+    assert "SetLocaleCode" in str(event)
+    assert "refused with 0x80030064" in str(event)
+    # A refused call is logged without its body, unless something about the body is odd.
+    assert event.fields.get("left_over", 0) == len(extra)
+    assert event.fields.get("body", "") == (body.hex() if extra else "")
+
+
+@pytest.mark.parametrize(("size", "cut"), [(512, False), (513, True), (32 * 1024, True)])
+def test_of_a_long_body_only_the_start_is_logged(
+    dispatcher: Dispatcher, caller: Caller, caplog: pytest.LogCaptureFixture, size: int, cut: bool
+) -> None:
+    dispatcher.answer(RequestEnvelope(0x1234, 1, 1, b"\xab" * size).encode(), caller)
+    [event] = caught(caplog)
+    assert (event.fields["size"], event.fields["body_cut"]) == (size, cut)
+    assert event.fields["body"] == "ab" * 512
+
+
+def test_a_body_that_nobody_wants_is_not_turned_to_hex(caplog: pytest.LogCaptureFixture) -> None:
+    request = RequestEnvelope(0x1234, 1, 1, b"\xab")
+    assert _body(request, logging.WARNING) == ("ab", False)
+    caplog.set_level(logging.ERROR, "acb.call")
+    assert _body(request, logging.WARNING) == ("", False)
+    assert _body(request, logging.ERROR) == ("ab", False)
+
+
+def test_a_caller_is_described_anew_only_when_something_changed(caller: Caller) -> None:
+    before = caller.who
+    assert before == Who(0, "192.0.2.7:3074")
+    assert caller.who is before
+    caller.principal, caller.name = 65536, "testplayer1"
+    assert caller.who == Who(0, "192.0.2.7:3074", "testplayer1", 65536)
+    assert caller.who is caller.who
 
 
 def test_a_call_of_the_server() -> None:

@@ -12,13 +12,13 @@ in the client waits for it, so one that is never acknowledged is only forgotten.
 """
 
 import logging
-import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager
 from ipaddress import IPv4Address
 from itertools import islice
 from typing import Any, Protocol
 
+from acb.log import EventLog, Who
 from acb.prudp.inbox import Inbox
 from acb.prudp.outbox import Outbox, Outgoing
 from acb.prudp.packet import (
@@ -57,24 +57,29 @@ _MAX_REPORTED = 1024  # unknown connections that are remembered as logged
 _FIRST_SIGNATURE = 0x12345678  # as in the Go server; nothing is known to depend on it
 _SERVER_VPORT = VPort(3, 1)  # in every capture
 
-_log = logging.getLogger("acb.prudp")
+_log = EventLog("connection")
 
 
 class Connection:
     """One address and one client virtual port, from one SYN to the next.
 
     14 and 15 are not roles: either can be the player. `principal`, `name` and `context` are
-    for the handler to read and to set.
+    for the handler to read and to set. `number` is its own in this run of the server.
     """
 
-    def __init__(self, address: Address, vport: VPort, offered: int, now: float) -> None:
+    def __init__(
+        self, number: int, address: Address, vport: VPort, offered: int, now: float
+    ) -> None:
+        self.number = number
         self.address = address
         self.vport = vport
         self.principal = 0  # until known
         self.name = ""
         self.context: Any = None
 
+        self._who = Who(number, _text(address))
         self._offered = offered  # our signature
+        self._opened = now
         self._heard = now
         self._inbox = Inbox()
         self._outbox = Outbox()
@@ -88,9 +93,13 @@ class Connection:
         self._given_up = 0  # without the server's own calls
         self._served = 0.0  # when it last sent packets again
 
-    def __str__(self) -> str:
-        who = f" ({self.name or self.principal})" if self.principal else ""
-        return f"{_place(self.address, self.vport)}{who}"
+    @property
+    def who(self) -> Who:
+        """For the log. Made anew only when the handler has set another principal or name."""
+        who = self._who
+        if who.principal != self.principal or who.player != self.name:
+            who = self._who = Who(self.number, who.address, self.name, self.principal)
+        return who
 
 
 class Handler(Protocol):
@@ -137,6 +146,7 @@ _Key = tuple[Address, VPort]
 class Transport:
     """`address` and `port` are those the game was told to use. `enforce` is for a client that
     names a principal without a ticket for it: true believes the ticket, false the client.
+    `numbers` numbers the connections, and is one for all ports.
     """
 
     def __init__(
@@ -148,17 +158,20 @@ class Transport:
         port: int,
         tickets: TicketOffice,
         enforce: bool,
+        numbers: Iterator[int],
     ) -> None:
         self._handler = handler
         self._link = link
         self._tickets = tickets
         self._enforce = enforce
+        self._numbers = numbers
         # What the client expects on everything we send. It computes this from the address that
         # a datagram came from (0x1422410), so we know it even without a CONNECT.
         self._signature = port << 16 | int(IPv4Address(address))
         self._connections: dict[_Key, Connection] = {}
         self._next_offer = _FIRST_SIGNATURE
         self._next_check = 0.0
+        self._now = 0.0  # the last time that we were told
         self._reported: dict[_Key, None] = {}  # the oldest first
         self._stopped = False
 
@@ -166,29 +179,46 @@ class Transport:
         """Take one datagram."""
         if self._stopped:
             return
+        self._now = now
         if len(data) > _MAX_DATAGRAM:
-            _log.warning("%s:%d sent a datagram of %d bytes, dropped", *address, len(data))
+            _log.warning(
+                "datagram.too_long",
+                "sent a datagram of {size} bytes, dropped",
+                who=Who(address=_text(address)),
+                size=len(data),
+            )
             return
         packets: list[tuple[Packet, bytes]] = []
         try:
             packets.extend(islice(split(data), _MAX_PACKETS))
         except DecodeError as error:
-            _log.warning("%s:%d sent a packet that cannot be read: %s", *address, error)
+            _log.warning(
+                "packet.unreadable",
+                "sent a packet that cannot be read: {reason}",
+                who=Who(address=_text(address)),
+                reason=str(error),
+            )
         else:
             if sum(len(raw) for _, raw in packets) < len(data):
                 _log.warning(
-                    "%s:%d sent more than %d packets at once, the rest is dropped",
-                    *address,
-                    _MAX_PACKETS,
+                    "datagram.too_many_packets",
+                    "sent more than {limit} packets at once, the rest is dropped",
+                    who=Who(address=_text(address)),
+                    limit=_MAX_PACKETS,
                 )
         for packet, raw in packets:
             if checksum_matches(raw):
                 self._take(packet, address, now)
             else:
-                _log.warning("%s:%d sent a packet with a wrong checksum", *address)
+                _log.warning(
+                    "packet.wrong_checksum",
+                    "sent a packet with a wrong checksum",
+                    who=Who(address=_text(address)),
+                )
 
     def tick(self, now: float) -> None:
         """Send again what is late, and close what is silent. To be called every 100 ms."""
+        self._now = now
         if now >= self._next_check:
             self._next_check = now + _SILENCE_CHECK
             for connection in list(self._connections.values()):
@@ -208,7 +238,13 @@ class Transport:
         sends one, comes to `Handler.message` like a request.
         """
         if len(message) >= FRAGMENT_SIZE:
-            _log.warning("%s: a call of %d bytes is too long to send", connection, len(message))
+            _log.warning(
+                "connection.call_too_long",
+                "port {vport}: a call of {size} bytes is too long to send",
+                who=connection.who,
+                vport=connection.vport.port,
+                size=len(message),
+            )
             return False
         current = self._connections.get((connection.address, connection.vport))
         if self._stopped or current is not connection or not connection._connect:
@@ -248,20 +284,24 @@ class Transport:
                     self._close(connection, "disconnected")
             case PacketType.DATA | PacketType.PING:
                 if not connection or not connection._connect:
-                    self._report_unknown(packet, address)
+                    self._report_unknown(packet, address, connection)
                     return
                 self._answer(packet, address, connection)
                 if packet.type == PacketType.DATA:
                     self._request(packet, connection)
             case _:
                 _log.warning(
-                    "%s sent a %s packet of %d bytes, dropped",
-                    _place(address, packet.source),
-                    packet.type.name,
-                    len(packet.raw_payload),
+                    "packet.unexpected",
+                    "port {vport} sent a {kind} packet of {size} bytes, dropped",
+                    who=connection.who if connection else Who(address=_text(address)),
+                    vport=packet.source.port,
+                    kind=packet.type.name,
+                    size=len(packet.raw_payload),
                 )
 
-    def _report_unknown(self, packet: Packet, address: Address) -> None:
+    def _report_unknown(
+        self, packet: Packet, address: Address, connection: Connection | None
+    ) -> None:
         """Say once that a client talks about a connection that we do not have.
 
         It gets no acknowledgement. The client would stop repeating its request, which is what
@@ -274,11 +314,13 @@ class Transport:
         if len(self._reported) > _MAX_REPORTED:
             del self._reported[next(iter(self._reported))]
         _log.warning(
-            "%s sent %s on a connection that is not open here, dropped. "
+            "connection.not_open",
+            "port {vport} sent {kind} on a connection that is not open here, dropped. "
             "Either the server was restarted or closed the connection itself, see above. "
             "The game signs in again by itself",
-            _place(address, packet.source),
-            packet.type.name,
+            who=connection.who if connection else Who(address=_text(address)),
+            vport=packet.source.port,
+            kind=packet.type.name,
         )
 
     # The life of a connection
@@ -295,7 +337,7 @@ class Transport:
         old = self._connections.get((address, vport))
         if old:
             self._close(old, "restarted")
-        connection = Connection(address, vport, offered, now)
+        connection = Connection(next(self._numbers), address, vport, offered, now)
         self._connections[address, vport] = connection
         self._reported.pop((address, vport), None)
         with _logged_errors(connection):
@@ -313,14 +355,17 @@ class Transport:
             level = logging.INFO
         _log.log(
             level,
-            "%s closed, %s%s: %d calls, %d packets sent again, %d given up, %d still waiting",
-            connection,
-            reason,
-            f" ({problem})" if problem else "",
-            connection._calls,
-            connection._sent_again,
-            connection._given_up,
-            connection._outbox.waiting,
+            "connection.closed",
+            "port {vport} closed, {reason}, after {seconds} s: {calls} calls, "
+            "{sent_again} packets sent again, {given_up} given up, {still_waiting} still waiting",
+            who=connection.who,
+            vport=connection.vport.port,
+            reason=f"{reason} ({problem})" if problem else reason,
+            seconds=round(self._now - connection._opened, 1),
+            calls=connection._calls,
+            sent_again=connection._sent_again,
+            given_up=connection._given_up,
+            still_waiting=connection._outbox.waiting,
         )
         with _logged_errors(connection):
             self._handler.closed(connection, reason)
@@ -332,11 +377,14 @@ class Transport:
         connection._signature = packet.connection_signature
         if packet.connection_signature != self._signature:
             _log.warning(
-                "%s expects the signature %#010x, not the %#010x of the address in the settings. "
-                "After a server restart it would discard our packets",
-                connection,
-                packet.connection_signature,
-                self._signature,
+                "connection.other_signature",
+                "port {vport} expects the signature {signature:#010x}, not the {expected:#010x} "
+                "of the address in the settings. After a server restart it would discard our "
+                "packets",
+                who=connection.who,
+                vport=connection.vport.port,
+                signature=packet.connection_signature,
+                expected=self._signature,
             )
         payload, principal, name, source = b"", 0, "", "no challenge"
         if packet.raw_payload:
@@ -348,10 +396,16 @@ class Transport:
                 return login.session_key if login else FALLBACK_KEY
 
             try:
-                challenge = open_challenge(unseal(packet), key_for)
+                challenge = open_challenge(unseal(packet), key_for, connection.who)
             except DecodeError as error:
                 # It is answered all the same, as the Go server does.
-                _log.warning("%s sent a CONNECT that could not be read: %s", connection, error)
+                _log.warning(
+                    "connection.challenge_unreadable",
+                    "port {vport} sent a CONNECT that could not be read: {reason}",
+                    who=connection.who,
+                    vport=connection.vport.port,
+                    reason=str(error),
+                )
                 source = "unreadable challenge"
             else:
                 payload = challenge_answer(challenge.number)
@@ -360,7 +414,13 @@ class Transport:
         connection._connect = packet, answer
         if principal:
             connection.principal, connection.name = principal, name
-        _log.info("%s connected, %s", connection, source)
+        _log.info(
+            "connection.opened",
+            "port {vport} connected, {identity}",
+            who=connection.who,
+            vport=connection.vport.port,
+            identity=source,
+        )
         if principal:
             with _logged_errors(connection):
                 self._handler.identified(connection)
@@ -383,24 +443,39 @@ class Transport:
             return claimed, login.name, "identified by its ticket"
         if login:
             _log.warning(
-                "%s names principal %d with a ticket for %d, and is taken for %d",
-                connection,
-                claimed,
-                login.principal,
-                login.principal if self._enforce else claimed,
+                "connection.ticket_of_another",
+                "port {vport} names principal {claimed} with a ticket for {ticket_for}, "
+                "and is taken for {taken_for}",
+                who=connection.who,
+                vport=connection.vport.port,
+                claimed=claimed,
+                ticket_for=login.principal,
+                taken_for=login.principal if self._enforce else claimed,
             )
             if self._enforce:
                 return login.principal, login.name, "identified by its ticket"
         else:
             # The key that opened this is known to everybody.
-            _log.warning(
-                "%s names principal %d with an unknown or expired ticket, and is taken for %s",
-                connection,
-                claimed,
-                "nobody" if self._enforce else claimed,
-            )
             if self._enforce:
+                _log.warning(
+                    "connection.ticket_unknown",
+                    "port {vport} names principal {claimed} with an unknown or expired ticket, "
+                    "and is taken for nobody",
+                    who=connection.who,
+                    vport=connection.vport.port,
+                    claimed=claimed,
+                    taken_for=0,
+                )
                 return 0, "", "not identified"
+            _log.warning(
+                "connection.ticket_unknown",
+                "port {vport} names principal {claimed} with an unknown or expired ticket, "
+                "and is taken for {taken_for}",
+                who=connection.who,
+                vport=connection.vport.port,
+                claimed=claimed,
+                taken_for=claimed,
+            )
         return claimed, "", "identified by its own word"
 
     # Requests and replies
@@ -488,12 +563,25 @@ class Transport:
         # The one that waited longest goes first, or the other could take every pass.
         for connection in sorted(connections, key=lambda each: each._served):
             again, given_up = connection._outbox.due(now, room)
+            for packet in given_up:
+                _log.debug(
+                    "connection.given_up",
+                    "packet {sequence} part {part} given up after attempt {attempt}",
+                    who=connection.who,
+                    sequence=packet.sequence,
+                    part=packet.part,
+                    reliable=packet.reliable,
+                    attempt=packet.attempts,
+                    optional=packet.optional,
+                )
             replies = sum(not packet.optional for packet in given_up)
             if forgotten := len(given_up) - replies:
                 _log.info(
-                    "%s: %d of the server's own calls never acknowledged, forgotten",
-                    connection,
-                    forgotten,
+                    "connection.calls_forgotten",
+                    "port {vport}: {count} of the server's own calls never acknowledged, forgotten",
+                    who=connection.who,
+                    vport=connection.vport.port,
+                    count=forgotten,
                 )
             if replies:
                 connection._given_up += replies
@@ -502,11 +590,21 @@ class Transport:
                 room -= len(again)
                 connection._served = now
                 connection._sent_again += len(again)
+                for packet in again:
+                    _log.debug(
+                        "connection.resent",
+                        "packet {sequence} part {part} sent again, attempt {attempt}",
+                        who=connection.who,
+                        sequence=packet.sequence,
+                        part=packet.part,
+                        reliable=packet.reliable,
+                        attempt=packet.attempts,
+                    )
                 self._send(connection, again)
 
 
-def _place(address: Address, vport: VPort) -> str:
-    return f"{address[0]}:{address[1]} port {vport.port}"
+def _text(address: Address) -> str:
+    return f"{address[0]}:{address[1]}"
 
 
 @contextmanager
@@ -519,10 +617,10 @@ def _logged_errors(connection: Connection) -> Iterator[None]:
 
 
 def _log_error(connection: Connection, error: Exception) -> None:
-    """Without the message of the exception, which may quote what the client sent."""
     _log.error(
-        "%s: %s in the handler\n%s",
-        connection,
-        type(error).__name__,
-        "".join(traceback.format_tb(error.__traceback__)),
+        "connection.handler_failed",
+        "port {vport}: the handler failed",
+        who=connection.who,
+        error=error,
+        vport=connection.vport.port,
     )

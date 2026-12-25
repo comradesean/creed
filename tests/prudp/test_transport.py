@@ -7,9 +7,12 @@ import logging
 import struct
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import count
 
 import pytest
+from server_log import caught
 
+from acb.log import Event, Who
 from acb.prudp import (
     FALLBACK_KEY,
     Address,
@@ -133,6 +136,7 @@ class Server:
             port=21031,
             tickets=self.tickets,
             enforce=enforce,
+            numbers=count(1),
         )
 
     def give(self, *raws: bytes, address: Address = ADDRESS) -> list[Packet]:
@@ -217,6 +221,12 @@ def challenge(claimed: int, key: bytes = FALLBACK_KEY, body: bytes = b"") -> byt
     return seal_challenge(Login(claimed, "", key), body, connection_id=7, number=0xAABBCCDD)
 
 
+def counts(event: Event) -> tuple[object, ...]:
+    """The numbers of a `connection.closed`."""
+    names = ("calls", "sent_again", "given_up", "still_waiting")
+    return tuple(event.fields[name] for name in names)
+
+
 def is_ack(packet: Packet) -> bool:
     return Flag.ACK in packet.flags
 
@@ -289,7 +299,9 @@ def test_an_unreadable_connect_is_still_answered(
     server.give(syn())
     [reply] = server.give(connect(payload=payload))
     assert (reply.type, reply.raw_payload) == (PacketType.CONNECT, b"")
-    assert "could not be read" in caplog.text
+    [event] = caught(caplog, "connection.challenge_unreadable")
+    assert "could not be read" in str(event)
+    assert event.fields["reason"]
     assert [is_ack(packet) for packet in server.give(data(2))] == [True, False]
 
 
@@ -331,7 +343,13 @@ def test_the_signature_is_derived_from_our_address(
 ) -> None:
     link = FakeLink()
     transport = Transport(
-        FakeHandler(), link, address=address, port=port, tickets=TicketOffice(), enforce=False
+        FakeHandler(),
+        link,
+        address=address,
+        port=port,
+        tickets=TicketOffice(),
+        enforce=False,
+        numbers=count(1),
     )
     transport.receive(syn(), ADDRESS, 0.0)
     assert link.take()[0].signature == expected
@@ -345,7 +363,9 @@ def test_another_signature_is_used_and_logged(caplog: pytest.LogCaptureFixture) 
     [reply] = server.give(connect(signature=0x11223344))
     assert reply.signature == 0x11223344
     assert [record.levelno for record in caplog.records] == [logging.WARNING]
-    assert "0x11223344" in caplog.text
+    [event] = caught(caplog, "connection.other_signature")
+    assert (event.fields["signature"], event.fields["expected"]) == (0x11223344, SIGNATURE)
+    assert "0x11223344" in str(event)
     assert {packet.signature for packet in server.give(data(2))} == {0x11223344}
 
 
@@ -406,7 +426,8 @@ def test_a_copied_ticket_body_is_not_enough_with_enforce(
     assert (connection.principal, connection.name) == expected
     identified = [] if enforce else [f"identified {claimed} {name}"]
     assert server.handler.events == ["opened", *identified]
-    assert caplog.text.count("wrong HMAC") == 1
+    [event] = caught(caplog, "connection.wrong_hmac")
+    assert event.who == Who(1, "192.0.2.1:3074")
     assert len(server.give(data(2))) == 2
 
 
@@ -649,8 +670,9 @@ def test_the_log_level_of_a_restart(connected: bool, caplog: pytest.LogCaptureFi
     if connected:
         server.give(connect())
     server.give(syn())
-    [record] = [r for r in caplog.records if "restarted" in r.getMessage()]
+    [record] = [r for r in caplog.records if r.msg in caught(caplog, "connection.closed")]
     assert record.levelno == (logging.INFO if connected else logging.DEBUG)
+    assert "restarted" in record.getMessage()
     assert server.handler.events == ["opened", "closed", "opened"]
 
 
@@ -667,7 +689,10 @@ def test_an_unknown_connection_is_never_acknowledged(
         assert server.give(raw) == []
     assert not server.handler.messages
     assert [record.levelno for record in caplog.records] == [logging.WARNING]
-    assert "the server was restarted or closed the connection" in caplog.text
+    [event] = caught(caplog, "connection.not_open")
+    assert "the server was restarted or closed the connection" in str(event)
+    assert dict(event.fields) == {"vport": 15, "kind": kind.name}
+    assert event.who == Who(1 if after_syn else 0, "192.0.2.1:3074")
     server.give(plain(PacketType.PING, TRACKING))
     assert len(caplog.records) == 2
 
@@ -752,7 +777,9 @@ def test_a_packet_that_is_given_up_closes_its_connection(
     [record] = caplog.records
     assert record.levelno == logging.WARNING
     given_up = 1 if size == 5 else 3
-    assert f"1 calls, {10 * given_up} packets sent again, {given_up} given up" in caplog.text
+    [event] = caught(caplog, "connection.closed")
+    assert counts(event) == (1, 10 * given_up, given_up, 0)
+    assert f"1 calls, {10 * given_up} packets sent again, {given_up} given up" in str(event)
     server.link.take()
     assert server.give(data(3)) == []
     assert len(server.give(plain(PacketType.PING, TRACKING))) == 1
@@ -771,6 +798,8 @@ def test_a_request_that_cannot_be_put_together_closes_its_connection(
     assert server.handler.reasons == ["a request could not be read"]
     assert server.link.dropped == [(ADDRESS, PLAYER)]
     assert [record.levelno for record in caplog.records] == [logging.WARNING]
+    [event] = caught(caplog, "connection.closed")
+    assert str(event.fields["reason"]).startswith("a request could not be read (")
     assert server.give(data(3)) == []
 
 
@@ -795,7 +824,9 @@ def test_a_reply_still_waiting_makes_the_last_line_a_warning(
     server.give(plain(PacketType.DISCONNECT))
     [record] = caplog.records
     assert record.levelno == logging.WARNING
-    assert "1 calls, 0 packets sent again, 0 given up, 1 still waiting" in caplog.text
+    [event] = caught(caplog, "connection.closed")
+    assert counts(event) == (1, 0, 0, 1)
+    assert "1 calls, 0 packets sent again, 0 given up, 1 still waiting" in str(event)
 
 
 def test_closing_the_transport_closes_every_connection_once(
@@ -814,11 +845,14 @@ def test_closing_the_transport_closes_every_connection_once(
     assert server.handler.reasons == ["the server stopped"] * 3
     assert server.link.dropped == [(ADDRESS, TRACKING), (ADDRESS, PLAYER), (OTHER_ADDRESS, PLAYER)]
     assert server.link.take() == []
-    counts = "calls, 0 packets sent again, 0 given up"
-    assert [(r.levelno, r.getMessage().split(" port ")[1]) for r in caplog.records] == [
-        (logging.INFO, f"14 closed, the server stopped: 0 {counts}, 0 still waiting"),
-        (logging.WARNING, f"15 closed, the server stopped: 1 {counts}, 1 still waiting"),
-        (logging.INFO, f"15 closed, the server stopped: 0 {counts}, 0 still waiting"),
+    levels = [record.levelno for record in caplog.records]
+    assert levels == [logging.INFO, logging.WARNING, logging.INFO]
+    closed = caught(caplog, "connection.closed")
+    assert {event.fields["reason"] for event in closed} == {"the server stopped"}
+    assert [(event.who, event.fields["vport"], *counts(event)) for event in closed] == [
+        (Who(1, "192.0.2.1:3074"), 14, 0, 0, 0, 0),
+        (Who(2, "192.0.2.1:3074"), 15, 1, 0, 0, 1),
+        (Who(3, "192.0.2.2:3074"), 15, 0, 0, 0, 0),
     ]
 
 
@@ -898,7 +932,9 @@ def test_a_push_that_nobody_acknowledges_does_not_close_the_connection(
     assert not server.handler.reasons
     [record] = caplog.records
     assert record.levelno == logging.INFO
-    assert "never acknowledged" in record.getMessage()
+    [event] = caught(caplog, "connection.calls_forgotten")
+    assert event.fields["count"] == 1
+    assert "never acknowledged" in str(event)
     assert "hunter2" not in caplog.text
     assert [is_ack(packet) for packet in server.give(data(2))] == [True, False]
     server.give(ack(12))
@@ -906,7 +942,8 @@ def test_a_push_that_nobody_acknowledges_does_not_close_the_connection(
     server.give(plain(PacketType.DISCONNECT))
     [record] = caplog.records
     assert record.levelno == logging.INFO
-    assert "10 packets sent again, 0 given up, 0 still waiting" in record.getMessage()
+    [event] = caught(caplog, "connection.closed")
+    assert counts(event) == (1, 10, 0, 0)
 
 
 @pytest.mark.parametrize(("replies", "level"), [(0, logging.INFO), (1, logging.WARNING)])
@@ -924,7 +961,8 @@ def test_only_a_waiting_reply_makes_the_end_a_warning(
     server.transport.close()
     [record] = caplog.records
     assert record.levelno == level
-    assert f"{1 + replies} still waiting" in record.getMessage()
+    [event] = caught(caplog, "connection.closed")
+    assert event.fields["still_waiting"] == 1 + replies
 
 
 def test_a_reply_that_nobody_acknowledges_still_closes_it(
@@ -938,7 +976,8 @@ def test_a_reply_that_nobody_acknowledges_still_closes_it(
     server.link.leave(server.now)
     server.tick_until(server.now + 6)
     assert server.handler.reasons == ["a reply was never acknowledged"]
-    assert "20 packets sent again, 1 given up, 0 still waiting" in caplog.text
+    [event] = caught(caplog, "connection.closed")
+    assert counts(event) == (1, 20, 1, 0)
     assert server.transport.push(connection, b"call") is False
 
 
@@ -1018,7 +1057,8 @@ def test_a_push_of_963_bytes_is_refused(caplog: pytest.LogCaptureFixture) -> Non
     assert server.link.take() == []
     [record] = caplog.records
     assert record.levelno == logging.WARNING
-    assert "963 bytes" in record.getMessage()
+    [event] = caught(caplog, "connection.call_too_long")
+    assert event.fields["size"] == 963
     assert server.transport.push(connection, bytes(962)) is True
     [push] = server.link.take()
     assert (push.sequence, unseal(push)) == (1, bytes(962))
@@ -1108,7 +1148,10 @@ def test_other_types_are_dropped_and_logged(
     server = Server()
     server.connect()
     assert server.give(plain(kind)) == []
-    assert kind.name in caplog.text
+    [event] = caught(caplog, "packet.unexpected")
+    assert (event.fields["kind"], event.fields["size"]) == (kind.name, 0)
+    assert event.who == Who(1, "192.0.2.1:3074")
+    assert kind.name in str(event)
 
 
 # The handler
@@ -1128,15 +1171,18 @@ def test_an_exception_from_the_handler_does_not_stop_the_port(
     # The request was acknowledged, so without this the client would wait for its reply forever.
     assert server.handler.reasons == ["a request failed"]
     assert server.link.dropped == [(ADDRESS, PLAYER)]
-    [last] = [r for r in caplog.records if "closed, a request failed" in r.getMessage()]
+    [closed] = caught(caplog, "connection.closed")
+    [last] = [r for r in caplog.records if r.msg is closed]
     assert last.levelno == logging.WARNING
+    assert closed.fields["reason"] == "a request failed (RuntimeError)"
     assert server.give(data(2)) == []
     assert server.give(plain(PacketType.PING)) == []
     errors = [record for record in caplog.records if record.levelno == logging.ERROR]
-    assert len(errors) == 4
-    assert "RuntimeError" in caplog.text
-    assert "_note" in caplog.text  # where it happened
-    assert "hunter2" not in caplog.text
+    failed = caught(caplog, "connection.handler_failed")
+    assert len(errors) == len(failed) == 4
+    assert {event.error for event in failed} == {"RuntimeError"}
+    assert all("in _note" in event.trace for event in failed)  # where it happened
+    assert "hunter2" not in caplog.text + "".join(event.trace for event in failed)
     server.handler.error = None
     assert len(server.give(data(2, vport=TRACKING))) == 2
     server.connect()
@@ -1154,3 +1200,115 @@ def test_nothing_secret_is_logged(caplog: pytest.LogCaptureFixture) -> None:
     for secret in (b"hunter2", key, body):
         assert repr(secret)[2:-1] not in caplog.text
         assert secret.hex() not in caplog.text
+
+
+# What the log knows of a connection
+
+
+def test_each_connection_has_its_own_number(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, "acb")
+    server = Server()
+    first, second = server.connect(TRACKING), server.connect(PLAYER)
+    again = server.connect(PLAYER)
+    assert (first.number, second.number, again.number) == (1, 2, 3)
+    shown = [(event.name, event.who and event.who.connection) for event in caught(caplog)]
+    opened, closed = "connection.opened", "connection.closed"
+    assert shown == [(opened, 1), (opened, 2), (closed, 2), (opened, 3)]
+
+
+def test_later_events_show_a_name_that_became_known(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, "acb")
+    server = Server()
+    connection = server.connect()
+    before = connection.who
+    assert before == Who(1, "192.0.2.1:3074")
+    assert connection.who is before  # so that nothing is made for each packet
+    connection.principal, connection.name = 65536, "testplayer1"  # as after a Login
+    server.give(plain(PacketType.DISCONNECT))
+    [closed] = caught(caplog, "connection.closed")
+    assert closed.who == Who(1, "192.0.2.1:3074", "testplayer1", 65536)
+
+
+def test_a_ticket_names_the_connection_when_it_opens(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, "acb")
+    server = Server()
+    key, _, body = open_ticket(server.tickets.issue(65537, "testplayer1", 4096), 65537)
+    server.connect(payload=challenge(65537, key, body))
+    [event] = caught(caplog)
+    assert (event.name, event.who) == (
+        "connection.opened",
+        Who(1, "192.0.2.1:3074", "testplayer1", 65537),
+    )
+    assert str(event) == "port 15 connected, identified by its ticket"
+
+
+def test_the_end_tells_how_long_it_was_open(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, "acb")
+    server = Server()
+    server.connect()
+    server.now += 12.34
+    server.transport.tick(server.now)
+    server.transport.close()
+    [event] = caught(caplog, "connection.closed")
+    assert event.fields["seconds"] == 12.3
+    assert "after 12.3 s" in str(event)
+
+
+@pytest.mark.parametrize("pushed", [False, True])
+def test_what_is_sent_again_and_given_up_is_followed(
+    caplog: pytest.LogCaptureFixture, pushed: bool
+) -> None:
+    server = Server()
+    connection = server.connect()
+    caplog.set_level(logging.DEBUG, "acb")
+    if pushed:
+        server.transport.push(connection, b"hunter2")
+    else:
+        server.transport.receive(data(2), ADDRESS, server.now)
+    server.link.leave(server.now)
+    server.tick_until(server.now + 6)
+    again = caught(caplog, "connection.resent")
+    # A small packet gets a new number each time.
+    assert [(event.fields["sequence"], event.fields["attempt"]) for event in again] == [
+        (attempt + 1, attempt) for attempt in range(1, 11)
+    ]
+    [given_up] = caught(caplog, "connection.given_up")
+    assert dict(given_up.fields) == {
+        "sequence": 11,
+        "part": 0,
+        "reliable": False,
+        "attempt": 10,
+        "optional": pushed,
+    }
+    assert {event.who for event in (*again, given_up)} == {connection.who}
+    levels = {record.levelno for record in caplog.records if record.msg in (*again, given_up)}
+    assert levels == {logging.DEBUG}
+
+
+BAD = bytearray(data(2))
+BAD[-1] ^= 1
+
+
+@pytest.mark.parametrize(
+    ("raw", "name", "text"),
+    [
+        (bytes(4097), "datagram.too_long", "sent a datagram of 4097 bytes, dropped"),
+        (b"\x3f", "packet.unreadable", "sent a packet that cannot be read: "),
+        (bytes(BAD), "packet.wrong_checksum", "sent a packet with a wrong checksum"),
+        (
+            encode_packet(PLAYER, SERVER, PacketType.PING, Flag.ACK | Flag.HAS_SIZE) * 9,
+            "datagram.too_many_packets",
+            "sent more than 8 packets at once, the rest is dropped",
+        ),
+        (plain(PacketType.PING), "connection.not_open", "port 15 sent PING on a connection"),
+    ],
+    ids=lambda value: value if isinstance(value, str) and "." in value else "",
+)
+def test_what_belongs_to_no_connection_has_the_address(
+    caplog: pytest.LogCaptureFixture, raw: bytes, name: str, text: str
+) -> None:
+    server = Server()
+    server.give(raw)
+    [event] = caught(caplog)
+    assert (event.name, event.who) == (name, Who(address="192.0.2.1:3074"))
+    assert str(event).startswith(text)

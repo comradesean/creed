@@ -3,8 +3,11 @@
 Everything here is made up.
 """
 
+import logging
 import subprocess
 import sys
+from contextlib import closing
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -12,8 +15,22 @@ import pytest
 
 from acb.capture import Call, Cause, Datagram, Direction, Problem
 from acb.game import OnlinePlayer
+from acb.log import Levels, LogSettings, start_logging, stop_logging
 from acb.messages.ubi_account import LinkAccount
-from acb.prudp import split
+from acb.prudp import (
+    Connection,
+    Flag,
+    Login,
+    PacketType,
+    TicketOffice,
+    Transport,
+    UdpPort,
+    VPort,
+    encode_packet,
+    open_ticket,
+    seal_challenge,
+    split,
+)
 from acb.rmc import ErrorEnvelope, Protocol, ReplyEnvelope, RequestEnvelope
 from acb.services import Caller, Session
 from acb.wire import (
@@ -241,3 +258,66 @@ def test_a_failing_test_prints_no_contents(tmp_path: Path, options: list[str]) -
     assert run.returncode == 1, output  # it ran, and failed
     assert "testplayer1" not in output
     assert "192.0.2.7" not in output
+
+
+def test_the_log_holds_nothing_of_a_connection_that_fails(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A ticket and a password in every place that a client can put them, with all levels on."""
+
+    class Failing:
+        def opened(self, connection: Connection) -> None: ...
+
+        def identified(self, connection: Connection) -> None:
+            raise RuntimeError(PASSWORD)
+
+        def message(self, connection: Connection, data: bytes) -> bytes | None:
+            raise RuntimeError(f"cannot take {data!r}")
+
+        def closed(self, connection: Connection, reason: str) -> None:
+            raise RuntimeError(PASSWORD)
+
+    def give(kind: PacketType, sequence: int, payload: bytes, part: int = 0) -> None:
+        flags = Flag.RELIABLE | Flag.NEED_ACK | Flag.HAS_SIZE
+        source, dest = VPort(3, 15), VPort(3, 1)
+        raw = encode_packet(
+            source, dest, kind, flags, sequence=sequence, payload=payload, part=part
+        )
+        transport.receive(raw, ("192.0.2.7", 3074), 0.0)
+
+    everything = Levels(logging.DEBUG)
+    start_logging(tmp_path, LogSettings(console=everything, file=everything))
+    try:
+        with closing(UdpPort("127.0.0.1", 0)) as port:
+            tickets = TicketOffice()
+            transport = Transport(
+                Failing(),
+                port,
+                address="192.0.2.10",
+                port=21031,
+                tickets=tickets,
+                enforce=False,
+                numbers=count(1),
+            )
+            key, _, body = open_ticket(tickets.issue(65536, "testplayer1", 1), 65536)
+            secret = PASSWORD.encode()
+            proof = seal_challenge(Login(65536, "", key), body, 1, 2)
+            give(PacketType.SYN, 0, b"")
+            give(PacketType.CONNECT, 1, proof[:-1] + bytes((proof[-1] ^ 1,)))
+            give(PacketType.CONNECT, 1, secret)
+            give(PacketType.DATA, 2, len(secret).to_bytes(4, "little") + secret)
+            give(PacketType.SYN, 0, b"")
+            give(PacketType.CONNECT, 1, proof)
+            give(PacketType.DATA, 2, secret, part=1)
+            give(PacketType.USER, 3, secret)
+            transport.receive(secret, ("192.0.2.7", 3074), 0.0)
+    finally:
+        stop_logging()
+    file = (tmp_path / "events.jsonl").read_text(encoding="ascii")
+    console = capfd.readouterr().err
+    for name in ("wrong_hmac", "challenge_unreadable", "handler_failed", "closed", "opened"):
+        assert f'"connection.{name}"' in file
+    for private in (secret, key, body):
+        for shown in (private.hex(), repr(private)[2:-1]):
+            assert shown not in file
+            assert shown not in console

@@ -3,7 +3,6 @@
 It holds login tickets and passwords, so it is never shared.
 """
 
-import logging
 import struct
 import threading
 import time
@@ -12,8 +11,9 @@ from pathlib import Path
 from typing import BinaryIO
 
 from acb.capture.files import MAGIC, Direction
+from acb.log import EventLog
 
-_log = logging.getLogger("acb.capture")
+_log = EventLog("server")
 
 
 class TrafficLog:
@@ -40,7 +40,9 @@ class TrafficLog:
                 self._file.flush()
             except OSError as error:
                 # Anything written after half a record could not be read.
-                _log.warning("the traffic log stopped: %s", error)
+                _log.warning(
+                    "traffic.stopped", "the traffic log stopped: {reason}", reason=str(error)
+                )
                 self._close()
 
     def close(self) -> None:

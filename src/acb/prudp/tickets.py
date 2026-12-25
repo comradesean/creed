@@ -22,13 +22,13 @@ into it.
 
 import hashlib
 import hmac
-import logging
 import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
 
+from acb.log import EventLog, Who
 from acb.prudp.packet import rc4
 from acb.wire import DecodeError, Reader, pack_int
 
@@ -43,7 +43,7 @@ _BODY_SIZE = 32
 _MAC_SIZE = 16
 _LIFETIME = 600.0  # seconds; it only has to cover the way from one port to the other
 
-_log = logging.getLogger("acb.prudp")
+_log = EventLog("connection")
 
 
 @lru_cache(maxsize=1024)  # a principal can be chosen by a client, so the cache has an end
@@ -128,11 +128,13 @@ class Challenge:
     verified: bool  # the HMAC is right for the key
 
 
-def open_challenge(payload: bytes, key_for: Callable[[bytes], bytes]) -> Challenge:
+def open_challenge(
+    payload: bytes, key_for: Callable[[bytes], bytes], who: Who | None = None
+) -> Challenge:
     """Open an unsealed CONNECT payload. `key_for` gives the session key of a ticket body.
 
     A wrong HMAC does not refuse the challenge, because the Go server never checked it: it is
-    logged, and `verified` is false.
+    logged, as an event about `who`, and `verified` is false.
     """
     reader = Reader(payload)
     body = reader.take(reader.take_int(4))
@@ -146,7 +148,12 @@ def open_challenge(payload: bytes, key_for: Callable[[bytes], bytes]) -> Challen
     plain = Reader(rc4(key, ciphertext))
     principal, connection_id, number = (plain.take_int(4) for _ in range(3))
     if not verified:
-        _log.warning("a CONNECT challenge of %d bytes has a wrong HMAC", len(payload))
+        _log.warning(
+            "connection.wrong_hmac",
+            "a CONNECT challenge of {size} bytes has a wrong HMAC",
+            who=who,
+            size=len(payload),
+        )
     return Challenge(body, principal, connection_id, number, verified)
 
 

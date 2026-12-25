@@ -7,14 +7,12 @@ without its query, and the status.
 
 import errno
 import http.client
-import logging
 import re
 import socket
 import socketserver
 import sys
 import threading
 import time
-import traceback
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from http import HTTPMethod, HTTPStatus
@@ -22,6 +20,8 @@ from http.server import BaseHTTPRequestHandler
 from io import BytesIO
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
+
+from acb.log import EventLog, Who
 
 # Our limits on what a client sends before its answer: all of it in this time and size.
 _TIME_LIMIT = 10.0  # seconds
@@ -34,7 +34,7 @@ _END = re.compile(rb"\r?\n\r?\n")
 # A path is logged up to the first other character: a client may have escaped its `?`.
 _PLAIN_PATH = re.compile(r"[\w./:-]{0,200}", re.ASCII)
 
-_log = logging.getLogger("acb.web")
+_log = EventLog("web")
 
 
 @dataclass(frozen=True)
@@ -153,14 +153,17 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
         """Without the message of the exception, which may quote the request."""
         error = sys.exception()
         if isinstance(error, OSError):  # the client is gone
-            _log.debug("%s:%d hung up: %s", *client_address, type(error).__name__)
+            _log.debug("web.hung_up", "hung up", who=_who(client_address), error=error)
         else:
             _log_error(client_address, error)
 
 
 def _log_error(address: tuple[str, int], error: BaseException | None) -> None:
-    trace = "".join(traceback.format_tb(error.__traceback__)) if error else ""
-    _log.error("%s:%d: %s in a request\n%s", *address, type(error).__name__, trace)
+    _log.error("web.request_failed", "a request failed", who=_who(address), error=error)
+
+
+def _who(address: tuple[str, int]) -> Who:
+    return Who(address=f"{address[0]}:{address[1]}")
 
 
 class _RequestHandler(BaseHTTPRequestHandler):
@@ -194,7 +197,11 @@ class _RequestHandler(BaseHTTPRequestHandler):
             if self.server.stopping:
                 return None
             if time.monotonic() >= end:
-                _log.info("%s:%d sent no whole request in time", *self.client_address)
+                _log.info(
+                    "web.too_slow",
+                    "sent no whole request in time",
+                    who=_who(self.client_address),
+                )
                 return None
             try:
                 chunk = self.connection.recv(_CHUNK)
@@ -230,15 +237,25 @@ class _RequestHandler(BaseHTTPRequestHandler):
 
     def _respond(self, response: Response) -> None:
         method = self.command if self.command in HTTPMethod.__members__ else "?"
-        note = f", {response.note}" if response.note else ""
-        _log.info(
-            "%s:%d %s %s: %d%s",
-            *self.client_address,
-            method,
-            self._plain_path(),
-            response.status,
-            note,
-        )
+        if response.note:
+            _log.info(
+                "web.request",
+                "{method} {path}: {status}, {note}",
+                who=_who(self.client_address),
+                method=method,
+                path=self._plain_path(),
+                status=response.status,
+                note=response.note,
+            )
+        else:
+            _log.info(
+                "web.request",
+                "{method} {path}: {status}",
+                who=_who(self.client_address),
+                method=method,
+                path=self._plain_path(),
+                status=response.status,
+            )
         self.send_response_only(response.status, http.client.responses.get(response.status, ""))
         for name, value in response.headers.items():
             self.send_header(name, value)

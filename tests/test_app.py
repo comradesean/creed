@@ -1,6 +1,7 @@
 """The whole server on loopback and free ports, with invented names."""
 
 import asyncio
+import gc
 import http.client
 import logging
 import os
@@ -16,7 +17,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from server_log import ALL_IN_FILE, entries
+from server_log import ALL_IN_FILE, caught, entries
 from server_log import log_text as events
 
 from acb import app
@@ -25,7 +26,7 @@ from acb.builds import v1_00
 from acb.capture import Direction, Replay, read_capture
 from acb.config import Config
 from acb.game import Matchmaking, OnlinePlayer
-from acb.log import Levels, LogSettings, stop_logging
+from acb.log import Levels, LogSettings, Who, stop_logging
 from acb.log.writer import FileSink, Writer
 from acb.messages import Url
 from acb.messages.authentication import Login, LoginReply
@@ -330,15 +331,104 @@ def test_a_stop_logs_what_became_of_each_connection(config: Config) -> None:
 
     folder = Path()
     run(test)
-    lines = events(folder).splitlines()
-    closed = [line.split(" port ")[1] for line in lines if "closed, the server stopped" in line]
-    counts = "calls, 0 packets sent again, 0 given up"
+    found = entries(folder)
+    closed = [entry for entry in found if entry["event"] == "connection.closed"]
+    names = ("player", "vport", "reason", "calls", "sent_again", "given_up", "still_waiting")
     # The client here acknowledges nothing.
-    assert sorted(closed) == [
-        f"15 (testplayer1) closed, the server stopped: 0 {counts}, 0 still waiting",
-        f"15 (testplayer1) closed, the server stopped: 1 {counts}, 1 still waiting",
+    assert sorted(tuple(entry[name] for name in names) for entry in closed) == [
+        ("testplayer1", 15, "the server stopped", 0, 0, 0, 0),
+        ("testplayer1", 15, "the server stopped", 1, 0, 0, 1),
     ]
-    assert lines[-1].endswith("server stopped")
+    assert found[-1]["event"] == "server.stopped"
+
+
+def test_each_connection_of_a_sign_in_has_its_own_number(config: Config) -> None:
+    """Also a second one of the same client on the same port."""
+    folder = Path()
+
+    async def test() -> None:
+        async with App(config) as server:
+            nonlocal folder
+            folder = server.run_folder
+            login = await asyncio.to_thread(sign_in, server.login_port)
+            secure = Player(server.secure_port)
+            with secure.socket:
+                await asyncio.to_thread(secure.connect, challenge(login))
+                secure.sequence = 1
+                await asyncio.to_thread(secure.connect, challenge(login))
+                await asyncio.to_thread(secure.call, Register(urls=[]), RegisterReply)
+
+    run(test)
+    found = entries(folder)
+    opened = [entry for entry in found if entry["event"] == "connection.opened"]
+    # The name is known from the ticket on the second port, and after the Login on the first.
+    known = [(entry["connection"], entry.get("player")) for entry in opened]
+    assert known == [(1, None), (2, "testplayer1"), (3, "testplayer1")]
+    calls = [entry for entry in found if entry["event"] == "call.answered"]
+    assert [(entry["connection"], entry["call"]) for entry in calls] == [
+        (1, "Login"),
+        (3, "Register"),
+    ]
+    closed = [entry for entry in found if entry["event"] == "connection.closed"]
+    assert sorted((entry["connection"], entry["player"]) for entry in closed) == [
+        (1, "testplayer1"),
+        (2, "testplayer1"),
+        (3, "testplayer1"),
+    ]
+
+
+def test_an_error_on_the_event_loop_is_logged_without_its_contents(
+    config: Config, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """asyncio itself would show the message, and the arguments of the callback."""
+    folder = Path()
+
+    def fail(argument: str) -> None:
+        raise RuntimeError(f"no {argument}")
+
+    async def forgotten() -> None:
+        raise ValueError(SECRET)
+
+    async def test() -> None:
+        loop = asyncio.get_running_loop()
+        earlier = loop.get_exception_handler()
+        reports: list[object] = []
+
+        def mine(loop: asyncio.AbstractEventLoop, context: object) -> None:
+            reports.append(context)
+
+        loop.set_exception_handler(mine)
+        async with App(config) as server:
+            nonlocal folder
+            folder = server.run_folder
+            loop.call_soon(fail, SECRET)
+            task = asyncio.create_task(forgotten(), name=SECRET)
+            await asyncio.sleep(0.01)
+            del task
+            gc.collect()
+            loop.call_exception_handler({"message": SECRET})
+        assert loop.get_exception_handler() is mine
+        assert not reports
+        loop.set_exception_handler(earlier)
+
+    run(test)
+    failed = [entry for entry in entries(folder) if entry["event"] == "server.loop_error"]
+    assert [entry["level"] for entry in failed] == ["ERROR"] * 3
+    assert "in fail" in failed[0]["trace"]
+    assert "in forgotten" in failed[1]["trace"]
+    text = (folder / "events.jsonl").read_text(encoding="ascii")
+    shown = capfd.readouterr()
+    assert shown.err.count("ERROR") == 3
+    assert SECRET not in text + shown.err + shown.out
+
+
+def test_the_loop_gets_its_handler_back_after_a_failed_start(config: Config) -> None:
+    async def test() -> None:
+        with pytest.raises(StartError):
+            await App(no_tree(config)).__aenter__()
+        assert asyncio.get_running_loop().get_exception_handler() is None
+
+    run(test)
 
 
 def test_the_traffic_log_replays(config: Config) -> None:
@@ -395,7 +485,9 @@ def test_a_failure_with_one_datagram_does_not_stop_the_port(
     original = Transport.receive
     monkeypatch.setattr(Transport, "receive", receive)
     run(test)
-    assert "RuntimeError" in events(folder)
+    [entry] = [each for each in entries(folder) if each["event"] == "server.step_failed"]
+    assert entry["text"] == "a datagram failed: RuntimeError"
+    assert "in receive" in entry["trace"]
     assert SECRET not in (folder / "events.jsonl").read_text(encoding="ascii")
 
 
@@ -460,10 +552,11 @@ def test_datagrams_that_find_no_room_are_counted(
     monkeypatch.setattr(Transport, "receive", lambda self, data, *_: taken.append(data))
     run(test)
     assert taken == [b"\0", b"\1"]
-    lines = [line for line in events(folder).splitlines() if "dropped" in line]
-    assert len(lines) == 2
-    assert "WARNING" in lines[0]
-    assert "3 datagrams" in lines[1]
+    found = [each for each in entries(folder) if "dropped" in each["text"]]
+    assert [(each["event"], each["level"], each["count"]) for each in found] == [
+        ("server.datagrams_waiting", "WARNING", 2),
+        ("server.datagrams_dropped", "WARNING", 3),
+    ]
 
 
 @pytest.mark.parametrize("name", ["http-", "acb-log"])
@@ -683,10 +776,10 @@ async def until(condition: Callable[[], bool], *alive: scenario.Player) -> None:
 
 
 def is_closed(server: App, client: SimulatedClient, vport: int, reason: str) -> bool:
-    start = f"127.0.0.1:{client.address[1]} port {vport}"
+    end = ("connection.closed", f"127.0.0.1:{client.address[1]}", vport, reason)
     return any(
-        start in line and f"closed, {reason}" in line
-        for line in events(server.run_folder).splitlines()
+        (each["event"], each.get("address"), each.get("vport"), each.get("reason")) == end
+        for each in entries(server.run_folder)
     )
 
 
@@ -717,10 +810,11 @@ def test_a_silent_host_disappears_from_the_search(
             assert await search(guest) == []
             assert server.matchmaking.players.find(host.principal) is None
             assert server.matchmaking.players.find(guest.principal) is not None
-            [line] = problems(server.run_folder)
-            assert "WARNING" in line
-            assert f"player {host.principal} is gone, silent" in line
-            assert f"ended [{key.session_id}], left []" in line
+            assert len(problems(server.run_folder)) == 1
+            [gone] = [e for e in entries(server.run_folder) if e["event"] == "player.gone"]
+            assert (gone["level"], gone["area"]) == ("WARNING", "player")
+            assert (gone["principal"], gone["reason"]) == (host.principal, "silent")
+            assert (gone["ended"], gone["left"]) == ([key.session_id], [])
 
     run(test)
 
@@ -913,7 +1007,7 @@ def test_the_server_calls_a_player_and_numbers_its_calls(config: Config) -> None
 
 
 def connection(vport: int, address: tuple[str, int] = ("192.0.2.7", 3074)) -> Connection:
-    return Connection(address, VPort(3, vport), 1, 0.0)
+    return Connection(4, address, VPort(3, vport), 1, 0.0)
 
 
 def calls(database: Database, matchmaking: Matchmaking | None = None) -> app._Calls:
@@ -983,6 +1077,7 @@ def test_how_a_departure_is_logged(
         one = connection(15)
         handler.opened(one)
         caller(one).player = player
+        caller(one).principal, caller(one).name = player.principal, "testplayer1"
         matchmaking.arrive(player)
         if in_session:
             matchmaking.sessions.create(player, v1_00.BUILD, 1, LISTED)
@@ -990,9 +1085,13 @@ def test_how_a_departure_is_logged(
         handler.closed(one, reason)
     assert matchmaking.players.find(65536) is None
     assert list(matchmaking.sessions) == []
-    shown = [(r.levelno, r.getMessage()) for r in caplog.records if r.name == "acb.app"]
-    text = f"player 65536 is gone, {reason}: sessions ended [1], left []"
-    assert shown == ([(level, text)] if in_session else [])
+    shown = [(r.name, r.levelno) for r in caplog.records if r.name != "acb.game"]
+    assert shown == ([("acb.player", level)] if in_session else [])
+    for event in caught(caplog):
+        assert event.name == "player.gone"
+        assert event.who == Who(4, "192.0.2.7:3074", "testplayer1", 65536)
+        assert dict(event.fields) == {"reason": reason, "ended": (1,), "left": ()}
+        assert f"is gone, {reason}" in str(event)
 
 
 # What stops a start

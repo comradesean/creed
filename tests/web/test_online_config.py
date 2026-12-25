@@ -13,7 +13,9 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
 import pytest
+from server_log import caught
 
+from acb.log import Who
 from acb.web import HttpListener, Response, listener, online_config, online_config_route
 
 PATH = "/OnlineConfigService.svc/GetOnlineConfig"
@@ -107,8 +109,12 @@ def test_the_log_names_the_program_and_nothing_else_of_the_query(
     program: str,
 ) -> None:
     ask(server, f"{PATH}?onlineConfigID={identifier}&psnTicket={TICKET}")
-    [record] = [r for r in caplog.records if r.name == "acb.web"]
-    assert record.getMessage().endswith(f" GET {PATH}: 200, {program}")
+    [event] = caught(caplog)
+    assert event.name == "web.request"
+    assert dict(event.fields) == {"method": "GET", "path": PATH, "status": 200, "note": program}
+    assert str(event) == f"GET {PATH}: 200, {program}"
+    assert event.who
+    assert event.who.address.startswith("127.0.0.1:")
     assert identifier not in caplog.text
     assert TICKET not in caplog.text
     assert capfd.readouterr() == ("", "")
@@ -146,7 +152,8 @@ def test_a_strange_request_leaks_nothing(
     assert TICKET not in caplog.text
     assert capfd.readouterr() == ("", "")
     assert ask(server, PATH)[2] == BODY
-    assert "acb.web" in [record.name for record in caplog.records]
+    assert caught(caplog, "web.request")
+    assert TICKET not in "".join(repr(event) for event in caught(caplog))
 
 
 def test_silent_clients_do_not_hold_up_others(server: HttpListener) -> None:
@@ -161,7 +168,7 @@ def test_silent_clients_do_not_hold_up_others(server: HttpListener) -> None:
 
 
 def test_a_client_that_trickles_is_cut_off(
-    server: HttpListener, monkeypatch: pytest.MonkeyPatch
+    server: HttpListener, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(listener, "_TIME_LIMIT", 0.3)
     with socket.create_connection(("127.0.0.1", server.port), timeout=5) as client:
@@ -171,6 +178,42 @@ def test_a_client_that_trickles_is_cut_off(
                 client.sendall(b"x")
                 time.sleep(0.05)
         assert time.perf_counter() - start < 3
+    [event] = caught(caplog)
+    assert event.name == "web.too_slow"
+
+
+def test_a_route_that_fails_is_logged_without_its_message(
+    server: HttpListener, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert ask(server, f"/broken?psnTicket={TICKET}")[0] == 500
+    failed, answered = caught(caplog)
+    assert (failed.name, failed.error) == ("web.request_failed", "RuntimeError")
+    assert "in broken" in failed.trace
+    assert TICKET not in failed.trace
+    assert str(answered) == "GET /broken: 500"
+    assert "note" not in answered.fields
+
+
+@pytest.mark.parametrize(
+    ("error", "name", "level"),
+    [
+        (ConnectionResetError(TICKET), "web.hung_up", logging.DEBUG),
+        (RuntimeError(TICKET), "web.request_failed", logging.ERROR),
+    ],
+)
+def test_what_ends_a_request_is_logged_by_its_type(
+    server: HttpListener, caplog: pytest.LogCaptureFixture, error: Exception, name: str, level: int
+) -> None:
+    try:
+        raise error
+    except type(error):
+        server._server.handle_error(None, ("192.0.2.7", 3074))
+    [record] = caplog.records
+    [event] = caught(caplog)
+    assert (event.name, event.error) == (name, type(error).__name__)
+    assert record.levelno == level
+    assert event.who == Who(address="192.0.2.7:3074")
+    assert TICKET not in repr(event)
 
 
 def test_stop_waits_for_nobody_and_leaves_no_thread() -> None:

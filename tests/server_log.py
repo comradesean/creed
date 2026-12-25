@@ -7,12 +7,20 @@ from itertools import count
 from pathlib import Path
 from typing import Any
 
-from acb.log import EventLog, Levels, LogSettings, as_line
+import pytest
+
+from acb.log import Event, EventLog, Levels, LogSettings, as_line
 
 #: For a server whose log a test reads: the file gets everything.
 ALL_IN_FILE = LogSettings(file=Levels(logging.DEBUG))
 
 _marks = count(1)
+
+
+def caught(caplog: pytest.LogCaptureFixture, name: str = "") -> list[Event]:
+    """The events that `caplog` holds, all or those of one name. Without a server."""
+    found = [record.msg for record in caplog.records if isinstance(record.msg, Event)]
+    return [event for event in found if name in ("", event.name)]
 
 
 def entries(folder: Path) -> list[dict[str, Any]]:

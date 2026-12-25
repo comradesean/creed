@@ -3,6 +3,7 @@ notice nothing."""
 
 import logging
 import struct
+from itertools import count
 
 import pytest
 from consoles import PROPERTIES, Lobby, add, create, listed, match
@@ -54,7 +55,13 @@ class Victim:
         self.sent: list[Packet] = []  # without our acknowledgements
         self._now = 0.0
         self._transport = Transport(
-            self, self, address="192.0.2.10", port=21031, tickets=TicketOffice(), enforce=False
+            self,
+            self,
+            address="192.0.2.10",
+            port=21031,
+            tickets=TicketOffice(),
+            enforce=False,
+            numbers=count(1),
         )
         self._receive(PacketType.SYN, 0)
         self._receive(PacketType.CONNECT, 1)

@@ -4,7 +4,6 @@ Nothing here shows that the game itself works: that takes a live test.
 """
 
 import asyncio
-import re
 import subprocess
 import sys
 import tempfile
@@ -15,7 +14,7 @@ from hashlib import sha1
 from pathlib import Path
 
 import pytest
-from server_log import ALL_IN_FILE, log_text
+from server_log import ALL_IN_FILE, entries, log_text
 
 from acb import app
 from acb.app import App
@@ -155,9 +154,13 @@ def test_reach_menu(config: Config) -> None:
             asked.append((kind, name))
     login = [(Login, "Tracking"), (Login, "testplayer1"), (RequestTicket, "")]
     assert asked == login + [(kind, "") for kind in MENU]
-    log = log_text(folder)
-    assert log.count("port 15 (testplayer1) closed, disconnected") == 2
-    assert "ERROR" not in log
+    ends = [
+        (each["vport"], each["reason"])
+        for each in entries(folder)
+        if each["event"] == "connection.closed" and each.get("player") == "testplayer1"
+    ]
+    assert ends.count((15, "disconnected")) == 2
+    assert "ERROR" not in log_text(folder)
 
 
 @dataclass
@@ -211,10 +214,14 @@ def test_reach_menu_under_loss(outcomes: list[Outcome], seed: int) -> None:
 def test_no_call_runs_twice_under_loss(outcomes: list[Outcome], loss_folder: Path) -> None:
     """A client cannot see this, but the server's log can."""
     [folder] = loss_folder.glob("runs/*")
-    calls = re.findall(r"closed, disconnected[^:]*: (\d+) calls", log_text(folder))
+    calls = [
+        each["calls"]
+        for each in entries(folder)
+        if each["event"] == "connection.closed" and each["reason"] == "disconnected"
+    ]
     arrived = sum(outcome.problem is None for outcome in outcomes)
-    assert calls.count(str(len(MENU))) == arrived
-    assert set(calls) == {"2", str(len(MENU))}  # Login and RequestTicket on the other port
+    assert calls.count(len(MENU)) == arrived
+    assert set(calls) == {2, len(MENU)}  # Login and RequestTicket on the other port
 
 
 async def ask_twice(

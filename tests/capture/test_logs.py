@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from server_log import caught
 
 from acb.capture import Direction, RunFolder, TrafficLog, read_capture
 
@@ -99,7 +100,9 @@ def test_a_failed_write_ends_the_log_and_says_so_once(
     traffic.record(True, PEER, b"testplayer1")
     traffic.record(True, PEER, b"testplayer1")
     [record] = caplog.records
-    assert record.name == "acb.capture"
-    assert "no space left" in record.getMessage()
-    assert "testplayer1" not in record.getMessage()
+    [event] = caught(caplog, "traffic.stopped")
+    assert (record.name, record.levelname) == ("acb.server", "WARNING")
+    assert event.fields["reason"] == "no space left"
+    assert "no space left" in str(event)
+    assert "testplayer1" not in caplog.text + repr(event)
     traffic.close()

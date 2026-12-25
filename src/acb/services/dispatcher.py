@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
-import traceback
+import time
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from acb.builds.all import UNIDENTIFIED
+from acb.log import EventLog
 from acb.rmc import (
     DecodeError,
     ErrorEnvelope,
@@ -22,7 +24,7 @@ from acb.rmc import (
 )
 from acb.services.caller import Caller
 
-_log = logging.getLogger("acb.services")
+_log = EventLog("call")
 
 #: The `result` of the replies that have one.
 SUCCESS = 0x00010001
@@ -44,7 +46,7 @@ _SECRET = frozenset(
 )
 
 _MARK = "_acb_handles"
-_MOST_FRAMES = 20
+_MOST_BODY = 512  # bytes of a body that the log gets
 
 type _Handler[T] = Callable[[Any, T, Caller], Reply]
 
@@ -140,84 +142,129 @@ class Dispatcher:
     def answer(self, data: bytes, caller: Caller) -> bytes | None:
         """The reply to one message, or None if there is nothing to say.
 
-        It never raises, as that would close the player's connection.
+        It never raises, as that would close the player's connection. Each message leaves
+        exactly one event of the area "call".
         """
+        started = time.perf_counter()
         try:
             envelope = decode_envelope(data)
         except DecodeError as error:
-            _log.warning("%s sent %d bytes that are no call: %s", caller, len(data), error)
+            _log.warning(
+                "call.malformed",
+                "sent {size} bytes that are no call: {reason}",
+                who=caller.who,
+                size=len(data),
+                reason=str(error),
+            )
             return None
         if isinstance(envelope, ErrorEnvelope):
             _log.warning(
-                "%s answered call %d of protocol %#04x with error %#010x",
-                caller,
-                envelope.call_id,
-                envelope.protocol,
-                envelope.code,
+                "call.error_received",
+                "answered call {call_id} of {service} with error {code:#010x}",
+                who=caller.who,
+                call_id=envelope.call_id,
+                service=_service(envelope.protocol),
+                protocol=envelope.protocol,
+                code=envelope.code,
             )
             return None
         if isinstance(envelope, ReplyEnvelope):
             _log.info(
-                "%s answered call %d, protocol %#04x method %d, with %d bytes",
-                caller,
-                envelope.call_id,
-                envelope.protocol,
-                envelope.method,
-                len(envelope.body),
+                "call.reply_received",
+                "answered call {call_id}, {call}, with {size} bytes",
+                who=caller.who,
+                call_id=envelope.call_id,
+                call=_name(UNIDENTIFIED.find(envelope.protocol, envelope.method), envelope),
+                protocol=envelope.protocol,
+                method=envelope.method,
+                size=len(envelope.body),
             )
             return None
+        call = _Call(envelope, caller, started)
         try:
-            return self._run(envelope, caller)
+            return self._run(call)
         except CallRefused as refusal:
-            _log.warning("%s: %s refused with %s", caller, _numbers(envelope), refusal)
-            code = refusal.code
+            _log_refusal(call, refusal.code)
+            return _error(envelope, refusal.code)
         except Exception as error:  # noqa: BLE001 - whatever a handler raises
-            _log_error(envelope, caller, error)
-            code = ACCESS_DENIED
-        return _error(envelope, code)
+            _log_error(call, error)
+            return _error(envelope, ACCESS_DENIED)
 
-    def _run(self, envelope: RequestEnvelope, caller: Caller) -> bytes:
+    def _run(self, call: _Call) -> bytes:
+        envelope, caller = call.envelope, call.caller
         build = caller.session.build
         calls = UNIDENTIFIED if build is None else build.calls
-        kind = calls.find(envelope.protocol, envelope.method)
+        kind = call.kind = calls.find(envelope.protocol, envelope.method)
         if kind is None:
-            return _unanswered("an unknown call", envelope, caller)
+            body, body_cut = _body(envelope, logging.WARNING)
+            _log.warning(
+                "call.unknown",
+                "sent an unknown call: {call}, {size} bytes [{body}]",
+                who=caller.who,
+                call=_name(kind, envelope),
+                protocol=envelope.protocol,
+                method=envelope.method,
+                size=len(envelope.body),
+                body=body,
+                body_cut=body_cut,
+            )
+            return _error(envelope, ACCESS_DENIED)
         if issubclass(kind, ServerRequest):
-            return _unanswered(f"{kind.__name__}, which only a server sends", envelope, caller)
+            body, body_cut = _body(envelope, logging.WARNING)
+            _log.warning(
+                "call.server_only",
+                "sent {call}, which only a server sends: {size} bytes [{body}]",
+                who=caller.who,
+                call=kind.__name__,
+                protocol=envelope.protocol,
+                method=envelope.method,
+                size=len(envelope.body),
+                body=body,
+                body_cut=body_cut,
+            )
+            return _error(envelope, ACCESS_DENIED)
         handler = self._handler_for(kind)
         if handler is None:
-            return _unanswered(f"{kind.__name__}, which has no handler", envelope, caller)
+            body, body_cut = _body(envelope, logging.WARNING)
+            _log.warning(
+                "call.no_handler",
+                "sent {call}, which has no handler: {size} bytes [{body}]",
+                who=caller.who,
+                call=kind.__name__,
+                protocol=envelope.protocol,
+                method=envelope.method,
+                size=len(envelope.body),
+                body=body,
+                body_cut=body_cut,
+            )
+            return _error(envelope, ACCESS_DENIED)
         try:
             request, rest = kind.decode_partial(envelope.body)
         except DecodeError as error:
-            # The error names fields and sizes, but the rule for these protocols has no exception.
-            why = "" if envelope.protocol in _SECRET else f" ({error})"
-            refusal = _unanswered(f"{kind.__name__} that cannot be read{why}", envelope, caller)
-            body = self._if_unreadable.get(kind)
-            return refusal if body is None else _reply(envelope, body)
-        if rest:
-            _log.warning(
-                "%s sent %s with %d bytes left over: %s",
-                caller,
-                kind.__name__,
-                len(rest),
-                _body(envelope),
-            )
+            _log_unreadable(call, error)
+            default = self._if_unreadable.get(kind)
+            return _error(envelope, ACCESS_DENIED) if default is None else _reply(envelope, default)
+        call.left_over = len(rest)
         reply = handler(request, caller)
         expected = calls.reply_to(kind)
         if type(reply) is not expected:
             raise TypeError(
                 f"{type(reply).__name__} is not the {expected.__name__} the client reads"
             )
-        body = reply.encode()
-        _log.debug(
-            "%s: %s of %d bytes answered with %d",
-            caller,
-            kind.__name__,
-            len(envelope.body),
-            len(body),
-        )
-        return _reply(envelope, body)
+        answer = reply.encode()
+        _log_answer(call, len(answer))
+        return _reply(envelope, answer)
+
+
+@dataclass
+class _Call:
+    """A call while it is answered, with what its event will tell."""
+
+    envelope: RequestEnvelope
+    caller: Caller
+    started: float  # by `time.perf_counter`
+    kind: type[Request] | None = None  # until it is known
+    left_over: int = 0  # bytes that its class does not read
 
 
 def encode_call(request: ServerRequest, call_id: int) -> bytes:
@@ -233,43 +280,135 @@ def _error(envelope: RequestEnvelope, code: int) -> bytes:
     return ErrorEnvelope(envelope.protocol, envelope.call_id, code).encode()
 
 
-def _unanswered(what: str, envelope: RequestEnvelope, caller: Caller) -> bytes:
-    """Logs a call that no handler gets. The bytes that refuse it."""
-    _log.warning("%s sent %s: %s, %s", caller, what, _numbers(envelope), _body(envelope))
-    return _error(envelope, ACCESS_DENIED)
+def _log_answer(call: _Call, reply_size: int) -> None:
+    envelope = call.envelope
+    milliseconds = round((time.perf_counter() - call.started) * 1000, 3)
+    if call.left_over:
+        body, body_cut = _body(envelope, logging.WARNING)
+        _log.warning(
+            "call.left_over",
+            "{call} of {size} bytes had {left_over} bytes left over, answered with {reply_size} "
+            "in {milliseconds} ms [{body}]",
+            who=call.caller.who,
+            call=_name(call.kind, envelope),
+            protocol=envelope.protocol,
+            method=envelope.method,
+            size=len(envelope.body),
+            left_over=call.left_over,
+            reply_size=reply_size,
+            milliseconds=milliseconds,
+            body=body,
+            body_cut=body_cut,
+        )
+        return
+    _log.debug(
+        "call.answered",
+        "{call} of {size} bytes answered with {reply_size} in {milliseconds} ms",
+        who=call.caller.who,
+        call=_name(call.kind, envelope),
+        protocol=envelope.protocol,
+        method=envelope.method,
+        size=len(envelope.body),
+        reply_size=reply_size,
+        milliseconds=milliseconds,
+    )
 
 
-def _numbers(envelope: RequestEnvelope) -> str:
-    return f"protocol {envelope.protocol:#04x} method {envelope.method}"
+def _log_refusal(call: _Call, code: int) -> None:
+    envelope = call.envelope
+    if call.left_over:
+        body, body_cut = _body(envelope, logging.WARNING)
+        _log.warning(
+            "call.refused",
+            "{call} of {size} bytes had {left_over} bytes left over, refused with {code:#010x} "
+            "[{body}]",
+            who=call.caller.who,
+            call=_name(call.kind, envelope),
+            protocol=envelope.protocol,
+            method=envelope.method,
+            code=code,
+            size=len(envelope.body),
+            left_over=call.left_over,
+            body=body,
+            body_cut=body_cut,
+        )
+        return
+    _log.warning(
+        "call.refused",
+        "{call} refused with {code:#010x}",
+        who=call.caller.who,
+        call=_name(call.kind, envelope),
+        protocol=envelope.protocol,
+        method=envelope.method,
+        code=code,
+        size=len(envelope.body),
+    )
 
 
-def _body(envelope: RequestEnvelope) -> str:
-    size = f"{len(envelope.body)} bytes"
-    if envelope.protocol in _SECRET or not envelope.body:
-        return size
-    return f"{size}: {envelope.body.hex()}"
-
-
-def _log_error(envelope: RequestEnvelope, caller: Caller, error: Exception) -> None:
-    what = f"{_numbers(envelope)} failed, {_body(envelope)}"
+def _log_unreadable(call: _Call, error: DecodeError) -> None:
+    envelope = call.envelope
     if envelope.protocol in _SECRET:
-        _log.error("%s: %s: %s", caller, what, _without_messages(error))
-    else:
-        _log.error("%s: %s", caller, what, exc_info=error)
+        # The error names fields and sizes, but the rule for these protocols has no exception.
+        _log.warning(
+            "call.unreadable",
+            "sent {call} that cannot be read: {size} bytes",
+            who=call.caller.who,
+            call=_name(call.kind, envelope),
+            protocol=envelope.protocol,
+            method=envelope.method,
+            size=len(envelope.body),
+        )
+        return
+    body, body_cut = _body(envelope, logging.WARNING)
+    _log.warning(
+        "call.unreadable",
+        "sent {call} that cannot be read ({reason}): {size} bytes [{body}]",
+        who=call.caller.who,
+        call=_name(call.kind, envelope),
+        protocol=envelope.protocol,
+        method=envelope.method,
+        reason=str(error),
+        size=len(envelope.body),
+        body=body,
+        body_cut=body_cut,
+    )
 
 
-def _without_messages(error: BaseException) -> str:
-    """The classes of an exception and of those behind it, and where each was raised.
+def _log_error(call: _Call, error: Exception) -> None:
+    envelope = call.envelope
+    body, body_cut = _body(envelope, logging.ERROR)
+    _log.error(
+        "call.unhandled",
+        "{call} failed, {size} bytes with {left_over} left over [{body}]",
+        who=call.caller.who,
+        error=error,
+        # The message of an error can quote the call.
+        messages=envelope.protocol not in _SECRET,
+        call=_name(call.kind, envelope),
+        protocol=envelope.protocol,
+        method=envelope.method,
+        size=len(envelope.body),
+        left_over=call.left_over,
+        body=body,
+        body_cut=body_cut,
+    )
 
-    Neither their messages nor the lines of source, which could both hold what a client sent.
-    """
-    parts: list[str] = []
-    seen: set[int] = set()
-    current: BaseException | None = error
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        frames = traceback.extract_tb(current.__traceback__, limit=-_MOST_FRAMES)
-        places = ", ".join(f"{f.filename}:{f.lineno} in {f.name}" for f in frames)
-        parts.append(f"{type(current).__name__} at {places}")
-        current = current.__cause__ or current.__context__
-    return "; after ".join(parts)
+
+def _name(kind: type[Request] | None, envelope: RequestEnvelope | ReplyEnvelope) -> str:
+    """What a call is named, as far as it has a name."""
+    return kind.__name__ if kind else f"{_service(envelope.protocol)} method {envelope.method}"
+
+
+def _service(protocol: int) -> str:
+    try:
+        return Protocol(protocol).name
+    except ValueError:
+        return f"protocol {protocol:#04x}"
+
+
+def _body(envelope: RequestEnvelope, level: int) -> tuple[str, bool]:
+    """The start of the body as hex, and whether there is more. Empty for a protocol with secrets,
+    and where nobody takes an event of this level."""
+    if envelope.protocol in _SECRET or not _log.enabled(level):
+        return "", False
+    return envelope.body[:_MOST_BODY].hex(), len(envelope.body) > _MOST_BODY
