@@ -1566,6 +1566,29 @@ def test_a_token_ends_when_its_connection_stands_for_somebody_else(config: Confi
     run(test)
 
 
+def test_with_enforce_a_refused_registration_ends_the_token(config: Config) -> None:
+    key = rpcn_key()
+    (config.assets / "ticket_public.pem").write_bytes(key.pem)
+    proven = RegisterEx(urls=[], login_data=AnyValue("SonyNPTicket", rpcn_ticket(key)))
+
+    def play(port: int, login: LoginReply, tokens: OverlayTokens) -> None:
+        player = Player(port)
+        with player.socket:
+            player.connect(challenge(login))
+            player.call(proven, RegisterExReply)
+            token = player.call(GetUserToken(), GetUserTokenReply).token
+            assert tokens.player(token) == login.principal
+            player.refusal(Register(urls=[]))
+            assert tokens.player(token) is None
+
+    async def test() -> None:
+        async with App(replace(config, ticket_trust="enforce")) as server:
+            login = await asyncio.to_thread(sign_in, server.login_port)
+            await asyncio.to_thread(play, server.secure_port, login, server.overlay_tokens)
+
+    run(test)
+
+
 SERVICE = "/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/XML/UplayUserId"
 
 

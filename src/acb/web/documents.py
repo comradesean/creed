@@ -34,6 +34,9 @@ _UPLAY_CODE, _UPLAY = "UPLAY", "Uplay"
 _GRANT_CODE = "UPLAYGRANT"  # and the number of the entry
 _GRANT_NAME = "Uplay units"
 
+# For who has none: the overlay looks up a text by it.
+_COUNTRY = "US"
+
 _VALIDATION = 26  # the only fault for which the overlay shows a message and goes on
 
 # What no XML document may have, not even escaped.
@@ -43,9 +46,8 @@ _EPOCH = datetime(1970, 1, 1)
 
 @dataclass(frozen=True)
 class Holder:
-    """A player with a Ubisoft account, and what that has."""
+    """What a player has who is signed in to a Ubisoft account."""
 
-    principal: int
     account: Account
     balance: int
     completed: AbstractSet[str]  # codes of actions
@@ -58,9 +60,12 @@ def plain(text: str) -> str:
     return _FORBIDDEN.sub("", text)
 
 
-def menu(catalog: Catalog, holder: Holder | None, platform: str, game: str) -> bytes:
-    """The document that the overlay waits for before it shows anything. Without a holder it has
-    all of its elements, too.
+def menu(
+    catalog: Catalog, principal: int, holder: Holder | None, platform: str, game: str
+) -> bytes:
+    """The document that the overlay waits for before it shows anything. It has all of its elements
+    also for a player without an account, who has no `holder`, and for nobody, whose `principal`
+    is 0.
 
     `game` is the code as the overlay asked for it. Under any other code, such as that of the
     catalog, it finds nothing.
@@ -74,7 +79,7 @@ def menu(catalog: Catalog, holder: Holder | None, platform: str, game: str) -> b
     _add_actions(root, catalog, holder.completed if holder else set(), platform, game)
     _add_rewards(root, catalog, holder.owned if holder else set(), platform, game)
     _add_history(_add(root, "History"), catalog, holder.entries if holder else [], game)
-    _add_user(root, holder)
+    _add_user(root, principal, holder)
     return _document(root)
 
 
@@ -198,20 +203,21 @@ def _add_history(
         )
 
 
-def _add_user(root: Element, holder: Holder | None) -> None:
+def _add_user(root: Element, principal: int, holder: Holder | None) -> None:
     account = holder.account if holder else None
+    # Stored as the console sent it, in small letters, and looked up in capitals.
+    country = plain(account.country_code).upper() if account else ""
     user = _add(root, "User")
     _fill(
         user,
         {
-            "Id": holder.principal if holder else "",
+            "Id": principal,
             "FirstName": account.first_name if account else "",
             "LastName": account.last_name if account else "",
             "Email": account.email if account else "",
             "BirthDate": _birth_date(account.date_of_birth) if account else "",
             "Gender": account.gender if account else "",
-            # Stored as the console sent it, in small letters, and looked up in capitals.
-            "CountryCode": account.country_code.upper() if account else "",
+            "CountryCode": country or _COUNTRY,
             # Otherwise the overlay offers to join Uplay, which leads nowhere.
             "IsUplayUser": True,
             "OptInUbisoft": account.opt_in if account else False,

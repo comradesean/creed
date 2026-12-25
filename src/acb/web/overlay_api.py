@@ -91,28 +91,37 @@ class OverlayApi:
         """Always a whole document with the status 200: for any other the overlay has no handler
         and stays at its first picture."""
 
-        def read() -> tuple[bool, Holder | None]:
+        def read() -> tuple[int, Holder | None]:
             principal = self._player(request, user)
             if principal is None:
-                return False, None
-            return True, self._holder(principal)
+                return 0, None
+            return principal, self._holder(principal)
 
-        known, holder = False, None
+        principal, holder = 0, None
         try:
-            known, holder = self._on_loop.call(read)
+            principal, holder = self._on_loop.call(read)
         except LoopBusy:
-            pass  # as without a player
+            reason = "the server was too busy"
         except StorageError as error:
             _log_storage_failed("menu", error)
-        if _log.enabled(logging.INFO) and _events.allows(time.monotonic()):
+            reason = "the database failed"
+        else:
+            if not principal:
+                reason = "no valid token of this player"
+            elif holder is None:
+                reason = "without a Ubisoft account"
+            else:
+                reason = "with a Ubisoft account"
+        if _log.enabled(logging.INFO) and _menus.allows(time.monotonic()):
             _log.info(
                 "overlay.opened",
                 "a Uplay overlay with the token {token_label} got its menu, player known: "
-                "{player_known}",
+                "{player_known} ({reason})",
                 token_label=label(request.token),
-                player_known=known,
+                player_known=principal != 0,
+                reason=reason,
             )
-        return _xml(documents.menu(self._catalog, holder, platform, game))
+        return _xml(documents.menu(self._catalog, principal, holder, platform, game))
 
     def _history(self, request: WebRequest, user: str) -> Response:
         """After a purchase the overlay replaces the history of the menu by this one. A refusal
@@ -150,7 +159,6 @@ class OverlayApi:
             return None
         units, number = self._database.units, account.account
         return Holder(
-            principal,
             account,
             balance=units.balance(number),
             completed=units.completed(number),
@@ -176,23 +184,26 @@ def _number(text: str | None, otherwise: int) -> int:
     return int(text) if text and _PLAIN_NUMBER.fullmatch(text) else otherwise
 
 
-def _log_left_out(count: int) -> None:
+def _log_left_out(kind: str, count: int) -> None:
     _log.warning(
         "overlay.events_left_out",
-        "{count} more events about web requests of Uplay overlays left out",
+        "{count} more {kind} left out",
+        kind=kind,
         count=count,
     )
 
 
-# For the whole program, as a request for the overlay's files can be an unknown call, too.
-_events = Limit(_MOST_EVENTS, _log_left_out)
-# Of their own, so that a flood of requests does not hide them.
-_failures = Limit(_MOST_FAILURES, _log_left_out)
+# For the whole program, as a request for the overlay's files can be an unknown call, too. Each
+# has its own limit, so that a flood of one does not hide the others.
+_menus = Limit(_MOST_EVENTS, partial(_log_left_out, "overlay.opened"))
+_unknown_calls = Limit(_MOST_EVENTS, partial(_log_left_out, "overlay.unknown_call"))
+_failures = Limit(_MOST_FAILURES, partial(_log_left_out, "overlay.storage_failed"))
+_LIMITS = (_menus, _unknown_calls, _failures)
 
 
 def log_unknown_call(request: WebRequest) -> None:
     """For a request to the service of the overlay that nothing here answers."""
-    if _log.enabled(logging.WARNING) and _events.allows(time.monotonic()):
+    if _log.enabled(logging.WARNING) and _unknown_calls.allows(time.monotonic()):
         _log.warning(
             "overlay.unknown_call",
             "a Uplay overlay sent an unknown {method} with {segments} parts in its path",
@@ -214,11 +225,11 @@ def _log_storage_failed(call: str, error: StorageError) -> None:
 
 def tick_overlay_events(now: float) -> None:
     """Tells how many events were not logged, when their time is over."""
-    _events.tick(now)
-    _failures.tick(now)
+    for limit in _LIMITS:
+        limit.tick(now)
 
 
 def close_overlay_events() -> None:
     """Tells it at once, for a server that stops. The next one begins anew."""
-    _events.close()
-    _failures.close()
+    for limit in _LIMITS:
+        limit.close()

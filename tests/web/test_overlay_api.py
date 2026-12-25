@@ -216,16 +216,35 @@ def test_the_menu_is_complete_without(
         assert "true" not in fields(root, "Rewards/Reward/Platforms/*/Purchased")
         user = [(each.tag, each.text) for each in root.iterfind("User/*") if each.text]
         assert user == [
+            ("Id", str(shop.principal) if what == "account" else "0"),
+            ("CountryCode", "US"),
             ("IsUplayUser", "true"),
             ("OptInUbisoft", "false"),
             ("OptInThirdParty", "false"),
         ]
         assert fields(root, "User/Profile/UserProfileData/Value") == ["", "", ""]
     [opened] = caught(caplog, "overlay.opened")
-    known = what in ("account", "catalog")
-    assert dict(opened.fields) == {"token_label": label(token), "player_known": known}
+    known, reason = {
+        "token": (False, "no valid token of this player"),
+        "account": (True, "without a Ubisoft account"),
+        "database": (False, "the database failed"),
+        "loop": (False, "the server was too busy"),
+        "catalog": (True, "with a Ubisoft account"),
+    }[what]
+    assert dict(opened.fields) == {
+        "token_label": label(token),
+        "player_known": known,
+        "reason": reason,
+    }
     failed = [dict(event.fields) for event in caught(caplog, "overlay.storage_failed")]
     assert failed == ([{"call": "menu", "reason": "invented"}] if what == "database" else [])
+
+
+def test_an_account_without_a_country_has_one_in_the_menu(shop: Shop) -> None:
+    """The overlay looks up a text by it."""
+    assert fields(shop.document(), "User/CountryCode") == ["CA"]
+    shop.database._connection.execute("UPDATE accounts SET country_code = ''")
+    assert fields(shop.document(), "User/CountryCode") == ["US"]
 
 
 def test_the_requested_game_code_is_everywhere(shop: Shop) -> None:
@@ -266,7 +285,7 @@ def test_a_reward_is_owned_for_every_platform_name(shop: Shop) -> None:
 
 def test_an_ended_token_has_no_player(shop: Shop) -> None:
     shop.tokens.end(1)
-    assert fields(shop.document(), "User/Id") == [""]
+    assert fields(shop.document(), "User/Id") == ["0"]
     assert shop.ask(HISTORY).status == 403
 
 
@@ -283,7 +302,7 @@ def test_the_own_account_id_may_stand_in_the_path(shop: Shop) -> None:
 def test_another_players_id_is_refused(shop: Shop, caplog: pytest.LogCaptureFixture) -> None:
     other = account_id(shop.principal + 1)
     root = shop.document(f"{other}/PS3/ACB/en-US/")
-    assert fields(root, "User/Id") + fields(root, "AccountBalance") == ["", "0"]
+    assert fields(root, "User/Id") + fields(root, "AccountBalance") == ["0", "0"]
     [opened] = caught(caplog, "overlay.opened")
     assert opened.fields["player_known"] is False
     answer = shop.ask(f"{other}/History/en-US/")
@@ -399,21 +418,37 @@ def test_what_is_not_the_service_is_an_unknown_call(
     assert caught(caplog, "overlay.unknown_call")
 
 
-def test_the_path_is_found_in_any_case(shop: Shop) -> None:
-    for path in (BASE + MENU).lower(), (BASE + MENU).upper():
+def test_the_path_below_the_service_is_found_in_any_case(shop: Shop) -> None:
+    root = "/UplayServices/"  # which the listener compares exactly
+    below = (BASE + MENU).removeprefix(root)
+    for path in root + below.lower(), root + below.upper():
         assert shop.api.answer(WebRequest("GET", path, {}, b"", shop.token)).status == 200
 
 
 def test_many_requests_leave_few_events_and_their_number(
-    shop: Shop, caplog: pytest.LogCaptureFixture
+    shop: Shop, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    for _ in range(15):
-        shop.ask(MENU)
+    """Each kind has its own limit, so unknown calls do not hide a menu."""
+    monkeypatch.setattr(shop.database.units, "entries", fail)
+    for _ in range(25):
         shop.ask("UplayUserId")
-    assert len(caught(caplog)) == 20
+    for _ in range(22):
+        shop.ask(MENU, "")
+    for _ in range(8):
+        shop.ask(HISTORY)
+    for name, most in {
+        "overlay.unknown_call": 20,
+        "overlay.opened": 20,
+        "overlay.storage_failed": 5,
+    }.items():
+        assert len(caught(caplog, name)) == most
     close_overlay_events()
-    [left_out] = caught(caplog, "overlay.events_left_out")
-    assert dict(left_out.fields) == {"count": 10}
+    left_out = [dict(event.fields) for event in caught(caplog, "overlay.events_left_out")]
+    assert sorted(left_out, key=lambda each: str(each["kind"])) == [
+        {"kind": "overlay.opened", "count": 2},
+        {"kind": "overlay.storage_failed", "count": 3},
+        {"kind": "overlay.unknown_call", "count": 5},
+    ]
 
 
 def test_over_http(shop: Shop) -> None:

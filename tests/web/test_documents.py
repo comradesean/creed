@@ -40,7 +40,7 @@ ACCOUNT = Account(
 
 
 def holder(*entries: LedgerEntry, account: Account = ACCOUNT) -> Holder:
-    return Holder(65536, account, 5, {"1"}, {"R1"}, list(entries))
+    return Holder(account, 5, {"1"}, {"R1"}, list(entries))
 
 
 def texts(root: Element, path: str) -> list[str]:
@@ -61,7 +61,7 @@ def test_odd_text_stays_valid_xml(text: str, shown: str) -> None:
     catalog = Catalog(actions=(replace(CATALOG.actions[0], name=text, description=text),))
     grant = LedgerEntry(1, 0, 10, "grant", "", text)
     account = replace(ACCOUNT, quote=text, first_name=text)
-    root = fromstring(menu(catalog, holder(grant, account=account), text, text))
+    root = fromstring(menu(catalog, 65536, holder(grant, account=account), text, text))
     for path in (
         "Actions/Achievement/Name",
         "Actions/Achievement/GameCode",
@@ -75,7 +75,7 @@ def test_odd_text_stays_valid_xml(text: str, shown: str) -> None:
 
 
 def test_only_what_is_on_the_disc_is_a_download() -> None:
-    root = fromstring(menu(CATALOG, None, "PS3", "ACB"))
+    root = fromstring(menu(CATALOG, 0, None, "PS3", "ACB"))
     download = "DownloadSpecifications/RewardDownloadSpecification/Localisation"
     assert [texts(each, download) for each in root.findall("Rewards/Reward")] == [
         [],
@@ -85,7 +85,7 @@ def test_only_what_is_on_the_disc_is_a_download() -> None:
 
 
 def test_flags_are_in_small_letters() -> None:
-    root = fromstring(menu(CATALOG, holder(), "PS3", "ACB"))
+    root = fromstring(menu(CATALOG, 65536, holder(), "PS3", "ACB"))
     assert texts(root, "Actions/Achievement/Platforms/AchievementPlatform/Completed") == ["true"]
     purchased = "Rewards/Reward/Platforms/RewardPlatformDataContract/Purchased"
     assert texts(root, purchased) == ["true", "false", "false"]
@@ -99,7 +99,7 @@ def test_flags_are_in_small_letters() -> None:
 def test_a_date_that_is_none_is_empty(born: int) -> None:
     account = replace(ACCOUNT, date_of_birth=born)
     grant = LedgerEntry(1, 1 << 62, 10, "grant", "", "")
-    root = fromstring(menu(CATALOG, holder(grant, account=account), "PS3", "ACB"))
+    root = fromstring(menu(CATALOG, 65536, holder(grant, account=account), "PS3", "ACB"))
     assert texts(root, "User/BirthDate") == texts(root, "History/UserHistory/Date") == [""]
 
 

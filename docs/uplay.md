@@ -936,8 +936,9 @@ with a status code.
 `UplayUserId` is a **literal**, not an unsubstituted token: the ActionScript builds every URL as
 `webServiceBaseUrl + "XML/UplayUserId/" + …` and nothing rewrites it, so the retail service resolved
 identity from the session. **So does this one, now.** In the Python server that is
-[the header `Token`](#authentication-on-the-rest-surface), and a menu without a player has the balance 0 and an
-empty user. In the Go server the session token is folded into the web
+[the header `Token`](#authentication-on-the-rest-surface), and a menu without a player has the balance 0 and a
+user with the `Id` 0. A player without an account has their principal there. In both the `CountryCode` is `US`, as for
+an account that has none, and the other texts of the user are empty. In the Go server the session token is folded into the web
 service base URL the overlay is configured with and comes back on every request; `internal/uplay`'s
 `principalFrom` resolves it, and an explicit `{userId}` is only ever checked against it. See
 [`accounts.md`](accounts.md).
