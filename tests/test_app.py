@@ -447,27 +447,45 @@ def test_the_key_from_a_recording_lets_a_playstation_in(config: Config, tmp_path
     key = psn_key()
     folders = []
 
-    def play(port: int, login: LoginReply, times: int) -> None:
-        for serial in range(times):
+    stranger = psn_key()
+    stranger_issuer = bytes.fromhex("90a1b2c4")
+    folders = []
+
+    def play(port: int, login: LoginReply, logins: list[tuple[bytes, bool]]) -> None:
+        for data, admitted in logins:
             player = Player(port)
             with player.socket:
                 player.connect(challenge(login))
-                genuine = AnyValue("SonyNPTicket", psn_ticket(key, serial=serial))
-                player.call(RegisterEx(urls=[], login_data=genuine), RegisterExReply)
+                request = RegisterEx(urls=[], login_data=AnyValue("SonyNPTicket", data))
+                if admitted:
+                    player.call(request, RegisterExReply)
+                else:
+                    assert player.refusal(request) == 0x80010009
 
-    async def test(config: Config, times: int) -> None:
+    async def test(config: Config, logins: list[tuple[bytes, bool]]) -> None:
         async with App(config) as server:
             folders.append(server.run_folder)
             login = await asyncio.to_thread(sign_in, server.login_port)
-            await asyncio.to_thread(play, server.secure_port, login, times)
+            await asyncio.to_thread(play, server.secure_port, login, logins)
 
-    run(lambda: test(replace(config, traffic_log=True), 2))
+    # Somebody else registers as well, with two tickets of a key of their own.
+    own = [psn_ticket(key, serial=n) for n in (1, 2)]
+    forged = [psn_ticket(stranger, serial=n, issuer=stranger_issuer) for n in (3, 4)]
+    recorded = [(data, True) for data in (own[0], forged[0], own[1], forged[1])]
+    run(lambda: test(replace(config, traffic_log=True), recorded))
     settings = tmp_path / "acb.toml"
     settings.write_text("[server]\ndata = 'data'\n", encoding="utf-8")
-    main(["psn-key", "--config", str(settings), str(folders[0] / "traffic.acbcap")])
-    run(lambda: test(replace(config, ticket_trust="enforce"), 1))
-    [checked] = [e for e in entries(folders[1]) if e["event"] == "player.psn_ticket_checked"]
-    assert (checked["signature"], checked["admitted"]) == ("valid", True)
+    command = ["psn-key", "--config", str(settings), str(folders[0] / "traffic.acbcap")]
+    with pytest.raises(SystemExit):
+        main(command)
+    assert not (tmp_path / "data" / "psn_keys").exists()
+    main([*command, "--issuer", PSN_ISSUER.hex()])
+    later = [(psn_ticket(key, serial=5), True), (psn_ticket(stranger, serial=6), False)]
+    later.append((psn_ticket(stranger, serial=7, issuer=stranger_issuer), False))
+    run(lambda: test(replace(config, ticket_trust="enforce"), later))
+    checked = [e for e in entries(folders[1]) if e["event"] == "player.psn_ticket_checked"]
+    results = [(each["signature"], each["admitted"]) for each in checked]
+    assert results == [("valid", True), ("invalid", False), ("foreign_issuer", False)]
 
 
 def test_the_app_keeps_players_between_two_runs(config: Config) -> None:

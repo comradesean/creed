@@ -54,7 +54,9 @@ _KEY_SUFFIX = ".pem"
 #: What the file of a key may be called, before the suffix.
 _KEY_NAME = re.compile(r"[A-Za-z0-9]{1,16}")
 _HEX = re.compile(r"([0-9A-Fa-f]{2})+")
-_MOST_PADDING = 2  # bytes that Sony puts behind a signature, whose field always has one size
+#: The longest signature in DER on secp192r1, and so the longest field that can hold one with
+#: something behind it. That Sony fills it up to that is expected, not shown.
+_SIGNATURE_FIELD = 56
 
 
 class Trust(StrEnum):
@@ -297,8 +299,7 @@ def _check_name(file: Path) -> None:
 
 
 def _without_padding(signature: bytes) -> bytes:
-    """The DER of the signature, without up to two bytes behind it."""
-    if len(signature) < 2:
+    """The DER of the signature, without what follows it in a field of up to 56 bytes."""
+    if not 2 <= len(signature) <= _SIGNATURE_FIELD:
         return signature
-    end = 2 + signature[1]
-    return signature[:end] if 0 <= len(signature) - end <= _MOST_PADDING else signature
+    return signature[: 2 + signature[1]]

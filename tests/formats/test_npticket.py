@@ -2,6 +2,7 @@
 the one test over real captures shows nothing of what it reads."""
 
 import builtins
+import hashlib
 import io
 import os
 import struct
@@ -32,8 +33,9 @@ from psn_tickets import (
 )
 
 from acb.capture import Call, Direction
-from acb.formats.ecdsa import SECP224K1, write_public_key
+from acb.formats.ecdsa import SECP192R1, SECP224K1, write_public_key
 from acb.formats.npticket import BadTicket, NpTicket, Signature, TicketChecker, Trust
+from acb.formats.psn_key import candidates
 from acb.messages.secure import RegisterEx
 from acb.rmc import RequestEnvelope
 
@@ -197,21 +199,36 @@ def test_a_key_counts_for_its_issuer_only(key_file: Path, tmp_path: Path) -> Non
     assert checker.check(rpcn) is Signature.INVALID
 
 
-@pytest.mark.parametrize("extra", range(4))
-def test_two_bytes_behind_a_psn_signature_are_ignored(
-    key_file: Path, tmp_path: Path, extra: int
+def short_signature(field: int, r: int, s: int, fill: bytes) -> tuple[bytes, tuple[int, int]]:
+    """A ticket whose signature field has `field` bytes, with the DER of (r, s) at its start and
+    `fill` after it, and a key for which that signature is right. Sony's own key would rarely make
+    an r or s this short, so the key is found from the signature."""
+    unsigned = ticket_of(body_section(), footer_section(PSN_ISSUER, bytes(field)))[:-field]
+    signature = der(r, s)
+    key = min(candidates(hashlib.sha1(unsigned).digest(), signature))
+    rest = field - len(signature)
+    return wrap(unsigned + signature + (fill * rest)[:rest]), key
+
+
+# r and s of 24 to 25 bytes in DER, of 21, of 9 and of 1.
+SHORT = [(SECP192R1.n - 1000, SECP192R1.n - 1), (1 << 159, 1 << 158), (1 << 63, 7), (3, 5)]
+
+
+@pytest.mark.parametrize("fill", [b"\0", b"\xff", b"0"], ids=["zeros", "ones", "text"])
+@pytest.mark.parametrize("numbers", SHORT, ids=["long", "20", "8", "1"])
+def test_what_follows_a_psn_signature_in_56_bytes_is_ignored(
+    key_file: Path, tmp_path: Path, numbers: tuple[int, int], fill: bytes
 ) -> None:
-    checker = psn_checker(key_file, tmp_path)
-    body = body_section()
-    while True:  # the length of the signature is a part of what is signed
-        size = 54 + extra
-        unsigned = ticket_of(body, footer_section(PSN_ISSUER, bytes(size)))[:-size]
-        signature = der(*PSN_KEY.sign(unsigned))
-        if len(signature) == 54:
-            break
-    ticket = NpTicket.from_login_data(wrap(unsigned + signature + bytes(extra)))
-    expected = Signature.VALID if extra <= 2 else Signature.INVALID
-    assert checker.check(ticket) is expected
+    r, s = numbers
+    r = next(x for x in range(r, r + 1000) if x < SECP192R1.n and candidates(bytes(20), der(x, s)))
+    for field in range(len(der(r, s)), 58):
+        data, key = short_signature(field, r, s, fill)
+        keys = tmp_path / f"keys{field}"
+        keys.mkdir()
+        (keys / f"{PSN_ISSUER.hex()}.pem").write_bytes(write_public_key(SECP192R1, key))
+        checker = TicketChecker(Trust.ENFORCE, key_file, keys, TITLES)
+        expected = Signature.VALID if field <= 56 else Signature.INVALID
+        assert checker.check(NpTicket.from_login_data(data)) is expected, field
 
 
 @pytest.mark.parametrize("signature", [b"", b"0", b"\x30\x80", bytes(56), b"\xff" * 56, b"0" * 56])

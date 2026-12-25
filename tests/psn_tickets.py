@@ -143,15 +143,13 @@ def psn_ticket(
     *,
     issuer: bytes = PSN_ISSUER,
     serial: int = 1,
+    title: str = TITLE,
 ) -> bytes:
     """A ticket as Sony signs it: over all that is before the signature, whose field always has
     56 bytes."""
-    body = body_section(body_fields(name.encode(), account, serial=serial))
-    while True:
-        unsigned = ticket_of(body, footer_section(issuer, bytes(56)))[:-56]
-        signature = der(*key.sign(unsigned))
-        if len(signature) >= 54:  # a shorter one would need more than two bytes behind it
-            return wrap(unsigned + signature.ljust(56, b"\0"))
+    body = body_section(body_fields(name.encode(), account, title=title, serial=serial))
+    unsigned = ticket_of(body, footer_section(issuer, bytes(56)))[:-56]
+    return wrap(unsigned + der(*key.sign(unsigned)).ljust(56, b"\0"))
 
 
 def write_keys(folder: Path, issuer: str, key: Key) -> Path:

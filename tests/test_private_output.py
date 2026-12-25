@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from psn_tickets import psn_key, psn_ticket, record, rpcn_key, rpcn_ticket
+from psn_tickets import OTHER_TITLE, psn_key, psn_ticket, record, rpcn_key, rpcn_ticket
 
 from acb.__main__ import main
 from acb.capture import Call, Cause, Datagram, Direction, Problem
@@ -334,11 +334,14 @@ def test_the_key_finder_shows_nothing_of_a_ticket(
     first, second = (psn_ticket(key, account=account, serial=n) for n in (1, 2))
     other = psn_ticket(psn_key(), account=account, serial=3)
     unnamed = psn_ticket(key, account=account, issuer=b"testplayer1-and-more")
+    named = [psn_ticket(key, account=account, issuer=b"testplayer1", serial=n) for n in (4, 5)]
+    another_title = psn_ticket(key, account=account, serial=6, title=OTHER_TITLE)
     logins = {
         "found": [first, second, rpcn_ticket(rpcn_key(), account=account)],
         "alone": [first],
         "different": [first, other],
         "damaged": [first[:-1], b"testplayer1", unnamed, unnamed],
+        "named": [*named, another_title],
     }
     settings = tmp_path / "acb.toml"
     settings.write_text("[server]\n", encoding="utf-8")

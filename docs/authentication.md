@@ -272,7 +272,7 @@ Other revival projects check Sony's tickets. What they found:
 
 | What | Value |
 |---|---|
-| Signature | ECDSA on **secp192r1** with **SHA-1**, in DER. Up to two empty bytes can follow it in its field |
+| Signature | ECDSA on **secp192r1** with **SHA-1**, in DER. Its field is expected to have 56 bytes, the longest that such a signature can be; what follows a shorter one in it is ignored |
 | What it covers | The whole ticket up to the signature, and not only the body as with RPCN |
 | Issuer in the footer | The number of a key in four bytes that are no text, such as `719f1d4a` for LittleBigPlanet |
 | Keys | Each game or series has its own. Sony publishes none, but the public key can be computed from genuine tickets: one gives two candidates, and a second decides |
@@ -309,14 +309,27 @@ make them. **This needs the real game** and has only been tried with invented ti
    .venv\Scripts\python -m acb psn-key runs\<start>\traffic.acbcap
    ```
 
-   It writes `<issuer>.pem` into `psn_keys` and says so. It never replaces a file that holds something else.
+   It lists each issuer of the tickets with counts: registrations, different tickets, accounts and client
+   addresses. An issuer that is not a key's number is told only by its length. If there is one issuer, and one
+   account, it writes `<issuer>.pem` into `psn_keys` and says so. With more than one of either it writes
+   nothing: somebody else may have played. If you know which issuer is your console's, name it, and only its
+   key is written:
+
+   ```
+   .venv\Scripts\python -m acb psn-key --issuer 90a1b2c3 runs\<start>\traffic.acbcap
+   ```
+
+   It never replaces a file that holds something else. Tickets of RPCN, and those for a title that is not in
+   `server.titles`, are counted and skipped.
 5. Restart the server with `ticket_trust` at `log`, and see `python -m acb check`. When the PS3 comes again, the
    log should have `player.psn_ticket_checked` with `valid`.
 6. Set `traffic_log` back to `false`. Keep the recordings to yourself: they hold tickets and passwords.
 
-The command prints counts and issuers, but no name, account or ticket. If it says that the tickets are **not
-signed as expected**, no single key signed them all: Sony may sign this game's tickets in another way than
-above, or one of the tickets is forged or damaged.
+The command prints counts and issuers, but no name, account or ticket. A ticket whose signature cannot be read
+is counted and left out, and two others are still needed. If it says that the tickets are **not signed as
+expected**, no single key signed them all: one of them may be forged or damaged, so first record two more starts
+of the game and try those alone. If the same is said again, Sony signs this game's tickets in another way than
+above.
 
 ### Strict mode
 

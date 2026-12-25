@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from psn_tickets import (
+    OTHER_TITLE,
     PSN_ISSUER,
     TITLE,
     Key,
@@ -37,10 +38,16 @@ _serials = count(1)
 
 
 def psn_ticket(
-    key: Key, name: str = "testplayer1", account: int = 1234, *, issuer: bytes = PSN_ISSUER
+    key: Key,
+    name: str = "testplayer1",
+    account: int = 1234,
+    *,
+    issuer: bytes = PSN_ISSUER,
+    title: str = TITLE,
 ) -> bytes:
     """Another ticket at every call, as Sony makes them."""
-    return ticket_with_serial(key, name, account, issuer=issuer, serial=next(_serials))
+    serial = next(_serials)
+    return ticket_with_serial(key, name, account, issuer=issuer, serial=serial, title=title)
 
 
 def ticket(key: Key, name: str = "testplayer1", *, issuer: bytes = PSN_ISSUER) -> NpTicket:
@@ -103,10 +110,11 @@ def test_an_x_above_the_order_is_tried_too() -> None:
     [b"", b"\x30", bytes(56), der(0, 1), der(1, 0), der(N, 1), der(1, N), der(P, P)],
     ids=lambda signature: signature.hex()[:12] or "empty",
 )
-def test_a_signature_that_cannot_be_one_gives_no_candidate(signature: bytes) -> None:
+def test_a_signature_that_cannot_be_one_is_left_out(signature: bytes) -> None:
     assert candidates(bytes(20), signature) == set()
     key = psn_key()
-    assert find_key([ticket(key), ticket(key), with_signature(signature)]) is None
+    assert find_key([ticket(key), with_signature(signature)]) is None
+    assert find_key([ticket(key), ticket(key), with_signature(signature)]) == key.public
 
 
 def test_one_ticket_is_not_enough(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -114,8 +122,8 @@ def test_one_ticket_is_not_enough(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert find_key([]) is None
     assert find_key([ticket(key)]) is None
     output = fails(tmp_path, capsys, record(tmp_path / "a.acbcap", psn_ticket(key)))
-    assert f"issuer {ISSUER}: 1 registration, 1 different ticket" in output
-    assert "two different tickets are needed" in output
+    assert f"issuer {ISSUER}: 1 registration, 1 different ticket, 1 account, 1 address" in output
+    assert "two different tickets with a readable signature are needed" in output
 
 
 def test_tickets_of_two_keys_give_none(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -123,7 +131,9 @@ def test_tickets_of_two_keys_give_none(tmp_path: Path, capsys: pytest.CaptureFix
     assert find_key([ticket(one), ticket(two)]) is None
     assert find_key([ticket(one), ticket(one), ticket(two)]) is None
     path = record(tmp_path / "a.acbcap", psn_ticket(one), psn_ticket(two))
-    assert "not signed as expected" in fails(tmp_path, capsys, path)
+    output = fails(tmp_path, capsys, path)
+    assert "not signed as expected" in output
+    assert "record two more starts of the game" in output
 
 
 def test_repeats_of_one_ticket_count_once(
@@ -143,7 +153,7 @@ def test_repeats_of_one_ticket_count_once(
     one = record(tmp_path / "a.acbcap", login, login)
     two = record(tmp_path / "b.acbcap", login)
     output = fails(tmp_path, capsys, one, two)
-    assert f"issuer {ISSUER}: 3 registrations, 1 different ticket" in output
+    assert f"issuer {ISSUER}: 3 registrations, 1 different ticket, 1 account" in output
 
 
 def with_whole(like: NpTicket, signature: bytes) -> NpTicket:
@@ -162,23 +172,28 @@ def with_whole(like: NpTicket, signature: bytes) -> NpTicket:
 # The command.
 
 
-def arguments(folder: Path, *recordings: Path) -> list[str]:
+def arguments(folder: Path, *recordings: Path, issuer: str | None = None) -> list[str]:
     settings = folder / "acb.toml"
     settings.write_text("[server]\ndata = 'kept'\n", encoding="utf-8")
-    return ["psn-key", "--config", str(settings), *map(str, recordings)]
+    named = [] if issuer is None else ["--issuer", issuer]
+    return ["psn-key", "--config", str(settings), *named, *map(str, recordings)]
 
 
-def finds(folder: Path, capsys: pytest.CaptureFixture[str], *recordings: Path) -> str:
-    main(arguments(folder, *recordings))
+def finds(
+    folder: Path, capsys: pytest.CaptureFixture[str], *recordings: Path, issuer: str | None = None
+) -> str:
+    main(arguments(folder, *recordings, issuer=issuer))
     output = capsys.readouterr()
     return output.out + output.err
 
 
-def fails(folder: Path, capsys: pytest.CaptureFixture[str], *recordings: Path) -> str:
+def fails(
+    folder: Path, capsys: pytest.CaptureFixture[str], *recordings: Path, issuer: str | None = None
+) -> str:
     """What it says when it fails, and it has written nothing."""
     before = keys(folder)
     with pytest.raises(SystemExit) as caught:
-        main(arguments(folder, *recordings))
+        main(arguments(folder, *recordings, issuer=issuer))
     assert caught.value.code == 1
     assert keys(folder) == before
     output = capsys.readouterr()
@@ -197,7 +212,7 @@ def test_the_server_takes_the_key(tmp_path: Path, capsys: pytest.CaptureFixture[
     output = finds(tmp_path, capsys, one, two)
     assert "2 recordings with 3 registrations" in output
     assert "1 with a ticket of RPCN, skipped" in output
-    assert f"issuer {ISSUER}: 2 registrations, 2 different tickets" in output
+    assert f"issuer {ISSUER}: 2 registrations, 2 different tickets, 1 account, 1 address" in output
     assert "restart the server" in output
     assert "python -m acb check" in output
     assert keys(tmp_path) == {f"{ISSUER}.pem": key.pem}
@@ -251,30 +266,98 @@ def test_a_failed_write_leaves_nothing(
     assert keys(tmp_path) == {f"{ISSUER}.pem": key.pem}
 
 
-def test_each_issuer_is_taken_by_itself(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    good, other, alone = psn_key(), psn_key(), psn_key()
+def strangers(tmp_path: Path) -> tuple[Key, Path]:
+    """Two tickets of the console, and two that somebody else signed under an issuer of theirs."""
+    own, stranger = psn_key(), psn_key()
     logins = [
-        psn_ticket(good),
-        psn_ticket(other, issuer=OTHER_ISSUER),
-        psn_ticket(alone, issuer=b"\1\2\3\4"),
-        psn_ticket(good),
-        psn_ticket(other, issuer=OTHER_ISSUER),
+        psn_ticket(own),
+        psn_ticket(stranger, issuer=OTHER_ISSUER),
+        psn_ticket(own),
+        psn_ticket(stranger, issuer=OTHER_ISSUER),
     ]
-    with pytest.raises(SystemExit) as caught:
-        main(arguments(tmp_path, record(tmp_path / "a.acbcap", *logins)))
-    assert caught.value.code == 1  # for the third
-    assert "restart the server" in capsys.readouterr().out  # for the others
-    assert keys(tmp_path) == {f"{ISSUER}.pem": good.pem, f"{OTHER_ISSUER.hex()}.pem": other.pem}
+    return own, record(tmp_path / "a.acbcap", *logins)
 
 
-def test_an_issuer_that_the_server_would_not_take_gets_no_file(
+def test_a_strangers_key_is_not_installed(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Such a file would stop the server from starting."""
+    _, path = strangers(tmp_path)
+    output = fails(tmp_path, capsys, path)
+    assert f"issuer {ISSUER}: 2 registrations" in output
+    assert f"issuer {OTHER_ISSUER.hex()}: 2 registrations" in output
+    assert "tickets of 2 issuers" in output
+    assert "--issuer" in output
+    assert keys(tmp_path) == {}
+
+
+def test_only_the_issuer_that_is_named_gets_its_key(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    own, path = strangers(tmp_path)
+    output = finds(tmp_path, capsys, path, issuer=ISSUER.upper())
+    assert keys(tmp_path) == {f"{ISSUER}.pem": own.pem}
+    assert output.index("will believe whoever made these tickets") < output.index("now in")
+    assert "no ticket of issuer 01020304" in fails(tmp_path, capsys, path, issuer="01020304")
+
+
+@pytest.mark.parametrize("issuer", ["90a1b2c", "90a1b2c3d", "RPCN", "90a1b2cg", "../a1b2c3"])
+def test_an_issuer_is_named_by_eight_hex_digits(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], issuer: str
+) -> None:
+    with pytest.raises(SystemExit) as caught:
+        main(arguments(tmp_path, tmp_path / "a.acbcap", issuer=issuer))
+    assert caught.value.code == 2
+    assert "8 hex digits" in capsys.readouterr().err
+
+
+def test_two_accounts_under_one_issuer_need_the_issuer_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     key = psn_key()
-    logins = [psn_ticket(key, issuer=bytes(range(1, 10))) for _ in range(2)]
+    logins = [psn_ticket(key, account=1), psn_ticket(key, account=2)]
+    path = record(tmp_path / "a.acbcap", *logins)
+    output = fails(tmp_path, capsys, path)
+    assert f"issuer {ISSUER}: 2 registrations, 2 different tickets, 2 accounts" in output
+    assert "only your own console should have played" in output
+    finds(tmp_path, capsys, path, issuer=ISSUER)
+    assert keys(tmp_path) == {f"{ISSUER}.pem": key.pem}
+
+
+def test_an_issuer_that_is_no_key_number_is_not_shown(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Its name comes from the client, and a file of it could stop the server from starting."""
+    key = psn_key()
+    for issuer in bytes(range(1, 10)), b"testplayer1", b"aBcx":
+        logins = [psn_ticket(key, issuer=issuer) for _ in range(2)]
+        output = fails(tmp_path, capsys, record(tmp_path / f"{len(issuer)}.acbcap", *logins))
+        name = NpTicket.from_login_data(logins[0]).issuer
+        assert f"an issuer of {len(name)} characters: 2 registrations" in output
+        assert name not in output
+        assert "cannot be the number of a key" in output
+
+
+def test_an_unreadable_signature_is_left_out(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    key = psn_key()
+    broken = bytearray(psn_ticket(key))
+    broken[-56] = 0x31  # the signature, no longer a DER sequence
+    path = record(tmp_path / "a.acbcap", psn_ticket(key), bytes(broken), psn_ticket(key))
+    output = finds(tmp_path, capsys, path)
+    assert "3 registrations, 2 different tickets" in output
+    assert "1 without a readable signature, left out" in output
+    assert keys(tmp_path) == {f"{ISSUER}.pem": key.pem}
+
+
+def test_a_ticket_of_another_title_is_skipped(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    key = psn_key()
+    logins = [psn_ticket(key, title=OTHER_TITLE) for _ in range(2)]
     output = fails(tmp_path, capsys, record(tmp_path / "a.acbcap", *logins))
-    assert "cannot have a key" in output
+    assert "2 for a title that is not in server.titles, skipped" in output
+    assert "no ticket of Sony's PSN" in output
 
 
 def test_what_cannot_be_read_is_counted(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -317,6 +400,7 @@ def test_the_output_names_nobody(tmp_path: Path, capsys: pytest.CaptureFixture[s
     assert ISSUER in output
     assert "testplayer" not in output
     assert "987654321" not in output
+    assert "192.0.2.7" not in output
     for login in logins:
         assert login[-56:-30].hex() not in output
 

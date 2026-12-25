@@ -58,6 +58,12 @@ def _points(x: int) -> list[tuple[int, int]]:
     return [(x, y), (x, p - y)] if SECP192R1.on_curve((x, y)) else []
 
 
+def readable(ticket: NpTicket) -> bool:
+    """Whether the ticket's signature could be one, so that it tells something of the key."""
+    parsed = parse_signature(psn_signature(ticket)[1])
+    return parsed is not None and all(0 < number < SECP192R1.n for number in parsed)
+
+
 def different(tickets: Sequence[NpTicket]) -> list[NpTicket]:
     """The tickets without repeats: of those with one signature or one digest, only the first
     says something about the key."""
@@ -74,9 +80,11 @@ def different(tickets: Sequence[NpTicket]) -> list[NpTicket]:
 
 
 def find_key(tickets: Sequence[NpTicket]) -> tuple[int, int] | None:
-    """The key that signed every one of the tickets, which must be of one issuer. `None` if there
-    are not two different ones, or no key signed them all."""
-    signed = [psn_signature(ticket) for ticket in different(tickets)]
+    """The key that signed every one of the tickets, which must be of one issuer. Those without a
+    readable signature are left out. `None` if there are not two different others, or no key
+    signed them all."""
+    usable = [ticket for ticket in tickets if readable(ticket)]
+    signed = [psn_signature(ticket) for ticket in different(usable)]
     if len(signed) < 2:
         return None
     shared = set.intersection(*(candidates(*each) for each in signed))
