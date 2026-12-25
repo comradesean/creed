@@ -39,6 +39,7 @@ Settings go in `acb.toml`, described in `acb.example.toml`. After installing the
 .venv\Scripts\python -m acb psn-key RECORDING   # finds the key that checks the tickets of real PS3s
 .venv\Scripts\python -m acb accounts list   # shows the players and their Ubisoft accounts
 .venv\Scripts\python -m acb grant privilege --list   # shows the extras that a player can be given
+.venv\Scripts\python -m acb overlay build   # makes the files that the Uplay overlay downloads
 .venv\Scripts\python -m acb overlay list FILE   # shows what is in the Uplay overlay's package; also extract and verify
 .venv\Scripts\python -m acb import-go runtime\data\acbserver.sqlite   # makes the database from the Go server's
 ```

@@ -22,7 +22,7 @@ from acb.admin import (
     release,
     set_password,
 )
-from acb.app import StartError, serve
+from acb.app import StartError, content_folder, serve
 from acb.builds import v1_00
 from acb.capture import Call, Direction, Replay, read_capture
 from acb.check import ERROR, check
@@ -32,6 +32,7 @@ from acb.key_finder import KEY_NUMBER, find_psn_key
 from acb.log import AREAS, LEVELS, Filter, NothingToShow, OutputClosed, show
 from acb.messages.uplay_win import GetUserToken
 from acb.overlay import PackageError, extract_package, list_package, verify_package
+from acb.overlay.build import BuildError, build
 from acb.rmc import ErrorEnvelope, Protocol, ReplyEnvelope, RequestEnvelope
 from acb.sim import ScenarioFailed, ServerAddress, simulate
 
@@ -208,9 +209,15 @@ def _overlay(arguments: argparse.Namespace) -> None:
                 list_package(arguments.file, print)
             case "extract":
                 extract_package(arguments.file, arguments.folder, print)
-            case _:
+            case "verify":
                 verify_package(arguments.file, print)
-    except (PackageError, OSError) as error:
+            case _:
+                config = load_config(arguments.config)
+                target = content_folder(config)
+                assert target  # a settings file always names a folder
+                source = arguments.source or config.assets / "uplay"
+                build(source, target, replace=arguments.replace, tell=print)
+    except (ConfigError, PackageError, BuildError, OSError) as error:
         sys.exit(f"error: {error}")
 
 
@@ -293,12 +300,12 @@ def _add_grant(commands: _Commands, settings: argparse.ArgumentParser) -> None:
     units.add_argument("amount", metavar="AMOUNT", help="how many; below 0 takes units away")
 
 
-def _add_overlay(commands: _Commands) -> None:
+def _add_overlay(commands: _Commands, settings: argparse.ArgumentParser) -> None:
     overlay = commands.add_parser(
         "overlay",
-        help="look into the package that the Uplay overlay downloads",
-        description="Look into the package that the Uplay overlay downloads, Main.pkz.cpf, or "
-        "another archive of its kind. The archive is never changed.",
+        help="make the files that the Uplay overlay downloads, or look into its package",
+        description="Make the files that the Uplay overlay downloads, or look into its package, "
+        "Main.pkz.cpf, or another archive of its kind. An archive that is read is never changed.",
     ).add_subparsers(dest="overlay_command", required=True)
     for name, what in (
         ("list", "show the size and name of each file in the archive"),
@@ -309,6 +316,25 @@ def _add_overlay(commands: _Commands) -> None:
         command.add_argument("file", type=Path, metavar="FILE", help="the archive")
         if name == "extract":
             command.add_argument("folder", type=Path, metavar="FOLDER", help="where to write")
+    building = overlay.add_parser(
+        "build",
+        parents=[settings],
+        help="make the files that the overlay downloads, from Ubisoft's original files",
+        description="Make the files that the overlay downloads, in the folder content of "
+        "server.data, from Ubisoft's original files. Those are never changed. "
+        "docs/uplay-package.md tells which they are.",
+    )
+    building.add_argument(
+        "--source",
+        type=Path,
+        metavar="FOLDER",
+        help="where the original files are (default: uplay in server.assets)",
+    )
+    building.add_argument(
+        "--replace",
+        action="store_true",
+        help="also write over files in content that differ, which are kept otherwise",
+    )
 
 
 def _check_usage(
@@ -452,7 +478,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     _add_accounts(commands, settings)
     _add_grant(commands, settings)
-    _add_overlay(commands)
+    _add_overlay(commands, settings)
     importing = commands.add_parser(
         "import-go",
         parents=[settings],

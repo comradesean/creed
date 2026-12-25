@@ -1413,7 +1413,8 @@ file the entry reads:
 **The string we want is already there, one line below, and nothing ever asks for it.** `comingsoon2`
 appears nowhere in `Main.feu` in any encoding. Ubisoft wrote it and never wired it up.
 
-So the fix is a caption rewrite in `Content.transform`, alongside the package and manifest rewrites and
+So the fix is a caption rewrite. In the Python server `python -m acb overlay build` does it once, in the copy
+that it makes (`src/acb/overlay/build.py`). In the Go server it is in `Content.transform`, alongside the package and manifest rewrites and
 for the same reason: `runtime/assets/uplay/content/` is a cache of somebody else's data, re-fetched when
 absent, so an edit made in place is both invisible and impermanent. The pattern is anchored on the
 closing quote of the name so that `Carousel_comingsoon2` beside it is left alone — which is what the

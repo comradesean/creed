@@ -1,4 +1,51 @@
-# Rebuilding `Main.pkz.cpf`
+# The files of the Uplay overlay
+
+The Uplay overlay downloads its pages, texts and pictures from our server. The server needs a folder with
+those files, and one command makes it from Ubisoft's original files.
+
+## Making the folder
+
+**1. Put Ubisoft's files where the command looks for them.** That is `runtime/assets/uplay/`, or `uplay` in
+the folder that `server.assets` names. They are Ubisoft's, so they are not in git.
+
+| in `runtime/assets/uplay/` | what it is | where it is from |
+|---|---|---|
+| `package-original/Main.pkz.cpf`, `Main.pkg` | the overlay's pages, as Ubisoft last changed them in 2024 | `Packages/1.0.1/` on Ubisoft's content host |
+| `splash/uplay-splash.png` | the picture at the start | the game's disc, cut out as [edit 3](#edit-3--the-splash) says |
+| `logo/uplay_logo.png` | the Uplay logo | the disc: `media/UplayLinkApp/Uplay_uplay_logo_MapDesc.png` |
+| `ps3buttons/X.png`, `circle.png`, `triangle.png` | the pictures of the buttons | the disc: `media/PS3/` |
+| `content/` | the texts, `UPlay10/Localized/en-us.xml`, the list of icons, `Games/Common/iconList.xml`, and the pictures and films in `Games/` | the same folders on the content host |
+
+The files of the disc are packed in `USRDIR/UPlayBrowserMedia.ubf`. This unpacks it into a new folder:
+
+```
+.venv\Scripts\python -m acb overlay extract UPlayBrowserMedia.ubf FOLDER
+```
+
+**2. Run the command**, from the folder of the repository. It takes about ten seconds:
+
+```
+.venv\Scripts\python -m acb overlay build
+```
+
+**3. The result** is the folder `content` in `data`, or in the folder that `server.data` names. It has the
+changed package and copies of everything in `runtime/assets/uplay/content/`. In the texts, the caption of
+the panels Shop and Share is "Coming Soon" and no longer "Visit us at Uplay.com". Ubisoft's files are never
+changed. `python -m acb check` says if the overlay still lacks a file it needs.
+
+- **If a file is missing or is not the original**, the command names it and writes nothing.
+- **It may be run again**, also while the server runs. A file that is there already and equal is left alone.
+  One that differs, such as a picture of your own, is kept and named. `--replace` writes over those too.
+- **`--source FOLDER`** takes Ubisoft's files from another folder than `runtime/assets/uplay/`.
+- **Two small pictures of players are missing**, because no copy of them is known:
+  `Games/SC5/profile/SamFisher_s.png` and `Games/SKT/profile/Shaun_s.png`. If you find them, put them into
+  `runtime/assets/uplay/content/` and run the command again.
+
+The command makes the same package, byte for byte, as the older tools described below, and a test compares
+the hashes. That package has been used on a console with the Go server. The rest of this page is about how
+the package was changed, and why.
+
+# How the package is changed
 
 Everything done to the Uplay overlay package we serve, in enough detail to reproduce it byte for byte
 from the untouched original.
@@ -13,6 +60,10 @@ build**, which still contains the whole 266-class application but has had its bo
 splash replaced with a redirect to a website, and several display objects deleted outright. Eight
 edits put it back, and none is a rewrite: most are byte-length-preserving bytecode patches, two add
 artwork the build was stripped of, and one is an XML attribute.
+
+The edits of the page are in `src/acb/overlay/page_edits.py`, and the others in `build.py` beside it. The
+command always makes all eight. The names in this table are those of the older scripts in `tools/feu/`,
+which do the same one by one and stay until the Go server goes.
 
 | # | edit | what it fixes | required? |
 |---|---|---|---|
@@ -31,6 +82,9 @@ Edits 5 and 6 override a decision Ubisoft made deliberately — the console ship
 avatar. Leaving them out is a supported configuration, not a broken one.
 
 ## Where the built package lives
+
+The Python server has it in `data/content/Packages/1.0.1/`, where the command puts it. What follows is about
+the Go server, which serves `runtime/assets/uplay/content/`.
 
 **The built packages are not on `master`.** `runtime/assets/uplay/content/` is gitignored there, because the
 package is Ubisoft's and is re-downloadable from their content host. What `master` carries is this
@@ -87,7 +141,7 @@ is the state you want: present, and invisible to git.
 
 **Switching branches deletes them.** They are tracked on `uplay-package` and ignored on `master`, so
 `git checkout master` removes them from the working tree entirely. That is not a git accident to work
-around — but it is a live hazard, because the server treats a missing file as a cache miss and
+around — but it is a live hazard, because the Go server treats a missing file as a cache miss and
 **re-downloads the unmodified 2024 package from Ubisoft's content host**, silently replacing every
 edit with the sunset build. If the overlay suddenly looks like it did before any of this work, that is
 what happened. Re-run the checkout above.
@@ -101,6 +155,10 @@ Inputs, all of which must match before starting:
 | `runtime/assets/uplay/package-original/Main.pkz.cpf` | 2,092,945 | `8414b692172d214638f382cae2429a60e60eef51` |
 | `runtime/assets/uplay/package-original/Main.pkg` | 6,730 | `067b0a3098706a266f78c054b379c9368b24c2bf` |
 | `runtime/assets/uplay/splash/uplay-splash.png` | 120,827 | `3833d9559cc6f51a9328985f2cfb0399d5a999f5` |
+| `runtime/assets/uplay/logo/uplay_logo.png` | 10,096 | `c092e8665582d2aa41023370db67878ed62a67d9` |
+| `runtime/assets/uplay/ps3buttons/X.png` | 344 | `b2b792fe8c84e5c11fddc3828c1e1f2c10a6376d` |
+| `runtime/assets/uplay/ps3buttons/circle.png` | 543 | `c2d81e0871ad220f4a4c2144eff1f37090ce12c9` |
+| `runtime/assets/uplay/ps3buttons/triangle.png` | 352 | `9bdd8380f1879298357ea7d795496bf03f4648ff` |
 | `Main/Main.feu` inside the original | 710,244 | `0224955c6d1487e2885174a5b06cdeb88d79a3ff` |
 
 Outputs:
@@ -121,7 +179,8 @@ The three-edit build these numbers replaced was `Main.feu` 712,189
 
 **On "byte for byte".** Two independent runs of the recipe below produced identical output, and it
 matches what is served. But the `.cpf` is a zlib wrapper around the archive, and reproducing a
-deflate stream exactly needs the same compressor — this was built with **go1.26.5**. A different Go
+deflate stream exactly needs the same compressor — this was built with **go1.26.5**. The Python command has
+a compressor of its own that gives the same bytes (`src/acb/formats/deflate.py`). A different Go
 version may well produce a different wrapper around identical content, which is why the number that
 actually identifies the result is the **archive inside** it:
 
@@ -137,6 +196,8 @@ If the archive hash matches and the wrapper does not, the build is correct and t
 `gearbig verify` compares the archive inside the wrapper for exactly this reason.
 
 ## The recipe
+
+`python -m acb overlay build` does all of this. These are the same steps with the older tools.
 
 ```sh
 export PATH=$PATH:~/.local/go/bin
@@ -181,7 +242,6 @@ For reference, the numbers it produces, and the one the server rewrites for itse
 |---|---:|---:|
 | `<File Size=…>Main\Main.feu</File>` | 710244 | **712462** |
 | `<File Size=…>Main\Bitmaps/old_gen_redirect.png</File>` | 165328 | **120827** |
-| `<File Size=…>Main\\Bitmaps/videoplayer_smallBgBar.png</File>` | 1416 | **10096** |
 | `<BigFile Size=…>` | 2092945 | **2064140** |
 
 The two lines marked *optional* above are the avatar, which PS3 shipped without on purpose. Leaving

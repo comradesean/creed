@@ -20,7 +20,8 @@ assets = "runtime/assets"
 # Each run gets its own folder in here, with its event log and its traffic log.
 runs = "runs"
 # The folder of the database, acb.sqlite, with the players and what they have earned. To copy
-# it, stop the server first.
+# it, stop the server first. The folder content in it has the files of the Uplay overlay, which
+# python -m acb overlay build makes, see docs/uplay-package.md.
 data = "data"
 # Records every datagram in the run's folder. The file holds login tickets and
 # passwords: never share it.
