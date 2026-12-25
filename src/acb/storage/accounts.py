@@ -77,8 +77,13 @@ _FIELDS = ", ".join(_NAMES[:-1]) + ", password IS NULL"
 
 
 def spelling_key(text: str) -> str:
-    """The one spelling in which names and e-mail addresses are compared."""
-    return unicodedata.normalize("NFKC", text.strip()).casefold()
+    """The one spelling in which names and e-mail addresses are compared.
+
+    It is its own key. `casefold` takes a few Greek letters apart, and NFKC makes a space of
+    some characters, so both the second NFKC and the trimming at the end are needed.
+    """
+    folded = unicodedata.normalize("NFKC", text).casefold()
+    return unicodedata.normalize("NFKC", folded).strip()
 
 
 class Accounts:

@@ -353,6 +353,22 @@ def test_a_call_that_cannot_be_read_gets_the_reply_named_for_it(
     assert "sent SetLocaleCode that cannot be read" in str(event)
 
 
+def test_an_error_can_be_named_in_the_place_of_a_reply(
+    caller: Caller, caplog: pytest.LogCaptureFixture
+) -> None:
+    class Strict(Echo):
+        if_unreadable: ClassVar = {SetLocaleCode: CallRefused(0x80090004)}
+        if_storage_fails: ClassVar = {SetLocaleCode: CallRefused(0x80090005)}
+
+    dispatcher = Dispatcher([Strict()])
+    for body, code in (locale("en")[:-1], 0x80090004), (locale("storage"), 0x80090005):
+        assert ask(dispatcher, caller, SetLocaleCode, body) == ErrorEnvelope(
+            SetLocaleCode.protocol, 77, code
+        )
+    names = [event.name for event in caught(caplog)]
+    assert names == ["call.unreadable", "server.storage_failed", "call.refused"]
+
+
 @pytest.mark.parametrize(
     ("entries", "problem"),
     [

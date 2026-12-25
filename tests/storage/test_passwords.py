@@ -24,21 +24,23 @@ def cheap(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_the_record_says_how_it_was_made(record: str) -> None:
-    kind, log_n, r, p, salt, key = record.split("$")
-    assert (kind, log_n, r, p) == ("scrypt", "14", "8", "5")
+    *costs, salt, key = record.split("$")
+    assert costs == ["scrypt", "14", "8", "5"]
     sizes = [len(base64.b64decode(each, validate=True)) for each in (salt, key)]
     assert sizes == [16, 32]
 
 
 def test_only_the_same_password_matches(record: str) -> None:
-    assert password_matches(PASSWORD, record) is True
-    assert password_matches(PASSWORD.strip(), record) is False
+    same, trimmed = (password_matches(each, record) for each in (PASSWORD, PASSWORD.strip()))
+    assert same
+    assert not trimmed
 
 
 def test_every_character_counts(cheap: None) -> None:
     made = hash_password(PASSWORD)
     for other in PASSWORD.upper(), PASSWORD[1:], PASSWORD + " ", PASSWORD.replace("é", "e"):
-        assert password_matches(other, made) is False
+        matches = password_matches(other, made)
+        assert not matches
 
 
 def test_the_same_password_has_another_record_each_time(cheap: None) -> None:
@@ -51,7 +53,8 @@ def test_a_record_made_with_other_costs_still_matches(monkeypatch: pytest.Monkey
         monkeypatch.setattr(module, name, value)
     made = hash_password(PASSWORD)
     monkeypatch.undo()
-    assert password_matches(PASSWORD, made) is True
+    matches = password_matches(PASSWORD, made)
+    assert matches
 
 
 def test_an_empty_password_is_none(cheap: None) -> None:
@@ -59,7 +62,8 @@ def test_an_empty_password_is_none(cheap: None) -> None:
         hash_password("")
     key = module._base64(module._derive("", b"salt", 4, 8, 5, 32))
     salt = module._base64(b"salt")
-    assert password_matches("", f"scrypt$4$8$5${salt}${key}") is False
+    matches = password_matches("", f"scrypt$4$8$5${salt}${key}")
+    assert not matches
 
 
 @pytest.mark.parametrize(
@@ -77,9 +81,11 @@ def test_an_empty_password_is_none(cheap: None) -> None:
     ],
 )
 def test_nothing_matches_a_record_that_cannot_be_read(record: str) -> None:
-    assert password_matches("invented1", record) is False
+    matches = password_matches("invented1", record)
+    assert not matches
 
 
 def test_text_that_is_no_unicode_raises_nothing_that_quotes_it(cheap: None) -> None:
     """A command line can hold it."""
-    assert password_matches("invented1\udcff", hash_password("invented1\udcff")) is True
+    matches = password_matches("invented1\udcff", hash_password("invented1\udcff"))
+    assert matches

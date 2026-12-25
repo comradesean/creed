@@ -6,7 +6,15 @@ from dataclasses import replace
 
 import pytest
 
-from acb.storage import Account, Database, EmailTaken, NameTaken, NewAccount, StorageError
+from acb.storage import (
+    Account,
+    Database,
+    EmailTaken,
+    NameTaken,
+    NewAccount,
+    StorageError,
+    spelling_key,
+)
 
 PASSWORD = "invented1"
 NEW = NewAccount(
@@ -138,6 +146,19 @@ def test_another_spelling_is_the_same_name(
         accounts.create(replace(OTHER, username=spelling), second)
 
 
+def test_the_key_of_a_key_is_the_key() -> None:
+    characters = (chr(n) for n in range(0x110000) if not 0xD800 <= n < 0xE000)
+    unstable = [hex(ord(c)) for c in characters if spelling_key(spelling_key(c)) != spelling_key(c)]
+    assert unstable == []
+
+
+@pytest.mark.parametrize("letter", "ΐΰᾶῆῖῒῦῶ")
+def test_a_greek_letter_and_its_capital_form_are_the_same(letter: str) -> None:
+    capital = letter.upper()
+    assert capital != letter
+    assert spelling_key(capital) == spelling_key(letter) == spelling_key(letter.casefold())
+
+
 def test_signing_in_by_email_or_name(database: Database, player: int, second: int) -> None:
     accounts = database.accounts
     made = accounts.create(NEW, player)
@@ -166,6 +187,7 @@ def test_a_failed_sign_in_links_nobody(
 
 
 def test_an_email_goes_before_an_equal_name(database: Database, player: int, second: int) -> None:
+    """The form lets no `@` into a new name, but an older account may have one."""
     accounts = database.accounts
     by_name = accounts.create(replace(NEW, username="a@example.com"), player)
     by_email = accounts.create(replace(OTHER, email="a@example.com"), second)

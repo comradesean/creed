@@ -30,7 +30,15 @@ from acb.messages.ubi_account import (
     ValidateUsername,
     ValidateUsernameReply,
 )
-from acb.rmc import Protocol, Reply, ReplyEnvelope, Request, RequestEnvelope, decode_envelope
+from acb.rmc import (
+    ErrorEnvelope,
+    Protocol,
+    Reply,
+    ReplyEnvelope,
+    Request,
+    RequestEnvelope,
+    decode_envelope,
+)
 from acb.services import Caller, Dispatcher, Session
 from acb.services.account import AccountService, privacy_statement
 from acb.storage import StorageError
@@ -207,6 +215,15 @@ def test_a_birth_date_that_is_none_becomes_1_january_1980(lobby: Lobby, packed: 
         (form(email="ab.c@de"), [3]),
         (form(email="abcd.e@fg"), [3]),
         (form(email="abcdef@gh"), [3]),
+        (form(username="testplayer1\u200b"), [0]),
+        (form(username="testplayer1\0x"), [0]),
+        (form(username="\0\0\0"), [0]),
+        (form(username="test\nplayer"), [0]),
+        (form(username="test player"), []),
+        (form(email="player1\u200b@example.com"), [3]),
+        (form(email="player1@example.com\0"), [3]),
+        (form(username="a@bc.de"), [0]),
+        (form(username="a\uff20bc.de"), [0]),  # the wide one is compared as the usual one
         (form(password=""), [2]),
         (form(password="invented"), [2]),
         (form(password="12345678"), [2]),
@@ -220,6 +237,17 @@ def test_a_birth_date_that_is_none_becomes_1_january_1980(lobby: Lobby, packed: 
 def test_the_rules_of_the_form(lobby: Lobby, account: UbiAccount, codes: list[int]) -> None:
     assert create(lobby.host, account) == codes
     assert len(lobby.database.accounts.all()) == (0 if codes else 1)
+
+
+@pytest.mark.parametrize("name", ["country_code", "preferred_language"])
+@pytest.mark.parametrize("text", ["u\0s", "us\u200b"])
+def test_a_country_or_language_that_cannot_be_shown_is_not_taken(
+    lobby: Lobby, name: str, text: str
+) -> None:
+    sent = form()
+    setattr(sent, name, wire(text))
+    assert create(lobby.host, sent) == [1]
+    assert lobby.database.accounts.all() == []
 
 
 def test_a_taken_name_goes_before_a_taken_email(lobby: Lobby) -> None:
@@ -332,16 +360,47 @@ def hashes(monkeypatch: pytest.MonkeyPatch) -> list[None]:
     return made
 
 
+def test_after_five_correct_sign_ins_more_are_refused_without_hashing(
+    lobby: Lobby, clock: Clock, hashes: list[None], caplog: pytest.LogCaptureFixture
+) -> None:
+    create(lobby.host)
+    right = LinkAccount(login="testplayer1", password=PASSWORD)
+    for _ in range(5):
+        lobby.guest.ask(right, LinkAccountReply)
+    del hashes[:]
+    clock.now += 59
+    for _ in range(3):  # these do not count themselves
+        assert lobby.guest.refusal(right) == NOT_FOUND
+    assert not hashes
+    assert len(caught(caplog, "account.too_many_attempts")) == 1
+    clock.now += 1
+    lobby.guest.ask(right, LinkAccountReply)
+
+
+def test_every_sign_in_counts_whatever_came_of_it(lobby: Lobby, clock: Clock) -> None:
+    create(lobby.host)
+    right = LinkAccount(login="testplayer1", password=PASSWORD)
+    lobby.guest.ask(right, LinkAccountReply)
+    refused_once(lobby.guest)
+    assert lobby.guest.refusal(LinkAccount(login=NO_UTF8)) == NOT_FOUND
+    fail_links(lobby)
+    for _ in range(2):
+        assert lobby.guest.refusal(right) == NOT_FOUND
+    lobby.database._connection.execute("DROP TRIGGER no_links")
+    assert lobby.guest.refusal(right) == NOT_FOUND
+    clock.now += 60
+    lobby.guest.ask(right, LinkAccountReply)
+
+
 def test_after_five_failed_sign_ins_more_are_refused_without_hashing(
     lobby: Lobby, clock: Clock, hashes: list[None], caplog: pytest.LogCaptureFixture
 ) -> None:
     create(lobby.host)
     right = LinkAccount(login="testplayer1", password=PASSWORD)
     guest = lobby.guest
-    for _ in range(4):
+    for _ in range(3):
         refused_once(guest)
-    # A right one in between does not reset the count.
-    guest.ask(right, LinkAccountReply)
+    guest.ask(right, LinkAccountReply)  # counts as well, and does not reset the count
     clock.now += 59
     refused_once(guest)
     # The same address with another port, as after a new connection.
@@ -354,7 +413,7 @@ def test_after_five_failed_sign_ins_more_are_refused_without_hashing(
     [event] = caught(caplog, "account.too_many_attempts")
     assert dict(event.fields) == {"call": "LinkAccount", "count": 5}
     assert event.who == guest.caller.who
-    assert len(caught(caplog, "account.sign_in_refused")) == 5
+    assert len(caught(caplog, "account.sign_in_refused")) == 4
     clock.now += 1  # four of the five are a minute old
     guest.ask(right, LinkAccountReply)
 
@@ -385,7 +444,7 @@ def test_after_five_new_accounts_more_are_refused_without_hashing(
 def test_the_counter_forgets_an_address_after_a_minute(lobby: Lobby) -> None:
     clock = Clock()
     service = AccountService(lobby.database, "", sign_in_screen=True, clock=clock)
-    counter = service._failed_sign_ins
+    counter = service._sign_ins
     for number in range(100):
         counter.add(f"192.0.2.{number}")
         clock.now += 1
@@ -500,10 +559,23 @@ def test_a_call_that_is_cut_off_gets_a_reply(
         assert decoded.content and decoded.locale_code and decoded.storing_info_question
 
 
-def test_every_call_but_signing_in_has_such_a_reply() -> None:
+@pytest.mark.parametrize("cut", [1, 5, 1000])
+def test_a_sign_in_that_is_cut_off_is_refused_as_any_other(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture, cut: int
+) -> None:
+    request = LinkAccount(login="testplayer1", password=PASSWORD)
+    body = request.encode()[:-cut]
+    message = RequestEnvelope(request.protocol, 3, request.method, body).encode()
+    answer = lobby.dispatcher.answer(message, lobby.host.caller)
+    assert answer is not None
+    assert decode_envelope(answer) == ErrorEnvelope(request.protocol, 3, NOT_FOUND)
+    assert [event.name for event in caught(caplog)] == ["call.unreadable"]
+
+
+def test_every_call_has_an_answer_if_it_cannot_be_read() -> None:
     handled = set(AccountService._handlers)
     assert {call.protocol for call in handled} == {Protocol.UBI_ACCOUNT_MANAGEMENT}
-    assert handled - set(AccountService.if_unreadable) == {LinkAccount}
+    assert handled == set(AccountService.if_unreadable)
 
 
 @pytest.mark.parametrize("name", ["username", "email", "password", "country_code"])

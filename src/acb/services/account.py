@@ -163,8 +163,9 @@ class _Attempts:
 
 
 class AccountService(Service):
-    if_unreadable: ClassVar[Mapping[type[Request], Reply]] = {
+    if_unreadable: ClassVar[Mapping[type[Request], Reply | CallRefused]] = {
         GetAccount: GetAccountReply(account=UbiAccount(), exists=True),
+        LinkAccount: CallRefused(_ACCOUNT_NOT_FOUND),
         CreateAccount: _refusal(_FAILED),
         GetTOS: GetTOSReply(
             locale_code=_UNREADABLE, content=_UNREADABLE, storing_info_question=_UNREADABLE
@@ -175,7 +176,8 @@ class AccountService(Service):
         GetCountryList: GetCountryListReply(),
     }
     # That a name is free may be wrong then, but `CreateAccount` finds out.
-    if_storage_fails: ClassVar[Mapping[type[Request], Reply]] = {
+    if_storage_fails: ClassVar[Mapping[type[Request], Reply | CallRefused]] = {
+        LinkAccount: CallRefused(_ACCOUNT_NOT_FOUND),
         CreateAccount: _refusal(_FAILED),
         ValidateUsername: ValidateUsernameReply(),
         ValidateEmail: ValidateEmailReply(),
@@ -198,7 +200,7 @@ class AccountService(Service):
         self._players = database.players
         self._privacy = privacy_statement(privacy)
         self._sign_in_screen = sign_in_screen
-        self._failed_sign_ins = _Attempts(clock)
+        self._sign_ins = _Attempts(clock)
         self._creations = _Attempts(clock)
 
     @handles(GetAccount)
@@ -221,17 +223,18 @@ class AccountService(Service):
     @handles(LinkAccount)
     def link_account(self, request: LinkAccount, caller: Caller) -> LinkAccountReply:
         """Signs in. The refusal does not say why, and neither does the log."""
-        if self._failed_sign_ins.too_many(caller.address[0]):
-            self._log_too_many(self._failed_sign_ins, LinkAccount, caller)
+        address = caller.address[0]
+        if self._sign_ins.too_many(address):
+            self._log_too_many(self._sign_ins, LinkAccount, caller)
             raise CallRefused(_ACCOUNT_NOT_FOUND)
-        try:
-            account = self._sign_in(request, caller)
-        except StorageError as error:
-            log_storage_failed(LinkAccount.__name__, caller, error)
-            self._failed_sign_ins.add(caller.address[0])  # as the password may have been hashed
-            raise CallRefused(_ACCOUNT_NOT_FOUND) from None
+        # A right password costs a hash as well, so every attempt counts.
+        self._sign_ins.add(address)
+        login, password = _from_wire(request.login), _from_wire(request.password)
+        account = None
+        # Tracking, and who never signed in to the game, can have no account.
+        if self._players.has(caller.principal):
+            account = self._accounts.sign_in(login, password, caller.principal)
         if account is None:
-            self._failed_sign_ins.add(caller.address[0])
             _log.warning(
                 "account.sign_in_refused",
                 "could not sign in to a Ubisoft account",
@@ -245,16 +248,6 @@ class AccountService(Service):
             account=account.account,
         )
         return LinkAccountReply()
-
-    def _sign_in(self, request: LinkAccount, caller: Caller) -> Account | None:
-        try:
-            login, password = _from_wire(request.login), _from_wire(request.password)
-        except CallUnreadable:
-            return None
-        # Tracking, and who never signed in to the game, can have no account.
-        if not self._players.has(caller.principal):
-            return None
-        return self._accounts.sign_in(login, password, caller.principal)
 
     @handles(CreateAccount)
     def create_account(self, request: CreateAccount, caller: Caller) -> CreateAccountReply:
@@ -274,6 +267,9 @@ class AccountService(Service):
         )
         if wrong := _form_problems(new):
             return _refusal(*wrong)
+        # The player does not type these, so no message of the screen fits.
+        if not (new.country_code.isprintable() and new.language.isprintable()):
+            return _refusal(_FAILED)
         address = caller.address[0]
         if self._creations.too_many(address):
             self._log_too_many(self._creations, CreateAccount, caller)
@@ -358,12 +354,15 @@ def _holds(password: str, username: str) -> bool:
 
 
 def _form_problems(new: NewAccount) -> list[int]:
-    """The rules of the game's own form, so that it never lets through what is refused here."""
+    """The rules of the game's own form, and some more. A name with something invisible in it would
+    look like that of another account. One with an `@`, in any spelling, could be the e-mail address
+    of another, which goes first in a sign-in."""
     codes = []
-    if not 3 <= len(new.username.encode()) <= 15:
+    name = new.username
+    if not 3 <= len(name.encode()) <= 15 or not name.isprintable() or "@" in spelling_key(name):
         codes.append(_NAME_FORMAT)
     at, dot = new.email.rfind("@"), new.email.rfind(".")
-    if len(new.email) < 5 or at < 1 or dot < 4 or dot < at:
+    if len(new.email) < 5 or at < 1 or dot < 4 or dot < at or not new.email.isprintable():
         codes.append(_EMAIL_FORMAT)
     return codes + password_problems(new.password, new.username)
 

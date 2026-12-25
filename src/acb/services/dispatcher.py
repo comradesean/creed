@@ -87,11 +87,12 @@ class Service:
 
     #: What a call is answered with that cannot be read, where an error would do harm. It is
     #: logged all the same. Every other such call is refused, also one of a subclass, which has a
-    #: reply of its own. The `Dispatcher` checks the entries.
-    if_unreadable: ClassVar[Mapping[type[Request], Reply]] = {}
+    #: reply of its own. A `CallRefused` stands for another error than the usual one. The
+    #: `Dispatcher` checks the entries.
+    if_unreadable: ClassVar[Mapping[type[Request], Reply | CallRefused]] = {}
 
     #: The same for a call whose handler raises `StorageError`, as the database cannot be used.
-    if_storage_fails: ClassVar[Mapping[type[Request], Reply]] = {}
+    if_storage_fails: ClassVar[Mapping[type[Request], Reply | CallRefused]] = {}
 
     #: Names, not functions, so that a subclass can override a handler as usual.
     _handlers: ClassVar[dict[type[Request], str]] = {}
@@ -114,14 +115,19 @@ def _own_handlers(klass: type) -> dict[type[Request], str]:
     return found
 
 
-def _bodies(service: Service, replies: Mapping[type[Request], Reply]) -> dict[type[Request], bytes]:
-    """The bodies of `Service.if_unreadable` or `if_storage_fails`. A wrong entry would otherwise
-    show only when such a call comes."""
+def _bodies(
+    service: Service, replies: Mapping[type[Request], Reply | CallRefused]
+) -> dict[type[Request], bytes | CallRefused]:
+    """The bodies of `Service.if_unreadable` or `if_storage_fails`, or the errors. A wrong
+    entry would otherwise show only when such a call comes."""
     name = type(service).__name__
-    bodies = {}
+    bodies: dict[type[Request], bytes | CallRefused] = {}
     for kind, reply in replies.items():
         if not any(base in service._handlers for base in kind.__mro__):
             raise TypeError(f"{name} does not handle {kind.__name__}")
+        if isinstance(reply, CallRefused):
+            bodies[kind] = reply
+            continue
         if type(reply).request is not kind:
             raise TypeError(f"{name}: {type(reply).__name__} is not the reply to {kind.__name__}")
         bodies[kind] = reply.encode()
@@ -191,8 +197,8 @@ class Dispatcher:
 
     def __init__(self, services: Sequence[Service]) -> None:
         self._handlers: dict[type, Callable[[Request, Caller], Reply]] = {}
-        self._if_unreadable: dict[type, bytes] = {}
-        self._if_storage_fails: dict[type, bytes] = {}
+        self._if_unreadable: dict[type, bytes | CallRefused] = {}
+        self._if_storage_fails: dict[type, bytes | CallRefused] = {}
         for service in services:
             self._if_unreadable |= _bodies(service, service.if_unreadable)
             self._if_storage_fails |= _bodies(service, service.if_storage_fails)
@@ -318,9 +324,9 @@ class Dispatcher:
             return self._unreadable(call, kind, error)
         except StorageError as error:
             log_storage_failed(kind.__name__, caller, error)
-            default = self._if_storage_fails.get(kind)
-            if default is None:
-                raise CallRefused(ACCESS_DENIED) from None
+            default = self._if_storage_fails.get(kind, CallRefused(ACCESS_DENIED))
+            if isinstance(default, CallRefused):
+                raise CallRefused(default.code) from None
             _log_answer(call, len(default))
             return _reply(envelope, default)
         expected = calls.reply_to(kind)
@@ -334,9 +340,9 @@ class Dispatcher:
 
     def _unreadable(self, call: _Call, kind: type[Request], error: Exception) -> bytes:
         _log_unreadable(call, error)
-        default = self._if_unreadable.get(kind)
-        if default is None:
-            return _error(call.envelope, ACCESS_DENIED)
+        default = self._if_unreadable.get(kind, CallRefused(ACCESS_DENIED))
+        if isinstance(default, CallRefused):
+            return _error(call.envelope, default.code)
         return _reply(call.envelope, default)
 
 

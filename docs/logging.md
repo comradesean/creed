@@ -117,9 +117,9 @@ push the rest out of the file with that, four kinds of events have a limit:
 - **HTTP requests:** 100 events in 10 seconds, of all `web.*` together.
 - **Failures of the database:** one `server.storage_failed` in 10 seconds for each kind of call, and
   for each player one `statistics.not_stored` and one `statistics.challenge_not_stored`.
-- **Ubisoft accounts:** within a minute, five `account.sign_in_refused` and five `account.created` for each IP
-  address. Then `account.too_many_attempts` comes once, and the attempts after it leave only their event of the
-  area `call`.
+- **Ubisoft accounts:** within a minute, five sign-ins (`account.signed_in` or `account.sign_in_refused`) and
+  five `account.created` for each IP address. Then `account.too_many_attempts` comes once, and the attempts
+  after it leave only their event of the area `call`.
 
 Of the first three kinds the rest is counted. When the 10 seconds are over, or at the stop, `port.events_left_out`,
 `web.events_left_out`, `server.storage_failures_left_out` or `statistics.not_stored_left_out` tells the
@@ -278,7 +278,7 @@ A test compares this table with the code.
 | `account.created` | account | INFO | `account` | A player made a Ubisoft account, and is signed in to it. `account` is its number in the database |
 | `account.signed_in` | account | INFO | `account` | A player signed in to a Ubisoft account. The next `GetAccount` of this player finds it |
 | `account.sign_in_refused` | account | WARNING | none | A player could not sign in to a Ubisoft account. The log does not tell why, or with which name |
-| `account.too_many_attempts` | account | WARNING | `call`, `count` | From this IP address there were `count` failed sign-ins, or as many new accounts, within a minute. For now more calls of this kind are refused without a look at them, also a sign-in with the right password. Told once |
+| `account.too_many_attempts` | account | WARNING | `call`, `count` | From this IP address there were `count` sign-ins, right or wrong, or as many new accounts, within a minute. For now more calls of this kind are refused without a look at them, also a sign-in with the right password. Told once |
 | `statistics.too_many` | statistics | WARNING | `parts` | A game asked for more statistics at once than the server gives |
 | `statistics.more_boards` | statistics | WARNING | `count` | A game asked for so many leaderboards of its friends in one call, which we have never seen. It gets only the first |
 | `statistics.stored` | statistics | INFO | `statistics`, `parts`, `experience`, `total` | What a game sent after a match is stored: so many parts of so many statistics. `experience` is what the match earned, and `total` what the player has now. It stops at 4,294,967,295 |

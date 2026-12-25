@@ -71,7 +71,7 @@ the link app but no code of their own — only the error formatter reaches those
 could cut an "à" in half. A call with text that is no UTF-8 is treated as one that cannot be read.
 
 **Names and addresses are compared in one spelling:** without surrounding whitespace, in Unicode's form
-NFKC, and without regard to capitals. `Élodie`, `éLODIE` and an `É` made of two characters are the same
+NFKC, and without regard to capitals (NFKC, `casefold`, NFKC again). `Élodie`, `éLODIE` and an `É` made of two characters are the same
 name. The database refuses a second one (`username_key`, `email_key`).
 
 **What the player typed is trimmed of surrounding whitespace** — username, e-mail, country and
@@ -90,6 +90,11 @@ on a field the player cannot see is wrong: username 3–15 bytes of UTF-8; e-mai
 the last `@` at index ≥1 and the last `.` at ≥4 and behind the `@`; password with at least one digit and
 one non-digit, and without the username in it. The field itself ends a password at 16 characters, and the
 server has no limit.
+
+The server refuses some things that the form may let through, so that it is harder to pass for another player
+or to block one: a username or an e-mail with a character that Python's `isprintable` refuses, such as a control
+character or a zero-width space (0 and 3), and a username with an `@` (0), as it could be somebody else's
+e-mail. Letters that look alike, and a few invisible characters that count as printable, are still let in. A country or language with such a character gets code 1.
 
 All that is wrong with the form is told at once, in the order 0, 3, 2, 7. Only for a form without such a
 problem does the server look whether the name (8) or else the e-mail (10) is taken. Code 1 answers a call
@@ -188,8 +193,9 @@ the account.
 ### Too many attempts
 
 One hash took 0.7 seconds on the PC this was made on, and the server does nothing else meanwhile. So after 5
-failed sign-ins within 60 seconds from one IP address, more are refused without hashing, also with the right
-password. A right password in between does not reset the count. New accounts have a limit of their own, also
+sign-ins within 60 seconds from one IP address, more are refused without hashing. It does not matter whether
+the 5 had the right password, as each may cost a hash. One that is refused in this way does not count
+itself. New accounts have a limit of their own, also
 5 in 60 seconds. A form that is refused, or a name that is taken, costs no hash and does not count.
 
 ## Signing in
@@ -224,8 +230,9 @@ explicitly in every step it owns. The historical "method 6 killed the console" w
 fatal: step 13's failure arm returns without changing the step, so the controller re-polls it forever
 behind a spinner that has no timeout.
 
-All failures answer with the same code, because the client says the same thing for each and distinguishing
-them on the wire would only tell an attacker which half they got right. The log does not say it either.
+All failures answer with the same code, because the client says the same thing for each. The log does not say
+which half was wrong either. **This hides nothing from an attacker:** a hash is made only for an account that
+exists and is not locked, so the time of the reply tells that, and methods 6 and 8 tell anybody what is taken.
 
 The Go server at first answered a wrong password with success and signed nobody in. **The console believed it
 and congratulated the player on an account they had not signed in to**, for a username that did not exist
@@ -352,7 +359,7 @@ reads the field.
 
 1. **A `0x1D` call must not be answered with an error, except to refuse a sign-in.** Method 4's reply is
    empty, so its refusal is the error `0x80090004` ([port note](../research/notes/2026-12-24-message-port.md), "The account calls"). For the others an
-   error kills the client's sequencer, so `if_unreadable` has a reply for each. Every method answers with a well-formed
+   error kills the client's sequencer, so `if_unreadable` has a reply for each, and that error for method 4. Every method answers with a well-formed
    body, including on failure — and a failure reply still writes a complete, zeroed `ACCOUNT` before
    the problems list, because the client decodes the structure before it reaches them.
 2. **An empty list is safe; an empty string is not.** A count of zero is just a count. Three
