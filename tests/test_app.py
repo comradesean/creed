@@ -15,9 +15,9 @@ import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager, closing
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from xml.etree import ElementTree
 
 import pytest
@@ -85,6 +85,7 @@ from acb.prudp import (
     Flag,
     PacketType,
     Transport,
+    UdpPort,
     VPort,
     encode_packet,
     open_ticket,
@@ -1113,6 +1114,146 @@ def budgets(monkeypatch: pytest.MonkeyPatch) -> list[Budget]:
 
     monkeypatch.setattr(app, "Budget", make)
     return made
+
+
+class _FakeUdp:
+    """The socket of a `_Port` whose datagrams a test hands over itself."""
+
+    number = 21030
+
+    def close(self) -> None:
+        pass
+
+
+@dataclass
+class _Taker:
+    """In the place of a `Transport`: notes what it is given."""
+
+    fails: bool = False
+    taken: list[tuple[bytes, str]] = field(default_factory=list)
+
+    def receive(self, data: bytes, address: tuple[str, int], now: float) -> None:
+        self.taken.append((data, address[0]))
+        if self.fails:
+            raise RuntimeError
+
+    def close(self) -> None:
+        pass
+
+
+FLOODER, HONEST = ("192.0.2.1", 3074), ("192.0.2.2", 3074)
+
+
+def fake_port(taker: _Taker, budget: Budget | None = None) -> app._Port:
+    """To be called on a running loop. `_deliver` then plays the receiver's thread."""
+    if budget is None:
+        budget = Budget()
+    loop = asyncio.get_running_loop()
+    return app._Port(cast(UdpPort, _FakeUdp()), cast(Transport, taker), budget, loop)
+
+
+def test_one_address_has_a_quarter_of_the_places(caplog: pytest.LogCaptureFixture) -> None:
+    async def test() -> None:
+        port = fake_port(taker)
+        # The loop does nothing meanwhile.
+        for number in range(1000):
+            port._deliver(b"%d" % number, FLOODER)
+        port._deliver(b"honest", HONEST)
+        assert not taker.taken
+        await asyncio.sleep(0)
+        port.close()
+
+    taker = _Taker()
+    run(test)
+    assert taker.taken == [(b"%d" % n, FLOODER[0]) for n in range(256)] + [(b"honest", HONEST[0])]
+    [event] = caught(caplog, "port.address_over_share")
+    assert event.who == Who(address=FLOODER[0])
+    [dropped] = caught(caplog, "server.datagrams_dropped")
+    assert dropped.fields["count"] == 744
+    assert not caught(caplog, "server.datagrams_waiting")  # there were places for others
+
+
+def test_what_an_address_loses_does_not_hide_a_full_queue(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def test() -> None:
+        port = fake_port(_Taker())
+        for host in range(1, 6):
+            for _ in range(257):
+                port._deliver(b"", (f"192.0.2.{host}", 3074))
+        port.close()
+
+    run(test)
+    [event] = caught(caplog, "server.datagrams_waiting")
+    assert event.fields["count"] == 1024
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_places_are_given_back(fails: bool) -> None:
+    async def test() -> None:
+        port = fake_port(taker)
+        for _ in range(3):
+            for _ in range(300):
+                port._deliver(b"", FLOODER)
+            await asyncio.sleep(0)
+            assert port._held == {}
+        assert len(taker.taken) == 3 * 256
+        port._deliver(b"", FLOODER)
+        port.close()
+        assert port._held == {}
+
+    taker = _Taker(fails)
+    run(test)
+
+
+def test_the_places_are_counted_right_while_both_threads_work() -> None:
+    async def test() -> None:
+        port = fake_port(taker)
+        await asyncio.to_thread(deliver, port)
+        while port._waiting:
+            await asyncio.sleep(0)
+        assert port._held == {}
+        assert len(taker.taken) + port._dropped == 20_000
+
+    def deliver(port: app._Port) -> None:
+        for number in range(20_000):
+            port._deliver(b"", (f"192.0.2.{number % 3}", 3074))
+
+    taker = _Taker()
+    run(test)
+
+
+def test_an_address_over_its_budget_costs_the_loop_nothing() -> None:
+    async def test() -> None:
+        budget = Budget()
+        port = fake_port(taker, budget)
+        budget.spend(FLOODER[0], 50.0, time.monotonic())
+        for _ in range(10):
+            port._deliver(b"", FLOODER)
+        port._deliver(b"honest", HONEST)
+        assert len(port._waiting) == 1
+        assert budget.refused == 10
+        await asyncio.sleep(0)
+        port.close()
+
+    taker = _Taker()
+    run(test)
+    assert taker.taken == [(b"honest", HONEST[0])]
+
+
+def test_what_waits_when_the_budget_ends_is_dropped() -> None:
+    async def test() -> None:
+        budget = Budget()
+        port = fake_port(taker, budget)
+        port._deliver(b"", FLOODER)
+        budget.spend(FLOODER[0], 50.0, time.monotonic())
+        await asyncio.sleep(0)
+        assert (budget.refused, port._held) == (1, {})
+        port.close()
+
+    taker = _Taker()
+    run(test)
+    assert not taker.taken
 
 
 def test_a_dropped_request_is_answered_later(config: Config, budgets: list[Budget]) -> None:

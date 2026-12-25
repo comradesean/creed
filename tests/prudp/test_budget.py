@@ -1,5 +1,7 @@
 """The budget of event-loop time for each address, with an explicit clock."""
 
+import threading
+
 import pytest
 from server_log import caught
 
@@ -131,3 +133,47 @@ def test_the_end_tells_what_was_left_out(caplog: pytest.LogCaptureFixture) -> No
     budget.close()
     [event] = caught(caplog, "port.budget_events_left_out")
     assert event.fields["count"] == 1
+
+
+def test_the_share_of_the_queue_is_told_within_the_same_limit(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    budget = Budget()
+    budget.spend(HOST, 50.0, 100.0)
+    budget.allows(HOST, 100.0)
+    for _ in range(3):
+        budget.tell_share(HOST, 100.0)  # that it is over its budget does not hide this
+    assert len(caught(caplog, "port.address_over_share")) == 1
+    for number in range(10, 15):
+        budget.tell_share(f"192.0.2.{number}", 100.0)
+    assert len(caught(caplog, "port.address_over_share")) == 4
+    budget.tick(110.1)
+    [event] = caught(caplog, "port.budget_events_left_out")
+    assert event.fields["count"] == 2
+    budget.tell_share(HOST, 160.1)
+    assert len(caught(caplog, "port.address_over_share")) == 5
+
+
+def test_only_so_many_are_remembered_as_told() -> None:
+    budget = Budget()
+    for number in range(2000):
+        budget.tell_share(f"address {number}", 100.0)
+    assert len(budget._told) == 1024
+    budget.tick(160.1)
+    assert not budget._told
+
+
+def test_refusals_on_two_threads_are_counted_right() -> None:
+    def ask() -> None:
+        for _ in range(20_000):
+            budget.allows(HOST, 100.0)
+
+    budget = Budget()
+    budget.spend(HOST, 50.0, 100.0)
+    threads = [threading.Thread(target=ask) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert budget.refused == 40_000
+    assert budget.tick(100.1) == 40_000

@@ -114,8 +114,9 @@ push the rest out of the file with that, ten kinds of events have a limit:
 - **Packets of no open connection:** 20 events in 10 seconds for each UDP port. They are `datagram.*`,
   `packet.*` and `connection.not_open`. One that is damaged or cannot be read counts here too, whoever sent
   it. A `packet.unexpected` of an open connection does not.
-- **Addresses that keep the server too busy:** one `port.address_over_budget` in 60 seconds for each IP
-  address, and 5 in 10 seconds of all together.
+- **Addresses that keep the server too busy:** one `port.address_over_budget` and one
+  `port.address_over_share` in 60 seconds for each IP address, and 5 in 10 seconds of both and of all
+  addresses together.
 - **HTTP requests:** 100 events in 10 seconds, of all `web.*` together.
 - **Failures of the database:** one `server.storage_failed` in 10 seconds for each kind of call, and
   for each player one `statistics.not_stored` and one `statistics.challenge_not_stored`.
@@ -222,7 +223,7 @@ A test compares this table with the code.
 | `server.step_failed` | server | ERROR | `step` | An error in the server while it did `step`. It goes on |
 | `server.loop_error` | server | ERROR | none | An error in the server that nothing else caught. It goes on |
 | `server.datagrams_waiting` | server | WARNING | `port`, `count` | The server cannot keep up: so many datagrams wait on this UDP port, and more are dropped. Told once |
-| `server.datagrams_dropped` | server | WARNING | `port`, `count` | How many this UDP port dropped, told at the stop |
+| `server.datagrams_dropped` | server | WARNING | `port`, `count` | How many this UDP port dropped because no place was free, or none for their address, told at the stop. Those of an address that is over its budget are not among them |
 | `traffic.stopped` | server | WARNING | `reason` | The traffic recording could not be written and ends here |
 | `log.dropped` | server | WARNING | `count` | So many events are missing here, as too many waited to be written |
 | `log.missed` | server | WARNING | `count` | So many events are missing here, as the file could not be written then. Only the file has this |
@@ -255,7 +256,8 @@ A test compares this table with the code.
 | `packet.unexpected` | connection | WARNING | `vport`, `kind`, `size` | A packet of a type that the game never sends was dropped |
 | `port.events_left_out` | connection | WARNING | `port`, `count` | So many more warnings about packets of no open connection came to this UDP port within 10 seconds and were not logged |
 | `port.address_over_budget` | connection | WARNING | none | The calls and packets of this IP address took more time than one address may have: 5 seconds at once, and 0.2 seconds in each second after that. What it sends is dropped without an answer until it has time again, and a game sends it again by itself. The `address` is without a port, as all games behind one router share the budget. Told once in 60 seconds for each address |
-| `port.budget_events_left_out` | connection | WARNING | `count` | So many more addresses kept the server too busy within 10 seconds and were not logged |
+| `port.address_over_share` | connection | WARNING | none | A quarter of the places for datagrams that wait on a UDP port, 256 of 1024, were taken by this IP address alone. What it sends beyond that is dropped without an answer, so that there is room for others, and a game sends it again by itself. The `address` is without a port. Told once in 60 seconds for each address |
+| `port.budget_events_left_out` | connection | WARNING | `count` | So many more of `port.address_over_budget` and `port.address_over_share` came within 10 seconds and were not logged. Each is counted once in 60 seconds for each address, however much it sent |
 | `port.socket_errors` | connection | INFO | `port`, `count` | So many errors of the socket of this UDP port, told at the stop. The usual one is a game that is gone |
 | `port.receiver_failed` | connection | ERROR | `port` | An error in the server while it took a datagram |
 | `port.recording_ended` | connection | ERROR | `port` | An error in the traffic recording. This UDP port records nothing more |

@@ -5,6 +5,7 @@ import errno
 import os
 import signal
 import sys
+import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping
@@ -55,6 +56,10 @@ _TICK = 0.1  # seconds between two calls of `Transport.tick` and of `Matchmaking
 # Datagrams that wait for the event loop. More are dropped, as a full socket would do, and the
 # client sends them again.
 _MOST_WAITING = 1024
+# Of them, those of one IP address, or a single one could keep out all others. A console sent 323
+# datagrams in its busiest second (122 captures), so eight at one address fill this in 0.1 s, and
+# only while the event loop takes none.
+_MOST_OF_ONE = 256
 
 # How a connection ends when nothing went wrong.
 _QUIET_ENDS = ("disconnected", "the server stopped")
@@ -502,8 +507,12 @@ class _Port:
         self._transport = transport
         self._budget = budget
         self._loop = loop
+        self._lock = threading.Lock()  # guards the next two, which both threads change
         self._waiting: deque[tuple[bytes, Address]] = deque()
+        self._held: dict[str, int] = {}  # how many of them each IP address has, never 0
+        # Only for the receiver's thread, until that has ended.
         self._dropped = 0
+        self._told_full = False
 
     def start(self) -> None:
         self._udp.start(self._deliver)
@@ -512,7 +521,9 @@ class _Port:
         with _logged_errors("closing the connections"):
             self._transport.close()
         self._udp.close()
-        self._waiting.clear()  # calls of `_take` may still come, and find nothing
+        with self._lock:  # calls of `_take` may still come, and find nothing
+            self._waiting.clear()
+            self._held.clear()
         if self._dropped:
             _log.warning(
                 "server.datagrams_dropped",
@@ -522,34 +533,53 @@ class _Port:
             )
 
     def _deliver(self, data: bytes, address: Address) -> None:
-        # Only this thread adds to them, so there cannot be more than that.
-        if len(self._waiting) >= _MOST_WAITING:
-            if not self._dropped:
+        """On the receiver's thread. What is dropped here costs the event loop nothing."""
+        host = address[0]  # without the port, which a client can change at will
+        now = time.monotonic()
+        if not self._budget.allows(host, now):
+            return
+        with self._lock:
+            held = self._held.get(host, 0)
+            waiting = len(self._waiting)
+            if taken := held < _MOST_OF_ONE and waiting < _MOST_WAITING:
+                self._held[host] = held + 1
+                self._waiting.append((data, address))
+        if taken:
+            # Not as an argument of the callback, which asyncio shows in its error messages.
+            self._loop.call_soon_threadsafe(self._take)
+            return
+        self._dropped += 1
+        if waiting >= _MOST_WAITING:
+            if not self._told_full:
+                self._told_full = True
                 _log.warning(
                     "server.datagrams_waiting",
                     "UDP port {port}: {count} datagrams wait already, so more are dropped",
                     port=self._udp.number,
-                    count=len(self._waiting),
+                    count=waiting,
                 )
-            self._dropped += 1
-            return
-        # Not as an argument of the callback, which asyncio shows in its error messages.
-        self._waiting.append((data, address))
-        self._loop.call_soon_threadsafe(self._take)
+        else:
+            self._budget.tell_share(host, now)
 
     def _take(self) -> None:
-        if self._waiting:
-            began = time.perf_counter()
-            now = time.monotonic()
-            data, address = self._waiting.popleft()
-            host = address[0]  # without the port, which a client can change at will
-            if not self._budget.allows(host, now):
+        began = time.perf_counter()
+        now = time.monotonic()
+        with self._lock:
+            if not self._waiting:
                 return
-            try:
-                with _logged_errors("a datagram"):
-                    self._transport.receive(data, address, now)
-            finally:
-                self._budget.spend(host, time.perf_counter() - began, now)
+            data, address = self._waiting.popleft()
+            host = address[0]
+            left = self._held.pop(host) - 1
+            if left:
+                self._held[host] = left
+        # Asked again: it may have used up its budget while this waited.
+        if not self._budget.allows(host, now):
+            return
+        try:
+            with _logged_errors("a datagram"):
+                self._transport.receive(data, address, now)
+        finally:
+            self._budget.spend(host, time.perf_counter() - began, now)
 
     def tick(self) -> None:
         with _logged_errors("sending again"):
