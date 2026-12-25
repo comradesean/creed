@@ -1,9 +1,13 @@
-"""The way of the multiplayer program from its first request to its menu, simulated.
+"""The way of the multiplayer program from its first request to its menu, simulated, and what a
+player earns and finds again later.
 
 The calls are those of our captures, and so is their order, except that Tracking signs in before the
 player here, while in the captures either can be first. Each reply is checked for what the game is
 known to need of it; the message classes have the evidence. A failure is a `ScenarioFailed` that
 names the call.
+
+What makes and reads `Progress` is ours. It has the calls of both game programs on one connection,
+in no captured order.
 """
 
 import asyncio
@@ -24,7 +28,7 @@ from acb.formats import BadArchive, cxb, scimitar
 from acb.log import LEVELS, Levels, LogSettings
 from acb.messages import Url
 from acb.messages.authentication import Login, LoginReply, RequestTicket, RequestTicketReply
-from acb.messages.common import ResultRange
+from acb.messages.common import ResultRange, StatValue, VariantType
 from acb.messages.contacts import (
     RetrieveGameSessionFromContact,
     RetrieveGameSessionFromContactReply,
@@ -41,10 +45,35 @@ from acb.messages.news import (
     NewsRecipient,
 )
 from acb.messages.persistent_store import GetItem, GetItemReply
-from acb.messages.player_stats import ReadPlayerStats, ReadPlayerStatsReply, StatQuery
+from acb.messages.player_stats import (
+    LeaderboardBoard,
+    ReadLeaderboardForPlayer,
+    ReadLeaderboardForPlayerReply,
+    ReadPlayerStats,
+    ReadPlayerStatsReply,
+    SendPlayerStats,
+    SendPlayerStatsReply,
+    StatQuery,
+    SubmittedPart,
+    SubmittedStatistic,
+)
 from acb.messages.secure import RegisterEx, RegisterExReply
 from acb.messages.sony_np import LookupSceNpIds, LookupSceNpIdsReply
+from acb.messages.ubi_account import (
+    CreateAccount,
+    CreateAccountReply,
+    GetAccount,
+    GetAccountReply,
+    UbiAccount,
+)
 from acb.messages.ubi_news import GetNewsChannel, GetNewsChannelReply
+from acb.messages.uplay_win import (
+    Action,
+    SetActionCompleted,
+    SetActionCompletedReply,
+    SetActionsCompleted,
+    SetActionsCompletedReply,
+)
 from acb.prudp import Address
 from acb.rmc import Reply, Request, is_error
 from acb.sim.client import ScenarioFailed, SimulatedClient, Ticket
@@ -62,6 +91,10 @@ _CHANNEL_TYPE = 2  # of a `NewsRecipient`
 _IDENTITY_SIZE = 36  # what the game copies of an identity, 0x13d4d50
 # As many as the game asks for. Which ones is our choice: the reply only has to match.
 _STATISTICS = [StatQuery(statistic=number, parts=list(range(1, 10))) for number in (1, 10, 11)]
+# The statistic and the part of each. The second is the first ranked board (docs/leaderboards.md).
+_EXPERIENCE = 1, 1
+_SCORE = 11, 2
+_ADD, _REPLACE = 0, 2  # the write policies that the game sends with them
 
 
 @dataclass(frozen=True)
@@ -94,9 +127,10 @@ class Player:
     async def ask[R: Reply](self, request: Request, kind: type[R]) -> R:
         return await _ask(self.client, request, kind)
 
-    async def register(self) -> None:
-        # A real ticket cannot be made here, and the server registers a player without one too.
-        login = AnyValue("SonyNPTicket", b"simulated, so this is no ticket")
+    async def register(self, ticket: bytes | None = None) -> None:
+        """A PSN ticket cannot be made here. Without one only a server that does not enforce them
+        lets the player in."""
+        login = AnyValue("SonyNPTicket", ticket or b"simulated, so this is no ticket")
         reply = await self.ask(RegisterEx(urls=[self.url], login_data=login), RegisterExReply)
         if is_error(reply.result) or not reply.connection_id:
             raise ScenarioFailed("RegisterEx: no connection id, so there is no NAT traversal")
@@ -212,6 +246,98 @@ async def _read_players(player: Player) -> None:
     if len(identity) != _IDENTITY_SIZE or identity[:16].rstrip(b"\0") != player.name.encode():
         raise ScenarioFailed("LookupSceNpIds: not the identity of the player")
     player.report("LookupSceNpIds: the identity of the player")
+
+
+@dataclass(frozen=True)
+class Progress:
+    """What the server says that a player has. It never tells the game how many units."""
+
+    principal: int
+    username: str  # of the Ubisoft account
+    experience: int
+    actions: frozenset[str]  # the codes of those that are completed
+    rank: int  # on the board of the all-time score
+
+
+async def make_progress(
+    player: Player, form: UbiAccount, experience: int, score: int, action: str
+) -> Progress:
+    """A registered player without an account makes one, plays a match and completes an action."""
+    if (await player.ask(GetAccount(), GetAccountReply)).exists:
+        raise ScenarioFailed("GetAccount: there is an account already")
+    player.report("GetAccount: none yet")
+    made = await player.ask(CreateAccount(account=form), CreateAccountReply)
+    if made.problems:
+        codes = [problem.code for problem in made.problems]
+        raise ScenarioFailed(f"CreateAccount: refused with the problems {codes}")
+    player.report("CreateAccount: made")
+    before = await _total(player, _EXPERIENCE)
+    # As the game does: what the match earned, and the new total of the rest.
+    total = await _total(player, _SCORE) + score
+    result = [_submitted(_EXPERIENCE, experience, _ADD), _submitted(_SCORE, total, _REPLACE)]
+    await player.ask(SendPlayerStats(statistics=result), SendPlayerStatsReply)
+    player.report(f"SendPlayerStats: {experience} experience after {before}")
+    await report_action(player, action)
+    progress = await read_progress(player)
+    if progress.experience != before + experience:
+        raise ScenarioFailed(
+            f"ReadPlayerStats: {progress.experience} experience, not {before + experience}"
+        )
+    return progress
+
+
+async def report_action(player: Player, action: str) -> None:
+    reply = await player.ask(SetActionCompleted(action_code=action), SetActionCompletedReply)
+    if reply.action.code != action or not _is_completed(reply.action):
+        raise ScenarioFailed("SetActionCompleted: not the action, completed")
+    player.report(f"SetActionCompleted: action {action}")
+
+
+async def read_progress(player: Player) -> Progress:
+    """Changes nothing. A player without an account fails, and so does one who is on no board."""
+    account = await player.ask(GetAccount(), GetAccountReply)
+    if not account.exists:
+        raise ScenarioFailed("GetAccount: there is no account")
+    # The reply has every action there is. The game would name those that it knows of, which would
+    # complete them.
+    listed = await player.ask(SetActionsCompleted(action_codes=[]), SetActionsCompletedReply)
+    statistic, part = _SCORE
+    board = LeaderboardBoard(statistic=statistic, part=part)
+    request = ReadLeaderboardForPlayer(board=board, player_name=player.name, count=1)
+    rows = (await player.ask(request, ReadLeaderboardForPlayerReply)).rows
+    if [row.player_name for row in rows] != [player.name]:
+        raise ScenarioFailed("ReadLeaderboardForPlayer: not the one row of the player")
+    progress = Progress(
+        principal=player.principal,
+        username=account.account.username,
+        experience=await _total(player, _EXPERIENCE),
+        actions=frozenset(each.code for each in listed.actions if _is_completed(each)),
+        rank=rows[0].statistics[0].rank,
+    )
+    player.report(
+        f"progress: {progress.experience} experience, rank {progress.rank}, "
+        f"{len(progress.actions)} actions completed"
+    )
+    return progress
+
+
+async def _total(player: Player, figure: tuple[int, int]) -> int:
+    statistic, part = figure
+    request = ReadPlayerStats(queries=[StatQuery(statistic=statistic, parts=[part])])
+    containers = (await player.ask(request, ReadPlayerStatsReply)).containers
+    total: int = containers[0].statistics[0].parts[0].value.int32
+    return total
+
+
+def _submitted(figure: tuple[int, int], value: int, policy: int) -> SubmittedStatistic:
+    statistic, part = figure
+    number = StatValue(int32=value, type_tag=VariantType.INT32)
+    parts = [SubmittedPart(part=part, value=number, write_policy=policy)]
+    return SubmittedStatistic(statistic=statistic, parts=parts)
+
+
+def _is_completed(action: Action) -> bool:
+    return any(platform.completed for platform in action.platforms)
 
 
 @asynccontextmanager
