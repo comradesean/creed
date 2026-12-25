@@ -176,8 +176,10 @@ class App:
         try:
             self._open_parts(parts)
         except StartError as error:
-            # For the file. The command prints the error itself.
-            _log.debug("the server did not start: %s", error)
+            # The command prints the error as well, but only to its window.
+            _events.error(
+                "server.not_started", "the server did not start: {reason}", reason=str(error)
+            )
             raise
         _events.info(
             "server.started",
@@ -205,6 +207,8 @@ class App:
         )
         self._started = True
         _log.warning("players and statistics are not kept: they are gone when the server stops")
+        # Only now, or starts that fail again and again would push out the logs of good runs.
+        clean_up(config.runs, config.logging.keep_runs, self.run_folder)
 
     def _open_logs(self, parts: AsyncExitStack[bool | None]) -> None:
         config = self._config
@@ -218,7 +222,6 @@ class App:
             raise _runs_error(config, _reason(error)) from error
         except RuntimeError as error:  # the system gives no more threads
             raise StartError(str(error)) from error
-        clean_up(config.runs, config.logging.keep_runs, self.run_folder)
 
     def _open_parts(self, parts: AsyncExitStack[bool | None]) -> None:
         config = self._config

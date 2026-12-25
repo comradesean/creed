@@ -149,13 +149,13 @@ def load_config(path: Path | None) -> Config:
 
 def _levels(table: _Table) -> Levels:
     def level(key: str) -> int:
-        name = table.take(key, "INFO").upper()
+        name = table.take(key, "").upper()
         if name not in LEVELS:
             raise ConfigError(f"{table.name}.{key} must be one of {', '.join(LEVELS)}")
         return LEVELS[name]
 
-    given = [area for area in AREAS if area in table.left]
-    levels = Levels(level("default"), {area: level(area) for area in given})
+    default = level("default") if "default" in table.left else Levels().default
+    levels = Levels(default, {area: level(area) for area in AREAS if area in table.left})
     table.finish()
     return levels
 

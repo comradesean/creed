@@ -244,8 +244,10 @@ def test_a_busy_port_is_named_and_nothing_stays_open(
             kind = socket.SOCK_STREAM if name == "http_port" else socket.SOCK_DGRAM
             with socket.socket(socket.AF_INET, kind) as probe:
                 probe.bind(("127.0.0.1", getattr(taken, name)))
-    # The command prints the error itself.
-    assert capfd.readouterr().err == ""
+    # The command prints the error as well.
+    [line] = capfd.readouterr().err.splitlines()
+    assert "ERROR" in line
+    assert f"server.{which}" in line
 
 
 def test_stopping_leaves_no_thread(config: Config) -> None:
@@ -518,6 +520,45 @@ def test_the_start_tells_the_settings(config: Config) -> None:
             assert not [each for each in others.values() if str(config.runs.parent) in str(each)]
 
     run(test)
+
+
+def test_the_reason_of_a_failed_start_is_in_the_file(
+    config: Config, hold_port: Callable[..., socket.socket]
+) -> None:
+    async def test() -> None:
+        with pytest.raises(StartError) as caught:
+            await App(taken).__aenter__()
+        reasons.append(str(caught.value))
+
+    reasons: list[str] = []
+    port = hold_port(socket.SOCK_DGRAM, "127.0.0.1").getsockname()[1]
+    taken = replace(config, login_port=port, logging=LogSettings())
+    run(test)
+    [folder] = config.runs.iterdir()
+    [entry] = [each for each in entries(folder) if each["event"] == "server.not_started"]
+    assert (entry["level"], entry["area"]) == ("ERROR", "server")
+    assert reasons[0] in entry["text"]
+    assert str(port) in entry["text"]
+
+
+def test_starts_that_fail_delete_no_log(
+    config: Config, hold_port: Callable[..., socket.socket]
+) -> None:
+    good = [config.runs / f"2026-01-0{day}-10-00-00" for day in (1, 2, 3)]
+    for folder in good:
+        folder.mkdir(parents=True)
+        (folder / "events.jsonl").touch()
+    port = hold_port(socket.SOCK_DGRAM, "127.0.0.1").getsockname()[1]
+    taken = replace(config, login_port=port, logging=LogSettings(keep_runs=len(good)))
+
+    async def test() -> None:
+        for _ in range(4):
+            with pytest.raises(StartError):
+                await App(taken).__aenter__()
+
+    run(test)
+    assert len(list(config.runs.iterdir())) == 7
+    assert [folder for folder in good if not (folder / "events.jsonl").exists()] == []
 
 
 def test_a_start_cleans_up_and_logs_it(config: Config) -> None:
@@ -1071,6 +1112,8 @@ def test_the_command_says_in_one_line_why_it_does_not_start(config: Config, tmp_
             check=False,
         )
     assert done.returncode == 1
-    [line] = done.stderr.splitlines()
+    # The log says it as well.
+    logged, line = done.stderr.splitlines()
+    assert "ERROR" in logged
     assert line.startswith("error: ")
     assert str(port) in line

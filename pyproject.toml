@@ -25,6 +25,8 @@ python_version = "3.12"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# For server_log.py, which tests in several folders import.
+pythonpath = ["tests"]
 # Test files in different folders may share a name.
 # The long traceback prints every argument of a test, and they can be captured traffic.
 addopts = "--import-mode=importlib --tb=short"

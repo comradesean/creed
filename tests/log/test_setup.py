@@ -159,6 +159,22 @@ def test_stopping_leaves_the_loggers_as_they_were(tmp_path: Path) -> None:
     assert set(threading.enumerate()) == threads
 
 
+@pytest.mark.parametrize("name", LOGGERS)
+def test_a_logger_gets_back_what_it_had(tmp_path: Path, name: str) -> None:
+    logger = logging.getLogger(name)
+    before = logger.level, logger.propagate
+    try:
+        logger.setLevel(logging.CRITICAL)
+        logger.propagate = False
+        start_logging(tmp_path, LogSettings())
+        assert logger.level == logging.INFO
+        stop_logging()
+        assert (logger.level, logger.propagate) == (logging.CRITICAL, False)
+    finally:
+        logger.setLevel(before[0])
+        logger.propagate = before[1]
+
+
 def test_the_file_is_there_at_once(tmp_path: Path) -> None:
     start_logging(tmp_path, settings(Levels(OFF), Levels(OFF)))
     assert [path.name for path in tmp_path.iterdir()] == ["events.jsonl"]
