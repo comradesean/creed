@@ -538,6 +538,39 @@ def test_who_did_not_sign_in_cannot_register(server: Server) -> None:
     assert not telemetry.caller.vouched
 
 
+@pytest.mark.parametrize("ticket", ["forged", "none", "another account"])
+def test_a_refused_registration_ends_an_earlier_vouching(server: Server, ticket: str) -> None:
+    client = Client(server, NAME)
+    assert client.registers(rpcn_ticket(RPCN))
+    assert not client.is_refused(STATS)
+    assert not client.registers(WRONG[ticket][0]())
+    assert not client.caller.vouched
+    assert client.is_refused(STATS)
+    assert client.registers(rpcn_ticket(RPCN))
+    assert not client.is_refused(STATS)
+
+
+def test_log_tells_that_a_vouching_would_have_ended(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    server = Server(Trust.LOG, tmp_path)
+    with closing(server.database):
+        client = Client(server, NAME)
+        assert client.registers(rpcn_ticket(RPCN))
+        assert client.registers(rpcn_ticket(rpcn_key()))
+        assert not client.is_refused(STATS)
+        assert caught(caplog, "player.not_vouched_for")
+
+
+def test_who_came_first_under_the_name_can_be_released(server: Server) -> None:
+    assert Client(server, NAME).registers(psn_ticket(SONY))
+    assert not Client(server, NAME).registers(rpcn_ticket(RPCN))
+    assert server.database.players.release(65536) == PSN_ISSUER.hex()
+    assert Client(server, NAME).registers(rpcn_ticket(RPCN))
+    assert not Client(server, NAME).registers(psn_ticket(SONY))
+    assert server.bound == ("RPCN", "1234")
+
+
 def test_too_many_urls_bind_and_vouch_for_nobody(server: Server) -> None:
     client = Client(server, NAME)
     login = AnyValue("SonyNPTicket", rpcn_ticket(RPCN))

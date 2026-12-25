@@ -354,7 +354,8 @@ is refused with `ACCESS_DENIED`. `Register` (method 1) carries no ticket and is 
 Until then every call of the connection is refused with the same error, unread, but those of `0x0A` and
 `0x0B`. The nine calls of Project Legacy (`0x79`) get their usual answers, the same for everybody, and
 `GetRewards` and `GetPrivileges` get empty lists: the game waits for them. A connection that signs in
-under another name must prove that one too.
+under another name must prove that one too, and a registration that is refused ends what an earlier one of the same
+connection had proved.
 
 - **The first to come gets what is stored.** A ticket proves that somebody has this name with RPCN or
   Sony, but not that it is the one who played here before. If a player with a Ubisoft account, statistics or

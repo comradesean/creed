@@ -264,6 +264,11 @@ class SecureService(Service):
         events: _Events = []
         fits = len(request.urls) <= MOST_URLS
         proven = fits and self._proves(request, caller, events)
+        # Whatever an earlier registration of the connection has proved.
+        if proven:
+            caller.vouch()
+        else:
+            caller.end_vouching()
         # Before anything changes: the player may be online on another connection.
         refused = not fits or (self._checker.trust is Trust.ENFORCE and not proven)
         logged = not refused or self._may_log_refusal(caller.address[0])
@@ -272,8 +277,6 @@ class SecureService(Service):
                 log()
         if refused:
             raise CallRefused(ACCESS_DENIED, logged=logged)
-        if proven:
-            caller.vouch()
         # The address may have started another version of the game.
         caller.session.build = None
         # Never 0: it becomes the client's RVCID, and at 0 it does not attempt NAT traversal.

@@ -41,12 +41,16 @@ class Caller:
     @property
     def vouched(self) -> bool:
         """Whether a valid PSN ticket has proved that this connection belongs to the player it is
-        signed in as. Another Login, or another CONNECT, ends that by itself."""
+        signed in as. Another Login, or another CONNECT, ends that by itself, and so does a
+        registration that proves nothing."""
         return self._vouched_for == (self.principal, self.name)
 
     def vouch(self) -> None:
         """Makes `vouched` true for the player who is signed in now."""
         self._vouched_for = (self.principal, self.name)
+
+    def end_vouching(self) -> None:
+        self._vouched_for = None
 
     @property
     def who(self) -> Who:
