@@ -27,7 +27,7 @@ only been shared by simulated players so far; [live test 2](research/notes/live-
 for two consoles. Players, their Ubisoft accounts and what they earn are kept in `data/acb.sqlite`, which
 is private. That they are still there after a restart was shown with simulated players only, and [live
 test 3](research/notes/live-test-3.md) is the guide for the real game. The Uplay overlay
-opens and shows its menu. It does not save the profile yet, and nothing has been bought in the real one so far.
+opens and shows its menu. In the real one nothing has been bought and no profile edited so far.
 Settings go in `acb.toml`, described in `acb.example.toml`. After installing the package
 ([below](#the-python-package)), from the repository folder:
 

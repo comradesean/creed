@@ -18,10 +18,18 @@ from acb.config import Config
 from acb.formats.catalog import Catalog
 from acb.formats.npticket import RPCN
 from acb.messages.privileges import PrivilegeKey
-from acb.services.account import NAME_IN_PASSWORD, PASSWORD_FORMAT, password_problems
 from acb.services.caller import is_player_name
 from acb.services.rewards import PLATFORM
-from acb.storage import Account, Accounts, Database, Players, StorageError, spelling_key
+from acb.storage import (
+    Account,
+    AccountProblem,
+    Accounts,
+    Database,
+    Players,
+    StorageError,
+    password_problems,
+    spelling_key,
+)
 
 #: Seconds to wait for the lock. The server holds it while it hashes a password, for 0.7 seconds.
 WAIT = 10.0
@@ -52,8 +60,8 @@ _PRIVILEGES = {
 }
 
 _PASSWORD_RULES = {
-    PASSWORD_FORMAT: "it needs a digit and something that is no digit",
-    NAME_IN_PASSWORD: "it must not hold the username",
+    AccountProblem.PASSWORD_FORMAT: "it needs a digit and something that is no digit",
+    AccountProblem.NAME_IN_PASSWORD: "it must not hold the username",
 }
 
 _NO_CONSOLE = (
@@ -125,7 +133,7 @@ def set_password(config: Config, login: str, say: Say, *, sign_out: bool = False
                 "work here: type it. Nothing was changed"
             )
         if problems := password_problems(password, account.username):
-            reasons = ", and ".join(_PASSWORD_RULES[code] for code in problems)
+            reasons = ", and ".join(_PASSWORD_RULES[each] for each in problems)
             raise CommandFailed(f"this password will not do: {reasons}. Nothing was changed")
         if _asked("The same again: ") != password:
             raise CommandFailed("the two were not the same, so nothing was changed")

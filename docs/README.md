@@ -123,7 +123,7 @@ Everything earned hangs off the account rather than the console, so it survives 
 login. See [accounts.md](accounts.md).
 
 **The Uplay overlay works**, with the Go project's `uplayserver` only. The Python server has its menu and its
-files so far, and sells rewards, which was shown with simulated requests only. It does not save the profile yet.
+files, sells rewards and saves the profile; the last two were shown with simulated requests only.
 With the Go server it has the store, the unit ledger and its history, the profile and account
 pages, the notification settings, the account strip. The package it runs is rebuilt from the 2024
 sunset build with the pieces that repackaging deleted put back; see

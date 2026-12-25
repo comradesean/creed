@@ -380,8 +380,7 @@ The list has every reward that the player's Ubisoft account owns, with `purchase
 catalog lacks has only its code. A player without an account owns nothing. **The reply is never an error:**
 if anything fails, the list is empty, and the game finds the rewards at its next start.
 
-The Uplay browser overlay will write to the same table when it sells a reward over HTTP, which the Python
-server does not do yet. A purchase is never handed back to the game in band — it re-asks
+The Uplay browser overlay writes to the same table when it [sells a reward](uplay.md#buying-a-reward) over HTTP. A purchase is never handed back to the game in band — it re-asks
 here at the next boot — so this call is the only path by which one reaches the game. See
 [uplay.md](uplay.md).
 

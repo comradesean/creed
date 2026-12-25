@@ -55,6 +55,16 @@ def test_the_titles_are_told_where_they_count(config: Config, trust: str) -> Non
     assert "UP0001-BLUS30537_00" in note
 
 
+@pytest.mark.parametrize("trust", ["off", "log", "enforce"])
+@pytest.mark.parametrize("allowed", [False, True])
+def test_credential_edits_without_enforcing_are_told(
+    config: Config, trust: str, allowed: bool
+) -> None:
+    lines = check(replace(config, ticket_trust=trust, credential_edits=allowed))
+    found = [line for line in lines if line.startswith("note: uplay.credential_edits")]
+    assert len(found) == (1 if allowed and trust != "enforce" else 0)
+
+
 def test_enforcing_names_the_issuers_that_have_a_key(config: Config) -> None:
     strict = replace(config, ticket_trust="enforce")
     [note] = trust_notes(strict)

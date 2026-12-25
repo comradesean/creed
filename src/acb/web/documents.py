@@ -110,6 +110,13 @@ def decimal_value(number: int) -> bytes:
     return _scalar("decimal", str(number))
 
 
+def done() -> bytes:
+    """For an edit of the profile. The overlay takes any number but 0 for success."""
+    root = Element("int")
+    root.text = "1"
+    return _document(root)
+
+
 def fault(name: str) -> bytes:
     """A refusal. `name` chooses the message; docs/mainfeu-map.md, 3.1, has those it knows."""
     root = Element("Fault")

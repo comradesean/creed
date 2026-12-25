@@ -7,9 +7,9 @@ how Uplay progress is bound to the account rather than to the console.
 the Python server, `src/acb/services/account.py` and `src/acb/storage/accounts.py`. So are the units, the
 rewards, the actions and the welcome page: `src/acb/services/rewards.py` and `src/acb/storage/units.py`. That
 was shown with simulated players only; what is said to be live or observed was seen with the Go server. The
-pages of the overlay (but not the buying of rewards, which [uplay.md](uplay.md#buying-a-reward) has) and the
-session token still describe the Go server, as do all settings called `ACB_...`: the Python server gets them in
-later steps.
+pages of the overlay and the session token still describe the Go server, as do all settings called `ACB_...`. What
+the Python server does there is in uplay.md, [Buying a reward](uplay.md#buying-a-reward) and
+[Editing the profile](uplay.md#editing-the-profile).
 
 [auth-model.md](auth-model.md) is the investigation that preceded this: it establishes the five state
 bytes, which assertions send the console to the link app, and what is fatal. This document records what
@@ -261,8 +261,7 @@ which player asks.
 A player without one is told the truth: only the identifier, and `exists` false. That sends the console to
 its sign-in screen. The Uplay overlay does the same: it stops at its login screen, asks for no token and never
 gets to its menu (seen with version 1.0 in RPCS3 on 2026-12-25). **That a player can sign in there with the Python
-server has not been shown.** Of the overlay's own pages the server does not save edits of the profile yet. If players
-get stuck there:
+server has not been shown.** If players get stuck there:
 
 ```toml
 [accounts]
@@ -294,13 +293,15 @@ That is what makes "when did I get these points, and what did I spend them on" a
 stored integer never could.
 
 An action is paid once and a reward bought once, each in one transaction with its row. What costs or pays
-nothing has no row, and neither has a reward that the owner gives with `grant reward`. Nothing can be bought yet: that is done in the overlay, which the Python server does not
-serve.
+nothing has no row, and neither has a reward that the owner gives with `grant reward`.
+Rewards are bought in the overlay, see [uplay.md](uplay.md#buying-a-reward).
 
 In the Go server, `MigrateProgressToAccount` moves older progress, which was kept by principal, onto the
 linked account.
 
 ## Profile editing over REST
+
+This is the Go server. For the Python server see [Editing the profile](uplay.md#editing-the-profile).
 
 The overlay's account pages became reachable once the bootstrap was restored, and they were live and
 broken — they POST to routes that only answered GET, so every submission 404'd with an empty body.

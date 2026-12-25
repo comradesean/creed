@@ -91,4 +91,9 @@ def check(config: Config) -> list[str]:
         return lines  # the error about the keys has told more
     note = _TRUST_NOTES[trust].format(issuers=", ".join(issuers), titles=", ".join(config.titles))
     lines.append(f'{NOTE}server.ticket_trust is "{trust}": {note}')
+    if config.credential_edits and trust is not Trust.ENFORCE:
+        lines.append(
+            f"{NOTE}uplay.credential_edits is true, so whoever logs in under a player's name can "
+            "take over the Ubisoft account that the player is signed in to"
+        )
     return lines

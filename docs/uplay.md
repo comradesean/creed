@@ -5,10 +5,10 @@ Everything established about the Uplay rewards path, including what turned out t
 **Which server this describes.** The calls of protocol `0x78`, the catalog and the storage are those of the
 Python server: `src/acb/services/rewards.py`, `src/acb/formats/catalog.py` and `src/acb/storage/units.py`. That
 was shown with simulated players only; what is said to be live or observed was seen with the Go server. Of the
-REST API it answers the menu, the history, the help, `GetSecureURL` and the purchase of a reward, in
-`src/acb/web/overlay_api.py`. The menu was compared with that of the Go server, and the real overlay opened with it
-(version 1.0 in RPCS3, 2026-12-25). A purchase was shown with simulated requests only. The overlay's files come
-from the folder `content` of `server.data`, by `src/acb/web/content.py`; it changes none of them and fetches
+REST API it answers the menu, the history, the help, `GetSecureURL`, the purchase of a reward and the edits of the
+profile, in `src/acb/web/overlay_api.py`. The menu was compared with that of the Go server, and the real overlay
+opened with it (version 1.0 in RPCS3, 2026-12-25). Purchases and edits were shown with simulated requests only. The
+overlay's files come from the folder `content` of `server.data`, by `src/acb/web/content.py`; it changes none of them and fetches
 nothing. All else about the REST API and the content still describes the Go server, as does everything called
 `ACB_...` or `internal/...`.
 
@@ -906,6 +906,61 @@ three names used here the page has none of their own, so it should show its gene
 | 503 | `Uplay: LspError` | the server was too busy, or the database failed |
 
 The log has `overlay.reward_bought`, `overlay.refused` with the reason, or `overlay.storage_failed`.
+
+### Editing the profile
+
+`POST XML/UplayUserId/Profile` with `UserProfileData` (`Field`, `Value`), and `POST XML/UplayUserId/UserInfos` with
+`KeyValuePair` (`Key`, `Value`). [mainfeu-map.md](mainfeu-map.md), 3.2, has the documents. Success is `<int>1</int>`,
+as the Go server answered: from the page's code, any text but `0` is success. **No edit from the real overlay has
+reached the Python server yet.**
+
+| Call | Field, in any case | Stored in `accounts` | Limit |
+|---|---|---|---|
+| `Profile` | `Quote` | `quote` | 25 characters |
+| `Profile` | `Avatar` | `avatar` | 1 to 4 digits, or `-1` |
+| `UserInfos` | `FirstName`, `LastName` | `first_name`, `last_name` | 64 characters |
+| `UserInfos` | `DateOfBirth` or `BirthDate` | `date_of_birth` | day-month-year, such as `03-02-1990` |
+| `UserInfos` | `Gender` | `gender` | one letter; the page sends `M` or `F` |
+| `UserInfos` | `OptInUbisoft`, `OptInThirdParty` | `opt_in`, `third_party_opt_in` | `true` or `false` |
+| `UserInfos` | `Email` | `email` | as in the sign-up form |
+| `UserInfos` | `Password` | `password`, as a hash | as in the sign-up form |
+
+From the bytecode of the page (`Main.feu` in Ubisoft's package):
+
+- **The quote and the two names come through `escape`**, and in the quote `<` and `>` are `&lt;` and `&gt;` before that. A
+  space is `%20`. When the page reads the menu it sends all three through `unescape`. So they are stored as they come,
+  as in the Go server, and go out the same way, also in `GetAccount`. The limits count what the player typed: the Go server
+  counted the escaped text, so a quote with a few spaces was too long for it.
+- The e-mail address comes only if it was changed, and the password only if one was typed. **The old password never
+  comes.**
+- The page puts the document together from texts and escapes neither of those two. A new password with `&` or `<` in it
+  makes a document that cannot be read, or another password. The first is refused.
+
+What the Python server does with a form:
+
+- It stores all of it or nothing, in one transaction in one call on the event loop.
+- A field that it does not know, or a date or a tick that it cannot read, is left out. The rest is stored, and the log
+  has `overlay.fields_left_out`.
+- **A new password or e-mail address needs `credential_edits = true`** under `[uplay]`, and an account that is not
+  locked. Otherwise the whole form is refused. The address that the account already has counts as no change.
+- A new password signs nobody out, as `accounts set-password` without `--sign-out`.
+- The hash is made on the thread of the request, so the server goes on meanwhile. After it everything is checked again:
+  the token, the account, which must be the same, and whether it is locked. At most two hashes are made at once, and one
+  for each account. Any more are refused at once.
+
+| Status | `FaultDesc` | Why |
+|---|---|---|
+| 400 | `Uplay: UseOfRestrictedWord` | the quote is too long |
+| 400 | `Uplay: InvalidParameter` | another value beyond its limit, a line end in a value, a malformed e-mail address, or a body that cannot be read |
+| 400 | `Uplay: PasswordWrongFormat` | no digit in the password, or nothing else |
+| 400 | `Uplay: PasswordWithinUsername` | the username is in the password |
+| 400 | `Uplay: EmailNotAvailable` | another account has the address |
+| 400 | `Uplay: NoPrivilege` | a new password or address without `credential_edits`, or for a locked account |
+| 403 | `Uplay: UbiAccountNotFound` | no valid token, no Ubisoft account, or another one since the form was sent |
+| 503 | `Uplay: LspError` | the server was too busy, too many passwords at once, or the database failed |
+
+The page has messages of its own for `UseOfRestrictedWord`, `PasswordWrongFormat`, `PasswordWithinUsername` and
+`EmailNotAvailable`. For the others it should show its general one.
 
 ### Older tables, and the catalog
 

@@ -2,12 +2,13 @@
 
 import logging
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 from consoles import Console, Lobby
 from server_log import caught
 
+from acb.formats.catalog import Catalog
 from acb.log import as_json
 from acb.messages import Moment
 from acb.messages.ubi_account import (
@@ -30,6 +31,7 @@ from acb.messages.ubi_account import (
     ValidateUsername,
     ValidateUsernameReply,
 )
+from acb.messages.uplay_win import GetUserToken, GetUserTokenReply
 from acb.rmc import (
     ErrorEnvelope,
     Protocol,
@@ -42,6 +44,7 @@ from acb.rmc import (
 from acb.services import Caller, Dispatcher, Session
 from acb.services.account import AccountService, NewAccounts, privacy_statement
 from acb.storage import StorageError
+from acb.web import OnLoop, OverlayApi, WebRequest
 
 NOT_FOUND = 0x80090004
 DENIED = 0x80010009
@@ -532,6 +535,43 @@ def test_a_password_must_not_hold_the_name(
 
 def test_there_is_no_list_of_countries(lobby: Lobby) -> None:
     assert lobby.host.ask(GetCountryList(unknown_text="en"), GetCountryListReply).countries == []
+
+
+def test_a_new_password_works_at_the_next_sign_in(lobby: Lobby) -> None:
+    """One that the player set in the overlay, whose text comes as UTF-8 in both cases."""
+
+    class Here(OnLoop):
+        def __init__(self) -> None:
+            pass
+
+        def call[T](self, work: Callable[[], T]) -> T:
+            return work()
+
+    create(lobby.host)
+    token = lobby.host.ask(GetUserToken(), GetUserTokenReply).token
+    api = OverlayApi(lobby.database, Catalog(), lobby.tokens, Here(), credential_edits=True)
+    path = "/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/XML/UplayUserId/"
+    body = (
+        "<ArrayOfKeyValuePair><KeyValuePair><Key>Password</Key><Value> été%201 </Value>"
+        "</KeyValuePair></ArrayOfKeyValuePair>"
+    )
+    request = WebRequest("POST", path + "UserInfos", {}, body.encode(), token)
+    assert api.answer(request).status == 200
+    assert not sign_in(lobby.guest, "testplayer1")
+    assert not sign_in(lobby.guest, "testplayer1", "été%201")
+    assert sign_in(lobby.guest, "testplayer1", " été%201 ")
+    assert account_of(lobby.guest).exists
+
+
+def test_the_sign_up_form_answers_as_before(lobby: Lobby) -> None:
+    """The codes of the game's messages, in their order."""
+    assert create(lobby.host, form("a@", "x", "a@")) == [0, 3, 2, 7]
+    password = ValidatePassword(password="testplayer1", username="testplayer1")
+    assert [each.code for each in lobby.host.ask(password, ValidatePasswordReply).problems] == [7]
+    # Only the form as a whole is told about the digits.
+    password = ValidatePassword(password="invented", username="testplayer1")
+    assert lobby.host.ask(password, ValidatePasswordReply).problems == []
+    assert create(lobby.host) == []
 
 
 # The privacy statement

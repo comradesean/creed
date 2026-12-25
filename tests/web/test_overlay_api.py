@@ -3,7 +3,9 @@
 import asyncio
 import itertools
 import logging
+import threading
 from collections.abc import Callable, Iterator
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,7 +18,7 @@ from server_log import caught
 from acb.formats.catalog import Catalog, CatalogAction, CatalogReward, load_catalog
 from acb.game import OverlayTokens, account_id
 from acb.log import label
-from acb.storage import Database, NewAccount, StorageError
+from acb.storage import Database, NewAccount, StorageError, hash_password
 from acb.web import (
     HttpListener,
     LoopBusy,
@@ -66,6 +68,23 @@ def purchase(code: str) -> bytes:
     ).encode()
 
 
+def edit(values: dict[str, str]) -> tuple[str, bytes]:
+    """The path and the body, which the page puts together from texts (docs/uplay.md, "Editing
+    the profile")."""
+    profile = values.keys() <= {"Quote", "Avatar"}
+    item, name = ("UserProfileData", "Field") if profile else ("KeyValuePair", "Key")
+    contracts = "http://schemas.datacontract.org/2004/07/Ubisoft.OBD.ProfileServicesFacade"
+    fields = "".join(
+        f"<{item}><{name}>{key}</{name}><Value>{value}</Value></{item}>"
+        for key, value in values.items()
+    )
+    body = (
+        f'<ArrayOf{item} xmlns="{contracts}.DataContracts" xmlns:i="http://tempuri.org">'
+        f"{fields}</ArrayOf{item}>"
+    )
+    return f"UplayUserId/{'Profile' if profile else 'UserInfos'}", body.encode()
+
+
 class Here(OnLoop):
     """Does the work at once, on the thread of the test."""
 
@@ -89,9 +108,15 @@ class Shop:
         self.principal = self.database.players.principal_for("testplayer1")
         self.token = self.tokens.give(1, self.principal)
 
-    def serve(self, catalog: Catalog) -> None:
+    def serve(
+        self, catalog: Catalog, *, credential_edits: bool = False, loop: OnLoop | None = None
+    ) -> None:
         self.api = OverlayApi(
-            self.database, catalog, self.tokens, self.loop, credential_edits=False
+            self.database,
+            catalog,
+            self.tokens,
+            loop or self.loop,
+            credential_edits=credential_edits,
         )
 
     def sign_up(self) -> int:
@@ -124,6 +149,15 @@ class Shop:
 
     def buy(self, code: str = "ACBREWARD02", path: str = BUY, token: str | None = None) -> Response:
         return self.ask(path, token, "POST", purchase(code))
+
+    def edit(self, token: str | None = None, /, **values: str) -> Response:
+        """Sends a quote or an avatar to the one call, and all else to the other."""
+        path, body = edit(values)
+        return self.ask(path, token, "POST", body)
+
+    def accounts(self) -> list[tuple[object, ...]]:
+        """All that an edit could change."""
+        return self.database._connection.execute("SELECT * FROM accounts").fetchall()
 
     def written(self) -> list[list[tuple[object, ...]]]:
         """All that a purchase could change."""
@@ -568,12 +602,9 @@ def test_a_database_that_fails_leaves_no_half_purchase(
 def test_a_purchase_that_was_too_late_never_charges(buyer: Shop) -> None:
     loop = asyncio.new_event_loop()
     try:
-        api = OverlayApi(
-            buyer.database, CATALOG, buyer.tokens, OnLoop(loop, 0.01), credential_edits=False
-        )
-        request = WebRequest("POST", BASE + BUY, {}, purchase("ACBREWARD02"), buyer.token)
+        buyer.serve(CATALOG, loop=OnLoop(loop, 0.01))
         before = buyer.written()
-        assert api.answer(request) == refusal("LspError", 503)  # as nobody runs the loop
+        assert buyer.buy() == refusal("LspError", 503)  # as nobody runs the loop
         loop.run_until_complete(asyncio.sleep(0.01))
         assert buyer.written() == before
     finally:
@@ -595,6 +626,434 @@ def test_refusals_do_not_hide_a_purchase(buyer: Shop, caplog: pytest.LogCaptureF
     assert sorted(left_out, key=lambda each: str(each["kind"])) == [
         {"kind": "overlay.refused", "count": 5},
         {"kind": "overlay.reward_bought", "count": 3},
+    ]
+
+
+# Editing the profile
+
+DONE = b"<?xml version='1.0' encoding='utf-8'?>\n<int>1</int>"
+
+
+@pytest.fixture
+def editor(shop: Shop) -> Shop:
+    """The same player on a server with `credential_edits`, and a second with an account."""
+    shop.serve(CATALOG, credential_edits=True)
+    second = shop.database.players.principal_for("testplayer2")
+    other = NewAccount("testplayer2", "player2@example.com", "invented2")
+    shop.database.accounts.create(other, second)
+    return shop
+
+
+def lock(shop: Shop) -> None:
+    shop.database._connection.execute("UPDATE accounts SET password = NULL WHERE account = 1")
+
+
+def signs_in(shop: Shop, password: str) -> bool:
+    return shop.database.accounts.sign_in("testplayer1", password, shop.principal) is not None
+
+
+@pytest.mark.parametrize(
+    ("name", "sent", "path", "shown"),
+    [
+        ("Quote", "Requiescat%20in%20pace", 'Profile/UserProfileData[Field="quote"]/Value', None),
+        ("Avatar", "12", 'Profile/UserProfileData[Field="avatar"]/Value', None),
+        ("FirstName", "Zo%C3%A9", "FirstName", None),
+        ("LastName", "O%27Test", "LastName", None),
+        ("DateOfBirth", "03-02-1990", "BirthDate", "1990-02-03T00:00:00"),
+        ("BirthDate", "4-2-1990", "BirthDate", "1990-02-04T00:00:00"),
+        ("Gender", "F", "Gender", None),
+        ("OptInUbisoft", "false", "OptInUbisoft", None),
+        ("OptInThirdParty", "true", "OptInThirdParty", None),
+        ("Email", "player3@example.com", "Email", None),
+    ],
+)
+def test_an_edit_is_shown_in_the_next_menu(
+    editor: Shop,
+    caplog: pytest.LogCaptureFixture,
+    name: str,
+    sent: str,
+    path: str,
+    shown: str | None,
+) -> None:
+    before = editor.accounts()
+    answer = editor.edit(**{name: sent})
+    assert (answer.status, answer.body) == (200, DONE)
+    assert answer.headers["Content-Type"] == "text/xml; charset=utf-8"
+    assert fields(editor.document(), f"User/{path}") == [shown or sent]
+    assert editor.accounts()[0] != before[0]
+    assert editor.accounts()[1:] == before[1:]
+    column = {
+        "FirstName": "first_name",
+        "LastName": "last_name",
+        "DateOfBirth": "date_of_birth",
+        "BirthDate": "date_of_birth",
+        "OptInUbisoft": "opt_in",
+        "OptInThirdParty": "third_party_opt_in",
+    }.get(name, name.lower())
+    [changed] = [each for each in caught(caplog) if each.name != "overlay.opened"]
+    kind = "credentials" if name == "Email" else "profile"
+    assert (changed.name, dict(changed.fields)) == (
+        f"overlay.{kind}_changed",
+        {"token_label": label(editor.token), "fields": (column,), "account": 1},
+    )
+
+
+def test_a_form_is_stored_as_a_whole(editor: Shop, caplog: pytest.LogCaptureFixture) -> None:
+    answer = editor.edit(FirstName="Ana", LastName="", Email="player3@example.com", Password="new1")
+    assert answer.body == DONE
+    account = editor.database.accounts.of_player(editor.principal)
+    assert account is not None
+    assert (account.first_name, account.last_name, account.email) == (
+        "Ana",
+        "",
+        "player3@example.com",
+    )
+    assert signs_in(editor, "new1")
+    assert [(event.name, event.fields["fields"]) for event in caught(caplog)] == [
+        ("overlay.profile_changed", ("first_name", "last_name")),
+        ("overlay.credentials_changed", ("email", "password")),
+    ]
+    levels = [record.levelname for record in caplog.records]
+    assert levels == ["INFO", "WARNING"]
+
+
+@pytest.mark.parametrize(
+    ("values", "status", "name", "reason"),
+    [
+        ({"Quote": "Secret" * 5, "Avatar": "1"}, 400, "UseOfRestrictedWord", "a text is too long"),
+        ({"Avatar": "Secret", "Quote": "x"}, 400, "InvalidParameter", "a value is not of its kind"),
+        (
+            {"FirstName": "Secret", "Email": " Player2@Example.com"},
+            400,
+            "EmailNotAvailable",
+            "the e-mail address of another account",
+        ),
+        (
+            {"FirstName": "Secret", "Email": "player2@example.com", "Password": "invented3"},
+            400,
+            "EmailNotAvailable",
+            "the e-mail address of another account",
+        ),
+        (
+            {"FirstName": "Secret", "Email": "Secret"},
+            400,
+            "InvalidParameter",
+            "no e-mail address",
+        ),
+        (
+            {"FirstName": "Secret", "Password": "Secret"},
+            400,
+            "PasswordWrongFormat",
+            "a password against the rules",
+        ),
+        (
+            {"FirstName": "Secret", "Password": ""},
+            400,
+            "PasswordWrongFormat",
+            "a password against the rules",
+        ),
+        (
+            {"FirstName": "Secret", "Password": "my-TestPlayer1"},
+            400,
+            "PasswordWithinUsername",
+            "a password against the rules",
+        ),
+        ({"FirstName": "<Secret>"}, 400, "InvalidParameter", "it is no XML that can be read"),
+    ],
+)
+def test_a_refused_field_stores_nothing(
+    editor: Shop,
+    caplog: pytest.LogCaptureFixture,
+    values: dict[str, str],
+    status: int,
+    name: str,
+    reason: str,
+) -> None:
+    before = editor.accounts()
+    assert editor.edit(**values) == refusal(name, status)
+    assert editor.accounts() == before
+    call = "Profile" if "Avatar" in values else "UserInfos"
+    [refused] = caught(caplog)
+    assert (refused.name, dict(refused.fields)) == (
+        "overlay.refused",
+        {"token_label": label(editor.token), "call": call, "reason": reason},
+    )
+
+
+@pytest.mark.parametrize("case", ["no token", "ended token", "other player", "no account", "busy"])
+@pytest.mark.parametrize("values", [{"Quote": "x"}, {"Password": "invented3"}], ids=["one", "two"])
+def test_an_edit_of_who_is_not_known_stores_nothing(
+    editor: Shop, case: str, values: dict[str, str]
+) -> None:
+    path, body = edit(values)
+    token, expected = editor.token, refusal("UbiAccountNotFound", 403)
+    match case:
+        case "no token":
+            token = ""
+        case "ended token":
+            editor.tokens.end(1)
+        case "other player":
+            path = path.replace("UplayUserId", account_id(editor.principal + 1))
+        case "no account":
+            editor.database._connection.execute("DELETE FROM account_links")
+        case "busy":
+            editor.loop.busy = True
+            expected = refusal("LspError", 503)
+    before = editor.accounts()
+    assert editor.ask(path, token, "POST", body) == expected
+    assert editor.accounts() == before
+
+
+@pytest.mark.parametrize("field", ["Password", "Email"])
+def test_credentials_are_refused_by_default(
+    shop: Shop, caplog: pytest.LogCaptureFixture, field: str
+) -> None:
+    before = shop.accounts()
+    value = {"Password": "invented3", "Email": "player3@example.com"}[field]
+    assert shop.edit(FirstName="Ana", **{field: value}) == refusal("NoPrivilege", 400)
+    assert shop.accounts() == before
+    [refused] = caught(caplog)
+    assert refused.fields["reason"] == "uplay.credential_edits is false"
+
+
+@pytest.mark.parametrize("field", ["Password", "Email"])
+def test_a_locked_account_stays_locked(
+    editor: Shop, caplog: pytest.LogCaptureFixture, field: str
+) -> None:
+    lock(editor)
+    before = editor.accounts()
+    value = {"Password": "invented3", "Email": "player3@example.com"}[field]
+    assert editor.edit(FirstName="Ana", **{field: value}) == refusal("NoPrivilege", 400)
+    assert editor.accounts() == before
+    [refused] = caught(caplog)
+    assert refused.fields["reason"] == "the account is locked"
+    assert editor.edit(FirstName="Ana").body == DONE
+    [account] = [each for each in editor.database.accounts.all() if each.account == 1]
+    assert (account.first_name, account.locked) == ("Ana", True)
+
+
+def test_the_own_address_is_no_change(shop: Shop, caplog: pytest.LogCaptureFixture) -> None:
+    lock(shop)
+    before = shop.accounts()
+    assert shop.edit(Email=" PLAYER1@example.com").body == DONE
+    assert shop.accounts() == before
+    assert not caught(caplog)
+    assert shop.edit(Email="player1@example.com", FirstName="Ana").body == DONE
+    [changed] = caught(caplog)
+    assert (changed.name, changed.fields["fields"]) == ("overlay.profile_changed", ("first_name",))
+
+
+def test_unknown_fields_are_left_out_and_named(
+    shop: Shop, caplog: pytest.LogCaptureFixture
+) -> None:
+    long = "a" * 50
+    answer = shop.edit(
+        FirstName="Ana", DateOfBirth="Secret", OldPassword="Secret", **{long: "Secret", "é": ""}
+    )
+    assert answer.body == DONE
+    changed, left_out = caught(caplog)
+    assert changed.fields["fields"] == ("first_name",)
+    assert (left_out.name, dict(left_out.fields)) == (
+        "overlay.fields_left_out",
+        {
+            "token_label": label(shop.token),
+            "fields": ("dateofbirth", "oldpassword", "a" * 40, "?"),
+            "count": 4,
+            "account": 1,
+        },
+    )
+    caplog.clear()
+    assert shop.edit(**{f"x{number}": "" for number in range(1000)}).body == DONE
+    [left_out] = caught(caplog)
+    assert left_out.fields["fields"] == tuple(f"x{number}" for number in range(10))
+    assert left_out.fields["count"] == 1000
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Quote", "Avatar", "FirstName", "LastName", "DateOfBirth", "Gender", "OptInUbisoft"]
+    + ["OptInThirdParty", "Email", "Password", "Unknown"],
+)
+def test_no_value_is_logged(editor: Shop, caplog: pytest.LogCaptureFixture, name: str) -> None:
+    marker = "Marker7@example.com"
+    for allowed in True, False:
+        editor.serve(CATALOG, credential_edits=allowed)
+        for value in marker, marker * 5, f"{marker}\n{marker}", f"<{marker}":
+            editor.edit(**{name: value})
+    assert caught(caplog)
+    for record in caplog.records:
+        shown = record.getMessage() + repr(getattr(record.msg, "fields", ""))
+        assert "Marker7" not in shown
+
+
+def test_an_edit_that_the_database_does_not_take_is_refused(
+    editor: Shop, caplog: pytest.LogCaptureFixture
+) -> None:
+    connection = editor.database._connection
+    connection.execute(
+        "CREATE TRIGGER broken AFTER UPDATE ON accounts BEGIN SELECT RAISE(ABORT, 'invented'); END"
+    )
+    before = editor.accounts()
+    assert editor.edit(Email="player3@example.com", Password="new1") == refusal("LspError", 503)
+    assert editor.accounts() == before
+    [failed] = caught(caplog)
+    assert (failed.name, dict(failed.fields)) == (
+        "overlay.storage_failed",
+        {"call": "UserInfos", "reason": "invented"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("meanwhile", "expected"),
+    [
+        ("token ended", refusal("UbiAccountNotFound", 403)),
+        ("signed out", refusal("UbiAccountNotFound", 403)),
+        ("other account", refusal("UbiAccountNotFound", 403)),
+        ("locked", refusal("NoPrivilege", 400)),
+        ("address taken", refusal("EmailNotAvailable", 400)),
+        ("busy", refusal("LspError", 503)),
+        ("nothing", Response(200, DONE, refusal("").headers)),
+    ],
+)
+def test_all_is_checked_again_after_the_hash(
+    editor: Shop, monkeypatch: pytest.MonkeyPatch, meanwhile: str, expected: Response
+) -> None:
+    execute = editor.database._connection.execute
+    before: list[tuple[object, ...]] = []
+
+    def hashing(password: str) -> str:
+        match meanwhile:
+            case "token ended":
+                editor.tokens.end(1)
+            case "signed out":
+                execute("DELETE FROM account_links WHERE account = 1")
+            case "other account":
+                execute("UPDATE account_links SET account = 2")
+            case "locked":
+                lock(editor)
+            case "address taken":
+                execute("UPDATE accounts SET email_key = 'player3@example.com' WHERE account = 2")
+            case "busy":
+                editor.loop.busy = True
+        before[:] = editor.accounts()
+        return hash_password(password)
+
+    monkeypatch.setattr("acb.web.overlay_api.hash_password", hashing)
+    assert editor.edit(Email="player3@example.com", Password="new1") == expected
+    assert (editor.accounts() == before) == (meanwhile != "nothing")
+
+
+def test_only_so_many_passwords_are_hashed_at_once(
+    editor: Shop, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """From within one hash come the requests that would need another at the same time."""
+    accounts, players = editor.database.accounts, editor.database.players
+    third = players.principal_for("testplayer3")
+    accounts.create(NewAccount("testplayer3", "player3@example.com", "invented3"), third)
+    tokens = [
+        editor.token,
+        editor.tokens.give(2, players.principal_for("testplayer2")),
+        editor.tokens.give(3, third),
+    ]
+    inside: list[int] = []
+
+    def nested(password: str) -> str:
+        # The second account gets its turn, and the third none while two are at it.
+        monkeypatch.setattr("acb.web.overlay_api.hash_password", innermost)
+        same = editor.edit(tokens[0], Password="again1")
+        other = editor.edit(tokens[1], Password="again1")
+        inside.extend((same.status, other.status, editor.edit(tokens[0], FirstName="A").status))
+        return hash_password(password)
+
+    def innermost(password: str) -> str:
+        inside.append(editor.edit(tokens[2], Password="again1").status)
+        return hash_password(password)
+
+    monkeypatch.setattr("acb.web.overlay_api.hash_password", nested)
+    assert editor.edit(Password="again2").status == 200
+    assert inside == [503, 503, 200, 200]
+    reasons = {event.fields["reason"] for event in caught(caplog, "overlay.refused")}
+    assert reasons == {"too many new passwords at once"}
+    monkeypatch.undo()
+    monkeypatch.setattr("acb.storage.passwords._LOG_N", 4)
+    assert editor.edit(tokens[2], Password="again3").status == 200  # all places are free again
+
+
+def test_a_failed_hash_gives_its_place_back(editor: Shop, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fails(password: str) -> str:
+        raise MemoryError
+
+    with monkeypatch.context() as patch:
+        patch.setattr("acb.web.overlay_api.hash_password", fails)
+        with pytest.raises(MemoryError):
+            editor.edit(Password="new1")
+    assert editor.edit(Password="new1").body == DONE
+
+
+def test_hashing_does_not_hold_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("acb.storage.passwords._LOG_N", 4)
+    begun, go_on = threading.Event(), threading.Event()
+
+    def slowly(password: str) -> str:
+        begun.set()
+        assert go_on.wait(10)
+        return hash_password(password)
+
+    monkeypatch.setattr("acb.web.overlay_api.hash_password", slowly)
+
+    async def test() -> None:
+        shop = Shop()
+        with closing(shop.database):
+            shop.sign_up()
+            loop = OnLoop(asyncio.get_running_loop())
+            shop.serve(CATALOG, credential_edits=True, loop=loop)
+            change = asyncio.create_task(asyncio.to_thread(shop.edit, Password="new1"))
+            try:
+                assert await asyncio.to_thread(begun.wait, 5)
+                menu = await asyncio.wait_for(asyncio.to_thread(shop.ask, MENU), 5)
+                assert menu.status == 200
+                assert not change.done()
+            finally:
+                go_on.set()
+            assert (await change).body == DONE
+            assert signs_in(shop, "new1")
+
+    asyncio.run(test())
+
+
+def test_an_edit_that_was_too_late_is_never_stored(shop: Shop) -> None:
+    loop = asyncio.new_event_loop()
+    try:
+        shop.serve(CATALOG, loop=OnLoop(loop, 0.01))
+        before = shop.accounts()
+        assert shop.edit(Quote="late") == refusal("LspError", 503)  # as nobody runs the loop
+        loop.run_until_complete(asyncio.sleep(0.01))
+        assert shop.accounts() == before
+    finally:
+        loop.close()
+
+
+def test_a_change_of_the_password_signs_nobody_out(editor: Shop) -> None:
+    second = editor.database.players.principal_for("testplayer2")
+    editor.database.accounts.sign_in("testplayer1", "invented1", second)
+    signed_in = editor.database.accounts.signed_in(1)
+    assert len(signed_in) == 2
+    assert editor.edit(Password="new1").body == DONE
+    assert editor.database.accounts.signed_in(1) == signed_in
+
+
+def test_many_edits_leave_few_events_and_their_number(
+    editor: Shop, caplog: pytest.LogCaptureFixture
+) -> None:
+    for number in range(22):
+        editor.edit(FirstName=str(number), Email=f"player{number + 3}@example.com", Other="")
+    kinds = "overlay.credentials_changed", "overlay.fields_left_out", "overlay.profile_changed"
+    for kind in kinds:
+        assert len(caught(caplog, kind)) == 20
+    close_overlay_events()
+    left_out = [dict(event.fields) for event in caught(caplog, "overlay.events_left_out")]
+    assert sorted(left_out, key=lambda each: str(each["kind"])) == [
+        {"kind": kind, "count": 2} for kind in kinds
     ]
 
 
@@ -630,8 +1089,9 @@ def test_a_secure_url_is_the_url(shop: Shop, path: str) -> None:
         ("GET", "UplayUserId/Rewards/PS3"),
         ("POST", "UplayUserId/Rewards"),
         ("POST", "Secret/Rewards/PS3"),
-        ("POST", "UplayUserId/Profile"),
-        ("POST", "UplayUserId/UserInfos"),
+        ("GET", "UplayUserId/Profile"),
+        ("POST", "UplayUserId/UserInfos/Secret"),
+        ("POST", "Secret/Profile"),
     ],
 )
 def test_an_unknown_call_is_404_without_its_path_in_the_log(

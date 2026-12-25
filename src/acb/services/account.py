@@ -49,12 +49,15 @@ from acb.services.dispatcher import (
 from acb.services.wire_text import to_wire
 from acb.storage import (
     Account,
+    AccountProblem,
     Database,
     EmailTaken,
     NameTaken,
     NewAccount,
     StorageError,
-    spelling_key,
+    email_problems,
+    name_problems,
+    password_problems,
 )
 
 _log = EventLog("account")
@@ -66,19 +69,26 @@ _ACCOUNT_NOT_FOUND = 0x80090004
 #: The codes of a `UbiAccountProblem`.
 _NAME_FORMAT = 0
 _FAILED = 1  # the screen has no message for it, and shows a general one
-PASSWORD_FORMAT = 2
+_PASSWORD_FORMAT = 2
 _EMAIL_FORMAT = 3
-NAME_IN_PASSWORD = 7
+_NAME_IN_PASSWORD = 7
 _NAME_TAKEN = 8
 _EMAIL_TAKEN = 10
+
+_CODES = {
+    AccountProblem.NAME_FORMAT: _NAME_FORMAT,
+    AccountProblem.PASSWORD_FORMAT: _PASSWORD_FORMAT,
+    AccountProblem.EMAIL_FORMAT: _EMAIL_FORMAT,
+    AccountProblem.NAME_IN_PASSWORD: _NAME_IN_PASSWORD,
+}
 
 # The client reads only the code. These are the names of its messages.
 _DESCRIPTIONS = {
     _NAME_FORMAT: "IGA_Creation_UsernameFormat",
     _FAILED: "InvalidParameter",
-    PASSWORD_FORMAT: "PasswordWrongFormat",
+    _PASSWORD_FORMAT: "PasswordWrongFormat",
     _EMAIL_FORMAT: "EmailWrongFormat",
-    NAME_IN_PASSWORD: "PasswordWithinUsername",
+    _NAME_IN_PASSWORD: "PasswordWithinUsername",
     _NAME_TAKEN: "UsernameNotAvailable",
     _EMAIL_TAKEN: "EmailNotAvailable",
 }
@@ -365,8 +375,8 @@ class AccountService(Service):
     def validate_password(self, request: ValidatePassword, caller: Caller) -> ValidatePasswordReply:
         """Only whether it holds the name, as in the Go server. The screen checks the rest."""
         password, username = _from_wire(request.password), _from_wire(request.username)
-        problems = _problems(NAME_IN_PASSWORD) if _holds(password, username) else []
-        return ValidatePasswordReply(problems=problems)
+        held = AccountProblem.NAME_IN_PASSWORD in password_problems(password, username)
+        return ValidatePasswordReply(problems=_problems(_NAME_IN_PASSWORD) if held else [])
 
     @handles(ValidateEmail)
     def validate_email(self, request: ValidateEmail, caller: Caller) -> ValidateEmailReply:
@@ -378,34 +388,9 @@ class AccountService(Service):
         return GetCountryListReply()
 
 
-def password_problems(password: str, username: str) -> list[int]:
-    """The codes of what is wrong with a password for the account of this name."""
-    codes = []
-    digits = sum(each in "0123456789" for each in password)
-    if digits in (0, len(password)):
-        codes.append(PASSWORD_FORMAT)
-    if _holds(password, username):
-        codes.append(NAME_IN_PASSWORD)
-    return codes
-
-
-def _holds(password: str, username: str) -> bool:
-    name = spelling_key(username)
-    return bool(name) and name in spelling_key(password)
-
-
 def _form_problems(new: NewAccount) -> list[int]:
-    """The rules of the game's own form, and some more. A name with something invisible in it would
-    look like that of another account. One with an `@`, in any spelling, could be the e-mail address
-    of another, which goes first in a sign-in."""
-    codes = []
-    name = new.username
-    if not 3 <= len(name.encode()) <= 15 or not name.isprintable() or "@" in spelling_key(name):
-        codes.append(_NAME_FORMAT)
-    at, dot = new.email.rfind("@"), new.email.rfind(".")
-    if len(new.email) < 5 or at < 1 or dot < 4 or dot < at or not new.email.isprintable():
-        codes.append(_EMAIL_FORMAT)
-    return codes + password_problems(new.password, new.username)
+    found = name_problems(new.username) + email_problems(new.email)
+    return [_CODES[each] for each in found + password_problems(new.password, new.username)]
 
 
 def _reported(account: Account, caller: Caller) -> UbiAccount:

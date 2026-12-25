@@ -87,9 +87,18 @@ with the new password.
 
 - **It takes effect at once,** unlike `release`. Until a player signs in again, what they do in the game earns no
   units, and they have no rewards. The account keeps what it has.
-- **They need the game's own sign-in screen,** and that it works without the Uplay overlay has not been shown yet.
+- **They need the game's own sign-in screen.** On 2026-12-25 the Uplay overlay stopped at its login screen with this
+  server when the player had no account. Nobody signed in there, so that it works has not been shown yet.
 - With `sign_in_screen = false` under `[accounts]` in `acb.toml` the option is refused: the game would be told that
   everybody has an account, and never ask.
+
+### In the Uplay overlay
+
+Players can set a new password and another e-mail address there themselves, if `credential_edits = true` stands under
+`[uplay]` in `acb.toml`. It is false by default, as the overlay does not ask for the old password: whoever is in the
+game under a player's online ID could take over the account. A locked account cannot be changed there in any case. As
+with `set-password`, a new password signs nobody out. The log has `overlay.credentials_changed`. That was shown with
+simulated requests only; what the overlay sends is known from the page's code and the Go server's logs.
 
 ## A player changed their online ID
 

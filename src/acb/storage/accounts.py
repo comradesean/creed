@@ -5,6 +5,7 @@ An account is not a player: several may use one, and each uses one at a time.
 
 import time
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from typing import Any
 
@@ -77,6 +78,11 @@ class Account:
 _NAMES = tuple(each.name for each in fields(Account))
 # `locked` is no column.
 _FIELDS = ", ".join(_NAMES[:-1]) + ", password IS NULL"
+# They become a part of a statement.
+_EDITABLE = frozenset(
+    ("email", "first_name", "last_name", "gender", "date_of_birth", "avatar", "quote")
+    + ("opt_in", "third_party_opt_in")
+)
 
 
 def spelling_key(text: str) -> str:
@@ -188,6 +194,37 @@ class Accounts:
             if sign_out:
                 self._connection.execute("DELETE FROM account_links WHERE account = ?", (account,))
         return players
+
+    def edit(
+        self,
+        account: int,
+        changes: Mapping[str, str | int | bool],
+        password_record: str | None = None,
+    ) -> None:
+        """Stores all of it or nothing. `changes` has names of `Account`, and `password_record` is
+        what `hash_password` made; it unlocks a locked account.
+
+        Raises `EmailTaken`. An e-mail address in another spelling is no other address.
+        """
+        if unknown := changes.keys() - _EDITABLE:
+            raise ValueError(f"cannot be edited: {', '.join(sorted(unknown))}")
+        values = dict(changes)
+        if password_record is not None:
+            values["password"] = password_record
+        if not values:
+            return
+        with self._connection.transaction():
+            if "email" in values:
+                email = str(values["email"])
+                owner = self.by_email(email)
+                if owner is not None and owner.account != account:
+                    raise EmailTaken
+                values["email_key"] = spelling_key(email)
+            values["updated"] = int(time.time())
+            columns = ", ".join(f"{name} = ?" for name in values)
+            self._connection.execute(
+                f"UPDATE accounts SET {columns} WHERE account = ?", (*values.values(), account)
+            )
 
     def signed_in(self, account: int) -> list[tuple[int, str]]:
         """The number and the name of each player who is signed in to the account."""

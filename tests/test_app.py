@@ -1711,6 +1711,38 @@ def test_twenty_purchases_at_once_charge_once(shop: Config) -> None:
     assert bought(shop) == ([-20, 30], [OwnedReward("ACBREWARD02", "PS3")])
 
 
+@pytest.mark.parametrize("allowed", [False, True])
+def test_the_setting_lets_a_player_change_the_password(config: Config, allowed: bool) -> None:
+    quote = (
+        b"<ArrayOfUserProfileData><UserProfileData><Field>Quote</Field><Value>Invented</Value>"
+        b"</UserProfileData></ArrayOfUserProfileData>"
+    )
+    password = (
+        b"<ArrayOfKeyValuePair><KeyValuePair><Key>Password</Key><Value>invented3</Value>"
+        b"</KeyValuePair></ArrayOfKeyValuePair>"
+    )
+
+    async def test() -> None:
+        changed = replace(config, credential_edits=allowed)
+        async with App(changed) as server, console(server, "testplayer1") as player:
+            headers = {"Token": await token_of_new_account(player)}
+            for call, body, expected in (
+                ("Profile", quote, 200),
+                ("UserInfos", password, 200 if allowed else 400),
+            ):
+                target = f"{SERVICE}/{call}"
+                status, _ = await asyncio.to_thread(fetch, server.http_port, target, headers, body)
+                assert status == expected
+
+    run(test)
+    with closing(Database(config.data / "acb.sqlite")) as database:
+        [account] = database.accounts.all()
+        assert account.quote == "Invented"
+        [(principal, _)] = database.accounts.signed_in(1)
+        found = database.accounts.sign_in("testplayer1", "invented3", principal)
+        assert (found is not None) == allowed
+
+
 def test_an_ended_token_buys_nothing(shop: Config) -> None:
     async def test() -> None:
         async with App(shop) as server, console(server, "testplayer1") as player:

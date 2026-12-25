@@ -1,5 +1,11 @@
 """What the server keeps between runs, in one SQLite database."""
 
+from acb.storage.account_rules import (
+    AccountProblem,
+    email_problems,
+    name_problems,
+    password_problems,
+)
 from acb.storage.accounts import (
     Account,
     Accounts,
@@ -20,6 +26,7 @@ from acb.storage.units import LedgerEntry, OwnedReward, Purchase, Units
 __all__ = [
     "FIRST_PRINCIPAL",
     "Account",
+    "AccountProblem",
     "Accounts",
     "ChallengeRank",
     "Database",
@@ -39,8 +46,11 @@ __all__ = [
     "StorageError",
     "Units",
     "board_columns",
+    "email_problems",
     "hash_password",
+    "name_problems",
     "password_matches",
+    "password_problems",
     "spelling_key",
     "try_database",
 ]

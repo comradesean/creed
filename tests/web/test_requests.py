@@ -4,10 +4,11 @@ import contextlib
 import itertools
 import string
 import tracemalloc
+from xml.etree.ElementTree import Element, SubElement, tostring
 
 import pytest
 
-from acb.web.requests import BadRequest, read_fields, read_value
+from acb.web.requests import BadRequest, Edit, read_edit, read_fields, read_value
 
 SECRET = "Invented-Secret"
 
@@ -189,3 +190,126 @@ def test_no_shape_of_a_body_is_too_much() -> None:
     many = b"<r>" + b"<a/>" * (LIMIT // 4) + b"</r>"
     assert read_value(many, "rewardCode") is None
     assert read_fields(many, "KeyValuePair", "Key", "Value") == {}
+
+
+# The edits of the profile
+
+
+def edit_of(call: str, *values: tuple[str, str]) -> Edit:
+    item, name, value = {
+        "Profile": ("UserProfileData", "Field", "Value"),
+        "UserInfos": ("KeyValuePair", "Key", "Value"),
+    }[call]
+    root = Element(f"ArrayOf{item}")
+    for key, text in values:
+        entry = SubElement(root, item)
+        SubElement(entry, name).text = key
+        SubElement(entry, value).text = text
+    return read_edit(tostring(root), call)
+
+
+def packed(year: int, month: int, day: int) -> int:
+    return year << 26 | month << 22 | day << 17
+
+
+@pytest.mark.parametrize(
+    ("call", "name", "text", "column", "value"),
+    [
+        ("Profile", "Quote", "Nothing%20is%20true", "quote", "Nothing%20is%20true"),
+        ("Profile", "quote", "", "quote", ""),
+        ("Profile", "QUOTE", "é" * 25, "quote", "é" * 25),
+        ("Profile", "Quote", "%C3%A9" * 25, "quote", "%C3%A9" * 25),
+        ("Profile", "Quote", "%26lt%3B" * 25, "quote", "%26lt%3B" * 25),  # each a `<`
+        ("Profile", "Quote", "\U0001f600" * 25, "quote", "\U0001f600" * 25),
+        ("Profile", "Quote", "100%", "quote", "100%"),
+        ("Profile", "Avatar", "9", "avatar", "9"),
+        ("Profile", "Avatar", "1234", "avatar", "1234"),
+        ("Profile", "Avatar", "-1", "avatar", "-1"),
+        ("UserInfos", "FirstName", "Zo%C3%A9", "first_name", "Zo%C3%A9"),
+        ("UserInfos", "FirstName", "a" * 64, "first_name", "a" * 64),
+        ("UserInfos", "LastName", "", "last_name", ""),
+        ("UserInfos", "Gender", "F", "gender", "F"),
+        ("UserInfos", "DateOfBirth", "03-02-1990", "date_of_birth", packed(1990, 2, 3)),
+        ("UserInfos", "BirthDate", "29-2-2000", "date_of_birth", packed(2000, 2, 29)),
+        ("UserInfos", "OptInUbisoft", "true", "opt_in", True),
+        ("UserInfos", "OptInUbisoft", "False", "opt_in", False),
+        ("UserInfos", "OptInThirdParty", "true", "third_party_opt_in", True),
+        ("UserInfos", "Email", " player1@example.com ", "email", "player1@example.com"),
+    ],
+)
+def test_an_edit_is_read(call: str, name: str, text: str, column: str, value: object) -> None:
+    edit = edit_of(call, (name, text))
+    assert (dict(edit.changes), edit.password, edit.left_out) == ({column: value}, None, ())
+    assert text == "" or text not in repr(edit)
+
+
+def test_a_new_password_is_read_as_it_is() -> None:
+    edit = edit_of("UserInfos", ("PassWord", " Secret%201 "))
+    assert (dict(edit.changes), edit.password) == ({}, " Secret%201 ")
+    assert "Secret" not in repr(edit)
+
+
+@pytest.mark.parametrize(
+    ("call", "name", "text", "fault"),
+    [
+        ("Profile", "Quote", "a" * 26, "UseOfRestrictedWord"),
+        ("Profile", "Quote", "%20" * 26, "UseOfRestrictedWord"),
+        ("Profile", "Quote", "a\nb", "InvalidParameter"),
+        ("Profile", "Quote", "a%0Ab", "InvalidParameter"),
+        ("Profile", "Quote", "a%0db", "InvalidParameter"),
+        ("Profile", "Quote", "a\u2028b", "InvalidParameter"),
+        ("Profile", "Quote", "a%00b", "InvalidParameter"),
+        ("Profile", "Quote", "a%EF%BF%BFb", "InvalidParameter"),
+        ("Profile", "Avatar", "", "InvalidParameter"),
+        ("Profile", "Avatar", "12345", "InvalidParameter"),
+        ("Profile", "Avatar", "-2", "InvalidParameter"),
+        ("Profile", "Avatar", "²", "InvalidParameter"),
+        ("Profile", "Avatar", "9\n", "InvalidParameter"),
+        ("UserInfos", "FirstName", "a" * 65, "InvalidParameter"),
+        ("UserInfos", "LastName", "%C3%A9" * 65, "InvalidParameter"),
+        ("UserInfos", "LastName", "a\nb", "InvalidParameter"),
+        ("UserInfos", "Gender", "MF", "InvalidParameter"),
+        ("UserInfos", "Gender", "", "InvalidParameter"),
+        ("UserInfos", "Gender", "1", "InvalidParameter"),
+        ("UserInfos", "Password", "invented1\n", "InvalidParameter"),
+    ],
+)
+def test_an_edit_beyond_the_limits_is_refused(call: str, name: str, text: str, fault: str) -> None:
+    with pytest.raises(BadRequest) as caught:
+        edit_of(call, (name, text))
+    assert caught.value.fault == fault
+    assert text == "" or text not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("call", "name", "text"),
+    [
+        ("UserInfos", "DateOfBirth", "--"),
+        ("UserInfos", "DateOfBirth", "31-02-1990"),
+        ("UserInfos", "DateOfBirth", "1990-02-03"),
+        ("UserInfos", "DateOfBirth", "03-02-0000"),
+        ("UserInfos", "DateOfBirth", "\u0663-02-1990"),
+        ("UserInfos", "OptInUbisoft", "maybe"),
+        ("UserInfos", "OptInThirdParty", ""),
+        ("UserInfos", "Timezone", "0"),
+        ("UserInfos", "Quote", "x"),
+        ("Profile", "Password", "invented1"),
+        ("Profile", "Email", "player1@example.com"),
+    ],
+)
+def test_what_cannot_be_stored_is_left_out(call: str, name: str, text: str) -> None:
+    known = {"Profile": ("Avatar", "9"), "UserInfos": ("Gender", "M")}[call]
+    edit = edit_of(call, (name, text), known)
+    assert dict(edit.changes) == {known[0].lower(): known[1]}
+    assert (edit.password, edit.left_out) == (None, (name.lower(),))
+
+
+def test_the_last_of_the_same_field_counts() -> None:
+    assert edit_of("Profile", ("Quote", "a"), ("quote", "b")).changes == {"quote": "b"}
+
+
+def test_a_body_that_is_no_edit_is_refused() -> None:
+    for body in b"", b"Quote=x", b"<a><UserProfileData><Value>x</Value></UserProfileData></a>":
+        with pytest.raises(BadRequest) as caught:
+            read_edit(body, "Profile")
+        assert caught.value.fault == "InvalidParameter"

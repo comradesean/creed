@@ -68,16 +68,18 @@ granted_privileges = []
 
 [accounts]
 # Tells a player without a Ubisoft account so, and the game then opens its screen to sign in or
-# to make one. That this screen works has not been shown: of the Uplay overlay this server has
-# the menu and the files, but not yet the buying of rewards and the editing of the profile. If
-# players get stuck there, false tells the game that everybody has an account, and the screen
-# stays away.
+# to make one. That this screen works with this server has not been shown. If players get stuck
+# there, false tells the game that everybody has an account, and the screen stays away.
 sign_in_screen = true
 
 [uplay]
 # Whether players may change the password and the e-mail address of their Ubisoft account in the
-# Uplay overlay. With false both are refused. This server serves the overlay's menu and files,
-# but takes no changes from it yet, so for now it changes nothing.
+# Uplay overlay. With false both are refused, and the overlay says that something is wrong. All
+# else in the profile, such as the quote and the name, can be changed in any case.
+# CAUTION: the overlay asks for no old password. With true, whoever is in the game under a
+# player's online ID can take over the account that the player is signed in to, and with
+# ticket_trust = "off" that can be anybody. A locked account cannot be changed so.
+# The owner can always set a password: python -m acb accounts set-password.
 credential_edits = false
 
 # "Sync to AC: Project Legacy", on the Facebook page of the Animus in the single-player game.

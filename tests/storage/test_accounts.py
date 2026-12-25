@@ -13,6 +13,7 @@ from acb.storage import (
     NameTaken,
     NewAccount,
     StorageError,
+    hash_password,
     password_matches,
     spelling_key,
 )
@@ -305,3 +306,68 @@ def test_an_account_by_number_and_by_email(database: Database, player: int) -> N
     assert database.accounts.by_number(made.account + 1) is None
     assert database.accounts.by_email(f" {made.email.upper()}") == made
     assert database.accounts.by_email(made.username) is None
+
+
+def test_an_edit_changes_what_it_names(
+    database: Database, player: int, second: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    accounts = database.accounts
+    monkeypatch.setattr(time, "time", lambda: 1000.5)
+    made, other = accounts.create(NEW, player), accounts.create(OTHER, second)
+    monkeypatch.setattr(time, "time", lambda: 2000.5)
+    changes: dict[str, str | int | bool] = {
+        "email": "Player3@Example.com",
+        "first_name": "Zoé",
+        "last_name": "O'Test",
+        "gender": "F",
+        "date_of_birth": 1990 << 26 | 2 << 22 | 3 << 17,
+        "avatar": "12",
+        "quote": "Nothing",
+        "opt_in": False,
+        "third_party_opt_in": True,
+    }
+    accounts.edit(made.account, changes)
+    assert accounts.by_number(made.account) == replace(made, updated=2000, **changes)  # type: ignore[arg-type]
+    assert accounts.by_email("player3@example.com") is not None
+    assert accounts.by_email(NEW.email) is None
+    assert accounts.sign_in("testplayer1", PASSWORD, player) is not None
+    assert accounts.by_number(other.account) == other
+
+
+def test_an_edit_can_replace_the_password(database: Database, player: int) -> None:
+    accounts = database.accounts
+    made = accounts.create(NEW, player)
+    accounts.edit(made.account, {}, hash_password("invented3"))
+    assert accounts.sign_in("testplayer1", PASSWORD, player) is None
+    assert accounts.sign_in("testplayer1", "invented3", player) is not None
+
+
+def test_an_edit_with_a_taken_email_changes_nothing(
+    database: Database, player: int, second: int
+) -> None:
+    accounts = database.accounts
+    made = accounts.create(NEW, player)
+    accounts.create(OTHER, second)
+    with pytest.raises(EmailTaken):
+        accounts.edit(made.account, {"quote": "x", "email": " PLAYER2@example.com"}, "record")
+    assert accounts.by_number(made.account) == made
+    assert accounts.sign_in("testplayer1", PASSWORD, player) is not None
+    accounts.edit(made.account, {"email": "PLAYER1@example.com"})  # its own
+    assert accounts.all()[0].email == "PLAYER1@example.com"
+
+
+def test_an_edit_without_changes_leaves_the_account(
+    database: Database, player: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = database.accounts.create(NEW, player)
+    monkeypatch.setattr(time, "time", lambda: made.updated + 5.0)
+    database.accounts.edit(made.account, {})
+    assert database.accounts.by_number(made.account) == made
+
+
+@pytest.mark.parametrize("name", ["username", "password", "status", "updated", "quote = '', x"])
+def test_an_edit_of_anything_else_is_a_mistake(database: Database, player: int, name: str) -> None:
+    made = database.accounts.create(NEW, player)
+    with pytest.raises(ValueError, match="cannot be edited"):
+        database.accounts.edit(made.account, {name: "x"})
+    assert database.accounts.by_number(made.account) == made
