@@ -1,9 +1,11 @@
 """The challenges of the single-player game, and the reports of 1.05 about a match.
 
-No reader of protocol 0x73 was ever recorded, so what the game does with these replies is a guess.
+No call that reads a board of 0x73 was ever recorded. What the game does with the replies was read
+from the program (docs/services.md).
 """
 
 import logging
+import struct
 import time
 from pathlib import Path
 
@@ -40,15 +42,10 @@ from acb.rmc import ReplyEnvelope, Request, RequestEnvelope, decode_envelope
 from acb.services.dispatcher import tick_storage_failures
 
 DENIED = 0x80010009
-REPORTS = (Path(__file__).parents[1] / "fixtures" / "virgin_bodies.hex").read_text().split()
-
-#: Logged by the Go server (internal/services/ac2romeleaderboard_test.go).
-LOGGED = {
-    "0700000000000000071c0000": (7, 7175),
-    "1f000000000000006c0f0000": (31, 3948),
-    "67000000000000002a000000": (103, 42),
-    "6b0000000000000009030000": (107, 777),
-}
+FIXTURES = Path(__file__).parents[1] / "fixtures"
+REPORTS = (FIXTURES / "virgin_bodies.hex").read_text().split()
+#: The burst of `SubmitStats` that the Go server logged on 2026-08-13.
+SCORES = [bytes.fromhex(line) for line in (FIXTURES / "challenge_scores.hex").read_text().split()]
 
 
 def fill(lobby: Lobby, count: int, mission: int = 7) -> list[int]:
@@ -56,7 +53,8 @@ def fill(lobby: Lobby, count: int, mission: int = 7) -> list[int]:
     principals = []
     for number in range(1, count + 1):
         principal = lobby.database.players.principal_for(f"testplayer{number}")
-        lobby.database.leaderboards.submit(principal, mission, 1000 * number, 0)
+        score = 1000 * number if mission < 100 else 1000 * (count + 1 - number)
+        lobby.database.leaderboards.submit(principal, mission, score, 0)
         principals.append(principal)
     return principals
 
@@ -65,8 +63,8 @@ def write_protect(lobby: Lobby) -> None:
     lobby.database._connection.execute("PRAGMA query_only = ON")
 
 
-def submit(console: Console, milliseconds: int, mission: int = 7) -> None:
-    request = SubmitStats(mission_type=mission, time_in_milliseconds=milliseconds)
+def submit(console: Console, score: int, mission: int = 7) -> None:
+    request = SubmitStats(mission_type=mission, time_in_milliseconds=score)
     assert console.ask(request, SubmitStatsReply) == SubmitStatsReply()
 
 
@@ -103,7 +101,7 @@ def count(lobby: Lobby, mission: int = 7) -> int:
 
 def scores(lobby: Lobby) -> list[tuple[int, ...]]:
     return lobby.database._connection.execute(
-        "SELECT principal, mission, milliseconds, friends FROM challenge_scores ORDER BY entry"
+        "SELECT principal, mission, score, friends FROM challenge_scores ORDER BY entry"
     ).fetchall()
 
 
@@ -118,10 +116,14 @@ def reports(lobby: Lobby) -> list[tuple[int, ...]]:
 
 
 def test_the_logged_submissions_are_stored(lobby: Lobby) -> None:
-    for body in LOGGED:
-        assert raw(lobby.host, lobby, SubmitStats, bytes.fromhex(body)) == b""
-    principal = lobby.host.principal
-    assert scores(lobby) == [(principal, *score, 0) for score in LOGGED.values()]
+    assert len(SCORES) == 23
+    for body in SCORES:
+        assert raw(lobby.host, lobby, SubmitStats, body) == b""
+    sent = [struct.unpack("<3I", body) for body in SCORES]
+    assert scores(lobby) == [
+        (lobby.host.principal, mission, score, friends) for mission, friends, score in sent
+    ]
+    assert {count(lobby, mission) for mission, _, _ in sent} == {1}
 
 
 def test_a_submission_is_logged_and_only_the_number_of_friends_kept(
@@ -135,7 +137,7 @@ def test_a_submission_is_logged_and_only_the_number_of_friends_kept(
     assert scores(lobby) == [(lobby.host.principal, 7, 0xFFFF_FFFF, 303)]
     [event] = caught(caplog)
     assert (event.name, event.who) == ("statistics.challenge_stored", lobby.host.caller.who)
-    assert dict(event.fields) == {"mission": 7, "milliseconds": 0xFFFF_FFFF, "friends": 303}
+    assert dict(event.fields) == {"mission": 7, "score": 0xFFFF_FFFF, "friends": 303}
 
 
 def test_each_player_whose_score_is_lost_is_named(
@@ -143,13 +145,13 @@ def test_each_player_whose_score_is_lost_is_named(
 ) -> None:
     write_protect(lobby)
     host, guest = lobby.host, lobby.guest
-    for console, milliseconds in (host, 5000), (guest, 6000), (host, 7000):
-        submit(console, milliseconds)
+    for console, score in (host, 5000), (guest, 6000), (host, 7000):
+        submit(console, score)
     lost = caught(caplog, "statistics.challenge_not_stored")
     reason = "attempt to write a readonly database"
     assert [(event.who, dict(event.fields)) for event in lost] == [
-        (host.caller.who, {"mission": 7, "milliseconds": 5000, "reason": reason}),
-        (guest.caller.who, {"mission": 7, "milliseconds": 6000, "reason": reason}),
+        (host.caller.who, {"mission": 7, "score": 5000, "reason": reason}),
+        (guest.caller.who, {"mission": 7, "score": 6000, "reason": reason}),
     ]
     levels = [r.levelno for r in caplog.records if r.name == "acb.statistics"]
     assert levels == [logging.ERROR] * 2
@@ -172,7 +174,7 @@ def test_a_lost_score_does_not_hide_a_lost_result(
         send_result(lobby.host)
     [score] = caught(caplog, "statistics.challenge_not_stored")
     [result] = caught(caplog, "statistics.not_stored")
-    assert (score.fields["milliseconds"], result.fields["experience"]) == (5000, 250)
+    assert (score.fields["score"], result.fields["experience"]) == (5000, 250)
     tick_storage_failures(time.monotonic() + 11)
     left_out = caught(caplog, "statistics.not_stored_left_out")
     assert [dict(event.fields) for event in left_out] == [
@@ -187,7 +189,7 @@ def test_a_score_is_named_too_if_nothing_can_be_read(
     lobby.database.close()
     submit(lobby.host, 5000)
     [event] = caught(caplog, "statistics.challenge_not_stored")
-    assert event.fields["milliseconds"] == 5000
+    assert event.fields["score"] == 5000
 
 
 # The boards
@@ -232,6 +234,31 @@ def test_a_range_counts_from_0(lobby: Lobby) -> None:
     assert ranks(lobby, 5, 10) == ranks(lobby, 0xFFFF_FFFF, 10) == ranks(lobby, 0, 0) == []
 
 
+def test_a_board_of_points_begins_with_the_highest(lobby: Lobby) -> None:
+    first, second, third = fill(lobby, 3, mission=100)
+    whole = GetRanks(mission_type=100, range=ResultRange(size=10))
+    rows = lobby.host.ask(whole, GetRanksReply).entries
+    assert [(row.rank, row.entry.player_id, row.entry.score) for row in rows] == [
+        (1, first, 3000),
+        (2, second, 2000),
+        (3, third, 1000),
+    ]
+    named = GetPlayerRanks(mission_type=100, player_ids=[third, first])
+    assert [
+        (row.rank, row.entry.player_id)
+        for row in lobby.host.ask(named, GetPlayerRanksReply).entries
+    ] == [(1, first), (3, third)]
+
+
+@pytest.mark.parametrize("mission", [99, 100])
+def test_the_second_page_goes_on_with_the_next_rank(lobby: Lobby, mission: int) -> None:
+    """The game shows a row only if offset < rank < offset + size + 1 (0x130ebf4)."""
+    players = fill(lobby, 4, mission)
+    request = GetRanks(mission_type=mission, range=ResultRange(offset=1, size=2))
+    rows = lobby.host.ask(request, GetRanksReply).entries
+    assert [(row.rank, row.entry.player_id) for row in rows] == [(2, players[1]), (3, players[2])]
+
+
 def test_the_rows_near_a_player_stay_inside_the_board(lobby: Lobby) -> None:
     players = fill(lobby, 10)
     assert near(lobby, players[4], 3) == [4, 5, 6]
@@ -251,7 +278,7 @@ def test_who_is_not_on_the_board_gets_its_top(lobby: Lobby) -> None:
 
 
 def test_every_principal_of_a_row_has_an_identity(lobby: Lobby) -> None:
-    """The client asks for it, and a row that it cannot resolve is a known crash."""
+    """The game asks for it when the player opens the card of a row."""
     fill(lobby, 3)
     request = GetRanks(mission_type=7, range=ResultRange(size=10))
     principals = [row.entry.player_id for row in lobby.host.ask(request, GetRanksReply).entries]
@@ -274,15 +301,25 @@ def test_more_than_256_is_refused(lobby: Lobby, most: Request, more: Request) ->
     assert lobby.host.refusal(more) == DENIED
 
 
-def test_a_board_of_a_failing_database_is_empty(lobby: Lobby) -> None:
-    [player] = fill(lobby, 1)
+@pytest.mark.parametrize(
+    "request_",
+    [
+        GetFriendScores(mission_type=7, friend_ids=[65536]),
+        GetPlayerRanks(mission_type=7, player_ids=[65536]),
+        GetRanksCount(mission_type=7),
+        GetRanks(mission_type=7, range=ResultRange(size=10)),
+        GetRanksNearPlayer(mission_type=7, player_id=65536, count=10),
+    ],
+    ids=lambda request: type(request).__name__,
+)
+def test_a_board_of_a_failing_database_is_an_error(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture, request_: Request
+) -> None:
+    """An empty one would tell the player that they are first of one."""
     lobby.database.close()
-    friends = GetFriendScores(mission_type=7, friend_ids=[player])
-    assert lobby.host.ask(friends, GetFriendScoresReply).entries == []
-    named = GetPlayerRanks(mission_type=7, player_ids=[player])
-    assert lobby.host.ask(named, GetPlayerRanksReply).entries == []
-    assert ranks(lobby, 0, 10) == near(lobby, player, 10) == []
-    assert count(lobby) == 0
+    assert lobby.host.refusal(request_) == DENIED
+    [event] = caught(caplog, "server.storage_failed")
+    assert event.fields["call"] == type(request_).__name__
 
 
 # Reports about a match

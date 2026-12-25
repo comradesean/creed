@@ -506,11 +506,22 @@ every case, also if the call cannot be read or the score not be stored. A lost s
 `statistics.challenge_not_stored`. Somebody who is no stored player, such as the telemetry user, stores
 nothing.
 
-Every submission is kept, in `challenge_scores`, and the best of each player is only found when a board
-is read: what `missionType` selects is not established, and neither is whether a lower figure is better
-on every board. The DDL calls the field `timeInMilliseconds`, which is why the reads rank ascending. If
-one of the two bands turns out to carry a score, only the order was wrong. Of the friend list only the
-length is kept.
+`missionType` is the number of the board, and it decides what the figure is:
+
+| Board | The figure | Better is | Logged |
+|---|---|---|---|
+| below 100 | a time, most likely in 1/100 s | lower | 7–31, with 2265–9210 |
+| 100 and above | points | higher | 103–107, with 35–792 |
+
+The DDL's name `timeInMilliseconds` is wrong for both. The direction is proven: the game sorts the friends' rows
+and its own by this rule (`0x2761a0`, `0x1302fa4`), and has a way to submit for each kind (`0x21da98`,
+`0x21e360`). So is the calculation of a time, ticks / 30000 * 100. That 30000 ticks are a second is
+inferred. Which mission belongs to which number is not known: it is authored in the game's data.
+
+The game sends its saved best, also after a worse result. Every submission is kept, in `challenge_scores`, and
+the best of each player is only found when a board is read. Of the friend list only the length is kept.
+The list holds the principals of the PSN friends, but is empty until the player has opened the menu of the
+missions.
 
 The five reading methods answer from that table:
 
@@ -522,7 +533,7 @@ The five reading methods answer from that table:
 | `GetRanks` | one page, by the request's `ResultRange`, whose offset counts from 0 |
 | `GetRanksNearPlayer` | `count` rows around one player, moved to stay inside the board |
 
-- **Each player is on a board once**, with their lowest figure. Named players come in the order of the
+- **Each player is on a board once**, with their best figure. Named players come in the order of the
   board, not of the request.
 - **Of equal figures the one that was set first is ahead**, so nobody loses a rank to somebody who
   matches it later. The Go server compared when each player had first submitted *any* figure.
@@ -530,25 +541,28 @@ The five reading methods answer from that table:
   `LookupSceNpIds` for it finds a name.
 - More than 256 rows or named players are refused.
 
-**What the game does with these replies is a guess**, as no call of a reading method was ever recorded.
-These choices rest on it:
+**What the game does with these replies** was read from the program, `EBOOT.elf` 1.0. No call of a reading
+method was ever recorded, so a live test is still missing. The addresses, and what is only inferred, are in
+[the note on the replies](../research/notes/2026-12-25-challenge-replies.md).
 
-- `GetRanksNearPlayer` for a player without a score gives the top of the board, as an empty reply would
-  probably be an empty screen.
-- If the database fails, a board is empty and its size 0. An error would probably make the game say that
-  the server is not available, as it does for the multiplayer leaderboards.
+- The layouts above are those of its decoders.
+- It shows the rank that we send, and drops a row of a page unless `offset < rank < offset + size + 1`. So ranks
+  count from 1.
+- A player whose score we do not have gets a row that the game makes itself, behind the last one. It relies on
+  `GetRanksCount` being the last rank.
+- The name is the only text of a row. The game asks for the identity of a principal only when the player opens
+  the card of a row.
+- An empty board and a missing player are normal: the game shows the player's own row.
+- **If the database fails, the reading methods answer with an error**, and the failure is logged as
+  `server.storage_failed`. An empty board would show the player as first of one. After an error the
+  game shows its own row too, but has a dialog for it. That the dialog says that the server is not
+  available is inferred.
 
-**None of the five reading methods has ever been observed from this build.** They are implemented
-from the DDL, against the flat no-header structure encoding that the `HermesPlayerStats` replies are
-confirmed to use on console, but their wire shapes stay unverified until something calls them.
+The menu that sends these calls is `VRMissionsMenu`. That it is the "Animus Virtual Training Program" of the
+single-player game is inferred.
 
-**What `missionType` selects is still unknown.** The 23 observed values fall into two disjoint
-bands: 7–31, with times of 2265–9210 ms, and 103–107, with times of 35–792 ms. The mapping to named
-content is not in the executable — `VRMissionLeaderboard` is a replication class (registry entry at
-`0x222c7a0`, name hash `0xF192ABA2`, alongside `VRMissionGroupInfo`, `VRMissionInfo` and
-`VRMissionMissionInfo`), so the boards are authored in the game's data, with
-`dataps3_acr_vr_room.forge` the obvious place to look. The two bands are consistent with
-mission-level and group-level boards, but nothing has been read that confirms it.
+Two choices are ours, as 1.0 cannot send `GetFriendScores` and `GetRanksNearPlayer`: the first follows the
+order of the board, and the second gives a player without a score the top of it.
 
 ## HermesPlayerStats, 0x6C
 

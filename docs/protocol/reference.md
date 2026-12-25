@@ -1533,12 +1533,16 @@ Reply: `RetrieveGameSessionFromContactReply`
 
 ## AC2_ROME_LEADERBOARD (0x73)
 
-Protocol 0x73, AC2RomeLeaderboard: the boards of the single-player timed challenges.
+Protocol 0x73, AC2RomeLeaderboard: the boards of the single-player challenges.
 
 The single-player program (EBOOT 1.0, 0x275abc) registers it. Names and types are its own DDL
 (docs/ddl/EBOOT.ddl.md). Only `SubmitStats` was ever seen, in server logs. The writers of
 methods 1, 3, 4 and 5 were read and agree with the DDL; there is none for 2 and 6, so the
-program cannot send those. The reply decoders (dispatcher 0x705f0) were not read field by field.
+program cannot send those. The reply decoders (dispatcher 0x705f0) were read field by field and
+agree too: research/notes/2026-12-25-challenge-replies.md.
+
+A board from 100 up holds points, and higher is better. One below holds a time, and lower is better
+(0x2761a0, 0x1302fa4).
 
 ### SubmitStats (0x73 method 1)
 
@@ -1548,13 +1552,13 @@ Returns nothing: the client does not look, whether the call failed or not.
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `mission_type` | U32 | hypothesis | EBOOT 1.0 writer 0x6fff8; DDL; 12 byte bodies in server logs |
-| `friend_ids` | list of U32 | hypothesis | EBOOT 1.0 writer 0x6fff8; DDL; 12 byte bodies in server logs |
+| `mission_type` | U32 | confirmed | EBOOT 1.0 writer 0x6fff8; DDL; 12 byte bodies in server logs |
+| `friend_ids` | list of U32 | confirmed | EBOOT 1.0 writer 0x6fff8; DDL; 12 byte bodies in server logs |
 | `time_in_milliseconds` | U32 | hypothesis | EBOOT 1.0 writer 0x6fff8; DDL; 12 byte bodies in server logs |
 
-- `mission_type`: Which board. No table of the values is known.
-- `friend_ids`: Empty in every logged call.
-- `time_in_milliseconds`: Not checked that every board holds a time and not a score.
+- `mission_type`: Which board. 100 and above: points (0x21e360). Below: a time (0x21da98). Which mission belongs to which number is not known.
+- `friend_ids`: The principals of the PSN friends, once the menu has fetched them (0x226ff0). Empty before, as in every logged call.
+- `time_in_milliseconds`: The DDL's name, which is wrong. It is the player's saved best: points on a board from 100 up, else ticks / 30000 * 100 (0x12e2d40). That is 1/100 s if 30000 ticks are a second, which is inferred.
 
 Reply: `SubmitStatsReply`
 
@@ -1577,7 +1581,7 @@ Rows without ranks.
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `entries` | list of StatboardEntry | hypothesis | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; never seen |
+| `entries` | list of StatboardEntry | confirmed | EBOOT 1.0 list decoder 0x15efe98; DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md |
 
 ### GetPlayerRanks (0x73 method 3)
 
@@ -1592,7 +1596,7 @@ Reply: `GetPlayerRanksReply`
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `entries` | list of LeaderboardEntry | hypothesis | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; never seen |
+| `entries` | list of LeaderboardEntry | confirmed | EBOOT 1.0 list decoder 0x15efb78; DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md |
 
 ### GetRanksCount (0x73 method 4)
 
@@ -1606,7 +1610,7 @@ Reply: `GetRanksCountReply`
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `count` | U32 | hypothesis | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; never seen |
+| `count` | U32 | confirmed | EBOOT 1.0 decoder 0x15e9154, stored by 0x276334; DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md |
 
 - `count`: How many players hold a score on the board.
 
@@ -1619,11 +1623,13 @@ client → server. No capture and no logged body: the layout rests on the eviden
 | `mission_type` | U32 | confirmed | EBOOT 1.0 writer 0x74a68; DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md |
 | `range` | ResultRange | confirmed | EBOOT 1.0 writer 0x74a68; DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; encoder 0x603c4 |
 
+- `range`: `offset` counts from 0, and `size` is the number of rows (0x130eb5c to 0x130ec00).
+
 Reply: `GetRanksReply`
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `entries` | list of LeaderboardEntry | hypothesis | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; never seen |
+| `entries` | list of LeaderboardEntry | confirmed | EBOOT 1.0 list decoder 0x15efb78; DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md |
 
 ### GetRanksNearPlayer (0x73 method 6)
 
@@ -1641,7 +1647,7 @@ Reply: `GetRanksNearPlayerReply`
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `entries` | list of LeaderboardEntry | hypothesis | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; never seen |
+| `entries` | list of LeaderboardEntry | confirmed | EBOOT 1.0 list decoder 0x15efb78; DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md |
 
 ## UPLAY_WIN (0x78)
 
@@ -2081,8 +2087,10 @@ What a leaderboard ranks: there is no board number.
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `rank` | U32 | hypothesis | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; never seen |
-| `entry` | StatboardEntry | hypothesis | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; never seen |
+| `rank` | U32 | confirmed | EBOOT 1.0 decoder 0x215e2c; DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md |
+| `entry` | StatboardEntry | confirmed | EBOOT 1.0 decoder 0x215e2c; DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md |
+
+- `rank`: From 1. The game drops a row outside of the page that it asked for (0x130ebf4).
 
 ### MetaSessionInfo
 
@@ -2392,11 +2400,12 @@ A variant: all four members are sent, and `type_tag` says which one is live.
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `player_id` | U32 | hypothesis | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; never seen |
-| `player_name` | String | hypothesis | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; never seen |
-| `score` | U32 | hypothesis | DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md; never seen |
+| `player_id` | U32 | confirmed | EBOOT 1.0 decoder 0x3ad5e8; DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md |
+| `player_name` | String | confirmed | EBOOT 1.0 decoder 0x3ad5e8; DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md |
+| `score` | U32 | confirmed | EBOOT 1.0 decoder 0x3ad5e8; DDL in EBOOT.elf, docs/ddl/EBOOT.ddl.md |
 
-- `player_name`: Never send it empty: the client resolves the principal through SonyNP, and a row it cannot resolve is a known crash.
+- `player_name`: The only text of the row. The game looks a principal up only for the player's card (0x22da98).
+- `score`: Unsigned. 0 and 0xFFFFFFFF are shown blank (0x130e25c).
 
 ### SubSessionChange
 

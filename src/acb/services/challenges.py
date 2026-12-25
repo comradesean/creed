@@ -1,8 +1,8 @@
 """Protocol 0x73, the challenges of the single-player game, and protocol 0x76, what version 1.05
 reports about a match.
 
-No reader of 0x73 was ever recorded, so what the game does with those replies is a guess
-(docs/services.md).
+No call that reads a board of 0x73 was ever recorded. What the game does with the replies was read
+from the program (docs/services.md).
 """
 
 from collections.abc import Mapping, Sequence
@@ -38,17 +38,10 @@ _MOST = 256  # rows or players, as for the multiplayer leaderboards
 
 
 class ChallengesService(Service):
-    # The game does not look at the reply to `SubmitStats`.
+    # The game does not look at the reply to `SubmitStats`. The boards are not here: an empty one
+    # would show the player as first of one, but the game can tell that a call failed.
     if_unreadable: ClassVar[Mapping[type[Request], Reply]] = {SubmitStats: SubmitStatsReply()}
-    # That an empty board is better than an error is a guess, from the multiplayer leaderboards.
-    if_storage_fails: ClassVar[Mapping[type[Request], Reply]] = {
-        SubmitStats: SubmitStatsReply(),
-        GetFriendScores: GetFriendScoresReply(),
-        GetPlayerRanks: GetPlayerRanksReply(),
-        GetRanksCount: GetRanksCountReply(),
-        GetRanks: GetRanksReply(),
-        GetRanksNearPlayer: GetRanksNearPlayerReply(),
-    }
+    if_storage_fails = if_unreadable
 
     def __init__(self, database: Database) -> None:
         self._players = database.players
@@ -56,28 +49,28 @@ class ChallengesService(Service):
 
     @handles(SubmitStats)
     def store_score(self, request: SubmitStats, caller: Caller) -> SubmitStatsReply:
-        mission, milliseconds = request.mission_type, request.time_in_milliseconds
+        mission, score = request.mission_type, request.time_in_milliseconds
         friends = len(request.friend_ids)
         try:
             if is_stored_player(self._players, caller, "SubmitStats"):
-                self._leaderboards.submit(caller.principal, mission, milliseconds, friends)
+                self._leaderboards.submit(caller.principal, mission, score, friends)
                 _log.info(
                     "statistics.challenge_stored",
-                    "sent {milliseconds} ms for challenge {mission}, which is stored",
+                    "sent {score} for challenge {mission}, which is stored",
                     who=caller.who,
                     mission=mission,
-                    milliseconds=milliseconds,
+                    score=score,
                     friends=friends,
                 )
         except StorageError as error:
             if may_log_lost(caller, "SubmitStats"):
                 _log.error(
                     "statistics.challenge_not_stored",
-                    "sent {milliseconds} ms for challenge {mission}, which is lost: the "
+                    "sent {score} for challenge {mission}, which is lost: the "
                     "database cannot be used ({reason})",
                     who=caller.who,
                     mission=mission,
-                    milliseconds=milliseconds,
+                    score=score,
                     reason=str(error),
                 )
             raise
@@ -175,9 +168,9 @@ def _refuse_more(number: int) -> None:
 
 
 def _score(standing: ChallengeRank) -> StatboardEntry:
-    # The game may ask for the identity of each principal here, and every one is a stored player.
+    # The game asks for the identity of a principal only when the player opens the card of a row.
     return StatboardEntry(
-        player_id=standing.principal, player_name=standing.name, score=standing.milliseconds
+        player_id=standing.principal, player_name=standing.name, score=standing.score
     )
 
 

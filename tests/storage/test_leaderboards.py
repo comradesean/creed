@@ -112,18 +112,18 @@ def test_a_board_of_a_closed_database_is_an_error(database: Database) -> None:
 # The single-player challenges
 
 
-def submit(database: Database, number: int, milliseconds: int, mission: int = 7) -> int:
+def submit(database: Database, number: int, score: int, mission: int = 7) -> int:
     principal = database.players.principal_for(f"testplayer{number}")
-    database.leaderboards.submit(principal, mission, milliseconds, friends=0)
+    database.leaderboards.submit(principal, mission, score, friends=0)
     return principal
 
 
 def challenge(database: Database, mission: int = 7) -> list[tuple[str, int, int]]:
     board = database.leaderboards.challenge(mission)
-    return [(each.name, each.rank, each.milliseconds) for each in board]
+    return [(each.name, each.rank, each.score) for each in board]
 
 
-def test_a_challenge_has_each_player_once_with_the_lowest_value(database: Database) -> None:
+def test_a_timed_challenge_has_each_player_once_with_the_lowest_value(database: Database) -> None:
     slow = submit(database, 1, 9000)
     submit(database, 1, 5000)
     submit(database, 1, 7000)
@@ -134,26 +134,46 @@ def test_a_challenge_has_each_player_once_with_the_lowest_value(database: Databa
     ]
 
 
-def test_of_equal_values_the_first_is_ahead(database: Database) -> None:
+def test_boards_from_100_up_are_ranked_by_points(database: Database) -> None:
+    for mission in 99, 100:
+        for number, score in (1, 50), (2, 90), (1, 70), (2, 30), (3, 60), (1, 40):
+            submit(database, number, score, mission)
+    assert challenge(database, 99) == [
+        ("testplayer2", 1, 30),
+        ("testplayer1", 2, 40),
+        ("testplayer3", 3, 60),
+    ]
+    assert challenge(database, 100) == [
+        ("testplayer2", 1, 90),
+        ("testplayer1", 2, 70),
+        ("testplayer3", 3, 60),
+    ]
+
+
+@pytest.mark.parametrize("mission", [7, 103])
+def test_of_equal_values_the_first_is_ahead(database: Database, mission: int) -> None:
     for name in "testplayer1", "testplayer2", "testplayer3":
         database.players.principal_for(name)
     for number in 3, 1, 2:
-        submit(database, number, 4000)
+        submit(database, number, 4000, mission)
     # To set it again changes nothing.
-    submit(database, 3, 4000)
-    assert challenge(database) == [
+    submit(database, 3, 4000, mission)
+    assert challenge(database, mission) == [
         ("testplayer3", 1, 4000),
         ("testplayer1", 2, 4000),
         ("testplayer2", 3, 4000),
     ]
 
 
-def test_a_better_time_set_later_does_not_win_a_tie(database: Database) -> None:
+@pytest.mark.parametrize(("mission", "worse"), [(7, 9000), (103, 1000)])
+def test_a_better_score_set_later_does_not_win_a_tie(
+    database: Database, mission: int, worse: int
+) -> None:
     """The Go server compared when each player first submitted any value."""
-    submit(database, 1, 9000)
-    submit(database, 2, 4000)
-    submit(database, 1, 4000)
-    assert challenge(database) == [("testplayer2", 1, 4000), ("testplayer1", 2, 4000)]
+    submit(database, 1, worse, mission)
+    submit(database, 2, 4000, mission)
+    submit(database, 1, 4000, mission)
+    assert challenge(database, mission) == [("testplayer2", 1, 4000), ("testplayer1", 2, 4000)]
 
 
 def test_the_order_of_a_tie_does_not_need_the_clock(
@@ -169,11 +189,10 @@ def test_the_order_of_a_tie_does_not_need_the_clock(
 def test_every_submission_is_kept(database: Database, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(time, "time", lambda: 1234.5)
     principal = database.players.principal_for("testplayer1")
-    for milliseconds, friends in (5000, 0), (9000, 2), (5000, 0):
-        database.leaderboards.submit(principal, 7, milliseconds, friends)
+    for score, friends in (5000, 0), (9000, 2), (5000, 0):
+        database.leaderboards.submit(principal, 7, score, friends)
     rows = database._connection.execute(
-        "SELECT principal, mission, milliseconds, friends, submitted FROM challenge_scores"
-        " ORDER BY entry"
+        "SELECT principal, mission, score, friends, submitted FROM challenge_scores ORDER BY entry"
     ).fetchall()
     assert rows == [
         (principal, 7, 5000, 0, 1234),
@@ -193,7 +212,10 @@ def test_each_mission_has_its_own_challenge(database: Database) -> None:
 def test_the_values_of_a_challenge_are_unsigned(database: Database) -> None:
     for number, value in enumerate([0xFFFF_FFFF, 0, 0x8000_0000, 1], 1):
         submit(database, number, value)
-    assert [value for _, _, value in challenge(database)] == [0, 1, 0x8000_0000, 0xFFFF_FFFF]
+        submit(database, number, value, mission=103)
+    ordered = [0, 1, 0x8000_0000, 0xFFFF_FFFF]
+    assert [value for _, _, value in challenge(database)] == ordered
+    assert [value for _, _, value in challenge(database, 103)] == ordered[::-1]
 
 
 def test_a_challenge_of_a_closed_database_is_an_error(database: Database) -> None:

@@ -42,6 +42,7 @@ _DDL = "the DDL embedded in EBOOT.elf, docs/ddl/EBOOT.ddl.md"
 _STUB = "UPlayBrowser.ppu.elf 1.0 stub"
 _INVITATION = "internal/services/gamesession.go and ref/acb-rdv only"
 _HANDLER = "the client's handler for calls of the server"
+_CHALLENGES = "the reply decoders, research/notes/2026-12-25-challenge-replies.md"
 _READ = "read from the 1.0 programs, research/notes/2026-12-24-call-audit.md"
 
 #: (protocol, method) -> where the layout comes from.
@@ -72,7 +73,7 @@ UNCAPTURED: dict[tuple[int, int], str] = {
     (0x6C, 6): "marshaller 0x14b1da0 and element writer 0x14a2a60, docs/leaderboards.md",
     **{(0x70, method): _READ for method in (1, 2, 5, 6, 7, *range(9, 16))},
     (0x73, 1): f"{_DDL}; logged bodies",
-    **{(0x73, method): _DDL for method in range(2, 7)},
+    **{(0x73, method): f"{_DDL}; {_CHALLENGES}" for method in range(2, 7)},
     (0x78, 7): "UPlayBrowser.ppu.elf 1.0 stub 0x13fb84 and list reader 0x3f898c",
     (0x78, 8): "a logged body, docs/uplay.md; UPlayBrowser.ppu.elf 1.0 reader 0x170710",
     (0x78, 9): "a logged body, docs/uplay.md; UPlayBrowser.ppu.elf 1.0 list reader 0x3f898c",

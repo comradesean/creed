@@ -35,15 +35,9 @@ _CALCULATED = {
 _AVERAGE = 22
 _HIGHEST = 0xFFFF_FFFF  # what the 32 bits of a value hold
 
-# Each player's best and, of equal ones, the first. `entry` grows with each submission, whatever
-# the clock does.
-_CHALLENGE = """WITH scores AS (
-        SELECT principal, milliseconds, entry,
-            row_number() OVER (PARTITION BY principal ORDER BY milliseconds, entry) AS place
-        FROM challenge_scores WHERE mission = ?
-    )
-    SELECT principal, name, milliseconds FROM scores JOIN players USING (principal)
-    WHERE place = 1 ORDER BY milliseconds, entry"""
+# The challenges from here up are ranked by points, where higher is better. Those below are ranked
+# by a time, where lower is better (EBOOT 1.0, 0x2761a0 and 0x1302fa4).
+_FIRST_BY_POINTS = 100
 
 
 @dataclass(frozen=True)
@@ -63,7 +57,7 @@ class ChallengeRank:
     principal: int
     name: str
     rank: int  # from 1
-    milliseconds: int
+    score: int  # points or a time: `_FIRST_BY_POINTS`
 
 
 def board_columns(part: int) -> tuple[int, ...]:
@@ -95,22 +89,35 @@ class Leaderboards:
             for rank, (principal, name, *values) in enumerate(found, 1)
         ]
 
-    def submit(self, principal: int, mission: int, milliseconds: int, friends: int) -> None:
-        """Keeps a score of a challenge, also a worse one: that lower is better is not proven for
-        every mission. `friends` is how many the client named."""
+    def submit(self, principal: int, mission: int, score: int, friends: int) -> None:
+        """Keeps a score of a challenge, also a worse one. `friends` is how many the client
+        named."""
         self._connection.execute(
-            "INSERT INTO challenge_scores (principal, mission, milliseconds, friends, submitted)"
+            "INSERT INTO challenge_scores (principal, mission, score, friends, submitted)"
             " VALUES (?, ?, ?, ?, ?)",
-            (principal, mission, milliseconds, friends, int(time.time())),
+            (principal, mission, score, friends, int(time.time())),
         )
 
     def challenge(self, mission: int) -> list[ChallengeRank]:
-        """Everybody with a score, by their lowest. Of equals, who set it first is ahead."""
-        found = self._connection.execute(_CHALLENGE, (mission,))
+        """Everybody with a score, by their best. Of equals, who set it first is ahead."""
+        found = self._connection.execute(_challenge(mission), (mission,))
         return [
-            ChallengeRank(principal, name, rank, milliseconds)
-            for rank, (principal, name, milliseconds) in enumerate(found, 1)
+            ChallengeRank(principal, name, rank, score)
+            for rank, (principal, name, score) in enumerate(found, 1)
         ]
+
+
+def _challenge(mission: int) -> str:
+    """The SQL for each player's best and, of equal ones, the first. `entry` grows with each
+    submission, whatever the clock does."""
+    best_first = "score DESC, entry" if mission >= _FIRST_BY_POINTS else "score, entry"
+    return f"""WITH scores AS (
+            SELECT principal, score, entry,
+                row_number() OVER (PARTITION BY principal ORDER BY {best_first}) AS place
+            FROM challenge_scores WHERE mission = ?
+        )
+        SELECT principal, name, score FROM scores JOIN players USING (principal)
+        WHERE place = 1 ORDER BY {best_first}"""
 
 
 def _stored(part: int) -> str:

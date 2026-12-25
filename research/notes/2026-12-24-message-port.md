@@ -395,8 +395,8 @@ backs each one:
 | `0x2A` 6 | build addresses; 2 live calls, no body | build decoder |
 | `0x2A` 12, 14, 17 | our Go server and ref/acb-rdv only; no 1.0 program can send them | the same |
 | `0x73` 1 | EBOOT's DDL, its writer and 23 logged bodies | none |
-| `0x73` 3, 4, 5 | EBOOT's DDL and writers | DDL only |
-| `0x73` 2, 6 | EBOOT's DDL only; no 1.0 program can send them | DDL only |
+| `0x73` 3, 4, 5 | EBOOT's DDL and writers | DDL and, since 2026-12-25, the decoders |
+| `0x73` 2, 6 | EBOOT's DDL only; no 1.0 program can send them | DDL and, since 2026-12-25, the decoders |
 | `0x76` 1 | 23 logged bodies (19 distinct, tests/fixtures/virgin_bodies.hex) | none |
 | `0x79` 1 | EBOOT's DDL, 1 logged body, 3 live calls without one | DDL, addresses that consume `sgid` |
 | `0x79` 2 to 9 | EBOOT's DDL, some build addresses; live calls without a body | DDL, consumer addresses |
@@ -465,15 +465,16 @@ reference server's `DeclineInvitation` (18) and `CancelInvitation` (19) are not 
 ### The single-player boards (`0x73`)
 
 ref/acb-rdv puts the protocol at `0x77`; nothing in either program registers 119. The five
-reads use the flat encoding of `0x6C` and `0x79` and have never been exercised, so take a
-crash on a reply for a layout question first. The game holds no writer for 2 and 6, so three of
-them can be asked for. A screen of Virtual Training's board should
-send `GetRanksCount` and `GetRanks` and would settle them. `GetFriendScores` calls its list
+reads use the flat encoding of `0x6C` and `0x79` and have never been exercised. The game holds no
+writer for 2 and 6, so three of them can be asked for. `GetFriendScores` calls its list
 `friendIDs` in the DDL; the `.ksy` shares one type with `GetPlayerRanks` and calls both
 `player_ids`. The 23 logged submissions came just after the Project Legacy sync. A player with
 no score who asks `GetRanksNearPlayer` gets the head of the board from our server, which is a
-choice of ours: an empty reply is a blank screen. Our server ranks ascending on the strength of the name `timeInMilliseconds`, and
-drops rows without a name. What the client does with a non-empty `friend_ids` is unknown.
+choice of ours.
+
+The reply decoders were read on 2026-12-25 and agree with the DDL. They also corrected this section, which
+said that our server ranks every board ascending because of the name `timeInMilliseconds`: boards from 100 up
+hold points, and higher is better. See [2026-12-25-challenge-replies.md](2026-12-25-challenge-replies.md).
 
 ### The session report (`0x76`)
 

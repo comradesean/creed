@@ -291,8 +291,8 @@ A test compares this table with the code.
 | `statistics.result_too_long` | statistics | WARNING | `statistics`, `parts` | After a match a game sent more than 64 statistics, or more than 256 parts in one. Nothing of it is stored |
 | `statistics.of_nobody` | statistics | WARNING | `call` | Statistics came from somebody who is no stored player, such as the telemetry user. Nothing is stored |
 | `statistics.of_another` | statistics | WARNING | `call`, `claimed` | A report, of the single-player game or about a match, names the player `claimed`, and not who sent it. It is stored for who sent it |
-| `statistics.challenge_stored` | statistics | INFO | `mission`, `milliseconds`, `friends` | What the single-player game sent for a challenge is stored. That `milliseconds` is a time in every mission is not proven. `friends` is how many friends the game named |
-| `statistics.challenge_not_stored` | statistics | ERROR | `mission`, `milliseconds`, `reason` | The database could not be used, and what this player sent for a challenge is lost |
+| `statistics.challenge_stored` | statistics | INFO | `mission`, `score`, `friends` | What the single-player game sent for a challenge is stored. `score` is points if `mission` is 100 or more, else a time, [most likely in hundredths of a second](services.md#ac2romeleaderboard-0x73). `friends` is how many friends the game named |
+| `statistics.challenge_not_stored` | statistics | ERROR | `mission`, `score`, `reason` | The database could not be used, and what this player sent for a challenge is lost |
 | `statistics.match_reported` | statistics | INFO | `session`, `ended`, `has_quit`, `score`, `kills` | A game of version 1.05 reported a match, which is stored. It does so when a match begins, and with `ended` true when it is over. That the last three mean what their names say is not proven |
 
 Each message of a game leaves exactly one event of the area `call`. In these, `body` is the start of

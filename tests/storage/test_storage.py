@@ -25,7 +25,7 @@ SCHEMA = {
     "ledger": "ENTRY account at delta kind code note",
     "owned_rewards": "ACCOUNT CODE PLATFORM purchased",
     "done_actions": "ACCOUNT CODE completed",
-    "challenge_scores": "ENTRY principal mission milliseconds friends submitted",
+    "challenge_scores": "ENTRY principal mission score friends submitted",
     "match_reports": "PRINCIPAL SESSION BEGIN end host has_quit unique_player_max game_mode "
     "platform score kill_number updated",
 }
@@ -158,7 +158,7 @@ def test_schema_1_becomes_schema_2_with_its_rows(tmp_path: Path) -> None:
         [(index,)] = raw.execute(
             "SELECT sql FROM sqlite_schema WHERE type = 'index' AND sql IS NOT NULL"
         ).fetchall()
-        assert index.endswith("ON challenge_scores (mission, milliseconds)")
+        assert index.endswith("ON challenge_scores (mission, score)")
 
 
 def test_what_belongs_to_a_player_or_an_account_goes_with_it(tmp_path: Path) -> None:

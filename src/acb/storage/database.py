@@ -110,17 +110,17 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
             completed INTEGER NOT NULL,
             PRIMARY KEY (account, code)
         ) WITHOUT ROWID""",
-        # Every submission, not only the best: that lower is better is not proven for every
-        # mission. `friends` is only how many the client named.
+        # Every submission, not only the best. `score` is a time or points, by the mission:
+        # see `Leaderboards.challenge`. `friends` is only how many the client named.
         """CREATE TABLE challenge_scores (
             entry INTEGER PRIMARY KEY AUTOINCREMENT,
             principal INTEGER NOT NULL REFERENCES players(principal) ON DELETE CASCADE,
             mission INTEGER NOT NULL,
-            milliseconds INTEGER NOT NULL,
+            score INTEGER NOT NULL,
             friends INTEGER NOT NULL,
             submitted INTEGER NOT NULL
         )""",
-        "CREATE INDEX challenge_scores_board ON challenge_scores (mission, milliseconds)",
+        "CREATE INDEX challenge_scores_board ON challenge_scores (mission, score)",
         # `begin` and `end` are the numbers of the wire. They and `session` have 64 unsigned
         # bits, of which the upper half is negative here. Session numbers start again with the
         # server, so `begin` is part of the key.

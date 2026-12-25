@@ -939,14 +939,17 @@ The rest of that range should be treated as unverified until each is read out of
 way. The gap at `0x73` in that enum was never evidence of a missing protocol — it was the hole left
 by an id assigned somewhere else.
 
-**What is still open: what `missionType` indexes.** The 23 captured calls fall into two disjoint
-bands — 7–31 with times of 2265–9210 ms, and 103–107 with times of 35–792 ms — and nothing has been
-found that maps those numbers onto named content. It is not in the executable: `VRMissionLeaderboard`
+**What `missionType` indexes was read on 2026-12-25.** The 23 captured calls fall into two disjoint bands:
+7–31 with figures of 2265–9210, and 103–107 with figures of 35–792. They are times and points, not missions
+and groups as this entry first supposed. The game ranks a board from 100 up by the higher figure and one below
+by the lower (`0x2761a0`, `0x1302fa4`), and adds the 100 itself when it submits points (`0x21e370`). A time is not
+in milliseconds, but most likely in hundredths of a second. See
+[the note on the replies](../research/notes/2026-12-25-challenge-replies.md).
+
+**What is still open: which mission has which number.** It is not in the executable: `VRMissionLeaderboard`
 is a replication class (name hash `0xF192ABA2`, registry entry at `0x222c7a0`, beside
 `VRMissionGroupInfo`, `VRMissionInfo` and `VRMissionMissionInfo`), so its instances are authored in
-the game's own data — `dataps3_acr_vr_room.forge` is the obvious place — not in `EBOOT.elf`. The two
-bands are consistent with mission-versus-group boards, but that is a reading of the numbers, not a
-finding.
+the game's own data — `dataps3_acr_vr_room.forge` is the obvious place — not in `EBOOT.elf`.
 
 **Why the client never minded being refused.** `SubmitStats` is declared as returning nothing at
 all, which is exactly the behaviour the round-two notes below recorded as "consistent with
@@ -957,9 +960,9 @@ there is no reply.
 `leaderboard_submissions` — every one of them, rather than a best-per-player reduced on arrival,
 because the ranking rule is the part that rests on `timeInMilliseconds` being a time. The five
 reading methods (`GetFriendScores`, `GetPlayerRanks`, `GetRanksCount`, `GetRanks`,
-`GetRanksNearPlayer`) are written from the DDL and have still never been observed from this build,
-so their wire shapes are unverified — they use the flat, no-structure-header encoding that the
-`HermesPlayerStats` replies are confirmed to use on console. See [`services.md`](services.md).
+`GetRanksNearPlayer`) are written from the DDL and have still never been observed from this build.
+Their wire shapes agree with the decoders, which were read on 2026-12-25: they use the flat,
+no-structure-header encoding that the `HermesPlayerStats` replies are confirmed to use on console. See [`services.md`](services.md).
 
 **Everything below this line is the investigation as it stood before the id was read, kept because
 its dead ends are still worth not re-walking.**
