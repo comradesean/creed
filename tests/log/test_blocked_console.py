@@ -7,6 +7,7 @@ import asyncio
 import json
 import subprocess
 import sys
+import threading
 import time
 from collections import Counter
 from pathlib import Path
@@ -61,7 +62,7 @@ def test_a_window_that_nobody_reads_does_not_stop_a_match(tmp_path: Path) -> Non
     ) as process:
         assert process.stdin and process.stdout and process.stderr
         try:
-            http_port, run_folder = json.loads(process.stdout.readline())
+            http_port, run_folder = json.loads(first_line(process))
             lines = asyncio.run(play(ServerAddress("127.0.0.1", http_port)))
             stopped = time.monotonic()
             process.stdin.write("stop\n")
@@ -80,7 +81,7 @@ def test_a_window_that_nobody_reads_does_not_stop_a_match(tmp_path: Path) -> Non
     # The window was stuck before the match began, so the match cannot have waited for it.
     [begin] = [n for n, entry in enumerate(found) if entry["event"] == "session.created"]
     before = "".join(f"{as_line(entry)}\n" for entry in found[:begin])
-    assert len(shown) <= PIPE < len(before)
+    assert 0 < len(shown) <= PIPE < len(before)
     assert before.startswith(shown)
 
     logged = json.loads((tmp_path / "logged.json").read_text(encoding="utf-8"))
@@ -89,6 +90,20 @@ def test_a_window_that_nobody_reads_does_not_stop_a_match(tmp_path: Path) -> Non
     names = Counter(name for name, _ in logged)
     assert names["call.answered"] > CALLS
     assert names["session.ended"] == names["server.stopped"] == 1
+
+
+def first_line(process: subprocess.Popen[str]) -> str:
+    """The first line of its output. If none comes in time, the process ends, and with it the
+    wait."""
+    assert process.stdout
+    limit = threading.Timer(LONG, process.kill)
+    limit.start()
+    try:
+        line = process.stdout.readline()
+    finally:
+        limit.cancel()
+    assert line, "the server did not start"
+    return line
 
 
 async def play(server: ServerAddress) -> list[str]:
