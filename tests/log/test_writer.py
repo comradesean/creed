@@ -1,6 +1,7 @@
 """The writer: nothing it does may hold up who logs, or lose or repeat an event."""
 
 import errno
+import io
 import json
 import logging
 import os
@@ -480,6 +481,132 @@ def test_an_event_without_a_text_leaves_a_warning_in_its_place(
     assert "secret" not in json.dumps(entries)
     assert shown.count(b"\n") == 4
     assert b"secret" not in shown
+
+
+# A gap in the file
+
+
+def log_and_wait(file: Failing, *numbers: int) -> None:
+    """Has each event written, or not, in a batch of its own."""
+    for number in numbers:
+        log(number)
+        assert file.tried.acquire(timeout=LONG)
+
+
+def test_the_file_tells_how_many_events_it_missed(start: Start) -> None:
+    file, console = Failing(3), Kept()
+    writer = start(file, console)
+    log_and_wait(file, 0, 1, 2, 3, 4)
+    file.failures = 1
+    log_and_wait(file, 5, 6)
+    assert finish(writer)
+    names = ["log.missed", "call.answered", "call.answered", "log.missed", "call.answered"]
+    assert file.names() == names
+    assert file.numbers() == [3, 4, 6]
+    first, second = [entry for entry in file.entries() if entry["event"] == "log.missed"]
+    assert (first["count"], first["level"], first["area"]) == (3, "WARNING", "server")
+    assert second["count"] == 1
+    # The console got all of them, and one word about the file.
+    assert console.numbers() == list(range(7))
+    assert console.names().count("log.failed") == 1
+    assert "log.missed" not in console.names()
+
+
+def test_what_was_dropped_is_missing_in_the_file_too(start: Start) -> None:
+    file, console = Failing(0), Stuck()
+    writer = start(file, console, size=2)
+    log_and_wait(file, 0)
+    assert console.entered.wait(LONG)
+    file.failures = 1
+    log(1, 2, 3, 4, 5)  # the last three are dropped
+    console.release.set()
+    assert file.tried.acquire(timeout=LONG)
+    log(6)
+    assert finish(writer)
+    assert file.numbers() == [0, 6]
+    [missed] = [entry for entry in file.entries() if entry["event"] == "log.missed"]
+    assert missed["count"] == 5
+
+
+def test_the_hand_over_at_the_stop_tells_what_was_missed(start: Start) -> None:
+    file, console = Failing(1), Stuck()
+    writer = start(file, console)
+    log_and_wait(file, 0)
+    assert console.entered.wait(LONG)
+    log(1, 2)
+    assert writer.stop(time.monotonic()) is False
+    assert file.names() == ["log.missed", "call.answered", "call.answered"]
+    assert file.entries()[0]["count"] == 1
+    assert file.numbers() == [1, 2]
+    assert file.closed == 1
+
+
+def test_a_file_that_fails_in_the_hand_over_is_closed(start: Start) -> None:
+    file, console = Failing(2), Stuck()
+    writer = start(file, console)
+    log_and_wait(file, 0)
+    assert console.entered.wait(LONG)
+    log(1, 2)
+    assert writer.stop(time.monotonic()) is False
+    assert (file.names(), file.closed) == ([], 1)
+
+
+def test_a_file_that_works_again_only_at_the_stop(start: Start) -> None:
+    file = Failing(1)
+    writer = start(file, Kept())
+    log_and_wait(file, 0)
+    assert finish(writer)
+    assert file.names() == ["log.missed"]
+    assert file.closed == 1
+
+
+def test_a_file_without_warnings_gets_none_about_a_gap(start: Start) -> None:
+    file = Failing(1)
+    writer = start(
+        Output(file, lambda record: record.levelno != logging.WARNING),
+        Kept(),
+    )
+    log_and_wait(file, 0, 1)
+    assert finish(writer)
+    assert file.names() == ["call.answered"]
+
+
+def test_only_what_is_not_in_the_file_is_counted(
+    start: Start, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A disk that is full takes the first part of a write."""
+
+    class Full(io.FileIO):
+        """Takes a line and a half of the first long write, and then fails once."""
+
+        def write(self, data: Any) -> int:
+            data = bytes(data)
+            if cut.is_set() and not failed.is_set():
+                failed.set()
+                raise OSError(errno.ENOSPC, "full")
+            if data.count(b"\n") >= 3 and not cut.is_set():
+                cut.set()
+                data = data[: data.index(b"\n") + 21]
+            return super().write(data)
+
+    cut, failed = threading.Event(), threading.Event()
+    monkeypatch.setattr(
+        "acb.log.writer.open", lambda path, mode, buffering: Full(path, mode), raising=False
+    )
+    console = Stuck()
+    writer = start(FileSink(tmp_path, 10**8), console)
+    log(0)
+    assert console.entered.wait(LONG)
+    log(1, 2, 3, 4)
+    console.release.set()
+    assert failed.wait(LONG)
+    log(5)
+    assert finish(writer)
+    lines = (tmp_path / "events.jsonl").read_bytes().splitlines()
+    whole = [json.loads(line) for line in lines if line.endswith(b"}")]
+    assert len(whole) == len(lines) - 1
+    assert [entry.get("number") for entry in whole] == [0, 1, None, 5]
+    assert (whole[2]["event"], whole[2]["count"]) == ("log.missed", 3)
 
 
 # What is passed on

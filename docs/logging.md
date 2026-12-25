@@ -190,6 +190,7 @@ A test compares this table with the code.
 | `server.datagrams_dropped` | server | WARNING | `port`, `count` | How many this UDP port dropped, told at the stop |
 | `traffic.stopped` | server | WARNING | `reason` | The traffic recording could not be written and ends here |
 | `log.dropped` | server | WARNING | `count` | So many events are missing here, as too many waited to be written |
+| `log.missed` | server | WARNING | `count` | So many events are missing here, as the file could not be written then. Only the file has this |
 | `log.failed` | server | WARNING | `output`, `kind` | The console or the file could not be written. The other one says so |
 | `log.unreadable` | that of the event | WARNING | `name`, `kind` | The event `name` could not be written, for an error of the type `kind`. This stands in its place |
 | `log.message` | server | DEBUG, INFO, WARNING, ERROR | none | A line without a name of its own, such as from Python's libraries |

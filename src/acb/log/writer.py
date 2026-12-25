@@ -31,8 +31,19 @@ _PARTS = 5
 _LAST_WAIT = 1.0
 
 
+class PartlyWritten(OSError):
+    """A write ended early, by the error that is its `__cause__`."""
+
+    def __init__(self, count: int) -> None:
+        super().__init__(f"only {count} written")
+        self.count = count
+
+
 class Sink(Protocol):
-    """Where records are written. Only one thread at a time uses it."""
+    """Where records are written. Only one thread at a time uses it.
+
+    An error of `write` means that none was written, unless it is `PartlyWritten`.
+    """
 
     def write(self, records: list[logging.LogRecord]) -> None: ...
 
@@ -98,6 +109,7 @@ class FileSink:
         self._parts = [1]
         self._open: io.FileIO | None = None
         self._size = 0
+        self._lines_written = 0  # by the current `write`
 
     def open(self) -> None:
         """Opens the part that is written next, which `write` otherwise does itself.
@@ -112,6 +124,7 @@ class FileSink:
             raise
 
     def write(self, records: list[logging.LogRecord]) -> None:
+        self._lines_written = 0
         try:
             waiting: list[bytes] = []
             size = self._opened()
@@ -124,9 +137,11 @@ class FileSink:
                 waiting.append(line)
                 size += len(line)
             self._append(b"".join(waiting))
-        except OSError:
+        except OSError as error:
             with suppress(OSError):
                 self.close()
+            if self._lines_written:
+                raise PartlyWritten(self._lines_written) from error
             raise
 
     def close(self) -> None:
@@ -148,7 +163,7 @@ class FileSink:
                 self._open.seek(-1, os.SEEK_END)
                 if self._open.read(1) != b"\n":
                     # A write was cut off, which may not spoil the next entry.
-                    self._append(b"\n")
+                    self._size += _some(self._open.write(b"\n"))
         return self._size
 
     def _append(self, data: bytes) -> None:
@@ -157,6 +172,7 @@ class FileSink:
         while rest:
             written = _some(self._open.write(rest))
             self._size += written
+            self._lines_written += bytes(rest[:written]).count(b"\n")
             rest = rest[written:]
 
     def _next_part(self) -> None:
@@ -202,6 +218,7 @@ class Writer(logging.Handler):
         self._file_lock = threading.Lock()
         self._handed_over = False
         self._file_failure_told = False
+        self._missed = 0  # by the file, since it last worked
         self._console_failure_told = False
         self._console_got_all = True
 
@@ -260,7 +277,7 @@ class Writer(logging.Handler):
                 if not self._handed_over:
                     self._handed_over = True
                     self._console_got_all = False
-                    _write(self._file.sink, [one.record for one in self._take() if one.for_file])
+                    self._write_file([one.record for one in self._take() if one.for_file])
                     _close(self._file.sink)
             finally:
                 self._file_lock.release()
@@ -272,7 +289,7 @@ class Writer(logging.Handler):
                 if self._handed_over:
                     return
                 batch = self._take()
-                failure = _write(self._file.sink, [one.record for one in batch if one.for_file])
+                failure = self._write_file([one.record for one in batch if one.for_file])
                 for_console = [one.record for one in batch if one.for_console]
                 telling = False
                 if failure and not self._file_failure_told:
@@ -280,7 +297,7 @@ class Writer(logging.Handler):
                     if telling := self._console.wants(report):
                         for_console.append(report)
 
-            failure = _write(self._console.sink, for_console)  # this can take for ever
+            failure, _ = _write(self._console.sink, for_console)  # this can take for ever
 
             with self._file_lock:
                 if self._handed_over:
@@ -292,7 +309,26 @@ class Writer(logging.Handler):
                 if not self._console_failure_told:
                     report = _failed("console", failure)
                     if self._file.wants(report):
-                        self._console_failure_told = not _write(self._file.sink, [report])
+                        self._console_failure_told = not self._write_file([report])
+        with self._file_lock:
+            if not self._handed_over:
+                self._write_file([])
+
+    def _write_file(self, records: list[logging.LogRecord]) -> str:
+        """Writes the records to the file, after the number of those that it missed before them.
+
+        Returns the type of the error if that failed. The console is not told the number: it is
+        not about what is missing there. Who calls this holds the lock of the file.
+        """
+        if self._missed:
+            text = "{count} events are missing here, as the file could not be written"
+            gap = _warning("log.missed", text, count=self._missed)
+            if self._file.wants(gap):
+                records = [gap, *records]
+        failure, written = _write(self._file.sink, records)
+        # An earlier gap that could not be told is among them, with its number.
+        self._missed = sum(map(_events_in, records[written:]))
+        return failure
 
     def _wait(self) -> bool:
         """Waits for events. Returns whether there are any, or else the writer stops."""
@@ -315,14 +351,29 @@ class Writer(logging.Handler):
         return batch
 
 
-def _write(sink: Sink, records: list[logging.LogRecord]) -> str:
-    """Writes the records. Returns the type of the error if that failed."""
+def _write(sink: Sink, records: list[logging.LogRecord]) -> tuple[str, int]:
+    """Writes the records. Returns the type of the error if that failed, and how many of them
+    were written."""
     if records:
         try:
             sink.write(records)
+        except PartlyWritten as error:
+            return type(error.__cause__).__name__, error.count
         except Exception as error:  # noqa: BLE001 - the thread has to go on
-            return type(error).__name__
-    return ""
+            return type(error).__name__, 0
+    return "", len(records)
+
+
+def _events_in(record: logging.LogRecord) -> int:
+    """How many events are missing if this record is."""
+    if isinstance(record.msg, Event):
+        if record.msg.name in ("log.dropped", "log.missed"):
+            count = record.msg.fields["count"]
+            assert isinstance(count, int)
+            return count
+        if record.msg.name == "log.failed":
+            return 0  # it is told later
+    return 1
 
 
 def _close(sink: Sink) -> None:
