@@ -297,7 +297,8 @@ three kinds (`src/acb/prudp/arrivals.py`):
 - **Among the players the IP address goes first that used least time lately.** What it used counts for half after about
   40 seconds. So a few addresses with costly calls wait for each other, and everybody else goes before them. This is
   about the address without its port, so consoles behind one router share a turn.
-- **Packets of one address are taken in the order in which they came.**
+- **Packets of one address are taken in the order in which they came,** also if it gets a connection or loses it
+  meanwhile: what comes next waits with what is there already.
 - **An address gets no place if it has 1,024 already, or as many as are still free.** So one address can take half of the
   places of its kind and not more. What finds no place is dropped, and the game sends it again.
 

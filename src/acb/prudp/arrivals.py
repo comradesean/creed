@@ -44,6 +44,10 @@ class Arrivals:
             Standing.NEWCOMER: _Lane(_MOST_OF_STRANGERS, None),
             Standing.UNPROVEN: _Lane(_MOST_OF_STRANGERS, None),
         }
+        # Where what an address sent waits, and how much of it. With what comes next it goes there
+        # too, whatever it is by then: a SYN that came after older packets, or before them, would
+        # end the wrong connection. Nothing in it is 0.
+        self._waits_in: dict[Address, tuple[Standing, int]] = {}
         self._now = 0.0  # the clock of the lane that was served last, when it was
 
     def __len__(self) -> int:
@@ -56,6 +60,7 @@ class Arrivals:
     def add(self, data: bytes, address: Address, standing: Standing) -> int | None:
         """`None` if it found a place. If not, how many of its kind wait already, or 0 if only its
         own address has too many."""
+        standing, own = self._waits_in.get(address, (standing, 0))
         lane = self._lanes[standing]
         held, free = lane.held.get(address[0], 0), lane.places - len(lane)
         if not free:
@@ -66,6 +71,7 @@ class Arrivals:
             # What it did not use while nobody of its kind waited is gone.
             lane.clock = max(lane.clock, self._now)
         lane.put(data, address)
+        self._waits_in[address] = standing, own + 1
         return None
 
     def take(self) -> tuple[bytes, Address, Standing] | None:
@@ -77,12 +83,17 @@ class Arrivals:
         standing = min(waiting, key=lambda each: self._lanes[each].clock)
         lane = self._lanes[standing]
         self._now = lane.clock
-        return *lane.take(), standing
+        data, address = lane.take()
+        _, own = self._waits_in.pop(address)
+        if own > 1:
+            self._waits_in[address] = standing, own - 1
+        return data, address, standing
 
     def spend(self, standing: Standing, seconds: float) -> None:
         self._lanes[standing].clock += seconds / _PARTS[standing]
 
     def clear(self) -> None:
+        self._waits_in.clear()
         for lane in self._lanes.values():
             lane.clear()
 

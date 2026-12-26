@@ -152,3 +152,42 @@ def test_what_waits_is_counted_by_address() -> None:
     assert (len(waiting), waiting.held(PLAYER[0]), waiting.take()) == (0, 0, None)
     waiting.add(b"4", PLAYER, KNOWN)
     assert waiting.take() == (b"4", PLAYER, KNOWN)
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (Standing.NEWCOMER, Standing.KNOWN),
+        (Standing.KNOWN, Standing.NEWCOMER),
+        (Standing.UNPROVEN, Standing.KNOWN),
+    ],
+)
+def test_an_address_keeps_its_order_when_its_standing_changes(
+    before: Standing, after: Standing
+) -> None:
+    """A console that starts again sends a SYN and more while what it sent before still waits."""
+    arrivals = Arrivals(lambda host: 0.0)
+    address, other = ("192.0.2.1", 3074), ("192.0.2.2", 3074)
+    arrivals.add(b"1", address, before)
+    arrivals.add(b"2", address, before)
+    arrivals.add(b"3", address, after)
+    arrivals.add(b"other", other, after)
+    taken = []
+    while found := arrivals.take():
+        data, _, standing = found
+        taken.append((data, standing))
+        arrivals.spend(standing, 0.001)
+    assert [each for each in taken if each[0] != b"other"] == [
+        (b"1", before),
+        (b"2", before),
+        (b"3", before),
+    ]
+    assert (b"other", after) in taken
+    # With nothing of it left it is where it belongs.
+    arrivals.add(b"4", address, after)
+    assert arrivals.take() == (b"4", address, after)
+    arrivals.add(b"5", address, before)
+    arrivals.clear()
+    arrivals.add(b"6", address, after)
+    assert arrivals.take() == (b"6", address, after)
+    assert not arrivals._waits_in
