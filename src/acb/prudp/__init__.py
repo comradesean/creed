@@ -17,6 +17,7 @@ from acb.prudp.packet import (
     split,
     unseal,
 )
+from acb.prudp.places import Address
 from acb.prudp.tickets import (
     FALLBACK_KEY,
     Challenge,
@@ -28,7 +29,7 @@ from acb.prudp.tickets import (
     open_ticket,
     seal_challenge,
 )
-from acb.prudp.transport import Address, Connection, Handler, Link, Transport
+from acb.prudp.transport import Connection, Handler, Link, Transport
 from acb.prudp.udp import PortBusy, UdpPort
 
 __all__ = [

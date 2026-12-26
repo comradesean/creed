@@ -17,7 +17,7 @@ from contextlib import suppress
 from acb.log import EventLog
 from acb.prudp.outbox import Outgoing
 from acb.prudp.packet import VPort
-from acb.prudp.transport import Address
+from acb.prudp.places import Address
 
 _BUFFER = 65535  # the largest datagram, so that none is cut off or an error
 
