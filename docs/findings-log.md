@@ -1,5 +1,8 @@
 # Findings log
 
+> Paths under `internal` and `cmd` are those of the Go server. Once it is removed, they are in
+> the tag `go-final`.
+
 How the protocol was worked out, in the order it happened, including the reasoning that turned out to
 be wrong. The reference documents state what is true; this one records how it came to be known, which
 is occasionally more useful when something does not add up.

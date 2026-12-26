@@ -1,5 +1,8 @@
 # Implementation notes
 
+> Paths under `internal` and `cmd` are those of the Go server. Once it is removed, they are in
+> the tag `go-final`.
+
 Mistakes that cost real time, what they looked like from the outside, and how to tell them apart.
 Most of these produced symptoms that pointed somewhere other than the cause.
 

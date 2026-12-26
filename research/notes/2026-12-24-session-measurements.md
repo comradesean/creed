@@ -1,5 +1,8 @@
 # How sessions live, as captured (2026-12-24)
 
+> Paths under `internal` and `cmd` are those of the Go server. Once it is removed, they are in
+> the tag `go-final`.
+
 Measured for `acb.game`. Addresses are in the 1.0 multiplayer program.
 
 ## How it was counted

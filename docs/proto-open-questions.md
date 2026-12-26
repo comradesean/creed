@@ -1,5 +1,8 @@
 # Protocol open questions
 
+> Paths under `internal` and `cmd` are those of the Go server. Once it is removed, they are in
+> the tag `go-final`.
+
 **Historical.** The rows that were still open are in
 [`../research/notes/open-questions.md`](../research/notes/open-questions.md), and the layouts are in
 [`protocol/reference.md`](protocol/reference.md). `rmc_bodies.ksy`, `rmc_message.ksy`,

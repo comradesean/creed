@@ -1,5 +1,8 @@
 # The Go server and the Python server, feature by feature (2026-12-26)
 
+> Paths under `internal` and `cmd` are those of the Go server. Once it is removed, they are in
+> the tag `go-final`.
+
 What the Go server did, and what became of it in `src/acb`. Written before the Go code is removed, so that
 nothing is lost unseen. Compared at commit c3a4180, by reading both. The Go servers were not run for it.
 
@@ -214,7 +217,7 @@ serve: [uplay.md](../../docs/uplay.md) and the list of its services in [mainfeu-
 | `/uplay-probe/...` | **dropped** | On by default. Marked that the overlay had read our address. That question is settled | not shown |
 | `/s/<token>/...` | **dropped** | Told who asks. The header `Token` does it now | `tests/web/test_overlay_api.py` |
 | any other path | **the same** | 404 | `tests/web/test_online_config.py` |
-| `REST/{user}/{platform}/{game}/{culture}`, the menu | **different** | The same document for the same rows. Without an account the name is empty; Go sent the online ID, or "Player" if it did not know who asked. The history in it has at most 500 entries. A reward counts as owned whatever platform it was bought for | `tests/web/test_overlay_api.py`, against a menu of the Go server; the real overlay showed it, with many broken letters, reason open |
+| `REST/{user}/{platform}/{game}/{culture}`, the menu | **different** | The same document for the same rows. Without an account the name is empty; Go sent the online ID, or "Player" if it did not know who asked. The history in it has at most 500 entries. A reward counts as owned whatever platform it was bought for | `tests/web/test_overlay_api.py`, against a menu of the Go server; the real overlay showed it on 2026-12-25; its text is clean with [two settings of RPCS3](../../TODO/rpcs3-garbled-text/README.md) |
 | `GET REST/{user}/History/...` | **different** | The same entries. A request without a valid token of the player gets an error, where Go sent an empty list. A player without an account gets an empty list in both. The start and the number of entries that the overlay asks for are now kept to, at most 500 | simulated: `tests/web/test_overlay_api.py` |
 | `REST/GetSecureURL` | **the same** | Sends the address back | simulated: `tests/web/test_overlay_api.py` |
 | `REST/getHelpSections/...` | **the same** | Pretends: no help | simulated: `tests/web/test_overlay_api.py` |

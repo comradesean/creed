@@ -1,5 +1,8 @@
 # Methodology
 
+> Paths under `internal` and `cmd` are those of the Go server. Once it is removed, they are in
+> the tag `go-final`.
+
 How the protocol knowledge in this repository was obtained. Everything here is a *method*: the
 sources, the techniques as repeatable recipes, the tests that separate a finding from a plausible
 story, and one worked example end to end. The facts themselves live in the other documents and are
@@ -41,7 +44,7 @@ addressing described in §2.3, not because the thing was missing.
 ### The `.forge` archives
 
 38 of them on the disc, 40,650 entries. Scimitar containers, ASCII magic `scimitar`, **entry names
-stored in the clear**. Read with [`cmd/tools/forge`](../cmd/tools/forge).
+stored in the clear**. Read with `cmd/tools/forge`.
 
 **Answers:** what content exists in this build, under what names. Game brick names, reward asset
 identifiers, map identifiers, and — see §5 — the localization packages.
@@ -65,7 +68,7 @@ are not, and reference 15 game bricks this build does not have.
 
 ### Live packet captures
 
-Recorded by the server itself (`-capture ref/captures`), analysed with [`cmd/tools/capscan`](../cmd/tools/capscan).
+Recorded by the server itself (`-capture ref/captures`), analysed with `cmd/tools/capscan`.
 Procedure: [`capture.md`](capture.md).
 
 **Answers:** the questions the binaries cannot — header byte order, the RC4 payload key, the
@@ -400,7 +403,7 @@ Every result was uninterpretable, and a whole line of reasoning was built on the
 noticed. Zero unacknowledged reliable packets is a cheap thing to confirm before you start.
 
 **Design the ladder so consecutive rungs differ in one thing.** The trim strategy in
-[`cmd/tools/cxbgen`](../cmd/tools/cxbgen) reuses the shipped blocks byte for byte and only removes game modes,
+`cmd/tools/cxbgen` reuses the shipped blocks byte for byte and only removes game modes,
 precisely so it tests the schema hypothesis without also changing the container encoding, which
 re-encoding from XML unavoidably does.
 
@@ -685,7 +688,7 @@ Dumping the block (`bin/forge block multi/dataps3.forge 40 loc_en.bin`) shows:
 - a version field reading 1 and a compression code reading **1**, where the settings archive uses
   **2** (LZO2A).
 
-So this is the same engine container family that [`../internal/scimitar`](../internal/scimitar) and
+So this is the same engine container family that `internal/scimitar` and
 [`../src/acb/formats/scimitar.py`](../src/acb/formats/scimitar.py) already describe, **but the
 header does not parse with the existing reader**: taken as the `.cxb` layout read big endian, the
 uncompressed total comes out as 0 and the maximum chunk size as `0x80008000`, which is nonsense.

@@ -1,5 +1,8 @@
 # Porting the message layouts to Python (2026-12-24)
 
+> Paths under `internal` and `cmd` are those of the Go server. Once it is removed, they are in
+> the tag `go-final`.
+
 What did not fit beside a field. Addresses are in the 1.0 multiplayer program unless they say
 otherwise. The sources are the `.ksy` files and the documents named; nothing here was read from
 the programs again. The program audit later the same day did read them, and what it settled is
