@@ -594,8 +594,9 @@ The server limits what one address can do, so that one player or one stranger do
   half a day, and many addresses faster. Who is in stays in, but nobody new gets in while it goes on.
 - **Who knows the name of a player can push that one out,** by signing in under it and flooding the port. All others
   stay in.
-- **Eight addresses with slow downloads** can hold all places on the web port, for up to 5 minutes at a time.
-  Meanwhile nobody can start to play online, and the overlay does not load. Who is in plays on.
+- **About 256 addresses together** can hold all places on the web port. Meanwhile nobody can start to play online, and
+  the overlay does not load. Who is in plays on. Fewer addresses cannot do it: the one with the most connections has to
+  end one for whoever has fewer.
 - **Two addresses can fill the line for the checking of passwords.** Others are then refused when they sign in to
   their Ubisoft account or make one, and have to try again. The game goes on.
 - **There is no limit for all players and accounts together,** only for each address. So the database can grow slowly.

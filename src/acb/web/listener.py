@@ -37,6 +37,7 @@ _CHUNK = 4096
 _MOST_EVENTS = 100
 _MOST_FAILURES = 5  # each has a trace, and the first ones tell what is wrong
 _MOST_REFUSALS = 5  # for each address that has all its places, and for all places together
+_MOST_ENDED = 5  # connections that made room for another address
 # On Windows nothing wakes a thread that waits for a client, so it looks by itself.
 _LOOK_UP = 0.1  # seconds
 # How long a refused client may go on sending its body.
@@ -53,6 +54,10 @@ _MOST_CONNECTIONS = 256  # at once
 # One overlay was seen to ask for 9 files in a second, each answered in milliseconds. This leaves
 # 4 at once for each of 8 consoles behind one router.
 _MOST_PER_ADDRESS = 32
+# A connection that has to make room is over only when its thread has seen it, up to `_LOOK_UP`
+# later. The newcomer does not wait for that, so for so long there are more threads than places.
+# This many: as many newcomers in one tenth of a second as one address may have.
+_MOST_MAKING_ROOM = 32
 
 _END = re.compile(rb"\r?\n\r?\n")
 # A path is logged up to the first other character: a client may have escaped its `?`.
@@ -194,33 +199,80 @@ def _bind_exclusively(host: str, port: int) -> socket.socket:
     return bound
 
 
+@dataclass(eq=False)
+class _Place:
+    """That of one connection. Its own thread and that of the listener use it."""
+
+    address: str
+    opened: float
+    answering: float | None = None  # since when
+    makes_room: bool = False  # its thread has to end it
+
+
 class _Places:
-    """How many connections each IP address has open. One without any leaves nothing here."""
+    """The connections that each IP address has open. One without any leaves nothing here.
+
+    When all places are taken, an address that has fewer than another gets one of the other's. An
+    address cannot be invented in TCP, so to share by address is fair. Who keeps many connections
+    open then loses the first, and an honest client, whose answers take milliseconds, the last.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._taken: dict[str, int] = {}
+        self._taken: dict[str, dict[Any, _Place]] = {}  # by address and by socket
 
     def __len__(self) -> int:
-        """The places that are taken."""
+        """The connections that are open, also those that make room."""
         with self._lock:
-            return sum(self._taken.values())
+            return sum(map(len, self._taken.values()))
 
-    def take(self, address: str) -> int:
-        """Takes a place and returns 0, or else the limit that forbids it."""
+    def take(self, request: Any, address: str) -> tuple[int, str]:
+        """Takes a place for this socket. Returns 0, or else the limit that forbids it, and the
+        address that has to end a connection for it, or ""."""
         with self._lock:
-            if self._taken.get(address, 0) >= _MOST_PER_ADDRESS:
-                return _MOST_PER_ADDRESS
-            if sum(self._taken.values()) >= _MOST_CONNECTIONS:
-                return _MOST_CONNECTIONS
-            self._taken[address] = self._taken.get(address, 0) + 1
-            return 0
+            # Those that have to end take no place from anybody any more.
+            staying = {
+                each: [place for place in places.values() if not place.makes_room]
+                for each, places in self._taken.items()
+            }
+            own = len(staying.get(address, ()))
+            if own >= _MOST_PER_ADDRESS:
+                return _MOST_PER_ADDRESS, ""
+            if sum(map(len, self._taken.values())) >= _MOST_CONNECTIONS + _MOST_MAKING_ROOM:
+                return _MOST_CONNECTIONS, ""
+            loser = ""
+            if sum(map(len, staying.values())) >= _MOST_CONNECTIONS:
+                most = max(map(len, staying.values()))
+                # With only one more than `own` the two would change sides, again and again.
+                if most <= own + 1:
+                    return _MOST_CONNECTIONS, ""
+                first = min(
+                    (each for places in staying.values() if len(places) == most for each in places),
+                    key=_first_to_end,
+                )
+                first.makes_room = True
+                loser = first.address
+            place = _Place(address, time.monotonic())
+            self._taken.setdefault(address, {})[request] = place
+            return 0, loser
 
-    def give_back(self, address: str) -> None:
+    def of(self, request: Any, address: str) -> _Place:
         with self._lock:
-            self._taken[address] -= 1
+            return self._taken[address][request]
+
+    def give_back(self, request: Any, address: str) -> None:
+        with self._lock:
+            del self._taken[address][request]
             if not self._taken[address]:
                 del self._taken[address]
+
+
+def _first_to_end(place: _Place) -> tuple[bool, float]:
+    """The one that has been answering longest comes first. Those whose request is not even here
+    come last, as each of them ends soon by itself."""
+    if place.answering is None:
+        return True, place.opened
+    return False, place.answering
 
 
 class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
@@ -242,14 +294,26 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
         self._failures = Limit(_MOST_FAILURES, self._log_failures_left_out)
         self._all_taken = Limit(
             _MOST_REFUSALS,
-            lambda count: self._log_refusals_left_out(_MOST_CONNECTIONS, "", count),
+            lambda count: self._log_places_left_out("web.too_many", _MOST_CONNECTIONS, "", count),
+        )
+        self._made_room = Limit(
+            _MOST_ENDED,
+            lambda count: self._log_places_left_out("web.made_room", _MOST_CONNECTIONS, "", count),
         )
         # For the listener's thread only, and for the one that stops it, once it has ended.
         self._address_full = LimitByAddress(
             _MOST_REFUSALS,
-            lambda address, count: self._log_refusals_left_out(_MOST_PER_ADDRESS, address, count),
+            lambda address, count: self._log_places_left_out(
+                "web.too_many", _MOST_PER_ADDRESS, address, count
+            ),
         )
-        self._limits = self._events, self._failures, self._all_taken, self._address_full
+        self._limits = (
+            self._events,
+            self._failures,
+            self._all_taken,
+            self._made_room,
+            self._address_full,
+        )
         super().__init__((host, port), _RequestHandler)
 
     def server_bind(self) -> None:
@@ -274,7 +338,9 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
         In place of the original, which keeps a thread that could not be started, and then fails
         to wait for it at the stop.
         """
-        limit = self.places.take(client_address[0])
+        limit, loser = self.places.take(request, client_address[0])
+        if loser:
+            self._log_made_room(loser)
         if limit:
             self.refused += 1
             self._log_too_many(client_address, limit)  # before the client can act on it
@@ -288,7 +354,7 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
             )
             thread.start()
         except BaseException:
-            self.places.give_back(client_address[0])
+            self.places.give_back(request, client_address[0])
             raise  # to `handle_error`, and then the connection is closed
         running = [each for each in self._threads_of_requests if each.is_alive()]
         self._threads_of_requests = [*running, thread]
@@ -297,7 +363,7 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self.places.give_back(client_address[0])
+            self.places.give_back(request, client_address[0])
 
     def service_actions(self) -> None:
         """Called by `serve_forever` after each wait."""
@@ -342,6 +408,16 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
                 limit=limit,
             )
 
+    def _log_made_room(self, address: str) -> None:
+        if _log.enabled(logging.WARNING) and self._made_room.allows(time.monotonic()):
+            _log.warning(
+                "web.made_room",
+                "has to end a connection for another address, as all {limit} are taken and it "
+                "has the most",
+                who=Who(address=address),
+                limit=_MOST_CONNECTIONS,
+            )
+
     def _log_left_out(self, count: int) -> None:
         _log.warning(
             "web.events_left_out",
@@ -359,14 +435,14 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
             count=count,
         )
 
-    def _log_refusals_left_out(self, limit: int, address: str, count: int) -> None:
+    def _log_places_left_out(self, kind: str, limit: int, address: str, count: int) -> None:
         """The `address` is "" for all places, or for many addresses together."""
         _log.warning(
             "web.events_left_out",
             "HTTP port {port}: {count} more {kind} for the limit of {limit} left out",
             who=Who(address=address),
             port=self.server_address[1],
-            kind="web.too_many",
+            kind=kind,
             limit=limit,
             count=count,
         )
@@ -415,6 +491,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
 
     def setup(self) -> None:
         super().setup()
+        self._place = self.server.places.of(self.request, self.client_address[0])
         self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, _SEND_BUFFER)
 
     def handle(self) -> None:
@@ -430,6 +507,11 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 or "Transfer-Encoding" in self.headers
             ):
                 self._drain()
+
+    @property
+    def _must_end(self) -> bool:
+        """Whether the server stops, or another address needs this place."""
+        return self.server.stopping or self._place.makes_room
 
     def _read_head(self) -> bytes | None:
         """The request without its body, or None if there is nothing more to do."""
@@ -459,11 +541,11 @@ class _RequestHandler(BaseHTTPRequestHandler):
         return bytes(data[:length])
 
     def _receive(self) -> bytes:
-        """What comes next. Nothing if the client ended, was too slow, or the server stops.
+        """What comes next. Nothing if the client ended, was too slow, or if this `_must_end`.
 
         A limit on each read alone would let a client trickle.
         """
-        while not self.server.stopping:
+        while not self._must_end:
             if time.monotonic() >= self._end:
                 if self.server.may_log(logging.INFO):
                     _log.info(
@@ -489,7 +571,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
         try:
             self.connection.shutdown(socket.SHUT_WR)
             self.connection.settimeout(_LOOK_UP)
-            while not self.server.stopping and time.monotonic() < end:
+            while not self._must_end and time.monotonic() < end:
                 try:
                     if not self.connection.recv(_CHUNK):
                         return
@@ -572,6 +654,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
         The head goes out with the start of the body, as the game has only been seen to take it so.
         No more than this first piece is copied: many clients may take a large body slowly.
         """
+        self._place.answering = time.monotonic()
         head, body = self._head(response), memoryview(response.body)
         size = len(head) + len(body)
         room = max(_PIECE - len(head), 0)
@@ -610,7 +693,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
 
     def _send(self, *parts: memoryview) -> int:
         """How many bytes of them were taken. Less than all if the client is gone or too slow, or
-        if the server stops and the client does not take the next piece at once."""
+        if this `_must_end` and the client does not take the next piece at once."""
         end = time.monotonic() + _ANSWER_LIMIT
         progress = time.monotonic()
         sent = 0
@@ -627,8 +710,8 @@ class _RequestHandler(BaseHTTPRequestHandler):
                         pass
                     now = time.monotonic()
                     # After a try of each part, so that who waits for a small answer still gets it
-                    # at a stop.
-                    if left and (self.server.stopping or now >= min(end, progress + _TIME_LIMIT)):
+                    # at the end.
+                    if left and (self._must_end or now >= min(end, progress + _TIME_LIMIT)):
                         return sent
         except OSError:
             pass

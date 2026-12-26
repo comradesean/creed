@@ -908,6 +908,145 @@ def test_all_places_are_taken(
             client.close()
 
 
+def is_over(client: socket.socket) -> bool:
+    """Waits for the end that the server makes, up to 5 seconds."""
+    try:
+        while client.recv(65536):
+            pass
+    except TimeoutError:
+        return False
+    except ConnectionError:
+        pass
+    return True
+
+
+def test_a_newcomer_gets_a_place_of_the_address_with_the_most(
+    patient: HttpListener, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(listener, "_MOST_CONNECTIONS", 5)
+    clients = []
+    try:
+        for number, address in enumerate(["127.0.0.3", *["127.0.0.2"] * 3, "127.0.0.3"], 1):
+            clients.append(connect(patient, address))
+            wait_for_places(patient, number)
+        with connect(patient, "127.0.0.4") as newcomer:
+            newcomer.sendall(f"GET {PATH} HTTP/1.1\r\n\r\n".encode())
+            assert rest(newcomer).endswith(BODY)
+        assert is_over(clients[1])  # the oldest of those three
+        wait_for_places(patient, 4)
+        for client in clients[:1] + clients[2:]:
+            client.setblocking(False)
+            with pytest.raises(BlockingIOError):  # it is still served
+                client.recv(1)
+        [event] = caught(caplog, "web.made_room")
+        assert dict(event.fields) == {"limit": 5}
+        assert event.who == Who(address="127.0.0.2")
+        assert not caught(caplog, "web.too_many")
+        assert patient.refused == 0
+    finally:
+        for client in clients:
+            client.close()
+
+
+def test_a_download_ends_to_make_room(
+    patient: HttpListener,
+    download: Callable[[], socket.socket],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(listener, "_MOST_CONNECTIONS", 2)
+    with connect(patient):  # older, but it has asked for nothing yet
+        wait_for_places(patient, 1)
+        loading = download()
+        assert loading.recv(1000)
+        with connect(patient, "127.0.0.2"):
+            assert is_over(loading)
+            wait_for_places(patient, 2)
+    [event] = caught(caplog, "web.answer_cut_off")
+    check_cut_off(event)
+
+
+class Taken:
+    """Places without a network. A connection is a number."""
+
+    def __init__(self) -> None:
+        self.places = listener._Places()
+        self.count = 0
+
+    def take(self, address: str, answering: float | None = None) -> tuple[int, str]:
+        self.count += 1
+        result = self.places.take(self.count, address)
+        if not result[0]:
+            self.places.of(self.count, address).answering = answering
+        return result
+
+    def making_room(self) -> list[int]:
+        return [
+            number
+            for places in self.places._taken.values()
+            for number, place in places.items()
+            if place.makes_room
+        ]
+
+
+def test_who_answers_longest_makes_room_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(listener, "_MOST_CONNECTIONS", 6)
+    taken = Taken()
+    for address, answering in [("a", None), ("a", 9.0), ("a", 7.0), ("b", 8.0), ("b", 5.0)]:
+        assert taken.take(address, answering) == (0, "")
+    assert taken.take("c", 1.0) == (0, "")  # the longest, but of an address with only one
+    assert taken.take("d") == (0, "a")
+    assert taken.making_room() == [3]
+    assert taken.take("e") == (0, "b")  # two have two each, and this one answers longer
+    assert taken.making_room() == [3, 5]
+
+
+def test_no_place_goes_back_and_forth(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(listener, "_MOST_CONNECTIONS", 4)
+    taken = Taken()
+    for address in "aaab":
+        assert taken.take(address) == (0, "")
+    assert taken.take("b") == (0, "a")
+    assert taken.take("a") == (4, "")  # it would have three, and the other has two
+    assert taken.take("b") == (4, "")
+    assert taken.take("c") == (0, "a")
+    assert taken.take("d") == (0, "b")
+    for address in "abcde":  # all have one
+        assert taken.take(address) == (4, "")
+
+
+def test_only_so_many_make_room_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(listener, "_MOST_CONNECTIONS", 20)
+    monkeypatch.setattr(listener, "_MOST_MAKING_ROOM", 2)
+    taken = Taken()
+    for _ in range(20):
+        assert taken.take("a") == (0, "")
+    assert [taken.take(address) for address in "bcd"] == [(0, "a"), (0, "a"), (20, "")]
+    assert len(taken.places) == 22
+    first, second = taken.making_room()
+    taken.places.give_back(first, "a")
+    assert taken.take("d") == (0, "a")
+    taken.places.give_back(second, "a")
+    assert len(taken.places) == 21
+
+
+def test_a_stop_does_not_wait_for_who_makes_room(
+    patient: HttpListener, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(listener, "_MOST_CONNECTIONS", 4)
+    clients = [connect(patient, "127.0.0.2") for _ in range(4)]
+    try:
+        wait_for_places(patient, 4)
+        clients += [connect(patient, "127.0.0.3") for _ in range(2)]
+        start = time.perf_counter()
+        patient.stop()
+        assert time.perf_counter() - start < 5
+        assert len(patient._server.places) == 0
+    finally:
+        for client in clients:
+            client.close()
+
+
 def test_a_connection_without_a_thread_is_closed(
     server: HttpListener, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -1005,6 +1144,8 @@ def leave_out_every_kind(server: HttpListener) -> None:
             server._server._log_too_many(address, listener._MOST_PER_ADDRESS)
     for _ in range(7):
         server._server._log_too_many(("192.0.2.9", 3), listener._MOST_CONNECTIONS)
+    for _ in range(9):
+        server._server._log_made_room("192.0.2.9")
     for _ in range(8):
         server._server.log_failure(("192.0.2.9", 3), None)
     hang_up(server, 104)
@@ -1024,6 +1165,7 @@ def left_out_of_every_kind(caplog: pytest.LogCaptureFixture) -> list[tuple[objec
 
 LEFT_OUT = [
     ("", "", 0, 4),
+    ("", "web.made_room", 256, 4),
     ("", "web.request_failed", 0, 3),
     ("", "web.too_many", 256, 2),
     ("192.0.2.7", "web.too_many", 32, 1),
@@ -1052,7 +1194,7 @@ def test_what_was_left_out_is_told_while_the_listener_runs(
     server.start()
     try:
         limit = time.monotonic() + 10
-        while len(left_out_of_every_kind(caplog)) < 5 and time.monotonic() < limit:
+        while len(left_out_of_every_kind(caplog)) < 6 and time.monotonic() < limit:
             time.sleep(0.01)
         assert left_out_of_every_kind(caplog) == LEFT_OUT
     finally:

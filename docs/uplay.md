@@ -872,12 +872,20 @@ milliseconds. How many it opens at once is not known. 32 leaves 4 for each of 8 
 
 - A connection has its place from its start to its end, whether it sends a request or not. One that says nothing is
   ended after 10 seconds. A download may take 5 minutes.
+- **When all 256 are taken, the addresses share them.** An address that would then still have fewer than another gets a
+  place: of the addresses that have the most, the connection that has been answering longest is ended. The log has
+  `web.made_room` with the address that lost it. So whoever holds many slow downloads loses those first. An address
+  cannot be invented here, as with UDP. To hold all places against others takes about 256 addresses.
+- The connection that makes room ends within about a tenth of a second. The newcomer does not wait for that, so for this
+  time up to 32 more connections can be open, and as many more threads run.
 - One more is closed at once, without an answer, and the log has `web.too_many` with its address. If the limit there is
-  32, only this address is refused, and all others go on. If it is 256, nobody gets the online configuration or the
-  overlay until a place is free. The game's own UDP ports have limits of their own and are not touched.
+  32, only this address is refused, and all others go on. If it is 256, no address has two more than this one, or 32
+  connections are making room already. The game's own UDP ports have limits of their own and are not touched.
 - No flood of other requests hides `web.too_many`. In 10 seconds it comes at most 5 times for each address with the
-  limit 32, and 5 times with the limit 256. `web.events_left_out` then tells the number of the rest.
-- An overlay that is refused lacks a file or its menu. What the page then shows was not tried.
+  limit 32, and 5 times with the limit 256, and `web.made_room` 5 times. `web.events_left_out` then tells the number of
+  the rest.
+- An overlay that is refused, or whose download makes room, lacks a file or its menu. What the page then shows was
+  not tried.
 - All who are sent the same file share one copy in memory. The files that were asked for last stay there, up to 8 MB. A
   file that is replaced in the folder `content` is read anew at the next request.
 
