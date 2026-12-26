@@ -5,7 +5,8 @@ from acb.web.documents import pictures
 from acb.web.listener import HttpListener, Response, Route, WebRequest
 from acb.web.on_loop import OnLoop
 from acb.web.online_config import PATH, online_config, online_config_route
-from acb.web.overlay_api import OverlayApi, close_overlay_events, tick_overlay_events
+from acb.web.overlay_api import OverlayApi
+from acb.web.overlay_events import close_overlay_events, tick_overlay_events
 
 __all__ = [
     "PATH",
