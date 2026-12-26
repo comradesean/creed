@@ -39,6 +39,10 @@ Enter.
 
 The settings are in a text file, `acb.toml`. Without it, the server works for a game on this same PC only.
 
+**If your players are still on the old server,** do the steps here, then [move them
+over](players-and-accounts.md#moving-from-the-go-server), and only then start this server for the first time. Once it
+has run, there is a new database, and the import stops.
+
 1. See whether there is one already:
 
    ```powershell
@@ -94,6 +98,7 @@ The settings are in a text file, `acb.toml`. Without it, the server works for a 
    | `server.address must be an IPv4 address` | Only a number such as `192.168.1.10` will do, and no name |
    | `UDP port 21030 is in use or reserved`, or the same for 21031 | The server runs already, or the old one does. Stop it |
    | `HTTP port 80 is in use` | The same. If no server runs, another program on this PC has the port, often another web server. Stop that one: the game always asks on port 80 |
+   | `HTTP port 80 is held by another program, reserved by the system, or needs administrator rights` | A program or Windows itself has the port. Look for a web server on this PC, such as IIS, which is a part of Windows, and turn it off. Running this server as administrator is not the answer |
 
 9. Tell each console where your server is: [Bootstrap](bootstrap.md#redirecting-under-rpcs3) has the setting of RPCS3.
    A PS3 has no such setting. Its DNS server, the one that turns names into addresses, has to give your address for
@@ -136,10 +141,8 @@ router too.
 
 ### In the Windows firewall
 
-The firewall is the part of Windows that turns away what comes from outside. At the first start Windows may ask
-whether Python may communicate in networks. If you allow it there, you can leave this part out. **If you once chose
-Cancel there,** Windows has rules that block Python, and they win over the ones below. Delete them first, in the list
-of step 2: they are called `python` or `python.exe` and have a red sign.
+The firewall is the part of Windows that turns away what comes from outside. **Make these two rules before you start
+the server for the first time.** They open the three ports and nothing else.
 
 **By hand:**
 
@@ -167,6 +170,19 @@ To close the ports again, delete both rules in the list, or:
 Remove-NetFirewallRule -DisplayName "ACB server UDP"
 Remove-NetFirewallRule -DisplayName "ACB server TCP"
 ```
+
+**If Windows asks at a start whether Python may communicate in networks,** each answer makes rules of its own. As
+Microsoft describes it, Windows does not ask if there is a rule that allows it already. If it asks all the same:
+
+1. Click **Cancel**. Do not allow it: that would open all ports to everything that this Python runs, and perhaps only
+   in some kinds of network. Cancel makes rules that block Python, and those win over yours.
+2. Open `wf.msc` and **Inbound Rules** as above.
+3. Look for rules called `python` or `python.exe`. Mostly there are two, one for TCP and one for UDP. A red sign means
+   that they block.
+4. Right-click each and choose **Delete**. Leave the two called `ACB server`.
+
+**If you answered such a question at some time before,** do 2 to 4 as well. Rules with a green tick are the wide ones
+from **Allow**, and can go too. If another program of yours that uses Python needs them, Windows asks again.
 
 ### In the router
 
@@ -331,28 +347,34 @@ key for this game](authentication.md#finding-the-key-for-this-game), which we do
 3. See who has the wrong account:
 
    ```powershell
-   .venv\Scripts\python -m acb logs --event player.psn_account_differs
+   .venv\Scripts\python -m acb logs --event player.psn_account_differs --event player.known_player_bound
    ```
+
+   There are two kinds of lines:
+
+   ```
+   01:48:21.008 WARNING player       #3 testplayer1  had a Ubisoft account, statistics, scores, match reports or privileges here before its first valid PSN ticket, which is from RPCN and now owns them. If this is not the player you know, see "Strict mode" in docs/authentication.md
+   01:48:21.052 WARNING player       #6 testplayer1  the PSN ticket is valid, but of another account than the player is bound to. What to do: "Strict mode" in docs/authentication.md
+   ```
+
+   - **`had a Ubisoft account, ...`** (`player.known_player_bound`): a player who already has something here got a PSN
+     account noted for the first time. What is stored belongs to that account now.
+   - **`of another account`** (`player.psn_account_differs`): somebody came with another account than noted. With
+     `enforce` they could not get in. After a move from the old server this can well be your own player: the old one
+     stored whichever account came last under a name, and the import takes that over.
 
    It shows only the newest start of the server, and nothing if there was no such case. The names of older ones are
    those of the folders in `runs`:
 
    ```powershell
    Get-ChildItem runs
-   .venv\Scripts\python -m acb logs --event player.psn_account_differs --run 2026-12-26-01-31-47
+   .venv\Scripts\python -m acb logs --event player.psn_account_differs --event player.known_player_bound --run 2026-12-26-01-31-47
    ```
 
-   A line of it looks so:
-
-   ```
-   01:31:49.995 WARNING player       #6 testplayer1  the PSN ticket is valid, but of another account than the player is bound to. What to do: "Strict mode" in docs/authentication.md
-   ```
-
-   After a move from the old server this can well be your own player. The old one stored whichever account came last
-   under a name, and the import takes that over.
-4. Ask each of these players whether they were online then. If it was somebody else, release nothing, and read
-   [Somebody else with the same name](players-and-accounts.md#somebody-else-with-the-same-name-came-first).
-5. If it was your player, take the wrong account away:
+4. Ask each of these players whether that was them. If it was somebody else, release nothing yet, and read [Somebody
+   else with the same name](players-and-accounts.md#somebody-else-with-the-same-name-came-first).
+5. If it was your player and the line says `had a Ubisoft account`, all is well. If it says `of another account`, take
+   the wrong account away:
 
    ```powershell
    .venv\Scripts\python -m acb accounts release testplayer1
@@ -379,34 +401,51 @@ by 15 minutes.
 All that your players have is in the folder `data`. A copy of it is a backup. **Stop the server first:** a copy made
 while it writes can be useless.
 
+**If a step shows red text, stop there.** Do not go on with the next one.
+
 1. [Stop](#stop) the server.
-2. Make a folder for the copies, beside the one of the server. If it is there already, this does no harm:
+2. See whether it is really stopped:
+
+   ```powershell
+   .venv\Scripts\python -m acb check
+   ```
+
+   If a line says that a port `is in use`, a server still runs. Find its window and stop it there.
+3. Make a folder for the copies, beside the one of the server. If it is there already, this does no harm:
 
    ```powershell
    New-Item -ItemType Directory -Force ..\acb-backups
    ```
 
-3. Copy `data` into it, under the date and the time:
+4. Copy `data` into it, under the date and the time:
 
    ```powershell
-   Copy-Item data "..\acb-backups\$(Get-Date -Format yyyy-MM-dd-HHmm)" -Recurse
+   Copy-Item data "..\acb-backups\$(Get-Date -Format yyyy-MM-dd-HHmmss)" -Recurse
    ```
 
    Always copy the whole folder, and not only the file `acb.sqlite`: others beside it can belong to it.
-4. Copy the settings too. This replaces the copy from last time:
-
-   ```powershell
-   Copy-Item acb.toml ..\acb-backups\acb.toml
-   ```
-
-5. Look at the result:
+5. Look at the names of the copies. The new one is called something like `2026-12-26-014658`:
 
    ```powershell
    Get-ChildItem ..\acb-backups
    ```
 
-   There is a folder with a name such as `2026-12-26-0133`.
-6. [Start](#start) the server.
+6. See whether the copy is a good one. Type the name of yours:
+
+   ```powershell
+   Test-Path ..\acb-backups\2026-12-26-014658\acb.sqlite
+   Test-Path ..\acb-backups\2026-12-26-014658\acb.sqlite-wal
+   ```
+
+   It has to say `True` and then `False`. **If the second says `True`,** the server was running, or was ended without a
+   stop before. Do not rely on this copy. Start the server, stop it with Ctrl+C, and begin again with step 2.
+7. Copy the settings too. This replaces the copy from last time:
+
+   ```powershell
+   Copy-Item acb.toml ..\acb-backups\acb.toml
+   ```
+
+8. [Start](#start) the server.
 
 The copies are private like `data` itself. Keep one on another disk as well: a broken disk takes both otherwise.
 
@@ -416,26 +455,71 @@ If `acb.toml` names another folder at `data`, take that one instead.
 
 All that was earned since then is gone for the players.
 
+**If a step shows red text or not what is said here, stop there, and do not start the server.** Look at [If going back
+goes wrong](#if-going-back-goes-wrong). Nothing here deletes anything, so nothing is lost.
+
 1. [Stop](#stop) the server.
-2. Move the present folder away. Do not delete it:
+2. See whether it is really stopped. No line may say that a port `is in use`:
 
    ```powershell
-   Move-Item data "..\acb-backups\replaced-$(Get-Date -Format yyyy-MM-dd-HHmm)"
+   .venv\Scripts\python -m acb check
    ```
 
-3. Put the copy in its place, with the name of yours:
+3. Find the name of the backup:
 
    ```powershell
-   Copy-Item ..\acb-backups\2026-12-26-0133 data -Recurse
+   Get-ChildItem ..\acb-backups
    ```
 
-4. See whether your players are there:
+4. See whether you have the name right. This has to say `True`:
+
+   ```powershell
+   Test-Path ..\acb-backups\2026-12-26-014658\acb.sqlite
+   ```
+
+5. Move the present folder away. This prints nothing:
+
+   ```powershell
+   Move-Item data "..\acb-backups\replaced-$(Get-Date -Format yyyy-MM-dd-HHmmss)"
+   ```
+
+6. See whether it is gone. This has to say `False`:
+
+   ```powershell
+   Test-Path data
+   ```
+
+7. Put the backup in its place, with the name from step 4. This prints nothing:
+
+   ```powershell
+   Copy-Item ..\acb-backups\2026-12-26-014658 data -Recurse
+   ```
+
+8. See whether it is there. This has to say `True`:
+
+   ```powershell
+   Test-Path data\acb.sqlite
+   ```
+
+9. See whether your players are in it:
 
    ```powershell
    .venv\Scripts\python -m acb accounts list
    ```
 
-5. [Start](#start) the server.
+10. [Start](#start) the server.
+
+### If going back goes wrong
+
+| What you see | What to do |
+|---|---|
+| Step 5: `The process cannot access the file because it is being used by another process` | The server still runs, or another program has a file in `data` open. Only a part was moved. Stop the server, close the other program, and begin again with step 2. Step 5 then moves the rest into a second folder `replaced-...`. Keep both: together they are what you had |
+| Step 6 says `True` | The same. Do not do step 7: it would put the backup inside the old folder, and step 9 would show the old players |
+| Step 7: `Cannot find path` | The name is not right. `data` is missing now, which does no harm. Do step 7 again with the right name |
+| Step 9: `it does not exist. To make it, start the server once` | **Do not follow that here.** It would make an empty database. The backup is not in its place: do steps 6 and 7 again |
+| Step 9 says `there are no players yet`, or shows the wrong ones | The server was started without the backup in its place, or the backup lies inside the old folder, or it is another one than you wanted. Begin again with step 1 |
+
+If you begin again and step 5 says `Cannot find path`, there is no `data` to move. Go on with step 6.
 
 ## Update
 
@@ -443,7 +527,7 @@ All that was earned since then is gone for the players.
 The older server then refuses that file, and only the copy helps you back.
 
 1. [Stop](#stop) the server.
-2. [Back up](#back-up), steps 2 to 5.
+2. [Back up](#back-up), steps 2 to 7.
 3. Note the number of the present version, such as `540a90e`:
 
    ```powershell
@@ -528,7 +612,13 @@ The server limits what one address can do, so that one player or one stranger do
 - **Tried on 2026-12-26, on one Windows 11 PC:** the commands of the server, of the backup and of the update, with a
   server on other ports that only that PC could reach, and simulated players with invented tickets. In the example of
   a start only the ports and `0.0.0.0` were put in afterwards. Closing the window was tried once, with nobody online.
+  Going back to a backup was also tried with the server still running, with a wrong name, and with a start in
+  between, each with the way out of it.
 - **Only read in the program or measured in its tests:** what is under "What no limit can prevent".
 - **Tried by nobody yet:** the clicks in the Explorer and in Notepad, the router, the rules of the Windows firewall
-  and the way to them, players from the internet, a browser on another device, a PS3, and `enforce` with the real
-  game. What is said about providers and routers is general knowledge.
+  and the way to them, the question of Windows and the clean-up after it, players from the internet, a browser on
+  another device, a PS3, and `enforce` with the real game. What is said of the question of Windows is from
+  [Microsoft's description][firewall].
+- **General knowledge:** what is said about providers and routers.
+
+[firewall]: https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/rules

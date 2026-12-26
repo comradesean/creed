@@ -70,7 +70,8 @@ One of these:
 
 - **The tests on file links**, which make a symbolic link there and a junction on Windows: `tests/links.py`,
   `tests/log/test_runs.py` and `tests/log/test_viewer.py`.
-- **`tests/web`**, which connects from the loopback addresses 127.0.0.2 and up, and relies on small send buffers.
+- **`tests/web`**, which connects from the loopback addresses 127.0.0.2 and up, and relies on small send buffers. One
+  test in `tests/test_app.py` uses 127.0.0.2 too.
 - **`os.replace`** on a file that another program is reading, for `status.json` (`src/acb/status_file.py`) and for the
   overlay's files (`src/acb/overlay/build.py`).
 - **The signals at a stop**, SIGINT and SIGTERM.
