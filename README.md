@@ -39,6 +39,7 @@ Settings go in `acb.toml`, described in `acb.example.toml`. After installing the
 .venv\Scripts\python -m acb simulate --players 2   # two simulated players share a match, a third looks on
 .venv\Scripts\python -m acb simulate --overlay   # a simulated Uplay overlay buys a reward, and the game is told
 .venv\Scripts\python -m acb logs       # shows the log of the newest run; --follow goes on with new events
+.venv\Scripts\python -m acb status     # says whether the server runs, how many are on and what went wrong; also --follow
 .venv\Scripts\python -m acb psn-key RECORDING   # finds the key that checks the tickets of real PS3s
 .venv\Scripts\python -m acb accounts list   # shows the players and their Ubisoft accounts
 .venv\Scripts\python -m acb grant privilege --list   # shows the extras that a player can be given
@@ -61,7 +62,7 @@ the Go server.
   look for a player, a connection, a session, an event or a level, such as
   `logs --player testplayer1 --level warning`.
 - **Files:** `runs/<start>/events.jsonl`, a folder for each start of the server, and `status.json` beside
-  it with the live numbers. Those of the last 30 runs are kept, with up to 100 MB each.
+  it with the live numbers, which `status` shows. Those of the last 30 runs are kept, with up to 100 MB each.
 - **Private:** the files hold online IDs and network addresses, so do not share them. Tickets, keys and
   passwords are never in them. The traffic recording beside them, `traffic.acbcap`, does hold those. It
   is only made with `traffic_log = true`.

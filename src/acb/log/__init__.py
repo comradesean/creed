@@ -3,6 +3,7 @@
 from acb.log.event import AREAS, Event, EventLog, Value, Who, address_text, label
 from acb.log.format import area_of, as_json, as_line
 from acb.log.limit import Limit, LimitByAddress
+from acb.log.reading import OutputClosed
 from acb.log.runs import STATUS_FILE, STATUS_FILE_BESIDE, clean_up
 from acb.log.setup import (
     LEVELS,
@@ -13,7 +14,7 @@ from acb.log.setup import (
     start_logging,
     stop_logging,
 )
-from acb.log.viewer import Filter, NothingToShow, OutputClosed, show
+from acb.log.viewer import Filter, NothingToShow, show
 
 __all__ = [
     "AREAS",

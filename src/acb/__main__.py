@@ -6,6 +6,7 @@ import io
 import os
 import sys
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from ipaddress import AddressValueError, IPv4Address
 from pathlib import Path
 from typing import TextIO
@@ -30,11 +31,13 @@ from acb.config import ConfigError, load_config
 from acb.import_go import ImportFailed, import_database
 from acb.key_finder import KEY_NUMBER, find_psn_key
 from acb.log import AREAS, LEVELS, Filter, NothingToShow, OutputClosed, show
+from acb.log.reading import put
 from acb.messages.uplay_win import GetUserToken
 from acb.overlay import PackageError, extract_package, list_package, verify_package
 from acb.overlay.build import BuildError, build
 from acb.rmc import ErrorEnvelope, Protocol, ReplyEnvelope, RequestEnvelope
 from acb.sim import ScenarioFailed, ServerAddress, simulate
+from acb.status import NoNumbers, follow, look
 
 
 def _number(text: str) -> int:
@@ -135,22 +138,46 @@ def _check(settings: Path | None) -> None:
     print("the server can start")
 
 
-def _logs(settings: Path | None, run: str, wanted: Filter, follow: bool) -> None:
-    def tell(text: str) -> None:
-        if sys.stderr is None:  # it was closed at the start, and `print` would take the other
-            return
-        try:
-            print(text, file=sys.stderr, flush=True)
-        except OSError:
-            _discard(sys.stderr)  # nobody reads it, but the events are on the other
-
+def _logs(settings: Path | None, run: str, wanted: Filter, go_on: bool) -> None:
     try:
-        show(load_config(settings).runs, run, wanted, sys.stdout, tell, follow=follow)
+        show(load_config(settings).runs, run, wanted, sys.stdout, _tell, follow=go_on)
     except OutputClosed:
         _discard(sys.stdout)
     except (ConfigError, NothingToShow, OSError) as error:
-        tell(f"error: {error}")
+        _tell(f"error: {error}")
         sys.exit(1)
+
+
+def _status(arguments: argparse.Namespace) -> None:
+    """Exits with 0 if the server runs, and else with 1."""
+    running = False
+    try:
+        runs = load_config(arguments.config).runs
+        if arguments.follow:
+            running = follow(runs, sys.stdout)
+        else:
+            found = look(runs, datetime.now(UTC))
+            running = found.is_running
+            if arguments.json:
+                put(sys.stdout, found.json)
+            else:
+                put(sys.stdout, f"{found.sentence}\n" if arguments.check else found.text())
+    except OutputClosed:
+        _discard(sys.stdout)
+    except (ConfigError, NoNumbers, OSError) as error:
+        _tell(f"error: {error}")
+        running = False
+    sys.exit(0 if running else 1)
+
+
+def _tell(text: str) -> None:
+    """Says what does not belong to the output itself."""
+    if sys.stderr is None:  # it was closed at the start, and `print` would take the other
+        return
+    try:
+        print(text, file=sys.stderr, flush=True)
+    except OSError:
+        _discard(sys.stderr)  # nobody reads it, but the rest is on the other
 
 
 def _discard(output: TextIO) -> None:
@@ -461,6 +488,24 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="go on with new events until Ctrl-C, and with a newer run unless --run is given",
     )
+    status = commands.add_parser(
+        "status",
+        parents=[settings],
+        help="say whether the server runs, who is on and what went wrong; exit 1 if it does not",
+        description="Say whether the server runs, how many are on, how fast it answers and what "
+        "went wrong, from the numbers that it writes every 5 seconds. They name nobody. Exit 0 if "
+        "the server runs, and 1 if not. docs/logging.md tells what each number means.",
+    )
+    form = status.add_mutually_exclusive_group()
+    form.add_argument(
+        "--follow", action="store_true", help="show it anew every 5 seconds, until Ctrl-C"
+    )
+    form.add_argument(
+        "--json", action="store_true", help="print the file with the numbers, for a program"
+    )
+    form.add_argument(
+        "--check", action="store_true", help="only say on one line whether the server runs"
+    )
     decode = commands.add_parser(
         "decode",
         help="list the calls in a capture, with their private contents",
@@ -528,6 +573,8 @@ def main(argv: list[str] | None = None) -> None:
                 level=LEVELS[arguments.level],
             )
             _logs(arguments.config, arguments.run or "", wanted, arguments.follow)
+        case "status":
+            _status(arguments)
         case "psn-key":
             _psn_key(arguments.config, arguments.issuer, arguments.recordings)
         case "accounts" | "grant" as command:

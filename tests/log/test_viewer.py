@@ -524,7 +524,7 @@ def test_a_part_deleted_while_it_is_opened_is_passed_over(
 ) -> None:
     """Windows refuses to open a file that is being deleted."""
     write(runs / RUN, numbered(1, 2, 3), ONE_EACH)
-    really = viewer._opened
+    really = viewer.opened
 
     def opened(path: Path) -> io.BufferedReader:
         if path.name == "events.2.jsonl":
@@ -532,7 +532,7 @@ def test_a_part_deleted_while_it_is_opened_is_passed_over(
             raise error(13, "refused", str(path))
         return really(path)
 
-    monkeypatch.setattr(viewer, "_opened", opened)
+    monkeypatch.setattr(viewer, "opened", opened)
     view.show()
     assert view.numbers() == [1, 3]
     assert view.told == ["events are missing here: a part of the log had been deleted"]
@@ -542,7 +542,7 @@ def test_a_part_that_can_be_opened_a_moment_later_is_shown(
     runs: Path, view: View, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write(runs / RUN, numbered(1, 2, 3), ONE_EACH)
-    really = viewer._opened
+    really = viewer.opened
     refusals = [1, 2]
 
     def opened(path: Path) -> io.BufferedReader:
@@ -551,7 +551,7 @@ def test_a_part_that_can_be_opened_a_moment_later_is_shown(
             raise PermissionError(13, "refused", str(path))
         return really(path)
 
-    monkeypatch.setattr(viewer, "_opened", opened)
+    monkeypatch.setattr(viewer, "opened", opened)
     view.show()
     assert view.numbers() == [1, 2, 3]
     assert view.told == []
@@ -568,7 +568,7 @@ def test_a_part_that_stays_unreadable_is_an_error(
         asked.append(path)
         raise PermissionError(13, "refused", str(path))
 
-    monkeypatch.setattr(viewer, "_opened", opened)
+    monkeypatch.setattr(viewer, "opened", opened)
     with pytest.raises(PermissionError):
         view.show(follow=follow)
     assert 1 < len(asked) < 10
@@ -625,7 +625,7 @@ def test_a_part_is_passed_over_if_its_folder_goes_with_it(
 ) -> None:
     """Both are refused: first to open the part, then to list the folder."""
     write(runs / RUN, numbered(1, 2, 3), ONE_EACH)
-    really = viewer._opened
+    really = viewer.opened
     folder: list[Refusing] = []
 
     def opened(path: Path) -> io.BufferedReader:
@@ -636,7 +636,7 @@ def test_a_part_is_passed_over_if_its_folder_goes_with_it(
             raise PermissionError(13, "refused", str(path))
         return really(path)
 
-    monkeypatch.setattr(viewer, "_opened", opened)
+    monkeypatch.setattr(viewer, "opened", opened)
     view.show()
     assert view.numbers() == [1, 3]
     assert view.told == ["events are missing here: a part of the log had been deleted"]
@@ -748,7 +748,7 @@ def test_what_is_written_right_after_a_read_is_not_missed(
                 sink.write(left.pop(0))
             return line
 
-    monkeypatch.setattr(viewer, "_opened", lambda path: Growing(io.FileIO(path)))
+    monkeypatch.setattr(viewer, "opened", lambda path: Growing(io.FileIO(path)))
     view.show("", *[lambda: None] * 3)
     sink.close()
     assert names(runs / RUN) == {"events.jsonl", "events.2.jsonl", "events.3.jsonl"}
@@ -1001,7 +1001,7 @@ def test_what_cannot_be_read_is_told_in_a_sentence(
         raise PermissionError(13, "Permission denied", str(path))
 
     write(runs / RUN, numbered(1))
-    monkeypatch.setattr(viewer, "_opened", refuse)
+    monkeypatch.setattr(viewer, "opened", refuse)
     with pytest.raises(SystemExit) as ended:
         run_main(tmp_path)
     assert ended.value.code == 1

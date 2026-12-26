@@ -192,6 +192,30 @@ when it stops. The file holds counts and times only: no online ID, no address an
 5 minutes the most important of them go into the log too, as `server.numbers`, if anybody was online or
 made a call since.
 
+From the repository folder, also while the server runs:
+
+```
+.venv\Scripts\python -m acb status            # whether it runs, who is on, how fast it is, what went wrong
+.venv\Scripts\python -m acb status --follow   # the same, shown anew every 5 seconds until Ctrl-C
+.venv\Scripts\python -m acb status --check    # only whether it runs, on one line
+.venv\Scripts\python -m acb status --json     # the file as it is, for a program
+```
+
+`--config FILE` takes the runs of the server with these settings, instead of `acb.toml`. Only one of the
+other three can be given.
+
+- **It only reads the file.** So it needs no running server, and opens neither the database nor a port.
+- **The exit code** is 0 if the server runs and 1 if not, also with `--follow` and `--json`. Without any
+  numbers to show it is 1 too, and the reason goes to the error output. `--follow` shows the reason and waits
+  for a server.
+- **A server that does not answer** has not stopped, but its numbers are older than 20 seconds.
+- **The run** that is shown is the newest that still writes, or else the newest that has numbers. The
+  text names it. If a newer run without numbers is there, such as after a start that failed, it says so.
+- **Times** are in the local time of this PC. If its clock was set back since the numbers were written, they
+  count as those of a running server.
+- **"Turned away, as the server was busy"** is `requests_refused_busy` in the table below, and "the longest
+  standstill" is `loop_late_ms`. A call that was dropped is in no number.
+
 "In all" means since the start of the server. "Lately" means the last 5 minutes, in steps of 5 seconds.
 Times in milliseconds are 0 if there was nothing to measure.
 
@@ -209,7 +233,9 @@ Times in milliseconds are 0 if there was nothing to measure.
 | `calls` | Calls of the game that were answered, in all, also with an error. One whose player left before its answer was ready is in none of these numbers, and neither is a message that is no call |
 | `calls_last_minute` | Of these, the ones of the last minute |
 | `calls_refused` | Of `calls`, those that the server did not do: not known, not readable, not allowed, or without a place for their work. A sign-in with a wrong password can be among them. A reply that says no in its own way counts as answered |
+| `calls_refused_last_minute` | Of these, the ones of the last minute |
 | `calls_failed` | Of `calls`, those with an error in the server or its database |
+| `calls_failed_last_minute` | Of these, the ones of the last minute |
 | `call_ms_half` | Half of the calls lately took no longer than this, from their arrival to their answer. Such a number is one of 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000 and 2000, the next above the exact one. Above 2000 it is the longest time |
 | `call_ms_95` | The same for 95 % of the calls |
 | `call_ms_longest` | The longest time of a call lately. A sign-in to a Ubisoft account takes about a second by design, and longer if others wait too |
@@ -218,7 +244,9 @@ Times in milliseconds are 0 if there was nothing to measure.
 | `web_failed` | Of these, those in which something went wrong in the server itself: an error in it, its database, or no memory. A server that is only too busy (503) does not count, and neither does a request that it does not understand, such as the 501 and 505 that scanners get |
 | `loop_late_ms` | The longest time lately that the server stood still for everybody: how much later than planned it came to its work of every 100 ms. Up to about 20 is normal on Windows, and more after a write to the database |
 | `warnings` | Events of the level WARNING, in all, that the console or the file takes. Those that a limit left out are not among them |
-| `errors` | The same for the level ERROR |
+| `warnings_last_minute` | Of these, the ones of the last minute, to within 5 seconds |
+| `errors` | The same as `warnings` for the level ERROR |
+| `errors_last_minute` | Of these, the ones of the last minute, to within 5 seconds |
 | `datagrams_dropped` | UDP packets that were dropped in all, as their address was over its budget, or as too many waited for the server already, in all or of their address. The game sends them again. It is not about the places for connections, which `connection.no_place` tells of |
 | `requests_refused_busy` | Web connections that were closed as all places were taken, and calls without a place for their work (`call.no_room`), in all |
 | `players_known` | Players in the database |
@@ -229,7 +257,8 @@ Times in milliseconds are 0 if there was nothing to measure.
   takes its place. On Windows a program that has `status.json` open holds that up, and one that opens it in
   just that moment can be refused: try again.
 - **If it cannot be written**, the game goes on. `server.status_not_written` says why, once.
-- **If the disk is slow**, a round is left out. A disk that hangs holds up the stop for 3 seconds at most, and
+- **If the disk is slow**, a round is left out. After three in a row `server.status_not_written` says that
+  the disk does not answer. One that hangs holds up the stop for 3 seconds at most, and
   `stopped` then stays false.
 
 ## What is deleted, and what is kept
@@ -291,7 +320,7 @@ A test compares this table with the code.
 | `server.storage_failed` | server | ERROR | `call`, `reason` | The database could not be used for this call, for example because the disk is full or another program holds the file. What the call was to keep is lost. A known player can still sign in, and only the time of it is not kept. `CONNECT` stands for the look for a player's name when a game connects |
 | `server.storage_failures_left_out` | server | WARNING | `call`, `count` | So many more calls of this kind failed in the same way within 10 seconds and were not logged |
 | `server.numbers` | server | INFO | `players_online`, `most_players_online`, `sessions`, `connections`, `calls`, `calls_refused`, `calls_failed`, `call_ms_half`, `call_ms_95`, `call_ms_longest`, `loop_late_ms`, `web_requests`, `web_failed`, `datagrams_dropped`, `requests_refused_busy` | [The live numbers](#the-live-numbers), every 5 minutes if anybody was online or made a call since |
-| `server.status_not_written` | server | WARNING | `reason` | The live numbers could not be written to `status.json`, so those in it are old. The server tries again every 5 seconds. Told once, and again only if it worked in between. A file that another program has open is told only after three tries in a row |
+| `server.status_not_written` | server | WARNING | `reason` | The live numbers could not be written to `status.json`, so those in it are old. The server tries again every 5 seconds. The reason `the disk does not answer` means that one write has been under way for 15 seconds, and nothing more is tried before it ends. Told once, and again only if it worked in between. A file that another program has open is told only after three tries in a row |
 | `server.stopped` | server | INFO | none | The server has stopped as it should |
 | `server.failed` | server | ERROR | none | The server was ended by an error, and this stands in the place of `server.stopped` |
 | `server.runs_cleaned` | server | INFO | `count` | The event logs of so many older runs were deleted |
@@ -300,7 +329,7 @@ A test compares this table with the code.
 | `server.step_failed` | server | ERROR | `step` | An error in the server while it did `step`. It goes on |
 | `server.loop_error` | server | ERROR | none | An error in the server that nothing else caught. It goes on |
 | `server.datagrams_waiting` | server | WARNING | `port`, `count` | The server cannot keep up: so many datagrams wait on this UDP port, and more are dropped. Told once |
-| `server.datagrams_dropped` | server | WARNING | `port`, `count` | How many this UDP port dropped because no place was free, or none for their address, told at the stop. Those of an address that is over its budget are not among them |
+| `server.datagrams_dropped` | server | WARNING | `port`, `count` | How many this UDP port dropped because too many waited for the server already, in all or of their address, told at the stop. Those of an address that is over its budget are not among them |
 | `traffic.stopped` | server | WARNING | `reason` | The traffic recording could not be written and ends here |
 | `log.dropped` | server | WARNING | `count` | So many events are missing here, as too many waited to be written |
 | `log.missed` | server | WARNING | `count` | So many events are missing here, as the file could not be written then. Only the file has this |

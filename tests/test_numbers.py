@@ -95,6 +95,35 @@ def test_the_last_minute(live: Numbers, clock: Clock) -> None:
     assert live.summary(clock.now).calls_last_minute == 2
 
 
+def test_what_went_wrong_in_the_last_minute(live: Numbers, clock: Clock) -> None:
+    def last_minute() -> tuple[int, int, int, int]:
+        found = live.summary(clock.now)
+        return (
+            found.calls_refused_last_minute,
+            found.calls_failed_last_minute,
+            found.warnings_last_minute,
+            found.errors_last_minute,
+        )
+
+    live.call("Login", 0.001, REFUSED)
+    live.call("Login", 0.001, FAILED)
+    live.call("Login", 0.001, FAILED)
+    live.look = lambda: Seen(warnings=3, errors=4)
+    assert last_minute() == (1, 2, 3, 4)
+    assert last_minute() == (1, 2, 3, 4)  # each is counted once
+    clock.now += 30
+    live.call("Login", 0.001, REFUSED)
+    live.look = lambda: Seen(warnings=5, errors=4)
+    assert last_minute() == (2, 2, 5, 4)
+    clock.now += 30
+    assert last_minute() == (1, 0, 2, 0)
+    clock.now += 30
+    assert last_minute() == (0, 0, 0, 0)
+    summary = live.summary(clock.now)
+    assert (summary.calls_refused, summary.calls_failed) == (2, 2)
+    assert (summary.warnings, summary.errors) == (5, 4)
+
+
 def test_the_outcomes_are_counted_apart(live: Numbers, clock: Clock) -> None:
     for outcome, count in ((ANSWERED, 3), (REFUSED, 2), (FAILED, 1)):
         for _ in range(count):
@@ -171,9 +200,11 @@ def test_the_times_have_a_zone(live: Numbers, clock: Clock) -> None:
 
 FIELD_NAMES = """
     version started written stopped players_online most_players_online sessions
-    players_in_sessions connections calls calls_last_minute calls_refused calls_failed call_ms_half
-    call_ms_95 call_ms_longest slowest_calls web_requests web_failed loop_late_ms warnings errors
-    datagrams_dropped requests_refused_busy players_known accounts_known log_events_lost
+    players_in_sessions connections calls calls_last_minute calls_refused
+    calls_refused_last_minute calls_failed calls_failed_last_minute call_ms_half call_ms_95
+    call_ms_longest slowest_calls web_requests web_failed loop_late_ms warnings
+    warnings_last_minute errors errors_last_minute datagrams_dropped requests_refused_busy
+    players_known accounts_known log_events_lost
 """
 FIELDS = FIELD_NAMES.split()
 
@@ -438,6 +469,66 @@ def test_a_slow_disk_leaves_rounds_out(
     written(file)
     assert len(replaced) == 1
     assert read(tmp_path)["stopped"] is False
+
+
+def test_a_disk_that_hangs_is_told_once(
+    tmp_path: Path,
+    file: StatusFile,
+    summary: Summary,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    release = threading.Event()
+    original = os.replace
+
+    def swap(source: Path, target: Path) -> None:
+        assert release.wait(20)
+        original(source, target)
+
+    def hang() -> None:
+        release.clear()
+        assert file.write(summary)
+
+    monkeypatch.setattr(status_file.os, "replace", swap)
+    for _ in range(2):  # a round or two are only slow
+        hang()
+        assert not file.write(summary)
+        assert not file.write(summary)
+        release.set()
+        written(file)
+    assert told(caplog) == []
+    for times in (1, 2):
+        hang()
+        for _ in range(5):
+            assert not file.write(summary)
+        assert told(caplog) == ["the disk does not answer"] * times
+        release.set()
+        written(file)
+
+
+def test_a_disk_that_fails_and_then_hangs_is_told_once(
+    tmp_path: Path,
+    file: StatusFile,
+    summary: Summary,
+    broken: Break,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    broken(FULL)
+    rounds(file, summary, 1)
+    release = threading.Event()
+
+    def swap(source: Path, target: Path) -> None:
+        assert release.wait(20)
+        raise FULL
+
+    monkeypatch.setattr(status_file.os, "replace", swap)
+    assert file.write(summary)
+    for _ in range(5):
+        assert not file.write(summary)
+    release.set()
+    written(file)
+    assert told(caplog) == ["No space left on device"]
 
 
 def test_the_rounds(tmp_path: Path, file: StatusFile, live: Numbers, clock: Clock) -> None:

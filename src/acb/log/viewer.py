@@ -3,14 +3,12 @@
 It only reads, and is never in the way of a server that writes, moves on or cleans up.
 """
 
-import errno
 import json
 import os
-import sys
 import time
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import closing, suppress
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime
 from io import BufferedReader
@@ -18,22 +16,15 @@ from pathlib import Path
 from typing import TextIO
 
 from acb.log.format import as_line
+from acb.log.reading import opened, patiently, to_reader
 from acb.log.runs import is_folder, parts_in, runs_in, start_of
 from acb.log.setup import LEVELS, OFF
-
-if sys.platform == "win32":
-    import _winapi
-    import msvcrt
 
 #: How many seconds pass between two looks for what is new.
 _LOOK = 0.25
 
 #: What `as_line` needs. In every entry these are texts.
 _NEEDED = ("time", "level", "area", "event", "text")
-
-#: How often a part or a folder that is refused is tried, and the seconds between two tries.
-_TRIES = 5
-_TRY_AGAIN = 0.05
 
 #: The fields that hold a principal, and those that can hold a list of them. A test compares them
 #: with the guide.
@@ -49,10 +40,6 @@ _PLAIN_TEXT = "events.log"
 
 class NothingToShow(Exception):
     """There is no run or no event; the message says so."""
-
-
-class OutputClosed(Exception):
-    """Nobody reads the output any more."""
 
 
 @dataclass
@@ -238,7 +225,7 @@ class _Viewer:
             self._damaged += 1
             return False
         if shown is not None:
-            self._output(lambda: self._out.write(f"{shown}\n"))
+            to_reader(lambda: self._out.write(f"{shown}\n"))
         return True
 
     def _tell(self, text: str) -> None:
@@ -246,16 +233,7 @@ class _Viewer:
         self._tell_now(text)
 
     def _flush(self) -> None:
-        self._output(self._out.flush)
-
-    def _output(self, action: Callable[[], object]) -> None:
-        try:
-            action()
-        except OSError as error:
-            # Windows has the second for a pipe that nobody reads.
-            if error.errno in (errno.EPIPE, errno.EINVAL):
-                raise OutputClosed from None
-            raise
+        to_reader(self._out.flush)
 
 
 def _entry(line: bytes) -> dict[str, object]:
@@ -357,7 +335,7 @@ class _Parts:
 
         def once() -> BufferedReader | None:
             try:
-                return _opened(path)
+                return opened(path)
             except FileNotFoundError:
                 return None
             except PermissionError:
@@ -365,7 +343,7 @@ class _Parts:
                     raise
                 return None
 
-        return _patiently(once)
+        return patiently(once)
 
     def _is_listed(self, name: str) -> bool:
         try:
@@ -375,38 +353,7 @@ class _Parts:
 
     def _new_parts(self) -> list[tuple[int, Path]]:
         try:
-            parts = _patiently(lambda: parts_in(self._folder))
+            parts = patiently(lambda: parts_in(self._folder))
         except FileNotFoundError:
             return []
         return [part for part in parts if part[0] > self.found]
-
-
-def _patiently[T](action: Callable[[], T]) -> T:
-    """Tries again for a moment while it is refused.
-
-    Windows answers so while a file or a folder is being deleted.
-    """
-    for _ in range(_TRIES - 1):
-        with suppress(PermissionError):
-            return action()
-        time.sleep(_TRY_AGAIN)
-    return action()
-
-
-def _opened(path: Path) -> BufferedReader:
-    """Opens a file to read it, so that others can write and delete it meanwhile."""
-    return open(path, "rb", opener=_shared)
-
-
-if sys.platform == "win32":
-
-    def _shared(path: str, flags: int) -> int:
-        # `os.open` would refuse everybody else to delete it.
-        share = 0x1 | 0x2 | 0x4  # to read, write and delete
-        handle = _winapi.CreateFile(
-            path, _winapi.GENERIC_READ, share, _winapi.NULL, _winapi.OPEN_EXISTING, 0, _winapi.NULL
-        )
-        return msvcrt.open_osfhandle(handle, flags)
-
-else:
-    _shared = os.open

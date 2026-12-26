@@ -59,7 +59,9 @@ class Summary:
     calls: int
     calls_last_minute: int
     calls_refused: int
+    calls_refused_last_minute: int
     calls_failed: int
+    calls_failed_last_minute: int
     call_ms_half: float
     call_ms_95: float
     call_ms_longest: float
@@ -68,7 +70,9 @@ class Summary:
     web_failed: int
     loop_late_ms: float
     warnings: int
+    warnings_last_minute: int
     errors: int
+    errors_last_minute: int
     datagrams_dropped: int
     requests_refused_busy: int
     players_known: int
@@ -113,6 +117,10 @@ class _Slice:
 
     number: int  # since the clock's zero
     calls: int = 0
+    refused: int = 0
+    failed: int = 0
+    warnings: int = 0
+    errors: int = 0
     longest: float = 0.0
     loop_late: float = 0.0
     buckets: list[int] = field(default_factory=lambda: [0] * (len(_BORDERS) + 1))
@@ -136,6 +144,8 @@ class Numbers:
         self._calls = 0
         self._refused = 0
         self._failed = 0
+        self._warnings = 0  # at the last summary
+        self._errors = 0
         self._web_lock = threading.Lock()  # guards the next two
         self._web_requests = 0
         self._web_failed = 0
@@ -143,14 +153,16 @@ class Numbers:
     def call(self, kind: str, seconds: float, outcome: Outcome) -> None:
         """A call was answered. `kind` is the name of its class or "unknown", never anything that
         a client sent."""
-        self._calls += 1
-        if outcome is Outcome.REFUSED:
-            self._refused += 1
-        elif outcome is Outcome.FAILED:
-            self._failed += 1
         milliseconds = seconds * 1000
         current = self._current()
+        self._calls += 1
         current.calls += 1
+        if outcome is Outcome.REFUSED:
+            self._refused += 1
+            current.refused += 1
+        elif outcome is Outcome.FAILED:
+            self._failed += 1
+            current.failed += 1
         current.buckets[bisect_left(_BORDERS, milliseconds)] += 1
         current.longest = max(current.longest, milliseconds)
         known = current.kinds.get(kind)
@@ -175,7 +187,10 @@ class Numbers:
         current.loop_late = max(current.loop_late, seconds * 1000)
 
     def summary(self, now: float) -> Summary:
-        """`now` is a time of the clock."""
+        """`now` is a time of the clock. The warnings and errors since the last summary count as
+        those of this moment, so it is to be called in every slice."""
+        seen = self.look()
+        self._take_logged(seen)
         newest = int(now // _SLICE)
         slices = [each for each in self._slices if each.number > newest - _SLICES]
         minute = [each for each in slices if each.number > newest - _SLICES_OF_A_MINUTE]
@@ -183,7 +198,6 @@ class Numbers:
         longest = max((each.longest for each in slices), default=0.0)
         with self._web_lock:
             web_requests, web_failed = self._web_requests, self._web_failed
-        seen = self.look()
         return Summary(
             version=VERSION,
             started=self._started,
@@ -197,7 +211,9 @@ class Numbers:
             calls=self._calls,
             calls_last_minute=sum(each.calls for each in minute),
             calls_refused=self._refused,
+            calls_refused_last_minute=sum(each.refused for each in minute),
             calls_failed=self._failed,
+            calls_failed_last_minute=sum(each.failed for each in minute),
             call_ms_half=_percentile(buckets, 0.5, longest),
             call_ms_95=_percentile(buckets, 0.95, longest),
             call_ms_longest=round(longest, 3),
@@ -206,13 +222,23 @@ class Numbers:
             web_failed=web_failed,
             loop_late_ms=round(max((each.loop_late for each in slices), default=0.0), 3),
             warnings=seen.warnings,
+            warnings_last_minute=sum(each.warnings for each in minute),
             errors=seen.errors,
+            errors_last_minute=sum(each.errors for each in minute),
             datagrams_dropped=seen.datagrams_dropped,
             requests_refused_busy=seen.requests_refused_busy,
             players_known=seen.players_known,
             accounts_known=seen.accounts_known,
             log_events_lost=seen.log_events_lost,
         )
+
+    def _take_logged(self, seen: Seen) -> None:
+        if (seen.warnings, seen.errors) == (self._warnings, self._errors):
+            return
+        current = self._current()
+        current.warnings += seen.warnings - self._warnings
+        current.errors += seen.errors - self._errors
+        self._warnings, self._errors = seen.warnings, seen.errors
 
     def _current(self) -> _Slice:
         number = int(self._clock() // _SLICE)

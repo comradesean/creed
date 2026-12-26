@@ -21,6 +21,8 @@ _STOP_LIMIT = 3.0  # seconds
 # virus scanner. That passes, so only so many rounds in a row are told.
 _ROUNDS_IN_USE = 3
 _TRY_AGAIN = 0.05  # seconds, for the last write, as there is no next round
+# A write that has not come back for so many rounds hangs. Before that the disk is only slow.
+_ROUNDS_HANGING = 3
 
 _log = EventLog("server")
 
@@ -42,12 +44,18 @@ class StatusFile:
         self._idle.set()
         # For the thread while it writes, and for the others while it is idle.
         self._failures = 0  # in a row
+        self._left_out = 0  # rounds, since the write that runs began
+        self._told_lock = threading.Lock()  # guards the next one
         self._told = False  # since it last worked
 
     def write(self, summary: Summary) -> bool:
         """Has it written. False if the last one is not done yet: this one is then left out."""
         if not self._idle.is_set():
+            self._left_out += 1
+            if self._left_out == _ROUNDS_HANGING:
+                self._tell("the disk does not answer")
             return False
+        self._left_out = 0
         self._give(summary, 0.0)
         return True
 
@@ -95,18 +103,26 @@ class StatusFile:
                     continue
                 self._failed(error, may_pass=in_use and not end)
             else:
-                self._failures, self._told = 0, False
+                self._failures = 0
+                with self._told_lock:
+                    self._told = False
             return
 
     def _failed(self, error: Exception, *, may_pass: bool = False) -> None:
         self._failures += 1
-        if self._told or (may_pass and self._failures < _ROUNDS_IN_USE):
+        if may_pass and self._failures < _ROUNDS_IN_USE:
             return
-        self._told = True
+        self._tell((isinstance(error, OSError) and error.strerror) or type(error).__name__)
+
+    def _tell(self, reason: str) -> None:
+        with self._told_lock:
+            if self._told:
+                return
+            self._told = True
         _log.warning(
             "server.status_not_written",
             "the live numbers cannot be written to their file, so those in it are old: {reason}",
-            reason=(isinstance(error, OSError) and error.strerror) or type(error).__name__,
+            reason=reason,
         )
 
 
