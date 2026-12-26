@@ -14,11 +14,13 @@ forgotten.
 """
 
 import logging
+from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import partial
 from ipaddress import IPv4Address
 from itertools import islice
+from operator import itemgetter
 from time import perf_counter
 from typing import Any, Protocol
 
@@ -123,7 +125,9 @@ class Connection(Placed):
         self._calls = 0
         self._sent_again = 0
         self._given_up = 0  # without the server's own calls
-        self._served = 0.0  # when it last sent packets again
+        # When it last sent packets again. A new one goes after those that wait already, or one that
+        # always begins anew would keep the other of its address from ever sending again.
+        self._served = now
         self._told_full = False  # whether it was logged that too much waits
 
     @property
@@ -216,6 +220,8 @@ class Transport:
         self._enforce = enforce
         self._numbers = numbers
         self._charge = charge
+        # The addresses for which something waits, who has the next turn first. See `_send_late`.
+        self._turns: dict[Address, None] = {}
         self._keeps_players = keeps_players
         self._shared_principal = shared_principal
         # What the client expects on everything we send. It computes this from the address that
@@ -314,19 +320,29 @@ class Transport:
         self._next_check = now + _SILENCE_CHECK
 
     def _send_late(self, now: float) -> None:
-        """The address whose last turn is longest ago goes first, so that everybody has one, however
-        many there are."""
-        waiting = []
+        """The addresses take turns, so that everybody has one, however many there are. A turn is
+        that of the address and not of its connections: one that begins them anew neither gets ahead
+        nor loses it. The second of an IP address, which a client can have by using another port,
+        comes after the first of all others."""
+        waiting = {}
         for connections in self._places.by_address():
             if own := [each for each in connections if each._outbox.waiting]:
-                waiting.append(own)
-        waiting.sort(key=lambda own: max(each._served for each in own))
+                waiting[own[0].address] = own
+        self._turns = dict.fromkeys([*filter(waiting.__contains__, self._turns), *waiting])
         began = perf_counter()
         end = began + _LONGEST_PASS
-        for own in waiting:
+        before: Counter[str] = Counter()  # of the same IP address
+        order = []
+        for address in self._turns:
+            order.append((before[address[0]], address))
+            before[address[0]] += 1
+        for _, address in sorted(order, key=itemgetter(0)):
+            own = waiting[address]
             if self._send_again(own, now):
+                del self._turns[address]
+                self._turns[address] = None
                 after = perf_counter()
-                self._charge(own[0].address[0], after - began, now)
+                self._charge(address[0], after - began, now)
                 if after >= end:
                     return
                 began = after

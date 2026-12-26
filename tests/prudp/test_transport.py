@@ -942,6 +942,74 @@ def test_a_pass_that_takes_long_ends_and_the_next_one_goes_on(
     assert max(turns.values()) - min(turns.values()) <= 1
 
 
+def test_connections_that_begin_anew_do_not_take_the_turns_of_others(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Five addresses whose connections did so kept a player who had lost packets from ever having
+    a second turn."""
+    monkeypatch.setattr("acb.prudp.transport.perf_counter", SlowClock())
+    server = Server()
+    wait_for_reply(server, ADDRESS)
+    turns = 0
+    for _ in range(24):
+        for number in range(12):
+            wait_for_reply(server, stranger(number))
+        server.now += 0.4  # so that all are late at each pass
+        server.transport.tick(server.now)
+        served = [address for address, _, _ in server.link.sent]
+        assert 0 < len(served) < 6
+        turns += served.count(ADDRESS)
+        server.link.leave(server.now)
+        server.link.take()
+    assert turns >= 24 * 3 // 13
+
+
+def test_an_ip_address_has_no_more_turns_for_having_more_ports(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("acb.prudp.transport.perf_counter", SlowClock())
+    server = Server()
+    many = [("192.0.2.200", 1000 + number) for number in range(20)]
+    for address in [*many, ADDRESS]:
+        wait_for_reply(server, address)
+    served: Counter[Address] = Counter()
+    for _ in range(10):
+        server.now += 0.4
+        server.transport.tick(server.now)
+        served.update(address for address, _, _ in server.link.sent)
+        server.link.leave(server.now)
+        server.link.take()
+    assert served[ADDRESS] == 10  # one in each pass
+    # And those of one IP address take turns.
+    assert max(served[each] for each in many) - min(served[each] for each in many) <= 1
+
+
+def test_a_console_keeps_its_turn_when_one_of_its_connections_begins_anew(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("acb.prudp.transport.perf_counter", SlowClock())
+    server = Server()
+    server.handler.reply = bytes(963 * 40)
+    for number in range(12):
+        wait_for_reply(server, stranger(number))
+    wait_for_reply(server, ADDRESS)
+    served: Counter[tuple[Address, VPort]] = Counter()
+    for _ in range(24):
+        server.connect(TRACKING)
+        server.transport.receive(data(2, vport=TRACKING), ADDRESS, server.now)
+        server.link.leave(server.now)
+        server.link.take()
+        server.now += 0.4
+        server.transport.tick(server.now)
+        served.update({(address, vport) for address, vport, _, _ in server.link.paced})
+        server.link.leave(server.now)
+        server.link.take()
+    others = [served[stranger(number), PLAYER] for number in range(12)]
+    # The connection that goes on gets every turn, as the other one is always newer.
+    assert served[ADDRESS, PLAYER] >= min(others) > 0
+    assert not served[ADDRESS, TRACKING]
+
+
 def test_sending_again_is_charged_to_its_address() -> None:
     charged: list[tuple[str, float, float]] = []
     server = Server(charge=lambda *what: charged.append(what))

@@ -308,9 +308,11 @@ three kinds (`src/acb/prudp/arrivals.py`):
 
 Every 100 ms it sends again what is late, and every 10 seconds it closes the connections that were silent for a minute.
 
-- **Each of the two takes at most 30 ms at a time on a port.** The rest goes on 100 ms later. The address whose last
-  turn is longest ago comes first, so everybody has one: with 2,000 addresses that acknowledge nothing, about every 3
-  seconds. Without a flood all are done at once.
+- **Each of the two ends once it has taken 30 ms on a port.** What it does then is still finished: in all it took up to
+  45 ms on our PC, and longer when that was busy. The rest goes on 100 ms later. The addresses take turns, so everybody
+  has one: with 2,000 addresses that acknowledge nothing, about every 3 seconds. The first of each IP
+  address comes before the second of any, so many ports of one do not hold up the others. An address that begins its
+  connections anew neither gets ahead nor loses its turn. Without a flood all are done at once.
 - **What is sent again counts for the budget of its IP address,** like a packet from there.
 
 ### What waits to be sent
