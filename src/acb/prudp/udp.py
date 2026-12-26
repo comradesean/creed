@@ -28,6 +28,18 @@ _BUFFER = 65535  # the largest datagram, so that none is cut off or an error
 _MAX_ERRORS = 100  # in a row, before the receiver pauses
 _PAUSE = 0.05  # seconds between two tries from then on
 
+# So many small packets may wait that are sent at once, and so many of them for one IP address. It
+# gets no more than are still free, so that some stay free for whoever has few. A console sent 323
+# datagrams in its busiest second (122 captures). With an acknowledgement and a reply for each, this
+# holds what eight at one address cause in a fifth of a second, while none leaves. Without a limit
+# 1.7 million waited in a flood of small calls. What finds no place counts as lost: the client
+# repeats what was not acknowledged, and we repeat a reply.
+_MOST_URGENT = 4096
+_MOST_URGENT_OF_ONE = 1024
+# Of one IP address, before the next one has its turn. While somebody downloads there are up to 500
+# turns in a second, so those eight get all they can cause.
+_URGENT_AT_ONCE = 16
+
 # So many small packets to who may have invented the address may wait. Anybody can cause any number:
 # in a flood of SYN packets up to 42,000 waited, and the replies to players behind them. Who gets
 # none asks again.
@@ -72,7 +84,9 @@ class UdpPort:
         # Guards everything below, and `errors`. Told when there is something to send.
         self._changed = threading.Condition()
         self._closing = False
-        self._urgent: deque[tuple[Address, bytes, Outgoing | None]] = deque()
+        # By IP address, without the port, which a client can change at will. None is empty.
+        self._urgent: dict[str, deque[tuple[Address, bytes, Outgoing | None]]] = {}
+        self._urgent_waiting = 0  # in all of them
         self._paced: dict[Address, deque[tuple[VPort, bytes, Outgoing]]] = {}
         self._last: deque[tuple[Address, bytes, Outgoing | None]] = deque()
         self._paced_last: dict[Address, deque[tuple[VPort, bytes, Outgoing]]] = {}
@@ -98,6 +112,7 @@ class UdpPort:
                 return
             self._closing = True
             self._urgent.clear()
+            self._urgent_waiting = 0
             self._paced.clear()
             self._last.clear()
             self._paced_last.clear()
@@ -123,9 +138,15 @@ class UdpPort:
 
     def send(self, address: Address, data: bytes, packet: Outgoing | None = None) -> None:
         with self._changed:
-            if not self._closing:
-                self._urgent.append((address, data, packet))
+            if self._closing:
+                return
+            held = len(self._urgent.get(address[0], ()))
+            if held < min(_MOST_URGENT - self._urgent_waiting, _MOST_URGENT_OF_ONE):
+                self._urgent.setdefault(address[0], deque()).append((address, data, packet))
+                self._urgent_waiting += 1
                 self._changed.notify()
+            elif packet:
+                packet.sent_at = time.monotonic()  # as if it was lost, so that it is sent again
 
     def send_last(self, address: Address, data: bytes, packet: Outgoing | None = None) -> None:
         with self._changed:
@@ -201,8 +222,8 @@ class UdpPort:
                     self._changed.wait()
                 if self._closing:
                     return
-                batch = list(self._urgent)
-                self._urgent.clear()
+                batch = _some_of_each(self._urgent)
+                self._urgent_waiting -= len(batch)
                 paced = bool(self._paced or self._paced_last)
                 batch += _one_of_each(self._paced, len(self._paced))
                 for _ in range(min(len(self._last), _LAST_AT_ONCE)):
@@ -266,6 +287,18 @@ class UdpPort:
 def _is_about_a_packet(error: OSError) -> bool:
     """Whether Windows says so that an earlier packet found nobody, or was too long on its way."""
     return isinstance(error, ConnectionResetError) or error.errno == errno.ENETRESET
+
+
+def _some_of_each(
+    urgent: dict[str, deque[tuple[Address, bytes, Outgoing | None]]],
+) -> list[tuple[Address, bytes, Outgoing | None]]:
+    """Takes the next few packets of each IP address."""
+    taken = []
+    for host, waiting in list(urgent.items()):
+        taken += [waiting.popleft() for _ in range(min(len(waiting), _URGENT_AT_ONCE))]
+        if not waiting:
+            del urgent[host]
+    return taken
 
 
 def _one_of_each(

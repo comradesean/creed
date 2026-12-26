@@ -196,6 +196,45 @@ def test_a_packet_that_finds_no_room_at_the_end_is_sent_again() -> None:
         assert lost.sent_at is not None  # what was never sent would never be late
 
 
+def test_one_address_does_not_hold_up_what_others_get() -> None:
+    """Also not what goes last, such as the answers to newcomers. An address is one without its
+    port, which a client can choose."""
+    with closing(UdpPort("127.0.0.1", 0)) as port:
+        sent: list[bytes] = []
+        port._transmit = lambda address, data, packet: sent.append(data)  # type: ignore[method-assign]
+        for number in range(500):
+            port.send(("192.0.2.1", 1000 + number % 60), b"busy %d" % number)
+        for number in range(3):
+            port.send(("192.0.2.2", 3074), b"other %d" % number)
+        port.send_last(("192.0.2.3", 3074), b"last")
+        port.start(lambda data, address: None)
+        eventually(lambda: len(sent) == 504)
+    assert [sent.index(b"other %d" % number) for number in range(3)] == [16, 17, 18]
+    assert sent.index(b"last") == 19
+    # What one address gets keeps its order.
+    assert [each for each in sent if each.startswith(b"busy")] == [
+        b"busy %d" % number for number in range(500)
+    ]
+
+
+def test_what_goes_at_once_has_an_end_for_an_address_and_for_all() -> None:
+    def send(host: int, count: int) -> int:
+        """How many found room."""
+        packets = [Outgoing(False, 0, number, b"") for number in range(count)]
+        for packet in packets:
+            port.send((f"192.0.2.{host}", packet.sequence), b"", packet)
+        # The others are late in time and are sent again: what was never sent would never be.
+        found = [packet.sent_at is None for packet in packets]
+        assert found == sorted(found, reverse=True)
+        return sum(found)
+
+    with closing(UdpPort("127.0.0.1", 0)) as port:
+        assert send(1, 1500) == 1024
+        assert [send(host, 1500) for host in (2, 3, 4, 5)] == [1024, 1024, 512, 256]
+        assert send(6, 10) == 10  # so there is room for whoever has few
+        assert sum(send(host, 200) for host in range(7, 100)) == 4096 - 3840 - 10
+
+
 def test_an_error_does_not_end_the_sender(
     port: UdpPort, client: socket.socket, caplog: pytest.LogCaptureFixture
 ) -> None:

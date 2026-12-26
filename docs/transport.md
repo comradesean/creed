@@ -301,6 +301,17 @@ three kinds (`src/acb/prudp/arrivals.py`):
 - **An address gets no place if it has 1,024 already, or as many as are still free.** So one address can take half of the
   places of its kind and not more. What finds no place is dropped, and the game sends it again.
 
+### What waits to be sent
+
+One thread of each UDP port sends (`src/acb/prudp/udp.py`). What is short goes at once: acknowledgements and small
+replies. Long replies go out in pieces with a pause between them. What is for an address that may be invented goes
+last.
+
+- **Each IP address has its turn with 16 of its short packets,** so one that causes many does not hold up the others.
+- **At most 4,096 short packets wait on a port, and 1,024 for one IP address,** which gets no more than are still free.
+  What finds no place counts as lost. That does no harm: the game repeats a request that was not acknowledged, and the
+  server repeats a reply.
+
 ### What waits for an acknowledgement
 
 The server keeps each reply until the client has acknowledged it, to send it again if it was lost. A client that asks

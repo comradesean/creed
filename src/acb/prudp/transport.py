@@ -156,7 +156,8 @@ class Link(Protocol):
     """
 
     def send(self, address: Address, data: bytes, packet: Outgoing | None = None) -> None:
-        """Send at once, in the order of the calls."""
+        """Send at once, in the order of the calls. Not at all if too many of these wait, and then
+        `packet` counts as lost."""
 
     def send_last(self, address: Address, data: bytes, packet: Outgoing | None = None) -> None:
         """Send after everything else, or not at all if too many of these wait. For who may have
