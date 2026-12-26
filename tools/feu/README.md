@@ -25,7 +25,7 @@ output reads as expressions rather than opcodes.
 
     python3 tools/feu/as2.py path/to/Main.feu > Main.feu.as
 
-Extract the `.feu` first with `cmd/tools/gearbig`, which handles the zlib-wrapped GEAR BigFile the
+Extract the `.feu` first with `python -m acb overlay extract`, which handles the zlib-wrapped GEAR BigFile the
 overlay's packages come in.
 
 ## What to distrust in the output
@@ -67,29 +67,13 @@ upstream, the enclosing `DoInitAction` length, and the SWF `FileLength` -- and t
 prints all four as it goes. The `ConstantPool` is deliberately untouched: names it already
 carries are referenced by index and the rest are pushed as inline literals.
 
-Rebuild the package the console downloads with `cmd/tools/gearbig`, which recomputes the BigFile's
-absolute-offset index, and correct the `<File Size=…>Main\Main.feu` figure in `Main.pkg` --
-the server rewrites `<BigFile Size=…>` for itself but not that one.
+`src/acb/overlay/page_edits.py` has this edit and those of the other scripts here, and `python -m acb overlay build`
+makes the package with all of them.
 
 ## Building the package we serve
 
-The full account of every edit, with the hashes to check a rebuild against, is
-[docs/uplay-package.md](../../docs/uplay-package.md). The short version:
-
-`runtime/assets/uplay/content/Packages/1.0.1/` is the sunset package with our edits applied. It is gitignored
-(Ubisoft's asset, and re-downloadable), so the pristine copy is kept beside it in
-`runtime/assets/uplay/package-original/` and the build is reproducible from that:
-
-```sh
-go run ./cmd/tools/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf build
-python3 tools/feu/restore_bootstrap.py build/Main/Main.feu build/Main/Main.feu.new
-mv build/Main/Main.feu.new build/Main/Main.feu
-cp runtime/assets/uplay/splash/uplay-splash.png build/Main/Bitmaps/old_gen_redirect.png
-go run ./cmd/tools/gearbig pack build runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
-```
-
-Then correct `Main.pkg`: it declares a size for `Main\Main.feu` and for the splash, and a `BigFile`
-size for the archive. The server rewrites `<BigFile Size=…>` as it serves, but not the per-file ones.
+The full account of every edit, with the hashes to check a rebuild against, and how to make a package with only some of
+them, is [docs/uplay-package.md](../../docs/uplay-package.md).
 
 **The splash.** The sunset build replaced the package's splash bitmap with `old_gen_redirect.png`, the
 Ubisoft Club screen with the QR code. The entry keeps that name -- the SWF names it in a tag and the

@@ -67,7 +67,7 @@ method 6  ReadStatsLeaderboardByPlayerNames(qlist<query>, qlist<string> names)
 
 Write primitive disc `0x1432608`; qString writer disc `0x149463c`, update `0x14d3624`. These match
 the captured bodies exactly — method 4 `(11, 2, 1, 20, 0, 0)`, method 5
-`(11, 2, "comradesean", 1, 0, 0)`.
+`(11, 2, "<online ID>", 1, 0, 0)`.
 
 - **firstRank / count** on method 4 are a 1-based rank range, established: the UI at disc
   `0x2589e4`–`0x258a18` passes first = its stored window start and count = `last − first + 1`, and
@@ -389,15 +389,15 @@ disassembly could only bound.
 
 **Scope is not in the request words. It is the method.** WORLDWIDE sends method 5 (this player's row)
 then method 4 (a rank range). FRIENDS sends method 5 with identical arguments, then **method 6**,
-carrying the friend list inline:
+carrying the friend list inline (the names are changed here, their lengths are not):
 
 ```
 01000000                     query list, count 1
   0b000000 02000000            the same (A, B) pair
 03000000                     names list, count 3
-  0c00 "comradesean\0"          the player
-  0800 "gmnomad\0"              and their friends
-  0900 "mgnomad2\0"
+  0c00 "testplayer1\0"          the player
+  0800 "player2\0"              and their friends
+  0900 "player03\0"
 ```
 
 So the client resolves who your friends are and names them; the server ranks that set. The query
@@ -467,8 +467,8 @@ client with nothing cached was not tried.
 ## What this server does
 
 The Python server has the three handlers in `src/acb/services/leaderboards.py` and the ranking in
-`src/acb/storage/leaderboards.py`. The shape of its replies is that of the Go server
-(`internal/services/playerstats.go`), which is the one confirmed on the console. **The Python server
+`src/acb/storage/leaderboards.py`. The shape of its replies is that of the Go server,
+which is the one confirmed on the console. **The Python server
 itself has not been tried with the game**: only its tests have shown these replies. The layouts above
 are followed exactly. The choices the evidence did not force are these:
 
@@ -514,8 +514,8 @@ are followed exactly. The choices the evidence did not force are these:
   names. Of several queries in method 6 only the first is served, and `statistics.more_boards` is
   logged.
 
-The Go server's `-probe-stats`, which made the ranks and the total distinctive, has no counterpart in
-the Python server. Both consumers are established from the binary since.
+The Go server could answer with distinctive ranks and totals, to show where each number appears. The
+Python server cannot: both consumers are established from the binary since.
 
 ## What to do next
 

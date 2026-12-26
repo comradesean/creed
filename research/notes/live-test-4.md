@@ -13,7 +13,7 @@ the real overlay can use them: open, buy a reward that the game then has, change
 
 | What | Shown by |
 |---|---|
-| The overlay opens with its menu, pictures and button bar | The real overlay with this server, on 2026-12-25 (version 1.0 in RPCS3), for a player without an account and with 0 units. [Many letters were broken](#open-point-broken-letters) |
+| The overlay opens with its menu, pictures and button bar | The real overlay with this server, on 2026-12-25 (version 1.0 in RPCS3), for a player without an account and with 0 units. [The letters are clean with two settings of RPCS3](#broken-letters) |
 | It stops at its login screen for a player without an account, if `sign_in_screen` is true | The same, once. **Nobody signed in there** |
 | Buying, the history, changing the profile, what is refused | Simulated requests only. The Go server has done it with the real overlay |
 | The game has the reward afterwards | A simulated game only. With the Go server, the real game had rewards that were granted |
@@ -39,12 +39,14 @@ which no memory was ever replayed. For the end of part 6 you need a second user 
 **The test has a folder of its own**, `acb_live_test_4`, beside the folder of the repository. Its settings, players and
 logs are in there. Your own `acb.toml`, `data` and `runs` are not used and not changed.
 
-## Open point: broken letters
+## Broken letters
 
-On 2026-12-25 many letters in the overlay were noise. Pictures and digits were right. **This is not solved, and it may
-happen again. The test can be done all the same**, as this guide says where each entry is.
+**Before the test, turn on two settings** in the custom configuration of this game in RPCS3: **Write Color Buffers** in
+the GPU tab and **Force CPU Blit Emulation** in the Debug tab. Without them most letters in the overlay are noise
+([what is known](../../TODO/rpcs3-garbled-text/README.md)). With both the text was clean on 2026-12-25, with RPCS3
+0.0.44-20783 and OpenGL. One of them alone was not enough. Turn them off again if the game becomes too slow.
 
-What is known:
+What was seen before that, with neither of them on:
 
 - The letters that were right (`p`, `y`, `d` and the digits) are all on one of the overlay's five pictures of letters,
   `Arial_4.png`. Those on the other four were broken.
@@ -52,19 +54,6 @@ What is known:
 - With the renderer OpenGL everything was distorted, more than with Vulkan. Strict Rendering Mode changed nothing.
 - The log of RPCS3 had this message:
   `RSX: Invalid subresource definition for the output texture. Mip level does not exist.`
-- That was RPCS3 0.0.44-20783. In August 2026 the overlay had clean text, with 0.0.42-19734 to 0.0.42-19838.
-- A change of RPCS3 of 2026-08-28 (pull request 19013) broke the graphics of other games. **That it is the reason here
-  is a guess.**
-
-What to try, one at a time. Quit the game before each:
-
-1. Set the renderer to Vulkan, if it is not. Look at the overlay.
-2. Start the game with RPCS3 0.0.42-19838, in a folder of its own beside your usual one, with the same network settings.
-   Look at the overlay.
-
-Write down for each: the version, the renderer, and whether the letters were right. If the older version shows them
-right, the change came with RPCS3. If not, it is something else, such as a setting: then note every setting that is
-not the default.
 
 ## What is private
 
@@ -249,7 +238,7 @@ The shop of this test is **Rewards** in the panel Win. The history is **Units** 
 | The first picture stays for more than a minute | Look for the last lines with `web` in the log window, and send their paths. Quit the game in RPCS3 |
 | The login screen | The game's player has no account. Compare the name in the log window with that in `accounts list`: it must be the same, capitals too. Quit the game, press Ctrl-C in the server's window and in the log window, move the folder `acb_live_test_4` away in Explorer, and begin again with step 6 of the preparation |
 | 0 units, and `player known: False` in the log | Send the text in the brackets of that line |
-| Broken letters | Go on. Send what you tried of [the open point](#open-point-broken-letters) |
+| Broken letters | Check the [two settings](#broken-letters), and start the game anew. If they stay broken, go on, and send the version and the renderer |
 | A line with `404` | Send its path. Lines with `.bik`, `SamFisher_s.png` or `Shaun_s.png` are normal |
 
 ## Part 2: Buy a reward
@@ -356,7 +345,7 @@ refusal:
 | A page goes back without a word, and the log has no line | Send which page |
 | `fields for the Ubisoft account 1 that are not known or cannot be read` | Send the names of the fields at the end of the line |
 | `was refused:` with another text | Send the text and the page |
-| The name with the accent looks different after the restart | Send how it looks. If other letters are broken too, it can be [the open point](#open-point-broken-letters) |
+| The name with the accent looks different after the restart | Send how it looks. If other letters are broken too, it can be the [two settings](#broken-letters) |
 | **The new password or the new address is accepted** | Send that at once, with the folder in `runs` |
 
 ## Part 4: Restart the server under the overlay
@@ -543,7 +532,7 @@ Never write an online ID here: this file is shared.
 
 | Part | What happened |
 |---|---|
-| Letters: right or broken, for each version and renderer that you tried | |
+| Letters: right or broken, with the two settings on | |
 | 1. Front page: panels, strip, units, button bar | |
 | 1. Actions, Rewards, Units | |
 | 2. The purchase: message, units before and after, entry in Units | |

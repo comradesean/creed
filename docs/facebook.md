@@ -11,8 +11,8 @@ offset you can go and look at.
 > Installing 01.01 makes the menu entry **"Sync to AC: Project Legacy"** appear, and clicking it puts
 > protocol `0x79` on the wire for the first time. The server now answers it —
 > [`src/acb/services/project_legacy.py`](../src/acb/services/project_legacy.py), configured by the
-> settings in §7. What is reported from a console below was seen with the Go server
-> ([`internal/services/facebook.go`](../internal/services/facebook.go)); the Python server gives the same
+> settings in §7. What is reported from a console below was seen with the Go server;
+> the Python server gives the same
 > replies in tests, and no console has asked it yet.
 >
 > What this supersedes, precisely:
@@ -212,7 +212,7 @@ The page is never opened, so the state machine stays in state 0, so no `0x79` re
 binary: `SandboxUrlPS3` (file `29922056`, sitting beside `onlineconfigservice.ubi.com`, `"Name":"`,
 `","Values":[` and `Client/OnlineConfig/JsonParser.cpp`) and `TrackingSandboxURLPS3` (file `29927952`).
 There is no third key in ASCII, UTF-16LE or UTF-16BE, and no `uplay_*` or `Sandbox*` wide strings at all
-— those live in `UPlayBrowser.ppu.elf`. `internal/onlineconfig/service.go` already sends both. **There
+— those live in `UPlayBrowser.ppu.elf`. The server sends both ([`online_config.py`](../src/acb/web/online_config.py)). **There
 is no Facebook switch in the online config and nothing we could add would be read.**
 
 **The `/facebook on|off` command-line switch.** Registered at `0x1513C` with its name string at
@@ -325,9 +325,6 @@ stops the start, and the error names the setting.
 | `landmarks` | 0 | 13 bits. Everything is `0x1FFF`. |
 | `contracts` | 0 | 25 bits. Everything is `0x1FFFFFF`. |
 | `[project_legacy.assassins]` | empty | A table of `id = xp`, at most 118: more do not fit one packet. **Leave empty** — see below. |
-
-The Go server has the same six as `ACB_FACEBOOK_*` in `.env`, described in
-[`.env.example`](../.env.example).
 
 ### The three tables, read out of the shipped data
 
@@ -504,4 +501,4 @@ indirections to chase in this binary.
 - `docs/ddl/EBOOT.ddl.md` — the `0x79` signatures
 - `docs/rmc.md` — protocol numbering
 - `src/acb/rmc/protocols.py` — `Protocol.ACB_PROXY_GAME_PROFILE`
-- `internal/onlineconfig/service.go` — already sends both keys `EBOOT.elf` reads
+- `src/acb/web/online_config.py` — sends both keys `EBOOT.elf` reads

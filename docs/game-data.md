@@ -5,8 +5,11 @@ maps, scoring. This is the largest single thing the server sends and the format 
 
 The formats are read and written by [`cxb.py`](../src/acb/formats/cxb.py),
 [`scimitar.py`](../src/acb/formats/scimitar.py) and
-[`settings_archive.py`](../src/acb/formats/settings_archive.py), and by the Go server's
-`internal/cxb`, `internal/scimitar` and `internal/settings`. Both build the same bytes.
+[`settings_archive.py`](../src/acb/formats/settings_archive.py). They build the same bytes as the Go
+server did, whose archives the real game has loaded.
+
+**The server serves the archive of 1.0 only**, the one version it knows. The trees and archives of
+01.05 below are kept as data for that version ([`TODO/1.05`](../TODO/1.05/README.md)).
 
 ## Finding it
 
@@ -50,9 +53,9 @@ difference is real: a block whose recorded size were the string `"0"` would not 
 directory.
 
 The PC 1.05 reference archive holds 28 blocks totalling 57324 bytes in a 58484-byte file, with a
-trailer identifier of `781866825`. It is not shipped at a fixed path in this repo; point
-`ACB_CXB_REFERENCE` (see `internal/settings/reference_test.go`) at a copy, such as the one in
-`ref/acb-rdv`, to re-verify any of the claims below against it.
+trailer identifier of `781866825`. It is in the repository as
+`runtime/assets/gamesettings/gamesettings_c1380_d873_s6285.cxb`, to check any of the claims below
+against it.
 
 ### The trailer identifier is a CRC-32, and the client verifies it
 
@@ -166,7 +169,7 @@ just not to the right thing:
   is the single byte `0xFF`. Writing `0x00 0x00` makes the decoder read the final zero as another
   255 and the length runs away.
 
-`internal/scimitar` implements both directions, and the round trip is exact: the PC 1.05 reference archive
+[`scimitar.py`](../src/acb/formats/scimitar.py) implements both directions, and the round trip is exact: the PC 1.05 reference archive
 decoded to its 28 documents and recompressed reproduces **the same 58484 bytes**, trailer included.
 Every layer has to be right at once for that — directory, block order, sizes, trailer CRC, container
 headers, chunk splits, Adler-32 seed, and every parsing decision the compressor makes.
@@ -191,7 +194,7 @@ The decoded documents are in the per-build trees under
 [`../runtime/assets/gamesettings/`](../runtime/assets/gamesettings) — 16 blocks in the 1.0 tree
 (`gamesettings_C50049_D50041_S6155/`), 26 in the PS3 01.05 tree
 (`gamesettings_C60257_D50041_S6155/`). `gamesettings_c1380_d873_s6285` is the PC 1.05 archive and
-is a `.cxb` file served as-is, not a tree.
+is a `.cxb` file as it was found, not a tree.
 
 ## What the blocks are for
 
@@ -352,18 +355,16 @@ string is there or not — that mistake cost this project a full detour on 2026-
 session, once on the archive itself and once with a hand-rolled decompressor that silently returned a
 *truncated* block of perfectly valid-looking XML.
 
-Use `cmd/tools/internal/cxbpeek`, which decodes blocks the way the client does
-(`scimitar.ParseHeader` then `Container.Payload()`):
+The server's own code reads one, the way the client does. This lists every block with its stored and
+its decompressed size:
 
 ```
-go run ./cmd/tools/internal/cxbpeek runtime/assets/gamesettings/gamesettings_C60257_D50041_S6155
-go run ./cmd/tools/internal/cxbpeek runtime/assets/gamesettings/gamesettings_c1380_d873_s6285.cxb
-go run ./cmd/tools/internal/cxbpeek <archive-or-dir> SearchParams     # only blocks containing it
+.venv\Scripts\python -c "import sys, pathlib; from acb.formats import cxb, scimitar; [print(n, len(b), len(scimitar.unpack(b))) for n, b in cxb.parse(pathlib.Path(sys.argv[1]).read_bytes())]" runtime\assets\gamesettings\gamesettings_c1380_d873_s6285.cxb
 ```
 
-Given a directory it assembles the archive exactly as the server does at startup, so "what is in this
-file" and "what will we actually serve" are the same command. It prints stored and decompressed sizes
-per block: **a decompressed length equal to the source document is the check that nothing was lost or
+`acb.formats.settings_archive.build_settings_archive(folder)` gives the bytes that the server makes of
+a folder at its start, so "what is in this file" and "what will we actually serve" are read the same
+way. **A decompressed length equal to the source document is the check that nothing was lost or
 truncated.** Also note that the block documents are CRLF, so plain `grep` treats them as binary —
 use `grep -a` on the XML tree.
 

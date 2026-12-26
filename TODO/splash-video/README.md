@@ -6,9 +6,11 @@ other.
 
 ## What the splash is now
 
-`runtime/assets/uplay/splash/uplay-splash.png` — the **last frame** of the original Bink video, decoded from
-the disc and swapped into the package in place of the Ubisoft Club redirect screen. It is the image
-the animation settles on, so a player sees the right picture; it simply does not move.
+`runtime/assets/uplay/splash/uplay-splash.png` — cut out of the disc's own loading page, `splashImg.png`, and
+swapped into the package in place of the Ubisoft Club redirect screen
+([edit 3](../../docs/uplay-package.md#edit-3--the-splash)). It is the picture the animation resolves into, so a
+player sees the right one; it simply does not move. (The last frame of the video was tried first, and was the wrong
+picture.)
 
 The video itself is `media/Movies/bink_uplaysplash.bik` inside `UPlayBrowserMedia.ubf` on the disc:
 2,715,456 bytes, 4.17 seconds, 1280x720, `binkvideo` + `binkaudio_dct`. ffmpeg decodes it.
@@ -53,7 +55,7 @@ from the disc. The console has already asked us for them, and the requests are i
 Games/ACB/rewards/reward1.bik … reward6.bik
 ```
 
-So the page requests them and the host plays them. **The mirror now has them:**
+So the page requests them and the host plays them. **The mirror on the owner's PC has them** (it is not in git):
 `runtime/assets/uplay/content/Games/ACB/rewards/` holds `reward1.bik` through `reward7.bik`, each
 opening with the genuine `BIKi` magic, sitting beside the artwork the page already gets. They were
 never on the disc -- the disc's only Bink is the splash. The candidate source was the CDN base that

@@ -5,8 +5,10 @@ Every claim below is marked **read** (observed in the disassembly, strings or re
 
 > **This is the investigation, not the current state.** It was written before the link app was
 > reachable, and its recommendations have since been carried out: all nine `0x1D` methods are
-> answered, registration and sign-in are real, and `ACB_UBI_ACCOUNT_LINKED` defaults to `auto`. For what
-> the server does *now*, read [accounts.md](accounts.md). The analysis below is kept because the state
+> answered, registration and sign-in are real, and a player who has no account is told so (the setting
+> `accounts.sign_in_screen`, on by default). For what the server does *now*, read
+> [accounts.md](accounts.md). "Our server", its code and its replies are here those of the Go server of
+> that time. The analysis below is kept because the state
 > model it establishes is what everything since has relied on, and because the option it rejected is
 > still the recovery position.
 
@@ -30,7 +32,7 @@ argument at `0x487E7C`:
 **Nothing is stubbed. The console considers itself logged in because our server tells it so, in
 one boolean, on the designed path.**
 
-`internal/services/ubiaccount.go:111` — the last field of our `GetAccount` reply:
+The last field of the `GetAccount` reply that the Go server then sent:
 
 ```go
 // The account exists. Reporting otherwise sends the client into the
@@ -181,7 +183,7 @@ Two assertions, in two replies, produce the two flags.
 
 ### Assertion A — `+0x8A`, from `Authentication.Login` (protocol `0x0A` method 1)
 
-`internal/services/authentication.go`, `loginResponse`:
+The login reply, as the Go server wrote it:
 
 ```go
 w.U32(rmc.ResultSuccess)   // <-- THIS
@@ -206,7 +208,7 @@ clear `+0x8A` — I traced the flag's only two writers and neither reads reply c
 
 ### Assertion B — `+0x88` and hence `+0x8B`, from `GetAccount` (protocol `0x1D` method 3)
 
-`internal/services/ubiaccount.go:111`: **`w.Bool(true)`**.
+In the Go server: **`w.Bool(true)`**.
 
 This is the trailing boolean of the method-3 reply, and the client writes it into
 `&RVOS[0x88]`. It is the single byte that turns "no Uplay account, show the login screen" into
@@ -223,7 +225,7 @@ Ranked by how cleanly a server can cause it, best first.
 
 ### Option B (RECOMMENDED) — leave `+0x8B` clear by answering `GetAccount` with `false`
 
-**Change:** `internal/services/ubiaccount.go:111`, `w.Bool(true)` → `w.Bool(false)`.
+**Change:** the last field of the `GetAccount` reply, `w.Bool(true)` → `w.Bool(false)`.
 
 **What the client does next**, step by step, all **read**:
 
@@ -410,7 +412,7 @@ I looked specifically for what the owner suspected and did not find it. Stated p
 - **No capability test always fails.** The two gates I found — `0x1365BC` requiring `+0x89` and
   `0x13661C` requiring `+0x8B` — both test flags that the normal flow sets.
 - **The one thing that behaves like a stub is on our side**, and there are three:
-  `ubiaccount.go:111` `w.Bool(true)`; `signin` returning `nil, nil` (which is correct, but by
+  the `w.Bool(true)` of `GetAccount`; `signin` returning `nil, nil` (which is correct, but by
   luck of the wire format rather than by design); and `createAccount` returning `nil, nil` with
   its parameters unparsed — the subagent's table now gives that method's request shape
   (one `BASE` structure) and its reply shape, so it can be implemented properly.
@@ -449,7 +451,7 @@ That is wrong. A reply we send is exactly what changes it, and it is one boolean
 All four steps were carried out. Recorded here because the predictions are worth scoring.
 
 1. **Report the account as unlinked and boot.** Correct, and it worked first time: the console reached
-   the link app, with no error dialog. Now `ACB_UBI_ACCOUNT_LINKED`, defaulting to `auto`.
+   the link app, with no error dialog. Now the setting `accounts.sign_in_screen`, on by default.
 2. **Log every `0x1D` call to learn which methods the link app uses.** This was the step that paid.
    The registration screen made exactly one call before dying — method 6 with a single string, the
    username — which identified 6 as the availability check and, with 7 and 8, the validation cascade.

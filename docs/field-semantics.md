@@ -369,8 +369,7 @@ f0 5f 2e 00                 the principal identifier, echoed
 <8 bytes zero> <8 bytes zero>            unknown_opt and reserved
 ```
 
-This is now settled rather than guessed: `internal/services/sonynp.go` implements exactly this shape,
-registered as `internal/rmc/protocol.go`'s `ProtoSonyNP` (`0x53`). See `docs/services.md`'s SonyNP
+This is now settled rather than guessed: [`sony_np.py`](../src/acb/messages/sony_np.py) declares exactly this shape, for protocol `0x53`. See `docs/services.md`'s SonyNP
 section for the current, single description.
 
 **A principal the response omits is not an error.** The lookup at `0x13d4c88`–`0x13d5060` uses the
@@ -561,7 +560,7 @@ Statistic 1 part 1 is **experience**. So the two values correspond exactly to th
 for the bulk block, `0` for a separate single-measurement experience submission. The bulk writer takes
 its statistic identifier as a parameter; this one hard-codes 1.
 
-Corroborated from the other direction: the submission decoder in `internal/services/playerstats.go`
+Corroborated from the other direction: the submission decoder of the Go server
 recorded "2, or 0 on statistic 1" from captured traffic before the producer was found.
 
 The helper does not test it. `0x13cdc38` passes it through to `0x13cd42c`, which stores it into the
@@ -980,13 +979,13 @@ binary holds no reflection strings for them.
 **`exists` is not a member of the structure.** It is a second, top-level return value read *after*
 the account including its external-account list (`0x13ec950`, out-parameter 1). `services.md` lists
 it in a two-column table that reads as though it sits between the date of birth and the gender; it
-does not. `internal/services/ubiaccount.go` already writes it in the right place, so this is a
+does not. [`ubi_account.py`](../src/acb/messages/ubi_account.py) already writes it in the right place, so this is a
 documentation defect only.
 
 The external-accounts field is a **list**: a u32 count followed by that many elements. Element
 decode is `0x13ead98` and reads `{u32, string, string}` — *not* the `{u32, bool, bool, bool}` status
-record our writer would emit. We send a count of zero, so the difference is invisible today; it
-would matter the moment anyone populated it. Confidence **medium**: the element decoder was
+record that the Go server's writer would have emitted. `ExternalAccount` in `ubi_account.py` has the
+right shape. We send a count of zero, so nobody has seen it used. Confidence **medium**: the element decoder was
 identified by its call site, not by a name.
 
 ### What is actually tested
@@ -1007,8 +1006,8 @@ Per field:
   tables (`KeyActivationNeeded`, `InvalidKey`, `UbiAccountNotFound`, strings at `0x1d2ed98` onward).
   Sending `2` is harmless and so, on this evidence, is sending anything else.
 - **date of birth** — read as eight raw bytes at `0x13eb2bc` and copied verbatim into the member by
-  `0x1420a3c`. Nothing decomposes it. **There is no age gate.** The 2001-09-27 we send is arbitrary
-  and could be anything.
+  `0x1420a3c`. Nothing decomposes it. **There is no age gate.** The Go server sent an
+  arbitrary 2001-09-27, and this one sends the date the player typed, or 0.
 - **account identifier** — read by the generic string reader at `0x13eb24c`. No GUID parse, no
   length check, no character validation, and the member is never read again. The synthesised GUID
   shape is not required by this build.
@@ -1305,13 +1304,13 @@ the search.
 
 | Field | Where | Question |
 |---|---|---|
-| `RVConnectionData` tail | `authentication.go`, login reply | We send an empty special-protocols list, an empty special-protocol URL and an empty server build string. Does any code path parse them? The claim that the build string is not required is untested. |
-| Station URL parameters | `authentication.go`, `secure.go` | What `CID`, `PID`, `sid`, `stream` and `type` mean. We send `type=2` in one place and `type=3` in another, and `sid=1` against `sid=15`, for no recorded reason. Are there parameters the client reads that we omit? This matters for NAT traversal. |
-| ~~`SceNpId` tail~~ | `sonynp.go` | Resolved 2026-08-22 against Sony's own struct layout via RPCS3's reconstruction — see "`SceNpId` tail" above. Still nothing in *this game's* binary was found reading `padding`/`unknown_opt`/`reserved` individually; that half of the question stands. |
-| ~~Game storage file size~~ | `gameinfo.go` | Closed 2026-08-25: the advertised length is computed, not constant, and the fallback is now zero rather than an invented 58484 -- zero being what `GetItem` actually delivers for an item the store does not have. `sizeOf` answers from the settings store, so a listing carries the real length of the archive served; `defaultGameFileSize` is a fallback for an item the store does not know and could not deliver anyway. The overflow question is unreachable rather than open, and the transfer is exercised -- three archives of 58484, 1160 and 40 bytes drew three distinct outcomes from the retail client. |
-| The received PSN ticket | `npticket`, `secure.go` | Much of the ticket is parsed but unused. Does it carry an identity more reliable than the name we currently hash? Principal IDs are a CRC-32 of the account name and can collide. |
-| `Login` vs `LoginEx` | `authentication.go` | Which this build calls, on which virtual port, and what the custom data actually holds. |
-| The settings archive | `internal/settings`, `ACB_SETTINGS` | The largest blob we send. Separately scoped; see [`game-data.md`](game-data.md). |
+| `RVConnectionData` tail | `messages/authentication.py`, login reply | We send an empty special-protocols list, an empty special-protocol URL and an empty server build string. Does any code path parse them? The claim that the build string is not required is untested. |
+| Station URL parameters | login reply and `Secure.RegisterEx` | What `CID`, `PID`, `sid`, `stream` and `type` mean. We send `type=2` in one place and `type=3` in another, and `sid=1` against `sid=15`, for no recorded reason. Are there parameters the client reads that we omit? This matters for NAT traversal. |
+| ~~`SceNpId` tail~~ | `messages/sony_np.py` | Resolved 2026-08-22 against Sony's own struct layout via RPCS3's reconstruction — see "`SceNpId` tail" above. Still nothing in *this game's* binary was found reading `padding`/`unknown_opt`/`reserved` individually; that half of the question stands. |
+| ~~Game storage file size~~ | `services/settings.py` | Closed 2026-08-25: the advertised length is computed, not constant, and the fallback is now zero rather than an invented 58484 -- zero being what `GetItem` actually delivers for an item the store does not have. The listing carries the real length of the archive served, and 0 for a file the server does not have. The overflow question is unreachable rather than open, and the transfer was exercised with the Go server -- three archives of 58484, 1160 and 40 bytes drew three distinct outcomes from the retail client. |
+| ~~The received PSN ticket~~ | `formats/npticket.py` | Answered: beside the online ID the ticket carries the number of the PSN account, and `services.ticket_trust` uses it, see [`authentication.md`](authentication.md). The question came from the Go server, whose principal IDs were a CRC-32 of the account name and could collide. The Python server gives out principal IDs and stores them. |
+| `Login` vs `LoginEx` | `messages/authentication.py` | Which this build calls, on which virtual port, and what the custom data actually holds. |
+| The settings archive | `formats/settings_archive.py`, `runtime/assets/gamesettings` | The largest blob we send. Separately scoped; see [`game-data.md`](game-data.md). |
 
 The technique that unlocks all of these is in [How this was established](#how-this-was-established):
 string references go through the TOC, so a conventional cross-reference scan finds nothing.

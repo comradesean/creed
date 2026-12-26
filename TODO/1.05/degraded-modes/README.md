@@ -4,7 +4,8 @@
 being removed from it — their `gamemode_` and `gamemodeparams_` documents, and the
 `gamemodemanagermulti` that still listed all nine modes.
 
-These are **not** the pristine 1.05 documents. Those are in [`../gamesettings/`](../gamesettings).
+These are **not** the pristine 1.05 documents. Those are in
+[the tree of 01.05](../../../runtime/assets/gamesettings/gamesettings_C60257_D50041_S6155).
 These are the same four after the brick elements this executable cannot instantiate had already been
 stripped out, which is why they are worth keeping separately: they are the closest thing that exists
 to a 1.0-native version of these modes, and whoever repairs them starts here rather than from 1.05.
@@ -49,10 +50,9 @@ The object identifiers removed here were:
 
 Copy its two documents into the 1.0 build tree,
 `runtime/assets/gamesettings/gamesettings_C50049_D50041_S6155/`, re-add both entries to
-`gamemodemanagermulti.xml` with the identifier above, and bump both `Array_Size` values. Nothing in
-Go needs editing: the server and `cmd/tools/cxbgen` both build from whatever documents the directory
-holds, and `cxbgen`'s `clean` strategy decides what a build can express by reading the bricks each
-mode names against that build's brick list.
+`gamemodemanagermulti.xml` with the identifier above, and bump both `Array_Size` values. No code needs
+editing: the server builds from whatever documents the directory holds. It does not check them. Which
+bricks a build can express is in `docs/client-gamebricks.txt`.
 
 The four modes that remain are `wanted_2`, `vip`, `teamwanted` and `advwanted` — every one of them
 clean against this executable's brick set. `advteamwanted` was clean too, and came out later for a

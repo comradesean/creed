@@ -1,7 +1,7 @@
 # Reward text in languages other than English
 
 The catalog in `runtime/assets/uplay/catalog.json` holds one name and one description per reward, in English,
-and `handleBootstrap` sends them to every console regardless of what language it asked for. A French
+and the server sends them (`menu` in `src/acb/web/documents.py`) to every console regardless of what language it asked for. A French
 player gets a French interface wrapped around an English store.
 
 This is a gap on **our** side, not a limit of the client, and that distinction is the reason this note
@@ -16,14 +16,14 @@ See `docs/uplay.md`, "Reward text has no localised form, and cannot have one".
 
 So the retail service must have held the translations itself and returned different text for a
 different culture. It had the culture: the bootstrap URL is
-`XML/UplayUserId/{platform}/{gameCode}/{cultureName}/`, and we already decode that segment and log
-it. **The mechanism is entirely on the server, which means it is entirely ours to build.**
+`XML/UplayUserId/{platform}/{gameCode}/{cultureName}/`, and the server gets that segment with every
+request. **The mechanism is entirely on the server, which means it is entirely ours to build.**
 
 ## What is actually blocking it
 
 Not the code. The code is a few hours: make the catalog's `name` and `description` either a string or
-a map keyed by culture, fall back to the English one on a miss, and pick with the culture already
-sitting in `handleBootstrap`.
+a map keyed by culture, fall back to the English one on a miss, and pick with the culture from
+the address of the request.
 
 **The blocker is that we do not have the translations**, and the obvious places do not have them
 either:

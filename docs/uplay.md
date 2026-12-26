@@ -2,16 +2,28 @@
 
 Everything established about the Uplay rewards path, including what turned out to be wrong.
 
-**Which server this describes.** The calls of protocol `0x78`, the catalog and the storage are those of the
-Python server: `src/acb/services/rewards.py`, `src/acb/formats/catalog.py` and `src/acb/storage/units.py`. That
-was shown with simulated players only; what is said to be live or observed was seen with the Go server. Of the
-REST API it answers the menu, the history, the help, `GetSecureURL`, the purchase of a reward and the edits of the
-profile, in `src/acb/web/overlay_api.py`. The menu was compared with that of the Go server, and the real overlay
-opened with it (version 1.0 in RPCS3, 2026-12-25). Purchases and edits were shown with simulated requests only, and
-[live test 4](../research/notes/live-test-4.md) is the guide to try them with the real one. The
-overlay's files come from the folder `content` of `server.data`, by `src/acb/web/content.py`; it changes none of them and fetches
-nothing. All else about the REST API and the content still describes the Go server, as does everything called
-`ACB_...` or `internal/...`.
+**What this describes.** The calls of protocol `0x78` are answered by `src/acb/services/rewards.py`, the web requests of
+the overlay by `src/acb/web/overlay_api.py`, and its files by `src/acb/web/content.py`. The catalog and the storage are
+in `src/acb/formats/catalog.py` and `src/acb/storage/units.py`.
+
+What was shown, and by what: on 2026-12-25 the real overlay (version 1.0 in RPCS3) opened with this server and showed its
+menu. Purchases, edits of the profile and all the rest were shown with simulated requests only, and
+[live test 4](../research/notes/live-test-4.md) is the guide to try them with the real one. What is said below to be
+live or observed before that day was seen with the Go server, which this one replaced.
+
+## Garbled text in RPCS3
+
+With RPCS3 0.0.44-20783 and OpenGL most letters in the overlay are noise, unless the game's custom configuration has both
+of these on. With both the text is clean; one of them alone is not enough (tests with the real game, 2026-12-25):
+
+- GPU tab: **Write Color Buffers**
+- Debug tab: **Force CPU Blit Emulation**
+
+Then start the game anew. RPCS3 warns that the second can cost much speed, so turn both off again for other games. In a
+custom configuration they are on for this game only.
+
+It is not a fault of the overlay's package. Its font sheets are those of Ubisoft. What may have caused it, and what is
+left to do: [TODO/rpcs3-garbled-text](../TODO/rpcs3-garbled-text/README.md).
 
 ## State of play
 
@@ -23,24 +35,22 @@ nothing. All else about the REST API and the content still describes the Go serv
 | `UplayWin` method 11 | solved: it returns one string, which the overlay sends as the header `Token` with its web requests, see [below](#authentication-on-the-rest-surface). Any well-formed string is accepted |
 | Every other arm of `0x78` | reply shapes read; see the table under [The RMC side](#the-rmc-side) |
 | Overlay login | already succeeds. Read live: login status 2, gate byte 1 -- the console is signed in |
-| Overlay identity over RMC | fixed; `GetAccount` returns a real principal and GUID |
-| Package delivery (`Main.pkg`, `Main.pkz.cpf`) | served from a local mirror; the overlay loads and runs |
-| Profile services REST | implemented **against the disc-era API**, which the shipped package does not use |
-| The login page's buttons | dead only because **we** report the account as already linked; one bool changes it |
+| Overlay identity over RMC | `GetAccount` returns a real principal and GUID |
+| Package delivery (`Main.pkg`, `Main.pkz.cpf`) | served from a local folder; the overlay loads and runs |
+| Profile services REST | implemented for the calls of the package-era client, which is the one we serve. Those of [the disc-era client](#preserved-the-disc-era-rest-api) were implemented in the Go server only, and nothing ever asked for them |
+| The login page's buttons | dead only when **we** report the account as already linked; one bool changes it |
 | Entitlements | **working.** Privileges unlock DLC in game, Drachen Armor observed |
-| Reward grants | **working in game.** granting all six via what is now `tools/grant.py` served `count=6` and the unlocks appeared |
+| Reward grants | **working in game**, seen with the Go server: granting all six served `count=6` and the unlocks appeared. Now `python -m acb grant reward` gives one |
 
-Two things follow from the first and fifth rows together, and the second corrects what was written
-here before. The console is signed in and never launches the link app -- but the reason is a byte
-**this server chooses**. `GetAccount`'s final bool lands at `RendezVousOnlineServices+0x88`, "a Ubisoft
-account is linked", and we have always sent true. It was recorded here that "no reply we could send
-would have changed it"; that is wrong. Sending false routes the boot sequencer to the step that
+Whether a console launches the link app is decided by a byte **this server chooses**. `GetAccount`'s final bool lands at
+`RendezVousOnlineServices+0x88`, "a Ubisoft account is linked". Sending false routes the boot sequencer to the step that
 launches the link app, which registers the sign-in commands and shows the real login UI -- and it does
-so on a *success* path, so the session stays up. `ACB_UBI_ACCOUNT_LINKED=false` is that byte.
+so on a *success* path, so the session stays up. The server sends false to a player who has no Ubisoft account, unless
+`accounts.sign_in_screen` is `false`; then it says that everybody has one. It was recorded here that "no reply we could
+send would have changed it"; that is wrong, and came from always sending true.
 
-The remaining gap in the overlay is the one in row four -- there are **two generations** of Uplay
-client, and this server implements the older one. That is separate from rewards, which reach the game
-over RMC and do not need the overlay at all.
+There are **two generations** of Uplay client, [below](#the-two-client-generations). That is separate from rewards, which
+reach the game over RMC and do not need the overlay at all.
 
 ## Two surfaces
 
@@ -54,16 +64,9 @@ Neither needs a host or port of its own. The REST calls arrive on the same liste
 config bootstrap, because the URLs we advertise for them carry no port.
 
 A purchase is never handed back to the game in band. The overlay buys over HTTP and the game re-reads
-ownership over RMC the next time it starts, so both must read the same tables. That is why, in the Go
-server, `UplayWin.Lookup`, `UplayWin.ActionLookup` and the REST handlers all go through `internal/store`.
-Method 9 and the REST `Actions/` templates answer from the same catalog and the same completion
-table, so the overlay sees one story whichever way it asks.
-
-In the Go server the RMC row and the REST row are also two separate processes: `UplayWin` runs in
-`cmd/acbserver`, Profile services REST runs in `cmd/uplayserver`. They coordinate through nothing but
-the shared database file — no in-memory state crosses between them — which is why `internal/store` opens
-sqlite in WAL mode rather than the default rollback journal; two processes reading and writing the same
-file at once is the ordinary case, not an edge case.
+ownership over RMC the next time it starts, so both must read the same tables. That is why the RMC handlers and the web
+handlers both go through `src/acb/storage/units.py`. Methods 8 and 9 and the overlay's menu answer from the same catalog
+and the same completion table, so the overlay sees one story whichever way it asks.
 
 ## How the overlay is launched
 
@@ -133,7 +136,8 @@ business.RewardsManager, ActionsManager, LastCallHistoryManager
 
 Markers: `FN_GetRewards`, `g_uriTemplateList`, `createUriFromTemplate`, `{userId}`.
 
-**This is the API this server implements**, and the source of the 35 URI templates recorded below.
+It is the source of the 35 URI templates recorded below. The Go server implemented them. This server does not, as
+nothing that it serves asks for them.
 
 ### Package-era client — `Main.pkz.cpf`
 
@@ -153,13 +157,15 @@ Namespace `uplay.*`. A full rewrite on an MVC framework, 266 classes:
 **None of the disc-era markers are present.** The old templating API was replaced wholesale.
 
 The endpoints are not string literals: routing goes through `URLMap` / `Route` / `URLRouter`, so they
-are assembled at runtime from Uplay vars and/or config. Recovering them is the open problem.
+are assembled at runtime from Uplay vars and/or config. They have been recovered since:
+[the bootstrap call](#the-bootstrap-call-and-the-rest-of-what-the-server-must-answer) and the list of services in
+[mainfeu-map.md](mainfeu-map.md).
 
 ### Why this matters
 
-The overlay loads the **package-era** client. The REST surface in `internal/uplay` answers the
-**disc-era** API. That is why a fully booted overlay makes zero calls to it: it is not that our
-answers are wrong, it is that it never asks those questions.
+The overlay loads the **package-era** client. The Go server at first answered the **disc-era** API only. A
+fully booted overlay made zero calls to it: it is not that the answers were wrong, it is that it never asks those
+questions.
 
 ## Package delivery
 
@@ -176,8 +182,8 @@ answers are wrong, it is that it never asks those questions.
 
 It is the console build: `../PS3/X.png` and `../Xbox/A.png` glyph references sit side by side.
 
-`internal/uplay` serves this from `runtime/assets/uplay/content/`, fetching anything absent from upstream
-once and caching it. The mirror is the point; the CDN is convenience for the first run.
+The server serves this from the folder `content` in `server.data`, which `python -m acb overlay build` makes
+([uplay-package.md](uplay-package.md)). It changes none of the files and fetches nothing.
 
 ### `Main/config.xml`
 
@@ -189,7 +195,7 @@ titleID  platform  gameLanguage  loginToken  webServiceBaseUrl
 valGameCode  dynContentBaseUrl  systemUserName  userPassword
 ```
 
-Its `<carousel>` defines the front page. The middle panel is the one this server answers:
+Its `<carousel>` defines the front page. The middle panel is the one whose numbers this server gives:
 
 | Item | URL | Value shown |
 |---|---|---|
@@ -197,11 +203,15 @@ Its `<carousel>` defines the front page. The middle panel is the one this server
 | `Menu_Rewards` | `/{CURRENT_GAME}/rewards` | `{bought_rewards}` |
 | `Menu_Units` | `/units` | `{account_balance}` |
 
-Other panels — `/help`, `/shop`, `/share`, `/profile`, `/account` — are Uplay-wide and unimplemented.
+The other panels are `/help`, `/shop`, `/share`, `/profile` and `/account`. The help is answered with no sections, and
+[the edits of the profile and the account](#editing-the-profile) are stored. Shop and Share never open.
 Image sources are `Games/{GAME}/caroussel/*.jpg`, `{GAME}` substituted with the game code and
 resolved against the dynamic content base.
 
 ### Observed boot sequence
+
+This is where Ubisoft's package of 2024 stops. With [the edits](uplay-package.md) that put its bootstrap back it goes on
+to the menu.
 
 Recovered from the package's command map, and matching the server log exactly:
 
@@ -229,7 +239,7 @@ file."`, so the vars normally come from the native host over the `SendToBrowser`
 `UPLAY_VARS_RETRIEVED`, `REMOTE_LOCALIZATION_RETRIEVED`, `ICON_LIST_RETRIEVED`,
 **`GLOBAL_SERVICE_RETRIEVED`**, `HELP_SERVICE_RETRIEVED`, `VIEWS_CONFIGURED`.
 
-`ICON_LIST_RETRIEVED` is followed by `CallGlobalServiceCommand`, which is where the overlay stops.
+`ICON_LIST_RETRIEVED` is followed by `CallGlobalServiceCommand`, which is where the unedited overlay stops.
 It injects `UplayVarObject`, `UserObject`, `RewardCollection`, `ActionCollection`, `GameCollection`,
 `UserHistoryCollection` and `IconCollection`, instantiates `BootstrapService`, listens for
 `ServiceEvent.COMPLETE` and `ON_TIMEOUT`, and calls it.
@@ -282,7 +292,7 @@ whole `SendToBrowser` command vocabulary the Flash side sends, `UPlayServiceCall
 
 So the bridge is **not** the problem, the `uplay_`-prefix mechanism is confirmed rather than
 inferred, and both client generations send an identical set of bridge commands. Why the service call
-is never issued remains open.
+was never issued is known now: [the package's bootstrap was cut](#dead-ends-and-corrections).
 
 > **Method note.** This section previously said the opposite, on the strength of `strings` returning
 > nothing for every one of those names. On this binary an ASCII search is meaningless. Search for
@@ -316,8 +326,8 @@ files are byte-identical. It carried no `uplay_LinkappBaseUrl`.
 | `onlineconfigservice.ubi.com` | resolves, **TCP connect times out** |
 | `gconnect.ubi.com` | same address as above |
 
-So the content is ours to mirror and the web service is ours to reimplement, which is the split this
-server implements.
+So the content is ours to mirror and the web service is ours to reimplement, which is what this
+server does.
 
 Live artwork for this title, all mirrored: `Games/ACB/caroussel/{Help,Win,Uplay,Shop,Share}Panel.jpg`,
 `Games/ACB/gameImg/{boxArt_mobile,logo}.jpg`, `Games/ACB/rewards/reward1.jpg`–`reward7.jpg`,
@@ -329,8 +339,8 @@ The disc has its own `UplayLinkApp`.
 ## GEAR BigFile format
 
 Solved, and implemented in `src/acb/formats/big_file.py`, with `python -m acb overlay list`, `extract` and
-`verify` as the commands, and before that in `internal/gearbig` with `cmd/tools/gearbig` as the tool. Both
-`UPlayBrowserMedia.ubf` and the inflated `Main.pkz` use it.
+`verify` as the commands. The Go server had a tool for it, `gearbig`. Both `UPlayBrowserMedia.ubf` and the inflated
+`Main.pkz` use it.
 
 ```
 0x00  char[16]        "[ GEAR BigFile ]"
@@ -361,7 +371,7 @@ Entries are named by a file list stored as one of the entries: CRLF separated, h
 `count` names including its own. It is at no fixed index -- entry 9 in the disc archive, entry 5 in
 the downloaded one -- and at no fixed position within itself, since one archive lists its own name
 first and the other last. No field points at it, but the hash of its own name, `FileList.txt`, finds
-it in the index like any other entry. The Go tool looks for it by content instead.
+it in the index like any other entry.
 
 **The list is in data layout order, not index order.** The two differ in both archives. Checking each
 declared extension against the file's magic confirms the layout-order reading with no mismatches on
@@ -386,20 +396,11 @@ level 6  →  2,092,945 bytes, sha1 8414b692172d214638f382cae2429a60e60eef51   E
 Other levels do not, so the setting is pinned rather than guessed: level 5 gives 2,095,645 and level
 7 gives 2,092,047.
 
-Go's `compress/flate` is a different implementation and matches C zlib at **no** level — its level 6
-gives 2,105,735 and even level 9 gives 2,104,704, larger than zlib's level 6. So the wrapper cannot
-currently be regenerated in pure Go, only reproduced by handing back the original stream.
-
-`gearbig` therefore keeps the bytes it was given and returns them when nothing changed, which makes
-an untouched round trip exact for the file as well as the archive:
-
-```
-file  2092945 bytes, sha1 8414b692…  round trip IDENTICAL
-```
-
-`gearbig.Deflate` is a variable so a byte-faithful encoder can replace it without touching anything
-else. Until one exists, an archive whose contents changed is re-encoded to a valid but different
-stream — which the client does not care about, since it only inflates.
+`src/acb/formats/deflate.py` is a port of that algorithm and writes the same bytes, so an archive that was not
+changed comes out as the original file. It is needed because other implementations write other bytes for the same
+content. Go's `compress/flate` matches C zlib at **no** level — its level 6 gives 2,105,735 and even level 9 gives
+2,104,704, larger than zlib's level 6 — and Python's `zlib` may be `zlib-ng`. The client does not care, since it only
+inflates; the exact bytes are for [checking a build](uplay-package.md#identities).
 
 The disc archive's top-level directories are `Splash`, `StartLoadingPage`, `connecting`,
 `UplayLinkApp`, `PS3`, `UplayFonts`, `Movies`, `shaders`, `resource`, `theme`. **There is no `Main`** —
@@ -409,7 +410,9 @@ languages, UTF-16, and it includes the store's own labels (`LABEL_PROFILE_UNIT_B
 
 ## Preserved: the disc-era REST API
 
-Kept in full because a manual recreation of this client is a live option. Everything here is
+Kept in full because a manual recreation of this client is a live option. This server answers none of these
+templates as such; what it has are the few that the package-era client shares, such as `BuyReward`, `UpdateUser`,
+`GetUserHistory` and `GetSecureUrl`. Everything here is
 **recovered verbatim** from the ActionScript constant pool in `UPlayBrowserMedia.ubf` — the function
 names sit in one pool and the templates in a parallel pool, in the same order, which is what pairs
 them.
@@ -542,22 +545,14 @@ From `UsersDelegate.doUserParse`: `BirthDate`, `CountryCode`, `FirstName`, `Last
 `IsUplayUser` must be true, or the client routes to an enrolment flow with nowhere to go.
 
 **Two element names did not survive extraction.** A reward's identity and its price are read through
-string constants the bytecode shares with an earlier use. The server currently sends both plausible
-spellings of each — `Code` and `Id`, `Value` and `TokenCost` — which is the one deliberately
-over-broad part of the implementation. Confidence **low** on the names, **high** that one of each
-pair is right, since the RMC contract for the same data uses `Code` and `Value` in those positions.
+string constants the bytecode shares with an earlier use. The Go server sent both plausible
+spellings of each to this client — `Code` and `Id`, `Value` and `TokenCost`. Confidence **low** on the names, **high**
+that one of each pair is right, since the RMC contract for the same data uses `Code` and `Value` in those positions,
+and so does [the package-era client](#xmluplayuseridplatformgamecodeculturename).
 
-`ImagesLocalized` and `DownloadSpecifications` are sent empty. The artwork exists and is mirrored,
-but the structure inside `ImagesLocalized` is unknown — the client matches a lowercased
-`"background"`, so entries carry a kind alongside a URL — and which reward maps to which thumbnail is
-not established either.
-
-### Why the routes are hand-matched
-
-`ServeMux` patterns cannot express this template set: the user identifier leads most templates and a
-literal leads the rest, so `{userId}/Accounts/` and `Platforms/{cultureName}/` overlap without either
-being more specific, and registering both panics. `internal/uplay` takes the whole prefix on one
-route and matches the path itself.
+The structure inside this client's `ImagesLocalized` is unknown — it matches a lowercased
+`"background"`, so entries carry a kind alongside a URL. In the package-era client the entries have a `Code` and a `Url`.
+Which reward maps to which picture rests on their counts and their order only.
 
 ## The RMC side
 
@@ -624,8 +619,8 @@ single call to the string reader `0x3046c0` with a loop bound of 1. Nothing prec
 follows it. `0x3046c0` reads a `u16` byte count then that many bytes, and validates **nothing** beyond
 having the bytes: no length floor, no character test, no parse. So any well-formed string is accepted,
 including the empty one (`010000`, a count of 1 and the NUL it counts) and a zero-length one (`0000`).
-The value is stored on the RendezVous services object at `+4`; what it means there is not established. The
-server sends an empty one.
+The value is stored on the RendezVous services object at `+4`, and goes out as the header `Token` of the overlay's web
+requests ([below](#authentication-on-the-rest-surface)). The server sends a random token of 32 characters.
 
 **A wrong theory died here, and it is worth recording why.** Five reply shapes were each judged
 "rejected" because the overlay fell silent afterwards, and the silence was blamed on a wedged state
@@ -819,7 +814,7 @@ Read from the `SetProtocolID` (`0x2e5330`, `stb r4,24(r3)`) call sites:
 | 120 `0x78` | `0x13bc30` | `UplayWin` |
 
 Request stubs found, by the `0x2e870c(stream, N)` method-id write: `0x78` has methods 7, 9, 11; `0x1D`
-has 1, 3, 4, 5, 6, 7, 8, 9 — of which this server implements three.
+has 1, 3, 4, 5, 6, 7, 8, 9. [accounts.md](accounts.md) tells which of them this server answers.
 
 The SonyNP-family decoder is `0x2ca920`, jump table `0x2ca98c`, index `methodID - 1`, 27 methods.
 Reply shapes: **2, 15, 16, 17, 21, 23, 24 return nothing**; **4, 5, 20 return one bool**; **26, 27
@@ -857,12 +852,12 @@ Seen on the wire with version 1.0 in RPCS3 on 2026-12-25:
 - A player without a Ubisoft account does not get that far. With `exists` false in the reply to `GetAccount` the
   overlay stops at its login screen and asks for no token.
 
-The Python server gives each game connection a random token, which names its player until the connection ends. The
+The server gives each game connection a random token, which names its player until the connection ends. The
 Go server answered with an empty string and never looked at the header. That is why this section said for long
 that there is no authentication. The `{userId}` path segment proves nothing.
 
 The package-era page always writes the literal `UplayUserId` in `{userId}`. The disc-era client reads it from a
-variable of that name, supplied by the native host. The Python server also accepts the account GUID, if it is that
+variable of that name, supplied by the native host. The server also accepts the account GUID, if it is that
 of the token's own player.
 
 **A token works from any address.** It is not bound to that of the game connection, because UDP and HTTP may leave a
@@ -871,7 +866,7 @@ whoever can read the traffic can use the token as that player until the game con
 
 ### How many connections at once
 
-The Python server only. It answers at most 256 HTTP connections at once, and 32 of one IP address, for the online
+The server answers at most 256 HTTP connections at once, and 32 of one IP address, for the online
 configuration and the overlay together. One overlay was seen to send up to 9 requests in a second, each answered in
 milliseconds. How many it opens at once is not known. 32 leaves 4 for each of 8 consoles behind one router.
 
@@ -904,8 +899,8 @@ ledger, so the wallet and its history cannot disagree. The model is laid out in 
 </BuyRewardRESTXML>
 ```
 
-and the page takes the text of the reply's root as the new balance. As the Go server did, the Python server answers with
-a `<decimal>`. **No purchase from the real overlay has reached the Python server yet.**
+and the page takes the text of the reply's root as the new balance. The server answers with a `<decimal>`, as the Go
+server did when the real overlay bought from it. **No purchase from the real overlay has reached this server yet.**
 
 - The price is that of the catalog. Nothing in the request changes it.
 - The charge, the reward and the new balance are one transaction in one call on the event loop. If any of it fails,
@@ -934,7 +929,7 @@ The log has `overlay.reward_bought`, `overlay.refused` with the reason, or `over
 `POST XML/UplayUserId/Profile` with `UserProfileData` (`Field`, `Value`), and `POST XML/UplayUserId/UserInfos` with
 `KeyValuePair` (`Key`, `Value`). [mainfeu-map.md](mainfeu-map.md), 3.2, has the documents. Success is `<int>1</int>`,
 as the Go server answered: from the page's code, any text but `0` is success. **No edit from the real overlay has
-reached the Python server yet.**
+reached this server yet.**
 
 | Call | Field, in any case | Stored in `accounts` | Limit |
 |---|---|---|---|
@@ -951,14 +946,13 @@ From the bytecode of the page (`Main.feu` in Ubisoft's package):
 
 - **The quote and the two names come through `escape`**, and in the quote `<` and `>` are `&lt;` and `&gt;` before that. A
   space is `%20`. When the page reads the menu it sends all three through `unescape`. So they are stored as they come,
-  as in the Go server, and go out the same way, also in `GetAccount`. The limits count what the player typed: the Go server
-  counted the escaped text, so a quote with a few spaces was too long for it.
+  and go out the same way, also in `GetAccount`. The limits count what the player typed, not the escaped text.
 - The e-mail address comes only if it was changed, and the password only if one was typed. **The old password never
   comes.**
 - The page puts the document together from texts and escapes neither of those two. A new password with `&` or `<` in it
   makes a document that cannot be read, or another password. The first is refused.
 
-What the Python server does with a form:
+What the server does with a form:
 
 - It stores all of it or nothing, in one transaction in one call on the event loop.
 - A field that it does not know, or a date or a tick that it cannot read, is left out. The rest is stored, and the log
@@ -984,12 +978,7 @@ What the Python server does with a form:
 The page has messages of its own for `UseOfRestrictedWord`, `PasswordWrongFormat`, `PasswordWithinUsername` and
 `EmailNotAvailable`. For the others it should show its general one.
 
-### Older tables, and the catalog
-
-In the Go server's database, the principal-keyed `uplay_wallet`, `uplay_rewards` and `uplay_actions`
-tables are pre-account legacy. `MigrateProgressToAccount` drains them onto the linked account at startup
-— the wallet becomes one ledger entry saying where it came from — and the old rows stay behind as
-evidence.
+### The catalog
 
 The catalog (`runtime/assets/uplay/catalog.json`) is content, not player data. The server reads it at
 the start: a damaged file stops it, and `python -m acb check` tells where the mistake is. Without the
@@ -998,8 +987,8 @@ five codes are compiled into the game and cannot be renamed. The names, descript
 **transcribed from video of the retail store**, so they are recovered rather than inferred — and every
 price matched the number already there from the PC reference server's seed data, arrived at
 independently, which is what confirms the order the codes go in and so the reward-to-artwork mapping
-resting on it. The actions are still invented: no list of ACB Uplay actions was recovered from any
-binary.
+resting on it. The names and awards of the actions are those of [the retail list](#what-the-four-actions-actually-are).
+No list of ACB Uplay actions was recovered from any binary, and which code is which action is not confirmed.
 
 ### Reward text has no localised form, and cannot have one
 
@@ -1049,32 +1038,27 @@ produces a working overlay alone.**
 
 ### `XML/UplayUserId/{platform}/{gameCode}/{cultureName}/`
 
-The Python server takes a platform and a game only as 1 to 16 plain letters, digits, `_` or `-`, in this and in every other
+The server takes a platform and a game only as 1 to 16 plain letters, digits, `_` or `-`, in this and in every other
 call. The rest is answered with 404, as the menu repeats both in every entry.
 
 The call the whole interface waits on. `CallGlobalServiceCommand` subscribes **only** `COMPLETE` and
 `ON_TIMEOUT`, never `FAILED` — so a non-200 reaches no listener at all and the chain stops with
 nothing logged on either side. A 200 with an empty body does the same. Both are silent, which is why
-`handleBootstrap` answers with a complete document even for a player it cannot identify rather than
+the server answers with a complete document even for a player it cannot identify rather than
 with a status code.
 
 `UplayUserId` is a **literal**, not an unsubstituted token: the ActionScript builds every URL as
 `webServiceBaseUrl + "XML/UplayUserId/" + …` and nothing rewrites it, so the retail service resolved
-identity from the session. **So does this one, now.** In the Python server that is
-[the header `Token`](#authentication-on-the-rest-surface), and a menu without a player has the balance 0 and a
+identity from the session. **So does this one**, by
+[the header `Token`](#authentication-on-the-rest-surface). A menu without a player has the balance 0 and a
 user with the `Id` 0. A player without an account has their principal there. In both the `CountryCode` is `US`, as for
-an account that has none, and the other texts of the user are empty. In the Go server the session token is folded into the web
-service base URL the overlay is configured with and comes back on every request; `internal/uplay`'s
-`principalFrom` resolves it, and an explicit `{userId}` is only ever checked against it. See
-[`accounts.md`](accounts.md).
+an account that has none, and the other texts of the user are empty. An explicit `{userId}` is only ever checked against
+the player of the token.
 
-This paragraph used to describe something else: resolving identity from `store.SignedInPrincipal`,
-whoever last proved a password, falling back to the most recent login when nobody had. That worked
-for one player and was **removed**, along with two other rules that inferred the player from
-server-side state, because a guess that loses hands one player another player's balance, purchases
-and profile. Both of those store methods have since been deleted; nothing called them. A warning here
-once claimed substitution had failed; it never had, and `discfeu-map.md` had recorded the literal
-correctly all along.
+**No rule may infer the player from server-side state.** The Go server once took whoever last proved a password, or else
+the most recent login, and later put a token of its own into the web service address, made from the PSN ticket of the
+online configuration. The first worked for one player and was removed: a guess that loses hands one player another
+player's balance, purchases and profile. See [`accounts.md`](accounts.md).
 
 The reply, with every name read out of the overlay's own parser:
 
@@ -1099,8 +1083,7 @@ The root element's name is never read. Every leaf is element text — the five `
 touch `.attributes`.
 
 **Four ways to send a document that parses and still shows nothing.** None produces an error, a log
-line or an alert, which is why they are tests in `internal/uplay/bootstrap_test.go` rather than
-comments:
+line or an alert, which is why `tests/web/test_overlay_api.py` has tests for them:
 
 - **The game code must be the one the request asked for.** The catalog's own `gameCode`
   (`AC_BH_PS3_LT_MULTI_A`) is a different identifier for the same title. `UplayGames/Game/Code`,
@@ -1114,8 +1097,8 @@ comments:
 - **`AccountBalance` goes through `Number()`.** Absent, it is `NaN`, which renders as "NaN" and
   compares false against every price, so nothing can be bought.
 
-Flags are compared against the literal `"true"` and nothing else counts — not `"True"`, not `"1"`.
-Go writes bools exactly that way. `IsUplayUser` must be true or the overlay offers an enrolment flow
+Flags are compared against the literal `"true"` and nothing else counts — not `"True"`, which is what Python
+writes by itself, not `"1"`. `IsUplayUser` must be true or the overlay offers an enrolment flow
 with nowhere to go, and on PS3 the displayed player name comes from the console and only when an
 `ExternalAccount` of type `psn` is present.
 
@@ -1123,9 +1106,9 @@ with nowhere to go, and on PS3 the displayed player name comes from the console 
 
 **`getHelpSections` leads with a verb, not a player.** `XML/getHelpSections/{gameCode}/{platform}/{culture}/`
 has the same three-segment shape as the bootstrap call, so matching by shape alone answered the help
-request with a bootstrap document describing a game called PS3. It is a literal first segment now,
-and the shape match requires a real identifier in front of it. It answers with an empty
-`<ArrayOfSectionClient/>` — a 200 with a body, because `RetrieveHelpRootCommand` dispatches only from
+request with a bootstrap document describing a game called PS3. So it is looked for before the menu.
+It answers with an empty
+`<ArrayOfSectionClient>` — a 200 with a body, because `RetrieveHelpRootCommand` dispatches only from
 its success path and would otherwise stop the chain one link short of the carousel.
 
 **Artwork paths are relative.** The overlay prepends `dynContentBaseUrl` to whatever image URL it is
@@ -1181,8 +1164,8 @@ five places when building the game list, the supported-game list, the profile's 
 bubble page and the carousel's action counters. `PlatformCode` and `PlatformName` are parsed and read
 by nothing, so they are not sent.
 
-**The `History` endpoint must answer with the ledger.** It used to answer empty on the grounds that
-nothing recorded a history, which stopped being true when the ledger arrived: `BuyRewardCommand`
+**The `History` endpoint must answer with the ledger.** It answered empty in the Go server for a while:
+`BuyRewardCommand`
 clears the client's history collection and repopulates it from that response, so after any purchase
 the page went blank for the rest of the session.
 
@@ -1278,13 +1261,13 @@ Search for both encodings. `strings -e l` will do it, or compare
 ## Open questions
 
 1. **Answered: `UPlayServiceCallGET` is issued.** The real overlay asked the Go server for its menu, and on
-   2026-12-25 the Python server.
+   2026-12-25 this one.
 2. **Answered: the host takes `UPlayVar_WebServiceBaseUrl` from what we serve.** The menu request goes to that
    address.
 3. **Answered: `CallGlobalServiceCommand` runs.** The menu is what it asks for, after the texts and the list of
    icons.
-4. **Which `.feu` holds the disc-era client?** Presumed `UplayLinkApp.feu`, unconfirmed pending a
-   BigFile reader.
+4. **Which `.feu` holds the disc-era client?** Presumed `UplayLinkApp.feu`, unconfirmed.
+   `python -m acb overlay extract` can unpack the archive now.
 5. **The two unresolved reward element names**, settleable by one capture of a live request.
 6. **Whether `StartupFeuPage` can be redirected** without patching.
 
@@ -1292,16 +1275,16 @@ Search for both encodings. `strings -e l` will do it, or compare
 
 **The primary route: serve what the package-era client wants.** Nothing about its user interface is
 missing -- the downloaded package is a complete application, and all 107 of its bitmaps, its fonts
-and its 710 KB of compiled ActionScript are mirrored locally. This is the route that was taken, and both servers
-answer the endpoints it calls.
+and its 710 KB of compiled ActionScript are mirrored locally. This is the route that was taken, and the server
+answers the endpoints it calls.
 
 **The fallback: recreate the disc-era client by hand.** The disc holds a complete REST client whose
-API is recorded in full above, and this server already implements the server side of it. Building a
+API is recorded in full above. The Go server had the server side of it, and this one would need it. Building a
 `Main` package around `UplayLinkApp.feu` would pair a client we understand with a service we control.
 
 Three things make this a fallback rather than a plan:
 
-- It needs a GEAR BigFile reader *and* writer.
+- It needs a GEAR BigFile reader *and* writer. `acb.formats.big_file` is both.
 - It rests on the unverified assumption that the 1.0.1 native host will drive that page as a start
   page.
 - **It would not produce a store.** `UplayLinkApp` is an account-linking form: 24 bitmaps of input
@@ -1314,8 +1297,8 @@ believing the downloaded package was a stripped redirect stub, which it is not.
 ## Facebook
 
 Not this. Facebook is RMC `0x79` (`ACBProxyGameProfile`), documented in
-[`facebook.md`](facebook.md). The console never contacts Facebook. Both servers answer the protocol; the
-handler of the Python server is `src/acb/services/project_legacy.py`.
+[`facebook.md`](facebook.md). The console never contacts Facebook. `src/acb/services/project_legacy.py` answers the
+protocol.
 
 ### Why the login page's buttons do nothing
 
@@ -1358,18 +1341,20 @@ spinner; this is the channel that turns silence into a readable failure.
 `Privileges.GetPrivileges` answers with whatever a principal has actually been granted -- see
 [services.md](services.md#privileges-0x23) for the ten identifiers and the setting that grants them with
 a new account; `python -m acb grant privilege` gives them to one player
-([guide](players-and-accounts.md)), and `tools/grant.py` is for the database of the Go server only -- and the game honours them:
+([guide](players-and-accounts.md)) -- and the game honours them:
 privilege 1004 unlocks Ezio's Helmschmied Drachen Armor, observed in game after granting the whole
 catalogue for the test. The ids are the client's own `PlayerProgressionManager::KeyIDs` at `0x2234b08`.
 Note 1008 is `Uplay`.
 
 This is the same shape the Uplay rewards take: the server asserts, the game unlocks. Those arrive by a
-different call, `UplayWin.GetRewards`, as codes `ACBREWARD02`-`ACBREWARD06`. It has answered `count=0`
-in every session ever logged, because nothing has granted a reward via `tools/grant.py`.
+different call, `UplayWin.GetRewards`, as codes `ACBREWARD02`-`ACBREWARD06`.
 
 
 
 ## The account strip, and the avatar
+
+This is how Ubisoft's package of 2024 is. [Edits 4 to 8](uplay-package.md) put the strip, the avatar, the logo and the
+bar with the button prompts on the stage, and `python -m acb overlay build` makes all of them.
 
 The strip in the top right — avatar, player name, "Playing …", quote and unit balance — never draws,
 and no server change can make it. **The MovieClip it lives in is not on the stage.**
@@ -1393,28 +1378,22 @@ Depths 13, 15 and 17 are vacant, and a scan of every placement in the file finds
 That silence is why this looked like a data problem for so long.
 
 `bottomNavigationView` and `uPlayLogo` are missing the same way: mapped by name, never placed, and not
-even exported. So the bottom button-prompt bar and the Uplay logo should be absent too — a prediction
-worth checking on the console, because it is the cheapest test of whether the three were removed
-together.
+even exported. So the bottom button-prompt bar and the Uplay logo are absent too.
 
 ### What the strip would read, once it exists
 
 | piece | where the client gets it | ours |
 |---|---|---|
-| units | `AccountBalance` at the **root** of the bootstrap, not inside `User` | already correct |
-| quote | `Profile/UserProfileData[Field="quote"]/Value`, unescaped | read from `ubi_accounts.quote` |
-| avatar | `Profile[avatar]/Value` → an **id** looked up in `Games/Common/iconList.xml` | read from `ubi_accounts.avatar`, seeded `9` at account creation |
-| name | on PS3, `uplayVars.systemUserName`, and only when an `<ExternalAccount>` of type `psn` is present | already sent |
-| game | `<UplayGames><Game><Code>` | already sent |
+| units | `AccountBalance` at the **root** of the bootstrap, not inside `User` | sent |
+| quote | `Profile/UserProfileData[Field="quote"]/Value`, unescaped | `accounts.quote` |
+| avatar | `Profile[avatar]/Value` → an **id** looked up in `Games/Common/iconList.xml` | `accounts.avatar`, `9` in a new account |
+| name | on PS3, `uplayVars.systemUserName`, and only when an `<ExternalAccount>` of type `psn` is present | sent |
+| game | `<UplayGames><Game><Code>` | sent |
 
 **The avatar value is an identifier, not a URL.** The overlay builds an icon collection from
-`iconList.xml` and takes the image address from there. The bootstrap previously sent a constant `1`,
-which is Major Joe Sheridan from R.U.S.E. — a real icon, correctly resolved, from the wrong game. `9`
-is the Brotherhood Ezio and `0` the one from AC2. The art is not in our mirror but is still live on
-Ubisoft's content host, so it mirrors itself on first request as long as `ACB_UPLAY_UPSTREAM` is set.
-
-The quote was worse than wrong: the edit page stored it correctly and the bootstrap then overwrote it
-with `""` on every boot, so setting a quote appeared to do nothing.
+`iconList.xml` and takes the image address from there. `1` is Major Joe Sheridan from R.U.S.E., `9`
+the Brotherhood Ezio and `0` the one from AC2. The art was fetched from Ubisoft's content host, all but
+[two pictures that nobody has](uplay-package.md#making-the-folder).
 
 ### Three PS3 gates, in the bytecode
 
@@ -1465,8 +1444,7 @@ console installs, and it travels a pathway none of the other six touch. Two fiel
   moment the purchase succeeds; without it the page falls into back-only mode — which is exactly the
   missing button.
 - **`DownloadSpecifications/RewardDownloadSpecification/Localisation` must carry
-  `ondisk://media/theme/acbtheme.p3t`.** The element was previously absent from the bootstrap reward
-  altogether, so `purchaseUrl` was `undefined`.
+  `ondisk://media/theme/acbtheme.p3t`.** Without the element `purchaseUrl` is `undefined`.
 
 **Nothing is fetched.** `DownloadRewardCommand` strips the `ondisk://` prefix and calls the native
 bridge as `UplayInstallTheme`, which reads the file off the disc and hands it to
@@ -1498,8 +1476,8 @@ certainly `Downloadable` with a PlayStation Store SKU rather than an `ondisk://`
 it.** On a successful purchase the page calls the download handler unconditionally for any
 `Downloadable` reward, and a location that is not `ondisk://` routes into `getPS3SKUInfo` →
 `sceNpCommerce2`, which cannot answer here — and the overlay arms no timeout anywhere in this build.
-Left as it is, it stays in back-only mode, which is inert and safe. A test asserts that the type and
-the location always agree, and that any location is an `ondisk://` one.
+Left as it is, it stays in back-only mode, which is inert and safe. The server sends a location only if it is an
+`ondisk://` one.
 
 ## The "Coming Soon" caption
 
@@ -1529,10 +1507,8 @@ file the entry reads:
 **The string we want is already there, one line below, and nothing ever asks for it.** `comingsoon2`
 appears nowhere in `Main.feu` in any encoding. Ubisoft wrote it and never wired it up.
 
-So the fix is a caption rewrite. In the Python server `python -m acb overlay build` does it once, in the copy
-that it makes (`src/acb/overlay/build.py`). In the Go server it is in `Content.transform`, alongside the package and manifest rewrites and
-for the same reason: `runtime/assets/uplay/content/` is a cache of somebody else's data, re-fetched when
-absent, so an edit made in place is both invisible and impermanent. The pattern is anchored on the
+So the fix is a caption rewrite. `python -m acb overlay build` does it, in the copy that it makes
+(`src/acb/overlay/build.py`); Ubisoft's file stays as it is. The pattern is anchored on the
 closing quote of the name so that `Carousel_comingsoon2` beside it is left alone — which is what the
 test asserts, since a pattern that matched both would look correct against the retail file, where the
 two values happen to agree.
@@ -1570,9 +1546,8 @@ project's own invention rather than anything Ubisoft shipped.
 The server records what the report carries. The same codes arrive every login, so each action is paid once.
 The log has an `account.action_completed` for each that was new.
 
-`runtime/assets/uplay/catalog.json` has been corrected to carry the real codes. **Which number is
-which action is not established** — the four are numbered in the order they already sat in, which is
-a guess — and the names, descriptions and awards in that file remain invented.
+`runtime/assets/uplay/catalog.json` carries the real codes. **Which number is
+which action is not established**: see [What the four actions actually are](#what-the-four-actions-actually-are).
 
 ### Observed at last: `SetActionCompleted`, method 8
 
@@ -1588,23 +1563,20 @@ An action code and a culture, one code and not a list. That is the real-time rep
 saying "this was just earned" at the moment it happens -- as distinct from method 9, which
 re-announces the whole completed set at every login. Both exist, and both are now answered.
 
-Until this call was seen, this server returned an RMC error for it. **That did not crash anything**,
+Until this call was seen, the Go server returned an RMC error for it. **That did not crash anything**,
 and an earlier note here guessed it might. The log settles it: the game carried on and made a normal
 `SinglePlayerStats.WritePlayerStats` call on the same connection two minutes later. The 70 logins in
 that session are not reconnections either -- 68 of them are `principal=105 player=Tracking`, the
 telemetry pseudo-user re-logging on an exact sixty-second cadence, by design. Only two are the player.
 
-**It does not tell us which action `"1"` is.** A first reading here claimed it confirmed
-`catalog.json`'s positional guess, on the grounds that the player was completing the first sequence.
-They were not -- they were still partway through it. So `"1"` is something earned *during* sequence
-one, which is the one thing it cannot be if the catalogue's first entry ("complete the first
-sequence") is right. The mapping from code to action is still unknown, and is now known to be wrong
-for that entry.
+**It does not tell us which action `"1"` is.** The player was partway through the first sequence, so `"1"` is
+something earned *during* sequence one. That ruled out the name the catalogue had for it then, an invented "complete
+the first sequence". The names of the retail list came the day after, and the mapping from code to action is still
+unknown.
 
 The reply is a single `UplayAction`, the same element the list methods repeat without the list
 header, answered with the named action marked completed. An unknown code is still answered rather
-than refused: the catalogue's action *names* are this project's invention and only the codes are
-recovered, so a code we do not carry is likelier to be a gap here than a fault in the client.
+than refused: a code we do not carry is likelier to be a gap here than a fault in the client.
 
 ### What is still unobserved
 
@@ -1613,7 +1585,10 @@ completions over RMC, that path may simply be the PC one and never fire here.
 
 ## The overlay's identity, decoded — 2026-08-25
 
-**The overlay never sends one, it was never stubbed, and the credential it holds is discarded.** This
+This is about the page, `Main.feu`, only. The native program around it does send one, the header `Token`, which was found
+later: [Authentication on the REST surface](#authentication-on-the-rest-surface).
+
+**The page never sends one, it was never stubbed, and the credential it holds is discarded.** This
 had been the standing question behind two consoles serving each other's profiles, and it is now read
 out of the AS2 bytecode rather than argued from absence.
 
@@ -1652,9 +1627,8 @@ why this server still accepts a real identifier in that position rather than rej
 ### What follows for this server
 
 Patching the Flash to send an identity would be **adding** a mechanism, not restoring one, so the
-package stays untouched. The channel to use instead is the one the client already honours:
-`UPlayVar_WebServiceBaseUrl` is a host variable the Flash *does* read and prefix onto every request,
-this server issues it from `internal/onlineconfig`, and the overlay demonstrably carries extra path
-segments through it -- the project's own `uplay-probe` marker is injected there and comes back on
-every request. Every online config fetch carries a PSN ticket, so the identity is in hand at exactly
-the moment the base URL is minted.
+package has no such edit. It is not needed either, as the header `Token` names the player.
+
+There is one more channel that the client honours: `UPlayVar_WebServiceBaseUrl` is a host variable the Flash *does* read
+and prefix onto every request, and the online configuration sets it. The overlay demonstrably carries extra path segments
+through it: the Go server put a marker there, and later a token, and both came back on every request.

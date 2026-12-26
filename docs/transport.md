@@ -14,8 +14,8 @@ Quazal's reliable datagram layer. Everything above it rides on this.
 
 **Little endian**, including on the PlayStation 3, which is a big-endian machine.
 
-This is confirmed, not assumed. The client sends `0c 00` followed by `comradesean` and a NUL: twelve
-is exactly that string's length including its terminator. Read big endian the length would be 3072.
+This is confirmed, not assumed. The client sends `0c 00` followed by an online ID of eleven letters and a NUL:
+twelve is exactly that string's length including its terminator. Read big endian the length would be 3072.
 
 The one exception is the PlayStation Network ticket, which is Sony's format and is big endian inside
 Quazal's little-endian wrapper.
@@ -196,48 +196,43 @@ layer looping.
 
 Two ways, and the server treats them as one path with two triggers:
 
-- **DISCONNECT** — the client's own goodbye. Acknowledged, the connection summary logged (`client
-  disconnected`, or `... with unfinished business` when something went unacknowledged), the entry
-  removed.
-- **Silence** — nothing at all for 60 seconds (`ACB_REAP_AFTER`; `off` disables). The connection is
-  removed, and the log level follows what the removal cost: `connection reaped after silence with
-  sessions still registered` at **warn** when the principal-gone cleanup removed something, or
-  `connection reaped after silence with no DISCONNECT` at **info** when the connection owned
-  nothing. The crash path is the warn: a client that is killed, or an emulator that is closed, sends
-  nothing, and before the reaper existed its entry — and the sessions its player held — stayed
-  registered until the server restarted.
+- **DISCONNECT** — the client's own goodbye. It is acknowledged and the connection is removed.
+- **Silence** — nothing at all for 60 seconds. That is fixed, and there is no setting for it. The server looks every
+  10 seconds. The crash path is this one: a client that is killed, or an emulator that is closed, sends nothing.
 
-  The info case is not rare, which is why it is not a warning: the client re-runs its **Tracking
-  telemetry login on a cycle** — observed every 40 to 100 seconds per console
-  (`runtime/logs/acbserver-20260825-025418.log`, 02:55–03:00) — and each cycle is a few packets on
-  the auth endpoint that never say DISCONNECT, recreated under the same peer key the next time
-  around. One routine reap per console per minute at warn would bury the one that matters.
+Both end in the event `connection.closed`, with the reason `disconnected` or `silent`. It is a warning if a reply was
+still waiting to be acknowledged. If the player was registered on this connection, `player.offline` follows: at `WARNING`
+if a session ended or was left, or else at `INFO`. After a DISCONNECT it is always `INFO`.
+
+A silent end is not rare: the client re-runs its **Tracking telemetry login on a cycle** — observed every 40 to 100
+seconds per console in a log of the Go server (2026-08-25, 02:55–03:00) — and each cycle is a few packets on the login
+port that never say DISCONNECT, recreated under the same address and virtual port the next time around.
 
 The threshold is a measurement, not a guess. The client keepalives with a PING every **10.03 s** at
-the median, across every capture in `ref/captures` (`cmd/tools/pinggap` reads them back), and the
+the median, across every capture in `ref/captures`
+([the measurements](../research/notes/2026-12-24-transport-measurements.md)), and the
 longest silence any connection *survived* is **20.02 s** — one missed ping slot. Every longer gap on
 record, 31 s and up, was ended by a SYN or a DISCONNECT: a client restart or a goodbye, not a live
 connection. Sixty seconds is three times the worst observed live silence.
 
 Note the disagreement with the binary: the settings table at `0x146ba30` says the ping interval is
 1000 ms (see the reliability table below), and the wire says ten seconds. Which layer multiplies it —
-or whether that field is something else — has not been traced; the measurement is what the reaper is
+or whether that field is something else — has not been traced; the measurement is what the 60 seconds are
 built on.
 
-Both endings converge on the same cleanup: the gateway reports the principal gone — only when this
-was their **last** connection, so a reconnect's fresh entry keeps a silent orphan from tearing
-sessions out from under it — and `cmd/acbserver` wires that (on the secure endpoint only) to the
-GameSession registry, which drops the sessions they hosted and corrects the occupancy of any they had
-joined. See [services.md](services.md)'s "Reaping" section for what that removes and why.
+Both endings converge on the same cleanup. A registration belongs to the connection that made it, and ends with it. If
+the player has registered again on a newer connection since, nothing happens to the sessions, so a silent orphan does
+not tear them out from under a reconnect. Otherwise the player leaves every session. See [services.md](services.md)'s
+"Reaping" section for what that removes and why.
 
-The one way the reaper can be wrong is a client alive but unreachable for over a minute. Under an
+The one way the 60 seconds can be wrong is a client alive but unreachable for over a minute. Under an
 emulator that is a *paused* emulator; on resume the game believes it is in a session the server has
-dropped, which presents exactly like the server-restart symptom above and heals the same way, by the
+dropped, which presents exactly like the [server-restart symptom](#after-a-server-restart) and heals the same way, by the
 client re-bootstrapping.
 
 ### Places for connections
 
-The Python server only. Anybody can send SYN packets, also from invented addresses, so each UDP port has 2,048
+Anybody can send SYN packets, also from invented addresses, so each UDP port has 2,048
 places for connections, and 128 of them for one IP address. A console had at most 14 different connections in a
 whole capture. When all are taken, one connection gives way to the new one. It ends as after a silence, with its
 session, and the log has `connection.closed` with the reason `gave way`.
@@ -278,9 +273,9 @@ at `0x1422410`, which ignores its own `this` argument. Confirmed against capture
 gives `0x7f260001` and `:21031` gives `0x7f270001`.
 
 So the server can compute what the client expects **with no stored state at all**, which is what makes
-a restart survivable. `Handshake.derivedSignature` does, and `onConnect` compares the client's own
-value against it and warns on a mismatch — the one thing that breaks the derivation is a source
-address differing from what the bootstrap advertised, on a multi-homed host or a wildcard bind.
+a restart survivable. The server does, from `server.address` and the port. It compares the client's own value in the
+CONNECT against it and warns on a mismatch with `connection.other_signature` — the one thing that breaks the derivation
+is a source address differing from what the bootstrap advertised, on a multi-homed host or a wildcard bind.
 
 Three gates decide whether a packet is looked at, and failing any of them means **silent discard** —
 no timestamp, no counter, no reply, indistinguishable from the packet never arriving:
@@ -300,20 +295,21 @@ The console keeps talking to a session that existed a moment ago. It is not conf
 session — it has no per-session state to be confused about — it is discarding our replies at the
 first gate, because the signature we stamped was the previous process's.
 
-The server now notices: a non-SYN, non-CONNECT, non-DISCONNECT packet on a virtual port with no
-stored signature is one of these, and it is **dropped rather than answered**, logged once per virtual
-port. Two reasons it is dropped rather than acknowledged:
+The server notices: a DATA or PING packet for a connection that it does not have is one of these, and it is
+**dropped rather than answered**, logged once per address and virtual port as `connection.not_open`. Why it is dropped
+rather than acknowledged:
 
 - The client gives up after exactly **20 attempts** (`0x146bb90`) and re-bootstraps about ten seconds
   later, recovering in roughly 40 seconds unaided — but only while it is still retransmitting. An
   acknowledgement it cannot act on stops that, and there is no call deadline above this layer, so the
   self-heal would become a permanent hang.
-- A client that **waits at the multiplayer menu** has nothing to retransmit but its `PING`. In live test 1
-  of the Python server (2026-12-24, two restarts) it sent five and four of them, 10 s apart, went to
+- A client that **waits at the multiplayer menu** has nothing to retransmit but its `PING`. In [live test 1](../research/notes/live-test-1.md)
+  (2026-12-24, two restarts) it sent five and four of them, 10 s apart, went to
   single player by itself, and signed in 88 and 79 s after the server was back.
-- Dispatching ran the handler on **every** retransmission. Twenty executions of one call have been
-  observed. Those were reads; a handler that spends units or writes a save would have applied it
-  twenty times to a session that will never see the answer.
+- Nobody could be told the answer. In the Go server, which at first ran such calls, one was carried out twenty times,
+  once for each retransmission. Those were reads; a handler that spends units or writes a save would have applied it
+  twenty times to a session that will never see the answer. On an open connection this server carries out a
+  request that comes again only once.
 
 ### The CONNECT challenge
 
@@ -344,16 +340,19 @@ place there. Only the secure port challenges.
 This is the part most easily got wrong, and getting it wrong produces symptoms that look like
 anything but a transport fault.
 
-**Reliable packets must be retransmitted until acknowledged.** A reply that fits in one packet
-recovers on its own, because the client repeats the request. A reply split across fragments does
-not: the client cannot ask for one missing piece, so the transfer hangs forever.
+**Every reply must be retransmitted until acknowledged.** The client never repeats a request that was
+acknowledged, so a reply that is lost once is lost for good, and the game waits for it forever. That holds for a reply
+that fits in one packet, too. An earlier text here said that such a one recovers on its own, because the client repeats
+the request; it does so only while the request itself is not acknowledged. The Go server sent it once.
 
-Working parameters:
+Working parameters (`src/acb/prudp/outbox.py`, `src/acb/prudp/transport.py`):
 
 - Resend after **300 ms** without an acknowledgement
-- Give up after **10** attempts, which is stricter than the client's own 20
+- Give up after **10** attempts, which is stricter than the client's own 20. **The connection is then closed**, so
+  that the client gives up too and signs in again. Only a call of the server's own is forgotten without that
 - Examine the queue every **100 ms**
-- Send at most **8** per pass, paced
+- Send at most **8** per pass and address, those of a long reply paced
+- A small reply that is sent again gets a new sequence number, as the client drops an unreliable number that is behind
 
 **What the client itself does**, now read out of the binary rather than inferred. Its own defaults
 are built at `0x1422788` and are per stream type:
@@ -390,12 +389,13 @@ the retransmission schedule above rather than with a timeout, and the restart ha
 
 What is measured and still useful: at 2 ms per fragment a 43-fragment archive takes 86 ms and works;
 at 6 ms it takes 258 ms and did not. Treat the fast end as the constraint and 2 ms as a value known
-to work, rather than as a deadline being met.
+to work, rather than as a deadline being met. `server.fragment_pace_ms` sets it, 2 by default.
 
-**Only one fragmented message may be in flight per connection.** The client repeats requests it
-believes went unanswered, so overlapping responses are the normal case. Two of them interleave their
-sequence numbers on the same substream and the client reassembles the mixture. Starting a new one
-should also discard whatever is still queued for that port, since it is superseded.
+**Two fragmented messages must never interleave on one connection.** Their sequence numbers share one
+counter, and the client reassembles the mixture. So a long reply is numbered and sent after the one before it, to the
+end. **It must not replace the one before it either:** the client keeps a reliable packet that is ahead of a gap and never
+delivers it (`0x146c408`), so a fragment that is dropped once it has a number stops the connection. This document used to
+advise to discard what is still queued, and the Go server did.
 
 ### Sequence numbering
 

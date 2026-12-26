@@ -1,7 +1,7 @@
 # Authentication
 
-The client authenticates on one UDP port and then does everything else on another. The two share no
-state, which shapes the whole design.
+The client authenticates on one UDP port and then does everything else on another. To the client the two are
+different servers. Here one program serves both.
 
 ## The sequence
 
@@ -57,12 +57,13 @@ The client decrypts the envelope with its own derived key, takes the session key
 **body** untouched to the server it is being introduced to.
 
 That body is the important part. Quazal servers in the wild put a captured constant there because the
-client never inspects it. **Carry the session key inside it instead.** That is what makes the
-handover work: the secure server recovers the session key from the blob the client hands it, rather
-than having to have witnessed the login on another port.
+client never inspects it. **It has to lead the secure port to the session key**, or the handover does not
+work. This server puts 32 random bytes there and keeps the login that they stand for in memory, for 10
+minutes (`src/acb/prudp/tickets.py`). So a ticket ends with the server. The body can be used more than
+once, as a CONNECT is sent again and the game may connect anew with the ticket it has.
 
-Seal the body under a secret only the server knows — authenticated encryption with a principal
-identifier and an expiry is sufficient. Clients cannot read it and cannot forge one.
+Two ports that share no memory need another way: the Go server was made for that, and carried the session key inside
+the body, sealed under a secret that only the server knew, with the principal and an expiry.
 
 Getting this wrong is easy to diagnose: the CONNECT challenge decrypts to nonsense and the client
 disconnects immediately.
@@ -79,6 +80,8 @@ u32       count of special protocols, zero -- a list of single BYTES, not of wor
 string    special protocol URL, empty
 string  return message, empty
 ```
+
+`src/acb/messages/authentication.py` has the classes.
 
 Five fields, and the decoder reads exactly three inside `RVConnectionData` before returning, so
 there is no fourth hiding in it. The special-protocol list is `list<byte>`: a count followed by one
@@ -109,34 +112,33 @@ that logged in on the connection asking, and a connection that never logged in i
 there is nothing there to check a claim against. This matters at the far end: the secure port
 compares the principal sealed in that ticket against the one the client claims in its CONNECT, and
 that comparison is only worth making because the sealed half is something this server established.
-Until 2026-08-26 this sealed whatever it was asked for, which made the comparison two client-chosen
-values agreeing.
+What the server does when the two differ depends on `server.ticket_trust`: with `enforce` it believes the ticket, and a
+claim without a ticket of ours identifies nobody. With `off` and `log` it believes the claim and logs
+`connection.ticket_of_another` or `connection.ticket_unknown`.
 
 ## Identity
 
-**Some of it is verified now, and the rest still cannot be.** This section said "nothing is
-verified, and nothing can be"; the second half was too strong.
+**Some of it can be verified, and the rest cannot.**
 
-A **PlayStation Network ticket from RPCN** is signed, and the signature is checked -- see the
-PlayStation Network tickets section below. That makes the numeric account identifier in it evidence
-rather than a claim.
+A **PlayStation Network ticket from RPCN** is signed, and the server checks the signature unless
+`server.ticket_trust` is `off`, its default -- see [PlayStation Network tickets](#playstation-network-tickets)
+below. That makes the numeric account identifier in it evidence rather than a claim.
 
 **`Login` is still a name and nothing else.** It has no credential to check and cannot acquire one:
-the client sends a name, and the principal is minted from it. What closes the gap is that a
+the client sends a name, and the principal is minted from it. What closes the gap, with `enforce`, is that a
 registration ticket must then name the account that principal is already bound to, so an impostor
 who logs in under another player's name is refused when their own genuine ticket names somebody else.
-In the Go server the first ticket a principal presents binds it, checked or not. The Python server
-binds a player only by a ticket with a valid signature that names the player, see
+A player is bound only by a ticket with a valid signature that names the player, see
 [Strict mode](#strict-mode).
 
 Principal identifiers must be **stable across reconnects**, or a player's friends list and session
 membership break every time they log in. Deriving them from a hash of the name avoids needing
-persistence, at the cost of a collision merging two players; a stored mapping is the correct fix.
+persistence, at the cost of a collision merging two players; a stored mapping is the correct fix, and is what
+the server has (`players` in the database, from 65536 on).
 
 The PlayStation Network ticket carries a **numeric account identifier** that never changes, unlike
 the online name. That is the right key for an account, it is kept with its issuer
-(`players.psn_issuer` and `psn_account`; `accounts.np_account` in the Go server), and it is what a
-principal is held to.
+(`players.psn_issuer` and `psn_account`), and it is what a principal is held to.
 
 ## PlayStation Network tickets
 
@@ -252,16 +254,15 @@ ASCII `"RPCN"` (`ticket.rs:114`) named just below.
 
 The footer section holds the issuer name and the signature. Validity is a fifteen minute window.
 
-**The signature can be verified, and this server does.** That reversed on 2026-08-26. The claim above
-was that the issuer is `RPCN` rather than Sony and anyone can mint one of those -- true of *minting*,
-and it quietly assumed RPCN did not sign. It does: ECDSA on **secp224k1**, over the ticket's body
-section including its four-byte section header, with the public half published as `ticket_public.pem`
-in RPCN's own repository. The digest is **SHA-224**, measured against a real captured ticket rather
-than documented anywhere.
+**The signature of RPCN can be verified, and this server does it** with `log` and `enforce`. It is ECDSA on
+**secp224k1**, over the ticket's body section including its four-byte section header, with the public half published
+as `ticket_public.pem` in RPCN's own repository. The digest is **SHA-224**, measured against a real captured ticket
+rather than documented anywhere: every candidate was tried and only that one verified. It is a choice of each RPCN
+instance, so a ticket of a private one that signs with SHA-256 reads as invalid, and the log cannot tell it from a
+forgery.
 
 So an RPCN ticket is a name RPCN vouched for rather than a name the client asserts, and forging one
-means having RPCN's private key. `server.ticket_trust` governs whether it is checked, and
-`ACB_TICKET_TRUST` in the Go server; see [`accounts.md`](accounts.md). A verified ticket is still
+means having RPCN's private key. A verified ticket is still
 **replayable** inside its fifteen minute window by anyone who observes it, because verification says
 the ticket is genuine and nothing about who is presenting it.
 

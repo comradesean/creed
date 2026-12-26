@@ -15,8 +15,9 @@ Host: onlineconfigservice.ubi.com
 The response carries the address of every other service, so **redirecting this single hostname is
 enough**. No binary patching, no hosts file inside the game, nothing else to intercept.
 
-The `psnTicket` parameter carries the player's PlayStation Network ticket. It need not be validated:
-there is no way to verify Sony's signature, and identity is established later over RMC anyway.
+The `psnTicket` parameter carries the player's PlayStation Network ticket. The server does not look at it:
+who the player is gets established later, over RMC, where the same kind of ticket can be checked
+([Strict mode](authentication.md#strict-mode)).
 
 ## The response
 
@@ -70,7 +71,11 @@ therefore land on this same listener, under
 /UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/XML/
 ```
 
-which is served by `internal/uplay`. See [uplay.md](uplay.md) for the templates and their responses.
+See [uplay.md](uplay.md) for the templates and their responses.
+
+The reply has four more names: `SandboxUrl` and `SandboxUrlWS` for the PC build, and `uplay_DownloadServiceUrl`
+and `uplay_LinkappBaseUrl` (`src/acb/web/online_config.py`). It is the same for everybody, and only `GET` is
+answered.
 
 ## Station URL syntax
 
@@ -101,8 +106,8 @@ Settings → Network:
 The IP swap list intercepts the hostname at the emulator's socket layer, which is why nothing inside
 the game needs changing.
 
-Serving HTTP on port 80 requires administrator privileges on Windows. This is `cmd/uplayserver`'s
-listener, not `cmd/acbserver`'s — see [uplay.md](uplay.md) for why the two are separate processes.
+The game always asks on port 80. On Windows the server needs no administrator rights for it, and if it cannot
+have the port, another program or Windows itself holds it ([Running the server](running.md#before-the-first-start)).
 
 ## Title constants
 
@@ -118,4 +123,4 @@ Recovered from the binaries. See [binaries.md](binaries.md) for where.
 | `UP0001-BLUS30537_00` | PlayStation Network title identifier |
 | `NPWR01254` | PlayStation Network communication identifier |
 
-The server can accept any configuration identifier, so the ambiguity between them does not matter.
+The server accepts any configuration identifier, so the ambiguity between them does not matter.

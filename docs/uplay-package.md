@@ -47,8 +47,9 @@ changed. `python -m acb check` says if the overlay still lacks a file it needs.
   `runtime/assets/uplay/content/` and run the command again.
 
 The command makes the same package, byte for byte, as the older tools described below, and a test compares
-the hashes. That package has been used on a console with the Go server. The rest of this page is about how
-the package was changed, and why.
+the hashes. The real overlay has opened with it, with this server in RPCS3 on 2026-12-25 and before that with the Go
+server. If most letters are noise there, it is [a fault of RPCS3](uplay.md#garbled-text-in-rpcs3) and not
+of the package. The rest of this page is about how the package was changed, and why.
 
 # How the package is changed
 
@@ -68,7 +69,7 @@ artwork the build was stripped of, and one is an XML attribute.
 
 The edits of the page are in `src/acb/overlay/page_edits.py`, and the others in `build.py` beside it. The
 command always makes all eight. The names in this table are those of the older scripts in `tools/feu/`,
-which do the same one by one and stay until the Go server goes.
+which do the same one by one.
 
 | # | edit | what it fixes | required? |
 |---|---|---|---|
@@ -84,27 +85,19 @@ which do the same one by one and stay until the Go server goes.
 Edits 7 and 8 are optional but, unlike 5 and 6, restore things the retail overlay had.
 
 Edits 5 and 6 override a decision Ubisoft made deliberately — the console shipped without a Uplay
-avatar. Leaving them out is a supported configuration, not a broken one.
+avatar. A package without them is complete too, but only [the older scripts](#one-stage-at-a-time) make one.
 
 ## Where the built package lives
 
-The Python server has it in `data/content/Packages/1.0.1/`, where the command puts it. What follows is about
-the Go server, which serves `runtime/assets/uplay/content/`.
-
-**The built packages are not on `master`.** `runtime/assets/uplay/content/` is gitignored there, because the
+The server has it in `data/content/Packages/1.0.1/`, where the command puts it. It is not in git there, because the
 package is Ubisoft's and is re-downloadable from their content host. What `master` carries is this
-document and the tools in `tools/feu/` — everything needed to *rebuild* the package, and nothing of
-Ubisoft's.
+document and the code that makes the package, and nothing of Ubisoft's.
 
-The built artefacts are force-added on a branch of their own:
-
-```
-git checkout uplay-package
-```
+The packages that were built for the Go server are on a branch of their own, `uplay-package`, in the folder
+`assets/uplay/content/Packages/1.0.1/`.
 
 **The branch is orphaned.** It shares no history with `master` — it is six commits, each holding
-nothing but `Main.pkz.cpf` and `Main.pkg`, so checking it out gets you the package and none of the
-source tree. One commit per stage, with its checksums in the commit message:
+nothing but `Main.pkz.cpf` and `Main.pkg`. One commit per stage, with its checksums in the commit message:
 
 | commit | contains | strip `y` | `Main.pkz.cpf` sha1 |
 |---|---|---:|---|
@@ -117,39 +110,18 @@ source tree. One commit per stage, with its checksums in the commit message:
 
 **Only the tip is current.** The five commits below it were built before the strip's y was measured
 (edit 4), so they carry `y = 70` and their checksums do not match the per-edit tables further down
-this document, which were recomputed at 56. They are kept as history, not as installable stages: to
-install an intermediate stage as it would be built today, follow that edit's own "just this edit"
-recipe rather than checking out its commit. `143c70b` is the only commit that agrees with the rest of
-this document.
+this document, which were recomputed at 56. They are kept as history, not as installable stages: an
+intermediate stage as it would be built today comes from [the script below](#one-stage-at-a-time). `143c70b` is the
+only commit that agrees with the rest of this document.
 
-**Build on `master`, never on the branch.** The branch has no tools on it at all now, which is the
-point: there is nothing there to build with, and nothing to go stale. An earlier version of this
-branch carried a copy of the whole source tree, and building while it was checked out silently used a
-`gearbig` that predated the name-table fix and produced a corrupt archive.
-
-To install any stage without building anything:
+To look at one of them, write it to a place of your own. In Git Bash, as PowerShell would change the bytes:
 
 ```sh
-git checkout uplay-package -- runtime/assets/uplay/content/Packages/1.0.1/
-git restore --staged runtime/assets/uplay/content/          # <- do not skip this
+git show 143c70b:assets/uplay/content/Packages/1.0.1/Main.pkz.cpf > Main.pkz.cpf
 ```
 
-Any commit on the branch works in place of the branch name, so `git checkout 53c8d7c -- …` installs
-the account strip without the avatar.
-
-**Two traps, both found by trying it rather than reasoning about it.**
-
-`git checkout <ref> -- <path>` **stages** what it writes. On `master` the files then sit in the index
-as new additions, ignore rule or not, and the next `git add .` or `git commit -a` commits Ubisoft's
-package to `master`. The `git restore --staged` above undoes that and leaves the files on disk, which
-is the state you want: present, and invisible to git.
-
-**Switching branches deletes them.** They are tracked on `uplay-package` and ignored on `master`, so
-`git checkout master` removes them from the working tree entirely. That is not a git accident to work
-around — but it is a live hazard, because the Go server treats a missing file as a cache miss and
-**re-downloads the unmodified 2024 package from Ubisoft's content host**, silently replacing every
-edit with the sunset build. If the overlay suddenly looks like it did before any of this work, that is
-what happened. Re-run the checkout above.
+Do not switch to the branch in a folder that you work in: it has nothing else, so git takes all other files away. And
+`git checkout <ref> -- <path>` **stages** what it writes, so the next commit takes Ubisoft's package to `master`.
 
 ## Identities
 
@@ -182,66 +154,27 @@ The three-edit build these numbers replaced was `Main.feu` 712,189
 (`75b5725f62ea8fd1787ef826f0588839368bdaa5`) in a 2,053,078-byte archive
 (`89b48395322aa2589f39fa861cd3575fdb34828b`).
 
-**On "byte for byte".** Two independent runs of the recipe below produced identical output, and it
-matches what is served. But the `.cpf` is a zlib wrapper around the archive, and reproducing a
-deflate stream exactly needs the same compressor — this was built with **go1.26.5**. The Python command has
-a compressor of its own that gives the same bytes (`src/acb/formats/deflate.py`). A different Go
-version may well produce a different wrapper around identical content, which is why the number that
-actually identifies the result is the **archive inside** it:
+**On "byte for byte".** The `.cpf` is a zlib wrapper around the archive, and reproducing a
+deflate stream exactly needs the same compressor. `src/acb/formats/deflate.py` writes what stock zlib writes, on every
+system. Another compressor may well produce a different wrapper around identical content, which is why the number that
+identifies the result in any case is the **archive inside** it:
 
 ```
 original          wrapper 2,092,945   archive 2,783,601   sha1 2b85d30030ea5240401945d026ba70590502634f
 three-edit build  wrapper 2,053,078   archive 2,741,045   sha1 c5514a4547120eee0e730444cf06f8b6985421be
 ```
 
-(That pair is from the edits 1–3 build, kept because the numbers were measured; run
-`gearbig verify` on any later build for its own.)
+(That pair is from the edits 1–3 build, kept because the numbers were measured.)
 
 If the archive hash matches and the wrapper does not, the build is correct and the compressor differs.
-`gearbig verify` compares the archive inside the wrapper for exactly this reason.
 
-## The recipe
+## The manifest
 
-`python -m acb overlay build` does all of this. These are the same steps with the older tools.
-
-```sh
-export PATH=$PATH:~/.local/go/bin
-B=$(mktemp -d)
-
-go run ./cmd/tools/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf "$B"
-
-python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/t1.feu"
-python3 tools/feu/highlight_format.py     "$B/t1.feu"        "$B/t2.feu"
-python3 tools/feu/add_stage_placements.py "$B/t2.feu"        "$B/t3.feu" --avatar-only
-python3 tools/feu/show_ps3_avatar.py      "$B/t3.feu"        "$B/t4.feu"          # optional
-python3 tools/feu/add_uplay_logo.py       "$B/t4.feu"        "$B/t5.feu" \
-        --png runtime/assets/uplay/logo/uplay_logo.png
-python3 tools/feu/add_bottom_bar.py       "$B/t5.feu"        "$B/Main/Main.feu"
-rm "$B"/t?.feu
-
-cp runtime/assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
-
-cp runtime/assets/uplay/logo/uplay_logo.png "$B/Main/Bitmaps/uplay_logo.png"
-
-mkdir -p "$B/PS3"
-cp runtime/assets/uplay/ps3buttons/*.png "$B/PS3/"
-
-sed -i 's/platforms="pc,xbox360"/platforms="pc,xbox360,ps3"/' "$B/Main/config.xml"   # optional
-
-go run ./cmd/tools/gearbig pack "$B" runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
-
-# the manifest, from the archive rather than by hand
-cp runtime/assets/uplay/package-original/Main.pkg runtime/assets/uplay/content/Packages/1.0.1/Main.pkg
-go run ./cmd/tools/gearbig manifest runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
-```
-
-`gearbig manifest` rewrites the `.pkg` beside an archive so it describes it: every `<File Size=…>` in
-layout order, and `<BigFile Size=…>`. Names already present keep the spelling the original generator
-used — the file writes an entry inside `Main/` as `Main\Bitmaps/foo.png` and one beside it as
+`Main.pkg` has the size of every file in the archive, in layout order, and in `<BigFile Size=…>` that of the packed
+archive. `acb.formats.big_file.update_manifest` writes it from the archive. Names already present keep the spelling the
+original generator used — the file writes an entry inside `Main/` as `Main\Bitmaps/foo.png` and one beside it as
 `Main\..\UplayFonts\Arial.ffd`, and matching by resolved path rather than by text avoids churning
 the document. Only an entry the manifest has never seen gets a name derived.
-
-For reference, the numbers it produces, and the one the server rewrites for itself:
 
 | element | original | becomes |
 |---|---:|---:|
@@ -249,35 +182,83 @@ For reference, the numbers it produces, and the one the server rewrites for itse
 | `<File Size=…>Main\Bitmaps/old_gen_redirect.png</File>` | 165328 | **120827** |
 | `<BigFile Size=…>` | 2092945 | **2064140** |
 
-The two lines marked *optional* above are the avatar, which PS3 shipped without on purpose. Leaving
-both out is a supported configuration and gives the authentic console experience; see edits 5 and 6.
-The built packages for each stage are committed on the **`uplay-package`** branch, one commit per
-edit, so a working build is recoverable without running any of this.
-
-`patchManifest` rewrites `<BigFile Size=…>` as the package is served, because patching `config.xml`
-in flight changes the compressed length. It does **not** touch the per-file sizes, so those must be
-correct at rest — which is what `gearbig manifest` is for, and what `gearbig verify` now checks.
-
 **Nothing in the archive can vouch for the manifest**, and nothing in the manifest points back, so the
 two drift silently. That has cost two builds: `Main/config.xml` left declared at 3307 after the avatar
 edit made it 3311, and a set of added files that packed at the front of the data region and shifted
-every original entry out from under the manifest's ordering. Both are invisible in the archive, and
-both are now caught.
+every original entry out from under the manifest's ordering. Both are invisible in the archive. `overlay verify` does
+not look at the manifest; `overlay build` always writes the two together.
+
+## One stage at a time
+
+`python -m acb overlay build` makes the whole package. To look at a stage on the way there, save this as `stage.py`
+in a folder outside the repository. It needs Ubisoft's files as in [Making the folder](#making-the-folder):
+
+```python
+import subprocess
+import sys
+from hashlib import sha1
+from pathlib import Path
+
+from acb.formats.big_file import BigFile, update_manifest
+
+SOURCE = Path("runtime/assets/uplay")
+STEPS = [  # the number of the edit, and its script with the options
+    (1, "restore_bootstrap.py"),
+    (2, "highlight_format.py"),
+    (4, "add_stage_placements.py", "--avatar-only"),
+    (6, "show_ps3_avatar.py"),
+    (7, "add_uplay_logo.py", "--png", str(SOURCE / "logo/uplay_logo.png")),
+    (8, "add_bottom_bar.py"),
+]
+last, folder = int(sys.argv[1]), Path(sys.argv[2])
+folder.mkdir()
+archive = BigFile.read((SOURCE / "package-original/Main.pkz.cpf").read_bytes())
+page = folder / "0.feu"
+page.write_bytes(archive.get("Main/Main.feu"))
+for number, script, *options in STEPS:
+    if number <= last:
+        edited = folder / f"{number}.feu"
+        subprocess.run(
+            [sys.executable, f"tools/feu/{script}", str(page), str(edited), *options], check=True
+        )
+        page = edited
+archive.put("Main/Main.feu", page.read_bytes())
+archive.put("Main/Bitmaps/old_gen_redirect.png", (SOURCE / "splash/uplay-splash.png").read_bytes())
+if last >= 5:
+    settings = archive.get("Main/config.xml")
+    archive.put("Main/config.xml", settings.replace(b"pc,xbox360", b"pc,xbox360,ps3"))
+if last >= 7:
+    archive.put("Main/Bitmaps/uplay_logo.png", (SOURCE / "logo/uplay_logo.png").read_bytes())
+if last >= 8:
+    for name in ("X.png", "circle.png", "triangle.png"):
+        archive.put(f"PS3/{name}", (SOURCE / "ps3buttons" / name).read_bytes())
+packed = archive.write()
+manifest = (SOURCE / "package-original/Main.pkg").read_bytes()
+(folder / "Main.pkz.cpf").write_bytes(packed)
+(folder / "Main.pkg").write_bytes(update_manifest(manifest, archive, len(packed)))
+for path in (page, folder / "Main.pkz.cpf", folder / "Main.pkg"):
+    print(path.name, path.stat().st_size, sha1(path.read_bytes()).hexdigest())
+```
+
+Run it from the folder of the repository, with the number of the last edit (3, 4, 6, 7 or 8) and a new folder:
+
+```
+.venv\Scripts\python FOLDER\stage.py 4 FOLDER\stage-4
+```
+
+On 2026-12-26 each of the five gave the sizes and hashes that this page has for it. They were first made with the older
+tools and the Go server's `gearbig`. For a look at such a package in the overlay, put its two files into
+`data/content/Packages/1.0.1/`.
 
 Order matters in one place only: `restore_bootstrap.py` asserts the input is the untouched
 710,244-byte file, so it runs first. `highlight_format.py` changes no lengths and could run anywhere.
 `add_stage_placements.py` does not assert a size — it asserts the *shape* of the root timeline, all
-seven placements by depth, character and name — so it runs safely at any point after the extract, and
-last is simply tidiest.
+seven placements by depth, character and name.
 
-`config.xml` is edited with `sed` rather than a tool because it is one attribute in plain XML inside
-the extracted tree, and `gearbig pack` recomputes the index, so nothing depends on its length.
-
-**Use `sed`, or read and write the file in binary.** `config.xml` has CRLF line endings. Editing it
+**Read and write `config.xml` in binary.** It has CRLF line endings. Editing it
 through Python's text mode silently rewrote all 135 of them to LF — a 131-byte change nobody asked
 for, in a file that is Ubisoft's, invisible in a diff of the rendered XML and fatal to reproducing the
-build. It was caught only because the recipe was re-run from scratch and the two archives disagreed.
-That is what the reproduction check in this document is *for*; run it after any package edit.
+build. It was caught only because the package was built again from scratch and the two archives disagreed.
 
 ## Edit 1 — the bootstrap, `restore_bootstrap.py`
 
@@ -392,7 +373,8 @@ screen with a QR code and `club.ubisoft.com`, none of which existed when this ga
 
 The replacement is the real Uplay splash, taken from the disc's own media archive
 (`UPlayBrowserMedia.ubf`, sha1 `69c6329c54a63c82de13744abdac7614e8e3466c`), entry
-`media/StartLoadingPage/Bitmaps/splashImg.png` (sha1 `d724c4c2e63136bedf240a869d2c18a887c77968`):
+`media/StartLoadingPage/Bitmaps/splashImg.png` (sha1 `d724c4c2e63136bedf240a869d2c18a887c77968`). This was the command; it
+needs Pillow, which the server does not:
 
 ```sh
 python3 -c "from PIL import Image; Image.open('media/StartLoadingPage/Bitmaps/splashImg.png') \
@@ -471,27 +453,10 @@ with four named children (`exit`, `back`, `select`, `search`) and `UplayIcon` at
 own, so an empty container gives them nothing. **Use `--avatar-only`.** The logo is solved differently,
 in edit 7.
 
-### Just this edit, from the pristine package
+### Up to this edit
 
-```sh
-export PATH=$PATH:~/.local/go/bin
-B=$(mktemp -d)
-go run ./cmd/tools/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf "$B"
-
-python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/t1.feu"
-python3 tools/feu/highlight_format.py     "$B/t1.feu"        "$B/t2.feu"
-python3 tools/feu/add_stage_placements.py "$B/t2.feu"        "$B/Main/Main.feu" --avatar-only
-rm "$B/t1.feu" "$B/t2.feu"
-
-cp runtime/assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
-
-go run ./cmd/tools/gearbig pack "$B" runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
-rm -rf "$B"
-```
-
-Then two numbers in `Main.pkg`: `<File Size=…>Main\Main.feu</File>` becomes **712216**, and
-`<BigFile Size=…>` becomes **2053098**. (`old_gen_redirect.png` is already **120827** from edit 3.)
-`gearbig manifest` writes both from the archive rather than by hand.
+[Stage](#one-stage-at-a-time) 4, from edits 1 to 4. In `Main.pkg` two numbers change besides the 120827 of edit 3: that of
+`Main\Main.feu` becomes **712216**, and `<BigFile Size=…>` becomes **2053098**.
 
 | file | bytes | sha1 |
 |---|---:|---|
@@ -520,7 +485,7 @@ strip, not a broken one. Take them if you want the feature; leave them for fidel
 **Symptom.** No way to choose an avatar. Unlike Shop and Share, the pages here are **complete**: the
 routes `/profile/changeIcon` and `/profile/changeIcon/:icon` are mapped, and the views `ImagesList`
 and `IconDetailPage` are exported and fully built. `IconDetailPage` posts
-`<Field>Avatar</Field><Value>{id}</Value>`, which our profile route already stores.
+`<Field>Avatar</Field><Value>{id}</Value>`, which the server stores.
 
 **Cause.** One attribute on one item, and the only place `platforms` appears in the file:
 
@@ -538,8 +503,7 @@ include; attribute containing the platform → include; attribute present and no
 
 Adding the platform is preferable to breaking the attribute name — a nine-character rename such as
 `platform5` would also work, by making the lookup `undefined` so the no-attribute branch includes it
-unconditionally, but it hides the intent. **Edit it with `sed`, or read and write the file in binary.**
-`config.xml` has CRLF line endings and Python's text mode silently rewrites all 135 of them.
+unconditionally, but it hides the intent.
 
 ### Edit 6 — the avatar is computed and then thrown away, `show_ps3_avatar.py`
 
@@ -575,25 +539,9 @@ they are the only two guards of that shape and offset in the file, in different 
 constant-pool indices (62 and 83). They are what puts the large avatar on the profile and change-quote
 pages; the strip works without them, which is why they were added only once the rest was confirmed.
 
-### Just these two edits, on top of edit 4
+### Up to these two edits
 
-```sh
-export PATH=$PATH:~/.local/go/bin
-B=$(mktemp -d)
-go run ./cmd/tools/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf "$B"
-
-python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/t1.feu"
-python3 tools/feu/highlight_format.py     "$B/t1.feu"        "$B/t2.feu"
-python3 tools/feu/add_stage_placements.py "$B/t2.feu"        "$B/t3.feu" --avatar-only
-python3 tools/feu/show_ps3_avatar.py      "$B/t3.feu"        "$B/Main/Main.feu"
-rm "$B/t1.feu" "$B/t2.feu" "$B/t3.feu"
-
-cp runtime/assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
-sed -i 's/platforms="pc,xbox360"/platforms="pc,xbox360,ps3"/' "$B/Main/config.xml"
-
-go run ./cmd/tools/gearbig pack "$B" runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
-rm -rf "$B"
-```
+[Stage](#one-stage-at-a-time) 6, from edits 1 to 6.
 
 `Main.feu` is unchanged at **712216** — `show_ps3_avatar.py` only zeroes branch offsets, so it moves no
 lengths — and the archive happens to compress to the same **2053098** as edit 4 alone. Both files
@@ -606,8 +554,8 @@ differ in content; only the sha1 tells them apart, which is the reason to check 
 | `Packages/1.0.1/Main.pkz.cpf` | 2,053,098 | `6b82d16e15ca2e4799080774d48e4035a702944a` |
 | `Packages/1.0.1/Main.pkg` | 6,730 | `a51f734f5afb5f26ccec3b6d97b131758013ce64` |
 
-**The server side is separate and stays either way.** `internal/uplay` reads the player's avatar and
-quote from their `ubi_accounts` row. The icon is **9**, the Brotherhood Ezio — seeded when the account
+**The server side is separate and stays either way.** The menu has the player's avatar and
+quote from the table `accounts`. The icon is **9**, the Brotherhood Ezio — seeded when the account
 is created rather than substituted when the page is served, so it is a value the player's own edit
 replaces. Without these edits the avatar value is simply never drawn, and the quote — which the strip
 does show — still benefits.
@@ -652,11 +600,11 @@ down; an anticlockwise-from-the-origin rectangle of the same size renders nothin
 
 **Adding the file used to corrupt the archive**, which is what made the first two points so hard to
 isolate: for a while the evidence said new files never load, and this document said so. That was our
-packer leaving the name table stale — see the note under "Adding a file" below. With `gearbig` fixed,
-the logo is an ordinary new entry and nothing has to be sacrificed to carry it.
+packer leaving the name table stale — see [the note](#adding-a-file-to-the-archive) below. With that
+mended, the logo is an ordinary new entry and nothing has to be sacrificed to carry it.
 
-The tool keeps `--carrier NAME` for shipping the art under an existing image's filename instead. It is
-only needed with a `gearbig` that cannot rebuild the name table, and it costs whatever image it
+The script keeps `--carrier NAME` for shipping the art under an existing image's filename instead. It is
+only needed with a packer that cannot rebuild the name table, and it costs whatever image it
 displaces.
 
 ### The position is measured, not chosen
@@ -673,28 +621,9 @@ The heights differ by 3 px, about 4%, because this is the disc's **link-app** lo
 overlay's own asset. Scaling by 78/81 would close it, at the cost of resampling a 256×128 bitmap;
 left unscaled deliberately.
 
-### Just this edit, on top of edits 1–6
+### Up to this edit
 
-```sh
-export PATH=$PATH:~/.local/go/bin
-B=$(mktemp -d)
-go run ./cmd/tools/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf "$B"
-
-python3 tools/feu/restore_bootstrap.py    "$B/Main/Main.feu" "$B/t1.feu"
-python3 tools/feu/highlight_format.py     "$B/t1.feu"        "$B/t2.feu"
-python3 tools/feu/add_stage_placements.py "$B/t2.feu"        "$B/t3.feu" --avatar-only
-python3 tools/feu/show_ps3_avatar.py      "$B/t3.feu"        "$B/t4.feu"
-python3 tools/feu/add_uplay_logo.py       "$B/t4.feu"        "$B/Main/Main.feu" \
-        --png runtime/assets/uplay/logo/uplay_logo.png
-rm "$B"/t?.feu
-
-cp runtime/assets/uplay/splash/uplay-splash.png "$B/Main/Bitmaps/old_gen_redirect.png"
-cp runtime/assets/uplay/logo/uplay_logo.png     "$B/Main/Bitmaps/uplay_logo.png"
-sed -i 's/platforms="pc,xbox360"/platforms="pc,xbox360,ps3"/' "$B/Main/config.xml"
-
-go run ./cmd/tools/gearbig pack "$B" runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf
-rm -rf "$B"
-```
+[Stage](#one-stage-at-a-time) 7, from edits 1 to 7.
 
 `Main.pkg` gains a `<File Size="10096">Main\Bitmaps/uplay_logo.png</File>` line beside the other
 bitmaps, and `Main.feu` becomes **712343**, `<BigFile Size=…>` **2063024**.
@@ -709,16 +638,16 @@ bitmaps, and `Main.feu` becomes **712343**, `<BigFile Size=…>` **2063024**.
 
 Safe now, and worth knowing why it was not. The region after the BigFile index is the archive's **name
 table** — `count` CRC-32s of the entry names, ascending, then `count` bytes — and the index is sorted
-by that hash so a lookup is a binary search. `gearbig` used to copy it through as opaque padding,
+by that hash so a lookup is a binary search. The Go server's `gearbig` once copied it through as opaque padding,
 which is correct for every edit that does not change the entry count and silently destructive for one
 that does: the reader takes `count` hashes out of a shorter array and every name past the insertion
 resolves to the **wrong entry**, with no error, because the wrong entry is a real file.
 
 The visible symptom was glyphs disappearing across the whole interface: `UplayFonts/Arial_2.png`
-resolved to a grey rectangle, so every glyph on that atlas page drew as a solid block. `gearbig` now
-rebuilds the table, and `gearbig verify` fails if a hash does not match its name or the order breaks.
-**Run `gearbig verify` after any build that adds or removes an entry** — the round-trip and
-`named N of N` checks both pass on a corrupted archive.
+resolved to a grey rectangle, so every glyph on that atlas page drew as a solid block. `acb.formats.big_file` makes
+the table anew each time it writes, and `python -m acb overlay verify` fails if a hash does not match its name or the
+order breaks. A round trip, and a count of the entries that have a name, both pass on an archive that is corrupted
+in this way.
 
 ## Edit 8 — the button-prompt bar, `add_bottom_bar.py`
 
@@ -776,14 +705,9 @@ it as tunable.
 The Search glyph lives inside the SWF while the other three are external files. If Search draws and
 the others do not, the `PS3/` path is wrong rather than the container — the failure separates itself.
 
-### Just this edit, on top of edits 1–7
+### Up to this edit
 
-```sh
-python3 tools/feu/add_bottom_bar.py "$B/t5.feu" "$B/Main/Main.feu"
-
-mkdir -p "$B/PS3"
-cp runtime/assets/uplay/ps3buttons/*.png "$B/PS3/"
-```
+[Stage](#one-stage-at-a-time) 8, which is the whole package.
 
 `Main.pkg` gains three `<File>` lines for the PS3 glyphs, at the **end** of the list: added entries are
 appended to the data region, and the manifest is in layout order.
@@ -805,7 +729,7 @@ real time and each looked right.
 package so `ArialUplayMedium` would resolve. It did not help — the name would still not have matched,
 since that file calls itself `Arial Medium` — and it cost every atlas page after the first, so glyphs
 went missing across the whole interface. Removing it brought them back, which is how it was
-identified. It also drove the `gearbig pack` fix below.
+identified.
 
 **Repointing the font name to `Arial`.** Four ConstantPool strings shortened from `ArialUplayMedium`,
 with pool, tag and file lengths corrected. Correct as a patch, and a no-op on the console — which is
@@ -817,41 +741,30 @@ ffmpeg — genuine, 1280×720, right format. Wrong picture for the job: the disc
 that video *before* this one is shown, so ending the animation and then re-displaying its final frame
 read as a stutter. `splashImg.png` is the finished lockup the animation resolves into.
 
-## Two things about the tooling
+## Two orders, and a list that is an entry
 
-**`gearbig pack` ignores files the index does not list**, unless the fix at `ba71b77` is present. It
-rebuilds from `gearbig-index.json`, so a file dropped into an extracted directory is silently skipped.
-Forcing entries in by editing the index by hand produces an archive that still reads back with every
-entry present and **every entry anonymous**, because the list of names is itself an entry and nobody
-rewrote it. `Archive.Add` does rewrite it; `pack` now uses it. The test asserts names rather than
-counts, because the count was right in the broken case.
-
-**`named N of N` is not a substitute for a hash, and not a stand-in for one either.** Both are here
-because they fail differently.
-
-The order is recorded: `extract` writes `gearbig-index.json` with each entry's name, offset and size,
-and `pack` reads it back, which is what makes an untouched round trip byte-exact. Note the format
-carries **two** orders and they differ in this file -- the index lists entries in one order while the
+The format carries **two** orders and they differ in this file: the index lists entries in one order while the
 data sits in another, `FileList.txt` and `Main/Main.feu` leading the layout while the index starts
-somewhere in the middle of the bitmaps. `gearbig`'s own test fixture is built with the two
-deliberately disagreeing so neither can be mistaken for the other.
+somewhere in the middle of the bitmaps. `BigFile` keeps the order of the data, which is what makes an untouched round
+trip byte-exact.
 
-So a hash is the check for a finished build, and the ones above are the ones to use. `named N of N`
-is the check for a build in progress, because it is self-verifying and needs nothing to compare
-against. It catches one failure a size or a count never will: the names live in a `FileList.txt`
-entry that is itself part of the archive, so it can disagree with the entries around it. When that
-happened here the archive read back with every entry present, every size right and the count right --
-and every entry anonymous. It would have failed on the console while looking perfect on disk.
+The names live in the `FileList.txt` entry that is itself part of the archive, so it can disagree with the entries around
+it. When that happened here, with an entry forced into the index by hand, the archive read back with every entry present,
+every size right and the count right -- and every entry anonymous. It would have failed on the console while looking
+perfect on disk. `BigFile.put` rewrites the list. So a hash is the check for a finished build, and the ones above are the
+ones to use.
 
 ## Everything that differs, and nothing else
 
-Three entries changed and four added, out of 125, which is the whole of it:
+Four entries changed and four added, out of 125, which is the whole of it. To see it, unpack the original and the built
+package into two new folders:
 
-```sh
-go run ./cmd/tools/gearbig extract runtime/assets/uplay/package-original/Main.pkz.cpf a
-go run ./cmd/tools/gearbig extract runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf b
-diff -rq --exclude=gearbig-index.json a b
 ```
+.venv\Scripts\python -m acb overlay extract runtime\assets\uplay\package-original\Main.pkz.cpf a
+.venv\Scripts\python -m acb overlay extract data\content\Packages\1.0.1\Main.pkz.cpf b
+```
+
+`diff -rq a b` then says, in Git Bash:
 
 ```
 Files a/FileList.txt                 and b/…         differ     <- the four added names
@@ -863,50 +776,21 @@ Only in b: PS3                                                  <- edit 8, three
 ```
 
 `FileList.txt` differs because it is itself an entry, holding one name per entry in layout order, so
-adding a file rewrites it. Nothing is removed, and every other entry is byte-identical. That diff is
-the cheapest way to check a rebuild has not picked up anything it should not -- it catches a stray
-file in the build directory, which `pack` will happily include now that it no longer ignores them.
+adding a file rewrites it. Nothing is removed, and every other entry is byte-identical.
 
 ## Checking a rebuild
 
-```sh
-go run ./cmd/tools/gearbig verify runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf   # named 125 of 125
-python3 tools/feu/as2.py <extracted>/Main/Main.feu | grep -c 'commandMap().mapEvent('   # 26
-python3 tools/feu/as2.py <extracted>/Main/Main.feu | grep -c '\.font = '                # 0
+```
+.venv\Scripts\python -m acb overlay verify data\content\Packages\1.0.1\Main.pkz.cpf
+.venv\Scripts\python tools\feu\as2.py b\Main\Main.feu > Main.as
 ```
 
-26 rather than 13 says the bootstrap is restored; 0 font assignments says the hover fix is complete.
-Both are cheap and both fail loudly.
+The first has to end with "is good: 125 entries". In `Main.as`, `commandMap().mapEvent(` has to be there 26 times and
+`.font = ` never. 26 rather than 13 says the bootstrap is restored; no font assignment says the hover fix is complete.
 
 ## Backups
 
 The package is **not in git**, deliberately: it is Ubisoft's and `.gitignore` says so. What git carries
-is the checksums, which is enough to detect drift but not to recover from it. Before editing the
-package, copy it somewhere outside the tree and verify:
-
-```
-B=/mnt/f/ClaudeHole/uplay-package-backup/<date>-<what-changed>
-mkdir -p "$B/package-original" "$B/served-Packages-1.0.1"
-cp -p runtime/assets/uplay/package-original/Main.pkz.cpf  "$B/package-original/"
-cp -p runtime/assets/uplay/package-original/Main.pkg      "$B/package-original/"
-cp -p runtime/assets/uplay/content/Packages/1.0.1/Main.pkz.cpf "$B/served-Packages-1.0.1/"
-cp -p runtime/assets/uplay/content/Packages/1.0.1/Main.pkg     "$B/served-Packages-1.0.1/"
-(cd "$B" && sha1sum package-original/* served-Packages-1.0.1/* > SHA1SUMS)
-```
-
-Back up **both**. The pristine copy is the input every rebuild runs against, and the served copy is the
-last known-good output — the one actually running. They are not interchangeable: only the second tells
-you what the console was booting when it last worked.
-
-Known-good values, which are also recorded in `.gitignore` beside the rules that ignore these paths:
-
-| file | bytes | sha1 |
-|---|---|---|
-| `package-original/Main.pkz.cpf` | 2,092,945 | `8414b692172d214638f382cae2429a60e60eef51` |
-| `package-original/Main.pkg` | 6,730 | `067b0a3098706a266f78c054b379c9368b24c2bf` |
-| `served/Main.pkz.cpf` | 2,053,078 | `89b48395322aa2589f39fa861cd3575fdb34828b` |
-| `served/Main.pkg` | 6,730 | `3fe567448cd7b50d3bb6bfbde2ff77844502b2c7` |
-
-The pristine package is also re-downloadable from Ubisoft's content host while that lasts, which is the
-stated reason it is ignored rather than committed. It is not a reason to skip the backup: the whole
-point of the mirror is that the CDN will eventually stop.
+is the checksums, which is enough to detect drift but not to recover from it. Keep a copy of the folders
+`package-original`, `content`, `logo` and `ps3buttons` of `runtime/assets/uplay/` outside of the repository. The built
+package comes from them again with one command.

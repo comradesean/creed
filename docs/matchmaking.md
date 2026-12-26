@@ -112,8 +112,8 @@ a real console, and 8 of them had any session in existence to return**. Of those
 wrongly rejected — the filter has never dropped a session it should have matched. The pool was
 simply empty.
 
-**Confirmed by experiment, 2026-08-25.** With `ACB_FAKE_SESSIONS` answering each search with a
-hundred invented sessions (see `internal/services/fakesessions.go`), the same client on the same
+**Confirmed by experiment, 2026-08-25.** With a test setting of the Go server that answered each
+search with a hundred invented sessions, the same client on the same
 build behaved as the retail recording does:
 
 ```
@@ -269,8 +269,8 @@ on-screen mode line reads it (`0x246464`: `bl 0xfd574; lwz r0,180(r3)`, branchin
 private-match id, before calling the localised-string builder `0xc2a0d8`), and the
 create-own-session path writes the same slot from its session record (`0x14e8a8`–`0x14e8b0`).
 
-**So the mode in a search query is a request, not a requirement.** The exact `AttrGameMode` match in
-`matchesQuery` is this server's own enforcement, inherited from `ref/acb-rdv`; the wire format has
+**So the mode in a search query is a request, not a requirement.** The exact match of the mode
+(`0x6C`) is this server's own enforcement ([`matchmaking.py`](../src/acb/game/matchmaking.py)), inherited from `ref/acb-rdv`; the wire format has
 no comparison operator and the client re-checks nothing.
 
 ## Keeping the search alive
@@ -343,10 +343,11 @@ mechanism that happens to sit in the same position.
 
 ## What this means for this server
 
-- `matchesQuery`'s exact match on `AttrGameMode` is a server-side policy decision, not a client
-  requirement. Relaxing it would let cross-mode clients meet, and the joiner is built to adopt the
-  host's mode and map — but it cannot be scoped to one public queue, and what the joiner ultimately
-  *loads* is not determined (see below).
+- The exact match on the mode is a server-side policy decision, not a client requirement. The setting
+  `game.cross_mode_matchmaking`, off by default, relaxes it from the second search of a queue on, which
+  only PLAY NOW gets to ([`cross_mode.py`](../src/acb/game/cross_mode.py)). The joiner is built to adopt
+  the host's mode and map. What it ultimately *loads* is not determined (see below), and the setting was
+  not tried with the game.
 - The candidate pool for the draw is whatever `gamemodemanagermulti.xml` lists that the player's
   level allows, so the served archive bounds which modes a player can be assigned. What belongs in
   that list is an editorial question about the service, not a matchmaking fix.

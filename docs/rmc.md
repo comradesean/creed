@@ -104,7 +104,7 @@ relink), and a second entry point at `0x14458e4` takes the id as a *parameter* a
 **Not every protocol the client speaks is registered this way.** Between them those two cover the ids
 `0, 1, 3, 10, 11, 14, 20, 24, 25, 29, 31, 33, 35, 36, 39, 42, 83` — 43 and 34 call sites
 respectively. **`0x72` (ContactsExtensions) is in neither**, and 114 is never stored as a byte into
-any object field, yet this server logs dozens of `RetrieveGameSessionFromContact` calls per session.
+any object field, yet the Go server logged dozens of `RetrieveGameSessionFromContact` calls per session.
 So at least one protocol id reaches the client as *data* rather than as a compiled constant, and
 enumerating `SetProtocolID` call sites is not a complete census of what the client can call. See
 **PN-5** in [play-now-lifecycle.md](play-now-lifecycle.md).

@@ -4,7 +4,7 @@ Every call the client makes before matchmaking, in roughly the order it makes th
 of each request and response.
 
 **[protocol/reference.md](protocol/reference.md) is the authority for layouts.** It is generated from
-the classes that the Python server and its tests use. The tables below were written by hand for the
+the classes that the server and its tests use. The tables below were written by hand for the old
 Go server; where the two differ, the reference is right.
 
 Types are as defined in [rmc.md](rmc.md). A response of "nothing" means an empty body, not an error.
@@ -221,7 +221,7 @@ first item — and both were wrong. Every `size=1` before 2026-08-24 simply mean
 item to publish.
 
 What is published comes from `news.json` in the folder of the setting `server.assets`, so
-`runtime/assets/news.json` by default. The Python server (`src/acb/formats/news_file.py`) reads it at
+`runtime/assets/news.json` by default. The server (`src/acb/formats/news_file.py`) reads it at
 each call and compares its contents, so an edit needs no restart:
 
 - **An item** has a `title`, and may have a `body` (else the title), a `link` (else a line that says there
@@ -246,7 +246,7 @@ each call and compares its contents, so an edit needs no restart:
 day alone. The file was edited while the server ran and the change went out on the next request
 without a restart. The client fetches bodies only for items it does not have: on that reload it
 asked `GetNewsMessages` for ids `[2 3]`, having kept item 1 from before. This was seen with the Go server;
-for the Python server only tests show it.
+for this one only tests show it.
 
 **The list follows the order it is sent in, not the dates.** Reordering the file reorders the screen
 while the dates stay attached to their own items, so a date is display text and the sequence is the
@@ -460,7 +460,7 @@ than merely fitting them:
 The name and field names came from an outside documentation set (see below); the confirmation above
 is from this project's own captures.
 
-The Python server keeps one row for each match in `match_reports`:
+The server keeps one row for each match in `match_reports`:
 
 - **The key is the player, `sessionID` and `begin`.** Session numbers start again with the server, and
   the recorded bodies have number 3 for two matches. The Go server left `begin` out of the key, so the
@@ -511,7 +511,7 @@ plus 72 entries of 14. Properties are numbered 1 to 72, contiguous.
 never been seen filled. Until which field a property uses is established, discarding two of the three
 would be discarding the evidence needed to work it out.
 
-The Python server keeps one row for each property of a board, always for the caller, whatever `pid` says.
+The server keeps one row for each property of a board, always for the caller, whatever `pid` says.
 A property that is not sent stays, and the write policy is stored and not applied. A player can have 5,000
 properties; the capture has 72. New ones beyond that are left out, and the known ones are still replaced. The
 same number holds for the parts of the multiplayer statistics, in a table of their own. A value whose text has
@@ -695,7 +695,7 @@ the reference author's inference and are *not* corroborated by the PS3 binary.
 of a match as a failure. So the reply is an empty success also for one that cannot be read, or that the
 server cannot store.
 
-The Python server stores it, all of one call or nothing:
+The server stores it, all of one call or nothing:
 
 - **Statistic 1, experience, is added** to what is stored, every part of it, and stops at
   4,294,967,295. The game keeps no lifetime total of it and sends what the match earned. A negative
@@ -838,14 +838,12 @@ Only contacts actually in a session appear, so a shorter reply than the request 
 
 ## GameSession, 0x2A
 
-**This section describes the Go server.** The Python server decides six things otherwise, such as
-what becomes of a session whose host goes. They are listed in the
-[plan of step 3](superpowers/plans/2026-12-24-step-3-lobby-and-matchmaking.md), under "Decisions that
-differ from the Go server", and what the captures say about them is in
-[the measurements](../research/notes/2026-12-24-session-measurements.md).
+The handlers are in `src/acb/services/game_session.py`, the sessions and the search in `src/acb/game`. What the captures
+say about the choices made here is in [the measurements](../research/notes/2026-12-24-session-measurements.md).
 `tests/services/test_sessions_against_go.py` answers five whole captures again and compares the
-replies. They do not prove the check for a full session, `RemoveParticipants`, `UpdateSession` or the
-takeover by `MigrateSession`: only unit tests cover those.
+replies with those of the Go server. They do not prove the check for a full session, `RemoveParticipants`,
+`UpdateSession` or the takeover by `MigrateSession`: only unit tests cover those. A match of two simulated players
+passes; with this server no two real games have met yet ([live test 2](../research/notes/live-test-2.md)).
 
 `UpdateSession`, `AddParticipants` and `RemoveParticipants` are only for the host and the players in the
 session. A player cannot add itself, as a stranger could then take any session over. All 72 captured
@@ -855,7 +853,7 @@ A session without a host waits 5 minutes for a player in it to take it over, the
 leaves only one such session behind: when it leaves a second one, the first ends. A player
 hosts one session at most: when it takes one over, it leaves the other as if it had created a new one.
 
-The Python server also sets limits (`acb.game.limits`): a session has at most 64 properties, and one
+The server also sets limits (`acb.game.limits`): a session has at most 64 properties, and one
 `AddParticipants`, `RemoveParticipants` or `SendInvitation` names at most 64 players. More is refused
 with `0x80010009` and changes nothing. The largest in our captures are 13 properties and one player.
 
@@ -931,17 +929,17 @@ host during creation or the occupied slots are counted twice.
 **RegisterURLs(qlist&lt;StationURL&gt; urls)** returns nothing. Note it carries **no session key**: the
 addresses belong to whichever session the caller hosts. This publishes what a joining player is
 eventually handed, and is the last thing the server does before two peers talk directly. A caller
-hosting nothing is normally a no-op, with one exception: a session left awaiting a host by
-`MigrateSession` is taken over here. See that section below.
+hosting nothing is normally a no-op, with one exception: if it is in a session that waits for a new host, it takes that
+one over. See [MigrateSession](#migratesession--surviving-the-host-leaving) below.
 
-The Python server puts the caller's own number in the place of another player's `PID`, here and in the URLs of a
+The server puts the caller's own number in the place of another player's `PID`, here and in the URLs of a
 registration. Otherwise a host could have those who join it introduced to somebody else. A URL without a `PID` stays
 without. No captured call has the `PID` of another player.
 
 **LeaveSession** and **AbandonSession** take a session key and return nothing. The caller is dropped
 from both slot pools, since `AddParticipants` puts the host in whichever pool the session's capacity
-lives in. The host leaving ends the session, unless `MigrateSession` has named it and no new host has
-been settled on yet.
+lives in. A session ends with its last player. If the host leaves and others remain, it waits for one of them to take it
+over, and no search finds it meanwhile.
 
 ### MigrateSession — surviving the host leaving
 
@@ -964,17 +962,18 @@ issuing the call is a *participant* of the named session rather than its host, a
 session down immediately afterwards: `AbandonSession` on session 4 at 09:03:07.834 against the
 migration at 09:03:07.339, and a `LeaveSession` on session 3 five seconds after the 08:07:06 one. The
 server therefore promotes the caller to host on the spot, so that by the time the old host leaves it
-is no longer the host and `LeaveSession`'s "a session nobody hosts is over" branch does not fire.
+is no longer the host.
 
-The old host's addresses go with the old host: `HostURL` is replaced with whatever the new host
+The old host's addresses go with the old host: they are replaced with what the new host
 registered through `Secure.RegisterEx`, and replaced again when it publishes its own through
 `RegisterURLs`. Serving a departed host's addresses to a joiner is strictly worse than serving none.
 
-A caller that is **not** in the session is not made its host. The session is flagged instead, and
-`RegisterURLs` adopts whoever publishes addresses for it next — which is the path `ref/acb-rdv` takes
-for every migration (its case 21 reads the new host out of the first URL's `PID` field and clears its
-own `Migrating` flag). While that flag is set, a host leaving does not destroy the session either.
-That ordering was not observed here; it is kept because nothing rules it out.
+A caller that is **not** in the session is not made its host. It gets the same reply, nothing changes, and the log has
+`session.not_taken_over`.
+
+The host may also leave first. Then `RegisterURLs` adopts a player of the session who publishes addresses next — which is
+the path `ref/acb-rdv` takes for every migration (its case 21 reads the new host out of the first URL's `PID` field and
+clears its own `Migrating` flag). That ordering was not observed here; it is kept because nothing rules it out.
 
 **What is not settled.** Whether the client reads the reply at all. Its response dispatcher at
 `0x14a3db0` indexes the jump table at `0x014a3e44` by method − 1, so entry 3 is what would answer
@@ -985,41 +984,29 @@ where a decoder that reads a key from an empty body reads past the end.
 ### Reaping — a session whose player vanished
 
 Nothing in the protocol removes a session whose host's client simply stopped existing. A crash or a
-client restart sends no `AbandonSession` and no DISCONNECT, so the session stayed in the registry as
-live and joinable, and a later search served it. Observed 2026-08-25: a host's client was restarted
+client restart sends no `AbandonSession` and no DISCONNECT. A server that does not look after that keeps the session as
+live and joinable, and a later search serves it. Observed 2026-08-25 with the Go server: a host's client was restarted
 mid-session, session 1 outlived it, and the next PLAY NOW search returned it beside a real one — the
 joiner probed the dead host (`NATTraversalRelay.RequestProbeInitiation`), timed out, blacklisted it
 and moved on. The client attempts only `MaxSessionToTry` candidates — **five**, in the served
 archive — so a handful of phantoms consumes every attempt a joiner makes, and each crash leaked one
 permanently until the server restarted.
 
-The server now reaps them. The transport notices the player is gone — their DISCONNECT, or sixty
+So the server takes a player who is gone out of every session. The transport notices it — their DISCONNECT, or sixty
 seconds of silence against a keepalive that arrives every ten (see
-[transport.md](transport.md)'s "How a connection ends" for the measurement and `ACB_REAP_AFTER`) —
-and reports the principal's *last* connection gone, and the session registry then:
+[transport.md](transport.md#how-a-connection-ends) for the measurement) — and then:
 
-- **destroys the sessions they hosted** — the phantom-host case above
-- **removes them as a participant** from any session they had joined, correcting its occupancy.
-  This half matters as much as the first: a search never returns a session with no room, so a ghost
+- **a session with nobody else in it ends**
+- **a session that they hosted waits** for one of the others to take it over, for at most 5 minutes. No search and no
+  `GetSession` tells of it meanwhile, so it is no phantom
+- **the slots they had are free again.** This matters as much: a search never returns a session with no room, so a ghost
   participant makes a *live* session unjoinable, not merely overstated.
 
-The log line is `sessions reaped for a vanished player`, at warn, naming the sessions ended and
-left — distinct from the `session ended` of an ordinary `AbandonSession`, because a reap firing at
-all means the player did not say goodbye.
+The event is `player.offline`. It is a warning with the sessions that ended and were left if the player went silent,
+because then they did not say goodbye.
 
-**A migrating session is the exception, honoured the same way `LeaveSession` honours it.** The
-`Migrating` flag exists precisely so a session survives its host's departure while a new host is
-settled on (see the MigrateSession section above), and a reaped host is a departure like any other:
-they are removed from the slot pools and the session is kept for whoever publishes addresses for it
-next. It is destroyed only when the departure leaves nobody who could ever adopt it —
-`RegisterURLs` adopts through membership, so a migrating session with empty pools whose recorded
-host was the vanishing player is unadoptable, and keeping it would recreate exactly the phantom the
-reaper exists to remove.
-
-A player who *reconnected* is never reaped out of their sessions: the old entry going silent while a
-fresh connection carries the same principal is the normal shape of a client restart (see the
-gateway's `ByPID` comment for the log establishing that), and the cleanup runs only when a
-principal's last connection is gone.
+A player who *reconnected* is not taken out by the old connection going silent: the registration is the new one's by
+then. But a new registration is a new game, so it ends what the player was in before.
 
 ### Invitations — SendInvitation, GetInvitationsReceived, AcceptInvitation
 
@@ -1060,7 +1047,8 @@ accepted.
 
 **Invitations are held in memory, not pushed.** `SendInvitation` records the invite against the
 recipient's principal; nothing calls back into the recipient's client to announce it — the
-server-to-client transport (see the `NATTraversalRelay` section above) is not used for invitations.
+server-to-client transport (see the `NATTraversalRelay` section below) is not used for invitations.
+They end when the recipient goes offline.
 A recipient only learns of an invite the next time their client calls `GetInvitationsReceived` —
 and no client has ever called `SendInvitation` or `GetInvitationsReceived` in any session logged,
 which the next subsection explains.
@@ -1082,8 +1070,7 @@ Play → Private Match → Invite → [select friend] → Invite sends a **PlayS
 through `sceNpBasic`, not an RMC call**, so nothing this server does can influence its delivery
 or make it actionable. Both halves are proven:
 
-**Live.** RPCS3's own log for the session whose server half is
-`runtime/logs/acbserver-20260823-095535.log` shows `mp_scimitar_fin.self` booted at +0:01:45 and
+**Live.** RPCS3's own log for a session of 2026-08-23, whose server half is the Go server's log of 09:55:35, shows `mp_scimitar_fin.self` booted at +0:01:45 and
 the Invite button producing, at +0:02:59.705 and again at +0:04:07.069 (≈10:01:46Z and ≈10:02:53Z),
 on `TaskThread2`:
 
@@ -1091,10 +1078,10 @@ on `TaskThread2`:
 sceNpBasicSendMessageGui(msg=*0x51535db8, containerId=4294967295)
   msgId: 0, mainType: 3, subType: 1, msgFeatures: 983042, count: 1
   subject: "INVITE"
-  body: "comradesean invites you to play AC Brotherhood."
+  body: "testplayer1 invites you to play AC Brotherhood."
 ```
 
-`mainType` 3 is `SCE_NP_BASIC_MESSAGE_MAIN_TYPE_INVITE`. The lines are quoted here rather than
+`mainType` 3 is `SCE_NP_BASIC_MESSAGE_MAIN_TYPE_INVITE`. The name is changed. The lines are quoted here rather than
 cited by path because RPCS3 overwrites its log on every launch and the rotated copy is held by the
 running emulator. The matching server log covers 09:55:35–10:16:28Z and the calls around those
 instants are ordinary session setup (`CreateSession`, `RegisterURLs`, `AddParticipants`,
@@ -1158,12 +1145,12 @@ SearchSessions (7)  request:  u32 A, u32 B, u32 count, count x { u32 id, u32 val
 
 **The query is a flat list of equality pairs.** There is no comparison operator, no range and no
 result limit anywhere in the request — the encoder writes nothing else. What "matches" means for
-this server is therefore its own decision rather than something the wire format states; the handler
-(`(*Session).matchesQuery` in `internal/services/gamesession.go`) follows `ref/acb-rdv`'s
-`GameSessionService`'s own `CheckQuery`, translated onto this project's independently-established
-attribute vocabulary: exact equality on `AttrGameMode` (`0x6C`) and `AttrSessionType` (`0x6E`) when
-the query names them, a *ceiling on the session's current occupancy* for `0x6D`, and a session never
-matches its own host.
+this server is therefore its own decision rather than something the wire format states. `src/acb/game/matchmaking.py`
+follows `ref/acb-rdv`'s `GameSessionService`'s own `CheckQuery`, translated onto this project's independently-established
+attribute vocabulary: exact equality on every property that the query names and the session has, such as the game mode
+(`0x6C`) and the session type (`0x6E`), and a *ceiling on the session's current occupancy* for `0x6D`. A player never
+finds a session that it is in, nor one of another build of the game, nor one that waits for a host. The fullest come
+first, as the client tries only the first few, and at most 100.
 
 **`0x6D` was read backwards until 2026-08-23, and the mistake capped every session at two players.**
 It is **established** from the binary what the client puts in it: `0x14d4f8` loads the mode's
@@ -1171,22 +1158,22 @@ capacity (halfword at `+0x8` of the mode configuration), `0x14d500` subtracts th
 size (word at `+0x3B0` of the object `0x1392d60` returns) and `0x14d51c` stores the difference under
 identifier `0x6D`. What that difference *means* is the part that has to be decided: `ref/acb-rdv`
 names the identifier `MaximumCurrentSlot` and rejects on `currentSlots > value` — "the target may
-already hold at most this many" — which is the reading that makes the subtraction sensible. This
-server had it as `freePublic < value`, a *minimum free slots* requirement, which on an eight-slot
+already hold at most this many" — which is the reading that makes the subtraction sensible. The Go
+server first had it as `freePublic < value`, a *minimum free slots* requirement, which on an eight-slot
 mode means a solo player (whose `0x6D` is 7) only ever matches a session holding exactly one player,
 so a third player could never be seated. Every captured query carries `0x6D` ∈ {6, 7, 8} against
 eight-slot sessions, so this was not a corner case: it is why searches kept returning nothing and
-each client fell back to creating its own session. `matchesQuery` now compares
-`AttrMaxCurrentSlots` as the ceiling it is, counts occupancy in the pool the *session's* own type
+each client fell back to creating its own session. This server takes it
+as the ceiling it is, counts occupancy in the pool the *session's* own type
 names (public for types 0 and 1, private for type 2 — `ref/acb-rdv`'s `CheckQuery` picks the pool
 the same way; the query has no field naming one), and additionally refuses a session with no room
 left in that pool at all, which `ref/acb-rdv` does not check and which is **inferred** rather than
 read off the client.
 
-Privacy still keeps a private session out of ordinary search results, but through `AttrSessionType`
+Privacy keeps a private session out of ordinary search results, but through the session type
 rather than through slot arithmetic: a private session carries session type 2, and **no captured
 query has ever asked for anything but 0 or 1** (checked across every `.acbcap` in `ref/captures`), so
-the exact-match rule rejects it. `AttrLevelBandMin`/`Max`
+the exact-match rule rejects it. The level bands
 (`0x69`/`0x6A`) appear in captured queries but their matching semantics are unconfirmed — do they
 describe the searching player's own band, or an acceptable range? — so they are not filtered on;
 a search may return sessions a stricter level match would have excluded. Any other parameter is
@@ -1215,7 +1202,7 @@ inferred. This is now a fact, not a guess: protocol `0x03` is `NATTraversalRelay
 **Method 1, `RequestProbeInitiation`, is now confirmed live.** A two-player capture
 (`ref/captures/20260823-052809-rdv.acbcap`, taken while `SearchSessions`/`GetSession` were already
 working but this protocol was not) shows the client calling `NATTraversalRelay.1` repeatedly and
-getting back `0x80010009` — this server's stock "no handler" error — every time, while matchmaking
+getting back `0x80010009` — the Go server's stock "no handler" error, as it is this one's — every time, while matchmaking
 sat stuck at 1/6 and a contact's session read `UNREACHABLE` regardless of `ContactsExtensions`
 correctly reporting them as playing. That is what identified this as the actual blocker behind both
 symptoms, not just an inference from the binary.
@@ -1228,71 +1215,33 @@ are a list of station URLs, byte for byte ([port note](../research/notes/2026-12
 described:
 
 - **Method 1, `RequestProbeInitiation`** (client→server): `qlist<string> TargetUrls`, empty response.
-  Implemented in `internal/services/nattraversal.go`. For each target URL whose `PID` parameter names
-  a currently-connected principal (other than the caller), the server looks up the caller's own
-  registered station (`Stations.ByPID`, the same one `GameSession.RegisterURLs` populates) and pushes
-  method 2 to the target.
+  Implemented in `src/acb/services/nat_traversal.py`. For each target URL whose `PID` parameter names
+  a player who is online (other than the caller), the server pushes method 2 to that player, with the first address
+  that the caller registered itself, or else the one the server sees it at. It takes at most 16 targets, each once.
 - **Method 2, `InitiateProbe`** (server→client, not a response — a server-initiated request on the
   same protocol): one `StationUrl` string, the *original caller's* address, sent to whichever target
   was found connected.
 
-**Pushing method 2 needed new transport plumbing, since nothing in this server had ever sent an
-unsolicited request into an open connection before.** `internal/rmc/message.go`'s
-`Codec.EncodeRequest` already built the message bytes but nothing called it; `internal/gateway`
-gained the rest:
+**What a client needs to accept a call that it did not ask for.** Four mistakes stood between the first version of this
+push in the Go server and a client that acknowledges it, and every one was found against a live capture. The captures
+and the log lines are in [`findings-log.md`](findings-log.md)'s 2026-08-23 entries. What they settled, which is what
+anyone touching `Transport.push` in `src/acb/prudp/transport.py` needs:
 
-- `Connection.PlayerVPort`/`PlayerSessionID`, remembered (`rememberPlayerRoute`) the first time that
-  substream's own RMC traffic is seen -- *not* at SYN, whose `SessionID` field is always zero; the
-  real value only appears once CONNECT has finished, which took a capture to notice (see
-  [`findings-log.md`](findings-log.md)'s 2026-08-23 entries) -- since there is no other way to learn
-  which virtual port and session ID a given client is using before pushing something unsolicited
-  into its connection.
-- `Registry.ByPID`, a scan for the live connection currently authenticated as a given principal —
-  the address-keyed `Get`/`Lookup` that answer every other packet don't help when the caller only
-  knows *who*, not *where*.
-- `Handshake.PushRequest`, which builds the framing `sendFragment` already uses for ordinary
-  responses (signature, sequence number, RC4 sealing) around an `EncodeRequest` payload instead,
-  addressed to the target's remembered player route rather than to whoever sent the packet being
-  answered — there is no such packet here.
-
-**Four bugs stood between the first version of this push and a client that acknowledges it, and
-every one was found against a live capture rather than by inspection.** The chronicle — the captures,
-the log lines and the wrong assumption each fix overturned — is in
-[`findings-log.md`](findings-log.md)'s 2026-08-23 entries, per this project's split between what is
-true and how it came to be known. What they settled, which is what anyone touching this code needs:
-
-- **This server's own identity on the wire is a fixed `RVSec:1`**, not a mirror of whichever
-  client it is answering: `serverVPort` is a real constant (`internal/gateway/rmc.go`), and a pushed
-  packet's `Source` carries it while only `Dest` carries the target's vport. An ordinary response
-  copies both fields from the inbound packet, so both happen to carry the client's vport there — a
-  pattern that must not be read literally for a push, where there is no inbound packet.
-- **`PlayerSessionID` is recorded off the substream's own DATA traffic** (`rememberPlayerRoute`),
-  separately from the shared, ordinary-response-only `SessionID` field — that one is last-SYN-wins
-  across both virtual ports a client opens and is frequently still zero for the player substream by
-  the time a push goes out, because `onSyn` runs before CONNECT ever supplies the real value.
+- **The server's own identity on the wire is a fixed `RVSec:1`.** A pushed packet's source is that, and only its
+  destination is the client's virtual port. In an ordinary reply both fields come from the packet that is answered.
+- **The session ID is not known at SYN.** The field is always zero there; the real value only appears once CONNECT has
+  finished. A client opens two virtual ports, and each has its own.
 - **A push is sent with `FLAG_NEED_ACK` but deliberately without `FLAG_RELIABLE`**, matching
-  `ref/acb-rdv`'s own `RMC.SendRequest` small-message branch: `PushRequest` goes through `sendRMC`,
-  the same small-vs-large, reliable-vs-not decision every ordinary response takes, because a
-  reliably-numbered packet draws its sequence number from the wrong of the two independently-numbered
-  substreams (see the sequence-counter comment on `Connection` in `handshake.go`) and the client
-  waits forever for a number on the unreliable stream.
-- **The push route is whatever virtual port the connection's own RMC traffic arrives on.** 14 and 15
+  `ref/acb-rdv`'s own `RMC.SendRequest` small-message branch: the two kinds are numbered independently, and a push with
+  a number of the wrong one leaves the client waiting forever.
+- **The push goes to whatever virtual port the player's own calls arrive on.** 14 and 15
   are not roles (telemetry versus player); they are two numbers the client hands out per connection,
   and which one the game gets varies from one boot to the next (established from
-  `ref/captures/20260823-093904-rdv.acbcap`). `Registry.ByPID` prefers a connection with a known
-  route when one principal holds several — only a DISCONNECT removes a registry entry, so an unclean
-  drop leaves its entry behind indefinitely, and that collision is **observed** in
-  `runtime/logs/acbserver-20260823-074312.log` — and breaks the remaining tie by recency of last
-  inbound traffic. The recency rule is a heuristic (**inferred** from the client's keepalive, at
-  least every ten seconds), but the state it reads is taken off the wire, not assumed from a port
-  number.
+  `ref/captures/20260823-093904-rdv.acbcap`). So the server pushes to the connection that the player registered on. A
+  client that is restarted leaves its old connection behind until that has been silent for a minute, which was observed
+  in a log of 2026-08-23.
 
-Unit tests (`internal/gateway/push_test.go`) assert the exact addressing and reliability the first
-bugs got wrong -- source vport, dest vport, session ID, and the RELIABLE flag's absence all checked
-individually, not just that the payload round-trips -- as well as confirming the pushed datagram
-decodes back through the same codec a real client would use, correctly RC4-sealed, to the exact
-protocol/method/body pushed. The port-14 case and the ByPID preference above each have a test of
-their own.
+`tests/prudp/test_transport.py` and `tests/services/test_nat_traversal.py` check these one by one.
 
 ### What the client does with the introduction, and why it was not enough
 
@@ -1304,8 +1253,8 @@ At emulation start, before any game code runs, RPCS3 reserves host UDP **3658** 
 default transport port, so the collision is total — for its own PlayStation Network peer-to-peer
 emulation. When `mp_scimitar_fin.elf` later brings its transport up, its plain `INET`/`DGRAM` socket
 (not `SOCK_DGRAM_P2P`) is actually bound on host port **3659**; the game is never told, and moments
-later publishes `prudp:/address=192.168.1.100;port=3658;sid=15` through `Secure.RegisterEx` (this
-server's own log, `runtime/logs/acbserver-20260823-060453.log`). Once two players find each other,
+later publishes `prudp:/address=192.168.1.100;port=3658;sid=15` through `Secure.RegisterEx` (the Go
+server's log of 2026-08-23, 06:04:53). Once two players find each other,
 their probes land in the emulator's reserved socket instead of the game's, which RPCS3's P2P thread
 logs as `Received a P2P packet with no bound target` — and the `dst_vport` values in those
 complaints are the first two bytes of a PRUDP header (`0x5151`, a NAT-stream probe; `0x313E`, the
@@ -1318,60 +1267,52 @@ being retried at the wrong layer, and the introduction this server pushes was co
 wrong value in the chain was the **port number in the station URL**, and it was wrong before this
 server ever saw it.
 
-**The correction lives in `internal/services/secure.go`'s `PeerPortRemap`**, applied in
-`readStationURLs` — so it covers every path a client's own address takes on its way to another
-player at once: `Secure.Register`/`RegisterEx` (which is what `Stations` records, and therefore what
-`NATTraversalRelay` forwards as the caller's address) and `GameSession.RegisterURLs` (which is what
-`SearchSessions` hands a joiner). It rewrites `port=3658` to `port=3659` and touches nothing else —
-every other key in a station URL is the client's own statement about how it wants to be reached and
-is republished verbatim, which is the same reasoning `publicStationURL` already documents.
+**The setting `rpcs3.peer_port_remap = true` corrects it** (`port_correction` in `src/acb/services/secure.py`), in every
+address that a client gives for itself on its way to another player: that of `Secure.Register`/`RegisterEx`, which
+`NATTraversalRelay` forwards as the caller's address, and those of `GameSession.RegisterURLs`, which `SearchSessions`
+hands a joiner. It makes `port=3658` into `port=3659` and touches nothing else —
+every other key in a station URL is the client's own statement about how it wants to be reached.
 
 This is **emulator behaviour, not protocol behaviour**, and it is recorded that way: on real PS3
 hardware the client's claim is correct, and applying this correction there does not merely do nothing
 -- it moves a real console's traffic to a port nothing is listening on, actively breaking a peer that
-was reachable. That asymmetry is why the default is **off**, unlike this server's other RPCS3-specific
-conveniences: `ACB_PEER_PORT_REMAP=on` (or `=rpcs3`) turns the correction above on;
-`ACB_PEER_PORT_REMAP=from:to` sets some other rule outright, should a future RPCS3 build pick a
-different fallback port.
+was reachable. That asymmetry is why the default is **off**. Only this one pair of ports can be corrected.
 
 **Confidence.** That RPCS3 reserves 3658, that the game's host socket is 3659, and that PRUDP NAT
 probes are arriving at 3658 and being discarded are all **established** — each read directly out of
 the emulator's log and cross-checked against this server's record of what the client published. That
-correcting the published port is *sufficient* to complete a join is now **confirmed**, for a public
-session: with the remap on, `runtime/logs/acbserver-20260823-095535.log` shows a complete two-player
+correcting the published port is *sufficient* to complete a join is **confirmed** with the Go server, for a public
+session: with the remap on, its log of 2026-08-23, 09:55:35 shows a complete two-player
 match. At 10:04:33 principal 65536 searched and got `matched=1`; at 10:04:34 its
 `RequestProbeInitiation` for target 65537 reported `targetConnected=true` and the target answered the
-pushed `NATTraversalRelay.2` twice ("RMC response from client ... callID=1/2" — the first time this
-server has ever seen a client *answer* a push); at 10:04:35 the host's `AddParticipants` took the
+pushed `NATTraversalRelay.2` twice (the first time that a client was seen to *answer* a push); at 10:04:35 the host's `AddParticipants` took the
 session to `nowInSession=2`; both clients then played until 10:15:15, when each uploaded
 `HermesPlayerStats.SendPlayerStats measurements=26 sessions=4`, followed by `MigrateSession` and a
 clean teardown. The introduction chain works end to end.
 
-**A second, separate defect is visible in the same logs and is not fixed here.** This server runs in
-Docker with a published port, so every client appears to arrive from the bridge gateway —
-`peer=172.18.0.1:46125` — and `publicStationURL`, whose whole job is to report the address we
-actually observed, therefore reports `prudp:/address=172.18.0.1;port=46125;...`, which no peer on
-the LAN can reach. It does no harm in the observed flow only because `GameSession.RegisterURLs`
-replaces the session's address list wholesale with the client's own, and the two players here share
-a LAN so the client's private address is the right one. It would matter the moment two players were
-on different networks. Recorded as a known rough edge rather than papered over.
+**Behind Docker's own network an address is wrong in another way.** The Go server ran in
+Docker with a published port, so every client appeared to arrive from the bridge gateway —
+`peer=172.18.0.1:46125` — and the address that a server observes, and gives back as the public one, is then one that no
+peer on the LAN can reach. It did no harm in the observed flow only because `GameSession.RegisterURLs`
+replaces the session's address list wholesale with the client's own, and the two players there shared
+a LAN so the client's private address was the right one. It would matter the moment two players are
+on different networks. This server in Docker is [not tried yet](../TODO/linux-and-docker/README.md).
 
 ## "Join Friends shows UNREACHABLE" — where that decision is actually made
 
-**Established, from the logs: joining a friend's *private* match never reaches this server at all.**
-Across every run recorded in `runtime/logs/` the shape is identical. The host creates a private
+**Established, from the logs of the Go server: joining a friend's *private* match never reaches the server at all.**
+Across every run recorded there the shape is identical. The host creates a private
 session — `attr0x7=1 attr0x3=0 attr0x4=8 attr0x6c=1 attr0x6e=2`, i.e. no public capacity, eight
 private, session type 2 — and puts itself in the private pool. The friend's client then calls
 `ContactsExtensions.RetrieveGameSessionFromContact` and this server answers `playing=1` with the full
 session description, host URLs and all. And then nothing: no `SearchSessions` for that session, no
 `GetSession`, no `NATTraversalRelay.RequestProbeInitiation`, no `AddParticipants`. The next RMC call
 is always an ordinary matchmaking ladder for a *different* mode and type
-(`runtime/logs/acbserver-20260823-051250.log` 05:16:37→05:17:26,
-`…-052809.log` 05:32:35→05:32:48, `…-054755.log` 05:50:21→05:50:48,
-`…-093904.log` 09:44:10→09:44:21, `…-095535.log` 10:02:00 and 10:03:24). The client decides the
+(on 2026-08-23, in the log of 05:12:50 at 05:16:37→05:17:26, of 05:28:09 at 05:32:35→05:32:48, of 05:47:55 at
+05:50:21→05:50:48, of 09:39:04 at 09:44:10→09:44:21, and of 09:55:35 at 10:02:00 and 10:03:24). The client decides the
 friend is unreachable before it ever asks this server anything about them.
 
-**`GameSession.GetSession` is in no capture, and one log holds it**: acbserver-20260824-070907, two
+**`GameSession.GetSession` is in no capture, and one log holds it**, that of 2026-08-24, 07:09:07: two
 calls. An earlier text here said it was never called ([port note](../research/notes/2026-12-24-message-port.md)). In the runs above it was not: the only
 discovery method they used is `SearchSessions`. And `SearchSessions` is not how a friend's
 private session could be found either: decoding every `GameSession.7` request body in
@@ -1433,7 +1374,7 @@ and `FriendPresenceChanged` — so the machinery exists and this is **not** a ca
 That is as far as the evidence on this machine goes: `.../rpcs3-v0.0.41-.../log/RPCS3.log` is a
 **Uncharted 3 (BCUS98233)** session, not Brotherhood, so it says nothing about what this game
 receives; it does confirm RPCN itself connects and logs in (`rpcn: You are now logged in
-RPCN(comradesean | comradesean)!`). Confirming the presence path end to end needs an RPCS3 log taken
+RPCN(…)!`). Confirming the presence path end to end needs an RPCS3 log taken
 *from one of the test VMs during a Brotherhood session*, which is not on this machine.
 
 ## Not yet implemented

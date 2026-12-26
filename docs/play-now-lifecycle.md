@@ -17,6 +17,12 @@ vocabulary, the game mode numbers, the settings values that govern all of this a
 timings are in the appendices. Where a term is this game's own — a *rung*, a *burst*, the *flavour*,
 the *coordinator* — it is defined where it first appears.
 
+**Whose server.** The console observations, timings and log lines here were made with the Go server,
+which served 01.05 as well as 1.0. The Python server has not been tried with this flow. It serves the
+settings archive of 1.0 only, so what is said of the 01.05 archive that "this server" sends holds once
+01.05 is supported ([`TODO/1.05`](../TODO/1.05/README.md)). What it does with a search is described from
+its code.
+
 If you only need the shape, the diagram below and the eight decision boxes are the whole story; the
 addresses are there so any of it can be checked rather than believed. **Appendix F says how to run
 the flow yourself from a standing start**, and Appendix G how to read it live in an emulator.
@@ -103,7 +109,7 @@ second.
 | 4 | Search once, or exhaust the ladder? | client | **the server's `MergeSystem`** |
 | 5 | How hard to widen the search? | client | **the server's `<SearchParams>` block** — one `<step>` per rung |
 | 6 | Which session to try, and when to give up? | client | **the server's `SearchExpirationTime`, `MaxSessionToTry`, blacklist times, `PingLimit`** |
-| 7 | May a different mode be joined? | **the server** | `matchesQuery`; the client accepts whatever it is given |
+| 7 | May a different mode be joined? | **the server** | its search rules (Appendix A); the client accepts whatever it is given |
 | 8 | Give up my session and join yours? | client | its roster against the mode minimum, on **the server's merge schedule** |
 
 The pattern is worth noticing: the client decides almost everything, and the server decides what the
@@ -480,13 +486,13 @@ at `0x691114` that compares UTF-16 names via `0x39764` — and those names, read
 `0x1CEF7D8`ff, are `SearchParams`, `step`, `Language`, `Region`, `Level`, `LevelRangeMinus`,
 `LevelRangePlus`, `UseNat`, `value`.
 
-**Verified end to end, not assumed.** The block survives into what this server actually sends: built
-from the XML tree the way the server builds it at startup, `gamemode_wanted_2` decompresses to 9792
+**Verified end to end, not assumed.** The block survives into what the server sends: built
+from the XML tree of 01.05 the way the server builds an archive at startup, `gamemode_wanted_2` decompresses to 9792
 bytes — byte-for-byte its source document — with the `<SearchParams>` block and all four `<step>`
-elements intact. `cmd/tools/internal/cxbpeek` does that check on either a built archive or a block
-directory. It is worth using rather than grepping: **archive blocks are compressed, so searching an
+elements intact. [`game-data.md`](game-data.md), "Looking inside an archive", has a
+command that shows the sizes. It is worth using rather than grepping: **archive blocks are compressed, so searching an
 archive file for a string finds nothing whether the string is there or not.** All three archives this
-project holds — the PS3 1.0 tree, the PS3 01.05 tree and the PC 1.05 `.cxb` served as-is — carry the
+project holds — the PS3 1.0 tree, the PS3 01.05 tree and the PC 1.05 `.cxb` — carry the
 identical 9792-byte document, `SearchParams` included.
 
 **The disc build cannot read any of this.** The strings `SearchParams`, `LevelRangeMinus` and
@@ -658,13 +664,14 @@ half-second screen — see [Why the screen is short here](#why-the-screen-is-sho
 
 **A dead session is therefore expensive**, and the server is the only party that can keep them out
 of the list. Every candidate whose host no longer exists costs the joiner one of its five attempts
-and up to ten seconds of probing before the blacklist takes it — the `ACB_FAKE_SESSIONS` fixture in
+and up to ten seconds of probing before the blacklist takes it — the fixture of invented sessions in
 Appendix F demonstrates the arithmetic deliberately, and five phantoms mean a real player is never
 reached. That used to happen by accident, not only by fixture: a host whose client crashed or
 restarted sent no `AbandonSession`, nothing ever removed the session, and each such loss leaked one
 permanent phantom into every later search (observed 2026-08-25, a restarted host's session served to
-the next PLAY NOW). Closed by the reaper: a player silent past `ACB_REAP_AFTER` (60 s against a
-10 s keepalive) has their sessions removed, so a phantom now outlives its host by at most a minute —
+the next PLAY NOW). Closed by the reaper: a player who is silent for 60 s (against a
+10 s keepalive) counts as gone. A session they hosted is no longer found from then on, so a phantom
+outlives its host by about a minute —
 see [services.md](services.md)'s "Reaping" section and [transport.md](transport.md)'s "How a
 connection ends".
 
@@ -732,23 +739,25 @@ strips, has no string about a session-mode mismatch.
 
 > **Decision 7 — may a player join a session running a different mode?** **The client would.** The
 > mode lock exists *only* in the query, and therefore only in whatever the server chooses to return.
-> This server's `matchesQuery` requires `AttrGameMode` to match exactly, following `ref/acb-rdv`.
+> This server requires `0x6C` to match exactly, following `ref/acb-rdv`.
 > That is a **server policy decision**, not a client requirement.
 >
-> It is also the only place the decision can be made. `ACB_CROSS_MODE_MATCHMAKING` (off by default)
+> It is also the only place the decision can be made. `game.cross_mode_matchmaking` (off by default)
 > widens it, and **only for a queue that has run past the first rung of its ladder** — the first
-> search of every burst is answered exactly, so a mode a PLAYER MATCH player chose is never
-> substituted, that menu making one search before it hosts. The verdict latches for the session the
-> burst goes on to create, so a PLAY NOW host's merge searches are widened too and two hosts who drew
-> differently can find each other.
+> search of every burst is answered exactly, so a mode a PLAYER MATCH player chose is not
+> substituted, that menu making one search before it hosts. One exception: a player who backs out of
+> PLAYER MATCH and queues again for the same mode within 30 seconds looks like PLAY NOW. The verdict
+> latches for the session the burst goes on to create, so a PLAY NOW host's merge searches are widened
+> too and two hosts who drew differently can find each other. This is shown by tests only, not with
+> consoles.
 >
 > The asymmetry it rests on — several pre-session searches for PLAY NOW against one for PLAYER MATCH
 > — **is explained**, in §4: the menu handler writes a search-flavour flag into its request, PLAY NOW
 > a constant 1 and PLAYER MATCH `MergeSystem == 0`, and the give-up block re-searches only while that
-> flag is non-zero. `internal/services/crossmode.go` carries the same account, and notes the
-> consequence that matters: **the guarantee holds only while `MergeSystem` is served non-zero.** Serve
-> 0 and a PLAYER MATCH queue would exhaust its ladder like PLAY NOW and have a chosen mode
-> substituted — so if that value is ever changed, this file has to change with it.
+> flag is non-zero. [`cross_mode.py`](../src/acb/game/cross_mode.py) carries the same account, and notes
+> the consequence that matters: **the guarantee holds only while `MergeSystem` is served non-zero.**
+> Serve 0 and a PLAYER MATCH queue would exhaust its ladder like PLAY NOW and have a chosen mode
+> substituted — so if that value is ever changed, that file has to change with it.
 
 ## 7. Nothing found: hosting
 
@@ -839,8 +848,8 @@ does not:
 
 - Across every log this project has kept, **4,154 searches came from a real console and 8 had any
   session in existence to return** — and none of those 8 was wrongly rejected.
-- **Proven by experiment, 2026-08-25.** With `ACB_FAKE_SESSIONS` answering each search with invented
-  sessions (`internal/services/fakesessions.go`), the same client on the same build cycled four
+- **Proven by experiment, 2026-08-25.** With the Go server answering each search with invented
+  sessions (Appendix F), the same client on the same build cycled four
   rungs ~5.7 s apart and stayed pre-session for **22.7 seconds** before falling through — where every
   search before had been 165 ms apart, one round trip with nothing to try.
 
@@ -860,7 +869,7 @@ unroutable range fail faster than real addresses.
 | `TimeBeforeMergingSession`, `BaseTimeBetweenSearch`, `PlayerDelayBetweenSearch`, `RandomMaxTime` | `GBrick_Matchmaking` | The merge cadence |
 | **The whole expansion ladder** (01.05 only; 1.0's is compiled in, see the [call audit](../research/notes/2026-12-24-call-audit.md), point c) | `<SearchParams>` inside `GBrick_Matchmaking`, in `gamemode_wanted_2.xml` | One `<step>` per rung. Sets how many searches a burst makes, how wide each one's level window is, and whether country and language are filtered at all (§5). **The single largest lever here, and the last one found** |
 | Which **band** a player searches in | `levelxpmanager.xml`, the XP-to-level curve | Not the band boundaries, which are compiled in — but the level a given XP maps to, and so the band that player advertises in `0x66`/`0x69`/`0x6A`. See [`game-data.md`](game-data.md) |
-| Which sessions a search returns | `matchesQuery`, `internal/services/gamesession.go` | The only lever that is code rather than content |
+| Which sessions a search returns | [`matchmaking.py`](../src/acb/game/matchmaking.py) | The only lever that is code rather than content |
 
 All of the archive values above are served **as Ubisoft authored them**; this server has not altered
 any of them.
@@ -959,25 +968,24 @@ publishing the addresses peers will actually send to.
 
 ### What this server returns
 
-`matchesQuery` (`internal/services/gamesession.go`) applies, in order:
+[`matchmaking.py`](../src/acb/game/matchmaking.py) applies:
 
-1. a session never matches its own host;
-2. `AttrGameMode` and `AttrSessionType` must match **exactly** when the query names them;
-3. `AttrMaxCurrentSlots` is a **ceiling on current occupancy**, counted in the pool the session's own
-   type names — not a floor on free slots (reading it the other way once capped every session at two
-   players);
+1. a session is found only by a client of the same version of the game, only while it has a host who
+   is there, and never by a player who is in it;
+2. every property the search names must be **equal** to that of the session, `0x6C` (mode) and `0x6E`
+   (type) among them. One the session does not carry is ignored rather than treated as a mismatch;
+3. `0x6D` is a **ceiling on current occupancy**, counted in the pool the session's own type names —
+   not a floor on free slots (reading it the other way once capped every session at two players);
 4. a session with no room left in that pool never matches;
-5. `AttrLevelBandMin`/`Max` are **not** filtered on. What the client *sends* is no longer in doubt —
+5. `0x69` and `0x6A` are **not** filtered on. What the client *sends* is no longer in doubt —
    they are the inclusive band window that rung asked for (§5) — but how a **server** was meant to
-   compare them is still an inference, which is why `gamesession.go` calls the semantics unconfirmed
-   at that branch. The obvious reading is that a session matches when its own `0x66` falls inside the
-   window. This server does not enforce that, on
-   purpose: with a handful of players, banding by skill would keep them apart for no benefit. Turning
-   it on is a two-line change in `matchesQuery` if a populated server ever wants it;
-6. any other parameter is ignored when the session does not carry that attribute, rather than
-   treated as a mismatch.
+   compare them is still an inference. The obvious reading is that a session matches when its own
+   `0x66` falls inside the window. This server does not enforce that, on purpose: with a handful of
+   players, banding by skill would keep them apart for no benefit;
+6. at most 100 are sent, the fullest first and then the oldest, because the client tries only the
+   first few.
 
-Rule 2 is the mode lock. It follows `ref/acb-rdv` and is policy, not a client requirement — see
+The mode lock in rule 2 follows `ref/acb-rdv` and is policy, not a client requirement — see
 decision 7.
 
 ## Appendix B — `communityinfo`: the seven switches that shape matchmaking
@@ -1096,7 +1104,7 @@ not established the way the rows above are.
 23:38:04.198  search  queryMode=4                        +21.4 s: the merge stopwatch
 ```
 
-**Populated pool** (2026-08-25 01:10, `ACB_FAKE_SESSIONS`, same client and build):
+**Populated pool** (2026-08-25 01:10, invented sessions, same client and build):
 
 ```
 01:10:14.848  search  queryMode=3  matched=100  ┐ four rungs, ~5.7 s apart: the gaps
@@ -1124,47 +1132,40 @@ To watch this flow yourself you need a dumped copy of the game with **update 01.
 either a PS3 or RPCS3 to run it on, this server running, and somewhere to read what happens. In
 short:
 
-1. **Run the two servers.** `make run-game` and `make run-uplay` in separate terminals (or `make run`
-   for both). They share one `.env` and one player database; `.env.example` documents every setting.
-   The game server is the one that matters here — Uplay is a separate surface for accounts and the
-   overlay. Full setup, including Docker, is in the repository [`README.md`](../README.md).
+1. **Run the server**, as [`running.md`](running.md) says. It knows 1.0 only so far. What follows about
+   01.05 was observed with the Go server, which also served that version.
 2. **Point the console at it.** The client is told where to connect during boot; that path is
    [`bootstrap.md`](bootstrap.md), and account setup is [`accounts.md`](accounts.md).
-3. **Watch `runtime/logs/acbserver-*.log`.** Every RMC call is logged with its peer and arguments.
-   The lines this document is about are `search` (one per rung, carrying the query-mode word, the
-   parameter count and every attribute) and `session created` (the full attribute set a host
-   publishes, which Appendix A decodes field by field). A burst of four `search` lines milliseconds
-   apart, followed by a `session created`, is one complete PLAY NOW that found nothing.
-4. **Read the archive if a value surprises you.** `cmd/tools/internal/cxbpeek` prints what is really
-   inside a settings archive, or what this server would build from a block directory. Do not grep the
-   files: the blocks are compressed, and a plaintext search finds nothing whether the string is there
-   or not.
+3. **Watch the log.** `.venv\Scripts\python -m acb logs --follow` shows the events of the run, and
+   [`logging.md`](logging.md) lists them. A session a host makes is `session.created`. A search is
+   `session.searched`, with the mode and how many sessions were found. It is a DEBUG event, so set
+   `matchmaking = "DEBUG"` under `[logging.file]` before the server starts. With
+   `server.traffic_log = true`, `python -m acb decode` shows the bytes of each call, whose properties
+   Appendix A lists. A burst of four searches milliseconds apart (01.05), followed by a
+   `session.created`, is one complete PLAY NOW that found nothing.
+4. **Read the archive if a value surprises you**, as [`game-data.md`](game-data.md) says under "Looking
+   inside an archive". Do not grep the files: the blocks are compressed, and a plaintext search finds
+   nothing whether the string is there or not.
 
-Two consoles are needed for anything involving a real join or a merge; one console plus the fixture
-below covers everything else.
+Two consoles are needed for anything involving a real join or a merge; with the Go server, one
+console plus the fixture below covered everything else.
 
 ### The invented-sessions fixture
 
-The fixture that produced the middle timeline is `ACB_FAKE_SESSIONS` (see
-`internal/services/fakesessions.go`): every search is answered with that many invented sessions built
-to match what it asked for. They cannot be joined — the hosts do not exist — which is exactly what
-makes each attempt fail and the cycle run.
+The middle timeline comes from a fixture that only the Go server had: every search was answered with
+a set number of invented sessions built to match what it asked for. They could not be joined — the
+hosts did not exist — which is exactly what made each attempt fail and the cycle run. The Python server
+has none. `python -m acb simulate --players 2` makes sessions, but between its own players.
 
-It is off unless set, capped, and warned about at startup and on every search.
+**The invented sessions were served ahead of the real ones**, which was deliberate: the client's
+attempt machinery is what the fixture existed to exercise. That made the count load-bearing. The
+client attempts only `MaxSessionToTry` candidates — **five**, in the served archive — so:
 
-**Invented sessions are served ahead of the real ones**, which is deliberate: the client's attempt
-machinery is what the fixture exists to exercise, so the phantoms have to be what it walks. That
-makes the count load-bearing. The client attempts only `MaxSessionToTry` candidates — **five**, in
-the served archive — so:
-
-| Setting | What the client sees |
+| Invented sessions | What the client sees |
 |---|---|
 | 4 | four phantoms, then exactly one attempt left for a real session |
 | 5 or more | five phantoms; **a real player is never reached** |
-| off | real sessions only |
-
-Four is therefore the setting to use when a second console is also queued. Turn it off before real
-play.
+| none | real sessions only |
 
 To watch a merge: two consoles on the **same** mode (re-enter until the draws agree), pressed within
 about a second of each other so neither sees the other's session, then left alone for ~30 seconds.

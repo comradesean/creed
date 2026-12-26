@@ -117,7 +117,6 @@ steps for the rest.
 
 | Question | Tried | Live test and what to look for |
 |---|---|---|
-| Why are many letters in the overlay broken? | The right ones are all on one of the five pictures of letters. The fonts are Ubisoft's, byte for byte. OpenGL is worse than Vulkan, Strict Rendering Mode changes nothing. RPCS3 was 0.0.44-20783; with 0.0.42-19734 to 19838 the text was clean in August 2026. That a change of RPCS3 is the reason is a guess | Live test 4, [open point](live-test-4.md#open-point-broken-letters): the same with 0.0.42-19838 |
 | Does the overlay buy with our replies, and does the game have the reward afterwards? | Simulated | Live test 4, part 2: `bought the reward`, then the outfit in the game |
 | What does it show when a purchase or an edit is refused? | The page's code only: a guess is its general message | Live test 4, parts 2 and 3 |
 | Are the edits sent as the page's code says, a name with an accent too? | Simulated | Live test 4, part 3: `changed the profile`, and the same after a restart |
