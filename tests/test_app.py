@@ -2414,6 +2414,7 @@ def test_two_make_the_same_name_at_once(config: Config, hashing: Hashing) -> Non
 def test_no_room(config: Config, hashing: Hashing, monkeypatch: pytest.MonkeyPatch) -> None:
     """One is hashed and sixteen wait. The next gets the answer of a failing database at once."""
     monkeypatch.setattr("acb.services.account._MOST_ATTEMPTS", 100)
+    monkeypatch.setattr("acb.services.dispatcher._MOST_PENDING", 100)  # as of many addresses
     store_account(config)
 
     async def test() -> None:
@@ -2436,6 +2437,33 @@ def test_no_room(config: Config, hashing: Hashing, monkeypatch: pytest.MonkeyPat
                 *["call.answered"] * 17,
             ]
             assert of_calls(server.run_folder, CreateAccount) == ["call.no_room"]
+
+    run(test)
+
+
+def test_a_player_who_hangs_up_leaves_no_hash_behind(config: Config, hashing: Hashing) -> None:
+    """Of the calls that wait. The one that runs goes on, and the next player has a turn."""
+    store_account(config)
+
+    async def test() -> None:
+        async with App(config) as server, console(server, "testplayer1") as stays:
+            async with console(server, "testplayer2") as leaves:
+                asked = []
+                for number in range(1, 8):
+                    asked.append(asyncio.create_task(leaves.ask(LINK, LinkAccountReply)))
+                    await until(lambda n=number: len(server._hashing._waiting) == n - 1, leaves)
+                for each in asked:
+                    each.cancel()
+                await leaves.client.close()
+            last = asyncio.create_task(stays.ask(LINK, LinkAccountReply))
+            await until(lambda: len(server._hashing._waiting) == 7, stays)
+            hashing.release.set()
+            await last
+            assert hashing.begun == 2
+            assert of_calls(server.run_folder, LinkAccount) == [
+                *["call.dropped"] * 7,
+                "call.answered",
+            ]
 
     run(test)
 
@@ -2509,11 +2537,12 @@ def test_the_budget_has_the_time_on_the_loop_and_not_the_hash(
     assert seconds < 1.9
 
 
-def test_eight_players_at_one_address_make_accounts_and_sign_in(
+def test_eight_players_at_one_address_sign_in_to_an_account(
     config: Config, monkeypatch: pytest.MonkeyPatch, budgets: list[Budget]
 ) -> None:
-    """With real hashes, and without the limit of attempts, which lets only five of them."""
-    monkeypatch.setattr("acb.services.account._MOST_ATTEMPTS", 8)
+    """At the same moment, with real hashes and all limits of the server as they are."""
+    # The game has no limit. A hash took 3.7 seconds on a busy PC, and the last waits for eight.
+    monkeypatch.setattr("acb.sim.client._LIMIT", 100.0)
     with closing(Database(config.data / "acb.sqlite")) as database:
         principal = database.players.principal_for("testplayer9")
         new = NewAccount("testplayer9", "player9@example.com")
@@ -2531,7 +2560,7 @@ def test_eight_players_at_one_address_make_accounts_and_sign_in(
             assert of_calls(server.run_folder, LinkAccount) == ["call.answered"] * 8
             assert budgets[0].refused == 0
 
-    asyncio.run(asyncio.wait_for(test(), 60))
+    asyncio.run(asyncio.wait_for(test(), 120))
 
 
 # What a connection's caller is

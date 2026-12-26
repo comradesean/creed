@@ -59,6 +59,10 @@ _MOST_NOT_VOUCHED = 10  # events in 10 seconds, of all connections together
 # console made at most 45 calls in that time (122 captures), and nearly all of them leave none.
 _MOST_EVENTS = 200
 
+# Calls of one IP address whose work runs or waits. As many consoles can be behind one router, and
+# the thread has 17 places, so one address cannot take all of them.
+_MOST_PENDING = 8
+
 _MARK = "_acb_handles"
 _MOST_BODY = 512  # bytes of a body that the log gets
 
@@ -488,10 +492,20 @@ class Dispatcher:
                 if self._charge:
                     self._charge(call.caller.address[0], time.perf_counter() - back, began)
 
-        self._pending[call] = None
-        if run_later(later.work, done):
-            return None
-        del self._pending[call]
+        def is_wanted() -> bool:
+            if call not in self._pending:
+                return False
+            if self._is_gone(call):
+                del self._pending[call]
+                return False
+            return True
+
+        host = call.caller.address[0]
+        if sum(each.caller.address[0] == host for each in self._pending) < _MOST_PENDING:
+            self._pending[call] = None
+            if run_later(later.work, done, is_wanted):
+                return None
+            del self._pending[call]
         if self._may_log(call.caller):
             _log.warning(
                 "call.no_room",
@@ -509,18 +523,23 @@ class Dispatcher:
         self, call: _Call, kind: type[Request], handle: Callable[[], Reply]
     ) -> bytes | None:
         """The reply after the work, or `None` if there is nobody any more to get it."""
-        caller = call.caller
-        if caller.closed:
-            self._log_dropped(call, "the connection is closed")
-            return None
-        if caller.principal != call.principal:
-            self._log_dropped(call, "signed in as another player since")
+        if self._is_gone(call):
             return None
         # A registration that failed meanwhile has ended it.
-        is_open = caller.vouched or call.envelope.protocol in _ALWAYS_OPEN
+        is_open = call.caller.vouched or call.envelope.protocol in _ALWAYS_OPEN
         if self._trust is Trust.ENFORCE and not is_open:
             return self._not_vouched(call)
         return self._guarded(call, lambda: self._settle(call, kind, handle))
+
+    def _is_gone(self, call: _Call) -> bool:
+        """Whether there is nobody any more to get the reply, which is logged."""
+        if call.caller.closed:
+            self._log_dropped(call, "the connection is closed")
+        elif call.caller.principal != call.principal:
+            self._log_dropped(call, "signed in as another player since")
+        else:
+            return False
+        return True
 
     def _log_dropped(self, call: _Call, reason: str) -> None:
         if not self._may_log(call.caller, logging.INFO):

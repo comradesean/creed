@@ -108,7 +108,9 @@ _MOST_NEW_ACCOUNTS = 1000  # that are remembered
 # have a country of two letters, and the longest code in its programs is like "en-US".
 _LONGEST_CODE = 16
 
-_MOST_ATTEMPTS = 5
+# Of sign-ins, and as many new accounts, for each IP address within `_ATTEMPT_SECONDS`. A match has
+# up to 8 players, who can all be behind one router, and two of them may mistype.
+_MOST_ATTEMPTS = 10
 _ATTEMPT_SECONDS = 60.0
 _MOST_ADDRESSES = 10_000  # that are remembered
 

@@ -136,8 +136,8 @@ push the rest out of the file with that, sixteen kinds of events have a limit:
 - **Failures of the database:** one `server.storage_failed` in 10 seconds for each kind of call, and
   for each player one `statistics.not_stored` and one `statistics.challenge_not_stored`. At most 1,000 players are
   known at a time for each of the two, and all others share one limit.
-- **Ubisoft accounts:** within a minute, five sign-ins (`account.signed_in` or `account.sign_in_refused`) and
-  five `account.created` for each IP address. Then `account.too_many_attempts` comes once, and the attempts
+- **Ubisoft accounts:** within a minute, ten sign-ins (`account.signed_in` or `account.sign_in_refused`) and
+  ten `account.created` for each IP address. Then `account.too_many_attempts` comes once, and the attempts
   after it leave only their event of the area `call`.
 - **Calls of players without a verified ticket:** 10 `player.not_vouched_for` in 10 seconds, of all
   connections together. With `ticket_trust = "enforce"` such a call is refused and leaves no event of the
@@ -293,8 +293,8 @@ A test compares this table with the code.
 | `port.recording_ended` | connection | ERROR | `port` | An error in the traffic recording. This UDP port records nothing more |
 | `call.answered` | call | DEBUG | `call`, `protocol`, `method`, `size`, `reply_size`, `milliseconds`, `waited_ms` | A call was answered. The sizes are in bytes. `milliseconds` is the whole time, and `waited_ms` the part of it in which the server did other things: the hash of a password is made beside them, one at a time. It is 0 for all other calls |
 | `call.left_over` | call | WARNING | `call`, `protocol`, `method`, `size`, `left_over`, `reply_size`, `milliseconds`, `waited_ms`, `body`, `body_cut` | A call was answered, but had more bytes than we know of |
-| `call.no_room` | call | WARNING | `call`, `protocol`, `method`, `size` | A call needs the hash of a password, but one is being made and 16 more wait already. It is answered at once, as if the database had failed: a sign-in to a Ubisoft account is refused, and a new account is not made |
-| `call.dropped` | call | INFO | `call`, `protocol`, `method`, `size`, `reason` | A call gets no reply and nothing was done for it, as the player was gone when the hash of the password was ready. `reason` says how: the connection is closed, it belongs to another player by now, or the server stopped. The event names who made the call |
+| `call.no_room` | call | WARNING | `call`, `protocol`, `method`, `size` | A call needs the hash of a password, but one is being made and 16 more wait already, or 8 of them are from this IP address. It is answered at once, as if the database had failed: a sign-in to a Ubisoft account is refused, and a new account is not made |
+| `call.dropped` | call | INFO | `call`, `protocol`, `method`, `size`, `reason` | A call gets no reply and nothing was done for it, as the player was gone when the hash of the password was to begin or was ready. `reason` says how: the connection is closed, it belongs to another player by now, or the server stopped. The event names who made the call |
 | `call.refused` | call | WARNING | `call`, `protocol`, `method`, `code`, `size`, `left_over`, `body`, `body_cut` | A call was answered with the error `code`. The last three only if bytes were left over |
 | `call.unhandled` | call | ERROR | `call`, `protocol`, `method`, `size`, `left_over`, `body`, `body_cut` | An error in the server while it answered a call. The game got an error, an empty list for `GetRewards` and `GetPrivileges`, or the usual answer for Project Legacy |
 | `call.unreadable` | call | WARNING | `call`, `protocol`, `method`, `size`, `reason`, `body`, `body_cut` | A known call whose contents cannot be read. `reason` is missing if the call can carry a secret |

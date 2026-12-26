@@ -28,22 +28,39 @@ type Outcome = Callable[[], Any]
 
 
 class Desk:
-    """In the place of the thread: the test says when a work is done."""
+    """In the place of the thread: the test says when a work begins and when it is done."""
 
     def __init__(self, room: int = 100) -> None:
         self.room = room
-        self.waiting: list[tuple[Callable[[], Any], Callable[[Outcome], None]]] = []
+        self.waiting: list[
+            tuple[Callable[[], Any], Callable[[Outcome], None], Callable[[], bool]]
+        ] = []
+        self.outcome: Outcome | None = None  # of what runs
+        self.done: Callable[[Outcome], None] = lambda _: None
 
-    def take(self, work: Callable[[], Any], done: Callable[[Outcome], None]) -> bool:
+    def take(
+        self,
+        work: Callable[[], Any],
+        done: Callable[[Outcome], None],
+        is_wanted: Callable[[], bool],
+    ) -> bool:
         if len(self.waiting) >= self.room:
             return False
-        self.waiting.append((work, done))
+        self.waiting.append((work, done, is_wanted))
         return True
 
+    def begin(self) -> None:
+        """The oldest, if that is still wanted."""
+        work, self.done, is_wanted = self.waiting.pop(0)
+        self.outcome = _outcome_of(work) if is_wanted() else None
+
     def finish(self) -> None:
-        """Does the oldest."""
-        work, done = self.waiting.pop(0)
-        done(_outcome_of(work))
+        """What runs, or else the oldest."""
+        if self.outcome is None:
+            self.begin()
+        outcome, self.outcome = self.outcome, None
+        if outcome:
+            self.done(outcome)
 
 
 class Slow(Service):
@@ -191,6 +208,7 @@ def test_only_the_time_on_the_loop_is_charged() -> None:
 def test_who_left_gets_nothing_and_nothing_is_done(everything: pytest.LogCaptureFixture) -> None:
     desktop = Desktop()
     desktop.ask()
+    desktop.desk.begin()
     desktop.caller.closed = True
     desktop.desk.finish()
     assert (desktop.service.did, desktop.sent) == (["work"], [])
@@ -204,12 +222,56 @@ def test_who_became_somebody_else_gets_nothing(everything: pytest.LogCaptureFixt
     desktop = Desktop()
     desktop.ask()
     before = desktop.caller.who
+    desktop.desk.begin()
     desktop.caller.principal, desktop.caller.name = 65537, "testplayer2"
     desktop.desk.finish()
     assert (desktop.service.did, desktop.sent) == (["work"], [])
     [event] = caught(everything)
     assert event.fields["reason"] == "signed in as another player since"
     assert event.who == before
+
+
+@pytest.mark.parametrize("left", [True, False])
+def test_the_work_of_who_is_gone_is_not_begun(
+    everything: pytest.LogCaptureFixture, left: bool
+) -> None:
+    desktop = Desktop()
+    desktop.ask()
+    before = desktop.caller.who
+    if left:
+        desktop.caller.closed = True
+    else:
+        desktop.caller.principal = 65537
+    desktop.desk.finish()
+    assert (desktop.service.did, desktop.sent) == ([], [])
+    [event] = caught(everything)
+    assert (event.name, event.who) == ("call.dropped", before)
+    assert event.fields["reason"] == (
+        "the connection is closed" if left else "signed in as another player since"
+    )
+    # Its place is free, and nothing more is told of it.
+    desktop.dispatcher.close()
+    assert len(caught(everything)) == 1
+
+
+def test_one_address_has_at_most_eight_at_once(everything: pytest.LogCaptureFixture) -> None:
+    desktop = Desktop()
+    first = desktop.caller
+    for port in range(8):  # as many consoles behind one router
+        desktop.caller = Caller((WHO[0], port + 1), Session(), 65536 + port, "testplayer1")
+        assert desktop.ask() is None
+    desktop.desk.begin()  # what runs counts too
+    desktop.caller = first
+    refused = desktop.ask()
+    assert refused is not None
+    assert decode_envelope(refused) == ErrorEnvelope(LinkAccount.protocol, 9, NO_DATABASE)
+    assert calls(everything) == ["call.no_room"]
+    desktop.caller = Caller(("192.0.2.8", 3074), Session(), 65536, "testplayer1")
+    assert desktop.ask() is None  # another address
+    desktop.caller = first
+    desktop.desk.finish()
+    assert desktop.ask() is None
+    assert desktop.ask() is not None
 
 
 def test_who_is_no_longer_vouched_for_is_refused(everything: pytest.LogCaptureFixture) -> None:
@@ -276,19 +338,21 @@ def test_a_stop_names_each_call_that_gets_no_reply(everything: pytest.LogCapture
     desktop = Desktop()
     desktop.ask()
     desktop.ask()
+    desktop.desk.begin()
     desktop.dispatcher.close()
     assert [each.fields["reason"] for each in caught(everything)] == ["the server stopped"] * 2
     desktop.desk.finish()
     desktop.desk.finish()
-    assert desktop.service.did == ["work"] * 2
+    assert desktop.service.did == ["work"]
     assert desktop.sent == []
     assert calls(everything) == ["call.dropped"] * 2
 
 
 @pytest.mark.parametrize("room", [0, 1000])
 def test_the_later_events_have_the_limit_of_the_others(
-    caplog: pytest.LogCaptureFixture, room: int
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, room: int
 ) -> None:
+    monkeypatch.setattr("acb.services.dispatcher._MOST_PENDING", 1000)
     caplog.set_level(logging.INFO, "acb")
     desktop = Desktop(room)
     for _ in range(250):
@@ -316,6 +380,10 @@ def on_loop(test: Callable[[WorkThread], Any]) -> None:
     asyncio.run(run())
 
 
+def always() -> bool:
+    return True
+
+
 async def until(condition: Callable[[], bool]) -> None:
     while not condition():
         await asyncio.sleep(0.01)
@@ -334,7 +402,7 @@ def test_the_work_runs_beside_the_loop_and_its_outcome_on_it() -> None:
         results.append(outcome())
 
     async def test(thread: WorkThread) -> None:
-        assert thread.run(work, done)
+        assert thread.run(work, done, always)
         assert results == []
         await until(lambda: bool(results))
 
@@ -359,7 +427,9 @@ def test_one_works_at_a_time_and_sixteen_wait() -> None:
 
     async def test(thread: WorkThread) -> None:
         def ask(number: int) -> bool:
-            return thread.run(lambda: work(number), lambda outcome: results.append(outcome()))
+            return thread.run(
+                lambda: work(number), lambda outcome: results.append(outcome()), always
+            )
 
         assert [ask(number) for number in range(19)] == [True] * 17 + [False] * 2
         release.set()
@@ -393,14 +463,51 @@ def test_the_next_goes_on_after_a_failure(monkeypatch: pytest.MonkeyPatch) -> No
     async def test(thread: WorkThread) -> None:
         with monkeypatch.context() as patch:
             patch.setattr(threading.Thread, "start", failing)
-            assert thread.run(lambda: 1, done)
+            assert thread.run(lambda: 1, done, always)
             assert results == []  # it is told like any other outcome
-            assert thread.run(no_memory, done)
-            assert thread.run(lambda: 3, done)
+            assert thread.run(no_memory, done, always)
+            assert thread.run(lambda: 3, done, always)
             await until(lambda: len(results) == 3)
 
     on_loop(test)
     assert results == [RuntimeError, MemoryError, 3]
+
+
+def test_what_is_no_longer_wanted_is_passed_over() -> None:
+    """It is asked on the loop when its turn comes, and not before."""
+    release = threading.Event()
+    asked: list[tuple[int, threading.Thread]] = []
+    did: list[int] = []
+    results: list[int] = []
+    wanted = {0, 1, 2, 3, 4}
+
+    def is_wanted(number: int) -> bool:
+        asked.append((number, threading.current_thread()))
+        return number in wanted
+
+    def work(number: int) -> int:
+        assert release.wait(10)
+        did.append(number)
+        return number
+
+    async def test(thread: WorkThread) -> None:
+        for number in range(5):
+            assert thread.run(
+                lambda number=number: work(number),
+                lambda outcome: results.append(outcome()),
+                lambda number=number: is_wanted(number),
+            )
+        assert [number for number, _ in asked] == [0]
+        wanted.difference_update({1, 2, 4})
+        release.set()
+        await until(lambda: len(asked) == 5 and len(results) == 2)
+        assert thread.run(lambda: 5, lambda outcome: results.append(outcome()), always)
+        await until(lambda: len(results) == 3)
+
+    on_loop(test)
+    assert did == [0, 3]
+    assert results == [0, 3, 5]
+    assert asked == [(number, threading.current_thread()) for number in range(5)]
 
 
 def test_a_close_waits_only_for_what_runs() -> None:
@@ -414,11 +521,11 @@ def test_a_close_waits_only_for_what_runs() -> None:
 
     async def test(thread: WorkThread) -> None:
         for number in range(5):
-            thread.run(lambda number=number: work(number), lambda _: did.append(-1))
+            thread.run(lambda number=number: work(number), lambda _: did.append(-1), always)
         await asyncio.to_thread(running.wait, 10)
         thread.close()
         assert did == [0]
-        assert not thread.run(lambda: work(9), lambda _: did.append(-1))
+        assert not thread.run(lambda: work(9), lambda _: did.append(-1), always)
         await asyncio.sleep(0.05)
 
     before = set(threading.enumerate())

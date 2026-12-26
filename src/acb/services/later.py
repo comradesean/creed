@@ -16,9 +16,16 @@ from acb.rmc import Reply
 # them waits for 15. No limit of the game's own is known, but its player looks at a spinner.
 _MOST_WAITING = 16
 
-#: Takes the work, and what to do with its outcome on the event loop. The outcome is to be called:
-#: it returns what the work did, or raises what the work raised. False if there is no room.
-type RunLater = Callable[[Callable[[], Any], Callable[[Callable[[], Any]], None]], bool]
+type _Work = Callable[[], Any]
+type _Outcome = Callable[[], Any]
+type _Done = Callable[[_Outcome], None]
+type _IsWanted = Callable[[], bool]
+
+#: Takes the work, what to do with its outcome, and whether the work is still wanted. The last two
+#: are called on the event loop. The outcome is to be called: it returns what the work did, or
+#: raises what the work raised. The last is asked once, just before the work begins; after a False
+#: the work is not done and nothing more is told. The whole returns False if there is no room.
+type RunLater = Callable[[_Work, _Done, _IsWanted], bool]
 
 
 @dataclass(frozen=True)
@@ -36,11 +43,6 @@ class Later[T]:
     then: Callable[[T], Reply] = field(repr=False)
 
 
-type _Work = Callable[[], Any]
-type _Outcome = Callable[[], Any]
-type _Done = Callable[[_Outcome], None]
-
-
 class WorkThread:
     """Runs one work after the other beside the event loop. `WorkThread.run` is a `RunLater`.
 
@@ -52,14 +54,14 @@ class WorkThread:
         """`call_soon` has something called on the event loop, from any thread, and never at
         once: `call_soon_threadsafe` of the loop."""
         self._call_soon = call_soon
-        self._waiting: deque[tuple[_Work, _Done]] = deque()
+        self._waiting: deque[tuple[_Work, _Done, _IsWanted]] = deque()
         self._thread: threading.Thread | None = None  # of the work that runs
         self._closed = False
 
-    def run(self, work: _Work, done: _Done) -> bool:
+    def run(self, work: _Work, done: _Done, is_wanted: _IsWanted) -> bool:
         if self._closed or len(self._waiting) >= _MOST_WAITING:
             return False
-        self._waiting.append((work, done))
+        self._waiting.append((work, done, is_wanted))
         if self._thread is None:
             self._start_next()
         return True
@@ -74,7 +76,9 @@ class WorkThread:
 
     def _start_next(self) -> None:
         while self._waiting and self._thread is None:
-            work, done = self._waiting.popleft()
+            work, done, is_wanted = self._waiting.popleft()
+            if not is_wanted():
+                continue
 
             # Without arguments, as asyncio shows those of a callback in its messages.
             def run(work: _Work = work, done: _Done = done) -> None:

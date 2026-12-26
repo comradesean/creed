@@ -407,12 +407,12 @@ def hashes(monkeypatch: pytest.MonkeyPatch) -> list[None]:
     return made
 
 
-def test_after_five_correct_sign_ins_more_are_refused_without_hashing(
+def test_after_ten_correct_sign_ins_more_are_refused_without_hashing(
     lobby: Lobby, clock: Clock, hashes: list[None], caplog: pytest.LogCaptureFixture
 ) -> None:
     create(lobby.host)
     right = LinkAccount(login="testplayer1", password=PASSWORD)
-    for _ in range(5):
+    for _ in range(10):
         lobby.guest.ask(right, LinkAccountReply)
     del hashes[:]
     clock.now += 59
@@ -499,10 +499,10 @@ def test_every_new_account_counts_when_its_hash_begins(
     """Or one address could have any number of hashes waiting."""
     with monkeypatch.context() as patch:
         patch.setattr(hashlib, "scrypt", no_memory)
-        for _ in range(5):
+        for _ in range(10):
             assert lobby.host.refusal(CreateAccount(account=form())) == DENIED
     assert create(lobby.host) == [1]
-    assert len(caught(caplog, "call.unhandled")) == 5
+    assert len(caught(caplog, "call.unhandled")) == 10
     assert len(caught(caplog, "account.too_many_attempts")) == 1
     clock.now += 60
     assert create(lobby.host) == []
@@ -512,7 +512,8 @@ def test_every_sign_in_counts_whatever_came_of_it(lobby: Lobby, clock: Clock) ->
     create(lobby.host)
     right = LinkAccount(login="testplayer1", password=PASSWORD)
     lobby.guest.ask(right, LinkAccountReply)
-    refused_once(lobby.guest)
+    for _ in range(6):
+        refused_once(lobby.guest)
     assert lobby.guest.refusal(LinkAccount(login=NO_UTF8)) == NOT_FOUND
     fail_links(lobby)
     for _ in range(2):
@@ -523,13 +524,13 @@ def test_every_sign_in_counts_whatever_came_of_it(lobby: Lobby, clock: Clock) ->
     lobby.guest.ask(right, LinkAccountReply)
 
 
-def test_after_five_failed_sign_ins_more_are_refused_without_hashing(
+def test_after_ten_failed_sign_ins_more_are_refused_without_hashing(
     lobby: Lobby, clock: Clock, hashes: list[None], caplog: pytest.LogCaptureFixture
 ) -> None:
     create(lobby.host)
     right = LinkAccount(login="testplayer1", password=PASSWORD)
     guest = lobby.guest
-    for _ in range(3):
+    for _ in range(8):
         refused_once(guest)
     guest.ask(right, LinkAccountReply)  # counts as well, and does not reset the count
     clock.now += 59
@@ -542,34 +543,34 @@ def test_after_five_failed_sign_ins_more_are_refused_without_hashing(
     assert not hashes
     lobby.other.ask(right, LinkAccountReply)  # another address
     [event] = caught(caplog, "account.too_many_attempts")
-    assert dict(event.fields) == {"call": "LinkAccount", "count": 5}
+    assert dict(event.fields) == {"call": "LinkAccount", "count": 10}
     assert event.who == guest.caller.who
-    assert len(caught(caplog, "account.sign_in_refused")) == 4
-    clock.now += 1  # four of the five are a minute old
+    assert len(caught(caplog, "account.sign_in_refused")) == 9
+    clock.now += 1  # nine of the ten are a minute old
     guest.ask(right, LinkAccountReply)
 
 
-def test_after_five_new_accounts_more_are_refused_without_hashing(
+def test_after_ten_new_accounts_more_are_refused_without_hashing(
     lobby: Lobby, clock: Clock, hashes: list[None], caplog: pytest.LogCaptureFixture
 ) -> None:
     def numbered(number: int) -> UbiAccount:
         return form(f"testname{number}", f"player{number}@example.com")
 
-    for number in range(5):
+    for number in range(10):
         if number:
             assert create(lobby.host, numbered(0)) == [8]  # makes none, so does not count
         assert create(lobby.host, numbered(number)) == []
-    assert len(hashes) == 5
-    assert create(lobby.host, numbered(5)) == [1]
-    assert create(lobby.host, numbered(5)) == [1]
-    assert len(hashes) == 5
+    assert len(hashes) == 10
+    assert create(lobby.host, numbered(10)) == [1]
+    assert create(lobby.host, numbered(10)) == [1]
+    assert len(hashes) == 10
     [event] = caught(caplog, "account.too_many_attempts")
     assert event.fields["call"] == "CreateAccount"
-    assert create(lobby.guest, numbered(5)) == []
+    assert create(lobby.guest, numbered(10)) == []
     # It is a limit of its own.
     lobby.host.ask(LinkAccount(login="testname1", password=PASSWORD), LinkAccountReply)
     clock.now += 60
-    assert create(lobby.host, numbered(6)) == []
+    assert create(lobby.host, numbered(11)) == []
 
 
 def test_the_counter_forgets_an_address_after_a_minute(lobby: Lobby) -> None:
@@ -600,7 +601,7 @@ def test_the_counter_forgets_without_another_attempt(lobby: Lobby) -> None:
 
 def test_a_flood_of_addresses_makes_the_counter_forget_the_oldest(lobby: Lobby) -> None:
     counter = account_service(lobby, clock=Clock())._sign_ins
-    for address in ["192.0.2.1"] * 5 + ["192.0.2.2"] * 5:
+    for address in ["192.0.2.1"] * 10 + ["192.0.2.2"] * 10:
         counter.add(address)
     for number in range(9_999):
         counter.add(f"invented {number}")
@@ -880,7 +881,7 @@ def test_no_event_shows_a_password_an_email_or_a_login(
                 GetAccount(),
             ):
                 host.envelope(request)
-    for _ in range(7):
+    for _ in range(12):
         host.refusal(LinkAccount(login=email, password="secretword2"))
     names = {event.name for event in caught(everything)}
     assert names >= {
@@ -902,7 +903,7 @@ def test_the_address_of_a_caller_without_a_player(lobby: Lobby, clock: Clock) ->
     """Such callers count by address too."""
     message = LinkAccount(login="testplayer1", password=PASSWORD)
     call = RequestEnvelope(message.protocol, 1, message.method, message.encode()).encode()
-    for port in range(6):
+    for port in range(11):
         lobby.dispatcher.answer(call, Caller(("192.0.2.77", port), Session()))
     create(lobby.host)
     lobby.guest.caller.address = ("192.0.2.77", 3074)
