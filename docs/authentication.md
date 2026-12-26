@@ -367,6 +367,8 @@ connection had proved.
   Sony, but not that it is the one who played here before. If a player with a Ubisoft account, statistics,
   scores, match reports or privileges is bound for the first time, the warning `player.known_player_bound` names
   the player and the issuer of the ticket. Ask the player you know whether that was them.
+- **Within one instance of RPCN an online ID belongs to one person.** So the name in a genuine ticket of it is not one
+  that a second player there could have registered. Another instance, or Sony, can have the same name.
 - **One account has one player.** With `player.psn_account_not_bound` the account is another player's, whose
   number the log tells. That happens when somebody changes their online ID, or uses two. Under the first
   name they can still play. The same event comes for a ticket with the account number 0, and for a name that

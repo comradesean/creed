@@ -50,7 +50,11 @@ A test finds recordings in `ref\captures`, or in the folder that the environment
 
 Keep a recording that shows something new: copy it to `ref\captures`. They are the regression corpus,
 which the tests replay against the server. That is what stops a later change from silently breaking
-the handshake. The server removes old run folders by itself ([Logging](logging.md)).
+the handshake.
+
+**The server never removes a run with a recording.** It deletes the logs of old runs by itself, but such a
+folder stays whole ([Logging](logging.md#what-is-deleted-and-what-is-kept)). Its file holds passwords and
+tickets, so delete the folder by hand when you no longer need it.
 
 A record is written as soon as its datagram comes or goes. So a recording stays readable up to its
 last complete record even if the emulator or the server is killed.

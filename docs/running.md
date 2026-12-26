@@ -30,8 +30,9 @@ A window opens, and the line in it ends with the name of the folder and `>`. Typ
 Enter.
 
 - **`The module '.venv' could not be loaded`** means that the window is in another folder. Do 1 and 2 again. If the
-  folder is right, the server is not installed yet: see "The Python package" in the
-  [README](../README.md#the-python-package).
+  folder is right, the server is not installed yet. The first two commands under "Start it" in the
+  [README](../README.md#start-it) install it. They need Python 3.12 or newer and the internet. Then go on with
+  [Before the first start](#before-the-first-start) here.
 - **Some texts of the server name a command that begins with `python -m acb`.** Always type
   `.venv\Scripts\python -m acb` instead. Without `.venv\Scripts\` you get `No module named acb`.
 

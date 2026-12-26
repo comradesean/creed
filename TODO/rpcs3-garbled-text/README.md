@@ -26,7 +26,7 @@ So the fault is in how RPCS3 copies images on the graphics card. The overlay's p
 ## What is only suspected
 
 - The text was clean with builds of August 2026, 0.0.42-19734 to 0.0.42-19838, as far as we remember. This was not tested again: RPCN refuses builds from before 2026-10-20, when its protocol went from 32 to 34.
-- The fault may have come with <https://github.com/RPCS3/rpcs3/pull/19013>, "rsx: Rework blit engine texture cache operations", merged on 2026-08-28.
+- The fault may have come with <https://github.com/RPCS3/rpcs3/pull/19013>, "rsx: Rework blit engine texture cache operations", merged on 2026-08-28. That change broke the graphics of other games.
 
 ## For the report
 

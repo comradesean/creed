@@ -25,7 +25,7 @@ _HISTORIES = (
     "research/notes/open-questions.md",
     "tests/fixtures/uplay_menu.md",
 )
-_GO_PATH = re.compile(r"(?<![\w/.-])(?:\.{1,2}/)*(?:internal|cmd)/\w[\w./-]*")
+_GO_PATH = re.compile(r"(?<![\w/\\.-])(?:\.{1,2}[/\\])*(?:internal|cmd)[/\\][\w./\\-]*")
 _GO_NOTE = (
     "Paths under `internal` and `cmd` are those of the Go server. Once it is removed, they are in "
     "the tag `go-final`."
@@ -33,7 +33,11 @@ _GO_NOTE = (
 
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
 _CODE = re.compile(r"(?<!`)(`+)(?!`)((?:(?!\n\s*\n).)+?)(?<!`)\1(?!`)", re.DOTALL)
-_INLINE = re.compile(r"\]\(\s*(<[^>\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:\s+\"[^\"]*\")?\s*\)")
+_INLINE = re.compile(
+    r"\]\(\s*(<[^>\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)"
+)
+_TAG = re.compile(r"<(?:a|img)\s[^>]*?\b(?:href|src)\s*=\s*(\"[^\"]*\"|'[^']*')", re.IGNORECASE)
+_LINES = re.compile(r"L([1-9]\d*)(?:-L([1-9]\d*))?")
 _DEFINITION = re.compile(r"^ {0,3}\[([^\]\n]+)\]:\s*(\S+)", re.MULTILINE)
 _REFERENCE = re.compile(r"\]\[([^\]\n]+)\]")
 _ELSEWHERE = re.compile(r"[a-z][a-z0-9+.-]*:|//", re.IGNORECASE)
@@ -92,6 +96,8 @@ def _targets(text: str) -> Iterator[str]:
     prose = _CODE.sub("code", _without_fences(text))
     for link in _INLINE.finditer(prose):
         yield link[1].strip("<>")
+    for tag in _TAG.finditer(prose):
+        yield tag[1][1:-1]
     defined = {name.lower(): target for name, target in _DEFINITION.findall(prose)}
     yield from defined.values()
     for reference in _REFERENCE.finditer(prose):
@@ -145,6 +151,9 @@ def _mistake(document: str, target: str) -> str | None:
         return "leads to no file that git tracks"
     if name.split("/")[0] in ("internal", "cmd"):
         return "leads to the Go server, which will be removed"
+    if not name.endswith(".md") and name in _tracked() and (lines := _LINES.fullmatch(anchor)):
+        there = int(lines[2] or lines[1]) <= len(_text(name).splitlines())
+        return None if there else "leads to no line"
     if anchor and not (name.endswith(".md") and unquote(anchor) in _anchors(_text(name))):
         return "leads to no heading"
     return None
@@ -210,8 +219,28 @@ def test_the_links_of_a_text_are_found() -> None:
     text = (
         '[a](b.md) ![c](d.png "title") [`e`](<f g.md#h>)\n[over two\nlines](i.md) `[no](x.md)`\n'
         "\n```\n[no](x.md)\n```\n[j][k] [l][m]\n\n[k]: n.md\n"
+        "[o](p.md 'title') <a href=\"q.md\">q</a> <img alt='' src='r.png'>\n"
     )
-    assert list(_targets(text)) == ["b.md", "d.png", "f g.md#h", "i.md", "n.md", "[m]"]
+    assert list(_targets(text)) == [
+        *("b.md", "d.png", "f g.md#h", "i.md", "p.md"),
+        *("q.md", "r.png", "n.md", "[m]"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "path"),
+    [
+        ("see `internal/rmc/x.go`", "internal/rmc/x.go"),
+        ("see `internal\\rmc`", "internal\\rmc"),
+        ("all of `internal/`", "internal/"),
+        ("../cmd/tools", "../cmd/tools"),
+        ("the tables `internal` and `cmd`", None),
+        ("src/internal/x", None),
+    ],
+)
+def test_a_path_of_the_go_server_is_seen(text: str, path: str | None) -> None:
+    found = _GO_PATH.search(text)
+    assert (found[0] if found else None) == path
 
 
 @pytest.mark.parametrize(
@@ -222,6 +251,10 @@ def test_the_links_of_a_text_are_found() -> None:
         ("#status", None),
         ("protocol", None),
         ("../README.md", None),
+        ("../src/acb/docs.py#L10", None),
+        ("../src/acb/docs.py#L10-L12", None),
+        ("../src/acb/docs.py#L99999", "leads to no line"),
+        ("../src/acb/docs.py#main", "leads to no heading"),
         ("#no-such-heading", "leads to no heading"),
         ("no-such-file.md", "leads to no file that git tracks"),
         ("../../elsewhere.md", "leads out of the repository"),

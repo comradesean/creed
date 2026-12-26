@@ -1006,7 +1006,8 @@ The event is `player.offline`. It is a warning with the sessions that ended and 
 because then they did not say goodbye.
 
 A player who *reconnected* is not taken out by the old connection going silent: the registration is the new one's by
-then. But a new registration is a new game, so it ends what the player was in before.
+then. But a new registration is a new game, so it takes the player out of what they were in before. A session with
+others in it goes on, or waits for a new host as above.
 
 ### Invitations — SendInvitation, GetInvitationsReceived, AcceptInvitation
 

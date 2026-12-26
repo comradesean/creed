@@ -1007,7 +1007,8 @@ Per field:
   Sending `2` is harmless and so, on this evidence, is sending anything else.
 - **date of birth** — read as eight raw bytes at `0x13eb2bc` and copied verbatim into the member by
   `0x1420a3c`. Nothing decomposes it. **There is no age gate.** The Go server sent an
-  arbitrary 2001-09-27, and this one sends the date the player typed, or 0.
+  arbitrary 2001-09-27, and this one sends the date of the account: what the game sent
+  when it was made, or 1 January 1980 if that was no date. For a player without an account it sends 0.
 - **account identifier** — read by the generic string reader at `0x13eb24c`. No GUID parse, no
   length check, no character validation, and the member is never read again. The synthesised GUID
   shape is not required by this build.
@@ -1308,7 +1309,7 @@ the search.
 | Station URL parameters | login reply and `Secure.RegisterEx` | What `CID`, `PID`, `sid`, `stream` and `type` mean. We send `type=2` in one place and `type=3` in another, and `sid=1` against `sid=15`, for no recorded reason. Are there parameters the client reads that we omit? This matters for NAT traversal. |
 | ~~`SceNpId` tail~~ | `messages/sony_np.py` | Resolved 2026-08-22 against Sony's own struct layout via RPCS3's reconstruction — see "`SceNpId` tail" above. Still nothing in *this game's* binary was found reading `padding`/`unknown_opt`/`reserved` individually; that half of the question stands. |
 | ~~Game storage file size~~ | `services/settings.py` | Closed 2026-08-25: the advertised length is computed, not constant, and the fallback is now zero rather than an invented 58484 -- zero being what `GetItem` actually delivers for an item the store does not have. The listing carries the real length of the archive served, and 0 for a file the server does not have. The overflow question is unreachable rather than open, and the transfer was exercised with the Go server -- three archives of 58484, 1160 and 40 bytes drew three distinct outcomes from the retail client. |
-| ~~The received PSN ticket~~ | `formats/npticket.py` | Answered: beside the online ID the ticket carries the number of the PSN account, and `services.ticket_trust` uses it, see [`authentication.md`](authentication.md). The question came from the Go server, whose principal IDs were a CRC-32 of the account name and could collide. The Python server gives out principal IDs and stores them. |
+| ~~The received PSN ticket~~ | `formats/npticket.py` | Answered: beside the online ID the ticket carries the number of the PSN account, and `server.ticket_trust` uses it, see [`authentication.md`](authentication.md). The question came from the Go server, whose principal IDs were a CRC-32 of the account name and could collide. The Python server gives out principal IDs and stores them. |
 | `Login` vs `LoginEx` | `messages/authentication.py` | Which this build calls, on which virtual port, and what the custom data actually holds. |
 | The settings archive | `formats/settings_archive.py`, `runtime/assets/gamesettings` | The largest blob we send. Separately scoped; see [`game-data.md`](game-data.md). |
 
