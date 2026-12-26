@@ -770,18 +770,18 @@ def test_a_grant_waits_while_the_server_makes_an_account(
     """Which it does in one transaction, hash and all."""
     hash_password = passwords.hash_password
     hashing = threading.Event()
-    times: dict[str, float] = {}
+    order: list[str] = []  # as two readings of a clock can be equal
 
     def slowly(password: str) -> str:
         hashing.set()
         time.sleep(1.5)  # more than the server itself would wait
-        times["hashed"] = time.monotonic()
+        order.append("hashed")
         return hash_password(password)
 
     def grant() -> None:
         assert hashing.wait(10)
         served.run("grant", "privilege", FIRST, "1000")
-        times["granted"] = time.monotonic()
+        order.append("granted")
 
     async def test(server: App) -> None:
         async with signed_in(server, THIRD) as player:
@@ -799,7 +799,7 @@ def test_a_grant_waits_while_the_server_makes_an_account(
 
     monkeypatch.setattr("acb.storage.accounts.hash_password", slowly)
     run_server(served, test)
-    assert times["hashed"] < times["granted"]
+    assert order == ["hashed", "granted"]
     assert served.look(lambda each: each.players.privileges(65536)) == [1000]
     assert served.look(lambda each: each.accounts.by_username(THIRD)) is not None
 

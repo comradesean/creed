@@ -79,7 +79,7 @@ def test_close_ends_every_wait_and_nothing_runs_after_it() -> None:
     done: list[bool] = []
     refused: list[bool] = []
     loop = asyncio.new_event_loop()  # which does not run yet
-    on_loop = OnLoop(loop)
+    on_loop = OnLoop(loop, wait=60)
     threads = [threading.Thread(target=call) for _ in range(5)]
     for thread in threads:
         thread.start()
@@ -89,9 +89,9 @@ def test_close_ends_every_wait_and_nothing_runs_after_it() -> None:
     start = time.perf_counter()
     on_loop.close()
     for thread in threads:
-        thread.join(5)
+        thread.join(30)
     call()
-    assert time.perf_counter() - start < 1
+    assert time.perf_counter() - start < 30  # none waited for its time to end
     loop.run_until_complete(asyncio.sleep(0.01))
     loop.close()
     assert (done, len(refused)) == ([], 6)
