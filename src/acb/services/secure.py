@@ -7,7 +7,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from acb.formats.npticket import BadTicket, NpTicket, Signature, TicketChecker, Trust
-from acb.game import Departure, Matchmaking, OnlinePlayer, addresses_fit
+from acb.game import Departure, Matchmaking, OnlinePlayer, too_much_in
 from acb.log import EventLog, LimitByAddress, Who, address_text
 from acb.messages import Url
 from acb.messages.secure import Register, RegisterEx, RegisterExReply, RegisterReply
@@ -244,16 +244,16 @@ class SecureService(Service):
 
     def _registered[R: RegisterReply](self, request: Register, caller: Caller, reply: type[R]) -> R:
         events: _Events = []
-        fits = addresses_fit(request.urls)
-        proven = fits and self._proves(request, caller, events)
+        too_much = too_much_in(request.urls)
+        proven = not too_much and self._proves(request, caller, events)
         # Before anything changes: the player may be online on another connection.
-        refused = not fits or (self._checker.trust is Trust.ENFORCE and not proven)
+        refused = bool(too_much) or (self._checker.trust is Trust.ENFORCE and not proven)
         logged = not refused or self._refusal_events.allows(caller.address[0], time.monotonic())
         if logged:
             for log in events:
                 log()
         if refused:
-            raise CallRefused(ACCESS_DENIED, logged=logged)
+            raise CallRefused(ACCESS_DENIED, logged=logged, reason=too_much)
         # The address may have started another version of the game.
         caller.session.build = None
         # Never 0: it becomes the client's RVCID, and at 0 it does not attempt NAT traversal.

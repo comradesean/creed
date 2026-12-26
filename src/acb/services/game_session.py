@@ -15,7 +15,7 @@ from acb.game import (
     TooManyPlayers,
     TooManyProperties,
     UnknownSession,
-    addresses_fit,
+    too_much_in,
 )
 from acb.log import EventLog
 from acb.messages import Moment, Url
@@ -191,8 +191,8 @@ class GameSessionService(Service):
 
     @handles(RegisterUrls)
     def publish(self, request: RegisterUrls, caller: Caller) -> RegisterUrlsReply:
-        if not addresses_fit(request.urls):
-            raise CallRefused(ACCESS_DENIED)
+        if reason := too_much_in(request.urls):
+            raise CallRefused(ACCESS_DENIED, reason=reason)
         own = self._own_urls.of(request.urls, caller, RegisterUrls.__name__)
         urls = [self._correct_port(url) for url in own]
         if self._sessions.publish(caller.principal, urls) is None:

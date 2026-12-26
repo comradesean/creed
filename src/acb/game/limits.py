@@ -35,9 +35,15 @@ LONGEST_WAIT = 300.0
 MOST_WAITING = 512
 
 
-def addresses_fit(urls: Collection[Url]) -> bool:
-    """Whether a player may have these addresses."""
-    if len(urls) > MOST_URLS or sum(len(url.params) for url in urls) > MOST_PARAMETERS:
-        return False
+def too_much_in(urls: Collection[Url]) -> str:
+    """Why a player may not have these addresses, for the log. Empty if they fit."""
+    if len(urls) > MOST_URLS:
+        return f"{len(urls)} addresses, at most {MOST_URLS}"
+    parameters = sum(len(url.params) for url in urls)
+    if parameters > MOST_PARAMETERS:
+        return f"{parameters} parameters of addresses, at most {MOST_PARAMETERS}"
     texts = [text for url in urls for each in url.params.items() for text in each]
-    return sum(map(len, texts)) + sum(len(url.scheme) for url in urls) <= MOST_CHARACTERS
+    characters = sum(map(len, texts)) + sum(len(url.scheme) for url in urls)
+    if characters > MOST_CHARACTERS:
+        return f"{characters} characters of addresses, at most {MOST_CHARACTERS}"
+    return ""

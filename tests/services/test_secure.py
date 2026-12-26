@@ -608,20 +608,27 @@ def test_who_came_first_under_the_name_can_be_released(server: Server) -> None:
 
 
 @pytest.mark.parametrize(
-    "urls",
+    ("urls", "reason"),
     [
-        [Url("prudp", {})] * 65,
-        [Url("prudp", {str(number): "" for number in range(129)})],
-        [Url("prudp", {"x": "a" * 4096})],
+        ([Url("prudp", {})] * 65, "65 addresses, at most 64"),
+        (
+            [Url("prudp", {str(number): "" for number in range(129)})],
+            "129 parameters of addresses, at most 128",
+        ),
+        ([Url("prudp", {"x": "a" * 4096})], "4102 characters of addresses, at most 4096"),
     ],
     ids=["addresses", "parameters", "characters"],
 )
-def test_too_many_urls_bind_and_vouch_for_nobody(server: Server, urls: list[Url]) -> None:
+def test_too_many_urls_bind_and_vouch_for_nobody(
+    server: Server, urls: list[Url], reason: str, caplog: pytest.LogCaptureFixture
+) -> None:
     client = Client(server, NAME)
     login = AnyValue("SonyNPTicket", rpcn_ticket(RPCN))
     assert client.is_refused(RegisterEx(urls=urls, login_data=login))
     assert not client.caller.vouched
     assert server.bound is None
+    [event] = caught(caplog, "call.refused")
+    assert event.fields["reason"] == reason
 
 
 def test_the_player_who_is_online_stays_so_when_a_forger_registers(server: Server) -> None:

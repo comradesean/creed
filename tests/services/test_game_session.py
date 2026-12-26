@@ -251,15 +251,23 @@ def test_too_many_addresses_are_refused(lobby: Lobby) -> None:
 
 
 @pytest.mark.parametrize(
-    ("fits", "more"),
+    ("fits", "more", "reason"),
     [
-        ({str(number): "" for number in range(128)}, {"PID": "1"}),
-        ({"x": "a" * 4090}, {"y": ""}),
+        (
+            {str(number): "" for number in range(128)},
+            {"PID": "1"},
+            "129 parameters of addresses, at most 128",
+        ),
+        ({"x": "a" * 4090}, {"y": ""}, "4102 characters of addresses, at most 4096"),
     ],
     ids=["parameters", "characters"],
 )
 def test_addresses_with_too_much_in_them_are_refused(
-    lobby: Lobby, fits: dict[str, str], more: dict[str, str]
+    lobby: Lobby,
+    fits: dict[str, str],
+    more: dict[str, str],
+    reason: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """One request with thousands of empty parameters took 600 KB for as long as its player was
     online."""
@@ -267,6 +275,8 @@ def test_addresses_with_too_much_in_them_are_refused(
     large = Url("prudp", fits)
     lobby.host.ask(RegisterUrls(urls=[large]), RegisterUrlsReply)
     assert lobby.host.refusal(RegisterUrls(urls=[large, Url("prudp", more)])) == DENIED
+    [event] = caught(caplog, "call.refused")
+    assert event.fields["reason"] == reason
     [session] = lobby.matchmaking.sessions
     assert session.urls == [large]
 

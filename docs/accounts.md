@@ -369,7 +369,8 @@ reads the field.
 
 1. **A `0x1D` call must not be answered with an error, except to refuse a sign-in.** Method 4's reply is
    empty, so its refusal is the error `0x80090004` ([port note](../research/notes/2026-12-24-message-port.md), "The account calls"). For the others an
-   error kills the client's sequencer, so `if_unreadable` has a reply for each, and that error for method 4. `if_handler_fails` has the same replies. Every method answers with a well-formed
+   error kills the client's sequencer, so `if_unreadable` has a reply for each, and that error for method 4. `if_handler_fails` has the same replies for all but
+   method 4, which gets the usual error then. Every method answers with a well-formed
    body, including on failure — and a failure reply still writes a complete, zeroed `ACCOUNT` before
    the problems list, because the client decodes the structure before it reaches them.
 2. **An empty list is safe; an empty string is not.** A count of zero is just a count. Three

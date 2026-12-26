@@ -82,14 +82,16 @@ type _Handler[T] = Callable[[Any, T, Caller], Reply | Later[Any]]
 
 class CallRefused(Exception):
     """Raised by a handler to answer with an error. Without `logged` the refusal leaves no event,
-    for a handler that limits them."""
+    for a handler that limits them. The `reason` is for the log, where the code does not tell it. It
+    must not quote what was sent."""
 
-    def __init__(self, code: int, *, logged: bool = True) -> None:
+    def __init__(self, code: int, *, logged: bool = True, reason: str = "") -> None:
         if not is_error(code) or not 0 < code <= 0xFFFFFFFF:
             raise ValueError(f"{code:#x} is not an error code")
         super().__init__(f"{code:#010x}")
         self.code = code
         self.logged = logged
+        self.reason = reason
 
 
 class CallUnreadable(Exception):
@@ -388,7 +390,7 @@ class Dispatcher:
             return answer()
         except CallRefused as refusal:
             if refusal.logged and self._may_log(call.caller):
-                _log_refusal(call, refusal.code)
+                _log_refusal(call, refusal.code, refusal.reason)
             return _error(call.envelope, refusal.code)
         except Exception as error:  # noqa: BLE001 - whatever a handler raises
             call.outcome = Outcome.FAILED
@@ -730,8 +732,21 @@ def _log_answered(call: _Call, reply_size: int) -> None:
     )
 
 
-def _log_refusal(call: _Call, code: int) -> None:
+def _log_refusal(call: _Call, code: int, reason: str) -> None:
     envelope = call.envelope
+    if reason:
+        _log.warning(
+            "call.refused",
+            "{call} refused with {code:#010x}: {reason}",
+            who=call.caller.who,
+            call=_name(call.kind, envelope),
+            protocol=envelope.protocol,
+            method=envelope.method,
+            code=code,
+            size=len(envelope.body),
+            reason=reason,
+        )
+        return
     if call.left_over:
         body, body_cut = _body(envelope, logging.WARNING)
         _log.warning(
