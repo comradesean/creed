@@ -16,6 +16,9 @@ recorded calls or simulated players.
   the same word, but let in unchecked tickets of a real PlayStation, and players it did not know yet without a usable
   one. The new server can check those of a PlayStation once their key is found. Only simulated players have shown this.
 - A player who is not signed in can no longer change anything, and nobody can change a match they are not in.
+- Lost packets do less harm. A short reply that is lost is sent again, which the Go server did for long replies only. A
+  request that arrives twice is carried out once, so a match result cannot count twice. Parts of a long request may
+  arrive in any order.
 - When a host disappears, the others have five minutes to take the match over. The Go server ended the match,
   unless a handover had already begun.
 - Match search lists the fullest matches first. The Go server listed them in random order.
@@ -33,9 +36,11 @@ recorded calls or simulated players.
 - A new player starts with 1000 experience, not 0. `starting_xp = 0` in `acb.toml` brings the old value back.
 - The settings of `.env` are not read. What was changed there has to be written into `acb.toml` by hand.
 - Players' accounts arrive by `import-go` without their passwords. Each needs a new one.
+- `import-go` also takes over which PSN account a player belongs to. The Go server may have recorded somebody else's.
+  That player can then not get in with `ticket_trust = "enforce"` until the owner runs `accounts release`.
 - The game must be version 1.0 to get its settings file.
 - The overlay's files come from `python -m acb overlay build`. The Go server fetched what was missing from Ubisoft and
-  changed texts while it served them. The new server does neither.
+  changed one text while it served it. The new server does neither.
 - Each start deletes old event logs: the newest 30 runs keep theirs (`logging.keep_runs`), and so does every run with a
   traffic recording. The Go server deleted none.
 - If the statistics cannot be read, the game gets an error and not zeros.
@@ -89,9 +94,20 @@ These hold for every call and are not repeated in the rows.
 - **Limits.** The Python server refuses lists, texts and requests far larger than the game's own (requests above 16 KiB,
   before 1 MiB), and limits the connections and the time that one address may use.
 - **Broken requests and failures.** Each Python handler has a fixed reply for a request it cannot read and for a failing
-  database. It is mostly that of the Go server. Where it is not, the row says so.
-- **Transport.** No difference: both send a lost packet again every 300 ms, ten times, and space the parts of a long
-  reply by 2 ms. See [the measurements](2026-12-24-transport-measurements.md).
+  database. It is mostly that of the Go server. For a failing database the rows name the exceptions, but for these:
+  0x53.1 and 0x72.3 are now refused, where Go left the names out, and with `enforce` so is 0x0B.4, where Go let the
+  player in. For a request that cannot be read the exceptions are:
+  - 0x1F.2, 0x1F.8, 0x1F.9, 0x1F.10 and 0x6F.1, and 0x0A.2 and 0x0B.4 if only the part after the name or the addresses
+    is broken: Go answered as usual, now the call is refused with "access denied".
+  - 0x1D.5 to 0x1D.8, 0x23.1, 0x78.5, 0x78.7 and 0x78.9: Go answered with what it could read, now the reply is a fixed
+    one: a text or a code that says so, or an empty list.
+- **Transport.** The parts of a long reply are the same in both: 2 ms apart, and sent again every 300 ms, up to ten
+  times, until the game confirms them. The rest differs. See [the measurements](2026-12-24-transport-measurements.md).
+  - A reply that fits one packet: Go sent it once. Now it is sent again like the others.
+  - A new long reply: Go gave up what was still waiting to be confirmed. Now both are sent to the end.
+  - A request that arrives again: Go carried it out again, so a repeated 0x6C.2 added its experience twice. Now it is
+    carried out once, and its reply is sent again if that is needed.
+  - Parts of a long request in the wrong order: Go gave the request up. Now the server waits for the missing ones.
 - **Tickets of our own server.** The Go server kept its key in the database, so a ticket outlived a restart. The Python
   server keeps it in memory.
 
@@ -106,7 +122,7 @@ These hold for every call and are not repeated in the rows.
 | 0x0A.2 LoginEx | **different** | As Login | simulated: `test_menu.py` |
 | 0x0A.3 RequestTicket | **different** | The same reply. The ticket ends with the server, see above | captured; `test_menu.py` |
 | 0x0B.1 Secure Register | **different** | The same rule for the public address. The connection number is random each time, where Go kept one for each address | simulated: `test_menu.py` |
-| 0x0B.4 Secure RegisterEx | **different** | As Register. With `log` and `enforce` the PSN ticket is checked by title, age and signature. Go checked the signature only, and with `enforce` it still let in a ticket of a real PlayStation unchecked, and a player who was not bound yet without a usable ticket. Go bound a player to the PSN account of the first ticket with its name, also with `off`; now only a valid ticket binds, and `off` binds nobody. An address that names another player is corrected to the caller | captured; `test_secure.py`, `test_own_urls.py` |
+| 0x0B.4 Secure RegisterEx | **different** | As Register. With `log` and `enforce` the PSN ticket is checked by title, age and signature. Go checked the signature only, and with `enforce` it still let in a ticket of a real PlayStation unchecked, and a player who was not bound yet without a usable ticket. With `off`, its default, and `log`, Go recorded the PSN account of each ticket with the player's name, so the last one counted, whoever sent it; only `enforce` kept the first. Now only a valid ticket binds, the first one stays, and `off` binds nobody. `import-go` takes over what Go recorded, as an account of RPCN. If that was somebody else's, `off` does not look at it, `log` lets the player in with the warning `player.psn_account_differs`, and `enforce` refuses the player until `accounts release` ends the binding. An address that names another player is corrected to the caller | captured; `test_secure.py`, `test_own_urls.py` |
 | 0x14.12 Friends GetDetailedList | **missing** | Go pretends: an empty list. No 1.0 program can send it ([call audit](2026-12-24-call-audit.md)) | not shown |
 | 0x14.13 Friends GetRelationships | **missing** | As 0x14.12 | not shown |
 | 0x17.3 Messaging GetMessagesHeaders | **missing** | Go pretends: an empty list. The 1.0 programs do not have this protocol at all | not shown |
@@ -123,7 +139,7 @@ These hold for every call and are not repeated in the rows.
 | 0x1D.9 GetCountryList | **the same** | Pretends: an empty list | simulated: `test_account.py` |
 | 0x1F.2 News GetChannelsByTypes | **the same** | Pretends: no channel | captured |
 | 0x1F.8 GetNewsHeaders | **different** | The same items. A news file that comes later is found without a restart. With an empty list, or no item that can be shown, Go did not start; now the server starts without news. If that happens while it runs, an empty list takes the news away in both, but with only unusable items the old news stay, where Go took them away. An item with a date to come appears on that date; in Go only after a restart or another change of the file | captured; `test_news.py` |
-| 0x1F.9 GetNewsMessages | **different** | As 0x1F.8. An item asked for twice is sent once. Both cut the list to what fits one packet | captured; `test_news.py` |
+| 0x1F.9 GetNewsMessages | **different** | As 0x1F.8. An item asked for twice is sent once. Both cut the list to what fits one packet. An item that is too long even alone was left out by Go, which went on with the next; now the list ends before it | captured; `test_news.py` |
 | 0x1F.10 GetNumberOfNews | **different** | As 0x1F.8 | captured; `test_news.py` |
 | 0x21.1 UbiNews GetNewsChannel | **the same** | One fixed channel | captured |
 | 0x23.1 GetPrivileges | **different** | The same numbers. The text beside each is another; nothing is known to show it | captured; Go values; `test_rewards.py` |
@@ -177,9 +193,12 @@ These hold for every call and are not repeated in the rows.
 ## 2. Web addresses
 
 What `uplayserver` answers: 5 kinds of address, and 25 calls of the profile service. `REST` stands for
-`/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/XML`. The Python server answers every call of it
-that is **dropped** here with 404 and a body that the overlay reads as an error. Why "never asked" holds for the
-overlay we serve: [uplay.md](../../docs/uplay.md) and the list of its services in
+`/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/XML`. The Python server answers a call of it that is
+**dropped** here with 404 and a body that the overlay reads as an error. The exception is a GET with four parts after
+`REST`, the first of them the player: it has the form of the menu, and gets the menu with status 200. That holds for
+`Actions/Completed/Count` and `Rewards/Purchased/Count`, and for `Accounts/Balance`, `Accounts/Id`,
+`Actions/Completed` and `Rewards/Purchased` if one more part follows, such as a language. Why "never asked" holds for
+the overlay we serve: [uplay.md](../../docs/uplay.md) and the list of its services in
 [mainfeu-map.md](../../docs/mainfeu-map.md).
 
 | Address | Kind | How, and why | Shown by |
@@ -194,8 +213,8 @@ overlay we serve: [uplay.md](../../docs/uplay.md) and the list of its services i
 | `REST/GetSecureURL` | **the same** | Sends the address back | simulated: `tests/web/test_overlay_api.py` |
 | `REST/getHelpSections/...` | **the same** | Pretends: no help | simulated: `tests/web/test_overlay_api.py` |
 | `POST REST/{user}/Rewards/{platform}`, a purchase | **different** | The same price and charge, once. Only XML and only PS3, where Go took other forms too. A refusal has a body that says why | simulated; Go did it with the real overlay |
-| `POST REST/{user}/Profile` | **different** | The quote and the avatar. Both store the form in one step and leave out fields they do not know. Now only these two fields are taken here, and the avatar is checked. Go also took those of `UserInfos` here, even an e-mail address with credential edits off. The limit of 25 characters for the quote counts what the player typed; Go counted the escaped text, where a space is three | simulated; Go did it with the real overlay |
-| `POST REST/{user}/UserInfos` | **different** | Names, birthday, gender, the two ticks, e-mail and password. Both leave out fields they do not know and dates or ticks they cannot read, and store the rest. Go stored a new password first and by itself, so it stayed changed if the e-mail was then refused; now all is stored in one step. Names, gender and e-mail are checked, and a password must not hold the name. E-mail and password of a locked account cannot be changed. Go checked an old password if one was sent; now it is ignored, as the overlay sends none | simulated |
+| `POST REST/{user}/Profile` | **different** | The quote and the avatar. Both store the form in one step and leave out fields they do not know. Now only these two fields are taken here, and the avatar is checked. Go also took those of `UserInfos` here but for the password, even an e-mail address with credential edits off, and a time zone, which is left out now. The limit of 25 characters for the quote counts what the player typed; Go counted the escaped text, where a space is three | simulated; Go did it with the real overlay |
+| `POST REST/{user}/UserInfos` | **different** | Names, birthday, gender, the two ticks, e-mail and password. Both leave out fields they do not know and dates or ticks they cannot read, and store the rest. Go stored a new password first and by itself, so it stayed changed if the e-mail was then refused; now all is stored in one step. Go also stored a time zone, which is left out now. Names, gender and e-mail are checked, and a password must not hold the name. E-mail and password of a locked account cannot be changed. Go checked an old password if one was sent; now it is ignored, as the overlay sends none | simulated |
 | `GET REST/{user}` | **dropped** | Never asked by the overlay we serve, only by the older one on the disc | not shown |
 | `GET REST/{user}/Profile`, `.../UserInfos` | **dropped** | As above | not shown |
 | `GET REST/{user}/ProfileFields` | **dropped** | As above. Go only pretended | not shown |
@@ -209,11 +228,11 @@ overlay we serve: [uplay.md](../../docs/uplay.md) and the list of its services i
 | `REST/{user}/Actions` | **dropped** | As above. The menu has the actions | not shown |
 | `REST/{user}/Actions/Completed` | **dropped** | As above | not shown |
 | `REST/{user}/Actions/Count` | **dropped** | As above | not shown |
-| `REST/{user}/Actions/Completed/Count` | **dropped** | As above | not shown |
+| `REST/{user}/Actions/Completed/Count` | **dropped** | As above. Gets the menu now, not 404 | not shown |
 | `REST/{user}/Rewards` | **dropped** | As above. The menu has the rewards | not shown |
 | `REST/{user}/Rewards/Purchased` | **dropped** | As above | not shown |
 | `REST/{user}/Rewards/Count` | **dropped** | As above | not shown |
-| `REST/{user}/Rewards/Purchased/Count` | **dropped** | As above | not shown |
+| `REST/{user}/Rewards/Purchased/Count` | **dropped** | As above. Gets the menu now, not 404 | not shown |
 
 ## 3. Settings
 
