@@ -42,7 +42,7 @@ from acb.prudp import Flag, Packet, PacketType, VPort, checksum, split, unseal
 from acb.rmc import ErrorEnvelope, ReplyEnvelope, RequestEnvelope, decode_envelope
 from acb.wire import DecodeError
 
-_MAX_MESSAGE = 1 << 20  # as internal/gateway/reassemble.go; our longest is half of it
+_MAX_MESSAGE = 1 << 20  # as the Go server's reassemble.go; our longest is half of it
 
 Envelope = RequestEnvelope | ReplyEnvelope | ErrorEnvelope
 

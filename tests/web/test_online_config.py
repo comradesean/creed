@@ -14,7 +14,7 @@ MULTIPLAYER = "1ebebc7e4d514f60a3f15f90029adf1e"
 SINGLE_PLAYER = "d2f9d73de80e4e10971ff979e9d25649"
 TICKET = "aW52ZW50ZWQgdGlja2V0"
 
-#: The names, order and values of `entries("")` in internal/onlineconfig/service.go.
+#: The names, order and values of `entries("")` in the Go server's service.go of onlineconfig.
 BODY = (
     b'[{"Name":"SandboxUrlPS3","Values":["prudp:/address=192.0.2.10;port=21030"]},'
     b'{"Name":"TrackingSandboxURLPS3","Values":["prudp:/address=192.0.2.10;port=21030"]},'

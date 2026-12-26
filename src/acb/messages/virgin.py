@@ -8,7 +8,7 @@ the names come from acb-docs. The layout rests on logged bodies; no capture hold
 from acb.rmc import Protocol, Reply, Request
 from acb.wire import I8, I32, U32, U64, Bool, DateTime
 
-_LOGGED = "logged bodies of 01.05, internal/services/testdata/virgin_bodies.hex"
+_LOGGED = "logged bodies of 01.05, Go server, virgin_bodies.hex"
 
 
 class SendInformation(Request, protocol=Protocol.VIRGIN, method=1):

@@ -1,4 +1,4 @@
-"""Protocol numbers, from internal/rmc/protocol.go.
+"""Protocol numbers, from the Go server's protocol.go.
 
 0x7A is left out, as no program has it, and so is 0x32: EBOOT registers it (0x75c730) and
 sends nothing on it. "mp" is the 1.0 multiplayer program, EBOOT the single-player one, which

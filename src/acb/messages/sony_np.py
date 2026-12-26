@@ -12,7 +12,7 @@ from acb.wire import U32, Bytes, List, Map, QBuffer, Record
 
 _DDL = "DDL, docs/ddl/mp_scimitar_fin.ddl.md"
 # The client copies nine words from an identity and never looks at its length.
-_ID = "0x13d4d50 copies 36 bytes; internal/services/sonynp.go; no identity captured"
+_ID = "0x13d4d50 copies 36 bytes; Go server, sonynp.go; no identity captured"
 
 
 class SceNpId(Record):

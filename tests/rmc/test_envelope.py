@@ -1,4 +1,4 @@
-"""The call envelope, ported from internal/rmc/message_test.go."""
+"""The call envelope, ported from the Go server's message_test.go."""
 
 import dataclasses
 import struct

@@ -45,7 +45,7 @@ def colliding_triples() -> bytes:
 # `tail` starts with bytes that hash to 0, as the last two bytes of a chunk do.
 _TAIL = bytes((74, 28, 7))
 
-# Inputs that reach the compressor's limits, with the SHA-1 of what `internal/scimitar` packs.
+# Inputs that reach the compressor's limits, with the SHA-1 of what the Go server's `scimitar` made.
 EDGES = {
     # The only long match lies behind more than 2048 positions with its hash.
     "chain": (

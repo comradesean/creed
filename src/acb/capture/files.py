@@ -1,4 +1,4 @@
-"""The .acbcap format that internal/gateway/capture.go writes.
+"""The .acbcap format, which the Go server's capture.go wrote too.
 
 The magic `ACBCAP01`, then one record per datagram, little endian:
 

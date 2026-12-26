@@ -9,7 +9,7 @@ from acb.formats.deflate import compress
 
 
 def lcg(size: int) -> bytes:
-    """The pseudo-random input of `internal/zlibexact/zlibexact_test.go`."""
+    """The pseudo-random input of the Go server's `zlibexact_test.go`."""
     state = 12345
     out = bytearray()
     for _ in range(size):
@@ -31,7 +31,7 @@ INPUTS = {
     "text": b"The quick brown fox jumps over the lazy dog. " * 2000,
 }
 
-# What stock C zlib produces, copied from `internal/zlibexact/zlibexact_test.go`.
+# What stock C zlib produces, copied from the Go server's `zlibexact_test.go`.
 HASHES = {
     "empty": {
         1: "1f1bd25b2b81dd5a4446ac2d4b872de1291b0913",
@@ -65,7 +65,7 @@ HASHES = {
     },
 }
 
-# Level 6 output of `internal/zlibexact` for `two_letter_text(size)`.
+# Level 6 output of the Go server's `zlibexact` for `two_letter_text(size)`.
 EDGE_HASHES = {
     1: "8f1e63171597fc9f8c9f7325a2c25adb7a61d3e6",
     2: "e4b167da950a5e22d19d001e86fd7cc11419f863",
@@ -87,8 +87,8 @@ EDGE_HASHES = {
     65536: "bd4758741543831f18cca02a4de6f3c044445f5d",
 }
 
-# Output of `internal/zlibexact` for 60,000 letters on which all nine levels differ, so that no
-# level can pass with the settings of another.
+# Output of the Go server's `zlibexact` for 60,000 letters on which all nine levels differ, so that
+# no level can pass with the settings of another.
 LETTERS = bytes(b"ab"[byte >> 7] for byte in lcg(60000))
 LEVEL_HASHES = {
     2: "2e088f3f2346fa2de9d49bd3abae02d1fbcff41f",

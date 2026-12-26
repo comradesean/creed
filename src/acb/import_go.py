@@ -5,7 +5,7 @@ only the copy is opened: SQLite can change a file and those beside it even to re
 database has another name until it is complete, so that a half-filled one is never taken for it.
 Whatever is not as expected stops the import, with nothing written.
 
-`_TABLES` has every table that the Go server ever made (internal/store/store.go and its history).
+`_TABLES` has every table that the Go server ever made (its store.go and the history of that).
 """
 
 import hashlib
@@ -33,7 +33,7 @@ type _Tally = dict[int, tuple[int, ...]]
 
 # What SQLite puts beside a database. All of them together are its contents.
 _BESIDE = ("-wal", "-shm", "-journal")
-# The note of the entry that the old server made of a wallet (internal/store/ubiprogress.go).
+# The note of the entry that the old server made of a wallet (its ubiprogress.go).
 _CARRIED = "carried over from the console this account signed in from"
 _NAMED = 10  # how many rows of a player the message of a stop names at most
 _GUIDE = 'See "If the import stops" in docs/players-and-accounts.md'

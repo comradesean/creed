@@ -40,7 +40,7 @@ from acb.wire.fields import Field
 _ROOT = Path(__file__).parents[2]
 _DDL = "the DDL embedded in EBOOT.elf, docs/ddl/EBOOT.ddl.md"
 _STUB = "UPlayBrowser.ppu.elf 1.0 stub"
-_INVITATION = "internal/services/gamesession.go and ref/acb-rdv only"
+_INVITATION = "Go server, gamesession.go, and ref/acb-rdv only"
 _HANDLER = "the client's handler for calls of the server"
 _CHALLENGES = "the reply decoders, research/notes/2026-12-25-challenge-replies.md"
 _READ = "read from the 1.0 programs, research/notes/2026-12-24-call-audit.md"
@@ -151,7 +151,7 @@ def test_send_information_is_not_a_call_of_1_0() -> None:
 
 
 def test_logged_virgin_reports_replay() -> None:
-    """The bodies of internal/services/testdata, which hold numbers only."""
+    """The bodies of the Go server's testdata, which hold numbers only."""
     lines = (_ROOT / "tests" / "fixtures" / "virgin_bodies.hex").read_text().split()
     assert len(lines) == 19
     reports = [virgin.SendInformation.decode(bytes.fromhex(line)) for line in lines]

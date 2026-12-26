@@ -57,7 +57,7 @@ class RequestTicket(Request, protocol=Protocol.AUTHENTICATION, method=3):
 
 
 class RequestTicketReply(Reply, to=RequestTicket):
-    result = U32(evidence="capture 20260811-164152-auth; internal/services/authentication.go")
+    result = U32(evidence="capture 20260811-164152-auth; Go server, authentication.go")
     ticket = Buffer(evidence="capture 20260811-164152-auth; docs/authentication.md")
 
 

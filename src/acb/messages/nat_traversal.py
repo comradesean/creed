@@ -12,7 +12,7 @@ class RequestProbeInitiation(Request, protocol=Protocol.NAT_TRAVERSAL_RELAY, met
     #: The peers to be introduced to; their `PID` says who they are.
     target_urls = List(
         StationUrl,
-        evidence="capture 20260823-052809-rdv; internal/services/nattraversal.go",
+        evidence="capture 20260823-052809-rdv; Go server, nattraversal.go",
         meaning="hypothesis",
     )
 
@@ -26,7 +26,7 @@ class InitiateProbe(ServerRequest, protocol=Protocol.NAT_TRAVERSAL_RELAY, method
 
     #: The address of the peer that asked: what that peer registered with us.
     url = StationUrl(
-        evidence="capture 20260823-054755-rdv; cmd/acbserver/main.go",
+        evidence="capture 20260823-054755-rdv; Go server, main.go of acbserver",
         meaning="hypothesis",
     )
 

@@ -36,7 +36,7 @@ taken from wherever the reader is when the current one runs out.
             A distance of 0 ends the stream: the bytes 20 00.
 
 Which of the valid streams `pack` writes follows the game's own compressor choice for choice, as
-ported in `internal/scimitar/lzss_compress.go`, so that a rebuilt archive matches byte for byte.
+ported in the Go server's `lzss_compress.go`, so that a rebuilt archive matches byte for byte.
 """
 
 import struct

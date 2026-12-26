@@ -14,7 +14,7 @@ Everything is little endian. The reply bit shows in
 the game's dispatchers, which compare the method with 0x8001 for method 1 (0x78aec0 in
 title update 01.05).
 
-These also read live traffic, so decoding accepts what internal/rmc/message.go accepts:
+These also read live traffic, so decoding accepts what the Go server's message.go accepts:
 any success byte but 1 is an error, the reply bit need not be set, bytes after an error
 are ignored and a small protocol may use the 16-bit form. `encode` writes the usual form.
 

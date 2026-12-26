@@ -17,7 +17,7 @@ from acb.rmc import Protocol, Reply, Request
 from acb.wire import U8, U32, Bool, DateTime, List, Nested, Record, String
 
 _ELEMENT = "decoder 0x13ead98, in the loop at 0x13eb484; EBOOT 1.0 0x767bd8"
-_FORM = "internal/services/ubiaccount.go: a registration sent it as typed"
+_FORM = "Go server, ubiaccount.go: a registration sent it as typed"
 _BOXES = "docs/accounts.md: a box on the registration screen"
 _DECODER = "UPlayBrowser.ppu.elf 1.0 decoder 0x2ff9b4"
 _ACCOUNT_READER = "UPlayBrowser.ppu.elf 1.0 account reader 0x2fbbd4"
@@ -122,7 +122,7 @@ class GetTOSReply(Reply, to=GetTOS):
 
     locale_code = String(evidence=_DECODER, meaning="hypothesis")
     #: The one the screen shows.
-    content = String(evidence=f"{_DECODER}; seen on screen, internal/services/ubiaccount.go")
+    content = String(evidence=f"{_DECODER}; seen on screen, Go server, ubiaccount.go")
     storing_info_question = String(evidence=_DECODER, meaning="hypothesis")
 
 
@@ -139,12 +139,8 @@ class ValidateUsernameReply(Reply, to=ValidateUsername):
 class ValidatePassword(Request, protocol=Protocol.UBI_ACCOUNT_MANAGEMENT, method=7):
     """The password comes first, against what the names suggest (seen live)."""
 
-    password = String(
-        evidence="UPlayBrowser.ppu.elf 1.0 stub 0x2fd0a4; internal/services/ubiaccount.go"
-    )
-    username = String(
-        evidence="UPlayBrowser.ppu.elf 1.0 stub 0x2fd0a4; internal/services/ubiaccount.go"
-    )
+    password = String(evidence="UPlayBrowser.ppu.elf 1.0 stub 0x2fd0a4; Go server, ubiaccount.go")
+    username = String(evidence="UPlayBrowser.ppu.elf 1.0 stub 0x2fd0a4; Go server, ubiaccount.go")
 
 
 class ValidatePasswordReply(Reply, to=ValidatePassword):
@@ -152,9 +148,7 @@ class ValidatePasswordReply(Reply, to=ValidatePassword):
 
 
 class ValidateEmail(Request, protocol=Protocol.UBI_ACCOUNT_MANAGEMENT, method=8):
-    email = String(
-        evidence="UPlayBrowser.ppu.elf 1.0 stub 0x2fcc20; internal/services/ubiaccount.go"
-    )
+    email = String(evidence="UPlayBrowser.ppu.elf 1.0 stub 0x2fcc20; Go server, ubiaccount.go")
 
 
 class ValidateEmailReply(Reply, to=ValidateEmail):

@@ -11,7 +11,8 @@ How to read it:
   inferred, and `unknown` if it is not known.
 - **Evidence** says where the layout comes from. An address in a program of the game, a capture
   and a body that a server logged show what the game does. A file of our Go server or a document
-  shows only what was worked out, or what our server does. A docstring says which program an
+  shows only what was worked out, or what our server does. Once the Go server is removed, its files
+  are in the tag `go-final`. A docstring says which program an
   address belongs to where it is not the 1.0 multiplayer program.
 - The notes under a table are the remarks on its fields.
 - `String` is Latin-1 text behind a u16 length that counts its closing zero. `Buffer` and
@@ -57,7 +58,7 @@ client → server. The request is in our captures.
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `target_urls` | list of StationUrl | hypothesis | capture 20260823-052809-rdv; internal/services/nattraversal.go |
+| `target_urls` | list of StationUrl | hypothesis | capture 20260823-052809-rdv; Go server, nattraversal.go |
 
 - `target_urls`: The peers to be introduced to; their `PID` says who they are.
 
@@ -73,7 +74,7 @@ Sent by the server to each target, which answers with nothing.
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `url` | StationUrl | hypothesis | capture 20260823-054755-rdv; cmd/acbserver/main.go |
+| `url` | StationUrl | hypothesis | capture 20260823-054755-rdv; Go server, main.go of acbserver |
 
 - `url`: The address of the peer that asked: what that peer registered with us.
 
@@ -177,7 +178,7 @@ Reply: `RequestTicketReply`
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `result` | U32 | confirmed | capture 20260811-164152-auth; internal/services/authentication.go |
+| `result` | U32 | confirmed | capture 20260811-164152-auth; Go server, authentication.go |
 | `ticket` | Buffer | confirmed | capture 20260811-164152-auth; docs/authentication.md |
 
 ## SECURE (0x0b)
@@ -522,7 +523,7 @@ None of the three may be empty: three empty strings crashed a console.
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
 | `locale_code` | String | hypothesis | UPlayBrowser.ppu.elf 1.0 decoder 0x2ff9b4 |
-| `content` | String | confirmed | UPlayBrowser.ppu.elf 1.0 decoder 0x2ff9b4; seen on screen, internal/services/ubiaccount.go |
+| `content` | String | confirmed | UPlayBrowser.ppu.elf 1.0 decoder 0x2ff9b4; seen on screen, Go server, ubiaccount.go |
 | `storing_info_question` | String | hypothesis | UPlayBrowser.ppu.elf 1.0 decoder 0x2ff9b4 |
 
 - `content`: The one the screen shows.
@@ -552,8 +553,8 @@ The password comes first, against what the names suggest (seen live).
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `password` | String | confirmed | UPlayBrowser.ppu.elf 1.0 stub 0x2fd0a4; internal/services/ubiaccount.go |
-| `username` | String | confirmed | UPlayBrowser.ppu.elf 1.0 stub 0x2fd0a4; internal/services/ubiaccount.go |
+| `password` | String | confirmed | UPlayBrowser.ppu.elf 1.0 stub 0x2fd0a4; Go server, ubiaccount.go |
+| `username` | String | confirmed | UPlayBrowser.ppu.elf 1.0 stub 0x2fd0a4; Go server, ubiaccount.go |
 
 Reply: `ValidatePasswordReply`
 
@@ -567,7 +568,7 @@ client → server. No capture and no logged body: the layout rests on the eviden
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `email` | String | confirmed | UPlayBrowser.ppu.elf 1.0 stub 0x2fcc20; internal/services/ubiaccount.go |
+| `email` | String | confirmed | UPlayBrowser.ppu.elf 1.0 stub 0x2fcc20; Go server, ubiaccount.go |
 
 Reply: `ValidateEmailReply`
 
@@ -604,7 +605,7 @@ single-player program shows the same items. Captured replies are our own server'
 
 client → server. The request is in our captures.
 
-The client asks for maintenance notices here (internal/services/news.go), so a
+The client asks for maintenance notices here (Go server, news.go), so a
 channel in the reply would announce maintenance.
 
 | Field | Type | Meaning | Evidence |
@@ -717,7 +718,7 @@ and the gates of 1000-1008 read the local save file, not this reply.
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `privileges` | list of Privilege | confirmed | capture 20260811-190203-rdv; internal/services/privileges.go |
+| `privileges` | list of Privilege | confirmed | capture 20260811-190203-rdv; Go server, privileges.go |
 
 ### ActivateKey (0x23 method 2)
 
@@ -834,7 +835,7 @@ client → server. The request is in our captures.
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `locale_code` | String | confirmed | capture 20260811-171031-rdv; internal/services/lobby.go |
+| `locale_code` | String | confirmed | capture 20260811-171031-rdv; Go server, lobby.go |
 
 Reply: `SetLocaleCodeReply`
 
@@ -996,9 +997,9 @@ through PSN (`sceNpBasicSendMessageGui`, docs/services.md).
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `key` | SessionKey | hypothesis | internal/services/gamesession.go and ref/acb-rdv; never captured or logged |
-| `recipients` | list of U32 | hypothesis | internal/services/gamesession.go and ref/acb-rdv; never captured or logged |
-| `message` | String | hypothesis | internal/services/gamesession.go and ref/acb-rdv; never captured or logged |
+| `key` | SessionKey | hypothesis | Go server, gamesession.go, and ref/acb-rdv; never captured or logged |
+| `recipients` | list of U32 | hypothesis | Go server, gamesession.go, and ref/acb-rdv; never captured or logged |
+| `message` | String | hypothesis | Go server, gamesession.go, and ref/acb-rdv; never captured or logged |
 
 Reply: `SendInvitationReply`
 
@@ -1012,8 +1013,8 @@ Inferred, and neither 1.0 program holds a writer for it.
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `session_type` | U32 | hypothesis | internal/services/gamesession.go and ref/acb-rdv; never captured or logged |
-| `range` | ResultRange | hypothesis | internal/services/gamesession.go and ref/acb-rdv; never captured or logged |
+| `session_type` | U32 | hypothesis | Go server, gamesession.go, and ref/acb-rdv; never captured or logged |
+| `range` | ResultRange | hypothesis | Go server, gamesession.go, and ref/acb-rdv; never captured or logged |
 
 - `session_type`: 0 for any.
 
@@ -1021,7 +1022,7 @@ Reply: `GetInvitationsReceivedReply`
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `invitations` | list of Invitation | hypothesis | internal/services/gamesession.go and ref/acb-rdv; never captured or logged |
+| `invitations` | list of Invitation | hypothesis | Go server, gamesession.go, and ref/acb-rdv; never captured or logged |
 
 - `invitations`: Most recent first.
 
@@ -1033,7 +1034,7 @@ Inferred, and neither 1.0 program holds a writer for it.
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `invitation` | Invitation | hypothesis | internal/services/gamesession.go and ref/acb-rdv; never captured or logged |
+| `invitation` | Invitation | hypothesis | Go server, gamesession.go, and ref/acb-rdv; never captured or logged |
 
 Reply: `AcceptInvitationReply`
 
@@ -1518,8 +1519,8 @@ client → server. The request is in our captures.
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `session_type` | U32 | hypothesis | capture 20260823-051250-rdv; internal/services/contacts.go |
-| `names` | list of String | confirmed | capture 20260823-051250-rdv; internal/services/contacts.go |
+| `session_type` | U32 | hypothesis | capture 20260823-051250-rdv; Go server, contacts.go |
+| `names` | list of String | confirmed | capture 20260823-051250-rdv; Go server, contacts.go |
 
 - `session_type`: Presumably a `SessionKey.type_id`. Always 1.
 
@@ -2051,10 +2052,10 @@ A pending invitation, which `AcceptInvitation` sends back whole. Inferred.
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `key` | SessionKey | hypothesis | internal/services/gamesession.go and ref/acb-rdv; never captured or logged |
-| `sender_principal` | U32 | hypothesis | internal/services/gamesession.go and ref/acb-rdv; never captured or logged |
-| `message` | String | hypothesis | internal/services/gamesession.go and ref/acb-rdv; never captured or logged |
-| `created` | DateTime | hypothesis | internal/services/gamesession.go and ref/acb-rdv; never captured or logged |
+| `key` | SessionKey | hypothesis | Go server, gamesession.go, and ref/acb-rdv; never captured or logged |
+| `sender_principal` | U32 | hypothesis | Go server, gamesession.go, and ref/acb-rdv; never captured or logged |
+| `message` | String | hypothesis | Go server, gamesession.go, and ref/acb-rdv; never captured or logged |
+| `created` | DateTime | hypothesis | Go server, gamesession.go, and ref/acb-rdv; never captured or logged |
 
 - `created`: Orders the list; nothing else is known to read it.
 
@@ -2168,7 +2169,7 @@ the console on UbiAccountManagement method 5.
 - `id`: What `GetNewsMessages` asks by.
 - `recipient_id`: The request's `NewsRecipient`, sent back. Said to be matched on; no address is given.
 - `parent_id`: This name and the three like it are another project's (`UserMessage` of acb-docs).
-- `published`: Shown as the item's date (seen on console). The game is believed, not shown, to hide an item that it takes for not yet published. Our server's choice, so that clock skew cannot hide one (internal/services/news.go): an item without a date is backdated a day, and its news file refuses a future date.
+- `published`: Shown as the item's date (seen on console). The game is believed, not shown, to hide an item that it takes for not yet published. Our server's choice, so that clock skew cannot hide one (Go server, news.go): an item without a date is backdated a day, and its news file refuses a future date.
 - `text`: The line the player sees.
 - `publisher_name`: Read and never drawn by the title menu.
 - `link`: Opened by the menu's `LinkNewsItem` event.
@@ -2198,7 +2199,7 @@ the console on UbiAccountManagement method 5.
 - `id`: What `GetNewsMessages` asks by.
 - `recipient_id`: The request's `NewsRecipient`, sent back. Said to be matched on; no address is given.
 - `parent_id`: This name and the three like it are another project's (`UserMessage` of acb-docs).
-- `published`: Shown as the item's date (seen on console). The game is believed, not shown, to hide an item that it takes for not yet published. Our server's choice, so that clock skew cannot hide one (internal/services/news.go): an item without a date is backdated a day, and its news file refuses a future date.
+- `published`: Shown as the item's date (seen on console). The game is believed, not shown, to hide an item that it takes for not yet published. Our server's choice, so that clock skew cannot hide one (Go server, news.go): an item without a date is backdated a day, and its news file refuses a future date.
 - `text`: The line the player sees.
 - `publisher_name`: Read and never drawn by the title menu.
 - `link`: Opened by the menu's `LinkNewsItem` event.
@@ -2219,9 +2220,9 @@ Whom news is for. Every captured one is the channel's gathering, type 2.
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `key` | U32 | confirmed | capture 20260811-190203-rdv; internal/services/privileges.go |
-| `id` | U32 | confirmed | capture 20260811-190203-rdv; internal/services/privileges.go; KeyIDs at 0x2234b08 |
-| `description` | String | hypothesis | capture 20260811-190203-rdv; internal/services/privileges.go; nothing displays it |
+| `key` | U32 | confirmed | capture 20260811-190203-rdv; Go server, privileges.go |
+| `id` | U32 | confirmed | capture 20260811-190203-rdv; Go server, privileges.go; KeyIDs at 0x2234b08 |
+| `description` | String | hypothesis | capture 20260811-190203-rdv; Go server, privileges.go; nothing displays it |
 
 - `key`: The key of the collection; the same number as `id`.
 - `id`: A `PrivilegeKey`, or a number we have no name for.
@@ -2275,11 +2276,11 @@ The names are Sony's, by way of RPCS3; the game reads none of them one by one.
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `name` | Bytes[16] | hypothesis | 0x13d4d50 copies 36 bytes; internal/services/sonynp.go; no identity captured |
-| `terminator` | Bytes[1] | hypothesis | 0x13d4d50 copies 36 bytes; internal/services/sonynp.go; no identity captured |
-| `padding` | Bytes[3] | hypothesis | 0x13d4d50 copies 36 bytes; internal/services/sonynp.go; no identity captured |
-| `opt` | Bytes[8] | unknown | 0x13d4d50 copies 36 bytes; internal/services/sonynp.go; no identity captured |
-| `reserved` | Bytes[8] | unknown | 0x13d4d50 copies 36 bytes; internal/services/sonynp.go; no identity captured |
+| `name` | Bytes[16] | hypothesis | 0x13d4d50 copies 36 bytes; Go server, sonynp.go; no identity captured |
+| `terminator` | Bytes[1] | hypothesis | 0x13d4d50 copies 36 bytes; Go server, sonynp.go; no identity captured |
+| `padding` | Bytes[3] | hypothesis | 0x13d4d50 copies 36 bytes; Go server, sonynp.go; no identity captured |
+| `opt` | Bytes[8] | unknown | 0x13d4d50 copies 36 bytes; Go server, sonynp.go; no identity captured |
+| `reserved` | Bytes[8] | unknown | 0x13d4d50 copies 36 bytes; Go server, sonynp.go; no identity captured |
 
 - `name`: the online ID, zero padded
 - `opt`: Sony's `opt`. RPCS3 takes the second half for a platform type.
@@ -2454,10 +2455,10 @@ Decoded at 0x13eb1fc.
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
 | `account_id` | String | hypothesis | 0x13eb24c |
-| `username` | String | confirmed | 0x13eb264; internal/services/ubiaccount.go: a registration sent it as typed |
-| `password` | String | confirmed | 0x13eb27c; internal/services/ubiaccount.go: a registration sent it as typed |
+| `username` | String | confirmed | 0x13eb264; Go server, ubiaccount.go: a registration sent it as typed |
+| `password` | String | confirmed | 0x13eb27c; Go server, ubiaccount.go: a registration sent it as typed |
 | `status` | UbiAccountStatus | hypothesis | 0x13eb290, decoder 0x13ead10 |
-| `email` | String | confirmed | 0x13eb2a0; internal/services/ubiaccount.go: a registration sent it as typed |
+| `email` | String | confirmed | 0x13eb2a0; Go server, ubiaccount.go: a registration sent it as typed |
 | `date_of_birth` | DateTime | hypothesis | 0x13eb2bc |
 | `gender` | U32 | hypothesis | 0x13eb2f4 |
 | `country_code` | String | confirmed | 0x13eb308; two logged CreateAccount bodies |
@@ -2585,17 +2586,17 @@ with the same `pid` and `session_id`. Nothing in the game reads any of it back.
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
-| `pid` | U32 | confirmed | logged bodies of 01.05, internal/services/testdata/virgin_bodies.hex |
-| `session_id` | U64 | hypothesis | logged bodies of 01.05, internal/services/testdata/virgin_bodies.hex |
-| `begin` | DateTime | confirmed | logged bodies of 01.05, internal/services/testdata/virgin_bodies.hex |
-| `end` | DateTime | confirmed | logged bodies of 01.05, internal/services/testdata/virgin_bodies.hex |
-| `host` | Bool | confirmed | logged bodies of 01.05, internal/services/testdata/virgin_bodies.hex |
-| `has_quit` | Bool | hypothesis | logged bodies of 01.05, internal/services/testdata/virgin_bodies.hex |
-| `unique_player_max` | I32 | hypothesis | logged bodies of 01.05, internal/services/testdata/virgin_bodies.hex |
-| `game_mode` | I8 | unknown | logged bodies of 01.05, internal/services/testdata/virgin_bodies.hex |
-| `platform` | I8 | unknown | logged bodies of 01.05, internal/services/testdata/virgin_bodies.hex; always 0 |
-| `score` | I32 | hypothesis | logged bodies of 01.05, internal/services/testdata/virgin_bodies.hex |
-| `kill_number` | I32 | hypothesis | logged bodies of 01.05, internal/services/testdata/virgin_bodies.hex |
+| `pid` | U32 | confirmed | logged bodies of 01.05, Go server, virgin_bodies.hex |
+| `session_id` | U64 | hypothesis | logged bodies of 01.05, Go server, virgin_bodies.hex |
+| `begin` | DateTime | confirmed | logged bodies of 01.05, Go server, virgin_bodies.hex |
+| `end` | DateTime | confirmed | logged bodies of 01.05, Go server, virgin_bodies.hex |
+| `host` | Bool | confirmed | logged bodies of 01.05, Go server, virgin_bodies.hex |
+| `has_quit` | Bool | hypothesis | logged bodies of 01.05, Go server, virgin_bodies.hex |
+| `unique_player_max` | I32 | hypothesis | logged bodies of 01.05, Go server, virgin_bodies.hex |
+| `game_mode` | I8 | unknown | logged bodies of 01.05, Go server, virgin_bodies.hex |
+| `platform` | I8 | unknown | logged bodies of 01.05, Go server, virgin_bodies.hex; always 0 |
+| `score` | I32 | hypothesis | logged bodies of 01.05, Go server, virgin_bodies.hex |
+| `kill_number` | I32 | hypothesis | logged bodies of 01.05, Go server, virgin_bodies.hex |
 
 - `pid`: The caller's own principal.
 - `session_id`: Small numbers, the same from both consoles of a match; reused after a server restart.

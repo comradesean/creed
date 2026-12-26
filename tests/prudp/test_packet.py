@@ -1,4 +1,4 @@
-"""Packet decoding, checksum and unsealing, ported from internal/prudp/prudp_test.go."""
+"""Packet decoding, checksum and unsealing, ported from the Go server's prudp_test.go."""
 
 import struct
 import zlib
@@ -75,7 +75,7 @@ def test_checksum_base() -> None:
     "packet", ["3f3120000000000000000000000024", "3e3120000000000000000000000023"]
 )
 def test_checksum_of_what_the_console_sent(packet: str) -> None:
-    """realSyn and realSynTracking of internal/gateway/handshake_test.go: captured packets."""
+    """realSyn and realSynTracking of the Go server's handshake_test.go: captured packets."""
     raw = bytes.fromhex(packet)
     assert checksum(raw[:-1]) == raw[-1]
 

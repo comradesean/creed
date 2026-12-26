@@ -126,7 +126,8 @@ How to read it:
   inferred, and `unknown` if it is not known.
 - **Evidence** says where the layout comes from. An address in a program of the game, a capture
   and a body that a server logged show what the game does. A file of our Go server or a document
-  shows only what was worked out, or what our server does. A docstring says which program an
+  shows only what was worked out, or what our server does. Once the Go server is removed, its files
+  are in the tag `go-final`. A docstring says which program an
   address belongs to where it is not the 1.0 multiplayer program.
 - The notes under a table are the remarks on its fields.
 - `String` is Latin-1 text behind a u16 length that counts its closing zero. `Buffer` and

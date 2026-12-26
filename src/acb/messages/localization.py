@@ -5,7 +5,7 @@ from acb.wire import String
 
 
 class SetLocaleCode(Request, protocol=Protocol.LOCALIZATION, method=2):
-    locale_code = String(evidence="capture 20260811-171031-rdv; internal/services/lobby.go")
+    locale_code = String(evidence="capture 20260811-171031-rdv; Go server, lobby.go")
 
 
 class SetLocaleCodeReply(Reply, to=SetLocaleCode):

@@ -36,7 +36,7 @@ class NewsHeader(Record):
     sender_principal = U32(evidence=_HEADER, meaning="hypothesis")
     #: Shown as the item's date (seen on console). The game is believed, not shown, to hide an
     #: item that it takes for not yet published. Our server's choice, so that clock skew cannot
-    #: hide one (internal/services/news.go): an item without a date is backdated a day, and its
+    #: hide one (Go server, news.go): an item without a date is backdated a day, and its
     #: news file refuses a future date.
     published = DateTime(evidence=f"{_HEADER}; drawn on console 2026-08-24")
     life_time = U32(evidence=_HEADER, meaning="hypothesis")
@@ -57,7 +57,7 @@ class NewsMessage(NewsHeader):
 
 
 class GetChannelsByTypes(Request, protocol=Protocol.NEWS, method=2):
-    """The client asks for maintenance notices here (internal/services/news.go), so a
+    """The client asks for maintenance notices here (Go server, news.go), so a
     channel in the reply would announce maintenance."""
 
     types = List(String, evidence="capture 20260811-192654-rdv", meaning="hypothesis")

@@ -2,7 +2,7 @@
 
 This is a port to Python of the deflate algorithm of zlib, by Jean-loup Gailly and Mark Adler
 (https://zlib.net/). It is an altered version and not the original software. The reference for it
-was `zlibexact`, the Go translation of zlib in `internal/zlibexact`. zlib's licence is in
+was `zlibexact`, the Go translation of zlib in the Go server. zlib's licence is in
 `deflate.LICENSE`, next to this file.
 
 The point is not a valid stream but the very bytes that stock zlib writes, so that a rebuilt

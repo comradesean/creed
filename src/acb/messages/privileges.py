@@ -5,7 +5,7 @@ from enum import IntEnum
 from acb.rmc import Protocol, Reply, Request
 from acb.wire import U32, List, Nested, Record, String
 
-_REPLY = "capture 20260811-190203-rdv; internal/services/privileges.go"
+_REPLY = "capture 20260811-190203-rdv; Go server, privileges.go"
 _GROUP = "EBOOT 1.0 group reader 0x763914, element reader 0x761ee8"
 
 

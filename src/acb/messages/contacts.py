@@ -7,7 +7,7 @@ from acb.messages.game_session import SessionSearchResult
 from acb.rmc import Protocol, Reply, Request
 from acb.wire import U32, Bool, List, Nested, Record, String
 
-_REQUEST = "capture 20260823-051250-rdv; internal/services/contacts.go"
+_REQUEST = "capture 20260823-051250-rdv; Go server, contacts.go"
 
 
 class ContactSession(Record):

@@ -10,7 +10,7 @@ from acb.wire import U32, DateTime, List, Nested, Record, StationUrl, String
 
 _RESULT = "decoder 0x14a3608; capture 20260823-052809-rdv"
 _PROPERTIES = "addAttribute 0x15bd208"
-_INVITATION = "internal/services/gamesession.go and ref/acb-rdv; never captured or logged"
+_INVITATION = "Go server, gamesession.go, and ref/acb-rdv; never captured or logged"
 _GET = (
     "writer 0x14a6320, which writes it as LeaveSession 0x14a6e08 does; log "
     "acbserver-20260824-070907, where it named a live session; never captured"
