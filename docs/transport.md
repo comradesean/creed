@@ -258,8 +258,12 @@ So who shows one login ticket from many invented addresses keeps 8 places, and t
 
 What this does not stop: a Login needs no password, so who signs in with many names gets a ticket for each, and with
 that 8 places. All places take 256 names. One IP address can make 20 new ones in an hour, and names stay, so with
-many addresses or in half a day all can still be taken. Then no newcomer gets in, for as long as it goes on. Players
-who are in stay in.
+many addresses or in half a day all can still be taken. Then no newcomer gets in, for as long as it goes on.
+
+Nor does it stop somebody who knows a player's name and signs in as that player from other addresses. 8 newer
+connections with such a ticket take the protection from the player's real one. It can then give way, and a flood that
+fills the port makes it do so: the player loses the connection in the middle of the game. All other players who are in
+stay in.
 
 ### The connection signature is our own address
 
