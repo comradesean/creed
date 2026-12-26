@@ -36,8 +36,11 @@ recorded calls or simulated players.
 - A new player starts with 1000 experience, not 0. `starting_xp = 0` in `acb.toml` brings the old value back.
 - The settings of `.env` are not read. What was changed there has to be written into `acb.toml` by hand.
 - Players' accounts arrive by `import-go` without their passwords. Each needs a new one.
-- `import-go` also takes over which PSN account a player belongs to. The Go server may have recorded somebody else's.
-  That player can then not get in with `ticket_trust = "enforce"` until the owner runs `accounts release`.
+- `import-go` also takes over which PSN account a player belongs to. The Go server recorded the account of every
+  ticket that it did not refuse, whatever name was in it, so it may be somebody else's. That player can then not get
+  in with `ticket_trust = "enforce"` until the owner runs `accounts release`. If two players have the same account,
+  [the import stops](../../docs/players-and-accounts.md#if-the-import-stops). A number from an unchecked ticket, also
+  one of a real PlayStation, is imported as one of RPCN.
 - The game must be version 1.0 to get its settings file.
 - The overlay's files come from `python -m acb overlay build`. The Go server fetched what was missing from Ubisoft and
   changed one text while it served it. The new server does neither.
@@ -93,17 +96,20 @@ These hold for every call and are not repeated in the rows.
   or stores nothing. With `ticket_trust = "enforce"` nearly every call is refused until the ticket was checked.
 - **Limits.** The Python server refuses lists, texts and requests far larger than the game's own (requests above 16 KiB,
   before 1 MiB), and limits the connections and the time that one address may use.
-- **Broken requests and failures.** Each Python handler has a fixed reply for a request it cannot read and for a failing
-  database. It is mostly that of the Go server. For a failing database the rows name the exceptions, but for these:
-  0x53.1 and 0x72.3 are now refused, where Go left the names out, and with `enforce` so is 0x0B.4, where Go let the
-  player in. For a request that cannot be read the exceptions are:
-  - 0x1F.2, 0x1F.8, 0x1F.9, 0x1F.10 and 0x6F.1, and 0x0A.2 and 0x0B.4 if only the part after the name or the addresses
-    is broken: Go answered as usual, now the call is refused with "access denied".
+- **Broken requests and failures.** Each Python handler has a fixed reply for a request it cannot read and for a
+  failing database. It is mostly that of the Go server. For a failing database the rows name the exceptions, but for
+  these, which are now refused: 0x53.1, where Go left the names out but for the caller's own, if the session had one;
+  0x53.2 if the request names others, as Go used no database for it; 0x72.3, where Go answered as usual; and with
+  `enforce` 0x0B.4, where Go let the player in. A text without its closing zero was read by Go and is refused by
+  Python, in every call with a text; no recording has one. For other requests that cannot be read the exceptions are:
+  - 0x1F.2, 0x1F.8, 0x1F.9, 0x1F.10 and 0x6F.1, and 0x0A.2, 0x0B.4 and 0x78.8 if only the part after the name, the
+    addresses or the code is broken: Go answered as usual, now the call is refused with "access denied".
   - 0x1D.5 to 0x1D.8, 0x23.1, 0x78.5, 0x78.7 and 0x78.9: Go answered with what it could read, now the reply is a fixed
     one: a text or a code that says so, or an empty list.
 - **Transport.** The parts of a long reply are the same in both: 2 ms apart, and sent again every 300 ms, up to ten
   times, until the game confirms them. The rest differs. See [the measurements](2026-12-24-transport-measurements.md).
   - A reply that fits one packet: Go sent it once. Now it is sent again like the others.
+  - A part of a reply that is still not confirmed after ten attempts: Go only dropped it. Now the connection is closed.
   - A new long reply: Go gave up what was still waiting to be confirmed. Now both are sent to the end.
   - A request that arrives again: Go carried it out again, so a repeated 0x6C.2 added its experience twice. Now it is
     carried out once, and its reply is sent again if that is needed.
@@ -122,7 +128,7 @@ These hold for every call and are not repeated in the rows.
 | 0x0A.2 LoginEx | **different** | As Login | simulated: `test_menu.py` |
 | 0x0A.3 RequestTicket | **different** | The same reply. The ticket ends with the server, see above | captured; `test_menu.py` |
 | 0x0B.1 Secure Register | **different** | The same rule for the public address. The connection number is random each time, where Go kept one for each address | simulated: `test_menu.py` |
-| 0x0B.4 Secure RegisterEx | **different** | As Register. With `log` and `enforce` the PSN ticket is checked by title, age and signature. Go checked the signature only, and with `enforce` it still let in a ticket of a real PlayStation unchecked, and a player who was not bound yet without a usable ticket. With `off`, its default, and `log`, Go recorded the PSN account of each ticket with the player's name, so the last one counted, whoever sent it; only `enforce` kept the first. Now only a valid ticket binds, the first one stays, and `off` binds nobody. `import-go` takes over what Go recorded, as an account of RPCN. If that was somebody else's, `off` does not look at it, `log` lets the player in with the warning `player.psn_account_differs`, and `enforce` refuses the player until `accounts release` ends the binding. An address that names another player is corrected to the caller | captured; `test_secure.py`, `test_own_urls.py` |
+| 0x0B.4 Secure RegisterEx | **different** | As Register. With `log` and `enforce` the PSN ticket is checked by title, age and signature. Go checked the signature only, and with `enforce` it still let in a ticket of a real PlayStation unchecked, and a player who was not bound yet without a usable ticket. Go recorded the PSN account of every ticket that it did not refuse, whatever name was in it, so the last one counted; only `enforce` kept the first. Now only a valid ticket binds, the first one stays, and `off` binds nobody. `import-go` takes over what Go recorded. If two players then have the same account, [the import stops](../../docs/players-and-accounts.md#if-the-import-stops). A number from an unchecked ticket, also one of a real PlayStation, is imported as one of RPCN. If the account was somebody else's, `off` does not look at it, `log` lets the player in with the warning `player.psn_account_differs`, and `enforce` refuses the player until `accounts release` ends the binding. An address that names another player is corrected to the caller | captured; `test_secure.py`, `test_own_urls.py` |
 | 0x14.12 Friends GetDetailedList | **missing** | Go pretends: an empty list. No 1.0 program can send it ([call audit](2026-12-24-call-audit.md)) | not shown |
 | 0x14.13 Friends GetRelationships | **missing** | As 0x14.12 | not shown |
 | 0x17.3 Messaging GetMessagesHeaders | **missing** | Go pretends: an empty list. The 1.0 programs do not have this protocol at all | not shown |
@@ -196,10 +202,10 @@ What `uplayserver` answers: 5 kinds of address, and 25 calls of the profile serv
 `/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/XML`. The Python server answers a call of it that is
 **dropped** here with 404 and a body that the overlay reads as an error. The exception is a GET with four parts after
 `REST`, the first of them the player: it has the form of the menu, and gets the menu with status 200. That holds for
-`Actions/Completed/Count` and `Rewards/Purchased/Count`, and for `Accounts/Balance`, `Accounts/Id`,
-`Actions/Completed` and `Rewards/Purchased` if one more part follows, such as a language. Why "never asked" holds for
-the overlay we serve: [uplay.md](../../docs/uplay.md) and the list of its services in
-[mainfeu-map.md](../../docs/mainfeu-map.md).
+`Actions/Completed/Count`, `Rewards/Purchased/Count`, `Actions/All/Count`, `Rewards/All/Count`,
+`Actions/All/{language}` and `Rewards/All/{language}`, and for `Accounts/Balance`, `Accounts/Id`, `Actions/Completed`
+and `Rewards/Purchased` if one more part follows, such as a language. Why "never asked" holds for the overlay we
+serve: [uplay.md](../../docs/uplay.md) and the list of its services in [mainfeu-map.md](../../docs/mainfeu-map.md).
 
 | Address | Kind | How, and why | Shown by |
 |---|---|---|---|
