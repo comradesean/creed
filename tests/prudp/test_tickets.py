@@ -24,6 +24,7 @@ from acb.prudp import (
     rc4,
     seal_challenge,
     split,
+    tickets,
     unseal,
 )
 from acb.wire import DecodeError, Reader
@@ -43,14 +44,21 @@ def _key_for(body: bytes) -> bytes:
         (105, "7ce6e06ea5fb20081b92a9bd91defda9"),
         (65536, "b98e723080b2f80ccfd74495608a3ed3"),
         (65537, "b5bea6487e9d2d3dde3c2790aca8f9e5"),
+        (66559, "f20b931e85673a6d3f0e100c47ea96a9"),
     ],
 )
 def test_derived_key(principal: int, key: str) -> None:
     assert derive_key(principal).hex() == key
 
 
-def test_the_cache_of_derived_keys_is_bounded() -> None:
-    assert derive_key.cache_info().maxsize is not None
+def test_no_player_waits_for_a_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    def hash_again(*_: object) -> None:
+        raise AssertionError("a key is derived while somebody plays")
+
+    office = TicketOffice()
+    monkeypatch.setattr(tickets.hashlib, "md5", hash_again)
+    for principal in range(65536, 65536 + 2000):
+        office.issue(principal, "testplayer1", 4096)
 
 
 def test_the_game_can_open_its_ticket() -> None:

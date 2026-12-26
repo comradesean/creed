@@ -196,6 +196,11 @@ class Database:
         if not update:
             return
         self._connection.execute("PRAGMA journal_mode = WAL")  # in memory it stays as it is
+        # Each change is on the disk before the game hears of it. NORMAL would be faster, but then a
+        # power cut takes what the operating system had not written by itself yet. A change costs
+        # 4 ms on the PC where we measured. FULL is the usual default, but whoever builds SQLite
+        # can choose another.
+        self._connection.execute("PRAGMA synchronous = FULL")
         if self._version() == len(_MIGRATIONS):
             return
         with self._connection.transaction():

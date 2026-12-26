@@ -244,6 +244,11 @@ Whoever is playing online is cut off. [`status`](#see-how-it-is-doing) tells how
 Do not just close the window: the server is then ended in the middle of its work. If it happened, start it and stop it
 again as it should be. In our trial nothing was lost.
 
+**After a power cut** do the same. What the game was already told is saved stays saved: the server writes each change to
+the disk before it answers. At most the change it was just making is missing. This holds if your disk does what Windows
+tells it. Some hold back what they said they had written, and then the last changes can be missing too. We did not try
+a power cut.
+
 ## See how it is doing
 
 In a second window:

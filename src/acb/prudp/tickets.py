@@ -26,7 +26,7 @@ import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import cache
 
 from acb.prudp.packet import rc4
 from acb.wire import DecodeError, Reader, pack_int
@@ -37,19 +37,30 @@ from acb.wire import DecodeError, Reader, pack_int
 FALLBACK_KEY = bytes.fromhex("9cb01d7a2c5a6c5bed12684569ae090d")
 
 _PASSWORD = b"PS3NPDummyPwd"  # the placeholder in the PS3 binaries, not anybody's password
+_FIRST_KEY = 65000  # times that MD5 is applied, and once more for each of the next keys
+_KEYS = 1024
 _KEY_SIZE = 16
 _BODY_SIZE = 32
 _MAC_SIZE = 16
 _LIFETIME = 600.0  # seconds; it only has to cover the way from one port to the other
 
 
-@lru_cache(maxsize=1024)  # a principal can be chosen by a client, so the cache has an end
-def derive_key(principal: int, password: bytes = _PASSWORD) -> bytes:
-    """The key of a principal: MD5 applied 65000 + principal % 1024 times to the password."""
-    key = password
-    for _ in range(65000 + principal % 1024):
+@cache
+def _derived_keys() -> tuple[bytes, ...]:
+    """All 1,024 keys there are. They follow each other in one chain, so all of them take no longer
+    than one: about 50 ms, for which the event loop would stand still at each new player."""
+    key = _PASSWORD
+    for _ in range(_FIRST_KEY):
         key = hashlib.md5(key).digest()
-    return key
+    keys = [key]
+    while len(keys) < _KEYS:
+        keys.append(hashlib.md5(keys[-1]).digest())
+    return tuple(keys)
+
+
+def derive_key(principal: int) -> bytes:
+    """The key of a principal: MD5 applied 65000 + principal % 1024 times to the password."""
+    return _derived_keys()[principal % _KEYS]
 
 
 def _mac(key: bytes, data: bytes) -> bytes:
@@ -76,6 +87,7 @@ class TicketOffice:
         self._clock = clock
         # By ticket body, with the time of expiry. The oldest is first.
         self._logins: dict[bytes, tuple[Login, float]] = {}
+        _derived_keys()  # now, while nobody plays yet
 
     def issue(self, principal: int, name: str, target: int) -> bytes:
         """A ticket for `principal` to the server `target`, as the game receives it."""

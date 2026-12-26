@@ -1,4 +1,8 @@
-"""What the server keeps between runs, in one SQLite database."""
+"""What the server keeps between runs, in one SQLite database.
+
+A call that changes something returns once that is on the disk. So a power cut can take the change
+under way and none before it, if the disk does what it says.
+"""
 
 from acb.storage.account_rules import (
     AccountProblem,

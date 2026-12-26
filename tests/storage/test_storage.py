@@ -124,6 +124,16 @@ def test_only_a_sign_in_changes_when_a_player_was_last_seen(
         assert seen() == [(1000, 2000)]
 
 
+def test_a_change_is_on_the_disk_at_once(tmp_path: Path) -> None:
+    with closing(Database(tmp_path / "acb.sqlite")) as database:
+        assert database._connection.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+        assert database._connection.execute("PRAGMA synchronous").fetchone() == (2,)  # FULL
+        database.players.principal_for("testplayer1")
+        assert (tmp_path / "acb.sqlite-wal").exists()
+    # What the guide has the owner look at before a copy is taken for a backup.
+    assert [file.name for file in tmp_path.iterdir()] == ["acb.sqlite"]
+
+
 def test_a_player_and_their_experience_survive_a_new_database_object(tmp_path: Path) -> None:
     path = tmp_path / "acb.sqlite"
     with closing(Database(path)) as database:
