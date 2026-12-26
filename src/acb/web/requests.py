@@ -16,6 +16,10 @@ from acb.web.documents import plain
 # For any other the parser asks Python, which loads a module by the name in the document.
 _ENCODINGS = ("utf-8", "utf-16")
 
+# Of a body. The longest that the overlay sends has 31. Each takes far more memory and time than its
+# few characters, and all players wait while Python reads them.
+_MOST_ELEMENTS = 256
+
 _LINE_END = re.compile("[\n\r\x85\u2028\u2029]")
 _DATE = re.compile("([0-9]{1,2})-([0-9]{1,2})-([0-9]{4})")
 
@@ -187,6 +191,8 @@ def _elements(body: bytes) -> list[_Element]:
         raise BadRequest("it has a document type")
 
     def start(name: str, attributes: object) -> None:
+        if len(elements) == _MOST_ELEMENTS:
+            raise BadRequest("it has too many elements")
         parent = open_ones[-1] if open_ones else -1
         open_ones.append(len(elements))
         elements.append(_Element(name.rpartition(":")[2], parent))
@@ -200,6 +206,7 @@ def _elements(body: bytes) -> list[_Element]:
     # Without its support for namespaces: with that the parser puts the whole namespace before the
     # name of every element and attribute, and a small body takes hundreds of megabytes.
     parser = expat.ParserCreate()
+    parser.buffer_text = True  # or it would call for each line of a text
     parser.XmlDeclHandler = declared
     parser.StartDoctypeDeclHandler = document_type
     parser.StartElementHandler = start

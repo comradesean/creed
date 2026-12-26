@@ -167,6 +167,18 @@ def test_a_post_without_a_length_has_no_body(server: HttpListener, kept: Kept) -
     assert [request.body for request in kept.requests] == [b""]
 
 
+def test_an_address_with_very_many_parameters_is_400(server: HttpListener, kept: Kept) -> None:
+    """Of 16 KB of the shortest ones each takes far more memory than its characters."""
+
+    def target(count: int) -> str:
+        return "/kept/?" + "&".join(f"{number}=" for number in range(count))
+
+    assert ask(server, target(32), "GET")[0] == 200
+    assert ask(server, target(33), "GET")[0] == 400
+    assert ask(server, target(3000), "GET")[0] == 400
+    assert [len(request.query) for request in kept.requests] == [32]
+
+
 def test_a_body_over_64_kb_is_413(server: HttpListener, kept: Kept) -> None:
     assert ask(server, "/kept/", "POST", b"x" * 65536)[0] == 200
     # All of it is sent before the answer is read, which must arrive all the same.

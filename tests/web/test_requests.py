@@ -163,7 +163,7 @@ def test_a_long_namespace_takes_little_memory(shape: str, names: str) -> None:
     """A parser that knows namespaces puts them before each name that it makes: 32 KB for each
     `<aa/>`, and it keeps those that differ."""
     long = "u" * (LIMIT // 2 - 200)
-    count = LIMIT // 2 // 12
+    count = 250  # elements, or attributes of one
     used = NAMES[:count] if names == "distinct" else ["abc"] * count
     match shape:
         case "default":
@@ -174,7 +174,7 @@ def test_a_long_namespace_takes_little_memory(shape: str, names: str) -> None:
             all_of_them = " ".join(f"p:{each}=''" for each in used)
             start, inside = f"<r xmlns:p='{long}' {all_of_them}>", []
         case "attributes":
-            start, inside = f"<r xmlns:p='{long}'>", ["<a p:abc=''/>"] * (count * 5 // 6)
+            start, inside = f"<r xmlns:p='{long}'>", ["<a p:abc=''/>"] * count
         case _:
             start, inside = "<r>", [f"<{each} xmlns='{long[:1000]}'/>" for each in used[:60]]
     body = f"{start}{''.join(inside)}<rewardCode>A</rewardCode></r>".encode()
@@ -183,13 +183,28 @@ def test_a_long_namespace_takes_little_memory(shape: str, names: str) -> None:
 
 
 def test_no_shape_of_a_body_is_too_much() -> None:
-    deep = b"<a>" * (LIMIT // 7) + b"</a>" * (LIMIT // 7)
+    deep = b"<a>" * 256 + b"</a>" * 256
     assert read_value(deep, "rewardCode") is None
     assert read_fields(deep, "KeyValuePair", "Key", "Value") == {}
     assert refused(b"<a>" * (LIMIT // 3))
-    many = b"<r>" + b"<a/>" * (LIMIT // 4) + b"</r>"
-    assert read_value(many, "rewardCode") is None
-    assert read_fields(many, "KeyValuePair", "Key", "Value") == {}
+    lines = b"<r>" + b"\n" * (LIMIT - 7) + b"</r>"
+    assert read_value(lines, "rewardCode") is None
+    assert peak(lines) < 500_000
+
+
+@pytest.mark.parametrize("shape", ["deep", "flat"])
+def test_a_body_with_very_many_elements_is_refused(shape: str) -> None:
+    """The longest that the overlay sends has 31. 64 KB can have 16,000, which hold up all players
+    while they are read, and nobody has to prove who it is before."""
+    if shape == "deep":
+        body = b"<a>" * (LIMIT // 7) + b"</a>" * (LIMIT // 7)
+        most = b"<a>" * 257 + b"</a>" * 257
+    else:
+        body = b"<r>" + b"<a/>" * (LIMIT // 5) + b"</r>"
+        most = b"<r>" + b"<a/>" * 256 + b"</r>"
+    assert refused(most)
+    assert refused(body)
+    assert peak(body) < 200_000
 
 
 # The edits of the profile

@@ -883,10 +883,10 @@ def test_unknown_fields_are_left_out_and_named(
         },
     )
     caplog.clear()
-    assert shop.edit(**{f"x{number}": "" for number in range(1000)}).body == DONE
+    assert shop.edit(**{f"x{number}": "" for number in range(80)}).body == DONE
     [left_out] = caught(caplog)
     assert left_out.fields["fields"] == tuple(f"x{number}" for number in range(10))
-    assert left_out.fields["count"] == 1000
+    assert left_out.fields["count"] == 80
 
 
 @pytest.mark.parametrize(

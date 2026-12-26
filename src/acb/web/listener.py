@@ -31,6 +31,9 @@ from acb.web.on_loop import LoopBusy
 _TIME_LIMIT = 10.0  # seconds
 _SIZE_LIMIT = 16 * 1024  # without the body
 _BODY_LIMIT = 64 * 1024
+# Parameters of an address. The overlay sends 3 at most. Of 16 KB of the shortest, the parameters
+# of one request took 0.4 MB, for as long as its answer was on the way.
+_MOST_PARAMETERS = 32
 _CHUNK = 4096
 # In 10 s, as anybody can cause them. What the owner must see has a limit of its own, so that no
 # flood of the others hides it.
@@ -595,7 +598,9 @@ class _RequestHandler(BaseHTTPRequestHandler):
         try:
             target = urlsplit(self.path)
             path = _decoded(target.path)
-            query = dict(parse_qsl(target.query, keep_blank_values=True))
+            query = dict(
+                parse_qsl(target.query, keep_blank_values=True, max_num_fields=_MOST_PARAMETERS)
+            )
             length = self._body_length()
         except ValueError:
             self.send_error(HTTPStatus.BAD_REQUEST)
