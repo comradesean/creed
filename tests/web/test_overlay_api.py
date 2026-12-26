@@ -1098,7 +1098,7 @@ def test_many_edits_leave_few_events_and_their_number(
     close_overlay_events()
     left_out = [dict(event.fields) for event in caught(caplog, "overlay.events_left_out")]
     assert sorted(left_out, key=lambda each: str(each["kind"])) == [
-        {"kind": "overlay.credentials_changed", "count": 17, "account": 1},
+        {"kind": "overlay.credentials_changed", "count": 17, "field": "email", "account": 1},
         {"kind": "overlay.fields_left_out", "count": 2},
         {"kind": "overlay.profile_changed", "count": 2},
     ]
@@ -1119,6 +1119,7 @@ def test_one_account_does_not_hide_the_change_of_another(
     assert dict(event.fields) == {
         "kind": "overlay.credentials_changed",
         "count": 25,
+        "field": "email",
         "account": 1,
     }
 
@@ -1133,9 +1134,10 @@ def test_what_was_left_out_names_its_account(
         assert editor.edit(other, Email=f"player{number + 10}@example.com").body == DONE
     close_overlay_events()
     lines = [str(event) for event in caught(caplog, "overlay.events_left_out")]
+    left_out = "overlay.credentials_changed left out, each with a new email, of the Ubisoft account"
     assert lines == [
-        "2 more overlay.credentials_changed left out, of the Ubisoft account 1",
-        "1 more overlay.credentials_changed left out, of the Ubisoft account 2",
+        f"2 more {left_out} 1",
+        f"1 more {left_out} 2",
     ]
 
 
@@ -1148,6 +1150,16 @@ def test_changes_of_the_address_do_not_hide_one_of_the_password(
     assert editor.edit(Password="new2", Email="player1@example.com").body == DONE
     changed = [event.fields["fields"] for event in caught(caplog, "overlay.credentials_changed")]
     assert changed == [("email",)] * 5 + [("password",), ("email", "password")]
+
+
+def test_what_was_left_out_tells_passwords_from_addresses(
+    editor: Shop, caplog: pytest.LogCaptureFixture
+) -> None:
+    for number in range(7):
+        assert editor.edit(Password=f"new{number}").body == DONE
+    close_overlay_events()
+    [event] = caught(caplog, "overlay.events_left_out")
+    assert (event.fields["field"], event.fields["count"]) == ("password", 2)
 
 
 # The other calls

@@ -18,6 +18,7 @@ from acb.config import Config
 from acb.formats.catalog import PLATFORM, Catalog
 from acb.formats.npticket import RPCN
 from acb.messages.privileges import PrivilegeKey
+from acb.own_command import own_command
 from acb.services.caller import is_player_name
 from acb.storage import (
     Account,
@@ -139,7 +140,12 @@ def set_password(config: Config, login: str, say: Say, *, sign_out: bool = False
         if _asked("The same again: ") != password:
             raise CommandFailed("the two were not the same, so nothing was changed")
         # Who it is now, as the owner may have taken a while.
-        signed_in = database.accounts.set_password(account.account, password, sign_out=sign_out)
+        try:
+            signed_in = database.accounts.set_password(account.account, password, sign_out=sign_out)
+        except MemoryError as error:
+            raise CommandFailed(
+                f"{error}, so nothing was changed. Close other programs and try again"
+            ) from None
     unlocked = ", which is no longer locked" if account.locked else ""
     say(f"The new password is set for {named}{unlocked}.")
     if sign_out and signed_in:
@@ -236,7 +242,7 @@ def _wanted(given: Sequence[str], known: set[str], what: str) -> list[str]:
     if unknown := [each for each in given if each not in known]:
         raise CommandFailed(
             f"there is no {what} {', '.join(map(shown, unknown))}, so nothing was changed. "
-            f"python -m acb grant {what} --list shows all"
+            f"{own_command(f'grant {what} --list')} shows all"
         )
     return list(dict.fromkeys(given))
 
@@ -285,7 +291,8 @@ def _player(players: Players, text: str) -> tuple[int, str]:
         found[int(text)] = name
     if not found:
         raise CommandFailed(
-            "there is no such player, so nothing was changed. python -m acb accounts list shows all"
+            "there is no such player, so nothing was changed. "
+            f"{own_command('accounts list')} shows all"
         )
     if len(found) > 1:
         raise CommandFailed(
@@ -318,7 +325,7 @@ def _account(accounts: Accounts, login: str) -> Account:
     if not different:
         raise CommandFailed(
             "there is no account with this username, e-mail address or number, so nothing was "
-            "changed. python -m acb accounts list shows all"
+            f"changed. {own_command('accounts list')} shows all"
         )
     if len(different) > 1:
         raise CommandFailed(

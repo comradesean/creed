@@ -26,6 +26,7 @@ from acb.formats.settings_archive import build_settings_archive
 from acb.game import Matchmaking, OnlinePlayer, OverlayTokens
 from acb.log import EventLog, Limit, clean_up, log_counts, start_logging, stop_logging
 from acb.numbers import Known, Numbers, Seen
+from acb.own_command import own_command
 from acb.prudp import (
     Address,
     Arrivals,
@@ -375,9 +376,10 @@ class App:
             _log.warning(
                 "server.overlay_files_missing",
                 "the Uplay overlay lacks {count} of its files, the first is {file}. "
-                "This makes them: python -m acb overlay build",
+                "This makes them: {command}",
                 count=len(missing),
                 file=str(missing[0]),
+                command=own_command("overlay build"),
             )
         news, _ = news_file(config)
         news.items()  # which logs what is wrong with the file, now and not at the first call

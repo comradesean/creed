@@ -68,6 +68,12 @@ STARTED = local(datetime.fromisoformat(NUMBERS.started))
 WRITTEN = local(datetime.fromisoformat(NUMBERS.written))
 
 
+@pytest.fixture(autouse=True)
+def short_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As in the folder of the server. Elsewhere it has a whole path, which may fill a row."""
+    monkeypatch.setattr(status, "own_command", lambda rest: f".venv\\Scripts\\python -m acb {rest}")
+
+
 @pytest.fixture
 def runs(tmp_path: Path) -> Path:
     folder = tmp_path / "runs"
@@ -130,7 +136,7 @@ def test_a_running_server(runs: Path) -> None:
     assert table["Packets dropped, as too many came"] == ["21"]
     assert table["Turned away, as the server was busy"] == ["22"]
     assert table["Events missing in the log"] == ["23"]
-    assert f"python -m acb logs --run {RUN} --level warning" in text
+    assert f"-m acb logs --run {RUN} --level warning" in text
 
 
 def test_the_text_is_plain_and_narrow(runs: Path) -> None:
@@ -208,12 +214,12 @@ def test_the_commands_have_the_settings_that_were_given(runs: Path) -> None:
     option = f'--config "{settings}"' if os.name == "nt" else f"--config '{settings}'"
     with pytest.raises(NoNumbers) as problem:
         look(runs, noon, settings=settings)
-    assert f"python -m acb serve {option}" in str(problem.value)
+    assert f"-m acb serve {option}" in str(problem.value)
     write(runs)
     text = look(runs, noon, settings=settings).text()
-    assert f"python -m acb logs {option} --run {RUN} --level warning" in text
+    assert f"-m acb logs {option} --run {RUN} --level warning" in text
     text = look(runs, noon, settings=Path("other.toml")).text()
-    assert "python -m acb logs --config other.toml --run" in text
+    assert "-m acb logs --config other.toml --run" in text
 
 
 def test_without_calls_there_are_no_times(runs: Path) -> None:
@@ -267,12 +273,12 @@ def test_a_time_in_words(runs: Path, milliseconds: float, expected: str) -> None
 
 def test_no_run_at_all(runs: Path, tmp_path: Path) -> None:
     for folder in (runs, tmp_path / "missing"):
-        with pytest.raises(NoNumbers, match=r"python -m acb serve"):
+        with pytest.raises(NoNumbers, match=r"-m acb serve"):
             look(folder, noon)
     (runs / RUN).mkdir()
     (runs / "notes").mkdir()
     (runs / "notes" / STATUS_FILE).write_bytes(NUMBERS.encode())
-    with pytest.raises(NoNumbers, match=f"{RUN}.*python -m acb logs"):
+    with pytest.raises(NoNumbers, match=f"{RUN}.*-m acb logs"):
         look(runs, noon)
 
 
@@ -435,7 +441,7 @@ def test_follow_ends_with_ctrl_c(runs: Path) -> None:
 def test_follow_waits_for_a_server(runs: Path) -> None:
     running, text = followed(runs, lambda: write(runs), lambda: write(runs, stopped=True))
     assert not running
-    assert text.index("python -m acb serve") < text.index("has been running")
+    assert text.index("-m acb serve") < text.index("has been running")
     assert text.index("has been running") < text.index("was stopped at")
 
 
@@ -547,6 +553,15 @@ def test_a_tiny_window_has_what_matters_most(runs: Path) -> None:
 
 
 @pytest.mark.usefixtures("in_place")
+def test_a_tiny_window_has_the_trouble_before_the_titles(runs: Path) -> None:
+    quiet = {"calls_refused_last_minute": 0, "calls_failed_last_minute": 0}
+    three = picture(runs, 3, 80, **quiet, warnings_last_minute=0)
+    assert "Errors" in three[-1]
+    four = picture(runs, 4, 80, **quiet, warnings_last_minute=0)
+    assert four[2:] == ["What went wrong", three[-1]]
+
+
+@pytest.mark.usefixtures("in_place")
 def test_a_problem_fits_the_window_too(runs: Path) -> None:
     out = Window((60, 2))
     _, text = followed(runs, out=out)
@@ -614,7 +629,7 @@ def test_check_prints_one_line(
         return only
 
     assert run_main(tmp_path, "--check") == 1
-    assert "python -m acb serve" in line()
+    assert "-m acb serve" in line()
     write(runs)
     assert run_main(tmp_path, "--check") == 1
     assert "does not answer" in line()
@@ -674,6 +689,26 @@ def test_a_reader_that_is_gone_leaves_no_trace(
         os.close(writing)
     assert ended.stderr == b""
     assert ended.returncode == 1
+
+
+def test_logs_shows_the_server_that_runs_and_not_a_failed_start_after_it(
+    runs: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(runs, **fresh())
+    failed = "2026-12-25-12-30-00"
+    for run, text in (RUN, "this one"), (failed, "the port is in use"):
+        entry = {"time": NUMBERS.started, "level": "INFO", "area": "server", "event": "a.b"}
+        (runs / run).mkdir(exist_ok=True)
+        (runs / run / "events.jsonl").write_text(json.dumps(entry | {"text": text}) + "\n")
+    (tmp_path / "acb.toml").touch()
+    options = ["logs", "--config", str(tmp_path / "acb.toml")]
+    main(options)
+    told = capsys.readouterr()
+    assert "this one" in told.out
+    assert "in use" not in told.out
+    assert failed in told.err
+    main([*options, "--run", failed])
+    assert "in use" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("command", ["status", "logs"])

@@ -214,7 +214,7 @@ def test_the_server_takes_the_key(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert "1 with a ticket of RPCN, skipped" in output
     assert f"issuer {ISSUER}: 2 registrations, 2 different tickets, 1 account, 1 address" in output
     assert "restart the server" in output
-    assert "python -m acb check" in output
+    assert "-m acb check" in output
     assert keys(tmp_path) == {f"{ISSUER}.pem": key.pem}
     rpcn = tmp_path / "ticket_public.pem"
     rpcn.write_bytes(rpcn_key().pem)

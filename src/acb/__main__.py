@@ -34,9 +34,10 @@ from acb.log.reading import put
 from acb.messages.uplay_win import GetUserToken
 from acb.overlay import PackageError, extract_package, list_package, verify_package
 from acb.overlay.build import BuildError, build
+from acb.own_command import own_command
 from acb.rmc import ErrorEnvelope, Protocol, ReplyEnvelope, RequestEnvelope
 from acb.sim import ScenarioFailed, ServerAddress, simulate
-from acb.status import NoNumbers, follow, look
+from acb.status import NoNumbers, follow, look, running
 
 
 def _number(text: str) -> int:
@@ -115,7 +116,7 @@ def _docs(check: bool) -> None:
         docs.REFERENCE.write_text(text, encoding="utf-8", newline="\n")
     # Read with universal newlines: a checkout may have changed the line endings.
     elif not docs.REFERENCE.is_file() or docs.REFERENCE.read_text(encoding="utf-8") != text:
-        sys.exit(f"{docs.REFERENCE} is out of date: run python -m acb docs")
+        sys.exit(f"{docs.REFERENCE} is out of date: run {own_command('docs')}")
 
 
 def _serve(settings: Path | None) -> None:
@@ -139,7 +140,9 @@ def _check(settings: Path | None) -> None:
 
 def _logs(settings: Path | None, run: str, wanted: Filter, go_on: bool) -> None:
     try:
-        show(load_config(settings).runs, run, wanted, _output(), _tell, follow=go_on)
+        runs = load_config(settings).runs
+        first = "" if run else running(runs)
+        show(runs, run, wanted, _output(), _tell, follow=go_on, running=first)
     except OutputClosed:
         _discard(sys.stdout)
     except (ConfigError, NothingToShow, OSError) as error:
@@ -404,7 +407,7 @@ def main(argv: list[str] | None = None) -> None:
     if isinstance(sys.stdout, io.TextIOWrapper):
         # A path may have characters that the console cannot show.
         sys.stdout.reconfigure(errors="backslashreplace")
-    parser = argparse.ArgumentParser(prog="python -m acb")
+    parser = argparse.ArgumentParser(prog=own_command("").strip())
     commands = parser.add_subparsers(dest="command", required=True)
     settings = argparse.ArgumentParser(add_help=False)
     settings.add_argument(

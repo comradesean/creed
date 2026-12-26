@@ -22,12 +22,13 @@ from acb.log import STATUS_FILE
 from acb.log.reading import opened, patiently, put
 from acb.log.runs import runs_in
 from acb.numbers import VERSION, SlowCall, Summary
+from acb.own_command import own_command
 
 if sys.platform == "win32":
     import ctypes
     import msvcrt
 
-__all__ = ["Found", "NoNumbers", "follow", "look"]
+__all__ = ["Found", "NoNumbers", "follow", "look", "running"]
 
 # The server writes every 5 seconds, so it has left out several rounds by then.
 _SILENT_AFTER = timedelta(seconds=20)
@@ -56,15 +57,16 @@ class _Rank(IntEnum):
 
     STATE = 0
     ONLINE = 1
-    TITLES = 2  # of the columns
-    WRONG = 3
-    WRONG_TITLE = 4
-    DONE = 5
-    MORE = 6
-    SPACE = 7
-    HINT = 8
-    KINDS = 9
-    KIND = 10
+    TROUBLE = 2  # of what went wrong, the line that tells most
+    WRONG_TITLE = 3  # so it goes before that line, but after all others below it
+    TITLES = 4  # of the columns
+    WRONG = 5
+    DONE = 6
+    MORE = 7
+    SPACE = 8
+    HINT = 9
+    KINDS = 10
+    KIND = 11
 
 
 class _Block:
@@ -215,7 +217,7 @@ class Found:
         add(_Rank.DONE, "  Calls answered", numbers.calls_last_minute, numbers.calls)
         add(_Rank.DONE, "  Web requests answered", "", numbers.web_requests)
         blocks += [_Block(_Rank.WRONG_TITLE, "What went wrong")]
-        for name, last_minute, in_all in (
+        wrong: list[tuple[str, int | str, int | str]] = [
             (
                 "Calls refused, such as a wrong password",
                 numbers.calls_refused_last_minute,
@@ -232,8 +234,15 @@ class Found:
             ("Packets dropped, as too many came", "", numbers.datagrams_dropped),
             ("Turned away, as the server was busy", "", numbers.requests_refused_busy),
             ("Events missing in the log", "", numbers.log_events_lost),
-        ):
-            add(_Rank.WRONG, f"  {name}", last_minute, in_all)
+        ]
+        # The first with something in the last minute, or else since the start.
+        most = next((row for row in wrong if row[1]), None) or next(
+            (row for row in wrong if row[2]), wrong[0]
+        )
+        for row in wrong:
+            name, last_minute, in_all = row
+            rank = _Rank.TROUBLE if row is most else _Rank.WRONG
+            add(rank, f"  {name}", last_minute, in_all)
         if numbers.warnings or numbers.errors:
             log = f"  {self._logs} --level warning"
             blocks += [_Block(_Rank.HINT, "This shows the warnings and errors:", log)]
@@ -242,7 +251,7 @@ class Found:
     @property
     def _logs(self) -> str:
         """Names the run, as `logs` shows the newest one otherwise."""
-        return f"python -m acb logs{self.options} --run {self.run}"
+        return own_command(f"logs{self.options} --run {self.run}")
 
     @property
     def _the(self) -> str:
@@ -272,6 +281,15 @@ def look(
     return found
 
 
+def running(runs: Path) -> str:
+    """The run whose server runs now, or "" if none does as far as its live numbers tell."""
+    try:
+        found = _newest(runs, datetime.now(UTC), "")
+    except NoNumbers:
+        return ""
+    return found.run if found.is_running else ""
+
+
 def _newest(runs: Path, now: datetime, options: str) -> Found:
     try:
         folders = patiently(lambda: runs_in(runs))[::-1]
@@ -299,8 +317,10 @@ def _newest(runs: Path, now: datetime, options: str) -> Found:
         raise newest
     text = f"there is no run with live numbers in {runs}. "
     if without:
-        text += f"What the newest one, {without}, did is shown by: python -m acb logs{options}. "
-    raise NoNumbers(f"{text}This starts the server: python -m acb serve{options}")
+        text += (
+            f"What the newest one, {without}, did is shown by: {own_command(f'logs{options}')}. "
+        )
+    raise NoNumbers(f"{text}This starts the server: {own_command(f'serve{options}')}")
 
 
 def _options(settings: Path | None) -> str:

@@ -33,16 +33,23 @@ def _log_left_out(kind: str, count: int) -> None:
     )
 
 
-def _log_credentials_left_out(account: str, count: int) -> None:
+def _log_credentials_left_out(field: str, account: str, count: int) -> None:
     """The `account` is "" for many together."""
     if not account:
-        _log_left_out("overlay.credentials_changed", count)
+        _log.warning(
+            "overlay.events_left_out",
+            "{count} more {kind} left out, each with a new {field}",
+            kind="overlay.credentials_changed",
+            count=count,
+            field=field,
+        )
         return
     _log.warning(
         "overlay.events_left_out",
-        "{count} more {kind} left out, of the Ubisoft account {account}",
+        "{count} more {kind} left out, each with a new {field}, of the Ubisoft account {account}",
         kind="overlay.credentials_changed",
         count=count,
+        field=field,
         account=int(account),
     )
 
@@ -80,8 +87,8 @@ _LIMITS = (
 )
 # By the number of the account, and none for all together: who takes over an account must not be
 # able to hide it behind the changes of others, nor a new password behind new addresses.
-_passwords = LimitByAddress(_MOST_CREDENTIALS, _log_credentials_left_out)
-_emails = LimitByAddress(_MOST_CREDENTIALS, _log_credentials_left_out)
+_passwords = LimitByAddress(_MOST_CREDENTIALS, partial(_log_credentials_left_out, "password"))
+_emails = LimitByAddress(_MOST_CREDENTIALS, partial(_log_credentials_left_out, "email"))
 _credentials_lock = threading.Lock()  # as each request has its own thread
 
 

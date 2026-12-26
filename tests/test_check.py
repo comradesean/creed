@@ -128,7 +128,7 @@ def test_check_names_what_is_missing(config: Config) -> None:
     # Four files, two pictures of the game, and those of 7 rewards and 4 actions.
     assert " 17 " in note
     assert str(content / "Packages/1.0.1/Main.pkg") in note
-    assert "python -m acb overlay build" in note
+    assert "-m acb overlay build" in note
     assert errors(config) == []
 
     catalog = load_catalog(ASSETS / "uplay" / "catalog.json")

@@ -38,6 +38,9 @@ PRINCIPAL_LISTS = ("principals", "introduced", "unreachable", "offline")  # the 
 _PLAIN_TEXT = "events.log"
 
 
+_NEVER = datetime.min, 0  # before every run
+
+
 class NothingToShow(Exception):
     """There is no run or no event; the message says so."""
 
@@ -121,9 +124,13 @@ def show(
     tell: Callable[[str], None],
     *,
     follow: bool = False,
+    running: str = "",
     wait: Callable[[], None] = lambda: time.sleep(_LOOK),
 ) -> None:
     """Writes the wanted events of a run to `out`: of the one named `run`, or of the newest.
+
+    `running` is the run whose server runs now, if that is known. Newer ones are then starts that
+    failed meanwhile, such as a second one by mistake, so it comes before them.
 
     `follow` goes on until Ctrl-C, and to each newer run unless `run` names one. `tell` gets what
     else there is to say. Raises `NothingToShow`, `OutputClosed`, or `OSError` if something
@@ -131,9 +138,16 @@ def show(
     """
     viewer = _Viewer(wanted, out, tell, follow, wait)
     try:
-        folder: Path | None = _chosen(runs, run)
+        newest = _chosen(runs, run)
+        folder: Path | None = newest
+        if running and not run and running != newest.name:
+            folder = _chosen(runs, running)
+            tell(
+                f"a newer run, {newest.name}, is not shown, as this is the one whose server runs. "
+                f"--run {newest.name} shows it"
+            )
         while folder:
-            folder = viewer.show_run(folder, None if run else runs)
+            folder = viewer.show_run(folder, None if run else runs, newest)
     except KeyboardInterrupt:
         pass
     except NothingToShow:
@@ -172,19 +186,23 @@ class _Viewer:
         self._follow = follow
         self._wait = wait
         self._damaged = 0
+        self._shown = 0
         # Whether the next run is one that was reached by following.
         self._reached = False
 
-    def show_run(self, folder: Path, runs: Path | None) -> Path | None:
-        """Shows one run. Returns the next one to follow, which can only be in `runs`."""
+    def show_run(self, folder: Path, runs: Path | None, newest: Path) -> Path | None:
+        """Shows one run. Returns the next one to follow, which can only be in `runs`, and newer
+        than `newest`, too."""
         self._wanted.start_run()
         events = 0
+        shown = self._shown
+        after = max(folder, newest, key=lambda each: start_of(each.name) or _NEVER)
         reached, self._reached = self._reached, True
         told_empty = False
         with closing(_Parts(folder, self._tell, from_start=reached)) as parts:
             while True:
                 # Before the last look at this one, as a server writes no more once the next runs.
-                newer = _next(runs, folder) if self._follow and runs else None
+                newer = _next(runs, after) if self._follow and runs else None
                 over = newer is not None or not self._follow
                 for line in parts.lines(to_the_end=over):
                     events += self._show(line)
@@ -203,6 +221,8 @@ class _Viewer:
             self._tell(f"a newer run has started: {newer.name}")
         elif not events:
             raise NothingToShow(f"the run {folder.name} has no events")
+        elif shown == self._shown:
+            self._tell(f"nothing in the run {folder.name} is what was asked for")
         return newer
 
     def finish(self) -> None:
@@ -225,6 +245,7 @@ class _Viewer:
             self._damaged += 1
             return False
         if shown is not None:
+            self._shown += 1
             to_reader(lambda: self._out.write(f"{shown}\n"))
         return True
 

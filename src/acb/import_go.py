@@ -24,6 +24,7 @@ from acb.app import database_file
 from acb.config import Config
 from acb.formats.npticket import RPCN
 from acb.messages.privileges import PrivilegeKey
+from acb.own_command import own_command
 from acb.storage import Database, StorageError, spelling_key
 from acb.storage.connection import Connection
 from acb.storage.players import FIRST_PRINCIPAL
@@ -421,7 +422,7 @@ def import_database(config: Config, source: Path, say: Say) -> None:
         say(
             "Every Ubisoft account is locked, as the old passwords cannot be taken over. Whoever "
             "is signed in to one stays so and can play on, but nobody can sign in until you set a "
-            "password: python -m acb accounts set-password NUMBER"
+            f"password: {own_command('accounts set-password NUMBER')}"
         )
         accounts = [("NUMBER", "ACCOUNT", "SIGNED IN TO IT")]
         for account in report.accounts:

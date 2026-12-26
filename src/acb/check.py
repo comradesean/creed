@@ -19,6 +19,7 @@ from acb.app import (
 from acb.config import Config
 from acb.formats.catalog import Catalog
 from acb.formats.npticket import Trust
+from acb.own_command import own_command
 
 ERROR = "error: "
 NOTE = "note: "
@@ -61,7 +62,7 @@ def check(config: Config) -> list[str]:
         if missing := missing_content(config, catalog):
             lines.append(
                 f"{NOTE}the Uplay overlay lacks {len(missing)} of its files, the first is "
-                f"{missing[0]}. This makes them: python -m acb overlay build"
+                f"{missing[0]}. This makes them: {own_command('overlay build')}"
             )
 
     def try_news() -> None:

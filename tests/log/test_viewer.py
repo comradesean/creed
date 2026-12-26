@@ -79,6 +79,7 @@ class View:
         run: str = "",
         *steps: Callable[[], object],
         follow: bool = False,
+        running: str = "",
         **wanted: Any,
     ) -> list[str]:
         left = list(steps)
@@ -89,7 +90,12 @@ class View:
             left.pop(0)()
 
         follow = follow or bool(steps)
-        show(self.runs, run, Filter(**wanted), self.out, self.told.append, follow=follow, wait=wait)
+        show(
+            *(self.runs, run, Filter(**wanted), self.out, self.told.append),
+            follow=follow,
+            running=running,
+            wait=wait,
+        )
         assert not left
         return self.texts()
 
@@ -204,6 +210,33 @@ def test_a_run_that_is_a_link_is_refused(runs: Path, view: View, tmp_path: Path)
     assert view.show() == ["call 2"]
 
 
+def test_the_run_of_the_server_that_runs_comes_before_a_failed_start(
+    runs: Path, view: View
+) -> None:
+    write(runs / RUN, numbered(1))
+    write(runs / NEWER, numbered(2))
+    assert view.show(running=RUN) == ["call 1"]
+    [told] = view.told
+    assert f"--run {NEWER}" in told
+    assert view.show(NEWER, running=RUN)[-1] == "call 2"
+
+
+def test_following_goes_on_from_the_server_that_runs_to_the_next_start(
+    runs: Path, view: View
+) -> None:
+    write(runs / RUN, numbered(1))
+    write(runs / NEWER, numbered(2))
+    view.show("", lambda: None, lambda: write(runs / NEWEST, numbered(3)), running=RUN)
+    assert view.texts() == ["call 1", "call 3"]
+    assert view.told[1:] == [f"a newer run has started: {NEWEST}"]
+
+
+def test_it_says_so_if_nothing_is_what_was_asked_for(runs: Path, view: View) -> None:
+    write(runs / RUN, numbered(1))
+    assert view.show(player="testplayer9") == []
+    assert view.told == [f"nothing in the run {RUN} is what was asked for"]
+
+
 @pytest.mark.parametrize("follow", [False, True])
 def test_no_run_at_all(tmp_path: Path, runs: Path, follow: bool) -> None:
     (runs / RUN).rmdir()
@@ -297,7 +330,7 @@ def test_a_filter_takes_no_value_of_another_type(runs: Path, view: View) -> None
     assert view.show(connection=1) == view.show(session=1) == []
     # A name that is a number is one all the same.
     assert len(view.show(player="1")) == 1
-    assert view.told == []
+    assert not any("damaged" in told for told in view.told)
 
 
 def mentions(**fields: object) -> bytes:

@@ -33,8 +33,8 @@ Enter.
   folder is right, the server is not installed yet. The first two commands under "Start it" in the
   [README](../README.md#start-it) install it. They need Python 3.12 or newer and the internet. Then go on with
   [Before the first start](#before-the-first-start) here.
-- **Some texts of the server name a command that begins with `python -m acb`.** Always type
-  `.venv\Scripts\python -m acb` instead. Without `.venv\Scripts\` you get `No module named acb`.
+- **`No module named acb`** means that `.venv\Scripts\` is missing before `python`. Commands that the server names in its
+  texts can be typed as they are.
 
 ## Before the first start
 

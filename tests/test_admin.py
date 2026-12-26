@@ -3,6 +3,7 @@ and everybody in them are invented."""
 
 import asyncio
 import getpass
+import hashlib
 import os
 import sqlite3
 import subprocess
@@ -320,6 +321,21 @@ def test_a_failed_sign_out_leaves_the_old_password(owner: Owner, typed: list[str
     )
     typed += [NEW, NEW]
     assert "disk full" in owner.error("accounts", "set-password", FIRST, "--sign-out")
+    assert owner.can_sign_in(FIRST, OLD)
+
+
+def test_a_hash_without_memory_is_told_on_one_line(
+    owner: Owner, typed: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*_: object, **__: object) -> bytes:
+        raise ValueError("memory limit exceeded")
+
+    typed += [NEW, NEW]
+    with monkeypatch.context() as small:
+        small.setattr(hashlib, "scrypt", full)
+        line = owner.error("accounts", "set-password", FIRST)
+    assert "not enough memory" in line
+    assert "nothing was changed" in line
     assert owner.can_sign_in(FIRST, OLD)
 
 

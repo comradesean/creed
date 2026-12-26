@@ -33,7 +33,7 @@ NO_PRINCIPALS = """
     sessions web_failed web_requests
     connection_id console_levels count credential_edits cross_mode database ended expected
     experience fields file file_levels found fragment_pace_ms friends given_up granted_privileges
-    has_quit
+    command field has_quit
     http_port identity issuer item keep_runs kept kills kind left left_over length limit listen
     login_port marker method milliseconds mission mode name names note optional output part parts
     path peer_port_remap player_known players policy port price private private_slots privileges

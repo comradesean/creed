@@ -3070,7 +3070,7 @@ def test_the_start_names_the_missing_files_of_the_overlay_and_serves_the_others(
             assert (missing["area"], missing["level"]) == ("server", "WARNING")
             assert missing["count"] == 2
             assert missing["file"] == str(package)
-            assert "python -m acb overlay build" in missing["text"]
+            assert "-m acb overlay build" in missing["text"]
             target = "/u/Uplay/Packages/1.0.1/Main.pkg"
             answer = await asyncio.to_thread(fetch, server.http_port, target)
             assert answer == (404, b"")

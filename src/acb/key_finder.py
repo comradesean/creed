@@ -20,6 +20,7 @@ from acb.config import Config
 from acb.formats.npticket import RPCN, BadTicket, NpTicket, psn_key_file
 from acb.formats.psn_key import NoKey, different, find_key, readable, store_key
 from acb.messages.secure import RegisterEx
+from acb.own_command import own_command
 from acb.rmc import RequestEnvelope
 from acb.wire import DecodeError
 
@@ -31,7 +32,7 @@ _WARNING = (
     "The server will believe whoever made these tickets. Keep the key only if nobody but your own "
     "console played in the recordings."
 )
-_NEXT = "Next: restart the server. python -m acb check says whether it can start."
+_NEXT = f"Next: restart the server. {own_command('check')} says whether it can start."
 
 Say = Callable[[str], None]
 
