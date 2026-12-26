@@ -333,6 +333,14 @@ many tiny replies would take far more than the limit. A long reply that still wa
   waited for its acknowledgement`: first one whose address may be invented, then the one with most at the IP address
   that has most. So a player with a slow line keeps a download while somebody else collects them.
 
+### What else a connection leaves here
+
+- **Parts of a request that is not complete:** 16 KB and 32 parts on each connection. A request of the game had 2 at
+  most, and the longest that the server takes has 18. With more the connection is closed, and the game signs in again.
+- **Login tickets** stay for ten minutes, and anybody gets one for a Login. The server keeps 256 for each IP address
+  and 32,768 in all (`src/acb/prudp/tickets.py`). An address that asks for more loses its oldest. It gets no more than
+  are still free, so there is room for the others. A console needs 2 or 3, and uses them within seconds.
+
 ### The connection signature is our own address
 
 There is no secret in it, and nothing per-session. The client computes the value it will accept from

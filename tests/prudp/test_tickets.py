@@ -130,6 +130,41 @@ def test_issuing_removes_the_expired_logins_only() -> None:
     assert office.find(kept) is not None
 
 
+def body_for(office: TicketOffice, host: str, principal: int = 65536) -> bytes:
+    return open_ticket(office.issue(principal, "testplayer1", 4096, host), principal)[2]
+
+
+def test_an_address_that_asks_for_many_tickets_loses_its_own() -> None:
+    """Anybody gets a ticket for each Login, and each stays for ten minutes."""
+    office = TicketOffice()
+    other = body_for(office, "192.0.2.2")
+    bodies = [body_for(office, "192.0.2.1") for _ in range(300)]
+    assert office.find(other) is not None
+    found = [office.find(body) is not None for body in bodies]
+    assert found == [False] * 44 + [True] * 256
+
+
+def test_all_tickets_together_have_a_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("acb.prudp.tickets._MOST_TICKETS", 512)
+    now = [0.0]
+    office = TicketOffice(lambda: now[0])
+    first = [body_for(office, "192.0.2.1") for _ in range(400)]
+    assert len(office) == 256
+    second = [body_for(office, "192.0.2.2") for _ in range(400)]
+    # Half of what was free: some room is left for whoever has none.
+    assert len(office) == 256 + 128
+    # Many addresses with one ticket each: the oldest of all goes when nothing is free.
+    many = [body_for(office, f"198.51.100.{host}") for host in range(200)]
+    assert len(office) == 512
+    assert all(office.find(body) is not None for body in many)
+    assert office.find(first[-1]) is not None
+    assert office.find(first[144]) is None
+    assert office.find(second[-1]) is not None
+    now[0] = 601.0
+    body_for(office, "192.0.2.3")
+    assert len(office) == len(office._by_host) == 1
+
+
 def test_challenge_round_trip() -> None:
     payload = seal_challenge(_LOGIN, _BODY, 0x11223344, 0xAABBCCDD)
     assert open_challenge(payload, _key_for) == Challenge(

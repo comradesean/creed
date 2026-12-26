@@ -89,7 +89,7 @@ def dispatcher(database: Database, *, remap_peer_port: bool = False) -> Dispatch
             matchmaking=Matchmaking(cross_mode=False),
             overlay_tokens=OverlayTokens(),
             secure_server=SecureServer("192.0.2.10", 21031),
-            issue_ticket=lambda principal, name, target: b"a ticket",
+            issue_ticket=lambda principal, name, target, host: b"a ticket",
             checker=TicketChecker(Trust.OFF, Path(), None, ()),
             archives={
                 _ARCHIVE: build_settings_archive(_ASSETS / "gamesettings" / Path(_ARCHIVE).stem)

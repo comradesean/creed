@@ -50,7 +50,7 @@ def game_services(
     matchmaking: Matchmaking,
     overlay_tokens: OverlayTokens,
     secure_server: SecureServer,
-    issue_ticket: Callable[[int, str, int], bytes],
+    issue_ticket: Callable[[int, str, int, str], bytes],
     checker: TicketChecker,
     archives: Mapping[str, bytes],
     privacy: str,
@@ -65,8 +65,9 @@ def game_services(
 ) -> list[Service]:
     """The services from the sign-in to the match.
 
-    `issue_ticket` takes a principal, its name and the principal the ticket is for. `archives`
-    holds the settings archives by name, and `privacy` the text of the statement, or nothing.
+    `issue_ticket` takes a principal, its name, the principal the ticket is for and the IP address
+    that asks. `archives` holds the settings archives by name, and `privacy` the text of the
+    statement, or nothing.
 
     `remap_peer_port` corrects the port that RPCS3 gets wrong in the addresses that other players
     are given. The reply to a registration has the port that we saw.

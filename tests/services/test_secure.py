@@ -152,7 +152,7 @@ class Server:
                 matchmaking=self.matchmaking,
                 overlay_tokens=OverlayTokens(),
                 secure_server=SecureServer("192.0.2.10", 21031),
-                issue_ticket=lambda principal, name, target: b"a ticket",
+                issue_ticket=lambda principal, name, target, host: b"a ticket",
                 checker=checker,
                 archives={},
                 privacy="",

@@ -14,7 +14,11 @@ from acb.wire import DecodeError
 #: Our limit on one request, its length prefix included. The largest captured has 1033 bytes.
 MAX_REQUEST = 16 * 1024
 
-_REMEMBERED = 1024  # sequence numbers; the client has at most 8 packets on the way (0x14544cc)
+# The client has at most 8 packets on the way (0x14544cc), and no message has more than 18
+# fragments. In memory a number takes 60 bytes and a fragment 150 beside its payload: with 1,024
+# numbers, tiny fragments took 220 KB on each connection.
+_REMEMBERED = 128  # sequence numbers
+_MOST_HELD = 32  # fragments
 _LAST_SEQUENCE = 0xFFFF
 
 
@@ -50,6 +54,8 @@ class Inbox:
         held = sum(len(piece) for _, piece in self._held.values())
         if held > MAX_REQUEST:
             raise self._give_up(f"{held} bytes of unfinished messages, above {MAX_REQUEST}")
+        if len(self._held) > _MOST_HELD:
+            raise self._give_up(f"more than {_MOST_HELD} fragments of unfinished messages")
         return self._complete(sequence)
 
     def _is_whole(self, sequence: int, payload: bytes) -> bool:

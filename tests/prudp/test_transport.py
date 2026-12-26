@@ -1735,7 +1735,7 @@ def ticket(server: Server) -> bytes:
 def ticket_of(server: Server, principal: int) -> bytes:
     """The same for any principal, without the time that the key of a real ticket takes."""
     login, body = Login(principal, "testplayer2", bytes(16)), principal.to_bytes(32, "big")
-    server.tickets._logins[body] = login, math.inf
+    server.tickets._logins[body] = login, math.inf, ""
     return challenge(principal, login.session_key, body)
 
 

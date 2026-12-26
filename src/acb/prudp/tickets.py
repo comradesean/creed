@@ -44,6 +44,13 @@ _BODY_SIZE = 32
 _MAC_SIZE = 16
 _LIFETIME = 600.0  # seconds; it only has to cover the way from one port to the other
 
+# A Login needs no password, so anybody can cause any number of tickets. Each takes 500 bytes, and
+# one address could get a million of them in their lifetime. A console asks for 2 or 3 to sign in
+# and uses them within seconds, so this is for eight at one address that start again ten times.
+_MOST_OF_ONE = 256
+# Of all addresses, 17 MB. One gets no more than are free, so that some stay free for the others.
+_MOST_TICKETS = 32_768
+
 
 @cache
 def _derived_keys() -> tuple[bytes, ...]:
@@ -86,11 +93,18 @@ class TicketOffice:
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         # By ticket body, with the time of expiry. The oldest is first.
-        self._logins: dict[bytes, tuple[Login, float]] = {}
+        self._logins: dict[bytes, tuple[Login, float, str]] = {}
+        # The same by the IP address that asked, which is the third. None of these is empty.
+        self._by_host: dict[str, dict[bytes, None]] = {}
         _derived_keys()  # now, while nobody plays yet
 
-    def issue(self, principal: int, name: str, target: int) -> bytes:
-        """A ticket for `principal` to the server `target`, as the game receives it."""
+    def __len__(self) -> int:
+        return len(self._logins)
+
+    def issue(self, principal: int, name: str, target: int, host: str = "") -> bytes:
+        """A ticket for `principal` to the server `target`, as the game receives it. If too many are
+        there, the oldest of the IP address `host` is forgotten, or the oldest of all if it has
+        none."""
         now = self._clock()
         self._forget_expired(now)
         login = Login(principal, name, secrets.token_bytes(_KEY_SIZE))
@@ -98,20 +112,36 @@ class TicketOffice:
         plain = login.session_key + pack_int(target, 4) + pack_int(len(body), 4) + body
         key = derive_key(principal)
         sealed = rc4(key, plain)
-        self._logins[body] = login, now + _LIFETIME
+        self._make_room(host)
+        self._logins[body] = login, now + _LIFETIME, host
+        self._by_host.setdefault(host, {})[body] = None
         return sealed + _mac(key, sealed)
 
     def find(self, body: bytes) -> Login | None:
         """The login of a ticket body, or `None` if it is unknown or expired."""
-        login, expires = self._logins.get(body, (None, 0.0))
+        login, expires, _ = self._logins.get(body, (None, 0.0, ""))
         return login if self._clock() <= expires else None
 
     def _forget_expired(self, now: float) -> None:
         while self._logins:
-            body, (_, expires) = next(iter(self._logins.items()))
+            body, (_, expires, _) = next(iter(self._logins.items()))
             if now <= expires:
                 return
-            del self._logins[body]
+            self._forget(body)
+
+    def _make_room(self, host: str) -> None:
+        own = self._by_host.get(host)
+        free = _MOST_TICKETS - len(self._logins)
+        if own and len(own) >= min(free, _MOST_OF_ONE):
+            self._forget(next(iter(own)))
+        elif not free:
+            self._forget(next(iter(self._logins)))
+
+    def _forget(self, body: bytes) -> None:
+        _, _, host = self._logins.pop(body)
+        del self._by_host[host][body]
+        if not self._by_host[host]:
+            del self._by_host[host]
 
 
 def open_ticket(ticket: bytes, principal: int) -> tuple[bytes, int, bytes]:

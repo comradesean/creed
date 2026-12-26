@@ -104,7 +104,7 @@ class AuthenticationService(Service):
         self,
         players: Players,
         secure_server: SecureServer,
-        issue_ticket: Callable[[int, str, int], bytes],
+        issue_ticket: Callable[[int, str, int, str], bytes],
         starting_xp: int,
     ) -> None:
         self._players = players
@@ -141,7 +141,9 @@ class AuthenticationService(Service):
                 length=len(name),
             )
             raise CallRefused(_INVALID_USERNAME)
-        ticket = self._issue_ticket(principal, name, self._secure_server.principal)
+        ticket = self._issue_ticket(
+            principal, name, self._secure_server.principal, caller.address[0]
+        )
         caller.principal, caller.name = principal, name
         _log.info(
             "player.signed_in",
@@ -192,5 +194,7 @@ class AuthenticationService(Service):
                 source=request.source_principal,
             )
             raise CallRefused(ACCESS_DENIED)
-        ticket = self._issue_ticket(caller.principal, caller.name, request.target_principal)
+        ticket = self._issue_ticket(
+            caller.principal, caller.name, request.target_principal, caller.address[0]
+        )
         return RequestTicketReply(result=SUCCESS, ticket=ticket)

@@ -118,7 +118,7 @@ class Menu:
 
     def __init__(self, privacy: str = "", file: Path | None = None) -> None:
         self.database = Database(file)
-        self.issued: list[tuple[int, str, int]] = []
+        self.issued: list[tuple[int, str, int, str]] = []
         self.checker = Checker()
         self.matchmaking = Matchmaking(cross_mode=False)
         self.dispatcher = Dispatcher(
@@ -143,8 +143,8 @@ class Menu:
         )
         self.caller = Caller(("192.0.2.7", 3074), Session())
 
-    def issue(self, principal: int, name: str, target: int) -> bytes:
-        self.issued.append((principal, name, target))
+    def issue(self, principal: int, name: str, target: int, host: str) -> bytes:
+        self.issued.append((principal, name, target, host))
         return b"ticket %d" % len(self.issued)
 
     def envelope(self, request: Request) -> ReplyEnvelope | ErrorEnvelope:
@@ -213,14 +213,14 @@ def test_login(menu: Menu, request_: Request, reply: type[LoginReply]) -> None:
     assert str(answer.connection_url) == (
         "prudps:/address=192.0.2.10;port=21031;CID=1;PID=4096;sid=1;stream=3;type=2"
     )
-    assert menu.issued == [(65536, "testplayer1", 4096)]
+    assert menu.issued == [(65536, "testplayer1", 4096, "192.0.2.7")]
     assert (menu.caller.principal, menu.caller.name) == (65536, "testplayer1")
     assert menu.database.statistics.of(65536) == {(1, 1): 1000}
 
 
 def test_the_telemetry_user_is_no_player(menu: Menu) -> None:
     assert menu.ask(Login(username="Tracking"), LoginReply).principal == 105
-    assert menu.issued == [(105, "Tracking", 4096)]
+    assert menu.issued == [(105, "Tracking", 4096, "192.0.2.7")]
     assert (menu.caller.principal, menu.caller.name) == (105, "Tracking")
     assert menu.database.players.principal_of("Tracking") is None
 
@@ -391,7 +391,7 @@ def test_a_ticket_for_the_caller(menu: Menu) -> None:
         )
         assert reply.result == SUCCESS
         assert reply.ticket == b"ticket %d" % len(menu.issued)
-        assert menu.issued[-1] == (principal, "testplayer1", 4096)
+        assert menu.issued[-1] == (principal, "testplayer1", 4096, "192.0.2.7")
     assert len(menu.issued) == 3
 
 

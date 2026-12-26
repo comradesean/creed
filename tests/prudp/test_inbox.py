@@ -117,12 +117,12 @@ def test_a_repeat_is_recognised_across_the_wrap() -> None:
     assert inbox.receive(65535, 0, message(10)) is None
 
 
-def test_the_last_1024_numbers_are_remembered() -> None:
+def test_the_last_128_numbers_are_remembered() -> None:
     inbox = Inbox()
-    for sequence in range(1, 1025):
+    for sequence in range(1, 129):
         inbox.receive(sequence, 0, message(10))
     assert inbox.is_repeat(1)
-    inbox.receive(1025, 0, message(10))
+    inbox.receive(129, 0, message(10))
     assert not inbox.is_repeat(1)
     assert inbox.is_repeat(2)
 
@@ -133,7 +133,7 @@ def test_a_fragment_is_forgotten_with_its_number() -> None:
     first, last = fragments(data, first=1)
     inbox = Inbox()
     inbox.receive(*first)
-    for sequence in range(3, 3 + 1024):
+    for sequence in range(3, 3 + 128):
         inbox.receive(sequence, 0, message(10))
     assert inbox.receive(*last) is None
 
@@ -166,6 +166,18 @@ def test_too_many_bytes_held_gives_everything_up() -> None:
         inbox.receive(3 + most, 2 + most, bytes(FRAGMENT_SIZE))
     assert inbox.is_repeat(3 + most)
     # The next message is not touched by it.
+    data = message(MAX_REQUEST)
+    assert receive_all(inbox, fragments(data, first=100)) == [data]
+
+
+def test_many_tiny_fragments_are_given_up() -> None:
+    """Each takes far more memory than its bytes. A message has 18 fragments at most, and the client
+    sends no more than 8 packets that are not acknowledged."""
+    inbox = Inbox()
+    for sequence in range(3, 3 + 32):
+        assert inbox.receive(sequence, 5, b"") is None
+    with pytest.raises(DecodeError):
+        inbox.receive(35, 5, b"")
     data = message(MAX_REQUEST)
     assert receive_all(inbox, fragments(data, first=100)) == [data]
 
