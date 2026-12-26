@@ -4,6 +4,7 @@ The cases of handshake_test.go, reap_test.go and principal_test.go are here wher
 """
 
 import logging
+import math
 import struct
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -125,7 +126,9 @@ class FakeHandler:
 class Server:
     """A `Transport` with everything around it that a test looks at."""
 
-    def __init__(self, enforce: bool = False, keeps_players: bool = True) -> None:
+    def __init__(
+        self, enforce: bool = False, keeps_players: bool = True, shared_principal: int = 0
+    ) -> None:
         self.link = FakeLink()
         self.handler = FakeHandler()
         self.tickets = TicketOffice()
@@ -139,6 +142,7 @@ class Server:
             enforce=enforce,
             numbers=count(1),
             keeps_players=keeps_players,
+            shared_principal=shared_principal,
         )
 
     def give(self, *raws: bytes, address: Address = ADDRESS) -> list[Packet]:
@@ -1389,6 +1393,13 @@ def ticket(server: Server) -> bytes:
     return challenge(65537, key, body)
 
 
+def ticket_of(server: Server, principal: int) -> bytes:
+    """The same for any principal, without the time that the key of a real ticket takes."""
+    login, body = Login(principal, "testplayer2", bytes(16)), principal.to_bytes(32, "big")
+    server.tickets._logins[body] = login, math.inf
+    return challenge(principal, login.session_key, body)
+
+
 def closed(server: Server) -> list[Connection]:
     """Those of the connections that are over."""
     still = server.transport._connections.values()
@@ -1617,9 +1628,8 @@ def test_something_that_is_no_call_does_not_count_as_one(monkeypatch: pytest.Mon
 
 def test_a_player_never_gives_way(caplog: pytest.LogCaptureFixture) -> None:
     server = Server()
-    proof = ticket(server)
     for number in range(2048):
-        server.connect(payload=proof, address=stranger(number))
+        server.connect(payload=ticket_of(server, 65536 + number), address=stranger(number))
     assert server.give(syn()) == []
     assert server.give(connect()) == []
     assert not server.handler.reasons
@@ -1631,6 +1641,84 @@ def test_a_player_never_gives_way(caplog: pytest.LogCaptureFixture) -> None:
     # The first to leave makes room.
     server.give(plain(PacketType.DISCONNECT), address=stranger(9))
     assert len(server.give(syn())) == 1
+
+
+def test_one_ticket_does_not_keep_newcomers_out() -> None:
+    server = Server()
+    other = server.connect(payload=ticket_of(server, 65538), address=OTHER_ADDRESS)
+    proof = ticket(server)
+    for number in range(2048):
+        server.now += 0.001
+        server.connect(payload=proof, address=stranger(number))
+    assert len(server.give(syn())) == 1
+    newcomer = server.handler.opened_connections[-1]
+    for number in range(2048, 2148):  # and it goes on
+        server.now += 0.001
+        server.connect(payload=proof, address=stranger(number))
+    assert not {other, newcomer} & set(closed(server))
+    assert [address for address, _ in server.link.dropped] == [stranger(n) for n in range(102)]
+
+
+@pytest.mark.parametrize("ends", [False, True])
+def test_only_the_newest_of_a_player_are_kept(ends: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("acb.prudp.transport._MOST_CONNECTIONS", 10)
+    server = Server()
+    proof = ticket(server)
+    own = [server.connect(payload=proof, address=stranger(number)) for number in range(10)]
+    if ends:  # nothing takes the place of a protected one
+        server.give(plain(PacketType.DISCONNECT), address=stranger(9))
+        server.connect(payload=ticket_of(server, 65538))
+    # A packet does not protect the old ones again.
+    server.give(plain(PacketType.PING), address=stranger(0))
+    for number in range(2):
+        address = stranger(100 + number)
+        server.connect(payload=ticket_of(server, 65539 + number), address=address)
+    assert server.link.dropped[-2:] == [(stranger(1), PLAYER), (stranger(0), PLAYER)]
+    assert server.give(syn(), address=stranger(200)) == []
+    assert not set(own[2:9]) & set(closed(server))
+
+
+def test_a_new_proof_makes_a_connection_the_newest(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("acb.prudp.transport._MOST_CONNECTIONS", 9)
+    server = Server()
+    proof = ticket(server)
+    own = [server.connect(payload=proof, address=stranger(number)) for number in range(9)]
+    assert server.give(connect(payload=proof, signature=5), address=stranger(0))
+    server.give(syn())
+    assert closed(server) == [own[1]]
+
+
+def test_the_principal_that_all_consoles_share_is_no_player(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("acb.prudp.transport._MOST_CONNECTIONS", 2)
+    server = Server(shared_principal=105)
+    player = server.connect(payload=ticket(server))
+    shared = server.connect(payload=ticket_of(server, 105), address=OTHER_ADDRESS)
+    assert shared.principal == 105
+    assert len(server.give(syn(), address=stranger(1))) == 1
+    assert closed(server) == [shared]
+    assert player not in closed(server)
+
+
+def test_damaged_packets_do_not_hide_that_there_is_no_place(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING, "acb")
+    monkeypatch.setattr("acb.prudp.transport._MOST_CONNECTIONS", 1)
+    server = Server()
+    server.connect(payload=ticket(server))
+    for _ in range(30):
+        server.give(syn()[:-1] + b"\0", address=OTHER_ADDRESS)
+    caplog.clear()
+    for number in range(8):
+        server.give(syn(), address=stranger(number))
+    assert [event.name for event in caught(caplog)] == ["connection.no_place"] * 5
+    caplog.clear()
+    server.transport.tick(server.now + 10)
+    left_out = {event.name: event.fields for event in caught(caplog)}
+    assert left_out["connection.no_place_left_out"] == {"port": 21031, "count": 3}
+    assert left_out["port.events_left_out"]["count"] == 10
 
 
 @pytest.mark.parametrize("claimed", ["nobody", "itself", "copied", "another"])
@@ -1719,4 +1807,4 @@ def test_nothing_is_kept_of_connections_that_are_over() -> None:
     assert len(server.handler.reasons) == 11
     transport = server.transport
     kept = (transport._connections, transport._by_address, transport._by_host)
-    assert not any((*kept, transport._strangers, transport._callers))
+    assert not any((*kept, transport._strangers, transport._callers, transport._players))

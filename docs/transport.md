@@ -243,6 +243,9 @@ whole capture. When all are taken, one connection gives way to the new one. It e
 session, and the log has `connection.closed` with the reason `gave way`.
 
 - **A player never gives way:** a connection on the secure port whose CONNECT proved a login ticket of this server.
+  Of each player that is true for the 8 connections that proved it last. An older one can give way, like one
+  that made a call, and stays so when a newer one ends.
+- **`Tracking` (105) is no player,** as all consoles share it. A ticket for it protects nothing.
 - **Of the others the one goes that was silent longest.** First come those that never made a call. While these
   have less than half of the places, those that did make one come first, so that a newcomer, who has yet to
   make a call, finds a place.
@@ -251,8 +254,12 @@ session, and the log has `connection.closed` with the reason `gave way`.
 - **If only players are left,** the SYN or CONNECT gets no answer, and the log has `connection.no_place`. The game
   sends it again.
 
-What this does not stop: who receives one login ticket can show it from many invented addresses, and so take all
-places of the secure port. Then no newcomer gets in, for as long as it goes on. Players who are in stay in.
+So who shows one login ticket from many invented addresses keeps 8 places, and the others give way to newcomers.
+
+What this does not stop: a Login needs no password, so who signs in with many names gets a ticket for each, and with
+that 8 places. All places take 256 names. One IP address can make 20 new ones in an hour, and names stay, so with
+many addresses or in half a day all can still be taken. Then no newcomer gets in, for as long as it goes on. Players
+who are in stay in.
 
 ### The connection signature is our own address
 

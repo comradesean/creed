@@ -109,18 +109,21 @@ selecting text in it, was not tried.
 ## What strangers can do to the log
 
 Whoever reaches the server's ports can make it log something, also without signing in. So that nobody can quickly
-push the rest out of the file with that, fifteen kinds of events have a limit:
+push the rest out of the file with that, sixteen kinds of events have a limit:
 
 - **Packets of no open connection:** 20 events in 10 seconds for each UDP port. They are `datagram.*`,
   `packet.*` and `connection.not_open`. One that is damaged or cannot be read counts here too, whoever sent
-  it. A `packet.unexpected` of an open connection does not. `connection.no_place` is one of them too.
+  it. A `packet.unexpected` of an open connection does not.
+- **Connections that find no place:** 5 `connection.no_place` in 10 seconds for each UDP port. They have a count
+  of their own, so that damaged packets do not hide them.
 - **Calls:** 200 events of the area `call` in 10 seconds for each IP address, without those of the level DEBUG.
   An unknown call is answered all the same.
 - **Warnings about connections:** 200 in 10 seconds for each IP address and UDP port, such as those about a
   ticket, and a `packet.unexpected` of an open connection.
 - **Connections that come and go:** 100 `connection.opened`, `connection.closed` and
   `connection.calls_forgotten` of the level INFO in 10 seconds for each UDP port, of all addresses together.
-  The end of a connection that showed a valid login ticket and made a call does not count, and is always logged.
+  The end of a player's connection that [never gives way](transport.md#places-for-connections) and made a call
+  does not count, and is always logged.
 - **Addresses that keep the server too busy:** one `port.address_over_budget` and one
   `port.address_over_share` in 60 seconds for each IP address, and 5 in 10 seconds of both and of all
   addresses together.
@@ -152,7 +155,7 @@ push the rest out of the file with that, fifteen kinds of events have a limit:
   apart from the warnings.
 
 Of all but the Ubisoft accounts and the new players the rest is counted. When the time is over, or at the stop, `port.events_left_out`,
-`connection.events_left_out`, `call.events_left_out`,
+`connection.events_left_out`, `connection.no_place_left_out`, `call.events_left_out`,
 `port.budget_events_left_out`, `web.events_left_out`, `server.storage_failures_left_out`,
 `statistics.not_stored_left_out`, `statistics.no_place_left_out`, `player.not_vouched_for_left_out`,
 `player.refusals_left_out`, `addresses.of_another_left_out` or `overlay.events_left_out` tells the number.
@@ -261,6 +264,7 @@ A test compares this table with the code.
 | `connection.call_too_long` | connection | WARNING | `vport`, `size` | A call of the server's own does not fit in a packet and was not sent |
 | `connection.not_open` | connection | WARNING | `vport`, `kind` | A game uses a connection that is not open here, for example after a restart of the server. Told once; the game signs in again by itself |
 | `connection.no_place` | connection | WARNING | `vport`, `limit` | A game gets no connection, as players who signed in have all places: the 2,048 of this UDP port, or the 128 of this IP address. It gets no answer, and tries again by itself. See [the places for connections](transport.md#places-for-connections) |
+| `connection.no_place_left_out` | connection | WARNING | `port`, `count` | So many more times a connection found no place on this UDP port within 10 seconds, and that was not logged |
 | `connection.events_left_out` | connection | WARNING | `port`, `count` | So many more events about connections on this UDP port came within 10 seconds and were not logged. With an `address` they are the warnings about this IP address. Without one they are what was normal about connections of nobody we know, or warnings about many addresses together |
 | `connection.other_signature` | connection | WARNING | `vport`, `signature`, `expected` | The game reached the server at another address than the one in the settings |
 | `connection.challenge_unreadable` | connection | WARNING | `vport`, `reason` | The proof of the ticket in a CONNECT cannot be read |

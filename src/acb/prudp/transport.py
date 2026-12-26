@@ -61,6 +61,9 @@ _MOST_CONNECTIONS = 2048
 # Of them, those of one IP address. One console had at most 14 in a whole capture (122 captures), so
 # this is enough for eight behind one router.
 _MOST_OF_ONE_HOST = 128
+# Of the connections of one player, those that never give way. A console has one or two at a time on
+# the secure port, and after a restart its old ones stay for up to 60 seconds.
+_MOST_OF_ONE_PLAYER = 8
 
 # Events in 10 s. The first is for each IP address, and for warnings: one console caused at most 43
 # SYN packets in a minute. The other is for all connections together that are of no player we
@@ -70,6 +73,8 @@ _MOST_OF_STRANGERS = 100
 
 _MAX_REPORTED = 1024  # unknown connections that are remembered as logged
 _MAX_STRAY = 20  # events in 10 s about packets of no open connection, which anybody can send
+# The same about those that found no place. Apart, so that damaged packets cannot hide it.
+_MOST_NO_PLACE = 5
 
 _FIRST_SIGNATURE = 0x12345678  # as in the Go server; nothing is known to depend on it
 _SERVER_VPORT = VPort(3, 1)  # in every capture
@@ -111,7 +116,8 @@ class Connection:
         self._served = 0.0  # when it last sent packets again
 
         self._called = False  # it made a call that got a reply, be it an error
-        self._signed_in = False  # its CONNECT proved a ticket of ours, so it never gives way
+        # The principal whose ticket its CONNECT proved, for as long as it never gives way.
+        self._player = 0
         # The others that give way like this one; see `Transport._make_room`.
         self._line: OrderedDict[Connection, None] | None = None
 
@@ -169,7 +175,8 @@ class Transport:
     """`address` and `port` are those the game was told to use. `enforce` is for a client that
     names a principal without a ticket for it: true believes the ticket, false the client.
     `numbers` numbers the connections, and is one for all ports. `keeps_players` is false for the
-    login port, on which nobody stays: see `_make_room`.
+    login port, on which nobody stays: see `_make_room`. `shared_principal` is one that many use
+    at once, so that its ticket makes nobody a player.
     """
 
     def __init__(
@@ -183,6 +190,7 @@ class Transport:
         enforce: bool,
         numbers: Iterator[int],
         keeps_players: bool = True,
+        shared_principal: int = 0,
     ) -> None:
         self._handler = handler
         self._link = link
@@ -190,6 +198,7 @@ class Transport:
         self._enforce = enforce
         self._numbers = numbers
         self._keeps_players = keeps_players
+        self._shared_principal = shared_principal
         # What the client expects on everything we send. It computes this from the address that
         # a datagram came from (0x1422410), so we know it even without a CONNECT.
         self._signature = port << 16 | int(IPv4Address(address))
@@ -201,14 +210,18 @@ class Transport:
         # silent longest comes first.
         self._strangers: OrderedDict[Connection, None] = OrderedDict()
         self._callers: OrderedDict[Connection, None] = OrderedDict()
+        # Those that never give way, by their player. The one that proved it last is the last.
+        self._players: dict[int, dict[Connection, None]] = {}
         self._next_offer = _FIRST_SIGNATURE
         self._next_check = 0.0
         self._now = 0.0  # the last time that we were told
         self._reported: dict[_Key, None] = {}  # the oldest first
         self._port = port
         self._stray = Limit(_MAX_STRAY, self._log_stray_left_out)
+        self._no_place = Limit(_MOST_NO_PLACE, self._log_no_place_left_out)
         self._warnings = LimitByAddress(_MOST_WARNINGS, self._log_left_out)
         self._of_strangers = Limit(_MOST_OF_STRANGERS, partial(self._log_left_out, ""))
+        self._limits = self._stray, self._no_place, self._warnings, self._of_strangers
         self._stopped = False
 
     def too_long(self, data: bytes, address: Address, now: float) -> bool:
@@ -264,7 +277,7 @@ class Transport:
     def tick(self, now: float) -> None:
         """Send again what is late, and close what is silent. To be called every 100 ms."""
         self._now = now
-        for limit in (self._stray, self._warnings, self._of_strangers):
+        for limit in self._limits:
             limit.tick(now)
         if now >= self._next_check:
             self._next_check = now + _SILENCE_CHECK
@@ -307,7 +320,7 @@ class Transport:
         self._stopped = True
         for connection in list(self._connections.values()):
             self._close(connection, "the server stopped")
-        for limit in (self._stray, self._warnings, self._of_strangers):
+        for limit in self._limits:
             limit.close()
 
     def _take(self, packet: Packet, address: Address, now: float) -> None:
@@ -398,7 +411,7 @@ class Transport:
             return False
         if level == logging.WARNING:
             return self._warnings.allows(connection.address[0], self._now)
-        if level == logging.INFO and not (connection._signed_in and connection._called):
+        if level == logging.INFO and not (connection._player and connection._called):
             return self._of_strangers.allows(self._now)
         return True
 
@@ -415,6 +428,14 @@ class Transport:
         _log.warning(
             "port.events_left_out",
             "UDP port {port}: {count} more warnings about packets of no open connection left out",
+            port=self._port,
+            count=count,
+        )
+
+    def _log_no_place_left_out(self, count: int) -> None:
+        _log.warning(
+            "connection.no_place_left_out",
+            "UDP port {port}: {count} more times there was no place for a connection",
             port=self._port,
             count=count,
         )
@@ -451,7 +472,9 @@ class Transport:
         """Closes a connection if there is no place for one more. False if none can give way.
 
         Who came with a ticket of ours is a player and never gives way: for a ticket somebody has
-        to receive what we answer, and the sender address of a flood can be invented. Of the others
+        to receive what we answer, and the sender address of a flood can be invented. But one
+        ticket can be shown from any number of invented addresses, so that is true only for the
+        newest few of each player, see `_protect`. Of the others
         the one goes that was silent longest: first of those that never made a call, but while
         these have less than half of the places, of those that did. A call is only one more
         packet. If it protected against everybody, a few callers could fill the port, and each
@@ -476,7 +499,7 @@ class Transport:
         if first:
             self._close(first, "gave way")
             return True
-        if self._may_log_stray():
+        if _log.enabled(logging.WARNING) and self._no_place.allows(self._now):
             _log.warning(
                 "connection.no_place",
                 "port {vport} gets no connection, as players have all {limit} places. "
@@ -490,7 +513,7 @@ class Transport:
     def _line_up(self, connection: Connection) -> None:
         """Makes a connection the last of its kind to give way. To be called when something came
         from it, and when its kind has changed."""
-        if connection._signed_in:
+        if connection._player:
             line = None
         else:
             line = self._callers if connection._called else self._strangers
@@ -500,6 +523,30 @@ class Transport:
         if line is not None:
             line[connection] = None
             line.move_to_end(connection)
+
+    def _protect(self, connection: Connection, player: int) -> None:
+        """Makes a connection the newest of this player that never gives way, or with 0 one that
+        can. The oldest above `_MOST_OF_ONE_PLAYER` then can, like one that made a call, and as if
+        it had been heard just now. It stays so when a newer one ends."""
+        self._leave_player(connection)
+        connection._player = player
+        if player:
+            own = self._players.setdefault(player, {})
+            own[connection] = None
+            if len(own) > _MOST_OF_ONE_PLAYER:
+                oldest = next(iter(own))
+                self._leave_player(oldest)
+                oldest._player = 0
+                oldest._called = True
+                self._line_up(oldest)
+        self._line_up(connection)
+
+    def _leave_player(self, connection: Connection) -> None:
+        player = connection._player
+        if player:
+            del self._players[player][connection]
+            if not self._players[player]:
+                del self._players[player]
 
     def _close(self, connection: Connection, reason: str, problem: str = "") -> None:
         address, vport = connection.address, connection.vport
@@ -512,6 +559,7 @@ class Transport:
             del self._by_host[address[0]]
         if connection._line is not None:
             del connection._line[connection]
+        self._leave_player(connection)
         self._link.drop(address, vport)
         if reason == "gave way":
             level = logging.INFO
@@ -558,7 +606,7 @@ class Transport:
                 expected=self._signature,
             )
         payload, principal, name, source = b"", 0, "", "no challenge"
-        connection._signed_in = False
+        player = 0
         if packet.raw_payload:
             login: Login | None = None
 
@@ -591,11 +639,12 @@ class Transport:
                     )
                 payload = challenge_answer(challenge.number)
                 principal, name, source = self._identify(connection, login, challenge)
+                player = self._player(login, challenge)
         answer = self._answer(packet, connection.address, connection, payload)
         connection._connect = packet, answer
         if principal:
             connection.principal, connection.name = principal, name
-        self._line_up(connection)
+        self._protect(connection, player)
         if self._may_log(connection, logging.INFO):
             _log.info(
                 "connection.opened",
@@ -608,6 +657,15 @@ class Transport:
             with _logged_errors(connection):
                 self._handler.identified(connection)
 
+    def _player(self, login: Login | None, challenge: Challenge) -> int:
+        """The principal of the player that a challenge proves, or 0. Only who got the ticket from
+        us has its session key."""
+        if not (self._keeps_players and login and challenge.verified and challenge.principal):
+            return 0
+        if login.principal == self._shared_principal:
+            return 0
+        return login.principal if self._enforce or login.principal == challenge.principal else 0
+
     def _identify(
         self, connection: Connection, login: Login | None, challenge: Challenge
     ) -> tuple[int, str, str]:
@@ -616,9 +674,6 @@ class Transport:
         A client that names nobody stays nobody, with a ticket too, as in the Go server.
         """
         claimed = challenge.principal
-        if self._keeps_players and login and claimed and challenge.verified:
-            # Only who got the ticket from us has its session key.
-            connection._signed_in = self._enforce or login.principal == claimed
         if login and self._enforce and not challenge.verified:
             # The ticket body travels readable, so a copy of it proves nothing. The Go
             # server never checked.

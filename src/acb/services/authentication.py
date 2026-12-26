@@ -31,7 +31,7 @@ _INVALID_USERNAME = 0x80030064  # RendezVous::InvalidUsername
 
 #: What the telemetry connection signs in as. It is no player, so it is not stored.
 _TRACKING = "Tracking"
-_TRACKING_PRINCIPAL = 105
+TRACKING_PRINCIPAL = 105
 
 # New players in an hour. A Login needs no password, and each new name is a row that stays.
 _NEW_SECONDS = 3600.0
@@ -119,7 +119,7 @@ class AuthenticationService(Service):
     ) -> R:
         name = request.username
         if name == _TRACKING:
-            principal = _TRACKING_PRINCIPAL
+            principal = TRACKING_PRINCIPAL
         elif is_player_name(name):
             if self._players.principal_of(name) is None:
                 self._refuse_too_many(caller)

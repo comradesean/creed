@@ -30,6 +30,7 @@ from acb.prudp import Address, Budget, Connection, TicketOffice, Transport, UdpP
 from acb.rmc import ServerRequest
 from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
 from acb.services.account import privacy_statement
+from acb.services.authentication import TRACKING_PRINCIPAL
 from acb.services.dispatcher import (
     close_storage_failures,
     encode_call,
@@ -444,6 +445,7 @@ class App:
                 enforce=checker.trust is Trust.ENFORCE,
                 numbers=numbers,
                 keeps_players=udp is secure,
+                shared_principal=TRACKING_PRINCIPAL,
             )
             calls.send = transport.push
             port = _Port(udp, transport, budget, asyncio.get_running_loop())

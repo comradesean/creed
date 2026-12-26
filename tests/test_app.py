@@ -1281,18 +1281,18 @@ def test_what_waits_when_the_budget_ends_is_dropped() -> None:
     assert not taker.taken
 
 
-def test_only_the_secure_port_keeps_players(
+def test_only_the_secure_port_keeps_players_and_not_tracking(
     config: Config, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def test() -> None:
         async with App(config) as server:
-            assert keeps == {server.login_port: False, server.secure_port: True}
+            assert keeps == {server.login_port: (False, 105), server.secure_port: (True, 105)}
 
     def make(*args: Any, **kwargs: Any) -> Transport:
-        keeps[kwargs["port"]] = kwargs["keeps_players"]
+        keeps[kwargs["port"]] = kwargs["keeps_players"], kwargs["shared_principal"]
         return Transport(*args, **kwargs)
 
-    keeps: dict[int, bool] = {}
+    keeps: dict[int, tuple[bool, int]] = {}
     monkeypatch.setattr(app, "Transport", make)
     run(test)
 

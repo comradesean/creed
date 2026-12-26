@@ -160,20 +160,18 @@ def _bodies(
     return bodies
 
 
-# For each call by its name, as one that fails must not hide that another does too. And for each
-# player who lost something, by the call and the principal.
-_storage_failures: dict[str | tuple[str, int], Limit] = {}
+# For each call by its name, as one that fails must not hide that another does too.
+_storage_failures: dict[str, Limit] = {}
 
 
-def may_log_storage_failure(group: str | tuple[str, int], tell: Callable[[int], None]) -> bool:
-    """Whether one more event of this group may be logged, which is one in 10 seconds.
+def may_log_storage_failure(call: str, tell: Callable[[int], None]) -> bool:
+    """Whether one more failure of this call may be logged, which is one in 10 seconds.
 
-    `group` is the name of a call, or that and the principal of a player. `tell` logs how many
-    were left out; that of the first call for a group is kept.
+    `tell` logs how many were left out; the first one given for a call is kept.
     """
-    limit = _storage_failures.get(group)
+    limit = _storage_failures.get(call)
     if limit is None:
-        limit = _storage_failures[group] = Limit(1, tell)
+        limit = _storage_failures[call] = Limit(1, tell)
     return limit.allows(time.monotonic())
 
 
