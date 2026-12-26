@@ -24,7 +24,7 @@ from io import BytesIO
 from typing import Any
 from urllib.parse import parse_qsl, unquote_to_bytes, urlsplit
 
-from acb.log import EventLog, Limit, Who, address_text, label
+from acb.log import EventLog, Limit, LimitByAddress, Who, address_text, label
 from acb.web.on_loop import LoopBusy
 
 # Our limits on what a client sends before its answer: all of it in this time and size.
@@ -32,7 +32,11 @@ _TIME_LIMIT = 10.0  # seconds
 _SIZE_LIMIT = 16 * 1024  # without the body
 _BODY_LIMIT = 64 * 1024
 _CHUNK = 4096
-_MOST_EVENTS = 100  # in 10 s, as anybody can cause them
+# In 10 s, as anybody can cause them. What the owner must see has a limit of its own, so that no
+# flood of the others hides it.
+_MOST_EVENTS = 100
+_MOST_FAILURES = 5  # each has a trace, and the first ones tell what is wrong
+_MOST_REFUSALS = 5  # for each address that has all its places, and for all places together
 # On Windows nothing wakes a thread that waits for a client, so it looks by itself.
 _LOOK_UP = 0.1  # seconds
 # How long a refused client may go on sending its body.
@@ -216,6 +220,17 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
         self.places = _Places()
         self._threads_of_requests: list[threading.Thread] = []
         self._events = Limit(_MOST_EVENTS, self._log_left_out)
+        self._failures = Limit(_MOST_FAILURES, self._log_failures_left_out)
+        self._all_taken = Limit(
+            _MOST_REFUSALS,
+            lambda count: self._log_refusals_left_out(_MOST_CONNECTIONS, "", count),
+        )
+        # For the listener's thread only, and for the one that stops it, once it has ended.
+        self._address_full = LimitByAddress(
+            _MOST_REFUSALS,
+            lambda address, count: self._log_refusals_left_out(_MOST_PER_ADDRESS, address, count),
+        )
+        self._limits = self._events, self._failures, self._all_taken, self._address_full
         super().__init__((host, port), _RequestHandler)
 
     def server_bind(self) -> None:
@@ -266,20 +281,24 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
 
     def service_actions(self) -> None:
         """Called by `serve_forever` after each wait."""
-        self._events.tick(time.monotonic())
+        now = time.monotonic()
+        for limit in self._limits:
+            limit.tick(now)
 
     def server_close(self) -> None:
         super().server_close()
         for thread in self._threads_of_requests:
             thread.join()
-        self._events.close()
+        for limit in self._limits:
+            limit.close()
 
     def may_log(self, level: int) -> bool:
-        """Whether an event about a request may be logged. To be asked before it is made."""
+        """Whether an event about a request may be logged, other than those with a limit of their
+        own. To be asked before it is made."""
         return _log.enabled(level) and self._events.allows(time.monotonic())
 
     def log_failure(self, address: tuple[str, int], error: BaseException | None) -> None:
-        if self.may_log(logging.ERROR):
+        if _log.enabled(logging.ERROR) and self._failures.allows(time.monotonic()):
             _log.error(
                 "web.request_failed",
                 "a request failed",
@@ -288,7 +307,14 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
             )
 
     def _log_too_many(self, address: tuple[str, int], limit: int) -> None:
-        if self.may_log(logging.WARNING):
+        if not _log.enabled(logging.WARNING):
+            return
+        now = time.monotonic()
+        if limit == _MOST_PER_ADDRESS:
+            allowed = self._address_full.allows(address[0], now)
+        else:
+            allowed = self._all_taken.allows(now)
+        if allowed:
             _log.warning(
                 "web.too_many",
                 "closed at once, as {limit} connections are open already",
@@ -301,6 +327,27 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
             "web.events_left_out",
             "HTTP port {port}: {count} more events about requests left out",
             port=self.server_address[1],
+            count=count,
+        )
+
+    def _log_failures_left_out(self, count: int) -> None:
+        _log.warning(
+            "web.events_left_out",
+            "HTTP port {port}: {count} more {kind} left out",
+            port=self.server_address[1],
+            kind="web.request_failed",
+            count=count,
+        )
+
+    def _log_refusals_left_out(self, limit: int, address: str, count: int) -> None:
+        """The `address` is "" for all places, or for many addresses together."""
+        _log.warning(
+            "web.events_left_out",
+            "HTTP port {port}: {count} more {kind} for the limit of {limit} left out",
+            who=Who(address=address),
+            port=self.server_address[1],
+            kind="web.too_many",
+            limit=limit,
             count=count,
         )
 

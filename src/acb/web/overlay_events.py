@@ -15,7 +15,7 @@ from acb.web.listener import WebRequest
 # In 10 seconds, as anybody can cause them.
 _MOST_EVENTS = 20
 _MOST_FAILURES = 5
-_MOST_CREDENTIALS = 5  # for each account
+_MOST_CREDENTIALS = 5  # for each account, with a new password and without
 # A name in the log ends at the first other character: a client may have escaped a `?`.
 _PLAIN_NAME = re.compile(r"[\w./-]{0,100}", re.ASCII)
 _PLAIN_FIELD = re.compile(r"[\w.-]{0,40}", re.ASCII)
@@ -34,7 +34,17 @@ def _log_left_out(kind: str, count: int) -> None:
 
 
 def _log_credentials_left_out(account: str, count: int) -> None:
-    _log_left_out("overlay.credentials_changed", count)
+    """The `account` is "" for many together."""
+    if not account:
+        _log_left_out("overlay.credentials_changed", count)
+        return
+    _log.warning(
+        "overlay.events_left_out",
+        "{count} more {kind} left out, of the Ubisoft account {account}",
+        kind="overlay.credentials_changed",
+        count=count,
+        account=int(account),
+    )
 
 
 def _log_expected_left_out(count: int) -> None:
@@ -69,14 +79,16 @@ _LIMITS = (
     _fields,
 )
 # By the number of the account, and none for all together: who takes over an account must not be
-# able to hide it behind the changes of others.
-_credentials = LimitByAddress(_MOST_CREDENTIALS, _log_credentials_left_out)
+# able to hide it behind the changes of others, nor a new password behind new addresses.
+_passwords = LimitByAddress(_MOST_CREDENTIALS, _log_credentials_left_out)
+_emails = LimitByAddress(_MOST_CREDENTIALS, _log_credentials_left_out)
 _credentials_lock = threading.Lock()  # as each request has its own thread
 
 
-def _may_log_credentials(account: int) -> bool:
+def _may_log_credentials(fields: Sequence[str], account: int) -> bool:
+    limit = _passwords if "password" in fields else _emails
     with _credentials_lock:
-        return _credentials.allows(str(account), time.monotonic())
+        return limit.allows(str(account), time.monotonic())
 
 
 def log_opened(request: WebRequest, principal: int, reason: str) -> None:
@@ -144,7 +156,7 @@ def log_profile_changed(request: WebRequest, fields: Sequence[str], account: int
 
 
 def log_credentials_changed(request: WebRequest, fields: Sequence[str], account: int) -> None:
-    if _log.enabled(logging.WARNING) and _may_log_credentials(account):
+    if _log.enabled(logging.WARNING) and _may_log_credentials(fields, account):
         _log.warning(
             "overlay.credentials_changed",
             "a Uplay overlay with the token {token_label} changed what the Ubisoft account "
@@ -197,7 +209,8 @@ def tick_overlay_events(now: float) -> None:
     for limit in _LIMITS:
         limit.tick(now)
     with _credentials_lock:
-        _credentials.tick(now)
+        _passwords.tick(now)
+        _emails.tick(now)
 
 
 def close_overlay_events() -> None:
@@ -205,4 +218,5 @@ def close_overlay_events() -> None:
     for limit in _LIMITS:
         limit.close()
     with _credentials_lock:
-        _credentials.close()
+        _passwords.close()
+        _emails.close()

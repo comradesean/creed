@@ -1091,7 +1091,9 @@ def test_many_edits_leave_few_events_and_their_number(
     close_overlay_events()
     left_out = [dict(event.fields) for event in caught(caplog, "overlay.events_left_out")]
     assert sorted(left_out, key=lambda each: str(each["kind"])) == [
-        {"kind": kind, "count": 22 - count} for kind, count in most.items()
+        {"kind": "overlay.credentials_changed", "count": 17, "account": 1},
+        {"kind": "overlay.fields_left_out", "count": 2},
+        {"kind": "overlay.profile_changed", "count": 2},
     ]
 
 
@@ -1107,7 +1109,38 @@ def test_one_account_does_not_hide_the_change_of_another(
     assert [event.fields["account"] for event in events] == [1] * 5 + [2]
     tick_overlay_events(time.monotonic() + 11)
     [event] = caught(caplog, "overlay.events_left_out")
-    assert dict(event.fields) == {"kind": "overlay.credentials_changed", "count": 25}
+    assert dict(event.fields) == {
+        "kind": "overlay.credentials_changed",
+        "count": 25,
+        "account": 1,
+    }
+
+
+def test_what_was_left_out_names_its_account(
+    editor: Shop, caplog: pytest.LogCaptureFixture
+) -> None:
+    other = editor.tokens.give(2, editor.database.players.principal_for("testplayer2"))
+    for number in range(7):
+        assert editor.edit(Email=f"player{number + 3}@example.com").body == DONE
+    for number in range(6):
+        assert editor.edit(other, Email=f"player{number + 10}@example.com").body == DONE
+    close_overlay_events()
+    lines = [str(event) for event in caught(caplog, "overlay.events_left_out")]
+    assert lines == [
+        "2 more overlay.credentials_changed left out, of the Ubisoft account 1",
+        "1 more overlay.credentials_changed left out, of the Ubisoft account 2",
+    ]
+
+
+def test_changes_of_the_address_do_not_hide_one_of_the_password(
+    editor: Shop, caplog: pytest.LogCaptureFixture
+) -> None:
+    for number in range(6):
+        assert editor.edit(Email=f"player{number + 3}@example.com").body == DONE
+    assert editor.edit(Password="new1").body == DONE
+    assert editor.edit(Password="new2", Email="player1@example.com").body == DONE
+    changed = [event.fields["fields"] for event in caught(caplog, "overlay.credentials_changed")]
+    assert changed == [("email",)] * 5 + [("password",), ("email", "password")]
 
 
 # The other calls

@@ -732,19 +732,24 @@ def test_it_does_not_share_its_port(server: HttpListener) -> None:
             other.bind(("127.0.0.1", server.port))
 
 
+def hang_up(server: HttpListener, times: int) -> None:
+    for _ in range(times):
+        try:
+            raise ConnectionResetError
+        except ConnectionResetError:
+            server._server.handle_error(None, ("192.0.2.7", 3074))
+
+
 def test_many_requests_leave_few_events_and_their_number(
     server: HttpListener, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     now = 1000.0
     monkeypatch.setattr(listener, "time", SimpleNamespace(monotonic=lambda: now))
-    for _ in range(98):
-        server._server.handle_error(None, ("192.0.2.7", 3074))
+    hang_up(server, 98)
     for _ in range(12):
         assert ask(server, "/nothing")[0] == 404
     assert ask(server, PATH)[2] == BODY
-    assert [event.name for event in caught(caplog)] == ["web.request_failed"] * 98 + [
-        "web.request"
-    ] * 2
+    assert [event.name for event in caught(caplog)] == ["web.hung_up"] * 98 + ["web.request"] * 2
     caplog.clear()
     now += 10
     # No other request comes.
@@ -762,8 +767,7 @@ def test_many_requests_leave_few_events_and_their_number(
 def test_the_stop_tells_how_many_requests_were_left_out(
     server: HttpListener, caplog: pytest.LogCaptureFixture
 ) -> None:
-    for _ in range(150):
-        server._server.handle_error(None, ("192.0.2.7", 3074))
+    hang_up(server, 150)
     caplog.clear()
     server.stop()
     [event] = caught(caplog)
@@ -936,5 +940,119 @@ def test_a_flood_of_refused_connections_stays_within_the_limit_of_the_log(
     wait_for_places(server, 0)
     server.stop()
     *refused, left_out = caught(caplog)
-    assert [event.name for event in refused] == ["web.too_many"] * 100
-    assert (left_out.name, left_out.fields["count"]) == ("web.events_left_out", 50)
+    assert [event.name for event in refused] == ["web.too_many"] * 5
+    assert left_out.name == "web.events_left_out"
+    assert left_out.who == Who(address="127.0.0.1")
+    assert dict(left_out.fields) == {
+        "port": server.port,
+        "kind": "web.too_many",
+        "limit": 1,
+        "count": 145,
+    }
+
+
+@pytest.fixture
+def frozen(server: HttpListener, monkeypatch: pytest.MonkeyPatch) -> HttpListener:
+    """Its time stands still, and an address has one place."""
+    monkeypatch.setattr(listener, "time", SimpleNamespace(monotonic=lambda: 1000.0))
+    monkeypatch.setattr(listener, "_MOST_PER_ADDRESS", 1)
+    return server
+
+
+def test_refusals_and_requests_do_not_hide_an_error(
+    frozen: HttpListener, caplog: pytest.LogCaptureFixture
+) -> None:
+    with connect(frozen, "127.0.0.2"):
+        wait_for_places(frozen, 1)
+        for _ in range(120):
+            assert is_refused(frozen, "127.0.0.2")
+    hang_up(frozen, 120)
+    assert ask(frozen, "/broken")[0] == 500
+    [event] = caught(caplog, "web.request_failed")
+    assert event.who is not None
+    assert event.who.address.startswith("127.0.0.1:")
+
+
+def test_requests_and_errors_do_not_hide_a_refusal(
+    frozen: HttpListener, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(listener, "_MOST_CONNECTIONS", 2)
+    for _ in range(101):
+        assert ask(frozen, "/nothing")[0] == 404
+        wait_for_places(frozen, 0)
+    for _ in range(10):
+        assert ask(frozen, "/broken")[0] == 500
+        wait_for_places(frozen, 0)
+    with connect(frozen, "127.0.0.2"), connect(frozen, "127.0.0.3"):
+        wait_for_places(frozen, 2)
+        for _ in range(10):
+            assert is_refused(frozen, "127.0.0.2")
+        assert is_refused(frozen, "127.0.0.3")  # which the refusals of the other do not hide
+        assert is_refused(frozen, "127.0.0.4")  # as all places are taken
+    found = [
+        (event.who.address.partition(":")[0], event.fields["limit"])
+        for event in caught(caplog, "web.too_many")
+        if event.who
+    ]
+    assert found == [("127.0.0.2", 1)] * 5 + [("127.0.0.3", 1), ("127.0.0.4", 2)]
+
+
+def leave_out_every_kind(server: HttpListener) -> None:
+    """Of an address with one place, of all with two, of errors and of the others."""
+    for address in ("192.0.2.7", 1), ("192.0.2.8", 2):
+        for _ in range(6):
+            server._server._log_too_many(address, listener._MOST_PER_ADDRESS)
+    for _ in range(7):
+        server._server._log_too_many(("192.0.2.9", 3), listener._MOST_CONNECTIONS)
+    for _ in range(8):
+        server._server.log_failure(("192.0.2.9", 3), None)
+    hang_up(server, 104)
+
+
+def left_out_of_every_kind(caplog: pytest.LogCaptureFixture) -> list[tuple[object, ...]]:
+    return sorted(
+        (
+            event.who.address if event.who else "",
+            event.fields.get("kind", ""),
+            event.fields.get("limit", 0),
+            event.fields["count"],
+        )
+        for event in caught(caplog, "web.events_left_out")
+    )
+
+
+LEFT_OUT = [
+    ("", "", 0, 4),
+    ("", "web.request_failed", 0, 3),
+    ("", "web.too_many", 256, 2),
+    ("192.0.2.7", "web.too_many", 32, 1),
+    ("192.0.2.8", "web.too_many", 32, 1),
+]
+
+
+def test_the_stop_tells_what_was_left_out_of_every_kind(
+    server: HttpListener, caplog: pytest.LogCaptureFixture
+) -> None:
+    leave_out_every_kind(server)
+    server.stop()
+    assert left_out_of_every_kind(caplog) == LEFT_OUT
+
+
+def test_what_was_left_out_is_told_while_the_listener_runs(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    now = 1000.0
+    monkeypatch.setattr(listener, "time", SimpleNamespace(monotonic=lambda: now))
+    server = HttpListener("127.0.0.1", 0, {})
+    caplog.set_level(logging.DEBUG)
+    leave_out_every_kind(server)
+    assert left_out_of_every_kind(caplog) == []
+    now += 10
+    server.start()
+    try:
+        limit = time.monotonic() + 10
+        while len(left_out_of_every_kind(caplog)) < 5 and time.monotonic() < limit:
+            time.sleep(0.01)
+        assert left_out_of_every_kind(caplog) == LEFT_OUT
+    finally:
+        server.stop()

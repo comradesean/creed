@@ -880,6 +880,8 @@ milliseconds. How many it opens at once is not known. 32 leaves 4 for each of 8 
 - One more is closed at once, without an answer, and the log has `web.too_many` with its address. If the limit there is
   32, only this address is refused, and all others go on. If it is 256, nobody gets the online configuration or the
   overlay until a place is free. The game's own UDP ports have limits of their own and are not touched.
+- No flood of other requests hides `web.too_many`. In 10 seconds it comes at most 5 times for each address with the
+  limit 32, and 5 times with the limit 256. `web.events_left_out` then tells the number of the rest.
 - An overlay that is refused lacks a file or its menu. What the page then shows was not tried.
 - All who are sent the same file share one copy in memory. The files that were asked for last stay there, up to 8 MB. A
   file that is replaced in the folder `content` is read anew at the next request.

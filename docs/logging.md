@@ -127,8 +127,11 @@ push the rest out of the file with that, sixteen kinds of events have a limit:
 - **Addresses that keep the server too busy:** one `port.address_over_budget` and one
   `port.address_over_share` in 60 seconds for each IP address, and 5 in 10 seconds of both and of all
   addresses together.
-- **HTTP requests:** 100 events in 10 seconds, of all `web.*` together. A connection that is closed because too many
-  are open leaves one `web.too_many` and no other.
+- **HTTP requests:** 100 events in 10 seconds, of all `web.*` together but the next two, which have counts of their
+  own so that no flood of requests hides them:
+  - 5 `web.request_failed` in 10 seconds.
+  - 5 `web.too_many` in 10 seconds for each IP address that has all its 32 places, and 5 for all 256 places. A
+    connection that is closed for this leaves no other event.
 - **Failures of the database:** one `server.storage_failed` in 10 seconds for each kind of call, and
   for each player one `statistics.not_stored` and one `statistics.challenge_not_stored`. At most 1,000 players are
   known at a time for each of the two, and all others share one limit.
@@ -149,8 +152,9 @@ push the rest out of the file with that, sixteen kinds of events have a limit:
 - **Statistics that find no place:** 5 `statistics.no_place` in 60 seconds for each IP address, and 5 more
   for the scores of challenges.
 - **Tokens of the Uplay overlay:** 20 `overlay.token_given` in 10 seconds, of all connections together.
-- **Web requests of the Uplay overlay:** in 10 seconds 5 `overlay.credentials_changed` for each account,
-  20 `overlay.opened`, 20 `overlay.unknown_call`, 5 `overlay.storage_failed`, 20 `overlay.content_missing`,
+- **Web requests of the Uplay overlay:** in 10 seconds for each account 5 `overlay.credentials_changed` with a new
+  password and 5 without, and of all together 20 `overlay.opened`, 20 `overlay.unknown_call`,
+  5 `overlay.storage_failed`, 20 `overlay.content_missing`,
   20 `overlay.reward_bought`, 20 `overlay.refused`, 20 `overlay.profile_changed` and 20 `overlay.fields_left_out`. Each has
   its own count, so that none hides another. The `overlay.content_missing` of the level DEBUG are counted
   apart from the warnings. At most 1,000 accounts are known at a time, and all others share one limit.
@@ -161,8 +165,8 @@ Of all but the Ubisoft accounts and the new players the rest is counted. When th
 `statistics.not_stored_left_out`, `statistics.no_place_left_out`, `player.not_vouched_for_left_out`,
 `player.refusals_left_out`, `addresses.of_another_left_out` or `overlay.events_left_out` tells the number.
 
-The limits for each IP address of calls, connections, refused registrations, new players and statistics without a
-place know at most 1,000 addresses at a time.
+The limits for each IP address of calls, connections, HTTP connections, refused registrations, new players and
+statistics without a place know at most 1,000 addresses at a time.
 All that come while so many are known share one limit, and its number has no address.
 
 **What remains possible.** Somebody who means harm can still fill `run_megabytes`, only more slowly, and the
@@ -257,7 +261,7 @@ A test compares this table with the code.
 | `web.too_many` | web | WARNING | `limit` | A connection was closed at once and got no answer, as too many are open: `limit` is 32 if this IP address has as many, and 256 if all together have. An open connection counts even if its client says nothing. One overlay needs few of them for milliseconds each, so this is a client that is slow or means harm. See [how many connections at once](uplay.md#how-many-connections-at-once) |
 | `web.hung_up` | web | DEBUG | none | A client was gone before its request was read |
 | `web.request_failed` | web | ERROR | none | An error in the server while it answered a request |
-| `web.events_left_out` | web | WARNING | `port`, `count` | So many more events about requests came within 10 seconds and were not logged |
+| `web.events_left_out` | web | WARNING | `port`, `count`, `kind`, `limit` | So many more events about requests came within 10 seconds and were not logged. `kind` is `web.request_failed` or `web.too_many`, and is missing for all others together. `limit` is that of `web.too_many`. For 32 the `address`, without a port, is the one that was refused, and if it is missing there were many. For 256 there is none |
 | `connection.opened` | connection | INFO | `vport`, `identity` | A game connected. `vport` is its virtual port, 14 or 15, and `identity` says how the player is known |
 | `connection.closed` | connection | DEBUG, INFO, WARNING | `vport`, `reason`, `seconds`, `calls`, `sent_again`, `given_up`, `still_waiting` | A connection ended after so many seconds. `sent_again`, `given_up` and `still_waiting` count packets. A warning if the game may have missed something; `DEBUG` if it only repeated its first packet. The reason `gave way` means that all places were taken, see [the places for connections](transport.md#places-for-connections) |
 | `connection.resent` | connection | DEBUG | `sequence`, `part`, `reliable`, `attempt` | A packet was not acknowledged in time and was sent again, for the `attempt`th time |
@@ -358,7 +362,7 @@ A test compares this table with the code.
 | `overlay.unknown_call` | overlay | WARNING | `method`, `segments` | A Uplay overlay, or somebody else, asked its web service for something that the server does not know, and got a 404. `segments` is the number of parts of the path. The path itself is in `web.request`. If that begins with `/u/Uplay/`, the overlay had no address for its services and asked where its files are |
 | `overlay.storage_failed` | overlay | ERROR | `call`, `reason` | A web request of a Uplay overlay could not use the database. The menu then has no player, and every other call is refused. `call` names the request, and `reason` says what is wrong |
 | `overlay.content_missing` | overlay | DEBUG, WARNING | `file` | A Uplay overlay, or somebody else, asked for a file that is not in the folder `content` of `server.data`, cannot be read or has more than 64 MB, and got a 404. `file` is its path in that folder, up to the first character that none of the overlay's files has, and at most 100 characters. For another language without texts it is `en-us.xml`, which would have been sent instead. DEBUG is for what is normally missing: the films (`.bik`) that the overlay asks for beside each picture, and `SamFisher_s.png` and `Shaun_s.png`, of which no copy is known |
-| `overlay.events_left_out` | overlay | DEBUG, WARNING | `kind`, `count` | So many more events of this kind came within 10 seconds and were not logged. `kind` is `overlay.token_given`, `overlay.opened`, `overlay.unknown_call`, `overlay.storage_failed`, `overlay.content_missing`, `overlay.reward_bought`, `overlay.refused`, `overlay.profile_changed`, `overlay.credentials_changed` or `overlay.fields_left_out`. DEBUG is only for `overlay.content_missing` of the level DEBUG |
+| `overlay.events_left_out` | overlay | DEBUG, WARNING | `kind`, `count`, `account` | So many more events of this kind came within 10 seconds and were not logged. `kind` is `overlay.token_given`, `overlay.opened`, `overlay.unknown_call`, `overlay.storage_failed`, `overlay.content_missing`, `overlay.reward_bought`, `overlay.refused`, `overlay.profile_changed`, `overlay.credentials_changed` or `overlay.fields_left_out`. `account` is the Ubisoft account of `overlay.credentials_changed`, and is missing if there were many. Those with a new password and those without are counted apart. DEBUG is only for `overlay.content_missing` of the level DEBUG |
 | `statistics.too_many` | statistics | WARNING | `parts` | A game asked for more statistics at once than the server gives |
 | `statistics.more_boards` | statistics | WARNING | `count` | A game asked for so many leaderboards of its friends in one call, which we have never seen. It gets only the first |
 | `statistics.stored` | statistics | INFO | `statistics`, `parts`, `experience`, `total` | What a game sent after a match is stored: so many parts of so many statistics. `experience` is what the match earned, and `total` what the player has now. It stops at 4,294,967,295 |
