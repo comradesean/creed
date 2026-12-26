@@ -14,8 +14,10 @@ _LOG_N, _R, _P = 14, 8, 5  # of a new hash; an older one says its own
 _SALT, _KEY = 16, 32  # bytes
 
 # Of a record that is checked: the bytes that scrypt needs, times P, as both that and the time grow
-# with it. A new hash has 84 MB. This allows some seconds, and at most this much memory.
-_MOST_COST = 512 * 1024 * 1024
+# with it. For a new hash that is 84 MB, of which it needs 17 at a time. This allows some seconds,
+# and at most this much memory. It is a little above 512 MB, as common costs need that and some KB
+# more, such as N = 2 ** 18, R = 8 and P = 2.
+_MOST_COST = 520 * 1024 * 1024
 
 
 def hash_password(password: str) -> str:

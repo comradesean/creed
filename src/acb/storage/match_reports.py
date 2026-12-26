@@ -24,10 +24,11 @@ _RECORD = """INSERT INTO match_reports (principal, session, "begin", "end", host
 # this is far more than is needed. 100 matches are several evenings.
 _MOST_REPORTS = 100
 
-# The one just stored comes first: after the clock was set back it is not the newest.
+# The one just stored comes first. Those of a clock that was ahead go before all others, or they
+# would push out each new one but the last until the clock has caught up with them.
 _FORGET = """DELETE FROM match_reports WHERE principal = ?1 AND (session, "begin") IN (
         SELECT session, "begin" FROM match_reports WHERE principal = ?1
-        ORDER BY session = ?2 AND "begin" = ?3 DESC, updated DESC, "begin" DESC
+        ORDER BY session = ?2 AND "begin" = ?3 DESC, updated > ?5, updated DESC, "begin" DESC
         LIMIT -1 OFFSET ?4
     )"""
 
@@ -61,6 +62,7 @@ class MatchReports:
         Only the newest `_MOST_REPORTS` of a player stay.
         """
         session, begin = _signed(report.session), _signed(report.begin)
+        now = int(time.time())
         with self._connection.transaction():
             self._connection.execute(
                 _RECORD,
@@ -76,10 +78,10 @@ class MatchReports:
                     report.platform,
                     report.score,
                     report.kill_number,
-                    int(time.time()),
+                    now,
                 ),
             )
-            self._connection.execute(_FORGET, (principal, session, begin, _MOST_REPORTS))
+            self._connection.execute(_FORGET, (principal, session, begin, _MOST_REPORTS, now))
 
 
 def _signed(number: int) -> int:

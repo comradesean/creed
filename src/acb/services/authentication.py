@@ -38,10 +38,9 @@ _NEW_SECONDS = 3600.0
 # From one IP address: 8 consoles behind one router, each with a second user, and some to spare.
 _MOST_NEW = 20
 # From all those together that find no place in the `LimitByAddress`, which knows 1,000 addresses
-# for an hour each and lets only `_MOST_NEW` of all others in. It counts from `_MANY` known ones on,
-# which are more than ever play here at once. Then somebody invents addresses, and newcomers get in
-# until these are used up too. So no hour adds more than about 21,000 players.
-_MANY = 900
+# for an hour each and lets only `_MOST_NEW` of all others in. Those are more than ever play here at
+# once. So then somebody invents addresses, and newcomers get in until these are used up too. No
+# hour adds more than about 21,000 players.
 _MOST_NEW_OF_OTHERS = 1_000
 
 
@@ -85,7 +84,15 @@ class _NewPlayers:
         now = time.monotonic()
         if self._of_address.allows(address, now):
             return True
-        return len(self._of_address) > _MANY and self._of_others.allows(now)
+        # Who has a limit of its own and used it up gets nothing of the others'.
+        return address not in self._of_address and self._of_others.allows(now)
+
+    def give_back(self, address: str) -> None:
+        """The one who was let in last was not stored, so nobody counts."""
+        if address in self._of_address:
+            self._of_address.give_back(address)
+        else:
+            self._of_others.give_back()
 
     def tell(self, address: str) -> bool:
         """Whether a refusal is the first in an hour, so that it is logged once."""
@@ -121,9 +128,7 @@ class AuthenticationService(Service):
         if name == _TRACKING:
             principal = TRACKING_PRINCIPAL
         elif is_player_name(name):
-            if self._players.principal_of(name) is None:
-                self._refuse_too_many(caller)
-            principal = self._players.principal_for(name, starting_xp=self._starting_xp)
+            principal = self._principal(name, caller)
             try:
                 self._players.record_sign_in(principal)
             except StorageError as error:  # no reason to keep a known player out
@@ -150,6 +155,17 @@ class AuthenticationService(Service):
             ticket=ticket,
             connection_url=self._secure_server.url,
         )
+
+    def _principal(self, name: str, caller: Caller) -> int:
+        known = self._players.principal_of(name)
+        if known is not None:
+            return known
+        self._refuse_too_many(caller)
+        try:
+            return self._players.principal_for(name, starting_xp=self._starting_xp)
+        except BaseException:
+            self._new_players.give_back(caller.address[0])
+            raise
 
     def _refuse_too_many(self, caller: Caller) -> None:
         """Only for a new name: who is known gets in, however many others come."""

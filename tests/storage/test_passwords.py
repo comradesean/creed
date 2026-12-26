@@ -134,9 +134,12 @@ def test_a_record_with_impossible_costs_is_not_tried(
     assert not matches
 
 
-def test_a_record_of_a_common_higher_cost_is_tried(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("costs", ["17$8$1", "17$8$4", "18$8$2", "16$8$8", "14$8$32"])
+def test_a_record_of_a_common_higher_cost_is_tried(
+    monkeypatch: pytest.MonkeyPatch, costs: str
+) -> None:
     monkeypatch.setattr(hashlib, "scrypt", lambda *_, **__: b"salt")
-    matches = password_matches("invented1", "scrypt$17$8$1$c2FsdA==$c2FsdA==")
+    matches = password_matches("invented1", f"scrypt${costs}$c2FsdA==$c2FsdA==")
     assert matches
 
 

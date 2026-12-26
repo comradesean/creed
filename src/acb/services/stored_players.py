@@ -52,7 +52,7 @@ class NoPlaceEvents:
             _log.warning(
                 "statistics.no_place",
                 "sent {count} values with {call} that are not stored: the text of {too_long} is "
-                "too long, and for all others there is no place, as a player can have {limit}",
+                "too long, and any others are more than the {limit} that a player can have",
                 who=caller.who,
                 call=call,
                 count=count,

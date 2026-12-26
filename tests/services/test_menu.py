@@ -84,7 +84,7 @@ from acb.rmc import (
 )
 from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
 from acb.services.project_legacy import ProjectLegacy
-from acb.storage import Database
+from acb.storage import Database, StorageError
 from acb.wire import AnyValue
 
 ARCHIVE = v1_00.BUILD.settings_archive
@@ -313,6 +313,36 @@ def test_a_flood_from_many_addresses_leaves_room_for_newcomers_but_has_an_end(
     # Who was there before has not lost anything.
     menu.caller = Caller(("198.18.0.0", 3074), Session())
     menu.sign_in("another")
+
+
+def test_an_address_that_used_its_own_new_players_gets_none_of_the_others(
+    menu: Menu, now: list[float]
+) -> None:
+    for number in range(950):
+        menu.caller = Caller((f"198.18.{number // 250}.{number % 250}", 3074), Session())
+        menu.sign_in(f"player{number:05}")
+    for number in range(19):
+        menu.sign_in(f"other{number:02}")
+    assert menu.refusal(Login(username="other19")) == 0x80030064
+
+
+def test_a_new_player_who_could_not_be_stored_takes_no_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    menu = Menu(file=tmp_path / "acb.sqlite")
+
+    def failing(*_: object, **__: object) -> int:
+        raise StorageError("disk full")
+
+    with closing(menu.database):
+        menu.caller = Caller(("192.0.2.7", 3074), Session())
+        with monkeypatch.context() as broken:
+            broken.setattr(type(menu.database.players), "principal_for", failing)
+            for number in range(30):
+                assert menu.refusal(Login(username=f"player{number:02}")) == DENIED
+        for number in range(20):
+            menu.sign_in(f"player{number:02}")
+        assert menu.refusal(Login(username="player20")) == 0x80030064
 
 
 @pytest.mark.parametrize("kind", [Login, LoginEx])

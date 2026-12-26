@@ -74,6 +74,29 @@ def test_threads_that_share_a_limit() -> None:
     assert (sum(allowed), told) == (100, [3900])
 
 
+def test_what_did_not_happen_does_not_count() -> None:
+    limit = Limit(2, lambda count: None)
+    assert limit.allows(0.0)
+    limit.give_back()
+    assert [limit.allows(0.0) for _ in range(3)] == [True, True, False]
+
+
+def test_a_tick_beside_another_thread_ends_no_new_time() -> None:
+    """Between its look at the clock and the end another thread may have begun the next time."""
+    told: list[int] = []
+    limit = Limit(1, told.append, seconds=10.0)
+    limit.allows(0.0)
+    limit.allows(0.0)
+    with limit._lock:
+        ticking = threading.Thread(target=limit.tick, args=(10.0,))
+        ticking.start()
+        ticking.join(0.2)
+        assert ticking.is_alive()
+        limit._end = 20.0  # as the other thread does
+    ticking.join()
+    assert told == []
+
+
 # A limit for each address
 
 

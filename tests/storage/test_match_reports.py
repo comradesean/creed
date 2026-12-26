@@ -150,6 +150,21 @@ def test_a_new_report_is_kept_if_the_clock_was_set_back(
     assert len(stored(database)) == 100
 
 
+def test_new_reports_push_out_those_of_a_clock_that_was_ahead(
+    database: Database, player: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 1_800_000_000
+    monkeypatch.setattr(time, "time", lambda: now)
+    for number in range(100):
+        database.match_reports.record(player, replace(OPENING, session=1000 + number))
+    now -= 86_400
+    for number in range(2):
+        database.match_reports.record(player, replace(OPENING, session=1 + number))
+    sessions = [row[1] for row in stored(database)]
+    assert sessions[:2] == [1, 2]
+    assert len(sessions) == 100
+
+
 def test_a_report_to_a_closed_database_is_an_error(database: Database, player: int) -> None:
     database.close()
     with pytest.raises(StorageError):

@@ -47,8 +47,15 @@ class Limit:
 
     def tick(self, now: float) -> None:
         """Tells the number if the time is over. To be called again and again."""
-        if self._left_out and now >= self._end:
-            self.close()
+        with self._lock:
+            left_out = self._ended() if self._left_out and now >= self._end else 0
+        if left_out:
+            self._tell(left_out)
+
+    def give_back(self) -> None:
+        """What was allowed last did not happen, so it does not count."""
+        with self._lock:
+            self._passed = max(self._passed - 1, 0)
 
     def close(self) -> None:
         """Tells the number at once, for a server that stops."""
@@ -91,6 +98,14 @@ class LimitByAddress:
             limit = Limit(self._most, partial(self._tell, address), self._seconds)
             self._limits[address] = now + self._seconds, limit
         return self._limits[address][1].allows(now)
+
+    def __contains__(self, address: str) -> bool:
+        """Whether this address has a limit of its own now."""
+        return address in self._limits
+
+    def give_back(self, address: str) -> None:
+        """What was allowed last for this address, which has to be known, did not happen."""
+        self._limits[address][1].give_back()
 
     def tick(self, now: float) -> None:
         """Tells the numbers of those whose time is over. To be called again and again."""
