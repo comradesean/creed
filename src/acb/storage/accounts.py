@@ -11,6 +11,7 @@ from typing import Any
 
 from acb.storage.connection import Connection
 from acb.storage.passwords import hash_password
+from acb.storage.row_count import RowCount
 
 # What the form does not ask for. docs/accounts.md has the reasons.
 _ACTIVE = 2  # the status of an account in good standing
@@ -98,6 +99,7 @@ def spelling_key(text: str) -> str:
 class Accounts:
     def __init__(self, connection: Connection) -> None:
         self._connection = connection
+        self._rows = RowCount(connection, "accounts", "account")
 
     def create(self, new: NewAccount, principal: int, record: str) -> Account:
         """Makes the account and links the player to it, both or nothing. `record` is what
@@ -243,6 +245,10 @@ class Accounts:
         """Every account, the oldest first."""
         rows = self._connection.execute(f"SELECT {_FIELDS} FROM accounts ORDER BY account")
         return [_account(row) for row in rows]
+
+    def count(self) -> int:
+        """How many accounts there are. Only the first time that takes long with many."""
+        return self._rows.read()
 
     def _link(self, principal: int, account: int, record: str | None = None) -> bool:
         """Whether that was done: with a `record`, not if the account has another by now."""

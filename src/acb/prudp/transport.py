@@ -197,6 +197,11 @@ class Transport:
         self._limits = self._stray, self._no_place, self._warnings, self._of_strangers
         self._stopped = False
 
+    @property
+    def connections(self) -> int:
+        """How many there are, also those that only began."""
+        return len(self._places)
+
     def too_long(self, data: bytes, address: Address, now: float) -> bool:
         """Whether `receive` would drop this datagram for its length, which is logged. Any thread
         may ask, so that such a one need not be kept until its turn."""

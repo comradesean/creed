@@ -139,6 +139,18 @@ class Sessions:
         """The oldest first. Sessions may end meanwhile."""
         return iter(list(self._sessions.values()))
 
+    def __len__(self) -> int:
+        return len(self._sessions)
+
+    def players(self) -> int:
+        """How many players are in a session. One in two of them counts once."""
+        found: set[int] = set()
+        for session in self._sessions.values():
+            found.update(session.public, session.private)
+            if session.host is not None:
+                found.add(session.host)
+        return len(found)
+
     def create(
         self,
         host: OnlinePlayer,

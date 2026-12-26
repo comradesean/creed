@@ -1056,3 +1056,38 @@ def test_what_was_left_out_is_told_while_the_listener_runs(
         assert left_out_of_every_kind(caplog) == LEFT_OUT
     finally:
         server.stop()
+
+
+# What the live numbers get
+
+
+def test_every_answer_is_counted() -> None:
+    def count(status: int, seconds: float) -> None:
+        counted.append((status, seconds))
+
+    counted: list[tuple[int, float]] = []
+    routes = {PATH: page, "/broken": broken}
+    server = HttpListener("127.0.0.1", 0, routes, count)
+    server.start()
+    try:
+        assert ask(server, PATH)[0] == 200
+        assert [status for status, _ in counted] == [200]  # before the client has all of it
+        assert ask(server, "/nothing")[0] == 404
+        assert ask(server, "/broken")[0] == 500
+        send(server, b"nonsense\r\n\r\n")
+    finally:
+        server.stop()
+    assert [status for status, _ in counted] == [200, 404, 500, 400]
+    assert all(seconds >= 0 for _, seconds in counted)
+
+
+def test_the_refused_connections_are_counted(
+    server: HttpListener, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(listener, "_MOST_PER_ADDRESS", 1)
+    assert server.refused == 0
+    with closing(connect(server)):
+        wait_for_places(server, 1)
+        for _ in range(7):
+            assert is_refused(server)
+    assert server.refused == 7

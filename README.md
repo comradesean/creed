@@ -60,8 +60,8 @@ the Go server.
 - **Looking into it:** `logs` shows the newest run as the window does, also while the server runs. It can
   look for a player, a connection, a session, an event or a level, such as
   `logs --player testplayer1 --level warning`.
-- **Files:** `runs/<start>/events.jsonl`, a folder for each start of the server. The event logs of the last
-  30 runs are kept, with up to 100 MB each.
+- **Files:** `runs/<start>/events.jsonl`, a folder for each start of the server, and `status.json` beside
+  it with the live numbers. Those of the last 30 runs are kept, with up to 100 MB each.
 - **Private:** the files hold online IDs and network addresses, so do not share them. Tickets, keys and
   passwords are never in them. The traffic recording beside them, `traffic.acbcap`, does hold those. It
   is only made with `traffic_log = true`.

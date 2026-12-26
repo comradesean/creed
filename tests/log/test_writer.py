@@ -839,3 +839,34 @@ def test_an_entry_that_was_cut_off_does_not_spoil_the_next(tmp_path: Path) -> No
     cut, whole = (tmp_path / "events.jsonl").read_bytes().splitlines()
     assert cut == b'{"time": "20'
     assert json.loads(whole)["text"] == "call 0"
+
+
+# What the live numbers get
+
+
+def test_warnings_and_errors_are_counted(start: Start) -> None:
+    writer = start(Kept(), Kept())
+    log(1)
+    for _ in range(2):
+        EVENTS.warning("call.refused", "text")
+    EVENTS.error("call.unhandled", "text")
+    assert writer.counts() == (2, 1, 0)
+
+
+def test_the_lost_events_are_counted_once(start: Start) -> None:
+    file, console = Failing(0), Stuck()
+    writer = start(file, console, size=2)
+    log_and_wait(file, 0)
+    assert console.entered.wait(LONG)
+    file.failures = 2
+    log(1, 2, 3, 4, 5)  # the last three are dropped
+    assert writer.counts().lost == 3
+    console.release.set()
+    assert file.tried.acquire(timeout=LONG)  # 1 and 2 are missing, and that some were dropped
+    log(6)
+    assert file.tried.acquire(timeout=LONG)
+    log(7)
+    assert finish(writer)
+    assert file.numbers()[0] == 0
+    [missed] = [entry for entry in file.entries() if entry["event"] == "log.missed"]
+    assert writer.counts().lost == missed["count"] == 6 - (6 in file.numbers())

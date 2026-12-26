@@ -9,7 +9,7 @@ from types import MappingProxyType
 
 from acb.log.event import AREAS
 from acb.log.format import area_of
-from acb.log.writer import ConsoleSink, FileSink, Output, Writer
+from acb.log.writer import ConsoleSink, Counts, FileSink, Output, Writer
 
 #: Above every level that is logged with.
 OFF = logging.CRITICAL + 10
@@ -108,6 +108,11 @@ def start_logging(folder: Path, settings: LogSettings) -> None:
 
 def _wants(levels: Levels) -> Callable[[logging.LogRecord], bool]:
     return lambda record: record.levelno >= levels.of(area_of(record))
+
+
+def log_counts() -> Counts:
+    """What was logged since `start_logging`, or nothing without it."""
+    return _started.writer.counts() if _started else Counts(0, 0, 0)
 
 
 def stop_logging() -> None:

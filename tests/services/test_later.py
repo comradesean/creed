@@ -14,7 +14,16 @@ from acb.formats.npticket import Trust
 from acb.messages.localization import SetLocaleCode, SetLocaleCodeReply
 from acb.messages.ubi_account import LinkAccount, LinkAccountReply
 from acb.rmc import ErrorEnvelope, Reply, ReplyEnvelope, Request, RequestEnvelope, decode_envelope
-from acb.services import Caller, Dispatcher, Later, Service, Session, WorkThread, handles
+from acb.services import (
+    Caller,
+    Dispatcher,
+    Later,
+    Outcome,
+    Service,
+    Session,
+    WorkThread,
+    handles,
+)
 from acb.services.dispatcher import CallRefused
 from acb.services.later import _outcome_of
 from acb.storage import StorageError
@@ -24,7 +33,7 @@ NO_DATABASE = 0x80090004
 SECRET = "secretword1"
 WHO = ("192.0.2.7", 3074)
 
-type Outcome = Callable[[], Any]
+type Result = Callable[[], Any]
 
 
 class Desk:
@@ -33,15 +42,15 @@ class Desk:
     def __init__(self, room: int = 100) -> None:
         self.room = room
         self.waiting: list[
-            tuple[Callable[[], Any], Callable[[Outcome], None], Callable[[], bool]]
+            tuple[Callable[[], Any], Callable[[Result], None], Callable[[], bool]]
         ] = []
-        self.outcome: Outcome | None = None  # of what runs
-        self.done: Callable[[Outcome], None] = lambda _: None
+        self.outcome: Result | None = None  # of what runs
+        self.done: Callable[[Result], None] = lambda _: None
 
     def take(
         self,
         work: Callable[[], Any],
-        done: Callable[[Outcome], None],
+        done: Callable[[Result], None],
         is_wanted: Callable[[], bool],
     ) -> bool:
         if len(self.waiting) >= self.room:
@@ -112,11 +121,13 @@ class Desktop:
         self.service = Slow()
         self.desk = Desk(room)
         self.charged: list[tuple[str, float, float]] = []
+        self.counted: list[tuple[str, float, Outcome]] = []
         self.dispatcher = Dispatcher(
             [self.service],
             trust=trust,
             run_later=self.desk.take,
             charge=lambda *values: self.charged.append(values),
+            count=lambda *values: self.counted.append(values),
         )
         self.caller = Caller(WHO, Session(), 65536, "testplayer1", connection=4)
         self.sent: list[bytes] = []
@@ -364,6 +375,43 @@ def test_the_later_events_have_the_limit_of_the_others(
     desktop.dispatcher.close()
     [event] = caught(caplog, "call.events_left_out")
     assert event.fields["count"] == 50
+
+
+def test_a_later_reply_is_counted_once_with_its_whole_time() -> None:
+    desktop = Desktop()
+    desktop.ask()
+    time.sleep(0.05)
+    assert desktop.counted == []
+    desktop.desk.finish()
+    [(kind, seconds, outcome)] = desktop.counted
+    assert (kind, outcome) == ("LinkAccount", Outcome.ANSWERED)
+    assert seconds >= 0.04
+    for login in "refused", "storage", "work fails", "then fails":
+        desktop.ask(login)
+        desktop.desk.finish()
+    assert [each[2] for each in desktop.counted[1:]] == [Outcome.REFUSED, *[Outcome.FAILED] * 3]
+
+
+def test_a_call_that_nobody_waits_for_is_not_counted() -> None:
+    desktop = Desktop()
+    for begun in True, False:
+        desktop.ask()
+        if begun:
+            desktop.desk.begin()
+        desktop.caller.closed = True
+        desktop.desk.finish()
+        desktop.caller.closed = False
+    desktop.ask()
+    desktop.dispatcher.close()
+    assert desktop.counted == []
+
+
+def test_a_call_without_room_is_refused_and_counted_apart() -> None:
+    desktop = Desktop(room=0)
+    desktop.ask()
+    desktop.ask(request=SetLocaleCode(locale_code="en"))  # which gets a reply all the same
+    assert [each[2] for each in desktop.counted] == [Outcome.REFUSED] * 2
+    assert desktop.dispatcher.without_room == 2
 
 
 # The thread

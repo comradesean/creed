@@ -12,6 +12,8 @@ A running server writes each event to two outputs:
 - **The file** `events.jsonl` in the folder of the run, `runs/<start>/`, one line of JSON for each
   event. It has everything that is known.
 
+Beside it, `status.json` has [the live numbers](#the-live-numbers) of the run.
+
 The log holds online IDs and addresses, so it is private. Tickets, keys, passwords, tokens and codes
 are never in it, at any level, and neither is what a player types to make a Ubisoft account or to sign
 in to one. Of a call that can carry any of these, only the size is logged.
@@ -183,15 +185,62 @@ oldest events go first:
 
 So keep a copy of a log that matters.
 
+## The live numbers
+
+While the server runs, it writes `status.json` in the folder of the run every 5 seconds, and once more
+when it stops. The file holds counts and times only: no online ID, no address and no path. Every
+5 minutes the most important of them go into the log too, as `server.numbers`, if anybody was online or
+made a call since.
+
+"In all" means since the start of the server. "Lately" means the last 5 minutes, in steps of 5 seconds.
+Times in milliseconds are 0 if there was nothing to measure.
+
+| Field | What it is |
+|---|---|
+| `version` | Of this file, 1. A change that a reader has to know of makes it 2 |
+| `started` | When the server started, in UTC |
+| `written` | When these numbers were collected, in UTC. If that is more than some seconds ago and `stopped` is false, the server hangs or was killed, or the disk takes nothing |
+| `stopped` | Whether these are the last numbers of a server that has stopped as it should, or was ended by an error that it noticed |
+| `players_online` | Players who are registered now |
+| `most_players_online` | The most that were at a time, in all |
+| `sessions` | Sessions that there are now: matches, and the lobbies before them |
+| `players_in_sessions` | Players who are in one now |
+| `connections` | Connections on both UDP ports now, also those that only began. A console has several, and strangers can open some |
+| `calls` | Calls of the game that were answered, in all, also with an error. One whose player left before its answer was ready is in none of these numbers, and neither is a message that is no call |
+| `calls_last_minute` | Of these, the ones of the last minute |
+| `calls_refused` | Of `calls`, those that the server did not do: not known, not readable, not allowed, or without a place for their work. A sign-in with a wrong password can be among them. A reply that says no in its own way counts as answered |
+| `calls_failed` | Of `calls`, those with an error in the server or its database |
+| `call_ms_half` | Half of the calls lately took no longer than this, from their arrival to their answer. Such a number is one of 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000 and 2000, the next above the exact one. Above 2000 it is the longest time |
+| `call_ms_95` | The same for 95 % of the calls |
+| `call_ms_longest` | The longest time of a call lately. A sign-in to a Ubisoft account takes about a second by design, and longer if others wait too |
+| `slowest_calls` | Up to 5 kinds of calls lately, the one with the longest time first. Each has its `kind`, the name of its class or `unknown`, its `count` and its `longest_ms` |
+| `web_requests` | Web requests that were answered, in all, also with an error |
+| `web_failed` | Of these, those with an error of the server, a status from 500 on |
+| `loop_late_ms` | The longest time lately that the server stood still for everybody: how much later than planned it came to its work of every 100 ms. Up to about 20 is normal on Windows, and more after a write to the database |
+| `warnings` | Events of the level WARNING, in all, that the console or the file takes. Those that a limit left out are not among them |
+| `errors` | The same for the level ERROR |
+| `datagrams_dropped` | UDP packets that were dropped in all, as their address was over its budget or no place was free. The game sends them again |
+| `requests_refused_busy` | Web connections that were closed as all places were taken, and calls without a place for their work (`call.no_room`), in all |
+| `players_known` | Players in the database |
+| `accounts_known` | Ubisoft accounts in the database |
+| `log_events_lost` | Events that are missing in the file of the log, in all, as too many waited or it could not be written |
+
+- **Who reads the file** finds a whole one at any time. It is written to `status.json.tmp` first, which then
+  takes its place. On Windows a program that has `status.json` open holds that up, and one that opens it in
+  just that moment can be refused: try again.
+- **If it cannot be written**, the game goes on. `server.status_not_written` says why, once.
+- **If the disk is slow**, a round is left out. A disk that hangs holds up the stop for 3 seconds at most, and
+  `stopped` then stays false.
+
 ## What is deleted, and what is kept
 
-Each time the server has started, it deletes the event logs of older runs, so that `keep_runs` runs
-keep theirs, the new one included.
+Each time the server has started, it deletes the event logs and the live numbers of older runs, so that
+`keep_runs` runs keep theirs, the new one included.
 
-- **Deleted:** files called `events.jsonl`, `events.2.jsonl` and so on, in older runs beyond that
-  number. The folder of such a run goes too if nothing else is in it.
+- **Deleted:** files called `events.jsonl`, `events.2.jsonl` and so on, `status.json` and
+  `status.json.tmp`, in older runs beyond that number. The folder of such a run goes too if nothing else is in it.
 - **Kept:** everything else. A run with a traffic recording (`traffic.acbcap`) keeps its event log
-  too. The `events.log` files of earlier versions stay, and so does any file or folder that the
+  and its live numbers too. The `events.log` files of earlier versions stay, and so does any file or folder that the
   server did not make.
 
 Two things to know:
@@ -241,6 +290,8 @@ A test compares this table with the code.
 | `server.news_unusable` | server | WARNING | `file`, `kept`, `reason` | The news file is missing or damaged, or none of its items can be shown. The menu keeps the `kept` items it had; only an empty list, `"items": []`, clears the news. Right after an edit this can come because the editor was not done, and then nothing is wrong. Told once for each `reason`, and again if it comes back after the file could be used |
 | `server.storage_failed` | server | ERROR | `call`, `reason` | The database could not be used for this call, for example because the disk is full or another program holds the file. What the call was to keep is lost. A known player can still sign in, and only the time of it is not kept. `CONNECT` stands for the look for a player's name when a game connects |
 | `server.storage_failures_left_out` | server | WARNING | `call`, `count` | So many more calls of this kind failed in the same way within 10 seconds and were not logged |
+| `server.numbers` | server | INFO | `players_online`, `most_players_online`, `sessions`, `connections`, `calls`, `calls_refused`, `calls_failed`, `call_ms_half`, `call_ms_95`, `call_ms_longest`, `loop_late_ms`, `web_requests`, `web_failed`, `datagrams_dropped`, `requests_refused_busy` | [The live numbers](#the-live-numbers), every 5 minutes if anybody was online or made a call since |
+| `server.status_not_written` | server | WARNING | `reason` | The live numbers could not be written to `status.json`, so those in it are old. The server tries again every 5 seconds. Told once, and again only if it worked in between. A file that another program has open is told only after three tries in a row |
 | `server.stopped` | server | INFO | none | The server has stopped as it should |
 | `server.failed` | server | ERROR | none | The server was ended by an error, and this stands in the place of `server.stopped` |
 | `server.runs_cleaned` | server | INFO | `count` | The event logs of so many older runs were deleted |

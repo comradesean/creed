@@ -124,6 +124,28 @@ def test_other_files_of_a_run_stay(runs: Path) -> None:
     assert clean(runs) == 0
 
 
+def test_the_live_numbers_go_with_the_log(runs: Path, caplog: pytest.LogCaptureFixture) -> None:
+    make(runs / OLD, "events.jsonl", "status.json", "status.json.tmp")
+    make(runs / OLDER, "events.jsonl", "status.json", "notes.txt")
+    assert clean(runs) == 2
+    assert everything(runs) == [OLDER, f"{OLDER}/notes.txt", CURRENT, f"{CURRENT}/events.jsonl"]
+
+
+def test_live_numbers_that_were_left_go_later(runs: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Such as those that a program had open when the log was deleted."""
+    make(runs / OLD, "status.json")
+    assert clean(runs) == 0
+    assert everything(runs) == [CURRENT, f"{CURRENT}/events.jsonl"]
+    assert caplog.records == []
+
+
+def test_the_live_numbers_of_a_recorded_run_stay(runs: Path) -> None:
+    make(runs / OLD, "events.jsonl", "status.json", "traffic.acbcap")
+    before = everything(runs)
+    assert clean(runs) == 0
+    assert everything(runs) == before
+
+
 def test_a_folder_named_like_a_part_stays(runs: Path) -> None:
     make(runs / OLD / "events.jsonl", "kept")
     make(runs / OLDER / "deeper")

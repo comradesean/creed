@@ -4,6 +4,7 @@ and their PSN accounts."""
 import time
 
 from acb.storage.connection import Connection
+from acb.storage.row_count import RowCount
 from acb.storage.statistics import Statistics
 
 #: Quazal keeps the low numbers, and the pseudo-user of telemetry is 105.
@@ -14,6 +15,7 @@ class Players:
     def __init__(self, connection: Connection, statistics: Statistics) -> None:
         self._connection = connection
         self._statistics = statistics
+        self._rows = RowCount(connection, "players", "principal")
 
     def principal_for(self, name: str, *, starting_xp: int = 0) -> int:
         """The player's number. A name seen for the first time gets the next one.
@@ -143,6 +145,5 @@ class Players:
         return [(int(principal), str(name)) for principal, name in rows]
 
     def count(self) -> int:
-        """How many players there are."""
-        (number,) = self._connection.execute("SELECT count(*) FROM players").fetchone()
-        return int(number)
+        """How many players there are. Only the first time that takes long with many."""
+        return self._rows.read()

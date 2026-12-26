@@ -28,10 +28,17 @@ class OnlinePlayers:
 
     def __init__(self) -> None:
         self._registrations: dict[int, OnlinePlayer] = {}  # by principal
+        #: The most that were online at a time.
+        self.most = 0
+
+    def __len__(self) -> int:
+        """How many are online."""
+        return len(self._registrations)
 
     def add(self, player: OnlinePlayer) -> None:
         """Replaces an older registration of the same principal."""
         self._registrations[player.principal] = player
+        self.most = max(self.most, len(self._registrations))
 
     def remove(self, player: OnlinePlayer) -> bool:
         """Whether the principal is now offline. A registration that was replaced or removed

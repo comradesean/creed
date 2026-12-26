@@ -188,6 +188,14 @@ class FileSink:
         return self._folder / ("events.jsonl" if number == 1 else f"events.{number}.jsonl")
 
 
+class Counts(NamedTuple):
+    """What a `Writer` got since it was made."""
+
+    warnings: int
+    errors: int
+    lost: int  # events that are missing in the file, also those that only the console wanted
+
+
 class _Waiting(NamedTuple):
     record: logging.LogRecord
     for_file: bool
@@ -208,6 +216,9 @@ class Writer(logging.Handler):
         self._queue_lock = threading.RLock()
         self._waiting: list[_Waiting] = []
         self._dropped = 0
+        self._all_dropped = 0  # since the start, as the next two
+        self._warnings = 0
+        self._errors = 0
         self._stopping = False
         # Has something in it when the thread has to look at the queue. What is put in while
         # nobody waits stays, also when this very thread logs between its look and its wait.
@@ -219,6 +230,7 @@ class Writer(logging.Handler):
         self._handed_over = False
         self._file_failure_told = False
         self._missed = 0  # by the file, since it last worked
+        self._all_missed = 0  # since the start, without what was dropped
         self._console_failure_told = False
         self._console_got_all = True
 
@@ -243,13 +255,24 @@ class Writer(logging.Handler):
         with self._queue_lock:
             if self._stopping:
                 return
+            if record.levelno >= logging.ERROR:
+                self._errors += 1
+            elif record.levelno >= logging.WARNING:
+                self._warnings += 1
             if len(self._waiting) >= self._size:
                 self._dropped += 1
+                self._all_dropped += 1
                 return
             first = not self._waiting
             self._waiting.append(_Waiting(record, for_file, for_console))
             if first:
                 self._wake.put(None)
+
+    def counts(self) -> Counts:
+        """Never waits for an output. The writer's own warnings are not among them."""
+        with self._queue_lock:
+            lost = self._all_dropped + self._all_missed
+            return Counts(self._warnings, self._errors, lost)
 
     def stop(self, deadline: float) -> bool:
         """Writes what is waiting and closes the outputs. Returns whether the console got all.
@@ -328,6 +351,8 @@ class Writer(logging.Handler):
         failure, written = _write(self._file.sink, records)
         # An earlier gap that could not be told is among them, with its number.
         self._missed = sum(map(_events_in, records[written:]))
+        # Those that are told by a number were counted before.
+        self._all_missed += sum(not _is_gap(record) for record in records[written:])
         return failure
 
     def _wait(self) -> bool:
@@ -374,6 +399,12 @@ def _events_in(record: logging.LogRecord) -> int:
         if record.msg.name == "log.failed":
             return 0  # it is told later
     return 1
+
+
+def _is_gap(record: logging.LogRecord) -> bool:
+    """Whether it only tells about others, or about the log."""
+    own = ("log.dropped", "log.missed", "log.failed")
+    return isinstance(record.msg, Event) and record.msg.name in own
 
 
 def _close(sink: Sink) -> None:

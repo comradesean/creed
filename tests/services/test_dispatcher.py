@@ -26,7 +26,7 @@ from acb.rmc import (
     RequestEnvelope,
     decode_envelope,
 )
-from acb.services import Caller, CallRefused, Dispatcher, Service, Session, handles
+from acb.services import Caller, CallRefused, Dispatcher, Outcome, Service, Session, handles
 from acb.services.dispatcher import (
     _body,
     close_storage_failures,
@@ -689,3 +689,66 @@ def test_a_call_that_is_answered_does_not_count(
     assert len(caught(caplog, "call.answered")) == 300
     unknown(dispatcher, caller)
     assert len(caught(caplog, "call.no_handler")) == 1
+
+
+# What the live numbers get
+
+
+@pytest.mark.parametrize(
+    ("message", "kind", "outcome"),
+    [
+        (envelope(SetLocaleCode, locale("en-US")), "SetLocaleCode", Outcome.ANSWERED),
+        (envelope(SetLocaleCode, locale("en-US") + b"!"), "SetLocaleCode", Outcome.ANSWERED),
+        (envelope(SetLocaleCode, locale("refuse")), "SetLocaleCode", Outcome.REFUSED),
+        (envelope(SetLocaleCode, b"\xff"), "SetLocaleCode", Outcome.REFUSED),
+        (envelope(GetItem, b""), "GetItem", Outcome.REFUSED),
+        (envelope(InitiateProbe, b""), "InitiateProbe", Outcome.REFUSED),
+        (RequestEnvelope(Protocol.LOCALIZATION, 1, 99, b"").encode(), "unknown", Outcome.REFUSED),
+        (RequestEnvelope(200, 1, 7, b"").encode(), "unknown", Outcome.REFUSED),
+        (envelope(SetLocaleCode, locale("fail")), "SetLocaleCode", Outcome.FAILED),
+        (envelope(SetLocaleCode, locale("wrong class")), "SetLocaleCode", Outcome.FAILED),
+        (envelope(SetLocaleCode, locale("storage")), "SetLocaleCode", Outcome.FAILED),
+        (envelope(GetPrivileges, GetPrivileges().encode()), "GetPrivileges", Outcome.FAILED),
+    ],
+)
+def test_every_call_is_counted_once_also_without_its_event(
+    echo: Echo,
+    caller: Caller,
+    clock: list[float],
+    caplog: pytest.LogCaptureFixture,
+    message: bytes,
+    kind: str,
+    outcome: Outcome,
+) -> None:
+    counted: list[tuple[str, float, Outcome]] = []
+    dispatcher = Dispatcher([echo], count=lambda *values: counted.append(values))
+    for _ in range(300):  # more than the log takes
+        dispatcher.answer(message, caller)
+    assert [(each[0], each[2]) for each in counted] == [(kind, outcome)] * 300
+    assert all(each[1] > 0 for each in counted)
+
+
+def test_a_failure_with_a_reply_in_its_place_is_counted_as_one(caller: Caller) -> None:
+    class Unshaken(Echo):
+        if_storage_fails: ClassVar = {SetLocaleCode: SetLocaleCodeReply()}
+        if_handler_fails: ClassVar = {SetLocaleCode: SetLocaleCodeReply()}
+
+    counted: list[Outcome] = []
+    dispatcher = Dispatcher([Unshaken()], count=lambda *values: counted.append(values[2]))
+    for text in "storage", "fail":
+        assert isinstance(ask(dispatcher, caller, SetLocaleCode, locale(text)), ReplyEnvelope)
+    assert counted == [Outcome.FAILED] * 2
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        b"\0",
+        ErrorEnvelope(Protocol.SECURE, 1, FAILED).encode(),
+        ReplyEnvelope(Protocol.SECURE, 1, 1, b"").encode(),
+    ],
+)
+def test_what_is_no_call_is_not_counted(caller: Caller, message: bytes) -> None:
+    counted: list[object] = []
+    Dispatcher([], count=lambda *values: counted.append(values)).answer(message, caller)
+    assert counted == []

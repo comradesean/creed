@@ -25,7 +25,8 @@ from acb.formats.news_file import NewsFile
 from acb.formats.npticket import BadTicket, TicketChecker, Trust
 from acb.formats.settings_archive import build_settings_archive
 from acb.game import Matchmaking, OnlinePlayer, OverlayTokens
-from acb.log import EventLog, clean_up, start_logging, stop_logging
+from acb.log import EventLog, clean_up, log_counts, start_logging, stop_logging
+from acb.numbers import Known, Numbers, Seen
 from acb.prudp import Address, Budget, Connection, TicketOffice, Transport, UdpPort
 from acb.rmc import ServerRequest
 from acb.services import (
@@ -45,10 +46,12 @@ from acb.services.dispatcher import (
     tick_storage_failures,
 )
 from acb.services.secure import log_offline
+from acb.status_file import StatusFile, StatusRounds
 from acb.storage import Database, Players, StorageError, try_database
 from acb.web import (
     PATH,
     ContentFolder,
+    Count,
     HttpListener,
     OnLoop,
     OverlayApi,
@@ -224,9 +227,11 @@ def open_udp(
         raise _port_error(config, setting, error) from error
 
 
-def open_http(config: Config, routes: Mapping[str, Route]) -> HttpListener:
+def open_http(
+    config: Config, routes: Mapping[str, Route], count: Count | None = None
+) -> HttpListener:
     try:
-        return HttpListener(config.listen, config.http_port, routes)
+        return HttpListener(config.listen, config.http_port, routes, count)
     except OSError as error:
         raise _port_error(config, "http_port", error) from error
 
@@ -388,8 +393,13 @@ class App:
             database = Database(database_file(config))
             parts.callback(database.close)
             self._players_at_start = database.players.count()
+            database.accounts.count()  # the first time takes longest, so before anybody plays
         except StorageError as error:
             raise StartError(f"server.data: {error}") from error
+        live = Numbers(time.monotonic)
+        rounds = StatusRounds(live, StatusFile(self.run_folder))
+        # After all that is counted has ended, and before the database is closed.
+        parts.callback(_close_rounds, rounds)
 
         login = open_udp(config, "login_port", tap)
         parts.callback(login.close)
@@ -411,7 +421,7 @@ class App:
         }
         if folder := content_folder(config):
             routes["/u/Uplay/"] = ContentFolder(folder).answer
-        http = open_http(config, routes)
+        http = open_http(config, routes, live.web)
         parts.callback(http.stop)
         self.http_port = http.port
 
@@ -443,6 +453,7 @@ class App:
             trust=checker.trust,
             run_later=self._hashing.run,
             charge=budget.spend,
+            count=live.call,
         )
         parts.callback(dispatcher.close)
         ports = []
@@ -463,8 +474,11 @@ class App:
             port = _Port(udp, transport, budget, asyncio.get_running_loop())
             parts.callback(port.close)
             ports.append(port)
+        known = Known(database, time.monotonic)
+        live.look = lambda: _look(ports, budget, self.matchmaking, dispatcher, http, known)
         parts.push_async_callback(
-            _cancel, asyncio.create_task(_tick(ports, budget, self.matchmaking, dispatcher))
+            _cancel,
+            asyncio.create_task(_tick(ports, budget, self.matchmaking, dispatcher, live, rounds)),
         )
         # The first to be closed: the stop of the listener waits for its requests, and on this
         # thread. One that waited for the event loop meanwhile would never end.
@@ -475,6 +489,7 @@ class App:
             http.start()
         except RuntimeError as error:  # the system gives no more threads
             raise StartError(str(error)) from error
+        rounds.begin(time.monotonic())
 
     def _log_end(
         self,
@@ -528,6 +543,15 @@ class _Port:
         # Only for the receiver's thread, until that has ended.
         self._dropped = 0
         self._told_full = False
+
+    @property
+    def connections(self) -> int:
+        return self._transport.connections
+
+    @property
+    def dropped(self) -> int:
+        """The datagrams that found no place, for any thread to read."""
+        return self._dropped
 
     def start(self) -> None:
         self._udp.start(self._deliver)
@@ -602,11 +626,52 @@ class _Port:
             self._transport.tick(time.monotonic())
 
 
+def _look(
+    ports: list[_Port],
+    budget: Budget,
+    matchmaking: Matchmaking,
+    dispatcher: Dispatcher,
+    http: HttpListener,
+    known: Known,
+) -> Seen:
+    """What the parts of the server know, for the live numbers."""
+    logged = log_counts()
+    players_known, accounts_known = known.read()
+    return Seen(
+        players_online=len(matchmaking.players),
+        most_players_online=matchmaking.players.most,
+        sessions=len(matchmaking.sessions),
+        players_in_sessions=matchmaking.sessions.players(),
+        connections=sum(port.connections for port in ports),
+        warnings=logged.warnings,
+        errors=logged.errors,
+        datagrams_dropped=budget.refused + sum(port.dropped for port in ports),
+        requests_refused_busy=http.refused + dispatcher.without_room,
+        players_known=players_known,
+        accounts_known=accounts_known,
+        log_events_lost=logged.lost,
+    )
+
+
+def _close_rounds(rounds: StatusRounds) -> None:
+    with _logged_errors("writing the last live numbers"):
+        rounds.close(time.monotonic())
+
+
 async def _tick(
-    ports: list[_Port], budget: Budget, matchmaking: Matchmaking, dispatcher: Dispatcher
+    ports: list[_Port],
+    budget: Budget,
+    matchmaking: Matchmaking,
+    dispatcher: Dispatcher,
+    live: Numbers,
+    rounds: StatusRounds,
 ) -> None:
+    planned = time.monotonic() + _TICK
     while True:
         await asyncio.sleep(_TICK)
+        now = time.monotonic()
+        live.loop_late(now - planned)
+        planned = now + _TICK  # from here, so that what this does itself counts too
         for port in ports:
             port.tick()
         with _logged_errors("looking after the budget"):
@@ -619,6 +684,8 @@ async def _tick(
             dispatcher.tick(time.monotonic())
         with _logged_errors("counting the requests of overlays"):
             tick_overlay_events(time.monotonic())
+        with _logged_errors("collecting the live numbers"):
+            rounds.tick(time.monotonic())
 
 
 async def _cancel(task: asyncio.Task[None]) -> None:

@@ -1,4 +1,5 @@
-"""Finds the runs and the parts of their event logs, and deletes those of older runs.
+"""Finds the runs and the parts of their event logs, and deletes those of older runs, with the live
+numbers beside them.
 
 It deletes nothing else. When in doubt, it keeps.
 """
@@ -24,6 +25,10 @@ _RUN = re.compile(rf"([0-9]{{4}}(?:-[0-9]{{2}}){{5}})(?:-{_NUMBER})?")
 _PART = re.compile(rf"events(?:\.{_NUMBER})?\.jsonl")
 _RECORDING = ".acbcap"
 
+#: The live numbers of a run, and what they are written to before they take the place of the last.
+STATUS_FILE = "status.json"
+STATUS_FILE_BESIDE = "status.json.tmp"
+
 #: When a run started, and its number within that second.
 type Start = tuple[datetime, int]
 
@@ -31,7 +36,7 @@ _events = EventLog("server")
 
 
 def clean_up(runs: Path, keep: int, current: Path) -> int:
-    """Keeps the event logs of the newest `keep` runs, of which `current` is one.
+    """Keeps the event logs and live numbers of the newest `keep` runs, `current` being one.
 
     Only runs that started before `current` lose theirs. One with a traffic recording is left
     whole. Returns how many runs lost their events. A failure is logged and not raised.
@@ -109,7 +114,8 @@ def start_of(name: str) -> Start | None:
 
 
 def _delete_events(folder: Path) -> bool:
-    """Deletes the parts in `folder`, and `folder` if that was all. Returns whether it had any."""
+    """Deletes the parts and the live numbers in `folder`, and `folder` if that was all. Returns
+    whether it had any parts."""
     if any(_RECORDING in name.lower() for name in os.listdir(folder)):
         return False
     parts = parts_in(folder)
@@ -118,7 +124,12 @@ def _delete_events(folder: Path) -> bool:
     for _, path in reversed(parts):
         _refuse_if_written(path)
         path.unlink()
-    if parts:
+    # Also without parts: a program that had them open can have kept them the last time.
+    numbers = [folder / name for name in (STATUS_FILE, STATUS_FILE_BESIDE)]
+    numbers = [path for path in numbers if _is_plain(path, stat.S_ISREG)]
+    for path in numbers:
+        path.unlink()
+    if parts or numbers:
         with suppress(OSError):  # it is not empty
             folder.rmdir()
     return bool(parts)

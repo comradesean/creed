@@ -6,6 +6,7 @@ import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from enum import Enum, auto
 from typing import Any, ClassVar
 
 from acb.builds.all import UNIDENTIFIED
@@ -65,6 +66,16 @@ _MOST_PENDING = 8
 
 _MARK = "_acb_handles"
 _MOST_BODY = 512  # bytes of a body that the log gets
+
+
+class Outcome(Enum):
+    """How a call ended, for who counts them. A reply that stands in for a handler's counts as what
+    led to it."""
+
+    ANSWERED = auto()  # by its handler, whose reply may still say no
+    REFUSED = auto()  # not allowed, not known, not readable, or no room for its work
+    FAILED = auto()  # the handler or the database
+
 
 type _Handler[T] = Callable[[Any, T, Caller], Reply | Later[Any]]
 
@@ -230,7 +241,9 @@ class Dispatcher:
 
     `run_later` takes the work of a `Later`. Without it, as in tests, that runs at once. `charge` is
     told how long the event loop was busy with a reply that came later: the IP address, the seconds
-    and when that began, by `time.monotonic`.
+    and when that began, by `time.monotonic`. `count` is told of each call that gets a reply, once
+    and whether or not it is logged: its class or "unknown", the seconds from its arrival to its
+    reply, and the outcome. One that nobody waits for any more is not counted.
     """
 
     def __init__(
@@ -240,10 +253,14 @@ class Dispatcher:
         trust: Trust = Trust.OFF,
         run_later: RunLater | None = None,
         charge: Callable[[str, float, float], object] | None = None,
+        count: Callable[[str, float, Outcome], object] | None = None,
     ) -> None:
         self._services = tuple(services)
         self._run_later = run_later
         self._charge = charge
+        self._count = count
+        #: The calls since the start whose work found no room.
+        self.without_room = 0
         self._pending: dict[_Call, None] = {}  # those whose reply comes later, the oldest first
         self._handlers: dict[type, Callable[[Request, Caller], Reply | Later[Any]]] = {}
         self._if_unreadable: dict[type, bytes | CallRefused] = {}
@@ -349,7 +366,15 @@ class Dispatcher:
                 )
             return None
         call = _Call(envelope, caller, started, caller.who, caller.principal)
-        return self._guarded(call, lambda: self._run(call, send_later))
+        reply = self._guarded(call, lambda: self._run(call, send_later))
+        if reply is not None:
+            self._count_call(call)
+        return reply
+
+    def _count_call(self, call: _Call) -> None:
+        if self._count:
+            kind = call.kind.__name__ if call.kind else "unknown"
+            self._count(kind, time.perf_counter() - call.started, call.outcome)
 
     def _guarded(self, call: _Call, answer: Callable[[], bytes | None]) -> bytes | None:
         """What `answer` returns, or the answer to what it raises."""
@@ -360,6 +385,7 @@ class Dispatcher:
                 _log_refusal(call, refusal.code)
             return _error(call.envelope, refusal.code)
         except Exception as error:  # noqa: BLE001 - whatever a handler raises
+            call.outcome = Outcome.FAILED
             if self._may_log(call.caller, logging.ERROR):
                 _log_error(call, error)
             if call.kind in self._if_handler_fails:
@@ -449,6 +475,7 @@ class Dispatcher:
         except CallUnreadable as error:
             return self._unreadable(call, kind, error)
         except StorageError as error:
+            call.outcome = Outcome.FAILED
             log_storage_failed(kind.__name__, call.caller, error)
             default = self._if_storage_fails.get(kind, CallRefused(ACCESS_DENIED))
             if isinstance(default, CallRefused):
@@ -463,6 +490,7 @@ class Dispatcher:
                 f"{type(reply).__name__} is not the {call.reply.__name__} the client reads"
             )
         answer = reply.encode()
+        call.outcome = Outcome.ANSWERED
         self._log_answer(call, len(answer))
         return _reply(call.envelope, answer)
 
@@ -487,6 +515,7 @@ class Dispatcher:
             try:
                 answer = self._answer_later(call, kind, lambda: later.then(outcome()))
                 if answer is not None:
+                    self._count_call(call)
                     send_later(answer)
             finally:
                 if self._charge:
@@ -506,6 +535,7 @@ class Dispatcher:
             if run_later(later.work, done, is_wanted):
                 return None
             del self._pending[call]
+        self.without_room += 1
         if self._may_log(call.caller):
             _log.warning(
                 "call.no_room",
@@ -608,6 +638,7 @@ class _Call:
     reply: type[Reply] = Reply  # the class that the client reads, once `kind` is known
     left_over: int = 0  # bytes that its class does not read
     waited: float = 0.0  # seconds that its work took beside the event loop, or waited for it
+    outcome: Outcome = Outcome.REFUSED  # until its handler replied or failed
 
 
 def _log_not_vouched_left_out(count: int) -> None:

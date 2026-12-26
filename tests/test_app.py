@@ -43,7 +43,7 @@ from acb.builds import v1_00
 from acb.capture import Direction, Replay, read_capture
 from acb.config import Config
 from acb.game import Matchmaking, OnlinePlayer, OverlayTokens
-from acb.log import Levels, LogSettings, Who, label, stop_logging
+from acb.log import STATUS_FILE, Levels, LogSettings, Who, label, stop_logging
 from acb.log.writer import FileSink, Writer
 from acb.messages import Url
 from acb.messages.authentication import Login, LoginReply
@@ -2189,8 +2189,8 @@ def test_a_stop_answers_who_waits(config: Config, monkeypatch: pytest.MonkeyPatc
         ran.append(True)
         return Response(200)
 
-    def open_http(config: Config, routes: Mapping[str, Route]) -> HttpListener:
-        return original(config, {**routes, "/wait": wait})
+    def open_http(config: Config, routes: Mapping[str, Route], *rest: Any) -> HttpListener:
+        return original(config, {**routes, "/wait": wait}, *rest)
 
     async def test() -> None:
         await server.__aenter__()
@@ -2908,3 +2908,165 @@ def test_in_memory_there_are_no_files_of_the_overlay(config: Config) -> None:
             assert problems(server.run_folder) == []
 
     run(test)
+
+
+# The live numbers
+
+
+def live_numbers(server: App) -> dict[str, Any]:
+    """On Windows the file cannot be opened in the moment in which it is replaced."""
+    limit = time.monotonic() + 10
+    while True:
+        try:
+            found: dict[str, Any] = json.loads((server.run_folder / STATUS_FILE).read_bytes())
+            return found
+        except (PermissionError, FileNotFoundError):  # the first comes a moment after the start
+            assert time.monotonic() < limit
+            time.sleep(0.01)
+
+
+@pytest.fixture
+def short_rounds(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("acb.status_file._ROUND", 0.2)
+
+
+@pytest.mark.usefixtures("short_rounds")
+def test_the_numbers_of_a_match(config: Config, hashing: Hashing) -> None:
+    async def numbers(server: App, *alive: scenario.Player, **expected: int) -> dict[str, Any]:
+        def is_there() -> bool:
+            found.append(live_numbers(server))
+            return expected.items() <= found[-1].items()
+
+        found: list[dict[str, Any]] = []
+        await until(is_there, *alive)
+        return found[-1]
+
+    async def test() -> None:
+        async with App(config) as server:
+            nonlocal stopped
+            stopped = server
+            await until((server.run_folder / STATUS_FILE).exists)
+            before = live_numbers(server)
+            assert (before["players_online"], before["connections"], before["calls"]) == (0, 0, 0)
+            async with console(server, "testplayer1") as host:
+                async with console(server, "testplayer2") as guest:
+                    await host_session(host, guest)
+                    found = await numbers(server, host, guest, players_in_sessions=2)
+                    assert (found["players_online"], found["sessions"]) == (2, 1)
+                    assert found["connections"] >= 2
+                    assert found["players_known"] >= 2
+                    assert found["accounts_known"] == 0
+                    assert found["calls_last_minute"] == found["calls"] > 10
+                    assert found["calls_failed"] == 0
+                    assert 0 < found["call_ms_half"] <= found["call_ms_95"]
+                    assert "SearchSessions" in {
+                        line["call"] for line in entries(server.run_folder) if "call" in line
+                    }
+                    assert found["web_requests"] == 2
+                    assert found["stopped"] is False
+                    await asyncio.to_thread(fetch, server.http_port, "/nothing")
+                    await numbers(server, host, web_requests=3, web_failed=0)
+                    assert (await host.ask(new_account(1), CreateAccountReply)).problems == []
+                    await numbers(server, host, guest, accounts_known=1)
+                    await guest.client.close()
+                await numbers(server, host, players_online=1, players_in_sessions=1)
+
+    stopped: App
+    hashing.release.set()
+    run(test)
+    last = live_numbers(stopped)
+    assert last["stopped"] is True
+    assert (last["players_online"], last["most_players_online"], last["sessions"]) == (0, 2, 0)
+    assert (last["connections"], last["accounts_known"]) == (0, 1)
+    assert last["warnings"] >= 2  # for the simulated tickets
+    assert (last["errors"], last["log_events_lost"]) == (1, 0)  # the mark of `entries`
+
+
+@pytest.mark.usefixtures("short_rounds")
+def test_the_file_names_nobody(config: Config, hashing: Hashing) -> None:
+    async def test() -> None:
+        async with App(config) as server:
+            nonlocal stopped
+            stopped = server
+            async with (
+                console(server, "testplayer1") as host,
+                console(server, "testplayer2") as guest,
+            ):
+                await host_session(host, guest)
+                await host.ask(new_account(1), CreateAccountReply)
+                await asyncio.sleep(0.5)
+                texts.append(json.dumps(live_numbers(server)))
+
+    stopped: App
+    texts: list[str] = []
+    hashing.release.set()
+    run(test)
+    texts.append(json.dumps(live_numbers(stopped)))
+    folder = config.runs.parent.name
+    for text in texts:
+        for private in ("testplayer", "example.com", "127.0.0.1", "65536", "65537", folder, "acb"):
+            assert private not in text.lower()
+        kinds = [each["kind"] for each in json.loads(text)["slowest_calls"]]
+        assert kinds
+        assert all(kind.isidentifier() for kind in kinds)
+
+
+def test_dropped_datagrams_and_a_late_loop_are_in_the_numbers(
+    config: Config, monkeypatch: pytest.MonkeyPatch, budgets: list[Budget]
+) -> None:
+    async def test() -> None:
+        async with App(config) as server:
+            nonlocal stopped
+            stopped = server
+            await asyncio.sleep(0.3)
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+                for number in range(5):
+                    client.sendto(bytes((number,)), ("127.0.0.1", server.login_port))
+                time.sleep(1.2)  # noqa: ASYNC251 - the loop stands still, and two find room
+            await asyncio.sleep(0.3)
+            [budget] = budgets
+            budget.spend("127.0.0.1", 100, time.monotonic())
+            for _ in range(4):
+                assert not budget.allows("127.0.0.1", time.monotonic())
+
+    stopped: App
+    monkeypatch.setattr(app, "_MOST_WAITING", 2)
+    run(test)
+    last = live_numbers(stopped)
+    assert last["datagrams_dropped"] == 7
+    assert last["loop_late_ms"] >= 1000
+
+
+def test_a_failed_start_leaves_no_numbers(config: Config) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+        other.bind(("127.0.0.1", 0))
+        busy = replace(config, listen="127.0.0.1", login_port=other.getsockname()[1])
+
+        async def test() -> None:
+            with pytest.raises(StartError):
+                await App(busy).__aenter__()
+
+        run(test)
+    assert not list(config.runs.glob(f"*/{STATUS_FILE}*"))
+
+
+def test_an_error_in_the_numbers_does_not_end_the_server(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(self: object, now: float) -> None:
+        failed.append(now)
+        raise RuntimeError(SECRET)
+
+    async def test() -> None:
+        async with App(config) as server:
+            nonlocal folder
+            folder = server.run_folder
+            while len(failed) < 3:
+                await asyncio.sleep(0.01)
+
+    folder = Path()
+    failed: list[float] = []
+    monkeypatch.setattr("acb.status_file.StatusRounds.tick", fail)
+    monkeypatch.setattr("acb.status_file.StatusRounds.close", fail)
+    run(test)
+    assert entries(folder)[-1]["event"] == "server.stopped"

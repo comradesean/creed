@@ -96,6 +96,10 @@ class Response:
 #: Answers a request. It runs on the thread of that request. `LoopBusy` becomes a 503.
 type Route = Callable[[WebRequest], Response]
 
+#: Gets the status of each answer and the seconds since the connection got its thread, on the
+#: thread of the request.
+type Count = Callable[[int, float], object]
+
 
 class HttpListener:
     """Answers GET and POST for the paths in `routes`, and 404 for others.
@@ -103,17 +107,26 @@ class HttpListener:
     A key that ends in "/" answers every path that starts with it, and the longest match wins. Any
     other key is one path.
 
+    `count` is told of each answer, also of one that the client did not get whole.
+
     It has its port once it is made, but answers only after `start`. An `OSError` for a port that
     cannot be had names it in `strerror`.
     """
 
-    def __init__(self, host: str, port: int, routes: Mapping[str, Route]) -> None:
+    def __init__(
+        self, host: str, port: int, routes: Mapping[str, Route], count: Count | None = None
+    ) -> None:
         try:
-            self._server = _Server(host, port, routes)
+            self._server = _Server(host, port, routes, count)
         except OSError as error:
             raise _explained(error, port) from error
         self.port: int = self._server.socket.getsockname()[1]
         self._thread: threading.Thread | None = None
+
+    @property
+    def refused(self) -> int:
+        """The connections since the start that were closed at once, as they found no place."""
+        return self._server.refused
 
     def start(self) -> None:
         thread = threading.Thread(
@@ -214,8 +227,12 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
     # two programs share the port.
     allow_reuse_address = sys.platform != "win32"
 
-    def __init__(self, host: str, port: int, routes: Mapping[str, Route]) -> None:
+    def __init__(
+        self, host: str, port: int, routes: Mapping[str, Route], count: Count | None
+    ) -> None:
         self.routes = routes
+        self.count = count
+        self.refused = 0  # only the listener's thread changes it
         self.stopping = False
         self.places = _Places()
         self._threads_of_requests: list[threading.Thread] = []
@@ -257,6 +274,7 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
         """
         limit = self.places.take(client_address[0])
         if limit:
+            self.refused += 1
             self._log_too_many(client_address, limit)  # before the client can act on it
             # It sends the end and closes. Neither reads or waits for the client: what is left to
             # do is up to the system, as nobody sets SO_LINGER.
@@ -388,6 +406,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
     requestline = ""
     headers = Message()  # none
 
+    _began = 0.0
     _end = 0.0  # when the whole request must be here
     _received = b""  # the start of the body, which came with the head
     _expects_continue = False
@@ -398,7 +417,8 @@ class _RequestHandler(BaseHTTPRequestHandler):
         self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, _SEND_BUFFER)
 
     def handle(self) -> None:
-        self._end = time.monotonic() + _TIME_LIMIT
+        self._began = time.monotonic()
+        self._end = self._began + _TIME_LIMIT
         head = self._read_head()
         if head is not None:
             self.rfile.close()
@@ -545,8 +565,9 @@ class _RequestHandler(BaseHTTPRequestHandler):
         self._respond(Response(code))
 
     def _respond(self, response: Response) -> None:
-        """The last byte waits for the log, so that has the answer before the client can act on it.
-        If only this byte cannot be sent, the log has a whole answer that the client did not get.
+        """The last byte waits for the log and the count, so that they have the answer before the
+        client can act on it. If only this byte cannot be sent, the log has a whole answer that the
+        client did not get.
 
         The head goes out with the start of the body, as the game has only been seen to take it so.
         No more than this first piece is copied: many clients may take a large body slowly.
@@ -559,6 +580,8 @@ class _RequestHandler(BaseHTTPRequestHandler):
             sent = self._send(first, rest[:-1])
         else:
             sent = self._send(first[:-1])
+        if self.server.count:
+            self.server.count(response.status, time.monotonic() - self._began)
         if sent < size - 1:
             if self.server.may_log(logging.INFO):
                 self._log_cut_off(response, sent, size)
