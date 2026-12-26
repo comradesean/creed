@@ -331,7 +331,7 @@ many tiny replies would take far more than the limit. A long reply that still wa
 
 | For | Limit | Why so much |
 |---|---|---|
-| one connection | 192 KB | the longest reply on the way to the menu, the settings, counts as 51 KB |
+| one connection | 208 KB | the longest reply on the way to the menu, the settings, counts as 51 KB |
 | all connections together whose address may be invented | 3 MB | only a flood has many, or a restart of the server |
 | all of one UDP port | 16 MB | 50 players who fetch the settings at once need a sixth |
 

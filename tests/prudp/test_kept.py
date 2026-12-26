@@ -4,6 +4,8 @@ import pytest
 
 from acb.prudp import VPort
 from acb.prudp.kept import Kept
+from acb.prudp.outbox import _PACKET_COST
+from acb.prudp.packet import FRAGMENT_SIZE
 from acb.prudp.places import Placed
 
 KB = 1024
@@ -16,14 +18,23 @@ def one(host: int, port: int = 3074, reached: bool = True) -> Placed:
 def test_a_connection_has_its_limit() -> None:
     kept: Kept[Placed] = Kept()
     first, second = one(1), one(1, 3075)
-    kept.note(first, 192 * KB - 1)
+    kept.note(first, 208 * KB - 1)
     assert not kept.full_for(first)
-    kept.note(first, 200 * KB)
-    assert kept.full_for(first) == 192 * KB
+    kept.note(first, 220 * KB)
+    assert kept.full_for(first) == 208 * KB
     assert not kept.full_for(second)
     kept.note(first, 0)
     assert not kept.full_for(first)
     assert (len(kept), kept._of, kept._by_host) == (0, {}, {})
+
+
+def test_a_slow_console_has_room_for_128_kb_of_long_replies() -> None:
+    """So much a console that acknowledges 2 s late has waiting, when it asks for six at once."""
+    kept: Kept[Placed] = Kept()
+    slow = one(1)
+    packets = -(-128 * KB // FRAGMENT_SIZE) + 5  # each reply ends with a short one
+    kept.note(slow, 128 * KB - 1 + packets * _PACKET_COST)
+    assert not kept.full_for(slow)
 
 
 def test_those_that_may_be_invented_share_one_limit() -> None:

@@ -746,7 +746,7 @@ def test_a_request_without_room_for_its_reply_is_not_acknowledged(
     [event] = caught(caplog, "connection.too_much_waiting")
     assert event.who is not None
     assert event.who.connection == connection.number
-    assert dict(event.fields) == {"vport": 15, "waiting": 150_000 + 156 * 512, "limit": 192 * 1024}
+    assert dict(event.fields) == {"vport": 15, "waiting": 150_000 + 156 * 512, "limit": 208 * 1024}
     # The first reply arrives, so there is room.
     for number in range(1, 53):
         server.give(ack(number, 0 if number == 52 else number))
@@ -769,7 +769,7 @@ def test_many_tiny_replies_have_a_limit() -> None:
     answered = 0
     for number in range(2, 1002):
         answered += bool(server.give(data(number)))
-    assert answered == len(server.handler.messages) == 381
+    assert answered == len(server.handler.messages) == 412
 
 
 def test_eight_consoles_at_one_address_are_served_at_once(caplog: pytest.LogCaptureFixture) -> None:

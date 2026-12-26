@@ -7,14 +7,15 @@ While the packets of a long reply also wait to be sent, they take up to twice as
 
 from acb.prudp.places import Placed
 
-# Of one connection. It holds three times the longest reply of the game's way to its menu, the
-# settings, which count as 51 KB. A game makes up to 6 calls at once (122 captures). While so much
-# waits, the next request is not acknowledged, and the client sends it again until there is room.
-_MOST_OF_ONE = 192 * 1024
+# Of one connection. The longest reply of the game's way to its menu, the settings, counts as 51 KB,
+# and this holds four: 128 KB of long replies, and what their packets cost. A game makes up to 6
+# calls at once (122 captures). While so much waits, the next request is not acknowledged, and the
+# client sends it again until there is room.
+_MOST_OF_ONE = 208 * 1024
 # Of all connections whose address may be invented, together. Who has one is a flood, or a game that
 # was caught by a restart of the server, for its next few minutes.
 _MOST_OF_UNPROVEN = 3 * 1024 * 1024
-# Of all together: 85 connections with as much as one may have. 50 players who fetch the settings
+# Of all together: 78 connections with as much as one may have. 50 players who fetch the settings
 # at once need a sixth of it.
 _MOST_OF_ALL = 16 * 1024 * 1024
 
