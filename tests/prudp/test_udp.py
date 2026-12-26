@@ -149,14 +149,14 @@ def test_what_goes_last_waits_for_the_rest_and_has_an_end(client: socket.socket)
             port.send(address, b"first %d" % number)
         port.send_paced(address, PLAYER, packets(2, b"paced"))
         port.start(lambda data, address: None)
-        arrived = [client.recv(100) for _ in range(5 + 512)]
+        arrived = [client.recv(100) for _ in range(5 + 128)]
         client.settimeout(0.2)
         with pytest.raises(TimeoutError):
             client.recv(100)
     assert arrived[:4] == [b"first 0", b"first 1", b"first 2", b"paced\0"]
     assert arrived.index(b"paced\1") < 40
     last = [data for data in arrived if data.startswith(b"last")]
-    assert last == [b"last %d" % number for number in range(512)]
+    assert last == [b"last %d" % number for number in range(128)]
 
 
 def test_a_paced_message_can_go_last_too(client: socket.socket) -> None:
@@ -177,18 +177,40 @@ def test_a_paced_message_can_go_last_too(client: socket.socket) -> None:
 
 def test_each_of_many_that_go_last_has_its_turn() -> None:
     paced = {
-        ("192.0.2.1", number): deque((PLAYER, data, packet) for data, packet in packets(2))
+        (f"192.0.2.{number}", number): deque((PLAYER, data, packet) for data, packet in packets(2))
         for number in range(20)
     }
-    rounds = [[address[1] for address, _, _ in udp._one_of_each(paced, 16)] for _ in range(3)]
+    rounds = [[address[1] for address, _, _ in udp._one_of_each(paced, 16, 4)] for _ in range(3)]
     assert rounds == [[*range(16)], [*range(16, 20), *range(12)], [*range(12, 20)]]
     assert not paced
+
+
+@pytest.mark.parametrize(("last", "of_one"), [(False, 16), (True, 4)])
+def test_many_ports_of_an_ip_address_do_not_hold_up_a_long_reply(last: bool, of_one: int) -> None:
+    """With 600 ports of five addresses each packet of a newcomer's reply waited for 600 others."""
+    with closing(UdpPort("127.0.0.1", 0)) as port:
+        sent: list[tuple[Address, bytes]] = []
+
+        def note(address: Address, data: bytes, packet: Outgoing | None) -> None:
+            sent.append((address, data))
+
+        port._transmit = note  # type: ignore[method-assign]
+        for number in range(60):
+            port.send_paced(("192.0.2.1", 1000 + number), PLAYER, packets(3), last=last)
+        port.send_paced(("192.0.2.2", 3074), PLAYER, packets(8), last=last)
+        port.start(lambda data, address: None)
+        eventually(lambda: len(sent) == 60 * 3 + 8)
+    places = [place for place, (address, _) in enumerate(sent) if address[0] == "192.0.2.2"]
+    assert places == [of_one + number * (of_one + 1) for number in range(8)]
+    # And the ports take turns.
+    first = [address for address, _ in sent if address[0] == "192.0.2.1"][:60]
+    assert len(set(first)) == 60
 
 
 def test_a_packet_that_finds_no_room_at_the_end_is_sent_again() -> None:
     with closing(UdpPort("127.0.0.1", 0)) as port:
         kept, lost = Outgoing(False, 0, 1, b""), Outgoing(False, 0, 2, b"")
-        for _ in range(511):
+        for _ in range(127):
             port.send_last(("127.0.0.1", 9), b"")
         port.send_last(("127.0.0.1", 9), b"", kept)
         port.send_last(("127.0.0.1", 9), b"", lost)
@@ -215,6 +237,24 @@ def test_one_address_does_not_hold_up_what_others_get() -> None:
     assert [each for each in sent if each.startswith(b"busy")] == [
         b"busy %d" % number for number in range(500)
     ]
+
+
+def test_an_address_does_not_hold_up_what_others_get_last() -> None:
+    """Five addresses filled the queue for the answers to newcomers, so that these got none."""
+    with closing(UdpPort("127.0.0.1", 0)) as port:
+        sent: list[bytes] = []
+        port._transmit = lambda address, data, packet: sent.append(data)  # type: ignore[method-assign]
+        for host in range(5):
+            for number in range(600):
+                port.send_last((f"192.0.2.{host}", 1000 + number), b"busy %d %d" % (host, number))
+        for number in range(3):
+            port.send_last(("192.0.2.100", 3074), b"newcomer %d" % number)
+        port.start(lambda data, address: None)
+        # 128, 128, 128, and half of what is left for each of the others.
+        eventually(lambda: len(sent) == 128 * 3 + 64 + 32 + 3)
+    assert [sent.index(b"newcomer %d" % number) for number in range(3)] == [5, 11, 17]
+    first = [each for each in sent if each.startswith(b"busy 0 ")]
+    assert first == [b"busy 0 %d" % number for number in range(128)]
 
 
 def test_what_goes_at_once_has_an_end_for_an_address_and_for_all() -> None:

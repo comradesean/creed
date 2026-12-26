@@ -10,10 +10,9 @@ import socket
 import sys
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable
 from contextlib import suppress
-from itertools import islice
 
 from acb.log import EventLog, Limit
 from acb.prudp.outbox import Outgoing
@@ -44,7 +43,17 @@ _URGENT_AT_ONCE = 16
 # in a flood of SYN packets up to 42,000 waited, and the replies to players behind them. Who gets
 # none asks again.
 _MOST_LAST = 512
+# So many of them for one IP address, and as above no more than are free: five addresses that began
+# connections anew filled all, and newcomers got no answer. Eight consoles that sign in at one
+# address get about 4 each.
+_MOST_LAST_OF_ONE = 128
 _LAST_AT_ONCE = 16  # of them, before the rest is looked at again; and of their paced ones too
+
+# So many ports of one IP address get their next packet of a long reply before the pause, and fewer
+# of those that go last. Each console has one port. Without a limit 600 ports of five addresses made
+# a round so long that a newcomer waited 5 s for the 35 packets of the settings.
+_PACED_OF_ONE = 16
+_PACED_LAST_OF_ONE = 4
 
 _MOST_FAILURES = 5  # that are logged in 10 s, for each port
 
@@ -53,6 +62,50 @@ _log = EventLog("connection")
 
 class PortBusy(OSError):
     """Another program, or another socket of ours, has the port."""
+
+
+class _Small:
+    """Packets that need no pause between them. Each IP address has its turn, whatever its port is,
+    which a client can change at will. Those of one address keep their order."""
+
+    def __init__(self, most: int, most_of_one: int) -> None:
+        self._most = most
+        self._most_of_one = most_of_one
+        self._of: dict[str, deque[tuple[Address, bytes, Outgoing | None]]] = {}  # none is empty
+        self._waiting = 0  # in all of them
+
+    def __len__(self) -> int:
+        return self._waiting
+
+    def add(self, address: Address, data: bytes, packet: Outgoing | None) -> bool:
+        """False if there is no room."""
+        held = len(self._of.get(address[0], ()))
+        if held >= min(self._most - self._waiting, self._most_of_one):
+            return False
+        self._of.setdefault(address[0], deque()).append((address, data, packet))
+        self._waiting += 1
+        return True
+
+    def take(self, turns: int, at_once: int) -> list[tuple[Address, bytes, Outgoing | None]]:
+        """So many IP addresses have a turn with up to `at_once` packets, and then go to the end."""
+        taken = []
+        for _ in range(turns):
+            if not self._of:
+                break
+            host = next(iter(self._of))
+            waiting = self._of.pop(host)
+            taken += [waiting.popleft() for _ in range(min(len(waiting), at_once))]
+            if waiting:
+                self._of[host] = waiting
+        self._waiting -= len(taken)
+        return taken
+
+    def take_of_each(self, at_once: int) -> list[tuple[Address, bytes, Outgoing | None]]:
+        return self.take(len(self._of), at_once)
+
+    def clear(self) -> None:
+        self._of.clear()
+        self._waiting = 0
 
 
 class UdpPort:
@@ -84,11 +137,9 @@ class UdpPort:
         # Guards everything below, and `errors`. Told when there is something to send.
         self._changed = threading.Condition()
         self._closing = False
-        # By IP address, without the port, which a client can change at will. None is empty.
-        self._urgent: dict[str, deque[tuple[Address, bytes, Outgoing | None]]] = {}
-        self._urgent_waiting = 0  # in all of them
+        self._urgent = _Small(_MOST_URGENT, _MOST_URGENT_OF_ONE)
         self._paced: dict[Address, deque[tuple[VPort, bytes, Outgoing]]] = {}
-        self._last: deque[tuple[Address, bytes, Outgoing | None]] = deque()
+        self._last = _Small(_MOST_LAST, _MOST_LAST_OF_ONE)
         self._paced_last: dict[Address, deque[tuple[VPort, bytes, Outgoing]]] = {}
 
     def start(self, deliver: Callable[[bytes, Address], None]) -> None:
@@ -112,7 +163,6 @@ class UdpPort:
                 return
             self._closing = True
             self._urgent.clear()
-            self._urgent_waiting = 0
             self._paced.clear()
             self._last.clear()
             self._paced_last.clear()
@@ -137,23 +187,16 @@ class UdpPort:
             )
 
     def send(self, address: Address, data: bytes, packet: Outgoing | None = None) -> None:
-        with self._changed:
-            if self._closing:
-                return
-            held = len(self._urgent.get(address[0], ()))
-            if held < min(_MOST_URGENT - self._urgent_waiting, _MOST_URGENT_OF_ONE):
-                self._urgent.setdefault(address[0], deque()).append((address, data, packet))
-                self._urgent_waiting += 1
-                self._changed.notify()
-            elif packet:
-                packet.sent_at = time.monotonic()  # as if it was lost, so that it is sent again
+        self._add(self._urgent, address, data, packet)
 
     def send_last(self, address: Address, data: bytes, packet: Outgoing | None = None) -> None:
+        self._add(self._last, address, data, packet)
+
+    def _add(self, small: _Small, address: Address, data: bytes, packet: Outgoing | None) -> None:
         with self._changed:
             if self._closing:
                 return
-            if len(self._last) < _MOST_LAST:
-                self._last.append((address, data, packet))
+            if small.add(address, data, packet):
                 self._changed.notify()
             elif packet:
                 packet.sent_at = time.monotonic()  # as if it was lost, so that it is sent again
@@ -222,13 +265,11 @@ class UdpPort:
                     self._changed.wait()
                 if self._closing:
                     return
-                batch = _some_of_each(self._urgent)
-                self._urgent_waiting -= len(batch)
+                batch = self._urgent.take_of_each(_URGENT_AT_ONCE)
                 paced = bool(self._paced or self._paced_last)
-                batch += _one_of_each(self._paced, len(self._paced))
-                for _ in range(min(len(self._last), _LAST_AT_ONCE)):
-                    batch.append(self._last.popleft())
-                batch += _one_of_each(self._paced_last, _LAST_AT_ONCE)
+                batch += _one_of_each(self._paced, len(self._paced), _PACED_OF_ONE)
+                batch += self._last.take(_LAST_AT_ONCE, 1)
+                batch += _one_of_each(self._paced_last, _LAST_AT_ONCE, _PACED_LAST_OF_ONE)
             for address, data, outgoing in batch:
                 self._transmit(address, data, outgoing)
             if paced:
@@ -289,24 +330,19 @@ def _is_about_a_packet(error: OSError) -> bool:
     return isinstance(error, ConnectionResetError) or error.errno == errno.ENETRESET
 
 
-def _some_of_each(
-    urgent: dict[str, deque[tuple[Address, bytes, Outgoing | None]]],
-) -> list[tuple[Address, bytes, Outgoing | None]]:
-    """Takes the next few packets of each IP address."""
-    taken = []
-    for host, waiting in list(urgent.items()):
-        taken += [waiting.popleft() for _ in range(min(len(waiting), _URGENT_AT_ONCE))]
-        if not waiting:
-            del urgent[host]
-    return taken
-
-
 def _one_of_each(
-    paced: dict[Address, deque[tuple[VPort, bytes, Outgoing]]], most: int
+    paced: dict[Address, deque[tuple[VPort, bytes, Outgoing]]], most: int, most_of_one: int
 ) -> list[tuple[Address, bytes, Outgoing | None]]:
-    """Takes the next packet of each of the first `most` addresses, which then go to the end."""
+    """Takes the next packet of each of the first `most` addresses, which then go to the end. Of
+    those with the same IP address only `most_of_one` have their turn."""
     taken: list[tuple[Address, bytes, Outgoing | None]] = []
-    for address in list(islice(paced, most)):
+    of: Counter[str] = Counter()
+    for address in list(paced):
+        if len(taken) == most:
+            break
+        if of[address[0]] == most_of_one:
+            continue
+        of[address[0]] += 1
         waiting = paced.pop(address)
         _, data, packet = waiting.popleft()
         taken.append((address, data, packet))

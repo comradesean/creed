@@ -250,7 +250,9 @@ receives. The signature is good for 2 to 4 minutes; the client repeats its CONNE
   whose CONNECT came without the signature. It is served, but after all others, until its next SYN and CONNECT. A login
   ticket does not change that, as whoever has one can show it from any number of invented addresses.
 - **What goes to such an address is sent last,** and no more than 512 small packets of it wait on a port. In a flood of SYN
-  packets the replies to players would otherwise wait behind them. Who gets no answer sends the SYN again.
+  packets the replies to players would otherwise wait behind them. Who gets no answer sends the SYN again. One IP
+  address has at most 128 of the 512 and no more than are still free, and they take turns, so a few addresses do not keep
+  the answers from others.
 - **What comes from such an address waits apart from the rest,** see [whose packet is next](#whose-packet-is-next).
 
 Each UDP port has 2,048 places for connections, and 128 of them for one IP address. A console had at most 14 different
@@ -318,6 +320,8 @@ replies. Long replies go out in pieces with a pause between them. What is for an
 last.
 
 - **Each IP address has its turn with 16 of its short packets,** so one that causes many does not hold up the others.
+- **Of a long reply each port of a client gets one packet, then comes the pause.** At most 16 ports of one IP address have
+  their turn before it, so many ports of one do not hold up what others get.
 - **At most 4,096 short packets wait on a port, and 1,024 for one IP address,** which gets no more than are still free.
   What finds no place counts as lost. That does no harm: the game repeats a request that was not acknowledged, and the
   server repeats a reply.
