@@ -208,11 +208,13 @@ other three can be given.
 - **The exit code** is 0 if the server runs and 1 if not, also with `--follow` and `--json`. Without any
   numbers to show it is 1 too, and the reason goes to the error output. `--follow` shows the reason and waits
   for a server.
+- **A window that is too small** for all of `--follow` gets what matters most: whether the server runs, how many
+  are online and what went wrong. The slowest kinds of calls go first, then the explanations.
 - **A server that does not answer** has not stopped, but its numbers are older than 20 seconds.
 - **The run** that is shown is the newest that still writes, or else the newest that has numbers. The
   text names it. If a newer run without numbers is there, such as after a start that failed, it says so.
-- **Times** are in the local time of this PC. If its clock was set back since the numbers were written, they
-  count as those of a running server.
+- **Times** are in the local time of this PC. If its clock was set back since the numbers were written, the
+  command waits up to 6 seconds for new ones, and without any the server does not answer.
 - **"Turned away, as the server was busy"** is `requests_refused_busy` in the table below, and "the longest
   standstill" is `loop_late_ms`. A call that was dropped is in no number.
 

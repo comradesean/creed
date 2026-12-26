@@ -5,7 +5,8 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -55,6 +56,10 @@ NUMBERS = replace(
 )
 
 
+def noon() -> datetime:
+    return NOW
+
+
 def local(when: datetime) -> str:
     return f"{when.astimezone():%Y-%m-%d %H:%M:%S}"
 
@@ -82,8 +87,8 @@ def write(runs: Path, run: str = RUN, numbers: Summary = NUMBERS, **changes: Any
     return path
 
 
-def shown(runs: Path, now: datetime = NOW) -> str:
-    return look(runs, now).text()
+def shown(runs: Path) -> str:
+    return look(runs, noon).text()
 
 
 def rows(text: str) -> dict[str, list[str]]:
@@ -97,7 +102,7 @@ def rows(text: str) -> dict[str, list[str]]:
 
 def test_a_running_server(runs: Path) -> None:
     write(runs)
-    found = look(runs, NOW)
+    found = look(runs, noon)
     assert found.is_running
     text = found.text()
     first = f"The server has been running since {STARTED} (2 hours 4 minutes)."
@@ -142,10 +147,10 @@ def test_the_text_is_plain_and_narrow(runs: Path) -> None:
 
 def test_old_numbers_are_no_running_server(runs: Path) -> None:
     write(runs, written=stamp(NOW - timedelta(seconds=20)))
-    assert look(runs, NOW).is_running
+    assert look(runs, noon).is_running
     last = NOW - timedelta(seconds=21)
     write(runs, written=stamp(last))
-    found = look(runs, NOW)
+    found = look(runs, noon)
     assert not found.is_running
     sentence = f"The server does not answer: its last numbers are from {local(last)}."
     assert found.text().splitlines()[0] == found.sentence == sentence
@@ -156,7 +161,7 @@ def test_old_numbers_are_no_running_server(runs: Path) -> None:
 
 def test_a_stopped_server(runs: Path) -> None:
     write(runs, stopped=True, players_online=0, players_in_sessions=0, sessions=0)
-    found = look(runs, NOW)
+    found = look(runs, noon)
     assert not found.is_running
     assert found.text().splitlines()[0] == f"The server was stopped at {WRITTEN}."
     # Nobody is online after the stop, which says nothing about before.
@@ -167,12 +172,48 @@ def test_a_stopped_server(runs: Path) -> None:
 
 def test_a_clock_that_was_set_back_is_no_error(runs: Path) -> None:
     ahead = NOW + timedelta(hours=1)
+    waited: list[float] = []
+
+    def wait(seconds: float) -> None:
+        waited.append(seconds)
+        if len(waited) == 3:
+            write(runs, started=stamp(ahead))
+
     write(runs, started=stamp(ahead), written=stamp(ahead))
-    found = look(runs, NOW)
+    found = look(runs, noon, wait=wait)
+    assert len(waited) == 3
     assert found.is_running
+    assert found.sentence == f"The server has been running since {local(ahead)}."
+
+
+def test_numbers_that_stay_in_the_future_are_of_no_running_server(runs: Path) -> None:
+    waited: list[float] = []
+    ahead = NOW + timedelta(seconds=21)
+    write(runs, written=stamp(ahead))
+    found = look(runs, noon, wait=waited.append)
+    assert 5 < sum(waited) <= 6
+    assert not found.is_running
+    assert found.sentence.startswith("The server does not answer")
     assert "clock" in found.text()
-    write(runs, started=stamp(ahead))
-    assert look(runs, NOW).sentence == f"The server has been running since {local(ahead)}."
+    waited.clear()
+    write(runs, written=stamp(ahead), stopped=True)
+    look(runs, noon, wait=waited.append)
+    write(runs, written=stamp(NOW + timedelta(seconds=20)))
+    assert look(runs, noon, wait=waited.append).is_running
+    assert waited == []
+
+
+def test_the_commands_have_the_settings_that_were_given(runs: Path) -> None:
+    settings = Path("my server") / "acb.toml"
+    option = f'--config "{settings}"' if os.name == "nt" else f"--config '{settings}'"
+    with pytest.raises(NoNumbers) as problem:
+        look(runs, noon, settings=settings)
+    assert f"python -m acb serve {option}" in str(problem.value)
+    write(runs)
+    text = look(runs, noon, settings=settings).text()
+    assert f"python -m acb logs {option} --run {RUN} --level warning" in text
+    text = look(runs, noon, settings=Path("other.toml")).text()
+    assert "python -m acb logs --config other.toml --run" in text
 
 
 def test_without_calls_there_are_no_times(runs: Path) -> None:
@@ -199,7 +240,7 @@ def test_without_trouble_nobody_is_sent_to_the_log(runs: Path) -> None:
 )
 def test_how_long_it_runs(runs: Path, seconds: int, expected: str) -> None:
     write(runs, started=stamp(NOW - timedelta(seconds=seconds)), written=stamp(NOW))
-    assert look(runs, NOW).sentence.endswith(f"({expected}).")
+    assert look(runs, noon).sentence.endswith(f"({expected}).")
 
 
 @pytest.mark.parametrize(
@@ -227,12 +268,12 @@ def test_a_time_in_words(runs: Path, milliseconds: float, expected: str) -> None
 def test_no_run_at_all(runs: Path, tmp_path: Path) -> None:
     for folder in (runs, tmp_path / "missing"):
         with pytest.raises(NoNumbers, match=r"python -m acb serve"):
-            look(folder, NOW)
+            look(folder, noon)
     (runs / RUN).mkdir()
     (runs / "notes").mkdir()
     (runs / "notes" / STATUS_FILE).write_bytes(NUMBERS.encode())
     with pytest.raises(NoNumbers, match=f"{RUN}.*python -m acb logs"):
-        look(runs, NOW)
+        look(runs, noon)
 
 
 def test_the_newest_run_with_numbers_is_shown(runs: Path) -> None:
@@ -252,19 +293,19 @@ def test_the_newest_run_with_numbers_is_shown(runs: Path) -> None:
 def test_a_run_that_still_writes_goes_before_a_newer_one(runs: Path) -> None:
     write(runs, OLD)
     path = write(runs, NEWER, stopped=True)
-    assert look(runs, NOW).run == OLD
+    assert look(runs, noon).run == OLD
     write(runs, NEWER, written="2026-12-25T11:00:00.000Z")
-    assert look(runs, NOW).run == OLD
+    assert look(runs, noon).run == OLD
     path.write_bytes(b"damaged")
-    assert look(runs, NOW).run == OLD
+    assert look(runs, noon).run == OLD
     write(runs, NEWER)
-    assert look(runs, NOW).run == NEWER
+    assert look(runs, noon).run == NEWER
 
 
 def test_an_old_run_from_a_wrong_clock_does_not_run(runs: Path) -> None:
     write(runs, OLD, written="2030-01-01T00:00:00.000Z")
     write(runs, RUN, stopped=True)
-    assert look(runs, NOW).run == RUN
+    assert look(runs, noon).run == RUN
 
 
 # What cannot be read
@@ -302,6 +343,8 @@ def without(name: str) -> bytes:
         changed(calls=1.5),
         changed(calls=True),
         changed(calls=None),
+        changed(calls=10**15 + 1),
+        changed(call_ms_half=1e16),
         changed(stopped=0),
         changed(call_ms_half="1"),
         changed(call_ms_half=float("nan")),
@@ -321,7 +364,7 @@ def test_a_damaged_file(runs: Path, data: bytes) -> None:
     path = write(runs)
     path.write_bytes(data)
     with pytest.raises(NoNumbers) as found:
-        look(runs, NOW)
+        look(runs, noon)
     assert str(path) in str(found.value)
     assert "\n" not in str(found.value)
 
@@ -335,7 +378,7 @@ def test_a_later_version_is_named(runs: Path) -> None:
     path = write(runs)
     path.write_bytes(b'{"version": 2}')
     with pytest.raises(NoNumbers, match="later version") as found:
-        look(runs, NOW)
+        look(runs, noon)
     assert str(path) in str(found.value)
 
 
@@ -354,10 +397,10 @@ def test_a_file_that_is_just_replaced_is_tried_again(
     path = write(runs)
     monkeypatch.setattr(status, "opened", opened)
     if refusals < 10:
-        assert look(runs, NOW).is_running
+        assert look(runs, noon).is_running
         return
     with pytest.raises(NoNumbers, match="Permission denied") as found:
-        look(runs, NOW)
+        look(runs, noon)
     assert str(path) in str(found.value)
 
 
@@ -406,20 +449,125 @@ def test_ctrl_c_also_ends_it_while_it_reads(runs: Path, monkeypatch: pytest.Monk
 
 
 class Window(io.StringIO):
-    def isatty(self) -> bool:
-        return True
+    """One with these columns and rows, for each picture."""
+
+    def __init__(self, *sizes: tuple[int, int]) -> None:
+        super().__init__()
+        self.sizes = list(sizes)
 
 
-@pytest.mark.parametrize("can_clear", [True, False])
-def test_a_window_is_drawn_anew(
-    runs: Path, monkeypatch: pytest.MonkeyPatch, can_clear: bool
-) -> None:
-    monkeypatch.setattr(status, "_takes_escapes", lambda out: can_clear)
+@pytest.fixture
+def in_place(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Has a `Window` cleared and measured. Tells when the mode of the console is put back."""
+
+    @contextmanager
+    def cleared(out: Window) -> Iterator[bool]:
+        try:
+            yield isinstance(out, Window)
+        finally:
+            done.append("put back")
+
+    done: list[str] = []
+    monkeypatch.setattr(status, "_cleared", cleared)
+    monkeypatch.setattr(status, "_size", lambda out: os.terminal_size(out.sizes.pop(0)))
+    return done
+
+
+FIVE = tuple(SlowCall(f"Call{number}", number, 5.0) for number in range(5, 0, -1))
+
+
+def picture(runs: Path, height: int, width: int, **changes: Any) -> list[str]:
+    """The lines that a window of this size shows. It checks that they fit."""
+    write(runs, **{"slowest_calls": FIVE, **changes})
+    out = Window((width, height))
+    _, text = followed(runs, out=out)
+    assert text.startswith("\x1b[2J\x1b[H")
+    assert text.endswith("\n")  # for the prompt after Ctrl-C
+    lines = text.removeprefix("\x1b[2J\x1b[H").removesuffix("\n").split("\n")
+    assert sum(len(line) // width + 1 for line in lines) <= height
+    assert lines[-1] != ""  # or the window would scroll
+    return lines
+
+
+WRONG = {
+    "Calls refused, such as a wrong password": ["1", "8"],
+    "Calls failed by an error in the server": ["2", "9"],
+    "Warnings": ["3", "11"],
+    "Errors": ["5", "6"],
+    "Web requests failed by the server": ["4"],
+    "Packets dropped, as too many came": ["21"],
+    "Turned away, as the server was busy": ["22"],
+    "Events missing in the log": ["23"],
+}
+
+
+@pytest.mark.usefixtures("in_place")
+@pytest.mark.parametrize("width", [60, 80, 120])
+@pytest.mark.parametrize("height", [20, 30])
+@pytest.mark.parametrize("state", ["running", "silent", "stopped"])
+def test_the_picture_fits_the_window(runs: Path, height: int, width: int, state: str) -> None:
+    changes: dict[str, Any] = {"stopped": state == "stopped"}
+    if state == "silent":
+        changes["written"] = "2026-12-25T11:00:00.000Z"
+    lines = picture(runs, height, width, **changes)
+    assert lines[0] == look(runs, noon).sentence
+    table = rows("\n".join(lines))
+    if state != "stopped":
+        assert table["Online now" if state == "running" else "Online then"] == ["2 players"]
+    assert {name: table.get(name) for name in WRONG} == WRONG
+    assert "What went wrong" in table
+
+
+@pytest.mark.usefixtures("in_place")
+def test_what_is_left_out_first(runs: Path) -> None:
+    everything = picture(runs, 100, 80)
+    assert everything[:-2] == shown(runs).splitlines()
+    rest = [line.strip() for line in picture(runs, len(everything) - 2, 80)]
+    assert "Call3" in "".join(rest)
+    assert "Call2" not in "".join(rest)
+    kinds = 6  # with their title
+    text = "\n".join(picture(runs, len(everything) - kinds, 80))
+    assert "slowest kinds" not in text
+    assert "A call is one question" in text
+    assert "acb logs" in text
+    text = "\n".join(picture(runs, len(everything) - kinds - 1, 80))
+    assert "acb logs" not in text
+    assert "This shows the warnings" not in text  # nor its first half alone
+    assert "The slowest call" in text
+
+
+@pytest.mark.usefixtures("in_place")
+def test_a_tiny_window_has_what_matters_most(runs: Path) -> None:
+    lines = picture(runs, 5, 60)
+    assert lines[0].startswith("The server has been running since")
+    assert "Online now" in lines[1]
+    assert "refused" in lines[-1]
+    [only] = picture(runs, 1, 20)
+    assert only == "The server has been"
+
+
+@pytest.mark.usefixtures("in_place")
+def test_a_problem_fits_the_window_too(runs: Path) -> None:
+    out = Window((60, 2))
+    _, text = followed(runs, out=out)
+    assert len(text.removeprefix("\x1b[2J\x1b[H").rstrip("\n")) < 120
+
+
+def test_a_window_is_drawn_anew_in_its_new_size(runs: Path, in_place: list[str]) -> None:
     write(runs)
-    _, text = followed(runs, lambda: None, out=Window())
-    assert text.startswith("\x1b[2J\x1b[H") is can_clear
-    assert text.count("\x1b[H\x1b[J") == can_clear
-    assert text.count("has been running") == 2
+    _, text = followed(runs, lambda: None, out=Window((80, 100), (80, 5)))
+    assert text.startswith("\x1b[2J\x1b[H")
+    first, second = text.split("\x1b[H\x1b[J")
+    assert first.count("\n") > 30
+    assert second.count("\n") <= 5
+    assert "has been running" in second
+    assert in_place == ["put back"]
+
+
+@pytest.mark.usefixtures("in_place")
+def test_a_pipe_gets_everything(runs: Path) -> None:
+    write(runs)
+    assert shown(runs) in followed(runs)[1]
 
 
 def test_an_output_that_nobody_reads_ends_it(runs: Path) -> None:
@@ -526,3 +674,62 @@ def test_a_reader_that_is_gone_leaves_no_trace(
         os.close(writing)
     assert ended.stderr == b""
     assert ended.returncode == 1
+
+
+@pytest.mark.parametrize("command", ["status", "logs"])
+def test_an_output_that_is_closed_at_the_start_leaves_no_trace(
+    runs: Path, tmp_path: Path, command: str
+) -> None:
+    write(runs, **fresh())
+    entry = {"time": NUMBERS.started, "level": "INFO", "area": "server", "event": "a.b"}
+    (runs / RUN / "events.jsonl").write_text(json.dumps(entry | {"text": "x"}) + "\n")
+    (tmp_path / "acb.toml").touch()
+    # As `>&-` starts it in a shell.
+    program = "import sys; from acb.__main__ import main; sys.stdout = None; main(sys.argv[1:])"
+    for options in ([], ["--follow"]):
+        ended = subprocess.run(
+            [sys.executable, "-c", program, command, "--config", str(tmp_path / "acb.toml")]
+            + options,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        assert ended.stderr == b""
+        if not options:
+            assert ended.returncode == 0
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows has such a mode")
+def test_the_mode_of_the_console_is_put_back(runs: Path, tmp_path: Path) -> None:
+    """In a console of its own, which nobody sees."""
+    program = """
+import ctypes, msvcrt, sys
+from datetime import UTC, datetime
+from pathlib import Path
+from acb.status import follow
+def mode():
+    found = ctypes.c_uint32()
+    handle = ctypes.c_void_p(msvcrt.get_osfhandle(out.fileno()))
+    assert kernel.GetConsoleMode(handle, ctypes.byref(found))
+    return found.value
+def wait():
+    modes.append(mode())
+    raise KeyboardInterrupt
+kernel = ctypes.WinDLL("kernel32")
+out = open("CONOUT$", "w")
+handle = ctypes.c_void_p(msvcrt.get_osfhandle(out.fileno()))
+assert kernel.SetConsoleMode(handle, 3)
+modes = [mode()]
+follow(Path(sys.argv[1]), out, wait=wait)
+modes.append(mode())
+Path(sys.argv[2]).write_text(repr(modes))
+"""
+    write(runs)
+    result = tmp_path / "modes"
+    subprocess.run(
+        [sys.executable, "-c", program, str(runs), str(result)],
+        creationflags=subprocess.CREATE_NO_WINDOW,
+        timeout=30,
+        check=True,
+    )
+    assert result.read_text() == "[3, 7, 3]"

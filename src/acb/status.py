@@ -5,12 +5,16 @@ way of one.
 """
 
 import json
-import math
+import os
+import re
+import shlex
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, fields, replace
 from datetime import UTC, datetime, timedelta
+from enum import IntEnum
 from pathlib import Path
 from typing import Any, TextIO, get_origin
 
@@ -30,6 +34,13 @@ _SILENT_AFTER = timedelta(seconds=20)
 _ROUND = 5.0  # seconds between two looks of `follow`
 _MOST_BYTES = 100_000  # a real file has about 1,500
 _LONGEST_KIND = 100  # characters
+_MOST = 10**15  # no server counts that far, and a longer number would break the table
+# After the clock was set back: a server that runs writes within its round of 5 seconds.
+_LOOKS_AHEAD = 12
+_BETWEEN_LOOKS = 0.5  # seconds
+
+_WIDE = 80  # columns, which the longest line needs
+_ANEW = "This is shown anew every 5 seconds, until Ctrl-C."
 
 _NEW_WINDOW = "\x1b[2J\x1b[H"
 # Not the same again: some windows would keep a copy of each.
@@ -38,6 +49,30 @@ _WINDOW_AGAIN = "\x1b[H\x1b[J"
 
 class NoNumbers(Exception):
     """There are no numbers to show. The message says why, on one line."""
+
+
+class _Rank(IntEnum):
+    """What a window that is too small keeps longest, the first most of all."""
+
+    STATE = 0
+    ONLINE = 1
+    TITLES = 2  # of the columns
+    WRONG = 3
+    WRONG_TITLE = 4
+    DONE = 5
+    MORE = 6
+    SPACE = 7
+    HINT = 8
+    KINDS = 9
+    KIND = 10
+
+
+class _Block:
+    """Lines that are shown together or not at all."""
+
+    def __init__(self, rank: _Rank, *lines: str) -> None:
+        self.rank = rank
+        self.lines = lines
 
 
 @dataclass(frozen=True)
@@ -52,15 +87,17 @@ class Found:
     age: timedelta  # below 0 if the clock was set back
     #: A newer run that has no numbers, or "".
     newer: str = ""
+    options: str = ""  # that a command needs to find the same runs
 
     @property
     def is_running(self) -> bool:
-        return not self.numbers.stopped and self.age <= _SILENT_AFTER
+        return not self.numbers.stopped and abs(self.age) <= _SILENT_AFTER
 
     @property
-    def is_fresh(self) -> bool:
-        """Whether it runs for certain: a time that lies ahead can be of a run long ago."""
-        return self.is_running and self.age >= -_SILENT_AFTER
+    def is_ahead(self) -> bool:
+        """Whether the clock was set back since a server wrote these. One that runs writes new
+        ones in a moment."""
+        return not self.numbers.stopped and self.age < -_SILENT_AFTER
 
     @property
     def sentence(self) -> str:
@@ -73,31 +110,34 @@ class Found:
 
     def text(self) -> str:
         """All that a person wants to know, on lines of less than 80 characters."""
-        parts = (self._about(), self._players(), self._speed(), self._counts())
-        return "\n".join("".join(f"{line}\n" for line in part) for part in parts)
+        return "".join(f"{line}\n" for block in self.blocks() for line in block.lines)
 
-    def _about(self) -> list[str]:
-        lines = [self.sentence]
+    def blocks(self, width: int = _WIDE) -> list[_Block]:
+        """The same in parts, for a window with so many columns."""
+        space = _Block(_Rank.SPACE, "")
+        parts = (self._players(), self._speed(), self._counts(narrow=width < _WIDE))
+        return [*self._about(), *(block for part in parts for block in (space, *part))]
+
+    def _about(self) -> list[_Block]:
+        def hint(*lines: str) -> None:
+            blocks.append(_Block(_Rank.HINT, *lines))
+
+        blocks = [_Block(_Rank.STATE, self.sentence)]
         if self.is_running:
-            lines += [f"These are its numbers from {_clock(self.written)}, of the run {self.run}."]
-            if not self.is_fresh:
-                lines += ["The clock was set back since then, so it may have ended meanwhile."]
-            return lines
+            hint(f"These are its numbers from {_clock(self.written)}, of the run {self.run}.")
+            return blocks
         if self.numbers.stopped:
-            lines += ["If nobody stopped it, its log tells why:", f"  {self._logs}"]
+            hint("If nobody stopped it, its log tells why:", f"  {self._logs}")
         else:
-            lines += [
-                "It hangs, or was ended without a stop, or it cannot write to its disk.",
-                "Its log may tell more:",
-                f"  {self._logs}",
-            ]
-        lines += [
-            f"It had been running since {_clock(self.started)}{self._duration()}.",
-            f"These are the last numbers of the run {self.run}.",
-        ]
+            if self.is_ahead:
+                hint("The clock was set back since then, and no new numbers came.")
+            hint("It hangs, or was ended without a stop, or it cannot write to its disk.")
+            hint("Its log may tell more:", f"  {self._logs}")
+        hint(f"It had been running since {_clock(self.started)}{self._duration()}.")
+        hint(f"These are the last numbers of the run {self.run}.")
         if self.newer:
-            lines += [f"A newer run, {self.newer}, has no numbers."]
-        return lines
+            hint(f"A newer run, {self.newer}, has no numbers.")
+        return blocks
 
     def _duration(self) -> str:
         """Nothing if the clock was set back meanwhile."""
@@ -112,96 +152,127 @@ class Found:
         words = " ".join(_count(number, name) for number, name in parts[:2] if number)
         return f" ({words or 'less than a minute'})"
 
-    def _players(self) -> list[str]:
+    def _players(self) -> list[_Block]:
         numbers = self.numbers
-        lines = ["Players"]
+        blocks = [_Block(_Rank.MORE, "Players")]
         # At its stop a server has nobody left, which says nothing about before.
         if not numbers.stopped:
+            name = "Online now" if self.is_running else "Online then"
+            online = _count(numbers.players_online, "player")
+            inside = _count(numbers.players_in_sessions, "player")
             sessions = _count(numbers.sessions, "session")
-            lines += [
-                _row(
-                    "Online now" if self.is_running else "Online then",
-                    _count(numbers.players_online, "player"),
-                ),
-                _row(
-                    "In a match or a lobby",
-                    f"{_count(numbers.players_in_sessions, 'player')}, in {sessions}",
-                ),
+            blocks += [
+                _Block(_Rank.ONLINE, _row(name, online)),
+                _Block(_Rank.MORE, _row("In a match or a lobby", f"{inside}, in {sessions}")),
             ]
+        most = _count(numbers.most_players_online, "player")
         known = _count(numbers.players_known, "player")
         accounts = _count(numbers.accounts_known, "Ubisoft account")
         return [
-            *lines,
-            _row("The most at a time", _count(numbers.most_players_online, "player")),
-            _row("Known to the server", f"{known} and {accounts}"),
+            *blocks,
+            _Block(_Rank.MORE, _row("The most at a time", most)),
+            _Block(_Rank.MORE, _row("Known to the server", f"{known} and {accounts}")),
         ]
 
-    def _speed(self) -> list[str]:
+    def _speed(self) -> list[_Block]:
         numbers = self.numbers
-        lines = [
-            f"How fast it answers, in {self._the} last 5 minutes",
-            "  A call is one question of the game, such as for the list of friends.",
-        ]
+        rows = ["  No call came in that time."]
         if numbers.slowest_calls:
-            lines += [
+            rows = [
                 _row("Half of the calls", f"at most {_time(numbers.call_ms_half)}"),
                 _row("95 of 100 calls", f"at most {_time(numbers.call_ms_95)}"),
                 _row("The slowest call", _time(numbers.call_ms_longest)),
             ]
-        else:
-            lines += ["  No call came in that time."]
-        lines += [_row("The longest standstill", _time(numbers.loop_late_ms))]
+        rows += [_row("The longest standstill", _time(numbers.loop_late_ms))]
+        blocks = [
+            _Block(_Rank.MORE, f"How fast it answers, in {self._the} last 5 minutes"),
+            _Block(
+                _Rank.HINT, "  A call is one question of the game, such as for the list of friends."
+            ),
+            *(_Block(_Rank.MORE, row) for row in rows),
+        ]
         if numbers.slowest_calls:
-            lines += [
-                "  The slowest kinds of calls, by their names in the log, and the longest time:"
-            ]
+            title = "  The slowest kinds of calls, by their names in the log, and the longest time:"
+            blocks += [_Block(_Rank.KINDS, title)]
             width = max(len(call.kind) for call in numbers.slowest_calls)
             for call in numbers.slowest_calls:
-                longest = _time(call.longest_ms)
-                lines += [f"    {call.kind:{width}}  {longest:16}  {_count(call.count, 'call')}"]
-        return lines
+                row = f"    {call.kind:{width}}  {_time(call.longest_ms):16}  "
+                blocks += [_Block(_Rank.KIND, row + _count(call.count, "call"))]
+        return blocks
 
-    def _counts(self) -> list[str]:
+    def _counts(self, *, narrow: bool) -> list[_Block]:
+        def add(rank: _Rank, name: str, last_minute: int | str, in_all: int | str) -> None:
+            left, right = (
+                f"{each:,}" if isinstance(each, int) else each for each in (last_minute, in_all)
+            )
+            row = f"{name:42}{left:>7}{right:>9}" if narrow else f"{name:43}{left:>16}{right:>18}"
+            blocks.append(_Block(rank, row))
+
         numbers = self.numbers
-        lines = [
-            _counted("What it did", f"{self._the} last minute", "since the start"),
-            _counted("  Calls answered", numbers.calls_last_minute, numbers.calls),
-            _counted("  Web requests answered", "", numbers.web_requests),
-            "What went wrong",
-            _counted(
-                "  Calls refused, such as a wrong password",
+        blocks: list[_Block] = []
+        titles = ("minute", "in all") if narrow else (f"{self._the} last minute", "since the start")
+        add(_Rank.TITLES, "What it did", *titles)
+        add(_Rank.DONE, "  Calls answered", numbers.calls_last_minute, numbers.calls)
+        add(_Rank.DONE, "  Web requests answered", "", numbers.web_requests)
+        blocks += [_Block(_Rank.WRONG_TITLE, "What went wrong")]
+        for name, last_minute, in_all in (
+            (
+                "Calls refused, such as a wrong password",
                 numbers.calls_refused_last_minute,
                 numbers.calls_refused,
             ),
-            _counted(
-                "  Calls failed by an error in the server",
+            (
+                "Calls failed by an error in the server",
                 numbers.calls_failed_last_minute,
                 numbers.calls_failed,
             ),
-            _counted("  Warnings", numbers.warnings_last_minute, numbers.warnings),
-            _counted("  Errors", numbers.errors_last_minute, numbers.errors),
-            _counted("  Web requests failed by the server", "", numbers.web_failed),
-            _counted("  Packets dropped, as too many came", "", numbers.datagrams_dropped),
-            _counted("  Turned away, as the server was busy", "", numbers.requests_refused_busy),
-            _counted("  Events missing in the log", "", numbers.log_events_lost),
-        ]
+            ("Warnings", numbers.warnings_last_minute, numbers.warnings),
+            ("Errors", numbers.errors_last_minute, numbers.errors),
+            ("Web requests failed by the server", "", numbers.web_failed),
+            ("Packets dropped, as too many came", "", numbers.datagrams_dropped),
+            ("Turned away, as the server was busy", "", numbers.requests_refused_busy),
+            ("Events missing in the log", "", numbers.log_events_lost),
+        ):
+            add(_Rank.WRONG, f"  {name}", last_minute, in_all)
         if numbers.warnings or numbers.errors:
-            lines += ["This shows the warnings and errors:", f"  {self._logs} --level warning"]
-        return lines
+            log = f"  {self._logs} --level warning"
+            blocks += [_Block(_Rank.HINT, "This shows the warnings and errors:", log)]
+        return blocks
 
     @property
     def _logs(self) -> str:
         """Names the run, as `logs` shows the newest one otherwise."""
-        return f"python -m acb logs --run {self.run}"
+        return f"python -m acb logs{self.options} --run {self.run}"
 
     @property
     def _the(self) -> str:
         return "the" if self.is_running else "its"
 
 
-def look(runs: Path, now: datetime) -> Found:
+def look(
+    runs: Path,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    *,
+    settings: Path | None = None,
+    wait: Callable[[float], None] = time.sleep,
+) -> Found:
     """The numbers of the newest run in `runs` that still writes them, or else of the newest that
-    has any. Raises `NoNumbers`."""
+    has any. The commands in the text have `settings`, if it is given. Raises `NoNumbers`.
+
+    Only after the clock was set back it takes some seconds: whether the server runs is then seen
+    from whether new numbers come.
+    """
+    options = _options(settings)
+    found = _newest(runs, clock(), options)
+    for _ in range(_LOOKS_AHEAD):
+        if not found.is_ahead:
+            break
+        wait(_BETWEEN_LOOKS)
+        found = _newest(runs, clock(), options)
+    return found
+
+
+def _newest(runs: Path, now: datetime, options: str) -> Found:
     try:
         folders = patiently(lambda: runs_in(runs))[::-1]
     except (FileNotFoundError, NotADirectoryError):
@@ -219,46 +290,84 @@ def look(runs: Path, now: datetime) -> Found:
         except NoNumbers as problem:
             newest = newest or problem
         else:
-            if found.is_fresh:
-                return found
+            if found.is_running:
+                return replace(found, options=options)
             newest = newest or found
     if isinstance(newest, Found):
-        return replace(newest, newer=without)
+        return replace(newest, newer=without, options=options)
     if newest:
         raise newest
     text = f"there is no run with live numbers in {runs}. "
     if without:
-        text += f"What the newest one, {without}, did is shown by: python -m acb logs. "
-    raise NoNumbers(f"{text}This starts the server: python -m acb serve")
+        text += f"What the newest one, {without}, did is shown by: python -m acb logs{options}. "
+    raise NoNumbers(f"{text}This starts the server: python -m acb serve{options}")
+
+
+def _options(settings: Path | None) -> str:
+    """What a command needs to take the same settings."""
+    if settings is None:
+        return ""
+    text = str(settings)
+    if sys.platform != "win32":
+        return f" --config {shlex.quote(text)}"
+    return f' --config "{text}"' if re.search(r"[^\w.:\\/-]", text) else f" --config {text}"
 
 
 def follow(
     runs: Path,
     out: TextIO,
     *,
+    settings: Path | None = None,
     wait: Callable[[], None] = lambda: time.sleep(_ROUND),
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> bool:
-    """Shows the numbers again and again until Ctrl-C, in a window always in the same place. Goes
-    on without any, as a server may start. Returns whether one ran at the end. Raises
-    `OutputClosed`."""
-    running = False
+    """Shows the numbers again and again until Ctrl-C. A window has them always in the same place,
+    and as much of them as fits. Goes on without any, as a server may start. Returns whether one
+    ran at the end. Raises `OutputClosed`."""
+    running = begun = False
+    end = [_Block(_Rank.SPACE, ""), _Block(_Rank.MORE, _ANEW)]
     try:
-        in_place = _takes_escapes(out)
-        before = _NEW_WINDOW if in_place else ""
-        while True:
+        with _cleared(out) as in_place:
             try:
-                found = look(runs, clock())
-            except NoNumbers as problem:
-                running, text = False, f"{problem}\n"
-            else:
-                running, text = found.is_running, found.text()
-            text = f"{before}{text}\nThis is shown anew every 5 seconds, until Ctrl-C.\n"
-            put(out, text)
-            before = _WINDOW_AGAIN if in_place else "\n"
-            wait()
+                while True:
+                    size = _size(out) if in_place else None
+                    try:
+                        found = look(runs, clock, settings=settings)
+                    except NoNumbers as problem:
+                        running, blocks = False, [_Block(_Rank.STATE, str(problem))]
+                    else:
+                        running = found.is_running
+                        blocks = found.blocks(size.columns) if size else found.blocks()
+                    if size:
+                        text = _fitted([*blocks, *end], size)
+                        text = (_WINDOW_AGAIN if begun else _NEW_WINDOW) + text
+                    else:
+                        lines = [line for block in (*blocks, *end) for line in block.lines]
+                        text = ("\n" if begun else "") + "".join(f"{line}\n" for line in lines)
+                    put(out, text)
+                    begun = True
+                    wait()
+            finally:
+                if in_place and begun:
+                    put(out, "\n")  # for the prompt, as the last line has no end
     except KeyboardInterrupt:
         return running
+
+
+def _fitted(blocks: list[_Block], size: os.terminal_size) -> str:
+    """What fits in a window of this size, without an end of the last line, which would move all
+    up. The highest rank goes first, and of one rank the last."""
+
+    def rows(block: _Block) -> int:
+        # A line that just fills a row can take the next one too.
+        return sum(len(line) // columns + 1 for line in block.lines)
+
+    columns, height = max(size.columns, 1), max(size.lines, 1)
+    left = list(blocks)
+    while len(left) > 1 and sum(map(rows, left)) > height:
+        del left[max(range(len(left)), key=lambda place: (left[place].rank, place))]
+    text = "\n".join(line for block in left for line in block.lines)
+    return text if sum(map(rows, left)) <= height else text[: columns * height - 1]
 
 
 def _read(folder: Path, now: datetime) -> Found:
@@ -323,7 +432,7 @@ def _checked(kind: type[Summary | SlowCall], content: object) -> dict[str, Any]:
             value = float(value)
         if type(value) is not wanted:
             raise ValueError(f"{field.name} is missing or of another type")
-        if isinstance(value, int | float) and not 0 <= value < math.inf:
+        if isinstance(value, int | float) and not 0 <= value <= _MOST:
             raise ValueError(f"{field.name} is out of range")
         values[field.name] = value
     return values
@@ -368,23 +477,31 @@ def _row(name: str, value: str) -> str:
     return f"  {name:26}{value}"
 
 
-def _counted(name: str, last_minute: int | str, in_all: int | str) -> str:
-    """A row with two columns of numbers, or of their titles."""
-    left, right = (f"{each:,}" if isinstance(each, int) else each for each in (last_minute, in_all))
-    return f"{name:43}{left:>16}{right:>18}"
+def _size(out: TextIO) -> os.terminal_size:
+    try:
+        return os.get_terminal_size(out.fileno())
+    except OSError:  # the window is gone, or does not tell
+        return os.terminal_size((80, 24))
 
 
-def _takes_escapes(out: TextIO) -> bool:
-    """Whether `out` is a window that can be cleared. An older one of Windows has to be asked for
-    it first, and may not know how."""
+@contextmanager
+def _cleared(out: TextIO) -> Iterator[bool]:
+    """Tells whether `out` is a window that can be cleared. An older one of Windows has to be
+    asked for that first, and may not know how. Its mode is put back at the end."""
     if not out.isatty():
-        return False
-    if sys.platform == "win32":
-        kernel = ctypes.WinDLL("kernel32")
-        handle = ctypes.c_void_p(msvcrt.get_osfhandle(out.fileno()))
-        mode = ctypes.c_uint32()
-        if not kernel.GetConsoleMode(handle, ctypes.byref(mode)):
-            return False
+        yield False
+        return
+    if sys.platform != "win32":
+        yield True
+        return
+    kernel = ctypes.WinDLL("kernel32")
+    handle = ctypes.c_void_p(msvcrt.get_osfhandle(out.fileno()))
+    mode = ctypes.c_uint32()
+    if not kernel.GetConsoleMode(handle, ctypes.byref(mode)):
+        yield False
+        return
+    try:
         # ENABLE_PROCESSED_OUTPUT and ENABLE_VIRTUAL_TERMINAL_PROCESSING
-        return bool(kernel.SetConsoleMode(handle, mode.value | 0x1 | 0x4))
-    return True
+        yield bool(kernel.SetConsoleMode(handle, mode.value | 0x1 | 0x4))
+    finally:
+        kernel.SetConsoleMode(handle, mode)

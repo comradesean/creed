@@ -6,7 +6,6 @@ import io
 import os
 import sys
 from collections.abc import Sequence
-from datetime import UTC, datetime
 from ipaddress import AddressValueError, IPv4Address
 from pathlib import Path
 from typing import TextIO
@@ -140,7 +139,7 @@ def _check(settings: Path | None) -> None:
 
 def _logs(settings: Path | None, run: str, wanted: Filter, go_on: bool) -> None:
     try:
-        show(load_config(settings).runs, run, wanted, sys.stdout, _tell, follow=go_on)
+        show(load_config(settings).runs, run, wanted, _output(), _tell, follow=go_on)
     except OutputClosed:
         _discard(sys.stdout)
     except (ConfigError, NothingToShow, OSError) as error:
@@ -154,20 +153,26 @@ def _status(arguments: argparse.Namespace) -> None:
     try:
         runs = load_config(arguments.config).runs
         if arguments.follow:
-            running = follow(runs, sys.stdout)
+            running = follow(runs, _output(), settings=arguments.config)
         else:
-            found = look(runs, datetime.now(UTC))
+            found = look(runs, settings=arguments.config)
             running = found.is_running
             if arguments.json:
-                put(sys.stdout, found.json)
+                put(_output(), found.json)
             else:
-                put(sys.stdout, f"{found.sentence}\n" if arguments.check else found.text())
+                put(_output(), f"{found.sentence}\n" if arguments.check else found.text())
     except OutputClosed:
         _discard(sys.stdout)
     except (ConfigError, NoNumbers, OSError) as error:
         _tell(f"error: {error}")
         running = False
     sys.exit(0 if running else 1)
+
+
+def _output() -> TextIO:
+    if sys.stdout is None:  # it was closed at the start
+        raise OutputClosed
+    return sys.stdout
 
 
 def _tell(text: str) -> None:
@@ -180,9 +185,11 @@ def _tell(text: str) -> None:
         _discard(sys.stderr)  # nobody reads it, but the rest is on the other
 
 
-def _discard(output: TextIO) -> None:
+def _discard(output: TextIO | None) -> None:
     """Leads an output that nobody reads to nowhere. Python writes the rest of it at its exit,
     and would fail then."""
+    if output is None:
+        return
     nowhere = os.open(os.devnull, os.O_WRONLY)
     os.dup2(nowhere, output.fileno())
     os.close(nowhere)
