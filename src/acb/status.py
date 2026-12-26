@@ -6,8 +6,6 @@ way of one.
 
 import json
 import os
-import re
-import shlex
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -22,7 +20,7 @@ from acb.log import STATUS_FILE
 from acb.log.reading import opened, patiently, put
 from acb.log.runs import runs_in
 from acb.numbers import VERSION, SlowCall, Summary
-from acb.own_command import own_command
+from acb.own_command import options_for, own_command
 
 if sys.platform == "win32":
     import ctypes
@@ -271,7 +269,7 @@ def look(
     Only after the clock was set back it takes some seconds: whether the server runs is then seen
     from whether new numbers come.
     """
-    options = _options(settings)
+    options = options_for(settings)
     found = _newest(runs, clock(), options)
     for _ in range(_LOOKS_AHEAD):
         if not found.is_ahead:
@@ -321,16 +319,6 @@ def _newest(runs: Path, now: datetime, options: str) -> Found:
             f"What the newest one, {without}, did is shown by: {own_command(f'logs{options}')}. "
         )
     raise NoNumbers(f"{text}This starts the server: {own_command(f'serve{options}')}")
-
-
-def _options(settings: Path | None) -> str:
-    """What a command needs to take the same settings."""
-    if settings is None:
-        return ""
-    text = str(settings)
-    if sys.platform != "win32":
-        return f" --config {shlex.quote(text)}"
-    return f' --config "{text}"' if re.search(r"[^\w.:\\/-]", text) else f" --config {text}"
 
 
 def follow(

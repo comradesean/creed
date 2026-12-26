@@ -37,7 +37,7 @@ def test_the_example_file_shows_every_setting() -> None:
     assert log == {field.name for field in fields(LogSettings)}
     legacy = {field.name for field in fields(ProjectLegacy)}
     others = [name for name in settings if name not in log | legacy]
-    assert sorted([*others, "logging", "project_legacy"]) == sorted(
+    assert sorted([*others, "logging", "project_legacy", "named"]) == sorted(
         field.name for field in fields(Config)
     )
     assert tables["logging"].keys() == log
@@ -81,6 +81,7 @@ def test_the_defaults() -> None:
 def test_without_a_file_the_defaults_apply(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     assert load_config(None) == Config()
+    assert load_config(None).named is None
 
 
 def test_acb_toml_in_the_current_folder_is_used(

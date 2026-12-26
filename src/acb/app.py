@@ -379,7 +379,7 @@ class App:
                 "This makes them: {command}",
                 count=len(missing),
                 file=str(missing[0]),
-                command=own_command("overlay build"),
+                command=own_command("overlay build", config.named),
             )
         news, _ = news_file(config)
         news.items()  # which logs what is wrong with the file, now and not at the first call

@@ -3,7 +3,7 @@
 import ipaddress
 import re
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +70,8 @@ class Config:
     credential_edits: bool = False
     project_legacy: ProjectLegacy = field(default_factory=ProjectLegacy)
     logging: LogSettings = field(default_factory=LogSettings)
+    #: No setting: the file that was named. A command in a text needs it to take the same settings.
+    named: Path | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         address = _ipv4("server.address", self.address)
@@ -220,13 +222,14 @@ def load_config(path: Path | None) -> Config:
     `None` reads `acb.toml` in the current folder, and gives the defaults if there is none.
     Relative paths in the file start at its folder.
     """
+    named = path
     if path is None:
         path = Path("acb.toml")
         if not path.exists():
             return Config()
     content = _read(path)
     try:
-        return _config(content, path.parent)
+        return replace(_config(content, path.parent), named=named)
     except ConfigError as error:
         raise ConfigError(f"{path}: {error}") from None
 

@@ -120,7 +120,7 @@ def set_password(config: Config, login: str, say: Say, *, sign_out: bool = False
             "signed out to sign in again: --sign-out needs it to be true. Nothing was changed"
         )
     with _opened(config) as database:
-        account = _account(database.accounts, login)
+        account = _account(config, database.accounts, login)
         if not _has_console():
             raise CommandFailed(_NO_CONSOLE)
         named = f"account {account.account} {shown(account.username)}"
@@ -165,7 +165,7 @@ def set_password(config: Config, login: str, say: Say, *, sign_out: bool = False
 def release(config: Config, player: str, say: Say) -> None:
     """Ends the binding of a player to a PSN account."""
     with _opened(config) as database, database.transaction():
-        principal, name = _player(database.players, player)
+        principal, name = _player(config, database.players, player)
         issuer = database.players.release(principal)
         if issuer is None:
             raise CommandFailed(
@@ -202,18 +202,18 @@ def list_rewards(config: Config, say: Say) -> None:
 def grant_privileges(config: Config, player: str, numbers: Sequence[str], say: Say) -> None:
     """All of them or none."""
     known = {str(int(key)) for key in PrivilegeKey}
-    wanted = _wanted(numbers, known, "privilege")
+    wanted = _wanted(config, numbers, known, "privilege")
     with _opened(config) as database, database.transaction():
-        principal, name = _player(database.players, player)
+        principal, name = _player(config, database.players, player)
         new = [each for each in wanted if database.players.grant(principal, int(each))]
     _say_given(f"player {principal} {shown(name)}", wanted, new, say)
 
 
 def grant_rewards(config: Config, player: str, codes: Sequence[str], say: Say) -> None:
     """All of them or none, and without an entry in the ledger."""
-    wanted = _wanted(codes, {each.code for each in _catalog(config).rewards}, "reward")
+    wanted = _wanted(config, codes, {each.code for each in _catalog(config).rewards}, "reward")
     with _opened(config) as database, database.transaction():
-        account = _account_of(database, player)
+        account = _account_of(config, database, player)
         new = [each for each in wanted if database.units.give(account.account, each, PLATFORM)]
     _say_given(f"account {account.account} {shown(account.username)}", wanted, new, say)
 
@@ -226,7 +226,7 @@ def grant_units(config: Config, player: str, amount: str, say: Say) -> None:
             "Nothing was changed"
         )
     with _opened(config) as database, database.transaction():
-        account = _account_of(database, player)
+        account = _account_of(config, database, player)
         database.units.credit(account.account, delta, _NOTE)
         total = database.units.total(account.account)
     say(f"account {account.account} {shown(account.username)} now has {max(total, 0)} units.")
@@ -237,12 +237,12 @@ def grant_units(config: Config, player: str, amount: str, say: Say) -> None:
         )
 
 
-def _wanted(given: Sequence[str], known: set[str], what: str) -> list[str]:
+def _wanted(config: Config, given: Sequence[str], known: set[str], what: str) -> list[str]:
     """What the owner asked for, each once."""
     if unknown := [each for each in given if each not in known]:
         raise CommandFailed(
             f"there is no {what} {', '.join(map(shown, unknown))}, so nothing was changed. "
-            f"{own_command(f'grant {what} --list')} shows all"
+            f"{own_command(f'grant {what} --list', config.named)} shows all"
         )
     return list(dict.fromkeys(given))
 
@@ -281,7 +281,7 @@ def _opened(config: Config) -> Iterator[Database]:
             raise CommandFailed(f"{file} cannot be used, so nothing was changed: {error}") from None
 
 
-def _player(players: Players, text: str) -> tuple[int, str]:
+def _player(config: Config, players: Players, text: str) -> tuple[int, str]:
     """The number and the name of the player who has this name or this number."""
     found = {}
     # What no player can be called may be no valid text either, which SQLite does not take.
@@ -292,7 +292,7 @@ def _player(players: Players, text: str) -> tuple[int, str]:
     if not found:
         raise CommandFailed(
             "there is no such player, so nothing was changed. "
-            f"{own_command('accounts list')} shows all"
+            f"{own_command('accounts list', config.named)} shows all"
         )
     if len(found) > 1:
         raise CommandFailed(
@@ -302,8 +302,8 @@ def _player(players: Players, text: str) -> tuple[int, str]:
     return player
 
 
-def _account_of(database: Database, player: str) -> Account:
-    principal, name = _player(database.players, player)
+def _account_of(config: Config, database: Database, player: str) -> Account:
+    principal, name = _player(config, database.players, player)
     account = database.accounts.of_player(principal)
     if account is None:
         raise CommandFailed(
@@ -313,7 +313,7 @@ def _account_of(database: Database, player: str) -> Account:
     return account
 
 
-def _account(accounts: Accounts, login: str) -> Account:
+def _account(config: Config, accounts: Accounts, login: str) -> Account:
     """The account with this e-mail address, username or number."""
     found = []
     # As in `_player`.
@@ -325,7 +325,7 @@ def _account(accounts: Accounts, login: str) -> Account:
     if not different:
         raise CommandFailed(
             "there is no account with this username, e-mail address or number, so nothing was "
-            f"changed. {own_command('accounts list')} shows all"
+            f"changed. {own_command('accounts list', config.named)} shows all"
         )
     if len(different) > 1:
         raise CommandFailed(

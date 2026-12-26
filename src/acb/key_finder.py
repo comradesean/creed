@@ -32,7 +32,6 @@ _WARNING = (
     "The server will believe whoever made these tickets. Keep the key only if nobody but your own "
     "console played in the recordings."
 )
-_NEXT = f"Next: restart the server. {own_command('check')} says whether it can start."
 
 Say = Callable[[str], None]
 
@@ -94,7 +93,8 @@ def find_psn_key(config: Config, recordings: Sequence[Path], issuer: str | None,
         return False
     if new:
         say(f"the key is now in {psn_key_file(folder, issuer)}")
-        say(_NEXT)
+        command = own_command("check", config.named)
+        say(f"Next: restart the server. {command} says whether it can start.")
     else:
         say(f"the key is already there: {psn_key_file(folder, issuer)}")
     return True

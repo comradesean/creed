@@ -62,7 +62,7 @@ def check(config: Config) -> list[str]:
         if missing := missing_content(config, catalog):
             lines.append(
                 f"{NOTE}the Uplay overlay lacks {len(missing)} of its files, the first is "
-                f"{missing[0]}. This makes them: {own_command('overlay build')}"
+                f"{missing[0]}. This makes them: {own_command('overlay build', config.named)}"
             )
 
     def try_news() -> None:

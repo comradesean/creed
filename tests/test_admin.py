@@ -38,6 +38,7 @@ from acb.messages.ubi_account import (
     UbiAccount,
 )
 from acb.messages.uplay_win import GetRewards, GetRewardsReply
+from acb.own_command import options_for
 from acb.sim import scenario
 from acb.sim.client import Refused
 from acb.sim.link import LossyLink
@@ -857,3 +858,15 @@ def test_a_changed_online_id_after_a_release(served: Owner) -> None:
             assert "RPCN" in shown.splitlines()[-1]
 
     run_server(served, test, "enforce")
+
+
+def test_a_command_in_a_text_has_the_settings_that_were_named(owner: Owner) -> None:
+    """Without them it would look into another database, or into none."""
+    named = options_for(owner.settings)
+    for arguments, command in (
+        (["accounts", "release", "testplayer9"], "accounts list"),
+        (["accounts", "set-password", "testplayer9"], "accounts list"),
+        (["grant", "privilege", FIRST, "1234"], "grant privilege --list"),
+        (["grant", "reward", FIRST, "nothing"], "grant reward --list"),
+    ):
+        assert f"-m acb {command}{named} shows all" in owner.error(*arguments)

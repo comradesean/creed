@@ -38,6 +38,15 @@ def test_an_activated_python(python: Path, monkeypatch: pytest.MonkeyPatch) -> N
     assert own_command("check") == "python -m acb check"
 
 
+def test_a_command_takes_the_same_settings() -> None:
+    assert own_command("accounts list", None) == own_command("accounts list")
+    named = own_command("accounts list", Path("other.toml"))
+    assert named == f"{own_command('accounts list')} --config other.toml"
+    quoted = own_command("check", Path("my server/acb.toml"))
+    quote = '"' if sys.platform == "win32" else "'"
+    assert quoted.endswith(f" --config {quote}{Path('my server/acb.toml')}{quote}")
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="only there it is for PowerShell")
 def test_powershell_can_run_one_with_a_space() -> None:
     """The real one, from a folder in which it is not."""

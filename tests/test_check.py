@@ -129,6 +129,9 @@ def test_check_names_what_is_missing(config: Config) -> None:
     assert " 17 " in note
     assert str(content / "Packages/1.0.1/Main.pkg") in note
     assert "-m acb overlay build" in note
+    assert "--config" not in note
+    named = check(replace(config, named=Path("other.toml")))
+    assert [line for line in named if line.endswith("-m acb overlay build --config other.toml")]
     assert errors(config) == []
 
     catalog = load_catalog(ASSETS / "uplay" / "catalog.json")

@@ -422,7 +422,7 @@ def import_database(config: Config, source: Path, say: Say) -> None:
         say(
             "Every Ubisoft account is locked, as the old passwords cannot be taken over. Whoever "
             "is signed in to one stays so and can play on, but nobody can sign in until you set a "
-            f"password: {own_command('accounts set-password NUMBER')}"
+            f"password: {own_command('accounts set-password NUMBER', config.named)}"
         )
         accounts = [("NUMBER", "ACCOUNT", "SIGNED IN TO IT")]
         for account in report.accounts:
