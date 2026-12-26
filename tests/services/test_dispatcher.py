@@ -544,6 +544,7 @@ def test_an_answered_call_has_its_sizes_and_time(
         "method": SetLocaleCode.method,
         "size": len(locale("en")),
         "reply_size": 0,
+        "waited_ms": 0,
     }
 
 

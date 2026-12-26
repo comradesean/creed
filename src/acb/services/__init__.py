@@ -1,7 +1,7 @@
 """One class per protocol, or per group of small ones, which turns messages into replies, and
 the dispatcher in front of them.
 
-Everything here runs on the one thread that calls `Dispatcher.answer`.
+All of it but the work of a `Later` runs on the one thread that calls `Dispatcher.answer`.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -17,6 +17,7 @@ from acb.services.challenges import ChallengesService, MatchReportsService
 from acb.services.contacts import ContactsService
 from acb.services.dispatcher import CallRefused, Dispatcher, Service, handles
 from acb.services.game_session import GameSessionService
+from acb.services.later import Later, WorkThread
 from acb.services.leaderboards import LeaderboardsService
 from acb.services.lobby import LobbyService
 from acb.services.nat_traversal import NatTraversalService
@@ -32,9 +33,11 @@ __all__ = [
     "CallRefused",
     "Caller",
     "Dispatcher",
+    "Later",
     "SecureServer",
     "Service",
     "Session",
+    "WorkThread",
     "game_services",
     "handles",
 ]

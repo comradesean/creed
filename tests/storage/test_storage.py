@@ -343,9 +343,8 @@ def test_who_has_something_to_lose(
             value = SinglePlayerValue(1, 2, "", 0.0, 0, 0)
             database.statistics.record_single_player(one, 1, [value])
         elif what == "account":
-            database.accounts.create(
-                NewAccount("testplayer1", "player1@example.com", "invented1"), one
-            )
+            new = NewAccount("testplayer1", "player1@example.com")
+            database.accounts.create(new, one, "a record")
         elif what == "score":
             database.leaderboards.submit(one, 3, 500, 0)
         elif what == "match":

@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 
 import pytest
+from ubi_accounts import make_account, sign_in
 
 from acb.storage import (
     Account,
@@ -14,7 +15,6 @@ from acb.storage import (
     NewAccount,
     StorageError,
     hash_password,
-    password_matches,
     password_problems,
     spelling_key,
 )
@@ -23,13 +23,13 @@ PASSWORD = "invented1"
 NEW = NewAccount(
     username="testplayer1",
     email="player1@example.com",
-    password=PASSWORD,
     date_of_birth=2001 << 26 | 9 << 22 | 27 << 17,
     country_code="us",
     language="en",
     opt_in=True,
 )
-OTHER = NewAccount(username="testplayer2", email="player2@example.com", password="invented2")
+OTHER = NewAccount(username="testplayer2", email="player2@example.com")
+OTHER_PASSWORD = "invented2"
 
 
 @pytest.fixture(autouse=True)
@@ -64,7 +64,7 @@ def test_a_new_account(
     database: Database, player: int, second: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(time, "time", lambda: 1000.5)
-    made = database.accounts.create(NEW, player)
+    made = make_account(database.accounts, NEW, player, PASSWORD)
     expected = Account(
         account=1,
         username="testplayer1",
@@ -93,44 +93,31 @@ def test_a_new_account(
 
 
 def test_without_a_birth_date_it_is_1_january_1980(database: Database, player: int) -> None:
-    made = database.accounts.create(OTHER, player)
+    made = make_account(database.accounts, OTHER, player, OTHER_PASSWORD)
     assert made.date_of_birth == 1980 << 26 | 1 << 22 | 1 << 17
 
 
 def test_the_password_is_stored_as_a_hash_only(database: Database, player: int) -> None:
-    database.accounts.create(NEW, player)
+    make_account(database.accounts, NEW, player, PASSWORD)
     [row] = database._connection.execute("SELECT * FROM accounts").fetchall()
     assert not any(PASSWORD in str(value) for value in row)
 
 
 def test_what_is_taken_is_told(database: Database, player: int, second: int) -> None:
     accounts = database.accounts
-    first = accounts.create(NEW, player)
+    first = make_account(accounts, NEW, player, PASSWORD)
     with pytest.raises(NameTaken):
-        accounts.create(NEW, second)
+        make_account(accounts, NEW, second, PASSWORD)
     with pytest.raises(NameTaken):
-        accounts.create(replace(OTHER, username=" TESTPLAYER1"), second)
+        make_account(accounts, replace(OTHER, username=" TESTPLAYER1"), second, OTHER_PASSWORD)
     with pytest.raises(EmailTaken):
-        accounts.create(replace(OTHER, email="Player1@Example.COM "), second)
+        make_account(accounts, replace(OTHER, email="Player1@Example.COM "), second, OTHER_PASSWORD)
     assert accounts.all() == [first]
     assert accounts.of_player(second) is None
     assert accounts.username_taken("TestPlayer1 ")
     assert accounts.email_taken(" PLAYER1@example.com")
     assert not accounts.username_taken("player1@example.com")
     assert not accounts.email_taken("testplayer1")
-
-
-def test_a_taken_name_costs_no_hash(
-    database: Database, player: int, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    database.accounts.create(NEW, player)
-
-    def fails(password: str) -> str:
-        raise AssertionError("hashed")
-
-    monkeypatch.setattr("acb.storage.accounts.hash_password", fails)
-    with pytest.raises(NameTaken):
-        database.accounts.create(NEW, player)
 
 
 @pytest.mark.parametrize(
@@ -142,11 +129,11 @@ def test_another_spelling_is_the_same_name(
     database: Database, player: int, second: int, spelling: str
 ) -> None:
     accounts = database.accounts
-    made = accounts.create(replace(NEW, username="Élodie "), player)
+    made = make_account(accounts, replace(NEW, username="Élodie "), player, PASSWORD)
     assert accounts.by_username(spelling) == made
-    assert accounts.sign_in(spelling, PASSWORD, second) == made
+    assert sign_in(accounts, spelling, PASSWORD, second) == made
     with pytest.raises(NameTaken):
-        accounts.create(replace(OTHER, username=spelling), second)
+        make_account(accounts, replace(OTHER, username=spelling), second, OTHER_PASSWORD)
 
 
 def test_the_key_of_a_key_is_the_key() -> None:
@@ -164,9 +151,9 @@ def test_a_greek_letter_and_its_capital_form_are_the_same(letter: str) -> None:
 
 def test_signing_in_by_email_or_name(database: Database, player: int, second: int) -> None:
     accounts = database.accounts
-    made = accounts.create(NEW, player)
+    made = make_account(accounts, NEW, player, PASSWORD)
     for login in "PLAYER1@example.com ", " TestPlayer1":
-        assert accounts.sign_in(login, PASSWORD, second) == made
+        assert sign_in(accounts, login, PASSWORD, second) == made
         assert accounts.of_player(second) == accounts.of_player(player) == made
         database._connection.execute("DELETE FROM account_links WHERE principal = ?", (second,))
 
@@ -175,9 +162,9 @@ def test_a_password_from_before_the_limit_still_signs_in(database: Database, pla
     """New ones have at most 16 characters."""
     long = "invented-secret-of-old-1"
     assert password_problems(long, NEW.username)
-    made = database.accounts.create(replace(NEW, password=long), player)
-    assert database.accounts.sign_in(NEW.username, long, player) == made
-    assert database.accounts.sign_in(NEW.username, long[:16], player) is None
+    made = make_account(database.accounts, NEW, player, long)
+    assert sign_in(database.accounts, NEW.username, long, player) == made
+    assert sign_in(database.accounts, NEW.username, long[:16], player) is None
 
 
 @pytest.mark.parametrize(
@@ -193,19 +180,19 @@ def test_a_password_from_before_the_limit_still_signs_in(database: Database, pla
 def test_a_failed_sign_in_links_nobody(
     database: Database, player: int, second: int, login: str, password: str
 ) -> None:
-    database.accounts.create(NEW, player)
-    assert database.accounts.sign_in(login, password, second) is None
+    make_account(database.accounts, NEW, player, PASSWORD)
+    assert sign_in(database.accounts, login, password, second) is None
     assert database.accounts.of_player(second) is None
 
 
 def test_an_email_goes_before_an_equal_name(database: Database, player: int, second: int) -> None:
     """The form lets no `@` into a new name, but an older account may have one."""
     accounts = database.accounts
-    by_name = accounts.create(replace(NEW, username="a@example.com"), player)
-    by_email = accounts.create(replace(OTHER, email="a@example.com"), second)
-    assert accounts.sign_in("a@example.com", OTHER.password, second) == by_email
-    assert accounts.sign_in("a@example.com", PASSWORD, second) is None
-    assert accounts.sign_in("player1@example.com", PASSWORD, second) == by_name
+    by_name = make_account(accounts, replace(NEW, username="a@example.com"), player, PASSWORD)
+    by_email = make_account(accounts, replace(OTHER, email="a@example.com"), second, OTHER_PASSWORD)
+    assert sign_in(accounts, "a@example.com", OTHER_PASSWORD, second) == by_email
+    assert sign_in(accounts, "a@example.com", PASSWORD, second) is None
+    assert sign_in(accounts, "player1@example.com", PASSWORD, second) == by_name
 
 
 def test_a_player_is_signed_in_to_one_account(
@@ -218,65 +205,67 @@ def test_a_player_is_signed_in_to_one_account(
 
     now = 1000
     monkeypatch.setattr(time, "time", lambda: now)
-    accounts.create(NEW, player)
+    make_account(accounts, NEW, player, PASSWORD)
     now = 2000
-    second = accounts.create(OTHER, player)
+    second = make_account(accounts, OTHER, player, OTHER_PASSWORD)
     assert accounts.of_player(player) == second
     assert link() == [(player, 2, 2000, 2000)]
     now = 3000
-    accounts.sign_in("testplayer2", OTHER.password, player)
+    sign_in(accounts, "testplayer2", OTHER_PASSWORD, player)
     assert link() == [(player, 2, 2000, 3000)]
     now = 4000
-    accounts.sign_in("testplayer1", PASSWORD, player)
+    sign_in(accounts, "testplayer1", PASSWORD, player)
     assert link() == [(player, 1, 4000, 4000)]
 
 
 def test_a_locked_account(database: Database, player: int, second: int) -> None:
     accounts = database.accounts
-    made = accounts.create(NEW, player)
+    made = make_account(accounts, NEW, player, PASSWORD)
     lock(database, made)
     assert accounts.of_player(player) == replace(made, locked=True)
     for password in PASSWORD, "":
-        assert accounts.sign_in("testplayer1", password, second) is None
+        assert sign_in(accounts, "testplayer1", password, second) is None
     with pytest.raises(NameTaken):
-        accounts.create(replace(OTHER, username="testplayer1"), second)
+        make_account(accounts, replace(OTHER, username="testplayer1"), second, OTHER_PASSWORD)
     with pytest.raises(EmailTaken):
-        accounts.create(replace(OTHER, email=NEW.email), second)
+        make_account(accounts, replace(OTHER, email=NEW.email), second, OTHER_PASSWORD)
     accounts.set_password(made.account, "invented3")
-    assert accounts.sign_in("testplayer1", "invented3", second) is not None
+    assert sign_in(accounts, "testplayer1", "invented3", second) is not None
 
 
 @pytest.mark.parametrize("record", ["scrypt$another", None], ids=["changed", "locked"])
 def test_a_password_that_was_replaced_while_it_was_checked(
-    database: Database,
-    player: int,
-    second: int,
-    monkeypatch: pytest.MonkeyPatch,
-    record: str | None,
+    database: Database, player: int, second: int, record: str | None
 ) -> None:
     """The check takes most of a second, and the owner may set another meanwhile."""
     accounts = database.accounts
-    accounts.create(NEW, player)
-    other = accounts.create(OTHER, second)
-
-    def matches(password: str, checked: str) -> bool:
-        right = password_matches(password, checked)
-        database._connection.execute(
-            "UPDATE accounts SET password = ? WHERE account = 1", (record,)
-        )
-        return right
-
-    monkeypatch.setattr("acb.storage.accounts.password_matches", matches)
-    assert accounts.sign_in("testplayer1", PASSWORD, second) is None
+    made = make_account(accounts, NEW, player, PASSWORD)
+    other = make_account(accounts, OTHER, second, OTHER_PASSWORD)
+    found = accounts.record_for("testplayer1")
+    assert found is not None
+    database._connection.execute("UPDATE accounts SET password = ? WHERE account = 1", (record,))
+    assert accounts.link(*found, second) is None
     assert accounts.of_player(second) == other
+    database._connection.execute("UPDATE accounts SET password = ? WHERE account = 1", found[1:])
+    assert accounts.link(*found, second) == made
+
+
+def test_the_record_of_a_login(database: Database, player: int) -> None:
+    accounts = database.accounts
+    made = accounts.create(NEW, player, "a record")
+    for login in "TestPlayer1 ", " PLAYER1@example.com":
+        assert accounts.record_for(login) == (made.account, "a record")
+    assert accounts.record_for("testplayer2") is None
+    lock(database, made)
+    assert accounts.record_for("testplayer1") is None
 
 
 def test_a_new_password_can_sign_everybody_out(
     database: Database, player: int, second: int
 ) -> None:
     accounts = database.accounts
-    made = accounts.create(NEW, second)
-    accounts.sign_in("testplayer1", PASSWORD, player)
+    made = make_account(accounts, NEW, second, PASSWORD)
+    sign_in(accounts, "testplayer1", PASSWORD, player)
     both = [(player, "testplayer1"), (second, "testplayer2")]
     assert accounts.signed_in(made.account) == both
     assert accounts.set_password(made.account, "invented3") == both
@@ -288,11 +277,14 @@ def test_a_new_password_can_sign_everybody_out(
 
 def test_a_new_password_takes_the_place_of_the_old(database: Database, player: int) -> None:
     accounts = database.accounts
-    first, second = accounts.create(NEW, player), accounts.create(OTHER, player)
+    first, second = (
+        make_account(accounts, NEW, player, PASSWORD),
+        make_account(accounts, OTHER, player, OTHER_PASSWORD),
+    )
     accounts.set_password(first.account, "invented3")
-    assert accounts.sign_in("testplayer1", PASSWORD, player) is None
-    assert accounts.sign_in("testplayer1", "invented3", player) is not None
-    assert accounts.sign_in("testplayer2", OTHER.password, player) == second
+    assert sign_in(accounts, "testplayer1", PASSWORD, player) is None
+    assert sign_in(accounts, "testplayer1", "invented3", player) is not None
+    assert sign_in(accounts, "testplayer2", OTHER_PASSWORD, player) == second
     with pytest.raises(ValueError, match="must not be empty"):
         accounts.set_password(first.account, "")
 
@@ -300,18 +292,18 @@ def test_a_new_password_takes_the_place_of_the_old(database: Database, player: i
 def test_an_account_for_nobody_is_not_made(database: Database) -> None:
     """The link refers to a player, so the account goes with it."""
     with pytest.raises(StorageError):
-        database.accounts.create(NEW, 65536)
+        make_account(database.accounts, NEW, 65536, PASSWORD)
     assert database.accounts.all() == []
 
 
 def test_the_reprs_hold_nothing_personal(database: Database, player: int) -> None:
-    shown = repr(NEW) + repr(database.accounts.create(NEW, player))
+    shown = repr(NEW) + repr(make_account(database.accounts, NEW, player, PASSWORD))
     hidden = (PASSWORD, "testplayer1", "player1", "us", str(NEW.date_of_birth))
     assert not any(f"'{each}" in shown or f"={each}" in shown for each in hidden)
 
 
 def test_an_account_by_number_and_by_email(database: Database, player: int) -> None:
-    made = database.accounts.create(OTHER, player)
+    made = make_account(database.accounts, OTHER, player, OTHER_PASSWORD)
     assert database.accounts.by_number(made.account) == made
     assert database.accounts.by_number(made.account + 1) is None
     assert database.accounts.by_email(f" {made.email.upper()}") == made
@@ -323,7 +315,10 @@ def test_an_edit_changes_what_it_names(
 ) -> None:
     accounts = database.accounts
     monkeypatch.setattr(time, "time", lambda: 1000.5)
-    made, other = accounts.create(NEW, player), accounts.create(OTHER, second)
+    made, other = (
+        make_account(accounts, NEW, player, PASSWORD),
+        make_account(accounts, OTHER, second, OTHER_PASSWORD),
+    )
     monkeypatch.setattr(time, "time", lambda: 2000.5)
     changes: dict[str, str | int | bool] = {
         "email": "Player3@Example.com",
@@ -340,28 +335,28 @@ def test_an_edit_changes_what_it_names(
     assert accounts.by_number(made.account) == replace(made, updated=2000, **changes)  # type: ignore[arg-type]
     assert accounts.by_email("player3@example.com") is not None
     assert accounts.by_email(NEW.email) is None
-    assert accounts.sign_in("testplayer1", PASSWORD, player) is not None
+    assert sign_in(accounts, "testplayer1", PASSWORD, player) is not None
     assert accounts.by_number(other.account) == other
 
 
 def test_an_edit_can_replace_the_password(database: Database, player: int) -> None:
     accounts = database.accounts
-    made = accounts.create(NEW, player)
+    made = make_account(accounts, NEW, player, PASSWORD)
     accounts.edit(made.account, {}, hash_password("invented3"))
-    assert accounts.sign_in("testplayer1", PASSWORD, player) is None
-    assert accounts.sign_in("testplayer1", "invented3", player) is not None
+    assert sign_in(accounts, "testplayer1", PASSWORD, player) is None
+    assert sign_in(accounts, "testplayer1", "invented3", player) is not None
 
 
 def test_an_edit_with_a_taken_email_changes_nothing(
     database: Database, player: int, second: int
 ) -> None:
     accounts = database.accounts
-    made = accounts.create(NEW, player)
-    accounts.create(OTHER, second)
+    made = make_account(accounts, NEW, player, PASSWORD)
+    make_account(accounts, OTHER, second, OTHER_PASSWORD)
     with pytest.raises(EmailTaken):
         accounts.edit(made.account, {"quote": "x", "email": " PLAYER2@example.com"}, "record")
     assert accounts.by_number(made.account) == made
-    assert accounts.sign_in("testplayer1", PASSWORD, player) is not None
+    assert sign_in(accounts, "testplayer1", PASSWORD, player) is not None
     accounts.edit(made.account, {"email": "PLAYER1@example.com"})  # its own
     assert accounts.all()[0].email == "PLAYER1@example.com"
 
@@ -369,7 +364,7 @@ def test_an_edit_with_a_taken_email_changes_nothing(
 def test_an_edit_without_changes_leaves_the_account(
     database: Database, player: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    made = database.accounts.create(NEW, player)
+    made = make_account(database.accounts, NEW, player, PASSWORD)
     monkeypatch.setattr(time, "time", lambda: made.updated + 5.0)
     database.accounts.edit(made.account, {})
     assert database.accounts.by_number(made.account) == made
@@ -377,7 +372,7 @@ def test_an_edit_without_changes_leaves_the_account(
 
 @pytest.mark.parametrize("name", ["username", "password", "status", "updated", "quote = '', x"])
 def test_an_edit_of_anything_else_is_a_mistake(database: Database, player: int, name: str) -> None:
-    made = database.accounts.create(NEW, player)
+    made = make_account(database.accounts, NEW, player, PASSWORD)
     with pytest.raises(ValueError, match="cannot be edited"):
         database.accounts.edit(made.account, {name: "x"})
     assert database.accounts.by_number(made.account) == made

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, fields
 from typing import Any
 
 from acb.storage.connection import Connection
-from acb.storage.passwords import hash_password, password_matches
+from acb.storage.passwords import hash_password
 
 # What the form does not ask for. docs/accounts.md has the reasons.
 _ACTIVE = 2  # the status of an account in good standing
@@ -39,11 +39,10 @@ class EmailTaken(Exception):
 
 @dataclass(frozen=True)
 class NewAccount:
-    """What a player fills in. The repr has nothing of it."""
+    """What a player fills in, without the password. The repr has nothing of it."""
 
     username: str = field(repr=False)
     email: str = field(repr=False)
-    password: str = field(repr=False)
     date_of_birth: int = field(default=0, repr=False)  # the number of the wire; 0 is none
     country_code: str = field(default="", repr=False)
     language: str = field(default="", repr=False)
@@ -100,18 +99,19 @@ class Accounts:
     def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
-    def create(self, new: NewAccount, principal: int) -> Account:
-        """Makes the account and links the player to it, both or nothing.
+    def create(self, new: NewAccount, principal: int, record: str) -> Account:
+        """Makes the account and links the player to it, both or nothing. `record` is what
+        `hash_password` made of its password.
 
-        Raises `NameTaken` or, if only that is taken, `EmailTaken`. Then no password was hashed.
+        Raises `NameTaken` or, if only that is taken, `EmailTaken`.
         """
         now = int(time.time())
         with self._connection.transaction():
             made = self._connection.execute(
                 "INSERT INTO accounts (username, username_key, email, email_key, status,"
                 " date_of_birth, country_code, language, opt_in, third_party_opt_in, gender,"
-                " avatar, created, updated)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                " avatar, created, updated, password)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                 " ON CONFLICT DO NOTHING RETURNING account",
                 (
                     new.username,
@@ -128,12 +128,12 @@ class Accounts:
                     _AVATAR,
                     now,
                     now,
+                    record,
                 ),
             ).fetchall()
             if not made:
                 raise NameTaken if self.username_taken(new.username) else EmailTaken
             [(account,)] = made
-            self.set_password(account, new.password)
             self._link(principal, account)
             [row] = self._connection.execute(
                 f"SELECT {_FIELDS} FROM accounts WHERE account = ?", (account,)
@@ -146,21 +146,24 @@ class Accounts:
             "account = (SELECT account FROM account_links WHERE principal = ?)", principal
         )
 
-    def sign_in(self, login: str, password: str, principal: int) -> Account | None:
-        """Links the player to the account with this e-mail or, if there is none, this username.
-
-        `None` if there is neither, or the password is wrong, or the account is locked. So too if
-        the password was replaced while this one was checked, which takes most of a second.
-        """
+    def record_for(self, login: str) -> tuple[int, str] | None:
+        """The account with this e-mail or, if there is none, this username, and the record of its
+        password. `None` if there is neither, or the account is locked."""
         account = self.by_email(login) or self.by_username(login)
         if account is None:
             return None
         [(record,)] = self._connection.execute(
             "SELECT password FROM accounts WHERE account = ?", (account.account,)
         ).fetchall()
-        if record is None or not password_matches(password, record):
-            return None
-        return account if self._link(principal, account.account, record) else None
+        return None if record is None else (account.account, str(record))
+
+    def link(self, account: int, record: str, principal: int) -> Account | None:
+        """Links the player to the account, for who knew the password that `record` is from.
+
+        `None` if the account has another record by now, or is locked: to check a password takes
+        most of a second, in which it can be replaced.
+        """
+        return self.by_number(account) if self._link(principal, account, record) else None
 
     def by_number(self, account: int) -> Account | None:
         return self._find("account = ?", account)

@@ -30,7 +30,8 @@ from acb.storage import (
     spelling_key,
 )
 
-#: Seconds to wait for the lock. The server holds it while it hashes a password, for 0.7 seconds.
+#: Seconds to wait for the lock. The server holds it for one transaction at a time, and hashes no
+#: password in it.
 WAIT = 10.0
 _MOST_UNITS = 1_000_000  # to give or to take at once
 _NOTE = "changed by the owner of the server"  # of an entry in the ledger

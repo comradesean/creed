@@ -28,7 +28,14 @@ from acb.game import Matchmaking, OnlinePlayer, OverlayTokens
 from acb.log import EventLog, clean_up, start_logging, stop_logging
 from acb.prudp import Address, Budget, Connection, TicketOffice, Transport, UdpPort
 from acb.rmc import ServerRequest
-from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
+from acb.services import (
+    Caller,
+    Dispatcher,
+    SecureServer,
+    Session,
+    WorkThread,
+    game_services,
+)
 from acb.services.account import privacy_statement
 from acb.services.authentication import TRACKING_PRINCIPAL
 from acb.services.dispatcher import (
@@ -252,6 +259,7 @@ class App:
     #: Which players the open Uplay overlays belong to.
     overlay_tokens: OverlayTokens
     _on_loop: OnLoop
+    _hashing: WorkThread
     _players_at_start: int
 
     def __init__(self, config: Config) -> None:
@@ -411,6 +419,8 @@ class App:
         tickets = TicketOffice()
         numbers = count(1)
         self.matchmaking = Matchmaking(cross_mode=config.cross_mode)
+        self._hashing = WorkThread(asyncio.get_running_loop().call_soon_threadsafe)
+        parts.callback(self._hashing.close)
         dispatcher = Dispatcher(
             game_services(
                 database=database,
@@ -431,6 +441,8 @@ class App:
                 project_legacy=config.project_legacy,
             ),
             trust=checker.trust,
+            run_later=self._hashing.run,
+            charge=budget.spend,
         )
         parts.callback(dispatcher.close)
         ports = []
@@ -447,7 +459,7 @@ class App:
                 keeps_players=udp is secure,
                 shared_principal=TRACKING_PRINCIPAL,
             )
-            calls.send = transport.push
+            calls.send, calls.reply = transport.push, transport.reply
             port = _Port(udp, transport, budget, asyncio.get_running_loop())
             parts.callback(port.close)
             ports.append(port)
@@ -636,8 +648,10 @@ class _Calls:
     and tells the matchmaking when its player is gone. A token of the overlay ends with it, or
     before that, when the connection no longer stands for the same proven player."""
 
-    #: `Transport.push`. The transport is made with its handler, so this is set after it.
+    #: `Transport.push` and `Transport.reply`. The transport is made with its handler, so these are
+    #: set after it.
     send: Callable[[Connection, bytes], bool]
+    reply: Callable[[Connection, bytes], bool]
 
     def __init__(
         self,
@@ -678,7 +692,9 @@ class _Calls:
     def message(self, connection: Connection, data: bytes) -> bytes | None:
         caller: Caller = connection.context
         with self._token_only_for_the_same(caller):
-            reply = self._dispatcher.answer(data, caller)
+            reply = self._dispatcher.answer(
+                data, caller, lambda later: self.reply(connection, later)
+            )
         # After a Login they are known, and the transport logs them.
         connection.principal, connection.name = caller.principal, caller.name
         return reply
@@ -695,12 +711,13 @@ class _Calls:
                 self._overlay_tokens.end(caller.connection)
 
     def closed(self, connection: Connection, reason: str) -> None:
+        caller: Caller = connection.context
+        caller.closed = True
         self._overlay_tokens.end(connection.number)
         shared = self._shared[connection.address]
         shared.connections -= 1
         if not shared.connections:
             del self._shared[connection.address]
-        caller: Caller = connection.context
         # Only a registration makes a player, so the login connection and Tracking have none.
         if caller.player is not None:
             self._depart(caller.player, connection, reason)

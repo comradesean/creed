@@ -210,11 +210,31 @@ the account.
 
 ### Too many attempts
 
-One hash took 0.7 seconds on the PC this was made on, and the server does nothing else meanwhile. So after 5
-sign-ins within 60 seconds from one IP address, more are refused without hashing. It does not matter whether
+One hash took 0.8 to 0.9 seconds on the PC this was made on. It is made beside the event loop, so the game goes
+on for all others ([below](#while-the-hash-is-made)), but only one at a time. So after 5 sign-ins within 60 seconds from one IP address, more are refused without hashing. It does not matter whether
 the 5 had the right password, as each may cost a hash. One that is refused in this way does not count
 itself. New accounts have a limit of their own, also
-5 in 60 seconds. A form that is refused, or a name that is taken, costs no hash and does not count.
+5 in 60 seconds. A form that is refused, or a name that is taken, costs no hash and does not count. Everything that
+gets as far as the hash counts from then on, also if there is no room for it or the name is taken meanwhile.
+
+Right sign-ins count because they cost as much. So of 8 consoles behind one router that sign in to a Ubisoft account
+within the same minute, the last 3 are told that the account does not exist, and have to try again a minute later. A
+link stays in the database, so a console needs this only once, and not at each start.
+
+### While the hash is made
+
+The server looks at the call, has the hash made on another thread, and does everything else again on the event loop when
+that is ready. What it relies on is checked then, not before:
+
+- **The connection and its player.** If the player has left, or came back on a new connection, or signed in as somebody
+  else, nothing is stored and nothing is sent. The log has `call.dropped`.
+- **The password.** If the account has another one by now, or is locked, the sign-in is refused.
+- **The name and the e-mail address** of a new account. If somebody else took one, the reply says so as usual.
+
+One hash is made at a time and 16 more can wait, so the last of them waits about 15 seconds. The next call is answered
+at once as if the database had failed, with `call.no_room` in the log. No limit is known for how long the game waits for a
+reply. When the server stops, it waits for the hash that is being made and forgets the others. A new password from the
+Uplay overlay has [threads of its own](uplay.md#editing-the-profile).
 
 ## Signing in
 
@@ -249,8 +269,9 @@ fatal: step 13's failure arm returns without changing the step, so the controlle
 behind a spinner that has no timeout.
 
 All failures answer with the same code, because the client says the same thing for each. The log does not say
-which half was wrong either. **This hides nothing from an attacker:** a hash is made only for an account that
-exists and is not locked, so the time of the reply tells that, and methods 6 and 8 tell anybody what is taken.
+which half was wrong either. A login that nobody has, and one of a locked account, costs a hash as well, against a record
+that no password is known for. So the time of the reply does not tell which of the two it was. **Which names exist is no
+secret all the same:** methods 6 and 8 tell anybody what is taken.
 
 The Go server at first answered a wrong password with success and signed nobody in. **The console believed it
 and congratulated the player on an account they had not signed in to**, for a username that did not exist

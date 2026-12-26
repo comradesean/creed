@@ -124,7 +124,8 @@ class Handler(Protocol):
         """After a CONNECT that gave the connection its principal."""
 
     def message(self, connection: Connection, data: bytes) -> bytes | None:
-        """The reply to one request, or None for none. Called once for each request."""
+        """The reply to one request, or None for none, or for one that `Transport.reply` gets
+        later. Called once for each request."""
 
     def closed(self, connection: Connection, reason: str) -> None:
         """Nothing more comes from this connection. A new one may already be on its way."""
@@ -278,12 +279,19 @@ class Transport:
                     size=len(message),
                 )
             return False
-        current = self._places.get(connection.address, connection.vport)
-        if self._stopped or current is not connection or not connection._connect:
+        if not self._is_open(connection):
             return False
         if connection._outbox.optional_waiting >= _MAX_OPTIONAL:
             return False
         self._send(connection, connection._outbox.queue(message, optional=True))
+        return True
+
+    def reply(self, connection: Connection, message: bytes) -> bool:
+        """Send the reply to a request for which `Handler.message` had none yet. False if this
+        very connection is over; one that came after it gets nothing."""
+        if not self._is_open(connection):
+            return False
+        self._reply(connection, message)
         return True
 
     def close(self) -> None:
@@ -294,6 +302,10 @@ class Transport:
             self._close(connection, "the server stopped")
         for limit in self._limits:
             limit.close()
+
+    def _is_open(self, connection: Connection) -> bool:
+        current = self._places.get(connection.address, connection.vport)
+        return current is connection and bool(connection._connect) and not self._stopped
 
     def _take(self, packet: Packet, address: Address, now: float) -> None:
         connection = self._places.get(address, packet.source)
@@ -676,9 +688,12 @@ class Transport:
             self._close(connection, "a request failed", type(error).__name__)
             return
         if reply is not None:
-            # Something that is no call gets none, so it does not count as one.
-            self._places.called(connection)
-            self._send(connection, connection._outbox.queue(reply))
+            self._reply(connection, reply)
+
+    def _reply(self, connection: Connection, message: bytes) -> None:
+        # Something that is no call gets no reply, so it does not count as one.
+        self._places.called(connection)
+        self._send(connection, connection._outbox.queue(message))
 
     def _send(self, connection: Connection, packets: list[Outgoing]) -> None:
         """Send packets of the outbox, for the first time or again."""

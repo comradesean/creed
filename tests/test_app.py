@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
-from contextlib import asynccontextmanager, closing
+from contextlib import AsyncExitStack, asynccontextmanager, closing
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -34,6 +34,7 @@ from psn_tickets import (
 )
 from server_log import ALL_IN_FILE, caught, entries
 from server_log import log_text as events
+from ubi_accounts import sign_in as sign_in_to
 
 from acb import app
 from acb.__main__ import main
@@ -73,7 +74,15 @@ from acb.messages.player_stats import (
     SubmittedStatistic,
 )
 from acb.messages.secure import Register, RegisterEx, RegisterExReply, RegisterReply
-from acb.messages.ubi_account import CreateAccount, CreateAccountReply, UbiAccount
+from acb.messages.ubi_account import (
+    CreateAccount,
+    CreateAccountReply,
+    GetAccount,
+    GetAccountReply,
+    LinkAccount,
+    LinkAccountReply,
+    UbiAccount,
+)
 from acb.messages.uplay_win import (
     GetRewards,
     GetRewardsReply,
@@ -99,9 +108,17 @@ from acb.rmc import ErrorEnvelope, Reply, ReplyEnvelope, Request, RequestEnvelop
 from acb.services import Caller, Dispatcher
 from acb.services.dispatcher import close_storage_failures, tick_storage_failures
 from acb.sim import scenario
-from acb.sim.client import SimulatedClient
+from acb.sim.client import Refused, SimulatedClient
 from acb.sim.link import LossyLink
-from acb.storage import Database, OwnedReward, Players, StorageError
+from acb.storage import (
+    Accounts,
+    Database,
+    NewAccount,
+    OwnedReward,
+    Players,
+    StorageError,
+    hash_password,
+)
 from acb.web import HttpListener, Response, Route, WebRequest
 from acb.wire import AnyValue
 
@@ -2090,7 +2107,7 @@ def test_the_setting_lets_a_player_change_the_password(config: Config, allowed: 
         [account] = database.accounts.all()
         assert account.quote == "Invented"
         [(principal, _)] = database.accounts.signed_in(1)
-        found = database.accounts.sign_in("testplayer1", "invented3", principal)
+        found = sign_in_to(database.accounts, "testplayer1", "invented3", principal)
         assert (found is not None) == allowed
 
 
@@ -2200,6 +2217,321 @@ def test_a_stop_answers_who_waits(config: Config, monkeypatch: pytest.MonkeyPatc
     run(test)
     assert answers == [(503, b"")] * 20
     assert not ran
+
+
+# Passwords, which are checked beside the event loop
+
+
+class Hashing:
+    """In the place of both hashes: each waits until the test lets them go on."""
+
+    def __init__(self) -> None:
+        self.begun = 0
+        self.release = threading.Event()
+
+    def _wait(self) -> None:
+        self.begun += 1
+        assert self.release.wait(15)
+
+    def hash_password(self, password: str) -> str:
+        self._wait()
+        return password  # as its own record
+
+    def password_matches(self, password: str, record: str) -> bool:
+        self._wait()
+        return password == record
+
+
+@pytest.fixture
+def hashing(monkeypatch: pytest.MonkeyPatch) -> Iterator[Hashing]:
+    hashing = Hashing()
+    monkeypatch.setattr("acb.services.account.hash_password", hashing.hash_password)
+    monkeypatch.setattr("acb.services.account.password_matches", hashing.password_matches)
+    yield hashing
+    hashing.release.set()
+
+
+def store_account(config: Config) -> None:
+    """The account of testplayer9, whose password is "invented1"."""
+    with closing(Database(config.data / "acb.sqlite")) as database:
+        principal = database.players.principal_for("testplayer9")
+        new = NewAccount("testplayer9", "player9@example.com")
+        database.accounts.create(new, principal, "invented1")
+
+
+LINK = LinkAccount(login="testplayer9", password="invented1")
+
+
+def new_account(number: int, name: str = "") -> CreateAccount:
+    email = f"player{number}@example.com"
+    form = UbiAccount(username=name or f"testplayer{number}", password="invented1", email=email)
+    return CreateAccount(account=form)
+
+
+async def has_account(player: scenario.Player) -> bool:
+    return (await player.ask(GetAccount(), GetAccountReply)).exists
+
+
+def of_calls(folder: Path, kind: type[Request]) -> list[str]:
+    """The events of the area `call` about these."""
+    found = [each for each in entries(folder) if each["area"] == "call"]
+    return [each["event"] for each in found if each.get("call") == kind.__name__]
+
+
+def test_the_loop_runs_during_a_hash(config: Config, hashing: Hashing) -> None:
+    store_account(config)
+
+    async def test() -> None:
+        async with (
+            App(config) as server,
+            console(server, "testplayer1") as one,
+            console(server, "testplayer2") as two,
+        ):
+            asked = asyncio.create_task(one.ask(LINK, LinkAccountReply))
+            await until(lambda: hashing.begun == 1, two)
+            assert not await has_account(two)
+            assert not await has_account(one)  # the same connection goes on too
+            assert not asked.done()
+            hashing.release.set()
+            await asked
+            assert await has_account(one)
+            assert of_calls(server.run_folder, LinkAccount) == ["call.answered"]
+            [event] = [
+                each
+                for each in entries(server.run_folder)
+                if (each["event"], each.get("call")) == ("call.answered", "LinkAccount")
+            ]
+            assert event["player"] == "testplayer1"
+            assert 0 < event["waited_ms"] <= event["milliseconds"]
+            assert problems(server.run_folder) == []
+
+    run(test)
+
+
+@pytest.mark.parametrize("goodbye", [True, False], ids=["left", "came back"])
+def test_a_player_who_left_during_the_hash(config: Config, hashing: Hashing, goodbye: bool) -> None:
+    """Also one who is back at the same address before the hash is done."""
+    store_account(config)
+
+    def play(server: App) -> None:
+        login = sign_in(server.login_port)
+        player = Player(server.secure_port)
+        with player.socket:
+            player.connect(challenge(login))
+            player.sequence += 1
+            call = RequestEnvelope(LINK.protocol, 77, LINK.method, LINK.encode()).encode()
+            player.send(PacketType.DATA, Flag.RELIABLE | Flag.HAS_SIZE, call)
+            player.receive(PacketType.DATA, ack=True)
+            limit = time.monotonic() + 10
+            while not hashing.begun:
+                assert time.monotonic() < limit
+                time.sleep(0.01)
+            if goodbye:
+                player.send(PacketType.DISCONNECT, Flag(0))
+                player.receive(PacketType.DISCONNECT, ack=True)
+                player = Player(server.secure_port, client=player.socket)
+            else:
+                player.sequence = 1
+                player.connect(challenge(login))
+            hashing.release.set()
+            while not of_calls(server.run_folder, LinkAccount):
+                assert time.monotonic() < limit
+                time.sleep(0.01)
+            if goodbye:
+                player.connect(challenge(login))
+            # `call` fails if the reply to another call comes first.
+            assert not player.call(GetAccount(), GetAccountReply).exists
+            player.call(LINK, LinkAccountReply)
+            assert player.call(GetAccount(), GetAccountReply).exists
+
+    async def test() -> None:
+        async with App(config) as server:
+            await asyncio.to_thread(play, server)
+            assert of_calls(server.run_folder, LinkAccount) == ["call.dropped", "call.answered"]
+            assert problems(server.run_folder) == []
+
+    run(test)
+
+
+def test_a_login_as_somebody_else_during_the_hash(config: Config, hashing: Hashing) -> None:
+    store_account(config)
+
+    async def test() -> None:
+        async with App(config) as server, console(server, "testplayer1") as player:
+            asked = asyncio.create_task(player.ask(LINK, LinkAccountReply))
+            await until(lambda: hashing.begun == 1, player)
+            await player.ask(Login(username="testplayer2"), LoginReply)
+            hashing.release.set()
+            await until(lambda: bool(of_calls(server.run_folder, LinkAccount)), player)
+            assert not await has_account(player)
+            await player.ask(Login(username="testplayer1"), LoginReply)
+            assert not await has_account(player)
+            assert not asked.done()
+            asked.cancel()
+            assert of_calls(server.run_folder, LinkAccount) == ["call.dropped"]
+
+    run(test)
+
+
+def test_a_password_changed_during_the_hash(config: Config, hashing: Hashing) -> None:
+    store_account(config)
+
+    async def test() -> None:
+        async with App(config) as server, console(server, "testplayer1") as player:
+            asked = asyncio.create_task(player.ask(LINK, LinkAccountReply))
+            await until(lambda: hashing.begun == 1, player)
+            with closing(Database(config.data / "acb.sqlite")) as database:  # as the owner does
+                database.accounts.set_password(1, "invented3", sign_out=True)
+            hashing.release.set()
+            with pytest.raises(Refused):
+                await asked
+            assert not await has_account(player)
+
+    run(test)
+
+
+def test_two_make_the_same_name_at_once(config: Config, hashing: Hashing) -> None:
+    async def test() -> None:
+        async with (
+            App(config) as server,
+            console(server, "testplayer1") as one,
+            console(server, "testplayer2") as two,
+        ):
+            asked = [
+                asyncio.create_task(each.ask(new_account(number, "samename"), CreateAccountReply))
+                for number, each in enumerate((one, two), 1)
+            ]
+            await until(lambda: hashing.begun == 1, one)
+            await until(lambda: len(server._hashing._waiting) == 1, one)
+            hashing.release.set()
+            codes = [[each.code for each in (await task).problems] for task in asked]
+            assert codes == [[], [8]]
+            assert [await has_account(each) for each in (one, two)] == [True, False]
+
+    run(test)
+
+
+def test_no_room(config: Config, hashing: Hashing, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One is hashed and sixteen wait. The next gets the answer of a failing database at once."""
+    monkeypatch.setattr("acb.services.account._MOST_ATTEMPTS", 100)
+    store_account(config)
+
+    async def test() -> None:
+        async with App(config) as server, console(server, "testplayer1") as player:
+            asked = []
+            for number in range(1, 18):
+                asked.append(asyncio.create_task(player.ask(LINK, LinkAccountReply)))
+                await until(lambda n=number: len(server._hashing._waiting) == n - 1, player)
+            assert hashing.begun == 1
+            with pytest.raises(Refused) as refused:
+                await player.ask(LINK, LinkAccountReply)
+            assert refused.value.code == 0x80090004
+            reply = await player.ask(new_account(1), CreateAccountReply)
+            assert [each.code for each in reply.problems] == [1]
+            assert not any(each.done() for each in asked)
+            hashing.release.set()
+            await asyncio.gather(*asked)
+            assert of_calls(server.run_folder, LinkAccount) == [
+                "call.no_room",
+                *["call.answered"] * 17,
+            ]
+            assert of_calls(server.run_folder, CreateAccount) == ["call.no_room"]
+
+    run(test)
+
+
+def test_the_server_stops_during_a_hash(config: Config, monkeypatch: pytest.MonkeyPatch) -> None:
+    store_account(config)
+    begun = threading.Event()
+    folder = Path()
+
+    def matches(password: str, record: str) -> bool:
+        begun.set()
+        time.sleep(1)
+        return True
+
+    async def test() -> None:
+        nonlocal folder
+        before = set(threading.enumerate())
+        asked = []
+        async with App(config) as server:
+            folder = server.run_folder
+            async with console(server, "testplayer1") as player:
+                for _ in range(4):
+                    asked.append(asyncio.create_task(player.ask(LINK, LinkAccountReply)))
+                await until(lambda: begun.is_set() and len(server._hashing._waiting) == 3, player)
+                for each in asked:
+                    each.cancel()
+                start = time.perf_counter()
+                await server.__aexit__(None, None, None)
+                assert time.perf_counter() - start < 3
+                server._parts = AsyncExitStack()
+        # Only the pool of the test's own `to_thread` may be left.
+        left = {each for each in threading.enumerate() if "asyncio" not in each.name}
+        assert left <= before
+
+    monkeypatch.setattr("acb.services.account.password_matches", matches)
+    run(test)
+    assert of_calls(folder, LinkAccount) == ["call.dropped"] * 4
+    assert not [each for each in entries(folder) if each["level"] == "ERROR"]
+    with closing(Database(config.data / "acb.sqlite")) as database:
+        assert [name for _, name in database.accounts.signed_in(1)] == ["testplayer9"]
+
+
+def test_the_budget_has_the_time_on_the_loop_and_not_the_hash(
+    config: Config, hashing: Hashing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store_account(config)
+    link, spend = Accounts.link, Budget.spend
+    spent: list[tuple[str, float]] = []
+
+    def slowly(self: Accounts, *values: Any) -> object:
+        time.sleep(1)
+        return link(self, *values)
+
+    def noted(self: Budget, host: str, seconds: float, now: float) -> None:
+        spent.append((host, seconds))
+        spend(self, host, seconds, now)
+
+    async def test() -> None:
+        async with App(config) as server, console(server, "testplayer1") as player:
+            asked = asyncio.create_task(player.ask(LINK, LinkAccountReply))
+            await until(lambda: hashing.begun == 1, player)
+            await asyncio.sleep(2)
+            hashing.release.set()
+            await asked
+
+    monkeypatch.setattr(Accounts, "link", slowly)
+    monkeypatch.setattr(Budget, "spend", noted)
+    run(test)
+    [(host, seconds)] = [each for each in spent if each[1] >= 0.9]
+    assert host == "127.0.0.1"
+    assert seconds < 1.9
+
+
+def test_eight_players_at_one_address_make_accounts_and_sign_in(
+    config: Config, monkeypatch: pytest.MonkeyPatch, budgets: list[Budget]
+) -> None:
+    """With real hashes, and without the limit of attempts, which lets only five of them."""
+    monkeypatch.setattr("acb.services.account._MOST_ATTEMPTS", 8)
+    with closing(Database(config.data / "acb.sqlite")) as database:
+        principal = database.players.principal_for("testplayer9")
+        new = NewAccount("testplayer9", "player9@example.com")
+        database.accounts.create(new, principal, hash_password("invented1"))
+
+    async def one(server: App, number: int) -> None:
+        async with console(server, f"testplayer{number}") as player:
+            await player.ask(LINK, LinkAccountReply)
+            assert await has_account(player)
+
+    async def test() -> None:
+        async with App(config) as server:
+            await asyncio.gather(*(one(server, number) for number in range(1, 9)))
+            assert problems(server.run_folder) == []
+            assert of_calls(server.run_folder, LinkAccount) == ["call.answered"] * 8
+            assert budgets[0].refused == 0
+
+    asyncio.run(asyncio.wait_for(test(), 60))
 
 
 # What a connection's caller is

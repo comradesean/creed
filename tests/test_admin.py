@@ -13,9 +13,11 @@ from collections.abc import Awaitable, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, closing
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 from psn_tickets import rpcn_key, rpcn_ticket
+from ubi_accounts import make_account, sign_in
 
 from acb.__main__ import main
 from acb.admin import set_password
@@ -44,6 +46,7 @@ from acb.storage import (
     NewAccount,
     OwnedReward,
     StorageError,
+    Units,
     passwords,
 )
 from acb.wire import AnyValue
@@ -80,8 +83,8 @@ class Owner:
             for number, name in enumerate((FIRST, SECOND, THIRD), 1):
                 principal = database.players.principal_for(name)
                 if name != THIRD:
-                    new = NewAccount(name, f"player{number}@example.com", OLD)
-                    database.accounts.create(new, principal)
+                    new = NewAccount(name, f"player{number}@example.com")
+                    make_account(database.accounts, new, principal, OLD)
             database.players.bind(65536, "RPCN", "987654321")
 
     def run(self, *arguments: str) -> str:
@@ -122,7 +125,7 @@ class Owner:
             return read(database)
 
     def can_sign_in(self, login: str, password: str) -> bool:
-        return self.look(lambda each: each.accounts.sign_in(login, password, 65538)) is not None
+        return self.look(lambda each: sign_in(each.accounts, login, password, 65538)) is not None
 
 
 @pytest.fixture(autouse=True)
@@ -292,7 +295,7 @@ def test_whose_account_it_is_is_shown_before_the_password_is_asked(
 
 
 def test_a_new_password_that_signs_everybody_out(owner: Owner, typed: list[str]) -> None:
-    owner.look(lambda each: each.accounts.sign_in(FIRST, OLD, 65538))
+    owner.look(lambda each: sign_in(each.accounts, FIRST, OLD, 65538))
     typed += [NEW, NEW]
     last = owner.run("accounts", "set-password", FIRST, "--sign-out").splitlines()[-1]
     assert f'player 65536 "{FIRST}"' in last
@@ -767,21 +770,33 @@ def test_a_sign_out_is_seen_by_a_running_app(served: Owner, typed: list[str]) ->
 def test_a_grant_waits_while_the_server_makes_an_account(
     served: Owner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Which it does in one transaction, hash and all."""
+    """The account, its units and the rest are one transaction. The hash comes before it, and
+    during that a grant need not wait."""
+    credit = Units.credit
     hash_password = passwords.hash_password
-    hashing = threading.Event()
+    hashing, writing, granted = threading.Event(), threading.Event(), threading.Event()
     order: list[str] = []  # as two readings of a clock can be equal
 
-    def slowly(password: str) -> str:
+    def hashed(password: str) -> str:
         hashing.set()
-        time.sleep(1.5)  # more than the server itself would wait
+        assert granted.wait(10)
         order.append("hashed")
         return hash_password(password)
+
+    def slowly(self: Units, *values: Any) -> None:
+        writing.set()
+        time.sleep(1.5)  # more than the server itself would wait
+        order.append("written")
+        credit(self, *values)
 
     def grant() -> None:
         assert hashing.wait(10)
         served.run("grant", "privilege", FIRST, "1000")
-        order.append("granted")
+        order.append("granted 1000")
+        granted.set()
+        assert writing.wait(10)
+        served.run("grant", "privilege", FIRST, "1001")
+        order.append("granted 1001")
 
     async def test(server: App) -> None:
         async with signed_in(server, THIRD) as player:
@@ -797,11 +812,14 @@ def test_a_grant_waits_while_the_server_makes_an_account(
             )
             assert reply.problems == []
 
-    monkeypatch.setattr("acb.storage.accounts.hash_password", slowly)
+    monkeypatch.setattr("acb.services.account.hash_password", hashed)
+    monkeypatch.setattr(Units, "credit", slowly)
     run_server(served, test)
-    assert order == ["hashed", "granted"]
-    assert served.look(lambda each: each.players.privileges(65536)) == [1000]
-    assert served.look(lambda each: each.accounts.by_username(THIRD)) is not None
+    assert order == ["granted 1000", "hashed", "written", "granted 1001"]
+    assert served.look(lambda each: each.players.privileges(65536)) == [1000, 1001]
+    made = served.look(lambda each: each.accounts.by_username(THIRD))
+    assert made is not None
+    assert served.look(lambda each: each.units.balance(made.account)) == 10
 
 
 def test_a_changed_online_id_after_a_release(served: Owner) -> None:

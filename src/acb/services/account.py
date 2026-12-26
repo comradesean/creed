@@ -46,6 +46,7 @@ from acb.services.dispatcher import (
     handles,
     log_storage_failed,
 )
+from acb.services.later import Later
 from acb.services.wire_text import to_wire
 from acb.storage import (
     Account,
@@ -56,8 +57,11 @@ from acb.storage import (
     NewAccount,
     StorageError,
     email_problems,
+    hash_password,
     name_problems,
+    password_matches,
     password_problems,
+    record_of_nobody,
 )
 
 _log = EventLog("account")
@@ -261,6 +265,7 @@ class AccountService(Service):
         self._granted_privileges = tuple(granted_privileges)
         self._sign_ins = _Attempts(clock)
         self._creations = _Attempts(clock)
+        self._record_of_nobody = record_of_nobody()
 
     def tick(self, now: float) -> None:
         self._sign_ins.forget()
@@ -284,8 +289,9 @@ class AccountService(Service):
         return GetAccountReply(account=made_up, exists=True)
 
     @handles(LinkAccount)
-    def link_account(self, request: LinkAccount, caller: Caller) -> LinkAccountReply:
-        """Signs in. The refusal does not say why, and neither does the log."""
+    def link_account(self, request: LinkAccount, caller: Caller) -> Later[bool]:
+        """Signs in. The refusal does not say why, and neither does the log. A login that nobody
+        has costs a hash as well, or the time would tell which names there are."""
         address = caller.address[0]
         if self._sign_ins.too_many(address):
             self._log_too_many(self._sign_ins, LinkAccount, caller)
@@ -293,42 +299,53 @@ class AccountService(Service):
         # A right password costs a hash as well, so every attempt counts.
         self._sign_ins.add(address)
         login, password = _from_wire(request.login), _from_wire(request.password)
-        account = None
         # Tracking, and who never signed in to the game, can have no account.
-        if self._players.has(caller.principal):
-            account = self._accounts.sign_in(login, password, caller.principal)
-        if account is None:
-            _log.warning(
-                "account.sign_in_refused",
-                "could not sign in to a Ubisoft account",
+        if not self._players.has(caller.principal):
+            raise self._sign_in_refused(caller)
+        found = self._accounts.record_for(login)
+        record = found[1] if found else self._record_of_nobody
+
+        def then(right: bool) -> LinkAccountReply:
+            account = self._accounts.link(*found, caller.principal) if found and right else None
+            if account is None:
+                raise self._sign_in_refused(caller)
+            _log.info(
+                "account.signed_in",
+                "signed in to the Ubisoft account {account}",
                 who=caller.who,
+                account=account.account,
             )
-            raise CallRefused(_ACCOUNT_NOT_FOUND)
-        _log.info(
-            "account.signed_in",
-            "signed in to the Ubisoft account {account}",
+            return LinkAccountReply()
+
+        return Later(lambda: password_matches(password, record), then)
+
+    def _sign_in_refused(self, caller: Caller) -> CallRefused:
+        _log.warning(
+            "account.sign_in_refused",
+            "could not sign in to a Ubisoft account",
             who=caller.who,
-            account=account.account,
         )
-        return LinkAccountReply()
+        return CallRefused(_ACCOUNT_NOT_FOUND)
 
     @handles(CreateAccount)
-    def create_account(self, request: CreateAccount, caller: Caller) -> CreateAccountReply:
+    def create_account(
+        self, request: CreateAccount, caller: Caller
+    ) -> CreateAccountReply | Later[str]:
         """Makes an account and signs the player in to it at once: `GetAccount` follows within a
         second, and "no account" would then be an error on the screen."""
         form = request.account
         born: Moment = form.date_of_birth
+        password = _from_wire(form.password)  # its spaces count
         new = NewAccount(
             username=_from_wire(form.username).strip(),
             email=_from_wire(form.email).strip(),
-            password=_from_wire(form.password),  # its spaces count
             date_of_birth=0 if born.to_datetime() is None else born.packed,
             country_code=_from_wire(form.country_code).strip(),
             language=_from_wire(form.preferred_language).strip(),
             opt_in=form.opt_in,
             third_party_opt_in=form.third_party_opt_in,
         )
-        if wrong := _form_problems(new):
+        if wrong := _form_problems(new, password):
             return _refusal(*wrong)
         # The player does not type these, so no message of the screen fits.
         for code in new.country_code, new.language:
@@ -340,21 +357,28 @@ class AccountService(Service):
             return _refusal(_FAILED)
         if not self._players.has(caller.principal):
             return _refusal(_FAILED)
+        if self._accounts.username_taken(new.username):
+            return _refusal(_NAME_TAKEN)
+        if self._accounts.email_taken(new.email):
+            return _refusal(_EMAIL_TAKEN)
+        # Counted now and not when it is done, or any number could wait for their hash.
+        self._creations.add(address)
+        return Later(
+            lambda: hash_password(password), lambda record: self._make_account(new, record, caller)
+        )
+
+    def _make_account(self, new: NewAccount, record: str, caller: Caller) -> CreateAccountReply:
         try:
             with self._database.transaction():
-                account = self._accounts.create(new, caller.principal)
+                account = self._accounts.create(new, caller.principal, record)
                 if self._sign_up_units:
                     self._units.credit(account.account, self._sign_up_units, _REGISTRATION_BONUS)
                 for privilege in self._granted_privileges:
                     self._players.grant(caller.principal, privilege)
-        except NameTaken:
+        except NameTaken:  # since the look before the hash
             return _refusal(_NAME_TAKEN)
         except EmailTaken:
             return _refusal(_EMAIL_TAKEN)
-        except StorageError:
-            self._creations.add(address)  # as the password may have been hashed
-            raise
-        self._creations.add(address)
         self._new_accounts.add(caller.principal)
         _log.info(
             "account.created",
@@ -409,9 +433,9 @@ class AccountService(Service):
         return GetCountryListReply()
 
 
-def _form_problems(new: NewAccount) -> list[int]:
+def _form_problems(new: NewAccount, password: str) -> list[int]:
     found = name_problems(new.username) + email_problems(new.email)
-    return [_CODES[each] for each in found + password_problems(new.password, new.username)]
+    return [_CODES[each] for each in found + password_problems(password, new.username)]
 
 
 def _reported(account: Account, caller: Caller) -> UbiAccount:

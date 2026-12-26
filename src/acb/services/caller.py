@@ -34,6 +34,7 @@ class Caller:
     push: Callable[[ServerRequest], bool] = _no_connection
     player: OnlinePlayer | None = None  # its registration
     connection: int = 0  # its number in this run
+    closed: bool = False  # the connection is over, and nothing can be sent to it any more
     told_not_vouched: bool = False  # the log was told that `enforce` would refuse its calls
     _vouched_for: tuple[int, str] | None = field(default=None, init=False, repr=False)
     _who: Who | None = field(default=None, init=False, repr=False, compare=False)

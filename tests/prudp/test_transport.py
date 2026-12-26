@@ -1105,6 +1105,89 @@ def test_a_push_from_inside_closed_reaches_only_the_others() -> None:
     assert unseal(push) == b"call"
 
 
+# Replies that come later
+
+
+def test_a_reply_that_comes_later_is_resent_like_any_other() -> None:
+    server = Server()
+    connection = server.connect()
+    server.handler.reply = None
+    assert [is_ack(packet) for packet in server.give(data(2))] == [True]
+    assert [is_ack(packet) for packet in server.give(data(2))] == [True]  # which runs nothing
+    assert server.transport.reply(connection, b"later") is True
+    server.link.leave(server.now)
+    [reply] = server.link.take()
+    assert (reply.source, reply.dest, reply.session_id) == (SERVER, PLAYER, SESSION)
+    assert (reply.sequence, unseal(reply)) == (1, b"later")
+    for sequence in (2, 3):
+        server.now += 0.3
+        server.transport.tick(server.now)
+        server.link.leave(server.now)
+        [again] = server.link.take()
+        assert (again.sequence, unseal(again)) == (sequence, b"later")
+    server.give(ack(3))
+    server.tick_until(server.now + 5)
+    assert server.link.take() == []
+    assert len(server.handler.messages) == 1
+
+
+def test_a_long_reply_can_come_later() -> None:
+    server = Server()
+    connection = server.connect()
+    assert server.transport.reply(connection, bytes(2000)) is True
+    assert [packet.part for packet in server.link.take()] == [1, 2, 0]
+
+
+def test_a_reply_that_is_never_acknowledged_closes_the_connection() -> None:
+    server = Server()
+    server.transport.reply(server.connect(), b"later")
+    server.tick_until(server.now + 10)
+    assert server.handler.reasons == ["a reply was never acknowledged"]
+
+
+@pytest.mark.parametrize("state", ["closed", "restarted", "only a SYN", "stopped"])
+def test_no_reply_without_its_connection(state: str) -> None:
+    server = Server()
+    if state == "only a SYN":
+        server.give(syn())
+        [connection] = server.handler.opened_connections
+    else:
+        connection = server.connect()
+    if state == "closed":
+        server.give(plain(PacketType.DISCONNECT))
+    elif state == "restarted":
+        server.connect()  # at the same address, for the same player
+    elif state == "stopped":
+        server.transport.close()
+    assert server.transport.reply(connection, b"later") is False
+    server.tick_until(server.now + 1)
+    assert server.link.take() == []
+
+
+def test_no_reply_from_inside_the_end_of_its_connection() -> None:
+    server = Server()
+    connection = server.connect()
+    sent: list[bool] = []
+
+    def closed(connection: Connection, reason: str) -> None:
+        sent.append(server.transport.reply(connection, b"later"))
+
+    server.handler.closed = closed  # type: ignore[method-assign]
+    assert len(server.give(plain(PacketType.DISCONNECT))) == 1
+    assert sent == [False]
+    assert not server.transport._places.get(connection.address, connection.vport)
+
+
+def test_a_call_that_is_answered_later_counts_as_one() -> None:
+    server = Server()
+    connection = server.connect()
+    server.handler.reply = None
+    server.give(data(2))
+    assert not connection.has_called
+    server.transport.reply(connection, b"later")
+    assert connection.has_called
+
+
 # Datagrams
 
 

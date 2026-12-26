@@ -15,6 +15,7 @@ from xml.etree.ElementTree import Element, fromstring
 import pytest
 from http_client import ask
 from server_log import caught
+from ubi_accounts import make_account, sign_in
 
 from acb.formats.catalog import Catalog, CatalogAction, CatalogReward, load_catalog
 from acb.game import OverlayTokens, account_id
@@ -127,12 +128,11 @@ class Shop:
         new = NewAccount(
             username="testplayer1",
             email="player1@example.com",
-            password="invented1",
             country_code="ca",
             language="en",
             opt_in=True,
         )
-        account = self.database.accounts.create(new, self.principal).account
+        account = make_account(self.database.accounts, new, self.principal, "invented1").account
         self.database._connection.execute(
             "UPDATE accounts SET first_name = 'Zoé', last_name = 'O''Test & <Co>',"
             " quote = 'Nothing is \"true\"', timezone = '0' WHERE account = ?",
@@ -643,8 +643,8 @@ def editor(shop: Shop) -> Shop:
     """The same player on a server with `credential_edits`, and a second with an account."""
     shop.serve(CATALOG, credential_edits=True)
     second = shop.database.players.principal_for("testplayer2")
-    other = NewAccount("testplayer2", "player2@example.com", "invented2")
-    shop.database.accounts.create(other, second)
+    other = NewAccount("testplayer2", "player2@example.com")
+    make_account(shop.database.accounts, other, second, "invented2")
     return shop
 
 
@@ -653,7 +653,8 @@ def lock(shop: Shop) -> None:
 
 
 def signs_in(shop: Shop, password: str) -> bool:
-    return shop.database.accounts.sign_in("testplayer1", password, shop.principal) is not None
+    accounts = shop.database.accounts
+    return sign_in(accounts, "testplayer1", password, shop.principal) is not None
 
 
 @pytest.mark.parametrize(
@@ -965,7 +966,8 @@ def test_only_so_many_passwords_are_hashed_at_once(
     """From within one hash come the requests that would need another at the same time."""
     accounts, players = editor.database.accounts, editor.database.players
     third = players.principal_for("testplayer3")
-    accounts.create(NewAccount("testplayer3", "player3@example.com", "invented3"), third)
+    new = NewAccount("testplayer3", "player3@example.com")
+    make_account(accounts, new, third, "invented3")
     tokens = [
         editor.token,
         editor.tokens.give(2, players.principal_for("testplayer2")),
@@ -1069,7 +1071,7 @@ def test_an_edit_that_was_too_late_is_never_stored(shop: Shop) -> None:
 
 def test_a_change_of_the_password_signs_nobody_out(editor: Shop) -> None:
     second = editor.database.players.principal_for("testplayer2")
-    editor.database.accounts.sign_in("testplayer1", "invented1", second)
+    sign_in(editor.database.accounts, "testplayer1", "invented1", second)
     signed_in = editor.database.accounts.signed_in(1)
     assert len(signed_in) == 2
     assert editor.edit(Password="new1").body == DONE

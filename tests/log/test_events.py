@@ -38,7 +38,8 @@ NO_PRINCIPALS = """
     reply_size reward run_folder run_megabytes save_time score seconds secure_port segments sent
     sent_again sequence service session sign_in_screen sign_up_units signature size starting_xp
     statistic statistics status step still_waiting succeeded ticket_trust title titles token_label
-    told_address too_long total traffic_log type units unlocked value vport waits
+    told_address too_long total traffic_log type units unlocked value vport waited_ms
+    waits
 """
 EVENT_NAME = re.compile(r"[a-z]+(_[a-z]+)*\.[a-z]+(_[a-z]+)*")
 

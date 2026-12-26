@@ -5,6 +5,9 @@ server. This is an engineering guide, not a protocol reference — it assumes th
 already known (method ID, request layout, response layout) and covers only how this codebase wires
 that shape up. Establishing the shape in the first place is [`methodology.md`](methodology.md)'s job.
 
+**This page describes the Go server.** The one part about the Python server is
+[A handler that takes long](#a-handler-that-takes-long-python).
+
 Two real services are used throughout as the standard: [`SonyNP`](../internal/services/sonynp.go),
 the smallest complete example — which also carries the one method currently *named* before it is
 *handled* — and [`GameSession`](../internal/services/gamesession.go), which shows the pattern under
@@ -159,6 +162,32 @@ method-ID lookup and the `Names` map, not just the handler body. Build request b
 `qtypes.NewWriter()` the way the client would, the way `playerstats_test.go`'s `submit` helper does —
 including, where it matters, the "stack residue" fields a real client leaves uninitialised, so the
 test also proves the decoder ignores what it should.
+
+## A handler that takes long (Python)
+
+In the Python server all handlers, the connections and the database share one thread, the event loop. A handler that
+computes for half a second stops the game for everybody. It returns a `Later` instead of its reply
+(`src/acb/services/later.py`):
+
+```python
+@handles(LinkAccount)
+def link_account(self, request: LinkAccount, caller: Caller) -> Later[bool]:
+    ...
+    record = ...  # from the database, now
+    return Later(lambda: password_matches(password, record), then)
+```
+
+- **`work`** runs on another thread. It gets plain values and returns plain values. It touches neither the database, nor
+  the caller, nor anything else that the event loop changes, and it logs nothing.
+- **`then`** runs on the event loop with what `work` returned. It returns the reply, or raises what a handler may raise.
+  An exception in `work` counts as one in the handler.
+- **Between the two anything can happen.** `then` reads again what it relies on. The `Dispatcher` has checked that the
+  connection stands and belongs to the same player. If not, `then` is not called and nothing is sent.
+- **One work runs at a time,** and 16 wait. The next call gets what `if_storage_fails` has for it, so a service with a
+  `Later` needs an entry there if an error would do harm.
+- Whatever costs a thread needs a limit for each address, counted before the `Later` is returned.
+
+In a test, a `Dispatcher` without `run_later` does the work at once, and `answer` returns the reply as usual.
 
 ## Checklist
 

@@ -18,7 +18,7 @@ from acb.storage.connection import StorageError
 from acb.storage.database import Database, try_database
 from acb.storage.leaderboards import ChallengeRank, Leaderboards, Standing, board_columns
 from acb.storage.match_reports import MatchReport, MatchReports
-from acb.storage.passwords import hash_password, password_matches
+from acb.storage.passwords import hash_password, password_matches, record_of_nobody
 from acb.storage.players import FIRST_PRINCIPAL, Players
 from acb.storage.statistics import SinglePlayerValue, Statistics
 from acb.storage.units import LedgerEntry, OwnedReward, Purchase, Units
@@ -51,6 +51,7 @@ __all__ = [
     "name_problems",
     "password_matches",
     "password_problems",
+    "record_of_nobody",
     "spelling_key",
     "try_database",
 ]

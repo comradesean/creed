@@ -1,7 +1,7 @@
 """Passwords, of which only a salted hash is kept.
 
-One hash took 0.7 seconds on the PC this was made on, and the server stands still meanwhile. So
-whoever hashes for a client limits how often.
+One hash takes most of a second, in which other threads go on. So the server never hashes on the
+event loop's thread, and whoever hashes for a client limits how often.
 """
 
 import base64
@@ -20,7 +20,14 @@ def hash_password(password: str) -> str:
         raise ValueError("a password must not be empty")
     salt = secrets.token_bytes(_SALT)
     key = _derive(password, salt, _LOG_N, _R, _P, _KEY)
-    return f"{_KIND}${_LOG_N}${_R}${_P}${_base64(salt)}${_base64(key)}"
+    return _record(salt, key)
+
+
+def record_of_nobody() -> str:
+    """A record that no password is known for. To check one against it takes as long as with a new
+    record, but this makes no hash."""
+    salt, key = secrets.token_bytes(_SALT), secrets.token_bytes(_KEY)
+    return _record(salt, key)
 
 
 def password_matches(password: str, record: str) -> bool:
@@ -44,6 +51,10 @@ def password_matches(password: str, record: str) -> bool:
     except ValueError:
         return False
     return hmac.compare_digest(found, expected)
+
+
+def _record(salt: bytes, key: bytes) -> str:
+    return f"{_KIND}${_LOG_N}${_R}${_P}${_base64(salt)}${_base64(key)}"
 
 
 def _derive(password: str, salt: bytes, log_n: int, r: int, p: int, size: int) -> bytes:

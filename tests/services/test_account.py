@@ -43,7 +43,7 @@ from acb.rmc import (
 )
 from acb.services import Caller, Dispatcher, Session
 from acb.services.account import AccountService, NewAccounts, privacy_statement
-from acb.storage import StorageError
+from acb.storage import NewAccount, StorageError
 from acb.web import OnLoop, OverlayApi, WebRequest
 
 NOT_FOUND = 0x80090004
@@ -369,7 +369,7 @@ def test_a_sign_in_with_a_password_that_was_just_replaced(
         lobby.database._connection.execute("UPDATE accounts SET password = 'another'")
         return True
 
-    monkeypatch.setattr("acb.storage.accounts.password_matches", matches)
+    monkeypatch.setattr("acb.services.account.password_matches", matches)
     refused_once(lobby.guest)
     assert account_of(lobby.guest).exists is False
     assert caught(caplog, "account.sign_in_refused")
@@ -421,6 +421,74 @@ def test_after_five_correct_sign_ins_more_are_refused_without_hashing(
     assert len(caught(caplog, "account.too_many_attempts")) == 1
     clock.now += 1
     lobby.guest.ask(right, LinkAccountReply)
+
+
+@pytest.mark.parametrize("locked", [False, True])
+def test_an_unknown_login_is_hashed_too(lobby: Lobby, hashes: list[None], locked: bool) -> None:
+    """Otherwise the time of the refusal would tell which names exist. One hash each, also for
+    the first."""
+    create(lobby.host)
+    if locked:
+        lobby.database._connection.execute("UPDATE accounts SET password = NULL")
+    del hashes[:]
+    for number, login in enumerate(["testplayer1" if locked else "testplayer9"] * 2, 1):
+        assert lobby.guest.refusal(LinkAccount(login=login, password=PASSWORD)) == NOT_FOUND
+        assert len(hashes) == number
+
+
+def test_nobody_is_signed_in_by_the_record_of_nobody(
+    lobby: Lobby, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    create(lobby.host)
+    monkeypatch.setattr("acb.services.account.password_matches", lambda *_: True)
+    request = LinkAccount(login="testplayer9", password=PASSWORD)
+    assert lobby.guest.refusal(request) == NOT_FOUND
+    assert account_of(lobby.guest).exists is False
+
+
+def test_a_taken_name_or_address_costs_no_hash(lobby: Lobby, hashes: list[None]) -> None:
+    create(lobby.host)
+    del hashes[:]
+    assert create(lobby.guest) == [8]
+    assert create(lobby.guest, form("testplayer2")) == [10]
+    assert hashes == []
+
+
+@pytest.mark.parametrize(
+    ("other", "code"),
+    [(("TESTPLAYER1", "player3@example.com"), 8), (("testplayer3", EMAIL.upper()), 10)],
+)
+def test_what_is_taken_during_the_hash_is_told(
+    lobby: Lobby, monkeypatch: pytest.MonkeyPatch, other: tuple[str, str], code: int
+) -> None:
+    def hashing(password: str) -> str:
+        new = NewAccount(*other)
+        lobby.database.accounts.create(new, lobby.other.principal, "a record")
+        return "another record"
+
+    monkeypatch.setattr("acb.services.account.hash_password", hashing)
+    assert create(lobby.host) == [code]
+    assert len(lobby.database.accounts.all()) == 1
+    assert account_of(lobby.host).exists is False
+
+
+def test_every_new_account_counts_when_its_hash_begins(
+    lobby: Lobby, clock: Clock, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Or one address could have any number of hashes waiting."""
+
+    def no_memory(password: str) -> str:
+        raise MemoryError
+
+    with monkeypatch.context() as patch:
+        patch.setattr("acb.services.account.hash_password", no_memory)
+        for _ in range(5):
+            assert lobby.host.refusal(CreateAccount(account=form())) == DENIED
+    assert create(lobby.host) == [1]
+    assert len(caught(caplog, "call.unhandled")) == 5
+    assert len(caught(caplog, "account.too_many_attempts")) == 1
+    clock.now += 60
+    assert create(lobby.host) == []
 
 
 def test_every_sign_in_counts_whatever_came_of_it(lobby: Lobby, clock: Clock) -> None:
@@ -775,13 +843,21 @@ def test_no_event_shows_a_password_an_email_or_a_login(
     def no_database(*_: object) -> None:
         raise StorageError("disk I/O error")
 
-    for broken in fails, no_database:
+    before = "record_for", "username_taken", "email_taken", "of_player"
+    after = "link", "create"
+    for broken, methods in (
+        (fails, before),
+        (fails, after),
+        (no_database, before),
+        (no_database, after),
+    ):
         with monkeypatch.context() as patch:
-            for method in "sign_in", "create", "username_taken", "email_taken", "of_player":
+            for method in methods:
                 patch.setattr(lobby.database.accounts, method, broken)
+            clock.now += 60
             for request in (
                 LinkAccount(login=email, password=password),
-                CreateAccount(account=form("secretname2", email, password)),
+                CreateAccount(account=form("secretname2", f"2{email}", password)),
                 ValidateUsername(username=name),
                 ValidateEmail(email=email),
                 GetAccount(),

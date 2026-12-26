@@ -25,6 +25,7 @@ from acb.rmc import (
     is_error,
 )
 from acb.services.caller import Caller
+from acb.services.later import Later, RunLater
 from acb.storage import StorageError
 
 _log = EventLog("call")
@@ -61,7 +62,7 @@ _MOST_EVENTS = 200
 _MARK = "_acb_handles"
 _MOST_BODY = 512  # bytes of a body that the log gets
 
-type _Handler[T] = Callable[[Any, T, Caller], Reply]
+type _Handler[T] = Callable[[Any, T, Caller], Reply | Later[Any]]
 
 
 class CallRefused(Exception):
@@ -95,7 +96,7 @@ class Service:
     """A class whose methods marked with `handles` each answer one call.
 
     A handler gets the request and the caller. It returns the reply class of that very
-    request, or raises `CallRefused`.
+    request, or raises `CallRefused`. What takes long it returns as a `Later`.
     """
 
     #: What a call is answered with that cannot be read, where an error would do harm. It is
@@ -104,7 +105,8 @@ class Service:
     #: `Dispatcher` checks the entries.
     if_unreadable: ClassVar[Mapping[type[Request], Reply | CallRefused]] = {}
 
-    #: The same for a call whose handler raises `StorageError`, as the database cannot be used.
+    #: The same for a call whose handler raises `StorageError`, as the database cannot be used, or
+    #: returns a `Later` when there is no room for more work.
     if_storage_fails: ClassVar[Mapping[type[Request], Reply | CallRefused]] = {}
 
     #: The same for a call whose handler fails in a way that nobody expected.
@@ -221,11 +223,25 @@ class Dispatcher:
 
     With `Trust.ENFORCE`, that is so only for a `Caller.vouched`. Before that no handler runs but
     those of the sign-in and the registration. With `Trust.LOG` the log tells whom that would stop.
+
+    `run_later` takes the work of a `Later`. Without it, as in tests, that runs at once. `charge` is
+    told how long the event loop was busy with a reply that came later: the IP address, the seconds
+    and when that began, by `time.monotonic`.
     """
 
-    def __init__(self, services: Sequence[Service], *, trust: Trust = Trust.OFF) -> None:
+    def __init__(
+        self,
+        services: Sequence[Service],
+        *,
+        trust: Trust = Trust.OFF,
+        run_later: RunLater | None = None,
+        charge: Callable[[str, float, float], object] | None = None,
+    ) -> None:
         self._services = tuple(services)
-        self._handlers: dict[type, Callable[[Request, Caller], Reply]] = {}
+        self._run_later = run_later
+        self._charge = charge
+        self._pending: dict[_Call, None] = {}  # those whose reply comes later, the oldest first
+        self._handlers: dict[type, Callable[[Request, Caller], Reply | Later[Any]]] = {}
         self._if_unreadable: dict[type, bytes | CallRefused] = {}
         self._if_storage_fails: dict[type, bytes | CallRefused] = {}
         self._if_handler_fails: dict[type, bytes | CallRefused] = {}
@@ -255,7 +271,11 @@ class Dispatcher:
             service.tick(now)
 
     def close(self) -> None:
-        """Tells it at once, for a server that stops."""
+        """Tells it at once, for a server that stops. The calls that still wait for their work get
+        no reply."""
+        for call in self._pending:
+            self._log_dropped(call, "the server stopped")
+        self._pending.clear()
         self._not_vouched_events.close()
         self._events.close()
         for service in self._services:
@@ -266,11 +286,20 @@ class Dispatcher:
         it is made, as that takes most of the time that an unknown call costs."""
         return _log.enabled(level) and self._events.allows(caller.address[0], time.monotonic())
 
-    def _handler_for(self, request: type[Request]) -> Callable[[Request, Caller], Reply] | None:
+    def _handler_for(
+        self, request: type[Request]
+    ) -> Callable[[Request, Caller], Reply | Later[Any]] | None:
         return next((self._handlers[b] for b in request.__mro__ if b in self._handlers), None)
 
-    def answer(self, data: bytes, caller: Caller) -> bytes | None:
-        """The reply to one message, or None if there is nothing to say.
+    def answer(
+        self,
+        data: bytes,
+        caller: Caller,
+        send_later: Callable[[bytes], object] | None = None,
+    ) -> bytes | None:
+        """The reply to one message, or None if there is nothing to say, or not yet: then
+        `send_later` gets it, unless the caller is gone by then. Without `send_later` nothing comes
+        later.
 
         It never raises, as that would close the player's connection. Each message leaves
         exactly one event of the area "call", but for those that `enforce` refuses and those of an
@@ -315,21 +344,25 @@ class Dispatcher:
                     size=len(envelope.body),
                 )
             return None
-        call = _Call(envelope, caller, started)
+        call = _Call(envelope, caller, started, caller.who, caller.principal)
+        return self._guarded(call, lambda: self._run(call, send_later))
+
+    def _guarded(self, call: _Call, answer: Callable[[], bytes | None]) -> bytes | None:
+        """What `answer` returns, or the answer to what it raises."""
         try:
-            return self._run(call)
+            return answer()
         except CallRefused as refusal:
-            if refusal.logged and self._may_log(caller):
+            if refusal.logged and self._may_log(call.caller):
                 _log_refusal(call, refusal.code)
-            return _error(envelope, refusal.code)
+            return _error(call.envelope, refusal.code)
         except Exception as error:  # noqa: BLE001 - whatever a handler raises
-            if self._may_log(caller, logging.ERROR):
+            if self._may_log(call.caller, logging.ERROR):
                 _log_error(call, error)
             if call.kind in self._if_handler_fails:
-                return _instead(envelope, self._if_handler_fails[call.kind])
-            return _error(envelope, ACCESS_DENIED)
+                return _instead(call.envelope, self._if_handler_fails[call.kind])
+            return _error(call.envelope, ACCESS_DENIED)
 
-    def _run(self, call: _Call) -> bytes:
+    def _run(self, call: _Call, send_later: Callable[[bytes], object] | None) -> bytes | None:
         envelope, caller = call.envelope, call.caller
         build = caller.session.build
         calls = UNIDENTIFIED if build is None else build.calls
@@ -394,25 +427,115 @@ class Dispatcher:
         except DecodeError as error:
             return self._unreadable(call, kind, error)
         call.left_over = len(rest)
+        call.reply = calls.reply_to(kind)
+        return self._settle(call, kind, lambda: handler(request, caller), send_later)
+
+    def _settle(
+        self,
+        call: _Call,
+        kind: type[Request],
+        handle: Callable[[], Reply | Later[Any]],
+        send_later: Callable[[bytes], object] | None = None,
+    ) -> bytes | None:
+        """From what `handle` returns or raises to the reply. `None` if that comes later."""
         try:
-            reply = handler(request, caller)
+            reply = handle()
+            if isinstance(reply, Later) and (self._run_later is None or send_later is None):
+                reply = reply.then(reply.work())
         except CallUnreadable as error:
             return self._unreadable(call, kind, error)
         except StorageError as error:
-            log_storage_failed(kind.__name__, caller, error)
+            log_storage_failed(kind.__name__, call.caller, error)
             default = self._if_storage_fails.get(kind, CallRefused(ACCESS_DENIED))
             if isinstance(default, CallRefused):
                 raise CallRefused(default.code) from None
             self._log_answer(call, len(default))
-            return _reply(envelope, default)
-        expected = calls.reply_to(kind)
-        if type(reply) is not expected:
+            return _reply(call.envelope, default)
+        if isinstance(reply, Later):
+            assert self._run_later and send_later
+            return self._begin(call, kind, reply, self._run_later, send_later)
+        if type(reply) is not call.reply:
             raise TypeError(
-                f"{type(reply).__name__} is not the {expected.__name__} the client reads"
+                f"{type(reply).__name__} is not the {call.reply.__name__} the client reads"
             )
         answer = reply.encode()
         self._log_answer(call, len(answer))
-        return _reply(envelope, answer)
+        return _reply(call.envelope, answer)
+
+    def _begin(
+        self,
+        call: _Call,
+        kind: type[Request],
+        later: Later[Any],
+        run_later: RunLater,
+        send_later: Callable[[bytes], object],
+    ) -> bytes | None:
+        """Has the work done. Without room for it, the call is answered at once, as if the database
+        had failed."""
+        left = time.perf_counter()
+
+        def done(outcome: Callable[[], Any]) -> None:
+            if call not in self._pending:  # the server stops
+                return
+            del self._pending[call]
+            began, back = time.monotonic(), time.perf_counter()
+            call.waited = back - left
+            try:
+                answer = self._answer_later(call, kind, lambda: later.then(outcome()))
+                if answer is not None:
+                    send_later(answer)
+            finally:
+                if self._charge:
+                    self._charge(call.caller.address[0], time.perf_counter() - back, began)
+
+        self._pending[call] = None
+        if run_later(later.work, done):
+            return None
+        del self._pending[call]
+        if self._may_log(call.caller):
+            _log.warning(
+                "call.no_room",
+                "{call} is not answered as it should be, as too many wait for their work already",
+                who=call.who,
+                call=kind.__name__,
+                protocol=call.envelope.protocol,
+                method=call.envelope.method,
+                size=len(call.envelope.body),
+            )
+        default = self._if_storage_fails.get(kind, CallRefused(ACCESS_DENIED))
+        return _instead(call.envelope, default)
+
+    def _answer_later(
+        self, call: _Call, kind: type[Request], handle: Callable[[], Reply]
+    ) -> bytes | None:
+        """The reply after the work, or `None` if there is nobody any more to get it."""
+        caller = call.caller
+        if caller.closed:
+            self._log_dropped(call, "the connection is closed")
+            return None
+        if caller.principal != call.principal:
+            self._log_dropped(call, "signed in as another player since")
+            return None
+        # A registration that failed meanwhile has ended it.
+        is_open = caller.vouched or call.envelope.protocol in _ALWAYS_OPEN
+        if self._trust is Trust.ENFORCE and not is_open:
+            return self._not_vouched(call)
+        return self._guarded(call, lambda: self._settle(call, kind, handle))
+
+    def _log_dropped(self, call: _Call, reason: str) -> None:
+        if not self._may_log(call.caller, logging.INFO):
+            return
+        envelope = call.envelope
+        _log.info(
+            "call.dropped",
+            "{call} of {size} bytes gets no reply: {reason}",
+            who=call.who,
+            call=_name(call.kind, envelope),
+            protocol=envelope.protocol,
+            method=envelope.method,
+            size=len(envelope.body),
+            reason=reason,
+        )
 
     def _log_answer(self, call: _Call, reply_size: int) -> None:
         if not call.left_over:
@@ -453,15 +576,19 @@ class Dispatcher:
         return _instead(call.envelope, default)
 
 
-@dataclass
+@dataclass(eq=False)
 class _Call:
     """A call while it is answered, with what its event will tell."""
 
     envelope: RequestEnvelope
     caller: Caller
     started: float  # by `time.perf_counter`
+    who: Who  # who made it, and the principal of that player
+    principal: int
     kind: type[Request] | None = None  # until it is known
+    reply: type[Reply] = Reply  # the class that the client reads, once `kind` is known
     left_over: int = 0  # bytes that its class does not read
+    waited: float = 0.0  # seconds that its work took beside the event loop, or waited for it
 
 
 def _log_not_vouched_left_out(count: int) -> None:
@@ -505,6 +632,10 @@ def _milliseconds(call: _Call) -> float:
     return round((time.perf_counter() - call.started) * 1000, 3)
 
 
+def _waited_ms(call: _Call) -> float:
+    return round(call.waited * 1000, 3)
+
+
 def _log_left_over(call: _Call, reply_size: int) -> None:
     envelope = call.envelope
     milliseconds = _milliseconds(call)
@@ -521,6 +652,7 @@ def _log_left_over(call: _Call, reply_size: int) -> None:
         left_over=call.left_over,
         reply_size=reply_size,
         milliseconds=milliseconds,
+        waited_ms=_waited_ms(call),
         body=body,
         body_cut=body_cut,
     )
@@ -538,6 +670,7 @@ def _log_answered(call: _Call, reply_size: int) -> None:
         size=len(envelope.body),
         reply_size=reply_size,
         milliseconds=_milliseconds(call),
+        waited_ms=_waited_ms(call),
     )
 
 

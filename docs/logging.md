@@ -117,6 +117,7 @@ push the rest out of the file with that, sixteen kinds of events have a limit:
 - **Connections that find no place:** 5 `connection.no_place` in 10 seconds for each UDP port. They have a count
   of their own, so that damaged packets do not hide them.
 - **Calls:** 200 events of the area `call` in 10 seconds for each IP address, without those of the level DEBUG.
+  Those about calls that are answered later, after a hash, count here too.
   An unknown call is answered all the same.
 - **Warnings about connections:** 200 in 10 seconds for each IP address and UDP port, such as those about a
   ticket, and a `packet.unexpected` of an open connection.
@@ -290,8 +291,10 @@ A test compares this table with the code.
 | `port.socket_errors` | connection | INFO | `port`, `count` | So many errors of the socket of this UDP port, told at the stop. The usual one is a game that is gone |
 | `port.receiver_failed` | connection | ERROR | `port` | An error in the server while it took a datagram |
 | `port.recording_ended` | connection | ERROR | `port` | An error in the traffic recording. This UDP port records nothing more |
-| `call.answered` | call | DEBUG | `call`, `protocol`, `method`, `size`, `reply_size`, `milliseconds` | A call was answered. The sizes are in bytes |
-| `call.left_over` | call | WARNING | `call`, `protocol`, `method`, `size`, `left_over`, `reply_size`, `milliseconds`, `body`, `body_cut` | A call was answered, but had more bytes than we know of |
+| `call.answered` | call | DEBUG | `call`, `protocol`, `method`, `size`, `reply_size`, `milliseconds`, `waited_ms` | A call was answered. The sizes are in bytes. `milliseconds` is the whole time, and `waited_ms` the part of it in which the server did other things: the hash of a password is made beside them, one at a time. It is 0 for all other calls |
+| `call.left_over` | call | WARNING | `call`, `protocol`, `method`, `size`, `left_over`, `reply_size`, `milliseconds`, `waited_ms`, `body`, `body_cut` | A call was answered, but had more bytes than we know of |
+| `call.no_room` | call | WARNING | `call`, `protocol`, `method`, `size` | A call needs the hash of a password, but one is being made and 16 more wait already. It is answered at once, as if the database had failed: a sign-in to a Ubisoft account is refused, and a new account is not made |
+| `call.dropped` | call | INFO | `call`, `protocol`, `method`, `size`, `reason` | A call gets no reply and nothing was done for it, as the player was gone when the hash of the password was ready. `reason` says how: the connection is closed, it belongs to another player by now, or the server stopped. The event names who made the call |
 | `call.refused` | call | WARNING | `call`, `protocol`, `method`, `code`, `size`, `left_over`, `body`, `body_cut` | A call was answered with the error `code`. The last three only if bytes were left over |
 | `call.unhandled` | call | ERROR | `call`, `protocol`, `method`, `size`, `left_over`, `body`, `body_cut` | An error in the server while it answered a call. The game got an error, an empty list for `GetRewards` and `GetPrivileges`, or the usual answer for Project Legacy |
 | `call.unreadable` | call | WARNING | `call`, `protocol`, `method`, `size`, `reason`, `body`, `body_cut` | A known call whose contents cannot be read. `reason` is missing if the call can carry a secret |

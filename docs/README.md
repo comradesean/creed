@@ -18,7 +18,7 @@ called out.
 | [`play-now-lifecycle.md`](play-now-lifecycle.md) | PLAY NOW end to end: every decision from the menu press to a shared lobby, with the wire formats, the archive values that govern it and the observed timings. Self-contained |
 | [`matchmaking.md`](matchmaking.md) | What the *client* does around `SearchSessions`: how it picks a mode, how it widens a search that finds nothing, and what it does with a session that comes back |
 | [`leaderboards.md`](leaderboards.md) | PROGRESSION → RANKED LEADERBOARDS: the three `HermesPlayerStats` reads behind it, their request and reply layouts, what this server serves, and what is still unknown |
-| [`adding-a-handler.md`](adding-a-handler.md) | Turning a documented protocol above into a working Go handler in this server |
+| [`adding-a-handler.md`](adding-a-handler.md) | Turning a documented protocol above into a working Go handler in this server, and how a handler of the Python server does what takes long |
 | [`uplay.md`](uplay.md) | The rewards economy: the browser overlay's REST API and the game's RMC view of it |
 | [`uplay-package.md`](uplay-package.md) | How to make the files that the overlay downloads, and every edit made to its package |
 | [`accounts.md`](accounts.md) | Registration, password storage, the unit ledger progress hangs off, and how a player is identified: the Uplay session token, the RPCN ticket signature, and what each of them does and does not prove |

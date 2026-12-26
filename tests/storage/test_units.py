@@ -39,8 +39,8 @@ def units(database: Database) -> Units:
 def new_account(database: Database, number: int) -> int:
     name = f"testplayer{number}"
     player = database.players.principal_for(name)
-    new = NewAccount(username=name, email=f"player{number}@example.com", password="invented1")
-    return database.accounts.create(new, player).account
+    new = NewAccount(username=name, email=f"player{number}@example.com")
+    return database.accounts.create(new, player, "a record").account
 
 
 @pytest.fixture

@@ -7,7 +7,7 @@ import base64
 
 import pytest
 
-from acb.storage import hash_password, password_matches
+from acb.storage import hash_password, password_matches, record_of_nobody
 from acb.storage import passwords as module
 
 PASSWORD = " invented 1é "
@@ -55,6 +55,27 @@ def test_a_record_made_with_other_costs_still_matches(monkeypatch: pytest.Monkey
     monkeypatch.undo()
     matches = password_matches(PASSWORD, made)
     assert matches
+
+
+def test_the_record_of_nobody_costs_as_much_as_a_new_one(
+    record: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = record_of_nobody()
+    assert made.split("$")[:4] == record.split("$")[:4]
+    assert [len(each) for each in made.split("$")] == [len(each) for each in record.split("$")]
+    assert made != record_of_nobody()
+    hashed: list[tuple[object, ...]] = []
+    derive = module._derive
+
+    def counted(*values: object) -> bytes:
+        hashed.append(values[2:])
+        return derive(*values)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(module, "_derive", counted)
+    for each in made, record:
+        matches = password_matches("invented1", each)
+        assert not matches
+    assert hashed == [(14, 8, 5, 32)] * 2
 
 
 def test_an_empty_password_is_none(cheap: None) -> None:

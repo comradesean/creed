@@ -395,7 +395,7 @@ def test_the_first_binding_of_a_known_player_is_a_warning(
         value = SinglePlayerValue(1, 2, "", 0.0, 0, 0)
         database.statistics.record_single_player(principal, 1, [value])
     elif stored == "account":
-        database.accounts.create(NewAccount(NAME, EMAIL, "invented1"), principal)
+        database.accounts.create(NewAccount(NAME, EMAIL), principal, "a record")
     elif stored == "score":
         database.leaderboards.submit(principal, 3, 500, 0)
     elif stored == "match":
