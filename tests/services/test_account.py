@@ -1,5 +1,6 @@
 """Ubisoft accounts, as the console asks for them. Everything is invented."""
 
+import hashlib
 import logging
 import time
 from collections.abc import Callable, Iterator
@@ -436,6 +437,26 @@ def test_an_unknown_login_is_hashed_too(lobby: Lobby, hashes: list[None], locked
         assert len(hashes) == number
 
 
+def no_memory(*_: object, **__: object) -> bytes:
+    """In the place of `hashlib.scrypt`. OpenSSL tells it like this."""
+    raise ValueError("[common libcrypto routines] malloc failure")
+
+
+@pytest.mark.parametrize("login", ["testplayer1", "testplayer9"])
+def test_a_sign_in_without_memory_for_the_hash_is_not_told_as_a_wrong_password(
+    lobby: Lobby, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, login: str
+) -> None:
+    create(lobby.host)
+    request = LinkAccount(login=login, password=PASSWORD)
+    with monkeypatch.context() as patch:
+        patch.setattr(hashlib, "scrypt", no_memory)
+        assert lobby.guest.refusal(request) == DENIED
+    [event] = caught(caplog, "call.unhandled")
+    assert PASSWORD not in event.trace
+    assert caught(caplog, "account.sign_in_refused") == []
+    assert account_of(lobby.guest).exists is False
+
+
 def test_nobody_is_signed_in_by_the_record_of_nobody(
     lobby: Lobby, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -476,12 +497,8 @@ def test_every_new_account_counts_when_its_hash_begins(
     lobby: Lobby, clock: Clock, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Or one address could have any number of hashes waiting."""
-
-    def no_memory(password: str) -> str:
-        raise MemoryError
-
     with monkeypatch.context() as patch:
-        patch.setattr("acb.services.account.hash_password", no_memory)
+        patch.setattr(hashlib, "scrypt", no_memory)
         for _ in range(5):
             assert lobby.host.refusal(CreateAccount(account=form())) == DENIED
     assert create(lobby.host) == [1]

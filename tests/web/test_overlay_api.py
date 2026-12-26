@@ -1,6 +1,7 @@
 """What the overlay's web service answers, with the test in the place of the event loop."""
 
 import asyncio
+import hashlib
 import itertools
 import logging
 import threading
@@ -1011,12 +1012,12 @@ def test_a_failed_hash_gives_its_place_back(editor: Shop, monkeypatch: pytest.Mo
 def test_a_hash_without_memory_is_refused_with_a_body(
     editor: Shop, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    def fails(password: str) -> str:
-        raise MemoryError
+    def fails(*_: object, **__: object) -> bytes:
+        raise ValueError("[common libcrypto routines] malloc failure")  # as OpenSSL tells it
 
     before = editor.accounts()
     with monkeypatch.context() as patch:
-        patch.setattr("acb.web.overlay_api.hash_password", fails)
+        patch.setattr(hashlib, "scrypt", fails)
         answer = editor.edit(Password="new1", FirstName="A")
     assert answer == refusal("LspError", 503)
     assert answer.body

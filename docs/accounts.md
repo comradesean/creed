@@ -211,7 +211,8 @@ the account.
 ### Too many attempts
 
 One hash took 0.8 to 0.9 seconds on the PC this was made on. It is made beside the event loop, so the game goes
-on for all others ([below](#while-the-hash-is-made)), but only one at a time. So after 5 sign-ins within 60 seconds from one IP address, more are refused without hashing. It does not matter whether
+on for all others ([below](#while-the-hash-is-made)), but only one at a time. So after 5 sign-ins within 60
+seconds from one IP address, more are refused without hashing. It does not matter whether
 the 5 had the right password, as each may cost a hash. One that is refused in this way does not count
 itself. New accounts have a limit of their own, also
 5 in 60 seconds. A form that is refused, or a name that is taken, costs no hash and does not count. Everything that
@@ -229,6 +230,8 @@ that is ready. What it relies on is checked then, not before:
 - **The connection and its player.** If the player has left, or came back on a new connection, or signed in as somebody
   else, nothing is stored and nothing is sent. The log has `call.dropped`.
 - **The password.** If the account has another one by now, or is locked, the sign-in is refused.
+- **The memory.** A hash needs 16 MB. Without them the call gets an error and the log has `call.unhandled`: it says
+  nothing about the password, so there is no `account.sign_in_refused`.
 - **The name and the e-mail address** of a new account. If somebody else took one, the reply says so as usual.
 
 One hash is made at a time and 16 more can wait, so the last of them waits about 15 seconds. The next call is answered

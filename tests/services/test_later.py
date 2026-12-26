@@ -178,13 +178,14 @@ def test_only_the_time_on_the_loop_is_charged() -> None:
     desktop = Desktop()
     desktop.ask()
     assert desktop.charged == []  # that is for whoever asked
-    time.sleep(0.3)
-    before = time.monotonic()
+    time.sleep(0.05)
+    before, start = time.monotonic(), time.perf_counter()
     desktop.desk.waiting[0][1](lambda: "right")
+    taken = time.perf_counter() - start
     [(host, seconds, began)] = desktop.charged
     assert host == WHO[0]
     assert before <= began <= time.monotonic()
-    assert 0 < seconds < 0.3
+    assert 0 < seconds <= taken  # without what it waited before
 
 
 def test_who_left_gets_nothing_and_nothing_is_done(everything: pytest.LogCaptureFixture) -> None:

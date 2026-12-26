@@ -4,6 +4,8 @@ What is compared is never in an assertion that would print it.
 """
 
 import base64
+import hashlib
+import traceback
 
 import pytest
 
@@ -104,6 +106,57 @@ def test_an_empty_password_is_none(cheap: None) -> None:
 def test_nothing_matches_a_record_that_cannot_be_read(record: str) -> None:
     matches = password_matches("invented1", record)
     assert not matches
+
+
+@pytest.mark.parametrize(
+    "costs",
+    [
+        "40$8$5",  # 1000 TB
+        "20$8$1",  # 1 GB
+        "999999999999$8$5",
+        "14$999999999999$5",
+        "14$8$999999999999",
+        "4$1$9999999",  # little memory, but hours
+        "0$8$5",
+        "16$1$1",  # which scrypt does not allow
+        "4$8$0",
+        "4$8$-1",
+    ],
+)
+def test_a_record_with_impossible_costs_is_not_tried(
+    monkeypatch: pytest.MonkeyPatch, costs: str
+) -> None:
+    def never(*_: object, **__: object) -> bytes:
+        raise AssertionError("it was tried")
+
+    monkeypatch.setattr(hashlib, "scrypt", never)
+    matches = password_matches("invented1", f"scrypt${costs}$c2FsdA==$c2FsdA==")
+    assert not matches
+
+
+def test_a_record_of_a_common_higher_cost_is_tried(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(hashlib, "scrypt", lambda *_, **__: b"salt")
+    matches = password_matches("invented1", "scrypt$17$8$1$c2FsdA==$c2FsdA==")
+    assert matches
+
+
+def test_a_hash_without_memory_is_no_wrong_password(
+    record: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OpenSSL tells it as a `ValueError`, whose words are not relied on."""
+
+    def no_memory(*_: object, **__: object) -> bytes:
+        raise ValueError("whatever OpenSSL says")
+
+    monkeypatch.setattr(hashlib, "scrypt", no_memory)
+    salt = record.split("$")[4]
+    for hashing in (lambda: hash_password(PASSWORD), lambda: password_matches(PASSWORD, record)):
+        with pytest.raises(MemoryError) as raised:
+            hashing()
+        assert raised.value.__cause__ is raised.value.__context__ is None
+        text = "".join(traceback.format_exception(raised.value)) + repr(raised.value)
+        shown = [each for each in (PASSWORD, salt) if each in text]
+        assert len(shown) == 0
 
 
 def test_text_that_is_no_unicode_raises_nothing_that_quotes_it(cheap: None) -> None:
