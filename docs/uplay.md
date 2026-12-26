@@ -869,6 +869,21 @@ of the token's own player.
 player's network by different ones, and then the overlay would open without its player. HTTP is not encrypted, so
 whoever can read the traffic can use the token as that player until the game connection ends.
 
+### How many connections at once
+
+The Python server only. It answers at most 256 HTTP connections at once, and 32 of one IP address, for the online
+configuration and the overlay together. One overlay was seen to send up to 9 requests in a second, each answered in
+milliseconds. How many it opens at once is not known. 32 leaves 4 for each of 8 consoles behind one router.
+
+- A connection has its place from its start to its end, whether it sends a request or not. One that says nothing is
+  ended after 10 seconds. A download may take 5 minutes.
+- One more is closed at once, without an answer, and the log has `web.too_many` with its address. If the limit there is
+  32, only this address is refused, and all others go on. If it is 256, nobody gets the online configuration or the
+  overlay until a place is free. The game's own UDP ports have limits of their own and are not touched.
+- An overlay that is refused lacks a file or its menu. What the page then shows was not tried.
+- All who are sent the same file share one copy in memory. The files that were asked for last stay there, up to 8 MB. A
+  file that is replaced in the folder `content` is read anew at the next request.
+
 ## Storage
 
 Progress belongs to the Ubisoft account, not the console: `owned_rewards`, `done_actions` and
@@ -962,7 +977,7 @@ What the Python server does with a form:
 | 400 | `Uplay: EmailNotAvailable` | another account has the address |
 | 400 | `Uplay: NoPrivilege` | a new password or address without `credential_edits`, or for a locked account |
 | 403 | `Uplay: UbiAccountNotFound` | no valid token, no Ubisoft account, or another one since the form was sent |
-| 503 | `Uplay: LspError` | the server was too busy, too many passwords at once, or the database failed |
+| 503 | `Uplay: LspError` | the server was too busy, too many passwords at once, not enough memory for the hash, or the database failed |
 
 The page has messages of its own for `UseOfRestrictedWord`, `PasswordWrongFormat`, `PasswordWithinUsername` and
 `EmailNotAvailable`. For the others it should show its general one.

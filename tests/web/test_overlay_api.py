@@ -4,6 +4,7 @@ import asyncio
 import itertools
 import logging
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from dataclasses import replace
@@ -26,6 +27,7 @@ from acb.web import (
     Response,
     WebRequest,
     close_overlay_events,
+    tick_overlay_events,
 )
 from acb.web.on_loop import LoopBusy
 from acb.web.overlay_api import refusal
@@ -995,13 +997,31 @@ def test_only_so_many_passwords_are_hashed_at_once(
 
 def test_a_failed_hash_gives_its_place_back(editor: Shop, monkeypatch: pytest.MonkeyPatch) -> None:
     def fails(password: str) -> str:
-        raise MemoryError
+        raise RuntimeError
 
     with monkeypatch.context() as patch:
         patch.setattr("acb.web.overlay_api.hash_password", fails)
-        with pytest.raises(MemoryError):
+        with pytest.raises(RuntimeError):
             editor.edit(Password="new1")
     assert editor.edit(Password="new1").body == DONE
+
+
+def test_a_hash_without_memory_is_refused_with_a_body(
+    editor: Shop, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def fails(password: str) -> str:
+        raise MemoryError
+
+    before = editor.accounts()
+    with monkeypatch.context() as patch:
+        patch.setattr("acb.web.overlay_api.hash_password", fails)
+        answer = editor.edit(Password="new1", FirstName="A")
+    assert answer == refusal("LspError", 503)
+    assert answer.body
+    assert editor.accounts() == before
+    [event] = caught(caplog, "overlay.refused")
+    assert event.fields["reason"] == "not enough memory for the hash"
+    assert editor.edit(Password="new1").body == DONE  # its place is free again
 
 
 def test_hashing_does_not_hold_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1061,14 +1081,33 @@ def test_many_edits_leave_few_events_and_their_number(
 ) -> None:
     for number in range(22):
         editor.edit(FirstName=str(number), Email=f"player{number + 3}@example.com", Other="")
-    kinds = "overlay.credentials_changed", "overlay.fields_left_out", "overlay.profile_changed"
-    for kind in kinds:
-        assert len(caught(caplog, kind)) == 20
+    most = {
+        "overlay.credentials_changed": 5,  # for each account
+        "overlay.fields_left_out": 20,
+        "overlay.profile_changed": 20,
+    }
+    for kind, count in most.items():
+        assert len(caught(caplog, kind)) == count
     close_overlay_events()
     left_out = [dict(event.fields) for event in caught(caplog, "overlay.events_left_out")]
     assert sorted(left_out, key=lambda each: str(each["kind"])) == [
-        {"kind": kind, "count": 2} for kind in kinds
+        {"kind": kind, "count": 22 - count} for kind, count in most.items()
     ]
+
+
+def test_one_account_does_not_hide_the_change_of_another(
+    editor: Shop, caplog: pytest.LogCaptureFixture
+) -> None:
+    second = editor.database.players.principal_for("testplayer2")
+    other = editor.tokens.give(2, second)
+    for number in range(30):
+        assert editor.edit(Email=f"player{number + 3}@example.com").body == DONE
+    assert editor.edit(other, Email="player1@example.com").body == DONE
+    events = caught(caplog, "overlay.credentials_changed")
+    assert [event.fields["account"] for event in events] == [1] * 5 + [2]
+    tick_overlay_events(time.monotonic() + 11)
+    [event] = caught(caplog, "overlay.events_left_out")
+    assert dict(event.fields) == {"kind": "overlay.credentials_changed", "count": 25}
 
 
 # The other calls

@@ -1,8 +1,13 @@
 """The overlay's files, and what is refused on the way to them."""
 
 import logging
+import os
+import socket
+import threading
+import tracemalloc
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from http_client import ask
@@ -299,3 +304,178 @@ def test_missing_names_what_the_overlay_needs(
         put(folder, name)
     assert content.missing() == []
     assert caught(caplog) == []
+
+
+# One copy for all
+
+
+@pytest.fixture
+def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The names of the files that were opened."""
+    names: list[str] = []
+    original = Path.open
+
+    def recorded(self: Path, *arguments: Any, **options: Any) -> Any:
+        names.append(self.name)
+        return original(self, *arguments, **options)
+
+    monkeypatch.setattr(Path, "open", recorded)
+    return names
+
+
+def ask_for(content: ContentFolder, name: str) -> Response:
+    return content.answer(WebRequest("GET", BASE + name, {}))
+
+
+def test_slow_readers_share_one_copy(server: HttpListener, folder: Path) -> None:
+    large = 2_000_000
+    put(folder, "large.jpg", bytes(large))
+    answer = server._server.routes[BASE]
+    bodies: list[bytes] = []
+
+    def recorded(request: WebRequest) -> Response:
+        response = answer(request)
+        bodies.append(response.body)
+        return response
+
+    server._server.routes = {BASE: recorded}
+    clients = [socket.socket() for _ in range(32)]
+    tracemalloc.start()
+    try:
+        for client in clients:
+            client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            client.settimeout(5)
+            client.connect(("127.0.0.1", server.port))
+            client.sendall(f"GET {BASE}large.jpg HTTP/1.1\r\n\r\n".encode())
+        for client in clients:
+            assert client.recv(1000)
+        now, _ = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+        for client in clients:
+            client.close()
+    assert len(bodies) == 32
+    assert all(body is bodies[0] for body in bodies)
+    assert now < 3 * large  # with the first piece of each answer, which is 64 KB
+
+
+@pytest.mark.parametrize("size", [1000, 9_000_000])
+def test_who_asks_at_the_same_time_gets_one_copy(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, size: int
+) -> None:
+    """The first is still reading when the others come."""
+    put(folder, "one.jpg", bytes(size))
+    content = ContentFolder(folder)
+    begun, go_on = threading.Event(), threading.Event()
+    original = Path.open
+    opened: list[Path] = []
+
+    def slowly(self: Path, *arguments: Any, **options: Any) -> Any:
+        opened.append(self)
+        begun.set()
+        assert go_on.wait(10)
+        return original(self, *arguments, **options)
+
+    monkeypatch.setattr(Path, "open", slowly)
+    answers: list[Response] = []
+    threads = [
+        threading.Thread(target=lambda: answers.append(ask_for(content, "one.jpg")))
+        for _ in range(8)
+    ]
+    for thread in threads:
+        thread.start()
+    assert begun.wait(10)
+    go_on.set()
+    for thread in threads:
+        thread.join(10)
+    assert len(answers) == 8
+    assert all(each.body is answers[0].body for each in answers)
+    assert len(opened) == 1
+
+
+def test_a_replaced_file_is_read_anew(folder: Path, opened: list[str]) -> None:
+    content = ContentFolder(folder)
+    put(folder, "one.jpg", b"first")
+    os.utime(folder / "one.jpg", ns=(10**18, 10**18))
+    opened.clear()
+    first = ask_for(content, "one.jpg")
+    assert first.body == b"first"
+    assert ask_for(content, "one.jpg").body is first.body
+    assert opened == ["one.jpg"]
+    put(folder, "one.jpg", b"other")
+    os.utime(folder / "one.jpg", ns=(10**18, 10**18 + 1000))
+    assert ask_for(content, "one.jpg").body == b"other"
+    put(folder, "one.jpg", b"longer")
+    os.utime(folder / "one.jpg", ns=(10**18, 10**18 + 1000))
+    assert ask_for(content, "one.jpg").body == b"longer"
+    (folder / "one.jpg").unlink()
+    assert ask_for(content, "one.jpg").status == 404
+
+
+def test_a_file_that_changes_while_it_is_read_does_not_stay(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    put(folder, "one.jpg", b"first")
+    content = ContentFolder(folder)
+    original = Path.open
+
+    def replaced(self: Path, *arguments: Any, **options: Any) -> Any:
+        with original(self, "wb") as file:
+            file.write(b"the second")
+        return original(self, *arguments, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", replaced)
+        answer = ask_for(content, "one.jpg")
+    assert answer.body == b"the second"
+    assert not content._copies._kept
+    assert not content._copies._in_use
+
+
+def test_large_files_do_not_stay(folder: Path, opened: list[str]) -> None:
+    content = ContentFolder(folder)
+    put(folder, "large.jpg", bytes(9_000_000))
+    opened.clear()
+    answer = ask_for(content, "large.jpg")
+    assert len(answer.body) == 9_000_000
+    assert ask_for(content, "large.jpg").body is answer.body  # while somebody has it
+    assert opened == ["large.jpg"]
+    del answer
+    assert not content._copies._in_use
+    assert not content._copies._kept
+
+
+def test_only_the_last_8_mb_stay(folder: Path, opened: list[str]) -> None:
+    content = ContentFolder(folder)
+    for name in "abc":
+        put(folder, name, bytes(3_000_000))
+    opened.clear()
+    for name in "ab", "a", "c", "ac", "b":  # c takes the place of b, which was not asked for last
+        for each in name:
+            assert len(ask_for(content, each).body) == 3_000_000
+    assert opened == ["a", "b", "c", "b"]
+    assert sum(file.size for file in content._copies._kept) == 6_000_000
+
+
+def test_a_file_that_cannot_be_read_is_tried_again(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(self: Path, *arguments: Any, **options: Any) -> Any:
+        raise PermissionError
+
+    put(folder, "one.jpg")
+    content = ContentFolder(folder)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", fail)
+        assert ask_for(content, "one.jpg").status == 404
+    assert ask_for(content, "one.jpg").body == b"invented"
+
+
+def test_a_link_is_checked_although_there_is_a_copy(folder: Path) -> None:
+    content = ContentFolder(folder)
+    put(folder, "a/x")
+    link(folder / "b", folder / "a")
+    assert ask_for(content, "b/x").status == 200
+    (folder / "b").rmdir() if os.name == "nt" else (folder / "b").unlink()
+    link(folder / "b", folder.parent)
+    assert ask_for(content, "b/x").status == 400

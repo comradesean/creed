@@ -44,6 +44,11 @@ _PIECE = 64 * 1024
 # How much the system may take before the client does. On Linux it would grow to megabytes, and
 # then a slow client shows no progress for longer than the limit.
 _SEND_BUFFER = 64 * 1024
+# Each connection has a thread, and a slow client can hold it for minutes.
+_MOST_CONNECTIONS = 256  # at once
+# One overlay was seen to ask for 9 files in a second, each answered in milliseconds. This leaves
+# 4 at once for each of 8 consoles behind one router.
+_MOST_PER_ADDRESS = 32
 
 _END = re.compile(rb"\r?\n\r?\n")
 # A path is logged up to the first other character: a client may have escaped its `?`.
@@ -80,6 +85,8 @@ class Response:
     body: bytes = b""
     headers: Mapping[str, str] = field(default_factory=dict)
     note: str = ""  # for the log
+    #: Lives until the answer is sent, for who wants to know whether `body` is still in use.
+    held: object = field(default=None, repr=False, compare=False)
 
 
 #: Answers a request. It runs on the thread of that request. `LoopBusy` becomes a 503.
@@ -168,9 +175,36 @@ def _bind_exclusively(host: str, port: int) -> socket.socket:
     return bound
 
 
+class _Places:
+    """How many connections each IP address has open. One without any leaves nothing here."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._taken: dict[str, int] = {}
+
+    def __len__(self) -> int:
+        """The places that are taken."""
+        with self._lock:
+            return sum(self._taken.values())
+
+    def take(self, address: str) -> int:
+        """Takes a place and returns 0, or else the limit that forbids it."""
+        with self._lock:
+            if self._taken.get(address, 0) >= _MOST_PER_ADDRESS:
+                return _MOST_PER_ADDRESS
+            if sum(self._taken.values()) >= _MOST_CONNECTIONS:
+                return _MOST_CONNECTIONS
+            self._taken[address] = self._taken.get(address, 0) + 1
+            return 0
+
+    def give_back(self, address: str) -> None:
+        with self._lock:
+            self._taken[address] -= 1
+            if not self._taken[address]:
+                del self._taken[address]
+
+
 class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
-    # `server_close` waits only for threads that are not daemons.
-    daemon_threads = False
     request_queue_size = 32
     # Elsewhere it is what lets a restarted server have its port at once. On Windows it would let
     # two programs share the port.
@@ -179,6 +213,8 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
     def __init__(self, host: str, port: int, routes: Mapping[str, Route]) -> None:
         self.routes = routes
         self.stopping = False
+        self.places = _Places()
+        self._threads_of_requests: list[threading.Thread] = []
         self._events = Limit(_MOST_EVENTS, self._log_left_out)
         super().__init__((host, port), _RequestHandler)
 
@@ -198,12 +234,44 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
         ]
         return self.routes[max(found, key=len)] if found else None
 
+    def process_request(self, request: Any, client_address: Any) -> None:
+        """Gives the connection a thread, or closes it at once if it finds no place.
+
+        In place of the original, which keeps a thread that could not be started, and then fails
+        to wait for it at the stop.
+        """
+        limit = self.places.take(client_address[0])
+        if limit:
+            self._log_too_many(client_address, limit)  # before the client can act on it
+            # It sends the end and closes. Neither reads or waits for the client: what is left to
+            # do is up to the system, as nobody sets SO_LINGER.
+            self.shutdown_request(request)
+            return
+        try:
+            thread = threading.Thread(
+                target=self.process_request_thread, args=(request, client_address), daemon=False
+            )
+            thread.start()
+        except BaseException:
+            self.places.give_back(client_address[0])
+            raise  # to `handle_error`, and then the connection is closed
+        running = [each for each in self._threads_of_requests if each.is_alive()]
+        self._threads_of_requests = [*running, thread]
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.places.give_back(client_address[0])
+
     def service_actions(self) -> None:
         """Called by `serve_forever` after each wait."""
         self._events.tick(time.monotonic())
 
     def server_close(self) -> None:
-        super().server_close()  # waits for the requests
+        super().server_close()
+        for thread in self._threads_of_requests:
+            thread.join()
         self._events.close()
 
     def may_log(self, level: int) -> bool:
@@ -217,6 +285,15 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
                 "a request failed",
                 who=Who(address=address_text(*address)),
                 error=error,
+            )
+
+    def _log_too_many(self, address: tuple[str, int], limit: int) -> None:
+        if self.may_log(logging.WARNING):
+            _log.warning(
+                "web.too_many",
+                "closed at once, as {limit} connections are open already",
+                who=Who(address=address_text(*address)),
+                limit=limit,
             )
 
     def _log_left_out(self, count: int) -> None:

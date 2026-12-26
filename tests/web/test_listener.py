@@ -8,6 +8,7 @@ import threading
 import time
 import tracemalloc
 from collections.abc import Buffer, Callable, Iterator
+from contextlib import closing
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from types import SimpleNamespace
@@ -17,7 +18,8 @@ from http_client import ask, rest, send
 from server_log import caught
 
 from acb.log import Event, Who, label
-from acb.web import HttpListener, Response, WebRequest, listener
+from acb.web import PATH as CONFIG
+from acb.web import HttpListener, Response, WebRequest, listener, online_config_route
 
 PATH = "/page"
 BODY = b"the page"
@@ -776,3 +778,163 @@ def test_requests_whose_events_are_off_are_not_counted_as_left_out(
         assert ask(server, "/nothing")[0] == 404
     server.stop()
     assert not caplog.records
+
+
+# Places for connections
+
+
+def connect(server: HttpListener, address: str = "127.0.0.1") -> socket.socket:
+    """A client at `address` that says nothing."""
+    return socket.create_connection(
+        ("127.0.0.1", server.port), timeout=5, source_address=(address, 0)
+    )
+
+
+def is_refused(server: HttpListener, address: str = "127.0.0.1") -> bool:
+    """Whether a client that says nothing is closed. Only where the time limit is long."""
+    with connect(server, address) as client:
+        try:
+            return client.recv(1) == b""
+        except ConnectionError:
+            return True
+        except TimeoutError:
+            return False
+
+
+def wait_for_places(server: HttpListener, taken: int) -> None:
+    limit = time.monotonic() + 10
+    while len(server._server.places) != taken:
+        assert time.monotonic() < limit, f"{len(server._server.places)} places are taken"
+        time.sleep(0.001)
+
+
+@pytest.fixture
+def patient(server: HttpListener, monkeypatch: pytest.MonkeyPatch) -> HttpListener:
+    """Waits for a silent client longer than any test takes."""
+    monkeypatch.setattr(listener, "_TIME_LIMIT", 600.0)
+    return server
+
+
+def test_the_33rd_request_of_an_address_is_closed(
+    patient: HttpListener, caplog: pytest.LogCaptureFixture
+) -> None:
+    before = threading.active_count()
+    clients = [connect(patient) for _ in range(32)]
+    try:
+        for client in clients[:16]:  # the others say nothing at all
+            client.sendall(b"GET / ")
+        wait_for_places(patient, 32)
+        limit = time.monotonic() + 10
+        while threading.active_count() < before + 32:  # the last takes its place before it runs
+            assert time.monotonic() < limit
+            time.sleep(0.001)
+        threads = set(threading.enumerate())
+        assert is_refused(patient)
+        assert set(threading.enumerate()) == threads
+        assert len(patient._server.places) == 32
+        [event] = caught(caplog)
+        assert (event.name, dict(event.fields)) == ("web.too_many", {"limit": 32})
+        assert event.who is not None
+        assert event.who.address.startswith("127.0.0.1:")
+        for client in clients:
+            client.setblocking(False)
+            with pytest.raises(BlockingIOError):  # it is still served
+                client.recv(1)
+    finally:
+        for client in clients:
+            client.close()
+
+
+def test_another_address_is_still_served(patient: HttpListener) -> None:
+    patient._server.routes = {CONFIG: online_config_route(b"the settings")}
+    clients = [connect(patient) for _ in range(32)]
+    try:
+        wait_for_places(patient, 32)
+        with connect(patient, "127.0.0.2") as other:
+            other.sendall(f"GET {CONFIG} HTTP/1.1\r\n\r\n".encode())
+            assert rest(other).endswith(b"\r\n\r\nthe settings")
+    finally:
+        for client in clients:
+            client.close()
+
+
+def test_a_place_is_given_back(server: HttpListener, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(self: object) -> None:
+        raise RuntimeError("invented")
+
+    monkeypatch.setattr(listener, "_MOST_PER_ADDRESS", 1)
+    places = server._server.places
+    assert ask(server, PATH)[0] == 200
+    wait_for_places(server, 0)
+    assert ask(server, "/broken")[0] == 500
+    wait_for_places(server, 0)
+    with connect(server):  # which hangs up
+        wait_for_places(server, 1)
+    wait_for_places(server, 0)
+    with monkeypatch.context() as patch:
+        patch.setattr(listener, "_TIME_LIMIT", 0.05)
+        assert send(server) == b""
+        wait_for_places(server, 0)
+    with monkeypatch.context() as patch:
+        patch.setattr(listener._RequestHandler, "handle", fail)
+        assert send(server) == b""
+        wait_for_places(server, 0)
+    assert ask(server, PATH)[0] == 200
+    wait_for_places(server, 0)
+    assert not places._taken  # nor does the address leave anything
+
+
+def test_all_places_are_taken(
+    patient: HttpListener, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(listener, "_MOST_CONNECTIONS", 4)
+    clients = [connect(patient, f"127.0.0.{number}") for number in range(2, 6)]
+    try:
+        wait_for_places(patient, 4)
+        assert is_refused(patient, "127.0.0.6")
+        assert len(patient._server.places._taken) == 4  # not the refused address
+        [event] = caught(caplog)
+        assert (event.name, event.fields["limit"]) == ("web.too_many", 4)
+        clients[0].close()
+        wait_for_places(patient, 3)
+        assert ask(patient, PATH)[2] == BODY
+    finally:
+        for client in clients:
+            client.close()
+
+
+def test_a_connection_without_a_thread_is_closed(
+    server: HttpListener, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def refuse(self: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", refuse)
+        for _ in range(3):
+            assert send(server) == b""
+    wait_for_places(server, 0)
+    assert not server._server.places._taken
+    assert [event.name for event in caught(caplog)] == ["web.request_failed"] * 3
+    assert ask(server, PATH)[2] == BODY
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", refuse)
+        assert send(server) == b""
+    server.stop()  # does not wait for the thread that never was
+
+
+def test_a_flood_of_refused_connections_stays_within_the_limit_of_the_log(
+    server: HttpListener, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The time stands still, so that neither a client nor the count of the events is at its end.
+    monkeypatch.setattr(listener, "time", SimpleNamespace(monotonic=lambda: 1000.0))
+    monkeypatch.setattr(listener, "_MOST_PER_ADDRESS", 1)
+    with closing(connect(server)):
+        wait_for_places(server, 1)
+        for _ in range(150):
+            assert is_refused(server)
+    wait_for_places(server, 0)
+    server.stop()
+    *refused, left_out = caught(caplog)
+    assert [event.name for event in refused] == ["web.too_many"] * 100
+    assert (left_out.name, left_out.fields["count"]) == ("web.events_left_out", 50)

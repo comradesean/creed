@@ -8,8 +8,11 @@ system.
 import os
 import re
 import stat
+import threading
 from collections.abc import Iterable
 from pathlib import Path
+from typing import NamedTuple
+from weakref import WeakValueDictionary
 
 from acb.formats.plain_name import is_plain_name
 from acb.web.listener import Response, WebRequest
@@ -40,6 +43,78 @@ _TYPES = {
 }
 _OTHER_TYPE = "application/octet-stream"
 _SIZE_LIMIT = 64 * 1024 * 1024
+# The copies that stay after they were sent, all together.
+_KEPT_LIMIT = 8 * 1024 * 1024
+
+
+class _File(NamedTuple):
+    """A file as it was found. One that the owner replaces is another."""
+
+    path: Path
+    size: int
+    mtime_ns: int
+
+
+class _Copy:
+    """The bytes of a file, or `None` until they are read."""
+
+    def __init__(self) -> None:
+        self.reading = threading.Lock()
+        self.data: bytes | None = None
+
+
+class _Copies:
+    """One copy of each file for all who are sent it, and for a while after."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()  # not held while a file is read
+        # A copy is in here for as long as somebody has it, however large it is.
+        self._in_use: WeakValueDictionary[_File, _Copy] = WeakValueDictionary()
+        self._kept: dict[_File, _Copy] = {}  # the last that was asked for is the last
+
+    def get(self, file: _File) -> _Copy:
+        """Without `data` if the file cannot be read. Who comes while another reads it waits."""
+        with self._lock:
+            copy = self._in_use.get(file)
+            if copy is None:
+                copy = self._in_use[file] = _Copy()
+        with copy.reading:
+            if copy.data is None:
+                copy.data, unchanged = _load(file)
+                if not unchanged:
+                    self._forget(file, copy)
+        self._keep(file, copy)
+        return copy
+
+    def _forget(self, file: _File, copy: _Copy) -> None:
+        with self._lock:
+            if self._in_use.get(file) is copy:
+                del self._in_use[file]
+
+    def _keep(self, file: _File, copy: _Copy) -> None:
+        with self._lock:
+            if file.size > _KEPT_LIMIT or self._in_use.get(file) is not copy:
+                return
+            self._kept.pop(file, None)
+            self._kept[file] = copy
+            while sum(each.size for each in self._kept) > _KEPT_LIMIT:
+                del self._kept[next(iter(self._kept))]
+
+
+def _load(file: _File) -> tuple[bytes | None, bool]:
+    """What is in the file, and whether it is still the one that was found."""
+    try:
+        with file.path.open("rb") as opened:
+            data = opened.read(file.size + 1)  # room for the whole limit would take 64 MB
+            if len(data) > file.size:  # it has grown
+                data += opened.read(_SIZE_LIMIT + 1 - len(data))
+            status = os.fstat(opened.fileno())
+    except OSError:
+        return None, False
+    if len(data) > _SIZE_LIMIT:
+        return None, False
+    found = _File(file.path, status.st_size, status.st_mtime_ns)
+    return data, found == file and len(data) == file.size
 
 
 class ContentFolder:
@@ -47,6 +122,7 @@ class ContentFolder:
 
     def __init__(self, folder: Path) -> None:
         self._folder = folder
+        self._copies = _Copies()
 
     def answer(self, request: WebRequest) -> Response:
         # First, so that a purchase, which is a POST, is told as well.
@@ -57,17 +133,17 @@ class ContentFolder:
             return Response(405, headers={"Allow": "GET"})
         name = request.path.removeprefix(_PREFIX)
         try:
-            data = self._read(name)
-            if data is None and _TEXTS.fullmatch(name):
+            copy = self._read(name)
+            if copy is None and _TEXTS.fullmatch(name):
                 name = _ENGLISH
-                data = self._read(name)
+                copy = self._read(name)
         except ValueError:
             return Response(400)
-        if data is None:
+        if copy is None or copy.data is None:
             log_missing_file(name, expected=name.endswith(_FILM) or name in _LOST)
             return Response(404)
         content_type = _TYPES.get(os.path.splitext(name)[1].lower(), _OTHER_TYPE)
-        return Response(200, data, {"Content-Type": content_type})
+        return Response(200, copy.data, {"Content-Type": content_type}, held=copy)
 
     def missing(self, images: Iterable[str] = ()) -> list[str]:
         """What the overlay cannot do without and would not get, with `images` among it."""
@@ -79,20 +155,16 @@ class ContentFolder:
         except ValueError:
             return False
 
-    def _read(self, name: str) -> bytes | None:
+    def _read(self, name: str) -> _Copy | None:
         """`None` for a file that is not there or cannot be used. Raises like `_find`."""
-        path = self._find(name)
-        if path is None:
+        file = self._find(name)
+        if file is None:
             return None
-        try:
-            with path.open("rb") as file:
-                data = file.read(_SIZE_LIMIT + 1)  # it may have grown
-        except OSError:
-            return None
-        return data if len(data) <= _SIZE_LIMIT else None
+        copy = self._copies.get(file)
+        return None if copy.data is None else copy
 
-    def _find(self, name: str) -> Path | None:
-        """Where the file is, or `None` without one of a size that can be served.
+    def _find(self, name: str) -> _File | None:
+        """The file, or `None` without one of a size that can be served.
 
         Raises `ValueError` for a name that is refused.
         """
@@ -108,4 +180,4 @@ class ContentFolder:
             raise ValueError("a link out of the folder")
         if not stat.S_ISREG(status.st_mode) or status.st_size > _SIZE_LIMIT:
             return None
-        return path
+        return _File(path, status.st_size, status.st_mtime_ns)

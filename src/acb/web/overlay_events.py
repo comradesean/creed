@@ -2,18 +2,20 @@
 
 import logging
 import re
+import threading
 import time
 from collections.abc import Sequence
 from functools import partial
 
 from acb.formats.catalog import CatalogReward
-from acb.log import EventLog, Limit, label
+from acb.log import EventLog, Limit, LimitByAddress, label
 from acb.storage import StorageError
 from acb.web.listener import WebRequest
 
 # In 10 seconds, as anybody can cause them.
 _MOST_EVENTS = 20
 _MOST_FAILURES = 5
+_MOST_CREDENTIALS = 5  # for each account
 # A name in the log ends at the first other character: a client may have escaped a `?`.
 _PLAIN_NAME = re.compile(r"[\w./-]{0,100}", re.ASCII)
 _PLAIN_FIELD = re.compile(r"[\w.-]{0,40}", re.ASCII)
@@ -29,6 +31,10 @@ def _log_left_out(kind: str, count: int) -> None:
         kind=kind,
         count=count,
     )
+
+
+def _log_credentials_left_out(account: str, count: int) -> None:
+    _log_left_out("overlay.credentials_changed", count)
 
 
 def _log_expected_left_out(count: int) -> None:
@@ -50,7 +56,6 @@ _expected_missing = Limit(_MOST_EVENTS, _log_expected_left_out)
 _purchases = Limit(_MOST_EVENTS, partial(_log_left_out, "overlay.reward_bought"))
 _refusals = Limit(_MOST_EVENTS, partial(_log_left_out, "overlay.refused"))
 _profiles = Limit(_MOST_EVENTS, partial(_log_left_out, "overlay.profile_changed"))
-_credentials = Limit(_MOST_EVENTS, partial(_log_left_out, "overlay.credentials_changed"))
 _fields = Limit(_MOST_EVENTS, partial(_log_left_out, "overlay.fields_left_out"))
 _LIMITS = (
     _menus,
@@ -61,9 +66,17 @@ _LIMITS = (
     _purchases,
     _refusals,
     _profiles,
-    _credentials,
     _fields,
 )
+# By the number of the account, and none for all together: who takes over an account must not be
+# able to hide it behind the changes of others.
+_credentials = LimitByAddress(_MOST_CREDENTIALS, _log_credentials_left_out)
+_credentials_lock = threading.Lock()  # as each request has its own thread
+
+
+def _may_log_credentials(account: int) -> bool:
+    with _credentials_lock:
+        return _credentials.allows(str(account), time.monotonic())
 
 
 def log_opened(request: WebRequest, principal: int, reason: str) -> None:
@@ -131,7 +144,7 @@ def log_profile_changed(request: WebRequest, fields: Sequence[str], account: int
 
 
 def log_credentials_changed(request: WebRequest, fields: Sequence[str], account: int) -> None:
-    if _log.enabled(logging.WARNING) and _credentials.allows(time.monotonic()):
+    if _log.enabled(logging.WARNING) and _may_log_credentials(account):
         _log.warning(
             "overlay.credentials_changed",
             "a Uplay overlay with the token {token_label} changed what the Ubisoft account "
@@ -183,9 +196,13 @@ def tick_overlay_events(now: float) -> None:
     """Tells how many events were not logged, when their time is over."""
     for limit in _LIMITS:
         limit.tick(now)
+    with _credentials_lock:
+        _credentials.tick(now)
 
 
 def close_overlay_events() -> None:
     """Tells it at once, for a server that stops. The next one begins anew."""
     for limit in _LIMITS:
         limit.close()
+    with _credentials_lock:
+        _credentials.close()

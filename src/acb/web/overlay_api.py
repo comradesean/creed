@@ -270,6 +270,8 @@ class OverlayApi:
             self._hashing.add(account)
         try:
             return hash_password(password)
+        except MemoryError:
+            raise _Refused("LspError", 503, "not enough memory for the hash") from None
         finally:
             with self._hashing_lock:
                 self._hashing.remove(account)

@@ -127,7 +127,8 @@ push the rest out of the file with that, sixteen kinds of events have a limit:
 - **Addresses that keep the server too busy:** one `port.address_over_budget` and one
   `port.address_over_share` in 60 seconds for each IP address, and 5 in 10 seconds of both and of all
   addresses together.
-- **HTTP requests:** 100 events in 10 seconds, of all `web.*` together.
+- **HTTP requests:** 100 events in 10 seconds, of all `web.*` together. A connection that is closed because too many
+  are open leaves one `web.too_many` and no other.
 - **Failures of the database:** one `server.storage_failed` in 10 seconds for each kind of call, and
   for each player one `statistics.not_stored` and one `statistics.challenge_not_stored`. At most 1,000 players are
   known at a time for each of the two, and all others share one limit.
@@ -148,11 +149,11 @@ push the rest out of the file with that, sixteen kinds of events have a limit:
 - **Statistics that find no place:** 5 `statistics.no_place` in 60 seconds for each IP address, and 5 more
   for the scores of challenges.
 - **Tokens of the Uplay overlay:** 20 `overlay.token_given` in 10 seconds, of all connections together.
-- **Web requests of the Uplay overlay:** in 10 seconds 20 `overlay.opened`, 20 `overlay.unknown_call`, 5
-  `overlay.storage_failed`, 20 `overlay.content_missing`, 20 `overlay.reward_bought`, 20 `overlay.refused`,
-  20 `overlay.profile_changed`, 20 `overlay.credentials_changed` and 20 `overlay.fields_left_out`. Each has
+- **Web requests of the Uplay overlay:** in 10 seconds 5 `overlay.credentials_changed` for each account,
+  20 `overlay.opened`, 20 `overlay.unknown_call`, 5 `overlay.storage_failed`, 20 `overlay.content_missing`,
+  20 `overlay.reward_bought`, 20 `overlay.refused`, 20 `overlay.profile_changed` and 20 `overlay.fields_left_out`. Each has
   its own count, so that none hides another. The `overlay.content_missing` of the level DEBUG are counted
-  apart from the warnings.
+  apart from the warnings. At most 1,000 accounts are known at a time, and all others share one limit.
 
 Of all but the Ubisoft accounts and the new players the rest is counted. When the time is over, or at the stop, `port.events_left_out`,
 `connection.events_left_out`, `connection.no_place_left_out`, `call.events_left_out`,
@@ -253,6 +254,7 @@ A test compares this table with the code.
 | `web.request` | web | INFO | `method`, `path`, `status`, `token_label`, `note` | An HTTP request was answered. The path is without its query. `token_label` stands for the token that the Uplay overlay sent, as in `overlay.token_given`, or is `-` without one. The status 503 means that the server was too busy, or was stopping, and did nothing. `note` names the program that asked, if that is known |
 | `web.answer_cut_off` | web | INFO | `method`, `path`, `status`, `token_label`, `sent`, `size` | It stands in the place of `web.request` for an answer that did not go out whole: the client hung up, took nothing for 10 seconds or was not done after 5 minutes, or the server stopped. The request was answered with `status` all the same: 200 means that it was carried out, and 4xx or 503 that nothing was done. Of the `size` bytes, with the head, the system took `sent`, and the client may have got fewer |
 | `web.too_slow` | web | INFO | none | A client did not send its whole request in time |
+| `web.too_many` | web | WARNING | `limit` | A connection was closed at once and got no answer, as too many are open: `limit` is 32 if this IP address has as many, and 256 if all together have. An open connection counts even if its client says nothing. One overlay needs few of them for milliseconds each, so this is a client that is slow or means harm. See [how many connections at once](uplay.md#how-many-connections-at-once) |
 | `web.hung_up` | web | DEBUG | none | A client was gone before its request was read |
 | `web.request_failed` | web | ERROR | none | An error in the server while it answered a request |
 | `web.events_left_out` | web | WARNING | `port`, `count` | So many more events about requests came within 10 seconds and were not logged |
@@ -349,7 +351,7 @@ A test compares this table with the code.
 | `overlay.token_given` | overlay | INFO | `token_label` | The Uplay overlay asked for its token over its game connection and got one, which is valid until this connection ends, asks again, signs in as another player or is no longer vouched for. `token_label` is the start of its SHA-256, never the token itself. The `web.request` of this overlay have the same |
 | `overlay.opened` | overlay | INFO | `token_label`, `player_known`, `reason` | A Uplay overlay asked for its menu, which is all that it shows, and got it. `player_known` is false for a menu without a player, and `reason` tells why: no valid token of this player (it is missing or has ended, or the request named another player), the database failed, or the server was too busy. For a known player `reason` tells whether they have a Ubisoft account. Without one the menu has only their number. `overlay.token_given` with the same `token_label` tells who it is |
 | `overlay.reward_bought` | overlay | INFO | `token_label`, `reward`, `price`, `balance`, `account` | A player bought a reward in the Uplay overlay. `reward` is its code, `price` what it cost, and `balance` what the Ubisoft account `account` has left. A repeated purchase costs nothing and has only its `web.request` |
-| `overlay.refused` | overlay | INFO | `token_label`, `call`, `reason` | A web request of a Uplay overlay was understood but not done. `call` is `BuyReward`, `History`, `Profile` or `UserInfos`. `reason` tells why: no valid token of this player, no Ubisoft account or another one than before, too few units, an unknown reward, another platform, a body or a value that is not what the overlay sends, a new password or e-mail address that is against the rules, taken or not allowed (`uplay.credential_edits` is false, or the account is locked), too many new passwords at once, or a server that was too busy or was stopping. A failure of the database is `overlay.storage_failed` |
+| `overlay.refused` | overlay | INFO | `token_label`, `call`, `reason` | A web request of a Uplay overlay was understood but not done. `call` is `BuyReward`, `History`, `Profile` or `UserInfos`. `reason` tells why: no valid token of this player, no Ubisoft account or another one than before, too few units, an unknown reward, another platform, a body or a value that is not what the overlay sends, a new password or e-mail address that is against the rules, taken or not allowed (`uplay.credential_edits` is false, or the account is locked), too many new passwords at once, not enough memory for the hash of a new password, or a server that was too busy or was stopping. A failure of the database is `overlay.storage_failed` |
 | `overlay.profile_changed` | overlay | INFO | `token_label`, `fields`, `account` | A player changed the profile of the Ubisoft account `account` in the Uplay overlay. `fields` has only the names of what changed, never a value |
 | `overlay.credentials_changed` | overlay | WARNING | `token_label`, `fields`, `account` | A player changed the `password` or the `email` of the Ubisoft account `account` in the Uplay overlay, which `uplay.credential_edits` allows. If it was not the owner of the account, `overlay.token_given` with the same `token_label` tells who |
 | `overlay.fields_left_out` | overlay | WARNING | `token_label`, `fields`, `count`, `account` | An edit of the profile had `count` fields that the server does not know or whose value it could not read. They were not stored, all else was. `fields` has the names of the first 10, each up to the first character that none of the overlay's names has, and at most 40 characters |
