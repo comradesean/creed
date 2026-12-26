@@ -26,6 +26,11 @@ _BUFFER = 65535  # the largest datagram, so that none is cut off or an error
 _MAX_ERRORS = 100  # in a row, before the receiver pauses
 _PAUSE = 0.05  # seconds between two tries from then on
 
+# So many answers to who has no connection may wait. Anybody can cause any number: in a flood of SYN
+# packets up to 42,000 waited, and the replies to players behind them. Who gets none asks again.
+_MOST_LAST = 512
+_LAST_AT_ONCE = 16  # of them, before the rest is looked at again
+
 _log = EventLog("connection")
 
 
@@ -63,6 +68,7 @@ class UdpPort:
         self._closing = False
         self._urgent: deque[tuple[Address, bytes, Outgoing | None]] = deque()
         self._paced: dict[Address, deque[tuple[VPort, bytes, Outgoing]]] = {}
+        self._last: deque[tuple[Address, bytes]] = deque()
 
     def start(self, deliver: Callable[[bytes, Address], None]) -> None:
         """Start both threads. `deliver` is called on the receiver thread."""
@@ -86,6 +92,7 @@ class UdpPort:
             self._closing = True
             self._urgent.clear()
             self._paced.clear()
+            self._last.clear()
             self._changed.notify()
         self._closed.set()
         if self._sender:
@@ -109,6 +116,12 @@ class UdpPort:
         with self._changed:
             if not self._closing:
                 self._urgent.append((address, data, packet))
+                self._changed.notify()
+
+    def send_last(self, address: Address, data: bytes) -> None:
+        with self._changed:
+            if len(self._last) < _MOST_LAST and not self._closing:
+                self._last.append((address, data))
                 self._changed.notify()
 
     def send_paced(
@@ -161,7 +174,7 @@ class UdpPort:
     def _send_queued(self) -> None:
         while True:
             with self._changed:
-                while not (self._urgent or self._paced or self._closing):
+                while not (self._urgent or self._paced or self._last or self._closing):
                     self._changed.wait()
                 if self._closing:
                     return
@@ -173,6 +186,8 @@ class UdpPort:
                     batch.append((address, data, packet))
                     if not waiting:
                         del self._paced[address]
+                for _ in range(min(len(self._last), _LAST_AT_ONCE)):
+                    batch.append((*self._last.popleft(), None))
             for address, data, outgoing in batch:
                 self._transmit(address, data, outgoing)
             if paced:

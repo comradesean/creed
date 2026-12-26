@@ -114,8 +114,8 @@ Whoever reaches the server's ports can make it log something, also without signi
 push the rest out of the file with that, sixteen kinds of events have a limit:
 
 - **Packets of no open connection:** 20 events in 10 seconds for each UDP port. They are `datagram.*`,
-  `packet.*` and `connection.not_open`. One that is damaged or cannot be read counts here too, whoever sent
-  it. A `packet.unexpected` of an open connection does not.
+  `packet.*`, `connection.not_open` and `connection.without_offer`. One that is damaged or cannot be read counts
+  here too, whoever sent it. A `packet.unexpected` of an open connection does not.
 - **Connections that find no place:** 5 `connection.no_place` in 10 seconds for each UDP port. They have a count
   of their own, so that damaged packets do not hide them.
 - **Calls:** 200 events of the area `call` in 10 seconds for each IP address, without those of the level DEBUG.
@@ -331,8 +331,8 @@ A test compares this table with the code.
 | `server.runs_not_listed` | server | WARNING | `kind` | The folder of the runs could not be read, so nothing was deleted |
 | `server.step_failed` | server | ERROR | `step` | An error in the server while it did `step`. It goes on |
 | `server.loop_error` | server | ERROR | none | An error in the server that nothing else caught. It goes on |
-| `server.datagrams_waiting` | server | WARNING | `port`, `count` | The server cannot keep up: so many datagrams wait on this UDP port, and more are dropped. Told once |
-| `server.datagrams_dropped` | server | WARNING | `port`, `count` | How many this UDP port dropped because too many waited for the server already, in all or of their address, told at the stop. Those of an address that is over its budget are not among them |
+| `server.datagrams_waiting` | server | WARNING | `port`, `count` | The server cannot keep up: so many datagrams wait on this UDP port, and more are dropped. With 256 only those of addresses without a connection are dropped, with 4,096 all. Told once |
+| `server.datagrams_dropped` | server | WARNING | `port`, `count` | How many this UDP port dropped because too many waited for the server already, in all or of their address, told at the stop. In a flood most are of addresses without a connection. Those of an address that is over its budget are not among them |
 | `traffic.stopped` | server | WARNING | `reason` | The traffic recording could not be written and ends here |
 | `log.dropped` | server | WARNING | `count` | So many events are missing here, as too many waited to be written |
 | `log.missed` | server | WARNING | `count` | So many events are missing here, as the file could not be written then. Only the file has this |
@@ -348,12 +348,13 @@ A test compares this table with the code.
 | `web.request_failed` | web | ERROR | none | An error in the server while it answered a request |
 | `web.events_left_out` | web | WARNING | `port`, `count`, `kind`, `limit` | So many more events about requests came within 10 seconds and were not logged. `kind` is `web.request_failed`, `web.too_many` or `web.made_room`, and is missing for all others together. `limit` is that of `web.too_many` and `web.made_room`. For 32 the `address`, without a port, is the one that was refused, and if it is missing there were many. For 256 there is none |
 | `connection.opened` | connection | INFO | `vport`, `identity` | A game connected. `vport` is its virtual port, 14 or 15, and `identity` says how the player is known |
-| `connection.closed` | connection | DEBUG, INFO, WARNING | `vport`, `reason`, `seconds`, `calls`, `sent_again`, `given_up`, `still_waiting` | A connection ended after so many seconds. `sent_again`, `given_up` and `still_waiting` count packets. A warning if the game may have missed something; `DEBUG` if it only repeated its first packet. The reason `gave way` means that all places were taken, see [the places for connections](transport.md#places-for-connections) |
+| `connection.closed` | connection | INFO, WARNING | `vport`, `reason`, `seconds`, `calls`, `sent_again`, `given_up`, `still_waiting` | A connection ended after so many seconds. `sent_again`, `given_up` and `still_waiting` count packets. A warning if the game may have missed something. The reason `gave way` means that all places were taken, see [the places for connections](transport.md#places-for-connections) |
 | `connection.resent` | connection | DEBUG | `sequence`, `part`, `reliable`, `attempt` | A packet was not acknowledged in time and was sent again, for the `attempt`th time |
 | `connection.given_up` | connection | DEBUG | `sequence`, `part`, `reliable`, `attempt`, `optional` | A packet was never acknowledged. The connection ends, unless it was `optional`, a call of the server's own |
 | `connection.calls_forgotten` | connection | INFO | `vport`, `count` | So many of the server's own calls were never acknowledged. The connection goes on |
 | `connection.call_too_long` | connection | WARNING | `vport`, `size` | A call of the server's own does not fit in a packet and was not sent |
 | `connection.not_open` | connection | WARNING | `vport`, `kind` | A game uses a connection that is not open here, for example after a restart of the server. Told once; the game signs in again by itself |
+| `connection.without_offer` | connection | WARNING | `vport`, `limit` | Somebody asked for a connection without the signature that the server gives in its answer to the first packet, while `limit` or more are open on this UDP port. It gets no answer. Usually the address is invented. If it is a game, the server was restarted at that moment, and the game signs in again by itself. See [the places for connections](transport.md#places-for-connections) |
 | `connection.no_place` | connection | WARNING | `vport`, `limit` | A game gets no connection, as players who signed in have all places: the 2,048 of this UDP port, or the 128 of this IP address. It gets no answer, and tries again by itself. See [the places for connections](transport.md#places-for-connections) |
 | `connection.no_place_left_out` | connection | WARNING | `port`, `count` | So many more times a connection found no place on this UDP port within 10 seconds, and that was not logged |
 | `connection.events_left_out` | connection | WARNING | `port`, `count` | So many more events about connections on this UDP port came within 10 seconds and were not logged. With an `address` they are the warnings about this IP address. Without one they are what was normal about connections of nobody we know, or warnings about many addresses together |

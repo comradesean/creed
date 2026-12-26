@@ -21,6 +21,7 @@ from typing import Any, Protocol
 
 from acb.log import EventLog, Limit, LimitByAddress, Who, address_text
 from acb.prudp.inbox import Inbox
+from acb.prudp.offers import Offers
 from acb.prudp.outbox import Outbox, Outgoing
 from acb.prudp.packet import (
     FRAGMENT_SIZE,
@@ -64,14 +65,18 @@ _MAX_STRAY = 20  # events in 10 s about packets of no open connection, which any
 # The same about those that found no place. Apart, so that damaged packets cannot hide it.
 _MOST_NO_PLACE = 5
 
-_FIRST_SIGNATURE = 0x12345678  # as in the Go server; nothing is known to depend on it
+# While fewer connections than this are open, half of the places, a CONNECT gets one also without
+# our offer. That is for a client whose SYN was answered before a restart of the server. Beyond it
+# only who received our answer gets a place, so that invented addresses cannot take them all.
+_ROOM_WITHOUT_OFFER = 1024
+
 _SERVER_VPORT = VPort(3, 1)  # in every capture
 
 _log = EventLog("connection")
 
 
 class Connection(Placed):
-    """One address and one client virtual port, from one SYN to the next.
+    """One address and one client virtual port, from its CONNECT to the next SYN.
 
     14 and 15 are not roles: either can be the player. `principal`, `name` and `context` are
     for the handler to read and to set. `number` is its own in this run of the server.
@@ -118,7 +123,7 @@ class Handler(Protocol):
     """
 
     def opened(self, connection: Connection) -> None:
-        """After each SYN, and after a CONNECT that came without one."""
+        """After the first CONNECT, before `identified`. A SYN alone opens nothing."""
 
     def identified(self, connection: Connection) -> None:
         """After a CONNECT that gave the connection its principal."""
@@ -139,6 +144,10 @@ class Link(Protocol):
 
     def send(self, address: Address, data: bytes, packet: Outgoing | None = None) -> None:
         """Send at once, in the order of the calls."""
+
+    def send_last(self, address: Address, data: bytes) -> None:
+        """Send after everything else, or not at all if too many of these wait. For an answer to
+        who has no connection: whoever floods the port must not hold up the players."""
 
     def send_paced(
         self, address: Address, vport: VPort, packets: list[tuple[bytes, Outgoing]]
@@ -185,7 +194,7 @@ class Transport:
         # a datagram came from (0x1422410), so we know it even without a CONNECT.
         self._signature = port << 16 | int(IPv4Address(address))
         self._places: Places[Connection] = Places()
-        self._next_offer = _FIRST_SIGNATURE
+        self._offers = Offers()
         self._next_check = 0.0
         self._now = 0.0  # the last time that we were told
         self._reported: dict[_Key, None] = {}  # the oldest first
@@ -199,8 +208,13 @@ class Transport:
 
     @property
     def connections(self) -> int:
-        """How many there are, also those that only began."""
+        """How many there are."""
         return len(self._places)
+
+    def knows(self, address: Address) -> bool:
+        """Whether this address has a connection. Any thread may ask: it is one look into a
+        dictionary, and the answer may be old by a moment."""
+        return bool(self._places.at(address))
 
     def too_long(self, data: bytes, address: Address, now: float) -> bool:
         """Whether `receive` would drop this datagram for its length, which is logged. Any thread
@@ -318,20 +332,22 @@ class Transport:
             connection._heard = now
             self._places.heard(connection)
         if Flag.ACK in packet.flags:
-            # Only our DATA is waiting for one. Before a CONNECT we sent none, so what comes
-            # then is about the session before.
-            if packet.type == PacketType.DATA and connection and connection._connect:
+            # Only our DATA is waiting for one.
+            if packet.type == PacketType.DATA and connection:
                 connection._outbox.acknowledge(packet.sequence, packet.part)
             return
         match packet.type:
             case PacketType.SYN:
                 # The client uses its address again after a restart and numbers from 1 again, so
-                # nothing of the old connection may stay. Its other port is not touched.
-                opened = self._open(address, packet.source, now)
-                if opened:
-                    self._answer(packet, address, opened)
+                # nothing of the old connection may stay. Its other port is not touched. The new
+                # one begins with the CONNECT: the sender of a SYN can be invented.
+                if connection:
+                    self._close(connection, "restarted")
+                elif not self._has_place(address, packet.source):
+                    return  # no answer, so that it asks again
+                self._answer(packet, address, None, offer=self._offers.make(address, now))
             case PacketType.CONNECT:
-                opened = connection or self._open(address, packet.source, now)
+                opened = connection or self._open(packet, address, now)
                 if opened:
                     self._connected(packet, opened)
             case PacketType.DISCONNECT:
@@ -339,15 +355,15 @@ class Transport:
                 if connection:
                     self._close(connection, "disconnected")
             case PacketType.DATA | PacketType.PING:
-                if not connection or not connection._connect:
-                    self._report_unknown(packet, address, connection)
+                if not connection:
+                    self._report_unknown(packet, address)
                     return
                 self._answer(packet, address, connection)
                 if packet.type == PacketType.DATA:
                     self._request(packet, connection)
             case _:
                 # A flood of others may not hide what an open connection sends.
-                if connection and connection._connect:
+                if connection:
                     logged = self._may_log(connection, logging.WARNING)
                 else:
                     logged = self._may_log_stray()
@@ -362,9 +378,7 @@ class Transport:
                     size=len(packet.raw_payload),
                 )
 
-    def _report_unknown(
-        self, packet: Packet, address: Address, connection: Connection | None
-    ) -> None:
+    def _report_unknown(self, packet: Packet, address: Address) -> None:
         """Say once that a client talks about a connection that we do not have.
 
         It gets no acknowledgement. The client would stop repeating its request, which is what
@@ -383,7 +397,7 @@ class Transport:
             "port {vport} sent {kind} on a connection that is not open here, dropped. "
             "Either the server was restarted or closed the connection itself, see above. "
             "The game signs in again by itself",
-            who=connection.who if connection else Who(address=address_text(*address)),
+            who=Who(address=address_text(*address)),
             vport=packet.source.port,
             kind=packet.type.name,
         )
@@ -431,22 +445,27 @@ class Transport:
 
     # The life of a connection
 
-    def _open(self, address: Address, vport: VPort, now: float) -> Connection | None:
-        """The new connection, or `None` if there is no place for it. Then the client may get no
-        answer, so that it asks again."""
-        # One offer for each address, for as long as it has a connection, as in the Go server.
-        # So the answers to a SYN that the client repeats all offer the same.
-        known = next(iter(self._places.at(address)), None)
-        old = self._places.get(address, vport)
-        if old:
-            self._close(old, "restarted")
-        elif not self._make_room(address, vport):
+    def _open(self, packet: Packet, address: Address, now: float) -> Connection | None:
+        """The connection for a CONNECT, or `None` if there is no place for it. Then the client may
+        get no answer, so that it asks again."""
+        vport = packet.source
+        offered = packet.signature
+        if not self._offers.is_ours(offered, address, now):
+            if len(self._places) >= _ROOM_WITHOUT_OFFER:
+                if self._may_log_stray():
+                    _log.warning(
+                        "connection.without_offer",
+                        "port {vport} sent a CONNECT without the signature that the server offers "
+                        "in its answer to a SYN, dropped, as {limit} connections are open. If it "
+                        "is a game, it signs in again by itself",
+                        who=Who(address=address_text(*address)),
+                        vport=vport.port,
+                        limit=_ROOM_WITHOUT_OFFER,
+                    )
+                return None
+            offered = self._offers.make(address, now)
+        if not self._make_room(address, vport):
             return None
-        if known:
-            offered = known._offered
-        else:
-            offered = self._next_offer
-            self._next_offer = (self._next_offer + 1) & 0xFFFFFFFF
         connection = Connection(next(self._numbers), address, vport, offered, now)
         self._places.add(connection)
         self._reported.pop((address, vport), None)
@@ -461,12 +480,17 @@ class Transport:
         password. So there every connection can give way. A console needs its own for seconds only,
         and while it goes on it is not the one that was silent longest.
         """
-        limit = self._places.limit_reached(address)
-        if not limit:
-            return True
-        first = self._places.first_to_go(address)
-        if first:
+        if not self._has_place(address, vport):
+            return False
+        if self._places.limit_reached(address) and (first := self._places.first_to_go(address)):
             self._close(first, "gave way")
+        return True
+
+    def _has_place(self, address: Address, vport: VPort) -> bool:
+        """Whether there is a place for one more, or a connection that can give way. If not, that
+        is logged."""
+        limit = self._places.limit_reached(address)
+        if not limit or self._places.first_to_go(address):
             return True
         if _log.enabled(logging.WARNING) and self._no_place.allows(self._now):
             _log.warning(
@@ -486,8 +510,6 @@ class Transport:
             level = logging.INFO
         elif problem or connection._given_up or connection._outbox.reply_waiting:
             level = logging.WARNING
-        elif reason == "restarted" and not connection._connect:
-            level = logging.DEBUG  # a SYN that was repeated
         else:
             level = logging.INFO
         if self._may_log(connection, level):
@@ -652,8 +674,10 @@ class Transport:
         address: Address,
         connection: Connection | None,
         payload: bytes = b"",
+        offer: int = 0,
     ) -> bytes:
-        """Acknowledge a packet: it is mirrored, but carries the signature the client expects."""
+        """Acknowledge a packet: it is mirrored, but carries the signature the client expects. The
+        `offer` is for one without a connection."""
         signature = connection._signature if connection else None
         data = encode_packet(
             packet.dest,
@@ -663,11 +687,14 @@ class Transport:
             session_id=packet.session_id,
             signature=self._signature if signature is None else signature,
             sequence=packet.sequence,
-            connection_signature=connection._offered if connection else 0,
+            connection_signature=connection._offered if connection else offer,
             part=packet.part,
             payload=payload,
         )
-        self._link.send(address, data)
+        if connection:
+            self._link.send(address, data)
+        else:
+            self._link.send_last(address, data)
         return data
 
     def _request(self, packet: Packet, connection: Connection) -> None:

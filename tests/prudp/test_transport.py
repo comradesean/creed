@@ -55,9 +55,14 @@ class FakeLink:
     sent: list[tuple[Address, bytes, Outgoing | None]] = field(default_factory=list)
     paced: list[tuple[Address, VPort, bytes, Outgoing]] = field(default_factory=list)
     dropped: list[tuple[Address, VPort]] = field(default_factory=list)
+    last: list[bytes] = field(default_factory=list)  # those of `sent` that may wait
 
     def send(self, address: Address, data: bytes, packet: Outgoing | None = None) -> None:
         self.sent.append((address, data, packet))
+
+    def send_last(self, address: Address, data: bytes) -> None:
+        self.send(address, data)
+        self.last.append(data)
 
     def send_paced(
         self, address: Address, vport: VPort, packets: list[tuple[bytes, Outgoing]]
@@ -156,9 +161,17 @@ class Server:
     def connect(
         self, vport: VPort = PLAYER, payload: bytes = b"", address: Address = ADDRESS
     ) -> Connection:
-        self.give(syn(vport), address=address)
-        self.give(connect(vport, payload=payload), address=address)
+        [answer] = self.give(syn(vport), address=address)
+        offer = answer.connection_signature
+        self.give(connect(vport, payload=payload, offer=offer), address=address)
         return self.handler.opened_connections[-1]
+
+    def lets_in(self, address: Address = ADDRESS, vport: VPort = PLAYER) -> bool:
+        """Whether a newcomer that follows the rules gets a connection."""
+        before = len(self.handler.opened_connections)
+        for answer in self.give(syn(vport), address=address):
+            self.give(connect(vport, offer=answer.connection_signature), address=address)
+        return len(self.handler.opened_connections) == before + 1
 
     def tick_until(self, end: float) -> None:
         """Every pass of 100 ms until then. Everything leaves at once and is lost."""
@@ -172,13 +185,17 @@ def syn(vport: VPort = PLAYER) -> bytes:
     return encode_packet(vport, SERVER, PacketType.SYN, Flag.NEED_ACK)
 
 
-def connect(vport: VPort = PLAYER, signature: int = SIGNATURE, payload: bytes = b"") -> bytes:
+def connect(
+    vport: VPort = PLAYER, signature: int = SIGNATURE, payload: bytes = b"", offer: int = 0
+) -> bytes:
+    """`offer` is what the answer to the SYN brought, and 0 is never one."""
     return encode_packet(
         vport,
         SERVER,
         PacketType.CONNECT,
         _ASK | Flag.HAS_SIZE,
         session_id=SESSION,
+        signature=offer,
         sequence=1,
         connection_signature=signature,
         payload=payload,
@@ -236,6 +253,11 @@ def counts(event: Event) -> tuple[object, ...]:
     return tuple(event.fields[name] for name in names)
 
 
+def split_one(raw: bytes) -> Packet:
+    [(packet, _)] = split(raw)
+    return packet
+
+
 def is_ack(packet: Packet) -> bool:
     return Flag.ACK in packet.flags
 
@@ -254,33 +276,110 @@ def test_a_real_syn_is_answered(captured: str, port: int) -> None:
     assert (reply.source, reply.dest) == (SERVER, VPort(3, port))
     assert (reply.session_id, reply.sequence) == (0, 0)
     assert reply.signature == SIGNATURE
-    assert reply.connection_signature == 0x12345678
-    assert server.handler.events == ["opened"]
+    assert 0 < reply.connection_signature < 0x80000000
+    assert server.handler.events == []  # nobody knows yet whether the sender is real
 
 
-def test_signatures_count_up_by_address() -> None:
+def test_an_offer_is_for_one_address_and_some_time() -> None:
+    def offer(address: Address = ADDRESS, vport: VPort = PLAYER) -> int:
+        return server.give(syn(vport), address=address)[0].connection_signature
+
     server = Server()
-    offered = [
-        server.give(syn(vport), address=address)[0].connection_signature
-        for address, vport in [
-            (ADDRESS, PLAYER),
-            (ADDRESS, PLAYER),  # the client repeats its SYN: the offer stays, as in Go
-            (ADDRESS, TRACKING),
-            (OTHER_ADDRESS, PLAYER),
-        ]
-    ]
-    assert offered == [0x12345678, 0x12345678, 0x12345678, 0x12345679]
+    server.now = 1200.0
+    first = offer()
+    server.now += 119
+    assert offer() == first  # the client repeats its SYN
+    assert offer(vport=TRACKING) == first
+    assert len({first, offer(OTHER_ADDRESS), offer((ADDRESS[0], 3075))}) == 3
+    server.now += 1
+    assert offer() != first
+    other = Server()
+    other.now = 1200.0
+    assert other.give(syn())[0].connection_signature != first
+
+
+def test_only_who_has_a_connection_is_known() -> None:
+    server = Server()
+    server.give(syn())
+    assert not server.transport.knows(ADDRESS)
+    server.connect()
+    server.connect(TRACKING)
+    assert server.transport.knows(ADDRESS)
+    assert not server.transport.knows((ADDRESS[0], 3075))
+    server.give(plain(PacketType.DISCONNECT))
+    assert server.transport.knows(ADDRESS)
+    server.give(plain(PacketType.DISCONNECT, TRACKING))
+    assert not server.transport.knows(ADDRESS)
+
+
+def test_a_syn_takes_no_place() -> None:
+    server = Server()
+    for number in range(3000):
+        assert len(server.give(syn(), address=stranger(number))) == 1
+    assert server.transport.connections == 0
+    assert server.handler.events == []
+
+
+@pytest.mark.parametrize(
+    ("offered_to", "later", "gets_in"),
+    [
+        (ADDRESS, 0, True),
+        (ADDRESS, 70, True),  # the client's last attempt, with the period over meanwhile
+        (ADDRESS, 240, False),
+        (OTHER_ADDRESS, 0, False),
+        (None, 0, False),
+    ],
+)
+def test_only_who_got_our_answer_takes_one_of_the_last_places(
+    offered_to: Address | None,
+    later: float,
+    gets_in: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr("acb.prudp.transport._ROOM_WITHOUT_OFFER", 2)
+    server = Server()
+    server.now = 1200.0 + 119
+    server.connect(address=stranger(1))
+    server.connect(address=stranger(2))
+    offer = 0
+    if offered_to:
+        offer = server.give(syn(), address=offered_to)[0].connection_signature
+    server.now += later
+    answers = server.give(connect(offer=offer))
+    assert len(answers) == gets_in
+    assert server.transport.connections == 2 + gets_in
+    if gets_in:
+        assert answers[0].connection_signature == offer
+        assert not caplog.records
+    else:
+        [event] = caught(caplog)
+        assert event.name == "connection.without_offer"
+        assert event.who == Who(address="192.0.2.1:3074")
+        assert dict(event.fields) == {"vport": 15, "limit": 2}
+
+
+def test_invented_addresses_leave_half_of_the_places(caplog: pytest.LogCaptureFixture) -> None:
+    server = Server()
+    for number in range(3000):
+        server.give(syn(), address=stranger(number))
+        server.give(connect(), address=stranger(number))
+    assert server.transport.connections == 1024
+    assert not server.handler.reasons
+    assert server.lets_in()
+    # Whoever pushes harder does not fill the log.
+    assert len(caught(caplog, "connection.without_offer")) == 20
 
 
 def test_a_connect_without_a_payload_has_no_challenge() -> None:
     server = Server()
-    server.give(syn())
-    [reply] = server.give(connect())
+    offer = server.give(syn())[0].connection_signature
+    [reply] = server.give(connect(offer=offer))
     assert (reply.type, reply.flags) == (PacketType.CONNECT, Flag.ACK)
     assert (reply.source, reply.dest) == (SERVER, PLAYER)
     assert (reply.session_id, reply.sequence) == (SESSION, 1)
     assert reply.signature == SIGNATURE
-    assert reply.connection_signature == 0x12345678
+    assert reply.connection_signature == offer
     assert reply.raw_payload == b""
     assert server.handler.events == ["opened"]
 
@@ -317,7 +416,7 @@ def test_an_unreadable_connect_is_still_answered(
 def test_a_connect_for_an_unknown_connection_opens_one() -> None:
     server = Server()
     [reply] = server.give(connect())
-    assert reply.connection_signature == 0x12345678
+    assert reply.connection_signature == server.give(syn(TRACKING))[0].connection_signature
     assert server.handler.events == ["opened"]
     assert len(server.give(data(2))) == 2
 
@@ -328,8 +427,9 @@ def test_a_repeated_connect_does_not_reset() -> None:
     connection.principal, connection.name = 65536, "testplayer1"
     server.give(data(2))
     before = list(server.handler.events)
-    server.transport.receive(connect(payload=challenge(105)), ADDRESS, server.now)
-    server.transport.receive(connect(payload=challenge(105)), ADDRESS, server.now)
+    again = connect(payload=challenge(105), offer=connection._offered)
+    server.transport.receive(again, ADDRESS, server.now)
+    server.transport.receive(again, ADDRESS, server.now)
     assert server.link.sent[0] == server.link.sent[1]
     assert all(unseal(reply) == struct.pack("<II", 4, 0xAABBCCDE) for reply in server.link.take())
     assert server.handler.events == before
@@ -653,15 +753,13 @@ def test_a_syn_resets_only_its_own_port() -> None:
     server.handler.reply = bytes(1000)
     for vport in (TRACKING, PLAYER):
         server.transport.receive(data(2, vport=vport), ADDRESS, server.now)
-    server.transport.receive(syn(TRACKING), ADDRESS, server.now)
+    server.give(syn(TRACKING))
+    server.give(connect(TRACKING))
     assert server.link.dropped == [(ADDRESS, TRACKING)]
-    assert {vport for _, vport, _, _ in server.link.paced} == {PLAYER}
     assert server.handler.reasons == ["restarted"]
     new = server.handler.opened_connections[-1]
     assert (new is old, new.vport, new.principal, new.context) == (False, TRACKING, 0, None)
-    server.link.take()
 
-    server.give(connect(TRACKING))
     server.handler.reply = b"reply"
     # 14 starts again: request 2 is a new one, and its reply has number 1.
     assert [packet.sequence for packet in server.give(data(2, vport=TRACKING))] == [2, 1]
@@ -671,17 +769,17 @@ def test_a_syn_resets_only_its_own_port() -> None:
     assert [packet.sequence for packet in server.give(data(3))] == [3, 3, 4]
 
 
-@pytest.mark.parametrize("connected", [False, True])
-def test_the_log_level_of_a_restart(connected: bool, caplog: pytest.LogCaptureFixture) -> None:
+def test_a_restart_is_told_once(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG)
     server = Server()
+    server.connect()
     server.give(syn())
-    if connected:
-        server.give(connect())
-    server.give(syn())
+    server.give(syn())  # sent again: there is nothing left to reset
     [record] = [r for r in caplog.records if r.msg in caught(caplog, "connection.closed")]
-    assert record.levelno == (logging.INFO if connected else logging.DEBUG)
+    assert record.levelno == logging.INFO
     assert "restarted" in record.getMessage()
+    assert server.handler.events == ["opened", "closed"]
+    server.give(connect())
     assert server.handler.events == ["opened", "closed", "opened"]
 
 
@@ -701,7 +799,7 @@ def test_an_unknown_connection_is_never_acknowledged(
     [event] = caught(caplog, "connection.not_open")
     assert "the server was restarted or closed the connection" in str(event)
     assert dict(event.fields) == {"vport": 15, "kind": kind.name}
-    assert event.who == Who(1 if after_syn else 0, "192.0.2.1:3074")
+    assert event.who == Who(address="192.0.2.1:3074")
     server.give(plain(PacketType.PING, TRACKING))
     assert len(caplog.records) == 2
 
@@ -732,6 +830,16 @@ def test_an_unknown_disconnect_is_answered() -> None:
     [reply] = server.give(plain(PacketType.DISCONNECT))
     assert (reply.type, reply.signature) == (PacketType.DISCONNECT, SIGNATURE)
     assert not server.handler.events
+
+
+def test_only_answers_without_a_connection_go_last() -> None:
+    server = Server()
+    server.give(syn())
+    server.give(connect())
+    server.give(data(2), plain(PacketType.PING), plain(PacketType.DISCONNECT))
+    server.give(plain(PacketType.DISCONNECT))
+    kinds = [split_one(raw).type for raw in server.link.last]
+    assert kinds == [PacketType.SYN, PacketType.DISCONNECT]
 
 
 def test_what_follows_a_disconnect_does_no_harm() -> None:
@@ -1043,15 +1151,13 @@ def test_a_lost_reply_does_not_wait_for_the_pushes_before_it() -> None:
 @pytest.mark.parametrize("state", ["closed", "restarted", "only a SYN", "stopped"])
 def test_no_push_without_a_connection(state: str) -> None:
     server = Server()
-    if state == "only a SYN":
-        server.give(syn())
-        [connection] = server.handler.opened_connections
-    else:
-        connection = server.connect()
+    connection = server.connect()
     if state == "closed":
         server.give(plain(PacketType.DISCONNECT))
     elif state == "restarted":
         server.connect()  # the new one is open, and gets nothing that was meant for the old
+    elif state == "only a SYN":
+        server.give(syn())
     elif state == "stopped":
         server.transport.close()
     assert server.transport.push(connection, b"x") is False
@@ -1148,15 +1254,13 @@ def test_a_reply_that_is_never_acknowledged_closes_the_connection() -> None:
 @pytest.mark.parametrize("state", ["closed", "restarted", "only a SYN", "stopped"])
 def test_no_reply_without_its_connection(state: str) -> None:
     server = Server()
-    if state == "only a SYN":
-        server.give(syn())
-        [connection] = server.handler.opened_connections
-    else:
-        connection = server.connect()
+    connection = server.connect()
     if state == "closed":
         server.give(plain(PacketType.DISCONNECT))
     elif state == "restarted":
         server.connect()  # at the same address, for the same player
+    elif state == "only a SYN":
+        server.give(syn())
     elif state == "stopped":
         server.transport.close()
     assert server.transport.reply(connection, b"later") is False
@@ -1569,7 +1673,7 @@ def test_connections_that_come_and_go_leave_few_events(caplog: pytest.LogCapture
 # Places for connections
 
 
-def test_a_syn_does_not_look_at_other_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_handshake_does_not_look_at_other_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
     def watch(name: str) -> None:
         def read(connection: Connection) -> object:
             looked_at.add(connection)
@@ -1582,18 +1686,18 @@ def test_a_syn_does_not_look_at_other_addresses(monkeypatch: pytest.MonkeyPatch)
 
     server = Server()
     for number in range(2000):
-        server.give(syn(), address=stranger(number))
+        server.connect(address=stranger(number))
     opened = server.handler.opened_connections
     looked_at: set[Connection] = set()
     watch("address")
     watch("_offered")
-    [first] = server.give(syn())
+    assert server.lets_in()
     assert looked_at == {opened[2000]}
     looked_at.clear()
-    [second] = server.give(syn(TRACKING), address=stranger(7))
-    assert looked_at == {opened[7], opened[2001]}
-    # Both connections of an address offer the same.
-    assert second.connection_signature == opened[7]._offered != first.connection_signature
+    assert server.lets_in(stranger(7), TRACKING)
+    assert looked_at == {opened[2001]}
+    # Both connections of an address were offered the same.
+    assert opened[2001]._offered == opened[7]._offered != opened[2000]._offered
 
 
 def test_a_pass_looks_only_where_something_waits(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1622,21 +1726,21 @@ def test_a_full_port_lets_the_most_silent_stranger_go(caplog: pytest.LogCaptureF
     server = Server()
     for number in range(2048):
         server.now += 0.001
-        server.give(syn(), address=stranger(number))
+        server.connect(address=stranger(number))
     opened = list(server.handler.opened_connections)
-    server.give(connect(), address=stranger(0))
     server.give(data(2), address=stranger(0))  # it made a call
-    server.give(connect(), address=stranger(1))  # and this was heard of again
+    server.give(plain(PacketType.PING), address=stranger(1))  # and this was heard of again
+    server.transport.tick(server.now + 10)  # so that the log has room again
+    server.now += 10
     caplog.clear()
-    assert len(server.give(syn())) == 1
+    assert len(server.give(syn())) == 1  # which takes no place yet
+    assert not closed(server)
+    assert server.lets_in()
     assert closed(server) == [opened[2]]
     assert server.handler.reasons == ["gave way"]
     assert server.link.dropped == [(stranger(2), PLAYER)]
-    [event] = caught(caplog)
-    assert (event.name, event.fields["reason"]) == ("connection.closed", "gave way")
-    # A CONNECT without a SYN needs a place too.
-    assert len(server.give(connect(TRACKING), address=OTHER_ADDRESS)) == 1
-    assert closed(server) == opened[2:4]
+    [event] = caught(caplog, "connection.closed")
+    assert event.fields["reason"] == "gave way"
     assert len(server.transport._places) == 2048
 
 
@@ -1648,7 +1752,7 @@ def test_strangers_do_not_push_out_who_called(monkeypatch: pytest.MonkeyPatch) -
     server.give(data(2), address=OTHER_ADDRESS)
     for number in range(20):
         server.now += 1
-        assert len(server.give(syn(), address=stranger(number))) == 1
+        assert server.lets_in(stranger(number))
     assert [address for address, _ in server.link.dropped] == [stranger(n) for n in range(16)]
     assert not {player, caller} & set(closed(server))
 
@@ -1668,7 +1772,7 @@ def test_who_only_called_does_not_keep_newcomers_out(monkeypatch: pytest.MonkeyP
     for number in range(5):
         call_from(number)
     server.give(plain(PacketType.PING), address=stranger(0))
-    assert len(server.give(syn(), address=OTHER_ADDRESS)) == 1
+    assert server.lets_in(OTHER_ADDRESS)
     newcomer = server.handler.opened_connections[-1]
     for number in range(5, 25):  # the flood goes on, and the newcomer is slow
         call_from(number)
@@ -1686,7 +1790,7 @@ def test_giving_way_is_no_warning(
     for number in range(2):
         server.connect(address=stranger(number))
         server.give(data(2), address=stranger(number))  # and nobody waits for the reply
-    server.give(syn())
+    assert server.lets_in()
     assert server.handler.reasons == ["gave way"]
     assert not caplog.records
 
@@ -1695,7 +1799,7 @@ def test_a_port_that_nobody_stays_on_keeps_no_player(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr("acb.prudp.places._MOST_CONNECTIONS", 1)
     server = Server(keeps_players=False)
     server.connect(payload=ticket(server))
-    assert len(server.give(syn(), address=OTHER_ADDRESS)) == 1
+    assert server.lets_in(OTHER_ADDRESS)
     assert server.handler.reasons == ["gave way"]
 
 
@@ -1708,16 +1812,17 @@ def test_something_that_is_no_call_does_not_count_as_one(monkeypatch: pytest.Mon
     talker = server.connect(address=stranger(2))
     server.handler.reply = None
     server.give(data(2), address=stranger(2))
-    server.give(syn())
+    assert server.lets_in()
     assert closed(server) == [talker]
 
 
 def test_a_player_never_gives_way(caplog: pytest.LogCaptureFixture) -> None:
     server = Server()
+    offer = server.give(syn())[0].connection_signature
     for number in range(2048):
         server.connect(payload=ticket_of(server, 65536 + number), address=stranger(number))
     assert server.give(syn()) == []
-    assert server.give(connect()) == []
+    assert server.give(connect(offer=offer)) == []
     assert not server.handler.reasons
     assert len(server.transport._places) == 2048
     events = caught(caplog)
@@ -1726,7 +1831,7 @@ def test_a_player_never_gives_way(caplog: pytest.LogCaptureFixture) -> None:
     assert dict(events[0].fields) == {"vport": 15, "limit": 2048}
     # The first to leave makes room.
     server.give(plain(PacketType.DISCONNECT), address=stranger(9))
-    assert len(server.give(syn())) == 1
+    assert server.lets_in()
 
 
 def test_one_ticket_does_not_keep_newcomers_out() -> None:
@@ -1736,7 +1841,7 @@ def test_one_ticket_does_not_keep_newcomers_out() -> None:
     for number in range(2048):
         server.now += 0.001
         server.connect(payload=proof, address=stranger(number))
-    assert len(server.give(syn())) == 1
+    assert server.lets_in()
     newcomer = server.handler.opened_connections[-1]
     for number in range(2048, 2148):  # and it goes on
         server.now += 0.001
@@ -1770,7 +1875,7 @@ def test_a_new_proof_makes_a_connection_the_newest(monkeypatch: pytest.MonkeyPat
     proof = ticket(server)
     own = [server.connect(payload=proof, address=stranger(number)) for number in range(9)]
     assert server.give(connect(payload=proof, signature=5), address=stranger(0))
-    server.give(syn())
+    assert server.lets_in()
     assert closed(server) == [own[1]]
 
 
@@ -1782,7 +1887,7 @@ def test_the_principal_that_all_consoles_share_is_no_player(
     player = server.connect(payload=ticket(server))
     shared = server.connect(payload=ticket_of(server, 105), address=OTHER_ADDRESS)
     assert shared.principal == 105
-    assert len(server.give(syn(), address=stranger(1))) == 1
+    assert server.lets_in(stranger(1))
     assert closed(server) == [shared]
     assert player not in closed(server)
 
@@ -1820,7 +1925,7 @@ def test_who_proves_nothing_is_no_player(claimed: str, monkeypatch: pytest.Monke
         "another": challenge(70000, key, body),
     }
     server.connect(payload=payloads[claimed])
-    assert len(server.give(syn(), address=OTHER_ADDRESS)) == 1
+    assert server.lets_in(OTHER_ADDRESS)
     assert server.handler.reasons == ["gave way"]
 
 
@@ -1832,7 +1937,7 @@ def test_a_connection_that_no_longer_shows_a_ticket_can_give_way(
     server.connect(payload=ticket(server))
     assert server.give(syn(), address=OTHER_ADDRESS) == []
     server.give(connect())
-    assert len(server.give(syn(), address=OTHER_ADDRESS)) == 1
+    assert server.lets_in(OTHER_ADDRESS)
 
 
 def test_one_address_cannot_take_all_places() -> None:
@@ -1841,7 +1946,7 @@ def test_one_address_cannot_take_all_places() -> None:
     server.now += 1
     for number in range(129):
         server.now += 0.001
-        server.give(syn(), address=("192.0.2.9", 2000 + number))
+        server.connect(address=("192.0.2.9", 2000 + number))
     first = server.handler.opened_connections[3]
     assert closed(server) == [first]
     assert not set(others) & set(closed(server))
@@ -1864,7 +1969,7 @@ def test_within_an_address_players_stay_too(monkeypatch: pytest.MonkeyPatch) -> 
     assert server.give(syn(), address=(host, 6)) == []
     assert player not in closed(server)
     # There is room for others.
-    assert len(server.give(syn(), address=OTHER_ADDRESS)) == 1
+    assert server.lets_in(OTHER_ADDRESS)
 
 
 @pytest.mark.parametrize("limit", ["_MOST_CONNECTIONS", "_MOST_OF_ONE_HOST"])
@@ -1875,8 +1980,8 @@ def test_the_same_address_after_a_restart_of_the_game(
     server = Server()
     other = server.connect(TRACKING, ticket(server))
     server.connect(PLAYER, ticket(server))
-    [answer] = server.give(syn(PLAYER))
-    assert answer.connection_signature == other._offered
+    assert server.lets_in()
+    assert server.handler.opened_connections[-1]._offered == other._offered
     assert server.handler.reasons == ["restarted"]
     assert other not in closed(server)
 
@@ -1886,7 +1991,7 @@ def test_nothing_is_kept_of_connections_that_are_over() -> None:
     for number in range(5):
         server.connect(address=stranger(number))
         server.give(data(2), ack(1), address=stranger(number))
-        server.give(syn(TRACKING), address=stranger(number))
+        server.connect(TRACKING, address=stranger(number))
     server.connect(payload=ticket(server))
     server.now += 100
     server.transport.tick(server.now)

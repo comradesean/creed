@@ -185,6 +185,12 @@ client  DATA        RELIABLE|NEED_ACK   RMC calls from here on
 A reply mirrors the virtual ports, echoes the session and sequence identifiers, and sets `ACK`.
 Acknowledgements are never themselves acknowledged.
 
+**The client carries the connection signature of the server's SYN back** in the signature field of its CONNECT, and in
+every packet after it. All 1,159 CONNECTs in `ref/captures` do. So the server can tell by a CONNECT whether its sender
+got the answer to the SYN, and [needs no place before that](#places-for-connections). The value itself is ours to choose:
+the Go server counted up from `0x12345678`, and this one takes a keyed hash of the address and the time
+(`src/acb/prudp/offers.py`). No server was seen to offer a value with the highest bit, so it is never set.
+
 **An acknowledgement carries the same signature as a data reply** — the client's connection
 signature, taken from its CONNECT. Echoing back the signature that arrived sends the client its own
 value, which it discards. It then never retires the request being acknowledged, resends it on a
@@ -232,10 +238,21 @@ client re-bootstrapping.
 
 ### Places for connections
 
-Anybody can send SYN packets, also from invented addresses, so each UDP port has 2,048
-places for connections, and 128 of them for one IP address. A console had at most 14 different connections in a
-whole capture. When all are taken, one connection gives way to the new one. It ends as after a silence, with its
-session, and the log has `connection.closed` with the reason `gave way`.
+**A SYN takes no place.** Anybody can send one, also from an invented address. The server only answers it, and keeps
+nothing. The CONNECT takes the place, and it has to carry the signature from that answer, which only a real address
+receives. The signature is good for 2 to 4 minutes; the client repeats its CONNECT for about 65 seconds.
+
+- **While fewer than 1,024 connections are open** on the port, a CONNECT without this signature gets a place too. That is
+  for a game whose SYN was answered just before a restart of the server. From then on it gets no answer, and the log has
+  `connection.without_offer`. So invented addresses can take half of the places and not more.
+- **The answers to who has no connection are sent last,** and no more than 512 of them wait on a port. In a flood of SYN
+  packets the replies to players would otherwise wait behind them. Who gets no answer sends the SYN again.
+- **Packets from who has no connection wait only while fewer than 256 wait** on the port, and are dropped beyond that. For
+  who has one there are 4,096 places, 1,024 of them for one IP address (`_Port` in `src/acb/app.py`).
+
+Each UDP port has 2,048 places for connections, and 128 of them for one IP address. A console had at most 14 different
+connections in a whole capture. When all are taken, one connection gives way to the new one. It ends as after a
+silence, with its session, and the log has `connection.closed` with the reason `gave way`.
 
 - **A player never gives way:** a connection on the secure port whose CONNECT proved a login ticket of this server.
   Of each player that is true for the 8 connections that proved it last. An older one can give way, like one
@@ -249,7 +266,7 @@ session, and the log has `connection.closed` with the reason `gave way`.
 - **If only players are left,** the SYN or CONNECT gets no answer, and the log has `connection.no_place`. The game
   sends it again.
 
-So who shows one login ticket from many invented addresses keeps 8 places, and the others give way to newcomers.
+So who shows one login ticket from many addresses keeps 8 places, and the others give way to newcomers.
 
 What this does not stop: a Login needs no password, so who signs in with many names gets a ticket for each, and with
 that 8 places. All places take 256 names. One IP address can make 20 new ones in an hour, and names stay, so with
@@ -422,6 +439,9 @@ single endpoint — and begins numbering at one each time.
 **A SYN must reset that virtual port**: sequence counters, signature, and anything queued for
 retransmission. Carrying state over means everything sent afterwards is numbered far ahead of what
 the client expects, and it discards all of it.
+
+The reset is at once, and the new connection begins with the CONNECT. So a SYN in the name of a player's address and port
+still ends that connection, as before.
 
 Reset only the port named in the SYN. Each virtual port's connection restarts independently.
 

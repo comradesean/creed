@@ -102,6 +102,8 @@ class Victim:
             packet.sent_at = self._now
             self.sent += [each for each, _ in split(data)]
 
+    def send_last(self, address: Address, data: bytes) -> None: ...
+
     def send_paced(
         self, address: Address, vport: VPort, packets: list[tuple[bytes, Outgoing]]
     ) -> None: ...

@@ -137,6 +137,25 @@ def test_an_acknowledgement_passes_a_download(port: UdpPort, client: socket.sock
     assert arrived.index(b"ack") < 40
 
 
+def test_what_goes_last_waits_for_the_rest_and_has_an_end(client: socket.socket) -> None:
+    address = client.getsockname()
+    with closing(UdpPort("127.0.0.1", 0)) as port:
+        for number in range(2000):
+            port.send_last(address, b"last %d" % number)
+        for number in range(3):
+            port.send(address, b"first %d" % number)
+        port.send_paced(address, PLAYER, packets(2, b"paced"))
+        port.start(lambda data, address: None)
+        arrived = [client.recv(100) for _ in range(5 + 512)]
+        client.settimeout(0.2)
+        with pytest.raises(TimeoutError):
+            client.recv(100)
+    assert arrived[:4] == [b"first 0", b"first 1", b"first 2", b"paced\0"]
+    assert arrived.index(b"paced\1") < 40
+    last = [data for data in arrived if data.startswith(b"last")]
+    assert last == [b"last %d" % number for number in range(512)]
+
+
 def test_two_addresses_download_side_by_side(port: UdpPort) -> None:
     order: list[str] = []
 

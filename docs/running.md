@@ -590,6 +590,9 @@ The server limits what one address can do, so that one player or one stranger do
   your player uses up what the server allows that address, and the player is slowed down or drops out.
 - **A flood can fill your line** before anything reaches the server. No setting helps against this or the one before.
   Only your provider can filter it: call them.
+- **A flood that does not fill the line can still slow a sign-in down,** or make it fail while it lasts. On our PC a
+  simulated player needed up to 2 seconds to the menu at 15,000 packets a second from 2,200 addresses, up to 10 at
+  40,000, and once 16 at 57,000. Afterwards all was as before.
 - **Invented names can take all places** on UDP port 21031. It takes 256 names, which one address can make in about
   half a day, and many addresses faster. Who is in stays in, but nobody new gets in while it goes on.
 - **Who knows the name of a player can push that one out,** by signing in under it and flooding the port. All others
@@ -616,7 +619,9 @@ The server limits what one address can do, so that one player or one stranger do
   a start only the ports and `0.0.0.0` were put in afterwards. Closing the window was tried once, with nobody online.
   Going back to a backup was also tried with the server still running, with a wrong name, and with a start in
   between, each with the way out of it.
-- **Only read in the program or measured in its tests:** what is under "What no limit can prevent".
+- **Measured on the same PC with simulated players:** floods of packets, slow downloads and many sign-ins, each from
+  many addresses of that PC, against a copy of the server.
+- **Only read in the program or measured in its tests:** the rest of what is under "What no limit can prevent".
 - **Tried by nobody yet:** the clicks in the Explorer and in Notepad, the router, the rules of the Windows firewall
   and the way to them, the question of Windows and the clean-up after it, players from the internet, a browser on
   another device, a PS3, and `enforce` with the real game. What is said of the question of Windows is from

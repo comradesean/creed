@@ -934,7 +934,7 @@ def test_datagrams_that_find_no_room_are_counted(
 
     folder = Path()
     taken: list[bytes] = []
-    monkeypatch.setattr(app, "_MOST_WAITING", 2)
+    monkeypatch.setattr(app, "_MOST_BEFORE_STRANGERS", 2)
     monkeypatch.setattr(Transport, "receive", lambda self, data, *_: taken.append(data))
     run(test)
     assert taken == [b"\0", b"\1"]
@@ -1148,8 +1148,12 @@ class _Taker:
     """In the place of a `Transport`: notes what it is given."""
 
     fails: bool = False
+    strangers: set[str] = field(default_factory=set)
     taken: list[tuple[bytes, str]] = field(default_factory=list)
     too_long_ones: list[int] = field(default_factory=list)
+
+    def knows(self, address: tuple[str, int]) -> bool:
+        return address[0] not in self.strangers
 
     def too_long(self, data: bytes, address: tuple[str, int], now: float) -> bool:
         if len(data) > 4096:
@@ -1176,6 +1180,12 @@ def fake_port(taker: _Taker, budget: Budget | None = None) -> app._Port:
     return app._Port(cast(UdpPort, _FakeUdp()), cast(Transport, taker), budget, loop)
 
 
+async def take_all(port: app._Port) -> None:
+    """Lets the loop run until nothing waits any more."""
+    while port._waiting:
+        await asyncio.sleep(0)
+
+
 def test_one_address_has_a_quarter_of_the_places(caplog: pytest.LogCaptureFixture) -> None:
     async def test() -> None:
         port = fake_port(taker)
@@ -1184,7 +1194,7 @@ def test_one_address_has_a_quarter_of_the_places(caplog: pytest.LogCaptureFixtur
             port._deliver(b"%d" % number, FLOODER)
         port._deliver(b"honest", HONEST)
         assert not taker.taken
-        await asyncio.sleep(0)
+        await take_all(port)
         port.close()
 
     taker = _Taker()
@@ -1195,6 +1205,28 @@ def test_one_address_has_a_quarter_of_the_places(caplog: pytest.LogCaptureFixtur
     [dropped] = caught(caplog, "server.datagrams_dropped")
     assert dropped.fields["count"] == 76
     assert not caught(caplog, "server.datagrams_waiting")  # there were places for others
+
+
+def test_who_has_no_connection_gives_way_to_who_has_one(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def test() -> None:
+        port = fake_port(taker)
+        for _ in range(300):
+            port._deliver(b"", FLOODER)
+        port._deliver(b"honest", HONEST)
+        await take_all(port)
+        port._deliver(b"", FLOODER)  # there is room again
+        await take_all(port)
+        port.close()
+
+    taker = _Taker(strangers={FLOODER[0]})
+    run(test)
+    assert [host for _, host in taker.taken] == [FLOODER[0]] * 256 + [HONEST[0], FLOODER[0]]
+    [event] = caught(caplog, "server.datagrams_waiting")
+    assert event.fields["count"] == 256
+    [dropped] = caught(caplog, "server.datagrams_dropped")
+    assert dropped.fields["count"] == 44
 
 
 def test_what_an_address_loses_does_not_hide_a_full_queue(
@@ -1237,7 +1269,7 @@ def test_the_places_are_given_back(fails: bool) -> None:
         for _ in range(3):
             for _ in range(1100):
                 port._deliver(b"", FLOODER)
-            await asyncio.sleep(0)
+            await take_all(port)
             assert port._held == {}
         assert len(taker.taken) == 3 * 1024
         port._deliver(b"", FLOODER)
@@ -1252,8 +1284,7 @@ def test_the_places_are_counted_right_while_both_threads_work() -> None:
     async def test() -> None:
         port = fake_port(taker)
         await asyncio.to_thread(deliver, port)
-        while port._waiting:
-            await asyncio.sleep(0)
+        await take_all(port)
         assert port._held == {}
         assert len(taker.taken) + port._dropped == 20_000
 
@@ -1263,6 +1294,49 @@ def test_the_places_are_counted_right_while_both_threads_work() -> None:
 
     taker = _Taker()
     run(test)
+
+
+def test_many_datagrams_wake_the_loop_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def test() -> None:
+        loop = asyncio.get_running_loop()
+        wake = loop.call_soon_threadsafe
+
+        def count_it(*args: Any) -> asyncio.Handle:
+            woken.append(args[0])
+            return wake(*args)
+
+        monkeypatch.setattr(loop, "call_soon_threadsafe", count_it)
+        port = fake_port(taker)
+        for round_ in range(1, 4):
+            for _ in range(500):
+                port._deliver(b"", FLOODER)
+            for _ in range(5):
+                await asyncio.sleep(0)
+            await take_all(port)
+            await asyncio.sleep(0)
+            assert len(taker.taken) == 500 * round_
+            assert len(woken) == round_
+
+    woken: list[object] = []
+    taker = _Taker(fails=True)
+    monkeypatch.setattr(app, "_TAKING", 60.0)
+    run(test)
+
+
+def test_what_waits_at_one_port_leaves_the_other_its_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def test() -> None:
+        flooded, other = fake_port(taker), fake_port(taker)
+        for _ in range(100):
+            flooded._deliver(b"", FLOODER)
+        other._deliver(b"honest", HONEST)
+        await take_all(flooded)
+        await take_all(other)
+
+    taker = _Taker()
+    monkeypatch.setattr(app, "_TAKING", 0.0)
+    run(test)
+    assert len(taker.taken) == 101
+    assert taker.taken.index((b"honest", HONEST[0])) < 5
 
 
 def test_an_address_over_its_budget_costs_the_loop_nothing() -> None:
@@ -3030,7 +3104,7 @@ def test_dropped_datagrams_and_a_late_loop_are_in_the_numbers(
                 assert not budget.allows("127.0.0.1", time.monotonic())
 
     stopped: App
-    monkeypatch.setattr(app, "_MOST_WAITING", 2)
+    monkeypatch.setattr(app, "_MOST_BEFORE_STRANGERS", 2)
     run(test)
     last = live_numbers(stopped)
     assert last["datagrams_dropped"] == 7
