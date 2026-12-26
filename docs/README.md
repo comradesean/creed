@@ -18,12 +18,12 @@ called out.
 | [`play-now-lifecycle.md`](play-now-lifecycle.md) | PLAY NOW end to end: every decision from the menu press to a shared lobby, with the wire formats, the archive values that govern it and the observed timings. Self-contained |
 | [`matchmaking.md`](matchmaking.md) | What the *client* does around `SearchSessions`: how it picks a mode, how it widens a search that finds nothing, and what it does with a session that comes back |
 | [`leaderboards.md`](leaderboards.md) | PROGRESSION → RANKED LEADERBOARDS: the three `HermesPlayerStats` reads behind it, their request and reply layouts, what this server serves, and what is still unknown |
-| [`adding-a-handler.md`](adding-a-handler.md) | Turning a documented protocol above into a working Go handler in this server, and how a handler of the Python server does what takes long |
+| [`adding-a-handler.md`](adding-a-handler.md) | Turning a documented protocol above into a working handler in this server |
 | [`uplay.md`](uplay.md) | The rewards economy: the browser overlay's REST API and the game's RMC view of it |
 | [`uplay-package.md`](uplay-package.md) | How to make the files that the overlay downloads, and every edit made to its package |
 | [`accounts.md`](accounts.md) | Registration, password storage, the unit ledger progress hangs off, and how a player is identified: the Uplay session token, the RPCN ticket signature, and what each of them does and does not prove |
-| [`running.md`](running.md) | For the owner of the Python server on Windows: set it up, open its ports, start and stop it, see how it is doing, back it up, update it, and what no limit can prevent |
-| [`players-and-accounts.md`](players-and-accounts.md) | For the owner of the Python server: list the players, set a password, release a PSN account, give extras, units and rewards, and move everybody over from the Go server |
+| [`running.md`](running.md) | For the owner of the server on Windows: set it up, open its ports, start and stop it, see how it is doing, back it up, update it, and what no limit can prevent |
+| [`players-and-accounts.md`](players-and-accounts.md) | For the owner of the server: list the players, set a password, release a PSN account, give extras, units and rewards, and move everybody over from the Go server |
 | [`game-data.md`](game-data.md) | The settings archive: container, compression, XML, and the class schema |
 | [`facebook.md`](facebook.md) | The Project Legacy link: what protocol `0x79` must return, what each value grants, and why title update 01.01 is what makes it reachable |
 | [`binaries.md`](binaries.md) | Constants, file offsets and tables recovered from the game executables |
@@ -31,9 +31,10 @@ called out.
 | [`field-semantics.md`](field-semantics.md) | What individual fields *mean*, with the address of the code that reads each |
 | [`protocol/reference.md`](protocol/reference.md) | Every call of game version 1.0 with its fields, types, meaning and evidence. Generated from the classes in `src/acb/` |
 | [`proto-open-questions.md`](proto-open-questions.md) | Historical: the open list as of 2026-08-25. What is open now is in [`../research/notes/open-questions.md`](../research/notes/open-questions.md) |
+| [`../research/notes/go-parity.md`](../research/notes/go-parity.md) | The Go server and the Python server, feature by feature |
 | [`implementation-notes.md`](implementation-notes.md) | Mistakes that cost time, and what the symptoms looked like |
-| [`capture.md`](capture.md) | Running a session against a real client and reading what comes back |
-| [`logging.md`](logging.md) | What the Python server logs: the settings, what is deleted, and every event by name |
+| [`capture.md`](capture.md) | Recording what a real client sends, and reading it |
+| [`logging.md`](logging.md) | What the server logs: the settings, what is deleted, and every event by name |
 | [`findings-log.md`](findings-log.md) | How each of the above was established, in the order it was found |
 | [`methodology.md`](methodology.md) | The sources and techniques themselves, as recipes to repeat on a new question, build or title |
 
@@ -48,7 +49,7 @@ rather than reading order — reach for them when a question is about what the *
 | [`uplay-live-read.md`](uplay-live-read.md) | Reading the overlay's boot state at runtime, when static analysis has run out |
 
 > **The built overlay package is on its own branch, not on `master`.** `python -m acb overlay build` makes the same
-> one for the Python server. `runtime/assets/uplay/content/` is
+> one. `runtime/assets/uplay/content/` is
 > gitignored here because those files are Ubisoft's. `git checkout uplay-package` has them, one
 > commit per edit, with checksums in each commit message. See
 > [uplay-package.md](uplay-package.md#where-the-built-package-lives).
@@ -96,16 +97,17 @@ offset lands `0x10000` bytes away, in unrelated code that disassembles perfectly
 
 ## Status
 
-**This section tells what was shown with the real game, and that was the Go server.** The Python server in
-`src/acb` answers the same calls, but the real game has only been to its multiplayer menu
-([live test 1](../research/notes/live-test-1.md)). Matches, accounts, boards and everything that is kept were
-only tried there with simulated players. The guides for the next tests are
+**This section tells what was shown with the real game, and nearly all of that was with the Go server** that
+the Python server in `src/acb` replaces. That one answers the same calls. With it the real game has been to the
+multiplayer menu ([live test 1](../research/notes/live-test-1.md)), and the Uplay overlay has opened. Matches,
+accounts, boards and everything that is kept were only tried with simulated players and recorded calls. The guides for
+the next tests, none of which was run yet, are
 [live test 2](../research/notes/live-test-2.md), [live test 3](../research/notes/live-test-3.md) and, for the Uplay
 overlay, [live test 4](../research/notes/live-test-4.md). Where the two
 servers differ, the paragraph says so.
 
 **A player can register an account, sign in, log in, host a session, play, leave and log out.** That
-path works end to end.
+path works end to end with the Go server.
 
 Working: bootstrap, transport with reliable delivery, authentication, the secure handover, station
 registration, the settings archive, network identity lookup, and the lobby services. Sessions can be
@@ -124,10 +126,10 @@ refused with the message the screen has for it.
 Everything earned hangs off the account rather than the console, so it survives a change of console
 login. See [accounts.md](accounts.md).
 
-**The Uplay overlay works** with the Go project's `uplayserver`. With the Python server the real overlay opened and
-showed its menu on 2026-12-25, with many broken letters, whose reason is open. That server also sells rewards and
-saves the profile, which was shown with simulated requests only.
-With the Go server it has the store, the unit ledger and its history, the profile and account
+**The Uplay overlay works** with the Go server. With the Python server the real overlay opened and showed its menu
+on 2026-12-25. Its text is clean once [two settings of RPCS3](uplay.md#garbled-text-in-rpcs3) are on. That server also
+sells rewards and saves the profile, which was shown with simulated requests only.
+With the Go server the real overlay has used the store, the unit ledger and its history, the profile and account
 pages, the notification settings, the account strip. The package it runs is rebuilt from the 2024
 sunset build with the pieces that repackaging deleted put back; see
 [uplay-package.md](uplay-package.md).
@@ -136,14 +138,13 @@ sunset build with the pieces that repackaging deleted put back; see
 entry appear at all. Both servers answer protocol `0x79`. With the Go server the Venetian and Medici capes are granted
 through the game's own code path rather than by editing a save. See [facebook.md](facebook.md).
 
-The settings archive is authored here rather than borrowed: the server builds it from
-the per-build source trees under [`../runtime/assets/gamesettings/`](../runtime/assets/gamesettings)
-at startup (one archive per client build, answered by requested name), compresses it with the game's own
-codec, and the whole format round-trips byte for byte against a PC 1.05 reference archive (not
-shipped at a fixed path in this repo; point `ACB_CXB_REFERENCE` at one to re-verify -- see
-[`internal/settings/reference_test.go`](../internal/settings/reference_test.go)).
+The settings archive is authored here rather than borrowed: the server builds it at its start from the source tree
+of version 1.0 under [`../runtime/assets/gamesettings/`](../runtime/assets/gamesettings), and compresses it with the
+game's own codec. The whole format round-trips byte for byte against the PC 1.05 archive in the same folder. The tree
+of the PS3 version 01.05 is there too. The Go server also served that version; the Python server knows 1.0 only so far.
+See [game-data.md](game-data.md).
 
-**Finding somebody else's session works now**: `SearchSessions`, `GetSession`, `SendInvitation`,
+**Finding somebody else's session works**: `SearchSessions`, `GetSession`, `SendInvitation`,
 `GetInvitationsReceived` and `AcceptInvitation` are all implemented (see
 [services.md](services.md)'s GameSession section for what each answers and how matching is decided).
 Note that the in-game Invite button uses none of them: it sends a PlayStation-system invite through
@@ -154,9 +155,9 @@ recipient's side is RPCS3/RPCN's job, not this project's.
 `NATTraversalRelay` now introduces two peers too (see [services.md](services.md)'s NATTraversalRelay
 section) -- this is what was actually behind the stuck matchmaking, confirmed against a live capture
 rather than only inferred from the binary, and a public two-player match has since been joined and
-played to completion (`runtime/logs/acbserver-20260823-095535.log`, 10:04:33 to 10:15:38).
+played to completion, as the Go server's log of 2026-08-23 shows (10:04:33 to 10:15:38).
 `ContactsExtensions.RetrieveGameSessionFromContact` correctly reports a contact's session once
-they're in one. The server only recorded a client's push route off virtual port 15, treating 14 as
+they're in one. The Go server at first only recorded a client's push route off virtual port 15, treating 14 as
 telemetry, when in fact the game's substream lands on either number depending on the boot; a player
 whose game came up on 14 could never be introduced to. Fixed; see services.md's NATTraversalRelay
 section.
@@ -177,8 +178,7 @@ peer-to-peer emulation before the game starts, so the game's transport socket is
 socket and was discarded, which RPCS3 logs as `Received a P2P packet with no bound target(dst_vport
 = 20817)` -- `0x5151`, a PRUDP NAT-stream header. The server can rewrite `port=3658` to `port=3659` in
 every address it republishes from one player to another, and nothing else in the URL -- but only when
-asked: `ACB_PEER_PORT_REMAP=on` (or `=rpcs3`) turns it on in the Go server, and `peer_port_remap = true` under
-`[rpcs3]` in `acb.toml` in the Python server. It defaults **off**, because applying
+asked, with `peer_port_remap = true` under `[rpcs3]` in `acb.toml`. It defaults **off**, because applying
 this correction against real hardware, where the client's claim is already right, actively breaks a
 peer that was reachable rather than doing nothing. This is an emulator workaround, not a protocol
 fact. With it on, a public two-player match has been joined and played to completion (the 2026-08-23
@@ -191,8 +191,9 @@ matchmaking query builder: `AttrGameMode` is re-read fresh on every `SearchSessi
 cached, but nothing in the search loop or its "still searching" gate ever writes a new value into the
 field it reads from, and no rotation table or "any mode" concept exists anywhere in the traced code.
 Two players who each select a different mode will search forever without converging, which is
-`matchesQuery`'s exact-match semantics on `AttrGameMode`/`AttrSessionType` working as intended, not a
-bug in either. See findings-log.md's "FIND MATCH holds one game mode for the life of the search"
+the exact match on the mode and the type of the session working as intended, not a
+bug in either. The setting `game.cross_mode_matchmaking` lets PLAY NOW find other modes
+([play-now-lifecycle.md](play-now-lifecycle.md)); it was not tried with the game. See findings-log.md's "FIND MATCH holds one game mode for the life of the search"
 section for the addresses.
 
 **A ranked lobby will not start a match below six players, and that number is the client's own.** It
@@ -212,7 +213,7 @@ Known rough edges, each with its reason recorded rather than left to be rediscov
 - Restarting the server under a running game leaves the console on a session it cannot use until it
   reconnects by itself. It looks like a protocol failure and is not.
 - Run behind Docker's published-port NAT, the server observes every client arriving from the bridge
-  gateway (`172.18.0.1:<ephemeral>`), so the "address we actually saw you on" that `Secure.RegisterEx`
+  gateway (`172.18.0.1:<ephemeral>`, as the Go server's log showed), so the "address we actually saw you on" that `Secure.RegisterEx`
   reports back is useless to a peer. It does no harm today only because `GameSession.RegisterURLs`
   replaces a session's address list with the client's own, and both test players share a LAN. Two
   players on different networks would need this fixed. See [services.md](services.md)'s
