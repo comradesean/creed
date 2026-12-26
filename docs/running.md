@@ -604,8 +604,9 @@ The server limits what one address can do, so that one player or one stranger do
 - **A flood that does not fill the line can still slow a sign-in down,** or make it fail while it lasts. Afterwards all is
   as before. We measured on our PC how long a simulated player then needed to the menu:
   - With 2,200 addresses that send only the first packet of a connection (SYN): up to 2 seconds at 15,000 packets a
-    second of all together, and up to 16 at 40,000. At 57,000 it was up to 22, and one of six sign-ins failed.
-  - With 900 addresses that pretend to have a connection: up to 5 seconds at 40,000 packets a second.
+    second of all together, and up to 22 at 40,000. At 57,000 one of six sign-ins failed.
+  - With invented addresses that pretend to have a connection: up to 10 seconds at 20,000 packets a second, and up to
+    28 at 40,000, where 2 of 34 sign-ins failed. The PC was also busy with other work for most of this.
 - **Many addresses with costly questions slow all others down,** but keep nobody out. We measured 60 addresses that each
   asked 20 times a second for the largest table of statistics that the server gives. A simulated player who came then
   needed up to 4 seconds to the menu, instead of a quarter of a second. With 5 such addresses it was half a second, with
