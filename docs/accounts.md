@@ -222,8 +222,9 @@ that is ready. What it relies on is checked then, not before:
   else, nothing is stored and nothing is sent. The log has `call.dropped`. This is also checked just before the hash
   begins, and then none is made.
 - **The password.** If the account has another one by now, or is locked, the sign-in is refused.
-- **The memory.** A hash needs 17 MB. Without them the call gets an error and the log has `call.unhandled`: it says
-  nothing about the password, so there is no `account.sign_in_refused`.
+- **The memory.** A hash needs 17 MB. Without them the log has `call.unhandled`. A sign-in gets an error that says
+  nothing about the password, so there is no `account.sign_in_refused`. A new account is not made, and the screen shows
+  its general message.
 - **The name and the e-mail address** of a new account. If somebody else took one, the reply says so as usual.
 
 One hash is made at a time and 16 more can wait, so the last of them waits about 15 seconds. One IP address has at most 8
@@ -368,7 +369,7 @@ reads the field.
 
 1. **A `0x1D` call must not be answered with an error, except to refuse a sign-in.** Method 4's reply is
    empty, so its refusal is the error `0x80090004` ([port note](../research/notes/2026-12-24-message-port.md), "The account calls"). For the others an
-   error kills the client's sequencer, so `if_unreadable` has a reply for each, and that error for method 4. Every method answers with a well-formed
+   error kills the client's sequencer, so `if_unreadable` has a reply for each, and that error for method 4. `if_handler_fails` has the same replies. Every method answers with a well-formed
    body, including on failure — and a failure reply still writes a complete, zeroed `ACCOUNT` before
    the problems list, because the client decodes the structure before it reaches them.
 2. **An empty list is safe; an empty string is not.** A count of zero is just a count. Three

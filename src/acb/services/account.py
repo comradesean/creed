@@ -231,6 +231,11 @@ class AccountService(Service):
         ValidateEmail: ValidateEmailReply(problems=_problems(_FAILED)),
         GetCountryList: GetCountryListReply(),
     }
+    # At an error for one of these the game would stop. For a sign-in it takes any error for a
+    # refusal, and the usual one would say that the password was wrong.
+    if_handler_fails: ClassVar[Mapping[type[Request], Reply | CallRefused]] = {
+        call: reply for call, reply in if_unreadable.items() if call is not LinkAccount
+    }
     # That a name is free may be wrong then, but `CreateAccount` finds out.
     if_storage_fails: ClassVar[Mapping[type[Request], Reply | CallRefused]] = {
         LinkAccount: CallRefused(_ACCOUNT_NOT_FOUND),

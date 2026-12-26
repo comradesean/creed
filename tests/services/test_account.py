@@ -457,6 +457,23 @@ def test_a_sign_in_without_memory_for_the_hash_is_not_told_as_a_wrong_password(
     assert account_of(lobby.guest).exists is False
 
 
+def test_a_new_account_without_memory_for_its_hash_is_told_as_failed(
+    lobby: Lobby, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An error instead of a reply would stop the game."""
+    monkeypatch.setattr(hashlib, "scrypt", no_memory)
+    assert create(lobby.host) == [1]
+    [event] = caught(caplog, "call.unhandled")
+    assert PASSWORD not in event.trace
+    assert account_of(lobby.host).exists is False
+
+
+def test_every_call_but_the_sign_in_has_a_reply_when_its_handler_fails() -> None:
+    """The game stops at an error for the others, and takes any for a refused sign-in."""
+    calls = set(AccountService.if_unreadable)
+    assert set(AccountService.if_handler_fails) == calls - {LinkAccount}
+
+
 def test_nobody_is_signed_in_by_the_record_of_nobody(
     lobby: Lobby, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -500,7 +517,7 @@ def test_every_new_account_counts_when_its_hash_begins(
     with monkeypatch.context() as patch:
         patch.setattr(hashlib, "scrypt", no_memory)
         for _ in range(10):
-            assert lobby.host.refusal(CreateAccount(account=form())) == DENIED
+            assert create(lobby.host) == [1]
     assert create(lobby.host) == [1]
     assert len(caught(caplog, "call.unhandled")) == 10
     assert len(caught(caplog, "account.too_many_attempts")) == 1
