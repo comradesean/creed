@@ -6,6 +6,7 @@ import socket
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import closing
 
@@ -107,11 +108,13 @@ def test_a_failing_receiver_does_not_stop_it(
 
     with closing(UdpPort("127.0.0.1", 0)) as port:
         port.start(deliver)
-        for _ in range(2):
+        for _ in range(7):
             client.sendto(b"hello", ("127.0.0.1", port.number))
             received.get(timeout=5)
     failed = caught(caplog, "port.receiver_failed")
-    assert {event.error for event in failed} == {"RuntimeError"}
+    assert [event.error for event in failed] == ["RuntimeError"] * 5
+    [left_out] = caught(caplog, "port.failures_left_out")
+    assert left_out.fields["count"] == 2
     assert {event.fields["port"] for event in failed} == {port.number}
     assert "in deliver" in failed[0].trace
     assert "hunter2" not in caplog.text + "".join(event.trace for event in failed)
@@ -154,6 +157,59 @@ def test_what_goes_last_waits_for_the_rest_and_has_an_end(client: socket.socket)
     assert arrived.index(b"paced\1") < 40
     last = [data for data in arrived if data.startswith(b"last")]
     assert last == [b"last %d" % number for number in range(512)]
+
+
+def test_a_paced_message_can_go_last_too(client: socket.socket) -> None:
+    address = client.getsockname()
+    with closing(UdpPort("127.0.0.1", 0)) as port:
+        port.send_paced(address, PLAYER, packets(20, b"last"), last=True)
+        port.send_paced(address, TRACKING, packets(20, b"other"), last=True)
+        port.send_paced(address, PLAYER, packets(3, b"paced"))
+        assert port.drop(address, TRACKING) == 20
+        port.start(lambda data, address: None)
+        arrived = [client.recv(100) for _ in range(23)]
+    for prefix, count in ((b"last", 20), (b"paced", 3)):
+        assert [each for each in arrived if each.startswith(prefix)] == [
+            data for data, _ in packets(count, prefix)
+        ]
+    assert arrived[:2] == [b"paced\0", b"last\0"]
+
+
+def test_each_of_many_that_go_last_has_its_turn() -> None:
+    paced = {
+        ("192.0.2.1", number): deque((PLAYER, data, packet) for data, packet in packets(2))
+        for number in range(20)
+    }
+    rounds = [[address[1] for address, _, _ in udp._one_of_each(paced, 16)] for _ in range(3)]
+    assert rounds == [[*range(16)], [*range(16, 20), *range(12)], [*range(12, 20)]]
+    assert not paced
+
+
+def test_a_packet_that_finds_no_room_at_the_end_is_sent_again() -> None:
+    with closing(UdpPort("127.0.0.1", 0)) as port:
+        kept, lost = Outgoing(False, 0, 1, b""), Outgoing(False, 0, 2, b"")
+        for _ in range(511):
+            port.send_last(("127.0.0.1", 9), b"")
+        port.send_last(("127.0.0.1", 9), b"", kept)
+        port.send_last(("127.0.0.1", 9), b"", lost)
+        assert kept.sent_at is None
+        assert lost.sent_at is not None  # what was never sent would never be late
+
+
+def test_an_error_does_not_end_the_sender(
+    port: UdpPort, client: socket.socket, caplog: pytest.LogCaptureFixture
+) -> None:
+    packet = Outgoing(False, 0, 1, b"")
+    for _ in range(50):
+        port.send(("127.0.0.1", 70_000), b"", packet)  # no such port, an `OverflowError`
+    port.send(client.getsockname(), b"next")
+    assert client.recv(100) == b"next"
+    assert packet.sent_at is not None
+    port.close()
+    failed = caught(caplog, "port.sender_failed")
+    assert [event.error for event in failed] == ["OverflowError"] * 5
+    [left_out] = caught(caplog, "port.failures_left_out")
+    assert left_out.fields == {"port": port.number, "count": 45}
 
 
 def test_two_addresses_download_side_by_side(port: UdpPort) -> None:

@@ -25,7 +25,7 @@ from acb.formats.news_file import NewsFile
 from acb.formats.npticket import BadTicket, TicketChecker, Trust
 from acb.formats.settings_archive import build_settings_archive
 from acb.game import Matchmaking, OnlinePlayer, OverlayTokens
-from acb.log import EventLog, clean_up, log_counts, start_logging, stop_logging
+from acb.log import EventLog, Limit, clean_up, log_counts, start_logging, stop_logging
 from acb.numbers import Known, Numbers, Seen
 from acb.prudp import Address, Budget, Connection, TicketOffice, Transport, UdpPort
 from acb.rmc import ServerRequest
@@ -71,15 +71,16 @@ _MOST_WAITING = 4096
 # datagrams in its busiest second and 217 in each of its busiest ten (122 captures). So this has
 # room for half a second of eight at one address, while the event loop takes none.
 _MOST_OF_ONE = 1024
-# From an address without a connection one is only taken while fewer than this wait. So a flood from
-# invented addresses costs the event loop little, and what players send still finds the receiver's
-# thread ready. A newcomer sends its first packets again until they are taken: every quarter of a
-# second at first. The loop needs about 5 ms for so many.
+# From an address that never received anything from us one is only taken while fewer than this wait.
+# So a flood from invented addresses costs the event loop little, and what players send still finds
+# the receiver's thread ready. A newcomer sends its first packets again until they are taken: every
+# quarter of a second at first. The loop needs about 5 ms for so many.
 _MOST_BEFORE_STRANGERS = 256
 # The event loop takes datagrams for so long before it does something else. To wake it for each one
 # would cost the receiver's thread more than all else: in a flood of 38,000 SYN packets a second it
 # then took less than half of them from the socket, and lost as much of what the players sent.
 _TAKING = 0.005  # seconds
+_MOST_FAILURES = 5  # errors with datagrams that are logged in 10 s, for each port
 
 # How a connection ends when nothing went wrong.
 _QUIET_ENDS = ("disconnected", "the server stopped")
@@ -552,7 +553,8 @@ class _Port:
         self._woken = False  # whether `_take_all` is on its way or runs
         # Only for the receiver's thread, until that has ended.
         self._dropped = 0
-        self._told_full = False
+        self._told_full: set[int] = set()  # which of the two limits were told of
+        self._failures = Limit(_MOST_FAILURES, self._log_left_out)
 
     @property
     def connections(self) -> int:
@@ -573,6 +575,7 @@ class _Port:
         with self._lock:  # a call of `_take_all` may still come, and finds nothing
             self._waiting.clear()
             self._held.clear()
+        self._failures.close()
         if self._dropped:
             _log.warning(
                 "server.datagrams_dropped",
@@ -602,8 +605,10 @@ class _Port:
             return
         self._dropped += 1
         if waiting >= most:
-            if not self._told_full:
-                self._told_full = True
+            # Apart, so that a few packets of strangers do not hide that later all is full.
+            full = _MOST_WAITING if waiting >= _MOST_WAITING else most
+            if full not in self._told_full:
+                self._told_full.add(full)
                 _log.warning(
                     "server.datagrams_waiting",
                     "UDP port {port}: {count} datagrams wait already, so more are dropped",
@@ -635,16 +640,36 @@ class _Port:
             left = self._held.pop(host) - 1
             if left:
                 self._held[host] = left
-        # Asked again: it may have used up its budget while this waited.
-        if self._budget.allows(host, now):
-            try:
-                with _logged_errors("a datagram"):
-                    self._transport.receive(data, address, now)
-            finally:
-                self._budget.spend(host, time.perf_counter() - began, now)
+        # Nothing may leave here: the loop would not be woken again, and the port would be deaf.
+        with self._logged_failures(now):
+            # Asked again: it may have used up its budget while this waited.
+            if self._budget.allows(host, now):
+                try:
+                    with self._logged_failures(now):
+                        self._transport.receive(data, address, now)
+                finally:
+                    self._budget.spend(host, time.perf_counter() - began, now)
         return True
 
+    @contextmanager
+    def _logged_failures(self, now: float) -> Iterator[None]:
+        """`_logged_errors` for a datagram. Whoever can cause one could cause any number."""
+        try:
+            yield
+        except Exception as error:  # noqa: BLE001 - the port must go on
+            if self._failures.allows(now):
+                _log.error("server.step_failed", "{step} failed", error=error, step="a datagram")
+
+    def _log_left_out(self, count: int) -> None:
+        _log.warning(
+            "server.datagram_failures_left_out",
+            "UDP port {port}: {count} more datagrams failed and were not logged",
+            port=self._udp.number,
+            count=count,
+        )
+
     def tick(self) -> None:
+        self._failures.tick(time.monotonic())
         with _logged_errors("sending again"):
             self._transport.tick(time.monotonic())
 

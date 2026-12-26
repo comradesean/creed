@@ -595,9 +595,11 @@ The server limits what one address can do, so that one player or one stranger do
   your player uses up what the server allows that address, and the player is slowed down or drops out.
 - **A flood can fill your line** before anything reaches the server. No setting helps against this or the one before.
   Only your provider can filter it: call them.
-- **A flood that does not fill the line can still slow a sign-in down,** or make it fail while it lasts. On our PC a
-  simulated player needed up to 2 seconds to the menu at 15,000 packets a second from 2,200 addresses, up to 10 at
-  40,000, and once 16 at 57,000. Afterwards all was as before.
+- **A flood that does not fill the line can still slow a sign-in down,** or make it fail while it lasts. Afterwards all is
+  as before. We measured on our PC how long a simulated player then needed to the menu:
+  - With 2,200 addresses that send only the first packet of a connection (SYN): up to 2 seconds at 15,000 packets a
+    second of all together, up to 12 at 40,000, and once 16 at 57,000.
+  - With 900 addresses that pretend to have a connection: up to 15 seconds at 40,000 packets a second.
 - **Invented names can take all places** on UDP port 21031. It takes 256 names, which one address can make in about
   half a day, and many addresses faster. Who is in stays in, but nobody new gets in while it goes on.
 - **Who knows the name of a player can push that one out,** by signing in under it and flooding the port. All others

@@ -13,8 +13,9 @@ import time
 from collections import deque
 from collections.abc import Callable
 from contextlib import suppress
+from itertools import islice
 
-from acb.log import EventLog
+from acb.log import EventLog, Limit
 from acb.prudp.outbox import Outgoing
 from acb.prudp.packet import VPort
 from acb.prudp.places import Address
@@ -26,10 +27,13 @@ _BUFFER = 65535  # the largest datagram, so that none is cut off or an error
 _MAX_ERRORS = 100  # in a row, before the receiver pauses
 _PAUSE = 0.05  # seconds between two tries from then on
 
-# So many answers to who has no connection may wait. Anybody can cause any number: in a flood of SYN
-# packets up to 42,000 waited, and the replies to players behind them. Who gets none asks again.
+# So many small packets to who may have invented the address may wait. Anybody can cause any number:
+# in a flood of SYN packets up to 42,000 waited, and the replies to players behind them. Who gets
+# none asks again.
 _MOST_LAST = 512
-_LAST_AT_ONCE = 16  # of them, before the rest is looked at again
+_LAST_AT_ONCE = 16  # of them, before the rest is looked at again; and of their paced ones too
+
+_MOST_FAILURES = 5  # that are logged in 10 s, for each port
 
 _log = EventLog("connection")
 
@@ -59,6 +63,7 @@ class UdpPort:
         self.errors = 0
         self._pace = pace
         self._tap = tap
+        self._failures = Limit(_MOST_FAILURES, self._log_left_out)  # of both threads
         self._receiver: threading.Thread | None = None
         self._sender: threading.Thread | None = None
         # Ends the receiver's pause. Not `_changed`, whose `notify` is meant for the sender.
@@ -68,7 +73,8 @@ class UdpPort:
         self._closing = False
         self._urgent: deque[tuple[Address, bytes, Outgoing | None]] = deque()
         self._paced: dict[Address, deque[tuple[VPort, bytes, Outgoing]]] = {}
-        self._last: deque[tuple[Address, bytes]] = deque()
+        self._last: deque[tuple[Address, bytes, Outgoing | None]] = deque()
+        self._paced_last: dict[Address, deque[tuple[VPort, bytes, Outgoing]]] = {}
 
     def start(self, deliver: Callable[[bytes, Address], None]) -> None:
         """Start both threads. `deliver` is called on the receiver thread."""
@@ -93,6 +99,7 @@ class UdpPort:
             self._urgent.clear()
             self._paced.clear()
             self._last.clear()
+            self._paced_last.clear()
             self._changed.notify()
         self._closed.set()
         if self._sender:
@@ -104,6 +111,7 @@ class UdpPort:
         self._socket.close()
         if self._receiver:
             self._receiver.join()
+        self._failures.close()
         if self.errors:
             _log.info(
                 "port.socket_errors",
@@ -118,30 +126,42 @@ class UdpPort:
                 self._urgent.append((address, data, packet))
                 self._changed.notify()
 
-    def send_last(self, address: Address, data: bytes) -> None:
+    def send_last(self, address: Address, data: bytes, packet: Outgoing | None = None) -> None:
         with self._changed:
-            if len(self._last) < _MOST_LAST and not self._closing:
-                self._last.append((address, data))
+            if self._closing:
+                return
+            if len(self._last) < _MOST_LAST:
+                self._last.append((address, data, packet))
                 self._changed.notify()
+            elif packet:
+                packet.sent_at = time.monotonic()  # as if it was lost, so that it is sent again
 
     def send_paced(
-        self, address: Address, vport: VPort, packets: list[tuple[bytes, Outgoing]]
+        self,
+        address: Address,
+        vport: VPort,
+        packets: list[tuple[bytes, Outgoing]],
+        *,
+        last: bool = False,
     ) -> None:
         with self._changed:
             if packets and not self._closing:
-                waiting = self._paced.setdefault(address, deque())
+                waiting = (self._paced_last if last else self._paced).setdefault(address, deque())
                 waiting.extend((vport, data, packet) for data, packet in packets)
                 self._changed.notify()
 
     def drop(self, address: Address, vport: VPort) -> int:
+        dropped = 0
         with self._changed:
-            waiting = self._paced.pop(address, None)
-            if not waiting:
-                return 0
-            kept = deque(item for item in waiting if item[0] != vport)
-            if kept:
-                self._paced[address] = kept
-            return len(waiting) - len(kept)
+            for paced in (self._paced, self._paced_last):
+                waiting = paced.pop(address, None)
+                if not waiting:
+                    continue
+                kept = deque(item for item in waiting if item[0] != vport)
+                if kept:
+                    paced[address] = kept
+                dropped += len(waiting) - len(kept)
+        return dropped
 
     def _receive(self, deliver: Callable[[bytes, Address], None]) -> None:
         failures = 0  # in a row
@@ -163,7 +183,7 @@ class UdpPort:
             try:
                 deliver(data, address)
             except Exception as error:  # noqa: BLE001 - the port must go on
-                if not self._closing:
+                if not self._closing and self._failures.allows(time.monotonic()):
                     _log.error(
                         "port.receiver_failed",
                         "UDP port {port}: handing on a datagram failed",
@@ -174,20 +194,19 @@ class UdpPort:
     def _send_queued(self) -> None:
         while True:
             with self._changed:
-                while not (self._urgent or self._paced or self._last or self._closing):
+                while not (
+                    self._urgent or self._paced or self._last or self._paced_last or self._closing
+                ):
                     self._changed.wait()
                 if self._closing:
                     return
                 batch = list(self._urgent)
                 self._urgent.clear()
-                paced = bool(self._paced)
-                for address, waiting in list(self._paced.items()):
-                    _, data, packet = waiting.popleft()
-                    batch.append((address, data, packet))
-                    if not waiting:
-                        del self._paced[address]
+                paced = bool(self._paced or self._paced_last)
+                batch += _one_of_each(self._paced, len(self._paced))
                 for _ in range(min(len(self._last), _LAST_AT_ONCE)):
-                    batch.append((*self._last.popleft(), None))
+                    batch.append(self._last.popleft())
+                batch += _one_of_each(self._paced_last, _LAST_AT_ONCE)
             for address, data, outgoing in batch:
                 self._transmit(address, data, outgoing)
             if paced:
@@ -199,9 +218,25 @@ class UdpPort:
             self._socket.sendto(data, address)
         except OSError:
             self._count_error()
+        except Exception as error:  # noqa: BLE001 - without its thread the port would be mute
+            if self._failures.allows(time.monotonic()):
+                _log.error(
+                    "port.sender_failed",
+                    "UDP port {port}: sending a datagram failed",
+                    error=error,
+                    port=self.number,
+                )
         if packet:
             # After an error too: then it is late in time and is sent again.
             packet.sent_at = time.monotonic()
+
+    def _log_left_out(self, count: int) -> None:
+        _log.warning(
+            "port.failures_left_out",
+            "UDP port {port}: {count} more errors with datagrams left out",
+            port=self.number,
+            count=count,
+        )
 
     def _count_error(self) -> bool:
         """Count a socket error. False if it only means that we are closing."""
@@ -225,6 +260,20 @@ class UdpPort:
                 error=error,
                 port=self.number,
             )
+
+
+def _one_of_each(
+    paced: dict[Address, deque[tuple[VPort, bytes, Outgoing]]], most: int
+) -> list[tuple[Address, bytes, Outgoing | None]]:
+    """Takes the next packet of each of the first `most` addresses, which then go to the end."""
+    taken: list[tuple[Address, bytes, Outgoing | None]] = []
+    for address in list(islice(paced, most)):
+        waiting = paced.pop(address)
+        _, data, packet = waiting.popleft()
+        taken.append((address, data, packet))
+        if waiting:
+            paced[address] = waiting
+    return taken
 
 
 def _bind(host: str, port: int) -> socket.socket:

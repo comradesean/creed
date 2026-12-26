@@ -66,8 +66,10 @@ _MAX_STRAY = 20  # events in 10 s about packets of no open connection, which any
 _MOST_NO_PLACE = 5
 
 # While fewer connections than this are open, half of the places, a CONNECT gets one also without
-# our offer. That is for a client whose SYN was answered before a restart of the server. Beyond it
-# only who received our answer gets a place, so that invented addresses cannot take them all.
+# our offer. That is for a client whose SYN was answered before a restart of the server, or whose
+# router has changed its port since. Beyond it only who received our answer gets a place, so that
+# invented addresses cannot take them all. Below it, all that is for one without the offer comes
+# after what is for the others.
 _ROOM_WITHOUT_OFFER = 1024
 
 _SERVER_VPORT = VPort(3, 1)  # in every capture
@@ -83,9 +85,16 @@ class Connection(Placed):
     """
 
     def __init__(
-        self, number: int, address: Address, vport: VPort, offered: int, now: float
+        self,
+        number: int,
+        address: Address,
+        vport: VPort,
+        offered: int,
+        now: float,
+        *,
+        reached: bool,
     ) -> None:
-        super().__init__(address, vport)
+        super().__init__(address, vport, reached)
         self.number = number
         self.principal = 0  # until known
         self.name = ""
@@ -145,12 +154,17 @@ class Link(Protocol):
     def send(self, address: Address, data: bytes, packet: Outgoing | None = None) -> None:
         """Send at once, in the order of the calls."""
 
-    def send_last(self, address: Address, data: bytes) -> None:
-        """Send after everything else, or not at all if too many of these wait. For an answer to
-        who has no connection: whoever floods the port must not hold up the players."""
+    def send_last(self, address: Address, data: bytes, packet: Outgoing | None = None) -> None:
+        """Send after everything else, or not at all if too many of these wait. For who may have
+        invented the address: whoever floods the port must not hold up the players."""
 
     def send_paced(
-        self, address: Address, vport: VPort, packets: list[tuple[bytes, Outgoing]]
+        self,
+        address: Address,
+        vport: VPort,
+        packets: list[tuple[bytes, Outgoing]],
+        *,
+        last: bool = False,
     ) -> None:
         """Send one after the other with a pause between them, after those that wait already."""
 
@@ -212,9 +226,9 @@ class Transport:
         return len(self._places)
 
     def knows(self, address: Address) -> bool:
-        """Whether this address has a connection. Any thread may ask: it is one look into a
-        dictionary, and the answer may be old by a moment."""
-        return bool(self._places.at(address))
+        """Whether this address has a connection and received our answer to its SYN. A CONNECT
+        alone can come from an invented one. Any thread may ask."""
+        return self._places.reached(address)
 
     def too_long(self, data: bytes, address: Address, now: float) -> bool:
         """Whether `receive` would drop this datagram for its length, which is logged. Any thread
@@ -450,14 +464,16 @@ class Transport:
         get no answer, so that it asks again."""
         vport = packet.source
         offered = packet.signature
-        if not self._offers.is_ours(offered, address, now):
+        reached = self._offers.is_ours(offered, address, now)
+        if not reached:
             if len(self._places) >= _ROOM_WITHOUT_OFFER:
                 if self._may_log_stray():
                     _log.warning(
                         "connection.without_offer",
                         "port {vport} sent a CONNECT without the signature that the server offers "
                         "in its answer to a SYN, dropped, as {limit} connections are open. If it "
-                        "is a game, it signs in again by itself",
+                        "is a game, the server was restarted or a router changed its port "
+                        "meanwhile, and it signs in again by itself",
                         who=Who(address=address_text(*address)),
                         vport=vport.port,
                         limit=_ROOM_WITHOUT_OFFER,
@@ -466,7 +482,8 @@ class Transport:
             offered = self._offers.make(address, now)
         if not self._make_room(address, vport):
             return None
-        connection = Connection(next(self._numbers), address, vport, offered, now)
+        number = next(self._numbers)
+        connection = Connection(number, address, vport, offered, now, reached=reached)
         self._places.add(connection)
         self._reported.pop((address, vport), None)
         with _logged_errors(connection):
@@ -532,7 +549,7 @@ class Transport:
 
     def _connected(self, packet: Packet, connection: Connection) -> None:
         if connection._connect and connection._connect[0] == packet:
-            self._link.send(connection.address, connection._connect[1])
+            self._send_small(connection.address, connection, connection._connect[1])
             return
         connection._signature = packet.connection_signature
         if packet.connection_signature != self._signature and self._may_log(
@@ -691,11 +708,21 @@ class Transport:
             part=packet.part,
             payload=payload,
         )
-        if connection:
-            self._link.send(address, data)
-        else:
-            self._link.send_last(address, data)
+        self._send_small(address, connection, data)
         return data
+
+    def _send_small(
+        self,
+        address: Address,
+        connection: Connection | None,
+        data: bytes,
+        packet: Outgoing | None = None,
+    ) -> None:
+        """At once, but last to who has no connection or never received anything from us."""
+        if connection and connection.reached:
+            self._link.send(address, data, packet)
+        else:
+            self._link.send_last(address, data, packet)
 
     def _request(self, packet: Packet, connection: Connection) -> None:
         """Run a request that was just acknowledged, once its last fragment is here."""
@@ -737,9 +764,10 @@ class Transport:
             else:
                 # Never paced: a newer small reply could overtake it, and the client drops an
                 # unreliable number that is behind (0x146c664).
-                self._link.send(connection.address, data, packet)
+                self._send_small(connection.address, connection, data, packet)
         if paced:
-            self._link.send_paced(connection.address, connection.vport, paced)
+            last = not connection.reached
+            self._link.send_paced(connection.address, connection.vport, paced, last=last)
 
     def _encode(self, connection: Connection, packet: Outgoing) -> bytes:
         flags = Flag.NEED_ACK | Flag.HAS_SIZE

@@ -1357,6 +1357,63 @@ def test_an_address_over_its_budget_costs_the_loop_nothing() -> None:
     assert taker.taken == [(b"honest", HONEST[0])]
 
 
+@pytest.mark.parametrize("method", ["allows", "spend"])
+@pytest.mark.parametrize("fails", [1, 100])
+def test_a_failing_budget_does_not_make_a_port_deaf(
+    method: str, fails: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def test() -> None:
+        budget = Budget()
+        port = fake_port(taker, budget)
+        original = getattr(budget, method)
+
+        def fail(*args: Any) -> Any:
+            if threading.current_thread() is loop_thread and args[0] == HONEST[0]:
+                calls.append(None)
+                if len(calls) <= fails:
+                    raise RuntimeError
+            return original(*args)
+
+        loop_thread = threading.current_thread()
+        monkeypatch.setattr(budget, method, fail)
+        for number in range(100):
+            await asyncio.to_thread(port._deliver, b"%d" % number, HONEST)
+            await take_all(port)
+        port._deliver(b"other", FLOODER)
+        await take_all(port)
+        assert not port._held
+        port.close()
+
+    taker = _Taker()
+    calls: list[None] = []
+    run(test)
+    lost = fails if method == "allows" else 0
+    assert taker.taken[:-1] == [(b"%d" % n, HONEST[0]) for n in range(lost, 100)]
+    assert taker.taken[-1] == (b"other", FLOODER[0])
+    failed = caught(caplog, "server.step_failed")
+    assert [each.error for each in failed] == ["RuntimeError"] * min(fails, 5)
+    left_out = caught(caplog, "server.datagram_failures_left_out")
+    assert [each.fields["count"] for each in left_out] == ([95] if fails == 100 else [])
+
+
+def test_strangers_do_not_hide_that_all_places_are_taken(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def test() -> None:
+        port = fake_port(_Taker(strangers={FLOODER[0]}))
+        for _ in range(258):
+            port._deliver(b"", FLOODER)
+        for host in range(10, 15):
+            for _ in range(1024):
+                port._deliver(b"", (f"192.0.2.{host}", 3074))
+        port._deliver(b"", FLOODER)
+        port.close()
+
+    run(test)
+    events = caught(caplog, "server.datagrams_waiting")
+    assert [event.fields["count"] for event in events] == [256, 4096]
+
+
 def test_what_waits_when_the_budget_ends_is_dropped() -> None:
     async def test() -> None:
         budget = Budget()
@@ -2641,7 +2698,7 @@ def test_eight_players_at_one_address_sign_in_to_an_account(
 
 
 def connection(vport: int, address: tuple[str, int] = ("192.0.2.7", 3074)) -> Connection:
-    return Connection(4, address, VPort(3, vport), 1, 0.0)
+    return Connection(4, address, VPort(3, vport), 1, 0.0, reached=True)
 
 
 def calls(database: Database, matchmaking: Matchmaking | None = None) -> app._Calls:

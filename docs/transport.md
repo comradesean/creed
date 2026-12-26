@@ -243,12 +243,16 @@ nothing. The CONNECT takes the place, and it has to carry the signature from tha
 receives. The signature is good for 2 to 4 minutes; the client repeats its CONNECT for about 65 seconds.
 
 - **While fewer than 1,024 connections are open** on the port, a CONNECT without this signature gets a place too. That is
-  for a game whose SYN was answered just before a restart of the server. From then on it gets no answer, and the log has
+  for a game whose SYN was answered just before a restart of the server, or whose router gave it another port between
+  the two packets. From then on it gets no answer, and the log has
   `connection.without_offer`. So invented addresses can take half of the places and not more.
-- **The answers to who has no connection are sent last,** and no more than 512 of them wait on a port. In a flood of SYN
+- **An address that never received anything from the server may be invented.** That is one without a connection, and one
+  whose CONNECT came without the signature. It is served, but after all others, until its next SYN and CONNECT. A login
+  ticket does not change that, as whoever has one can show it from any number of invented addresses.
+- **What goes to such an address is sent last,** and no more than 512 small packets of it wait on a port. In a flood of SYN
   packets the replies to players would otherwise wait behind them. Who gets no answer sends the SYN again.
-- **Packets from who has no connection wait only while fewer than 256 wait** on the port, and are dropped beyond that. For
-  who has one there are 4,096 places, 1,024 of them for one IP address (`_Port` in `src/acb/app.py`).
+- **What comes from such an address waits only while fewer than 256 packets wait** on the port, and is dropped beyond
+  that. For the others there are 4,096 places, 1,024 of them for one IP address (`_Port` in `src/acb/app.py`).
 
 Each UDP port has 2,048 places for connections, and 128 of them for one IP address. A console had at most 14 different
 connections in a whole capture. When all are taken, one connection gives way to the new one. It ends as after a
@@ -258,7 +262,8 @@ silence, with its session, and the log has `connection.closed` with the reason `
   Of each player that is true for the 8 connections that proved it last. An older one can give way, like one
   that made a call, and stays so when a newer one ends.
 - **`Tracking` (105) is no player,** as all consoles share it. A ticket for it protects nothing.
-- **Of the others the one goes that was silent longest.** First come those that never made a call. While these
+- **Of the others the one goes that was silent longest.** First come those whose address may be invented, as above, then
+  those that never made a call. While these
   have less than half of the places, those that did make one come first, so that a newcomer, who has yet to
   make a call, finds a place.
 - **On the login port every connection can give way,** also after its Login. A console needs it for seconds

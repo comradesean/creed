@@ -11,9 +11,15 @@ PLAYER = VPort(3, 15)
 TRACKING = VPort(3, 14)
 
 
-def add(places: Places[Placed], number: int, vport: VPort = PLAYER, host: str = "") -> Placed:
+def add(
+    places: Places[Placed],
+    number: int,
+    vport: VPort = PLAYER,
+    host: str = "",
+    reached: bool = True,
+) -> Placed:
     """One with an IP address of its own, if `host` names none."""
-    one = Placed((host or f"10.0.{number >> 8}.{number & 255}", 2000 + number), vport)
+    one = Placed((host or f"10.0.{number >> 8}.{number & 255}", 2000 + number), vport, reached)
     places.add(one)
     return one
 
@@ -91,6 +97,32 @@ def test_the_most_silent_goes_first(host: str, monkeypatch: pytest.MonkeyPatch) 
 
 
 @pytest.mark.parametrize("host", ["", "192.0.2.1"])
+def test_an_address_that_can_be_invented_goes_first(
+    host: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limits(monkeypatch, port=6, host=6)
+    places: Places[Placed] = Places()
+    ones = [add(places, number, host=host, reached=number % 2 == 0) for number in range(6)]
+    places.called(ones[0])
+    places.called(ones[1])  # a call can be invented too
+    places.protect(ones[5], 65536)
+    places.heard(ones[1])
+    assert all_to_go(places) == [ones[3], ones[1], ones[0], ones[2], ones[4]]
+
+
+def test_an_address_is_reached_while_one_of_it_is() -> None:
+    places: Places[Placed] = Places()
+    one, two = add(places, 1), add(places, 1, TRACKING)
+    three = add(places, 2, reached=False)
+    places.protect(three, 65536)  # a ticket can be shown from invented addresses too
+    assert not places.reached(three.address)
+    places.remove(one)
+    assert places.reached(one.address)
+    places.remove(two)
+    assert not places.reached(one.address)
+
+
+@pytest.mark.parametrize("host", ["", "192.0.2.1"])
 def test_only_the_newest_of_a_player_stay(host: str, monkeypatch: pytest.MonkeyPatch) -> None:
     limits(monkeypatch, port=6, host=4, player=2)
     places: Places[Placed] = Places()
@@ -147,6 +179,8 @@ def test_against_a_list(monkeypatch: pytest.MonkeyPatch) -> None:
         of_host = [each for each in ones if each.address[0] == address[0]]
         among, limit = (of_host, 4) if len(of_host) >= 4 else (ones, 8)
         can_go = [each for each in among if each not in dict(proofs)]
+        if unreached := [each for each in can_go if not each.reached]:
+            return unreached[0]
         strangers = [each for each in can_go if each not in called]
         callers = [each for each in can_go if each in called]
         first = callers if callers and len(strangers) < limit // 2 else strangers
@@ -172,7 +206,7 @@ def test_against_a_list(monkeypatch: pytest.MonkeyPatch) -> None:
                 places.remove(goes)
                 ones.remove(goes)
                 forget(goes)
-            one = Placed(address, vport)
+            one = Placed(address, vport, reached=chance.random() < 0.7)
             places.add(one)
             ones.append(one)
         elif step == "remove":
@@ -203,18 +237,20 @@ def test_against_a_list(monkeypatch: pytest.MonkeyPatch) -> None:
                         ones.append(own[0])
         assert {each: each.player for each in places if each.player} == dict(proofs)
         assert len(places) == len(ones) <= 8
+        assert set(places._reached) == {each.address for each in ones if each.reached}
     assert min(*refused.values(), demoted) > 20, (refused, demoted)
 
 
 def test_nothing_is_kept_of_who_left() -> None:
     places: Places[Placed] = Places()
     for number in range(40):
-        one = add(places, number)
+        one = add(places, number, reached=number % 5 != 0)
         if number % 2:
             places.called(one)
         if number % 3:
             places.protect(one, 65536 + number % 2)
     for one in places:
         places.remove(one)
-    kept = (places._all, places._by_address, places._by_host)
-    assert not any((*kept, places._strangers, places._callers, places._players))
+    kept = (places._all, places._by_address, places._by_host, places._reached)
+    lines = (places._unreached, places._strangers, places._callers)
+    assert not any((*kept, *lines, places._players))

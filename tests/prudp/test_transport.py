@@ -60,14 +60,21 @@ class FakeLink:
     def send(self, address: Address, data: bytes, packet: Outgoing | None = None) -> None:
         self.sent.append((address, data, packet))
 
-    def send_last(self, address: Address, data: bytes) -> None:
-        self.send(address, data)
+    def send_last(self, address: Address, data: bytes, packet: Outgoing | None = None) -> None:
+        self.send(address, data, packet)
         self.last.append(data)
 
     def send_paced(
-        self, address: Address, vport: VPort, packets: list[tuple[bytes, Outgoing]]
+        self,
+        address: Address,
+        vport: VPort,
+        packets: list[tuple[bytes, Outgoing]],
+        *,
+        last: bool = False,
     ) -> None:
         self.paced += [(address, vport, data, packet) for data, packet in packets]
+        if last:
+            self.last += [data for data, _ in packets]
 
     def drop(self, address: Address, vport: VPort) -> int:
         self.dropped.append((address, vport))
@@ -369,6 +376,36 @@ def test_invented_addresses_leave_half_of_the_places(caplog: pytest.LogCaptureFi
     assert server.lets_in()
     # Whoever pushes harder does not fill the log.
     assert len(caught(caplog, "connection.without_offer")) == 20
+
+
+@pytest.mark.parametrize("offered", [True, False])
+def test_who_may_have_invented_the_address_comes_after_the_others(offered: bool) -> None:
+    server = Server()
+    offer = server.give(syn())[0].connection_signature if offered else 0
+    server.link.last.clear()
+    again = connect(offer=offer)
+    answers = server.give(again) + server.give(again)
+    answers += server.give(plain(PacketType.PING), data(2))
+    server.handler.reply = bytes(2000)  # in three fragments, which are paced
+    answers += server.give(data(3))
+    assert len(answers) == 2 + 3 + 4  # it is served all the same
+    assert len(server.link.last) == (0 if offered else len(answers))
+    assert server.transport.knows(ADDRESS) is offered
+    # Its next SYN brings it the offer.
+    server.connect()
+    server.link.last.clear()
+    server.give(data(2))
+    assert server.transport.knows(ADDRESS)
+    assert not server.link.last
+
+
+def test_a_ticket_does_not_show_that_an_address_is_real() -> None:
+    """Who has one can show it from any number of invented addresses."""
+    server = Server()
+    server.give(connect(payload=ticket(server)))
+    [connection] = server.handler.opened_connections
+    assert connection.player
+    assert not server.transport.knows(ADDRESS)
 
 
 def test_a_connect_without_a_payload_has_no_challenge() -> None:
@@ -834,8 +871,7 @@ def test_an_unknown_disconnect_is_answered() -> None:
 
 def test_only_answers_without_a_connection_go_last() -> None:
     server = Server()
-    server.give(syn())
-    server.give(connect())
+    server.connect()
     server.give(data(2), plain(PacketType.PING), plain(PacketType.DISCONNECT))
     server.give(plain(PacketType.DISCONNECT))
     kinds = [split_one(raw).type for raw in server.link.last]
@@ -1998,7 +2034,8 @@ def test_nothing_is_kept_of_connections_that_are_over() -> None:
     assert len(server.handler.reasons) == 11
     places = server.transport._places
     kept = (places._all, places._by_address, places._by_host)
-    assert not any((*kept, places._strangers, places._callers, places._players))
+    lines = (places._unreached, places._strangers, places._callers)
+    assert not any((*kept, *lines, places._players, places._reached))
 
 
 def assert_in_step(server: Server) -> None:
@@ -2022,10 +2059,13 @@ def assert_in_step(server: Server) -> None:
     of_player = [(player, each) for player, own in places._players.items() for each in own]
     assert len(of_player) == len(set(of_player))
     assert set(of_player) == {(each.player, each) for each in open_ones if each.player}
+    assert set(places._reached) == {each.address for each in open_ones if each.reached}
     can_go = {each for each in open_ones if not each.player}
+    assert set(places._unreached) == {each for each in can_go if not each.reached}
+    can_go = {each for each in can_go if each.reached}
     assert set(places._callers) == {each for each in can_go if each.has_called}
     assert set(places._strangers) == {each for each in can_go if not each.has_called}
-    for line in (places._callers, places._strangers):
+    for line in (places._unreached, places._callers, places._strangers):
         turns = [each.turn for each in line]
         assert turns == sorted(turns)
 
@@ -2047,11 +2087,12 @@ def test_the_places_stay_in_step_whatever_the_handler_raises(
         address = f"192.0.2.{chance.randrange(4)}", chance.randrange(4)
         vport = chance.choice((PLAYER, TRACKING))
         before = len(server.handler.events)
+        offer = chance.choice((0, server.transport._offers.make(address, server.now)))
         packet = chance.choice(
             (
                 syn(vport),
-                connect(vport),
-                connect(vport, payload=chance.choice(proofs)),
+                connect(vport, offer=offer),
+                connect(vport, payload=chance.choice(proofs), offer=offer),
                 connect(vport, payload=chance.choice(proofs)),
                 data(chance.randrange(2, 4), vport=vport),
                 data(chance.randrange(2, 4), vport=vport),

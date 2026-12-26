@@ -111,7 +111,7 @@ selecting text in it, was not tried.
 ## What strangers can do to the log
 
 Whoever reaches the server's ports can make it log something, also without signing in. So that nobody can quickly
-push the rest out of the file with that, sixteen kinds of events have a limit:
+push the rest out of the file with that, seventeen kinds of events have a limit:
 
 - **Packets of no open connection:** 20 events in 10 seconds for each UDP port. They are `datagram.*`,
   `packet.*`, `connection.not_open` and `connection.without_offer`. One that is damaged or cannot be read counts
@@ -130,6 +130,8 @@ push the rest out of the file with that, sixteen kinds of events have a limit:
 - **Addresses that keep the server too busy:** one `port.address_over_budget` and one
   `port.address_over_share` in 60 seconds for each IP address, and 5 in 10 seconds of both and of all
   addresses together.
+- **Errors in the server over a datagram:** 5 `server.step_failed` with the step `a datagram` in 10 seconds for each UDP
+  port, and 5 of `port.receiver_failed` and `port.sender_failed` together.
 - **HTTP requests:** 100 events in 10 seconds, of all `web.*` together but the next three, which have counts of their
   own so that no flood of requests hides them:
   - 5 `web.request_failed` in 10 seconds.
@@ -165,7 +167,8 @@ push the rest out of the file with that, sixteen kinds of events have a limit:
 
 Of all but the Ubisoft accounts and the new players the rest is counted. When the time is over, or at the stop, `port.events_left_out`,
 `connection.events_left_out`, `connection.no_place_left_out`, `call.events_left_out`,
-`port.budget_events_left_out`, `web.events_left_out`, `server.storage_failures_left_out`,
+`port.budget_events_left_out`, `port.failures_left_out`, `server.datagram_failures_left_out`,
+`web.events_left_out`, `server.storage_failures_left_out`,
 `statistics.not_stored_left_out`, `statistics.no_place_left_out`, `player.not_vouched_for_left_out`,
 `player.refusals_left_out`, `addresses.of_another_left_out` or `overlay.events_left_out` tells the number.
 
@@ -330,9 +333,10 @@ A test compares this table with the code.
 | `server.runs_not_cleaned` | server | WARNING | `count`, `kind` | Those of so many older runs could not be deleted, or not all. `kind` is the type of the first error |
 | `server.runs_not_listed` | server | WARNING | `kind` | The folder of the runs could not be read, so nothing was deleted |
 | `server.step_failed` | server | ERROR | `step` | An error in the server while it did `step`. It goes on |
+| `server.datagram_failures_left_out` | server | WARNING | `port`, `count` | So many more datagrams of this UDP port failed in this way within 10 seconds and were not logged |
 | `server.loop_error` | server | ERROR | none | An error in the server that nothing else caught. It goes on |
-| `server.datagrams_waiting` | server | WARNING | `port`, `count` | The server cannot keep up: so many datagrams wait on this UDP port, and more are dropped. With 256 only those of addresses without a connection are dropped, with 4,096 all. Told once |
-| `server.datagrams_dropped` | server | WARNING | `port`, `count` | How many this UDP port dropped because too many waited for the server already, in all or of their address, told at the stop. In a flood most are of addresses without a connection. Those of an address that is over its budget are not among them |
+| `server.datagrams_waiting` | server | WARNING | `port`, `count` | The server cannot keep up: so many datagrams wait on this UDP port, and more are dropped. With 256 only those are dropped whose address may be invented, as it never received anything from the server, with 4,096 all. Told once for each of the two |
+| `server.datagrams_dropped` | server | WARNING | `port`, `count` | How many this UDP port dropped because too many waited for the server already, in all or of their address, told at the stop. In a flood most are of addresses that may be invented. Those of an address that is over its budget are not among them |
 | `traffic.stopped` | server | WARNING | `reason` | The traffic recording could not be written and ends here |
 | `log.dropped` | server | WARNING | `count` | So many events are missing here, as too many waited to be written |
 | `log.missed` | server | WARNING | `count` | So many events are missing here, as the file could not be written then. Only the file has this |
@@ -354,7 +358,7 @@ A test compares this table with the code.
 | `connection.calls_forgotten` | connection | INFO | `vport`, `count` | So many of the server's own calls were never acknowledged. The connection goes on |
 | `connection.call_too_long` | connection | WARNING | `vport`, `size` | A call of the server's own does not fit in a packet and was not sent |
 | `connection.not_open` | connection | WARNING | `vport`, `kind` | A game uses a connection that is not open here, for example after a restart of the server. Told once; the game signs in again by itself |
-| `connection.without_offer` | connection | WARNING | `vport`, `limit` | Somebody asked for a connection without the signature that the server gives in its answer to the first packet, while `limit` or more are open on this UDP port. It gets no answer. Usually the address is invented. If it is a game, the server was restarted at that moment, and the game signs in again by itself. See [the places for connections](transport.md#places-for-connections) |
+| `connection.without_offer` | connection | WARNING | `vport`, `limit` | Somebody asked for a connection without the signature that the server gives in its answer to the first packet, while `limit` or more are open on this UDP port. It gets no answer. Usually the address is invented. If it is a game, the server was restarted between its first two packets, or its router gave it another port between them, and the game signs in again by itself. See [the places for connections](transport.md#places-for-connections) |
 | `connection.no_place` | connection | WARNING | `vport`, `limit` | A game gets no connection, as players who signed in have all places: the 2,048 of this UDP port, or the 128 of this IP address. It gets no answer, and tries again by itself. See [the places for connections](transport.md#places-for-connections) |
 | `connection.no_place_left_out` | connection | WARNING | `port`, `count` | So many more times a connection found no place on this UDP port within 10 seconds, and that was not logged |
 | `connection.events_left_out` | connection | WARNING | `port`, `count` | So many more events about connections on this UDP port came within 10 seconds and were not logged. With an `address` they are the warnings about this IP address. Without one they are what was normal about connections of nobody we know, or warnings about many addresses together |
@@ -375,6 +379,8 @@ A test compares this table with the code.
 | `port.budget_events_left_out` | connection | WARNING | `count` | So many more of `port.address_over_budget` and `port.address_over_share` came within 10 seconds and were not logged. Each is counted once in 60 seconds for each address, however much it sent |
 | `port.socket_errors` | connection | INFO | `port`, `count` | So many errors of the socket of this UDP port, told at the stop. The usual one is a game that is gone |
 | `port.receiver_failed` | connection | ERROR | `port` | An error in the server while it took a datagram |
+| `port.sender_failed` | connection | ERROR | `port` | An error in the server while it sent a datagram. It goes on |
+| `port.failures_left_out` | connection | WARNING | `port`, `count` | So many more of these two came on this UDP port and were not logged. Told with the next one after 10 seconds, or at the stop |
 | `port.recording_ended` | connection | ERROR | `port` | An error in the traffic recording. This UDP port records nothing more |
 | `call.answered` | call | DEBUG | `call`, `protocol`, `method`, `size`, `reply_size`, `milliseconds`, `waited_ms` | A call was answered. The sizes are in bytes. `milliseconds` is the whole time, and `waited_ms` the part of it in which the server did other things: the hash of a password is made beside them, one at a time. It is 0 for all other calls |
 | `call.left_over` | call | WARNING | `call`, `protocol`, `method`, `size`, `left_over`, `reply_size`, `milliseconds`, `waited_ms`, `body`, `body_cut` | A call was answered, but had more bytes than we know of |
