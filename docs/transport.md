@@ -304,14 +304,15 @@ three kinds (`src/acb/prudp/arrivals.py`):
 ### What waits for an acknowledgement
 
 The server keeps each reply until the client has acknowledged it, to send it again if it was lost. A client that asks
-for much and acknowledges nothing would fill the memory with that. So the bytes that wait have limits
-(`src/acb/prudp/kept.py`); in memory they take up to three times as much:
+for much and acknowledges nothing would fill the memory with that. So what waits has limits
+(`src/acb/prudp/kept.py`). They are about the memory that it takes: each packet counts as 512 bytes more than it has, or
+many tiny replies would take far more than the limit. A long reply that still waits to be sent takes up to twice as much:
 
 | For | Limit | Why so much |
 |---|---|---|
-| one connection | 128 KB | the longest reply on the way to the menu, the settings, has 33 KB |
-| all connections together whose address may be invented | 2 MB | only a flood has many, or a restart of the server |
-| all of one UDP port | 16 MB | 50 players who fetch the settings at once need a tenth |
+| one connection | 192 KB | the longest reply on the way to the menu, the settings, counts as 51 KB |
+| all connections together whose address may be invented | 3 MB | only a flood has many, or a restart of the server |
+| all of one UDP port | 16 MB | 50 players who fetch the settings at once need a sixth |
 
 - **At the limit a request is dropped before it is acknowledged,** so nothing is lost: the game sends it again by itself,
   up to 20 times, and it is carried out as soon as less waits. The log has `connection.too_much_waiting`. One reply may

@@ -7,7 +7,6 @@ same way, but nothing in the game waits for it: it is optional.
 One `Outbox` belongs to one connection since its last SYN.
 """
 
-from collections import Counter
 from dataclasses import dataclass, field
 
 from acb.prudp.packet import FRAGMENT_SIZE
@@ -15,6 +14,9 @@ from acb.prudp.packet import FRAGMENT_SIZE
 _RESEND_AFTER = 0.3  # seconds; the client's own first wait is 0.25 (0x1422d7c)
 _MAX_ATTEMPTS = 10
 _LAST_SEQUENCE = 0xFFFF
+# What a packet that waits takes in memory beside its bytes. Measured: 351 to 382 bytes, and about
+# 100 more while it is also on its way to the socket.
+_PACKET_COST = 512
 
 
 @dataclass(eq=False)
@@ -40,15 +42,17 @@ class Outbox:
 
     def __init__(self) -> None:
         self._waiting: list[Outgoing] = []
-        #: The bytes of all that waits.
+        #: What all that waits takes in memory, about.
         self.size = 0
         # Every number that a waiting small reply has used.
         self._small: dict[int, Outgoing] = {}
-        # For part 0 only: how often each number was sent, by `reliable`, and how many
-        # acknowledgements came for it. Bounded by how many numbers there are.
-        self._sent: Counter[tuple[bool, int]] = Counter()
-        self._answers: Counter[int] = Counter()
+        # For part 0 only: how often a fragment was sent with each number, and how many
+        # acknowledgements came for the number. A small reply uses one once, so of these the last
+        # number tells which were sent.
+        self._fragments_sent = _Counts()
+        self._answers = _Counts()
         self._last = {False: 0, True: 0}  # the last number used, by `reliable`
+        self._came_round = {False: False, True: False}  # whether every number was used, too
 
     @property
     def waiting(self) -> int:
@@ -86,7 +90,7 @@ class Outbox:
             for packet in packets:
                 self._count_new(packet)
         self._waiting += packets
-        self.size += len(message)
+        self.size += len(message) + _PACKET_COST * len(packets)
         return packets
 
     def acknowledge(self, sequence: int, part: int) -> bool:
@@ -105,11 +109,14 @@ class Outbox:
         if part != 0:
             retired = [fragment]
         else:
+            small_sent = self._was_used(False, sequence)
+            if not small_sent and not self._was_used(True, sequence):
+                return False  # nobody can have received it, so it is not counted either
             self._answers[sequence] += 1
             answers = self._answers[sequence]
             retired = [
-                fragment if answers > self._sent[False, sequence] else None,
-                self._small.get(sequence) if answers > self._sent[True, sequence] else None,
+                fragment if answers > small_sent else None,
+                self._small.get(sequence) if answers > self._fragments_sent[sequence] else None,
             ]
         found = [packet for packet in retired if packet]
         for packet in found:
@@ -139,7 +146,7 @@ class Outbox:
             packet.sent_at = None
             if packet.reliable:
                 if packet.part == 0:
-                    self._sent[True, packet.sequence] += 1
+                    self._fragments_sent[packet.sequence] += 1
             else:
                 # The client drops an unreliable number that is behind (0x146c664).
                 self._number_small(packet)
@@ -152,16 +159,42 @@ class Outbox:
 
     def _count_new(self, packet: Outgoing) -> None:
         """Start the count again for a packet that takes its number for the first time."""
-        kind = packet.reliable, packet.sequence
+        number = packet.sequence
+        sent = self._fragments_sent[number] if packet.reliable else self._came_round[False]
         # What the last packet of this kind can have caused goes with it.
-        self._answers[packet.sequence] = max(0, self._answers[packet.sequence] - self._sent[kind])
-        self._sent[kind] = 1 if packet.part == 0 else 0
+        self._answers[number] = max(0, self._answers[number] - sent)
+        if packet.reliable:
+            self._fragments_sent[number] = 1 if packet.part == 0 else 0
 
     def _next(self, reliable: bool) -> int:
-        self._last[reliable] = self._last[reliable] % _LAST_SEQUENCE + 1
+        if self._last[reliable] == _LAST_SEQUENCE:
+            self._last[reliable] = 0
+            self._came_round[reliable] = True
+        self._last[reliable] += 1
         return self._last[reliable]
+
+    def _was_used(self, reliable: bool, sequence: int) -> bool:
+        return self._came_round[reliable] or 0 < sequence <= self._last[reliable]
 
     def _forget(self, packet: Outgoing) -> None:
         self._waiting.remove(packet)
-        self.size -= len(packet.body)
+        self.size -= len(packet.body) + _PACKET_COST
         self._small = {number: p for number, p in self._small.items() if p is not packet}
+
+
+class _Counts:
+    """A count for each number, up to 255. One byte each, as anybody can cause a count for every
+    number that there is, and it has to stay for as long as the connection."""
+
+    def __init__(self) -> None:
+        self._of = bytearray()  # up to the highest number that was counted
+
+    def __getitem__(self, number: int) -> int:
+        return self._of[number] if number < len(self._of) else 0
+
+    def __setitem__(self, number: int, count: int) -> None:
+        if number >= len(self._of):
+            if not count:
+                return
+            self._of.extend(bytes(number + 1 - len(self._of)))
+        self._of[number] = min(count, 255)

@@ -726,7 +726,7 @@ def test_a_request_without_room_for_its_reply_is_not_acknowledged(
 ) -> None:
     server = Server()
     connection = server.connect()
-    server.handler.reply = bytes(50_000)
+    server.handler.reply = bytes(50_000)  # 52 packets
     for number in (2, 3, 4):
         assert is_ack(server.give(data(number))[0])
     assert not server.give(data(5))
@@ -740,7 +740,7 @@ def test_a_request_without_room_for_its_reply_is_not_acknowledged(
     [event] = caught(caplog, "connection.too_much_waiting")
     assert event.who is not None
     assert event.who.connection == connection.number
-    assert dict(event.fields) == {"vport": 15, "waiting": 150_000, "limit": 128 * 1024}
+    assert dict(event.fields) == {"vport": 15, "waiting": 150_000 + 156 * 512, "limit": 192 * 1024}
     # The first reply arrives, so there is room.
     for number in range(1, 53):
         server.give(ack(number, 0 if number == 52 else number))
@@ -754,6 +754,16 @@ def test_no_reply_is_too_long_for_a_connection_that_waits_for_nothing() -> None:
     server.connect()
     server.handler.reply = bytes(511_000)
     assert len(server.give(data(2))) == 1 + 531
+
+
+def test_many_tiny_replies_have_a_limit() -> None:
+    """Each takes far more memory than its few bytes."""
+    server = Server()
+    server.connect()
+    answered = 0
+    for number in range(2, 1002):
+        answered += bool(server.give(data(number)))
+    assert answered == len(server.handler.messages) == 381
 
 
 def test_eight_consoles_at_one_address_are_served_at_once(caplog: pytest.LogCaptureFixture) -> None:
@@ -777,7 +787,8 @@ def test_who_may_be_invented_cannot_fill_the_memory() -> None:
     for sequence in range(2, 5):
         for number in range(900):
             server.give(data(sequence), address=stranger(number))
-    assert 2 * 1024 * 1024 <= len(server.transport._kept) < 2 * 1024 * 1024 + 33_600
+    limit = 3 * 1024 * 1024
+    assert limit <= len(server.transport._kept) < limit + 33_600 + 35 * 512
     assert is_ack(server.give(data(2))[0])  # a player is served all the same
     assert not server.handler.reasons
 
@@ -2171,7 +2182,7 @@ def assert_in_step(server: Server) -> None:
     assert set(places._callers) == {each for each in can_go if each.has_called}
     assert set(places._strangers) == {each for each in can_go if not each.has_called}
     kept = server.transport._kept
-    sizes = {each: sum(len(p.body) for p in each._outbox._waiting) for each in open_ones}
+    sizes = {each: sum(512 + len(p.body) for p in each._outbox._waiting) for each in open_ones}
     assert all(each._outbox.size == size for each, size in sizes.items())
     assert kept._of == {each: size for each, size in sizes.items() if size}
     assert len(kept) == sum(sizes.values()) == sum(kept._by_host.values())

@@ -16,10 +16,10 @@ def one(host: int, port: int = 3074, reached: bool = True) -> Placed:
 def test_a_connection_has_its_limit() -> None:
     kept: Kept[Placed] = Kept()
     first, second = one(1), one(1, 3075)
-    kept.note(first, 128 * KB - 1)
+    kept.note(first, 192 * KB - 1)
     assert not kept.full_for(first)
     kept.note(first, 200 * KB)
-    assert kept.full_for(first) == 128 * KB
+    assert kept.full_for(first) == 192 * KB
     assert not kept.full_for(second)
     kept.note(first, 0)
     assert not kept.full_for(first)
@@ -31,10 +31,10 @@ def test_those_that_may_be_invented_share_one_limit() -> None:
     invented = [one(host, reached=False) for host in range(100)]
     for each in invented[:64]:
         assert not kept.full_for(each)
-        kept.note(each, 32 * KB)
-    assert kept.full_for(invented[99]) == 2 * KB * KB
+        kept.note(each, 48 * KB)
+    assert kept.full_for(invented[99]) == 3 * KB * KB
     assert not kept.full_for(one(200))
-    kept.note(invented[0], 31 * KB)
+    kept.note(invented[0], 47 * KB)
     assert not kept.full_for(invented[99])
     for each in invented:
         kept.note(each, 0)

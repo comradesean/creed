@@ -1,6 +1,7 @@
 """Replies are sent again until acknowledged, and an acknowledgement retires only its own."""
 
 import random
+import tracemalloc
 
 import pytest
 
@@ -447,3 +448,59 @@ def test_nothing_is_retired_that_never_arrived(seed: int) -> None:
     assert not replies
     assert outbox.waiting == 0
     assert arrived == set(packets)
+
+
+def test_what_waits_counts_with_what_a_packet_takes_in_memory() -> None:
+    outbox = Outbox()
+    assert outbox.size == 0
+    outbox.queue(bytes(10))
+    assert outbox.size == 10 + 512
+    outbox.queue(bytes(2000))  # 3 packets
+    assert outbox.size == 2010 + 4 * 512
+    outbox.acknowledge(1, 0)
+    assert outbox.size == 2000 + 3 * 512
+    for number, part in ((1, 1), (2, 2), (3, 0)):
+        outbox.acknowledge(number, part)
+    assert outbox.size == 0
+
+
+def test_little_is_remembered_of_what_is_over() -> None:
+    """One who asks and acknowledges for hours costs no more than who does it for a minute."""
+    outbox = Outbox()
+    tracemalloc.start()
+    try:
+        for size in (10, 963):
+            for sequence in range(1, 65536):
+                outbox.queue(bytes(size))
+                assert outbox.acknowledge(sequence, 0)
+        kept, _ = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert kept < 200_000
+
+
+def test_an_acknowledgement_of_a_number_that_was_never_sent_is_forgotten() -> None:
+    outbox = Outbox()
+    for number in (1, 2, 65535, 0):
+        assert not outbox.acknowledge(number, 0)
+        assert not outbox.acknowledge(number, 7)
+    [small] = outbox.queue(b"small")
+    fragments = outbox.queue(bytes(963))
+    # Number 1 is of both. The first acknowledgement may be for either, so nothing is retired.
+    assert not outbox.acknowledge(1, 0)
+    assert outbox.waiting == 2
+    assert outbox.acknowledge(1, 0)
+    assert outbox.waiting == 0
+    assert small not in fragments
+
+
+def test_any_number_of_acknowledgements_of_one_number_does_no_harm() -> None:
+    outbox = Outbox()
+    outbox.queue(b"small")
+    for _ in range(1000):
+        outbox.acknowledge(1, 0)
+    assert outbox.waiting == 0
+    [fragment] = outbox.queue(bytes(963))
+    outbox.acknowledge(1, 0)
+    assert fragment.sequence == 1
+    assert outbox.waiting == 0

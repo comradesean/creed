@@ -1,20 +1,21 @@
 """How much waits on the connections of one UDP port until its client acknowledges it.
 
 A reply is kept until then, so whoever asks for much and acknowledges nothing would fill the memory.
-In memory a waiting packet takes up to three times the bytes that are counted here.
+What is counted is what it takes in memory, about: a packet of a few bytes takes 500 (`Outbox`).
+While the packets of a long reply also wait to be sent, they take up to twice as much.
 """
 
 from acb.prudp.places import Placed
 
 # Of one connection. It holds three times the longest reply of the game's way to its menu, the
-# settings with 33 KB. A game makes up to 6 calls at once (122 captures). While so much waits, the
-# next request is not acknowledged, and the client sends it again until there is room.
-_MOST_OF_ONE = 128 * 1024
+# settings, which count as 51 KB. A game makes up to 6 calls at once (122 captures). While so much
+# waits, the next request is not acknowledged, and the client sends it again until there is room.
+_MOST_OF_ONE = 192 * 1024
 # Of all connections whose address may be invented, together. Who has one is a flood, or a game that
 # was caught by a restart of the server, for its next few minutes.
-_MOST_OF_UNPROVEN = 2 * 1024 * 1024
-# Of all together: 128 connections with as much as one may have. 50 players who fetch the settings
-# at once need a tenth of it.
+_MOST_OF_UNPROVEN = 3 * 1024 * 1024
+# Of all together: 85 connections with as much as one may have. 50 players who fetch the settings
+# at once need a sixth of it.
 _MOST_OF_ALL = 16 * 1024 * 1024
 
 
