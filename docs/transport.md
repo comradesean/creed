@@ -251,8 +251,7 @@ receives. The signature is good for 2 to 4 minutes; the client repeats its CONNE
   ticket does not change that, as whoever has one can show it from any number of invented addresses.
 - **What goes to such an address is sent last,** and no more than 512 small packets of it wait on a port. In a flood of SYN
   packets the replies to players would otherwise wait behind them. Who gets no answer sends the SYN again.
-- **What comes from such an address waits only while fewer than 256 packets wait** on the port, and is dropped beyond
-  that. For the others there are 4,096 places, 1,024 of them for one IP address (`_Port` in `src/acb/app.py`).
+- **What comes from such an address waits apart from the rest,** see [whose packet is next](#whose-packet-is-next).
 
 Each UDP port has 2,048 places for connections, and 128 of them for one IP address. A console had at most 14 different
 connections in a whole capture. When all are taken, one connection gives way to the new one. It ends as after a
@@ -281,6 +280,46 @@ Nor does it stop somebody who knows a player's name and signs in as that player 
 connections with such a ticket take the protection from the player's real one. It can then give way, and a flood that
 fills the port makes it do so: the player loses the connection in the middle of the game. All other players who are in
 stay in.
+
+### Whose packet is next
+
+One thread answers all players. When more comes than it can do, the packets wait, and each UDP port sorts them into
+three kinds (`src/acb/prudp/arrivals.py`):
+
+| Kind | Places to wait | Part of the time if all three wait |
+|---|---|---|
+| of an address with a connection that received something from us | 4,096 | 70 % |
+| of an address without a connection, such as a newcomer | 256 | 20 % |
+| of an address that has a connection but may be invented | 256 | 10 % |
+
+- **What one kind does not use is for the others.** So however busy the players are, a newcomer gets in, and however
+  many strangers knock, the players go on.
+- **Among the players the IP address goes first that used least time lately.** What it used counts for half after about
+  40 seconds. So a few addresses with costly calls wait for each other, and everybody else goes before them. This is
+  about the address without its port, so consoles behind one router share a turn.
+- **Packets of one address are taken in the order in which they came.**
+- **An address gets no place if it has 1,024 already, or as many as are still free.** So one address can take half of the
+  places of its kind and not more. What finds no place is dropped, and the game sends it again.
+
+### What waits for an acknowledgement
+
+The server keeps each reply until the client has acknowledged it, to send it again if it was lost. A client that asks
+for much and acknowledges nothing would fill the memory with that. So the bytes that wait have limits
+(`src/acb/prudp/kept.py`); in memory they take up to three times as much:
+
+| For | Limit | Why so much |
+|---|---|---|
+| one connection | 128 KB | the longest reply on the way to the menu, the settings, has 33 KB |
+| all connections together whose address may be invented | 2 MB | only a flood has many, or a restart of the server |
+| all of one UDP port | 16 MB | 50 players who fetch the settings at once need a tenth |
+
+- **At the limit a request is dropped before it is acknowledged,** so nothing is lost: the game sends it again by itself,
+  up to 20 times, and it is carried out as soon as less waits. The log has `connection.too_much_waiting`. One reply may
+  be longer than the limit; only the next request waits for it then.
+- **When all together have too much,** a request of a connection whose address may be invented is dropped, and so is one
+  from the IP address that has most. For anybody else a connection is closed to make room, with the reason `too much
+  waited for its acknowledgement`: first one whose address may be invented, then the one with most at the IP address
+  that has most. So a player with a slow line keeps a download while somebody else collects them.
 
 ### The connection signature is our own address
 

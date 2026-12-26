@@ -7,7 +7,6 @@ import signal
 import sys
 import threading
 import time
-from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AsyncExitStack, contextmanager
 from dataclasses import dataclass, replace
@@ -27,7 +26,16 @@ from acb.formats.settings_archive import build_settings_archive
 from acb.game import Matchmaking, OnlinePlayer, OverlayTokens
 from acb.log import EventLog, Limit, clean_up, log_counts, start_logging, stop_logging
 from acb.numbers import Known, Numbers, Seen
-from acb.prudp import Address, Budget, Connection, TicketOffice, Transport, UdpPort
+from acb.prudp import (
+    Address,
+    Arrivals,
+    Budget,
+    Connection,
+    Standing,
+    TicketOffice,
+    Transport,
+    UdpPort,
+)
 from acb.rmc import ServerRequest
 from acb.services import (
     Caller,
@@ -64,18 +72,6 @@ from acb.web import (
 )
 
 _TICK = 0.1  # seconds between two calls of `Transport.tick` and of `Matchmaking.tick`
-# Datagrams that wait for the event loop. More are dropped, as a full socket would do, and the
-# client sends them again. With at most 4 KB each (`Transport.too_long`) they took 20 MB.
-_MOST_WAITING = 4096
-# Of them, those of one IP address, or a single one could keep out all others. A console sent 323
-# datagrams in its busiest second and 217 in each of its busiest ten (122 captures). So this has
-# room for half a second of eight at one address, while the event loop takes none.
-_MOST_OF_ONE = 1024
-# From an address that never received anything from us one is only taken while fewer than this wait.
-# So a flood from invented addresses costs the event loop little, and what players send still finds
-# the receiver's thread ready. A newcomer sends its first packets again until they are taken: every
-# quarter of a second at first. The loop needs about 5 ms for so many.
-_MOST_BEFORE_STRANGERS = 256
 # The event loop takes datagrams for so long before it does something else. To wake it for each one
 # would cost the receiver's thread more than all else: in a flood of 38,000 SYN packets a second it
 # then took less than half of them from the socket, and lost as much of what the players sent.
@@ -547,13 +543,12 @@ class _Port:
         self._transport = transport
         self._budget = budget
         self._loop = loop
-        self._lock = threading.Lock()  # guards the next three, which both threads change
-        self._waiting: deque[tuple[bytes, Address]] = deque()
-        self._held: dict[str, int] = {}  # how many of them each IP address has, never 0
+        self._lock = threading.Lock()  # guards the next two, which both threads change
+        self._waiting = Arrivals(budget.used)
         self._woken = False  # whether `_take_all` is on its way or runs
         # Only for the receiver's thread, until that has ended.
         self._dropped = 0
-        self._told_full: set[int] = set()  # which of the two limits were told of
+        self._told_full: set[Standing] = set()  # of whom it was told that all places are taken
         self._failures = Limit(_MOST_FAILURES, self._log_left_out)
 
     @property
@@ -574,7 +569,6 @@ class _Port:
         self._udp.close()
         with self._lock:  # a call of `_take_all` may still come, and finds nothing
             self._waiting.clear()
-            self._held.clear()
         self._failures.close()
         if self._dropped:
             _log.warning(
@@ -591,32 +585,33 @@ class _Port:
         # What is too long is dropped here too, or a few thousand of them would fill the memory.
         if not self._budget.allows(host, now) or self._transport.too_long(data, address, now):
             return
-        most = _MOST_WAITING if self._transport.knows(address) else _MOST_BEFORE_STRANGERS
+        standing = self._transport.standing(address)
         with self._lock:
-            held = self._held.get(host, 0)
-            waiting = len(self._waiting)
-            if taken := held < _MOST_OF_ONE and waiting < most:
-                self._held[host] = held + 1
-                self._waiting.append((data, address))
-                wake, self._woken = not self._woken, True
-        if taken:
+            full = self._waiting.add(data, address, standing)
+            wake = full is None and not self._woken
             if wake:
+                self._woken = True
+        if wake:
+            try:
                 self._loop.call_soon_threadsafe(self._take_all)
+            except BaseException:
+                with self._lock:  # or nothing would ever wake the loop again
+                    self._woken = False
+                raise
+        if full is None:
             return
         self._dropped += 1
-        if waiting >= most:
-            # Apart, so that a few packets of strangers do not hide that later all is full.
-            full = _MOST_WAITING if waiting >= _MOST_WAITING else most
-            if full not in self._told_full:
-                self._told_full.add(full)
-                _log.warning(
-                    "server.datagrams_waiting",
-                    "UDP port {port}: {count} datagrams wait already, so more are dropped",
-                    port=self._udp.number,
-                    count=waiting,
-                )
-        else:
+        if not full:
             self._budget.tell_share(host, now)
+        elif standing not in self._told_full:
+            # Each apart, so that a few packets of strangers do not hide that later all is full.
+            self._told_full.add(standing)
+            _log.warning(
+                "server.datagrams_waiting",
+                "UDP port {port}: {count} datagrams wait already, so more are dropped",
+                port=self._udp.number,
+                count=full,
+            )
 
     def _take_all(self) -> None:
         """Takes what waits. After `_TAKING` the rest has to wait for what else the loop has to do,
@@ -632,14 +627,12 @@ class _Port:
         began = time.perf_counter()
         now = time.monotonic()
         with self._lock:
-            if not self._waiting:
+            taken = self._waiting.take()
+            if taken is None:
                 self._woken = False
                 return False
-            data, address = self._waiting.popleft()
-            host = address[0]
-            left = self._held.pop(host) - 1
-            if left:
-                self._held[host] = left
+        data, address, standing = taken
+        host = address[0]
         # Nothing may leave here: the loop would not be woken again, and the port would be deaf.
         with self._logged_failures(now):
             # Asked again: it may have used up its budget while this waited.
@@ -648,7 +641,10 @@ class _Port:
                     with self._logged_failures(now):
                         self._transport.receive(data, address, now)
                 finally:
-                    self._budget.spend(host, time.perf_counter() - began, now)
+                    took = time.perf_counter() - began
+                    with self._lock:
+                        self._waiting.spend(standing, took)
+                    self._budget.spend(host, took, now)
         return True
 
     @contextmanager

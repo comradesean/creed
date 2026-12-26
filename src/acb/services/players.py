@@ -48,9 +48,10 @@ _MOST_PLAYERS = 64
 _MOST_QUERIES = 256
 _MOST_PARTS = 256
 _MOST_SENT = 64  # statistics after a match, of which our captures have two
-# In the whole reply, which the Go server does not limit. Within the limits above a request of
-# 16 KB asked for 245,760, and the server stood still for 3 seconds.
-_MOST_PARTS_IN_ALL = 10_000
+# In the whole reply, which the Go server does not limit: what the game asks for, but for each of
+# the 8 players of a session. In our captures it always asked for 55, for one player. So many
+# take about 12 ms and 49 KB. 10,000 took up to 880 ms, in which the server stood still.
+_MOST_PARTS_IN_ALL = 8 * 3 * 27
 
 # Characters of a text in the report of the single-player game. All 72 of our capture are empty, and
 # nothing reads them. Without a limit one address could store a gigabyte of them in an hour.

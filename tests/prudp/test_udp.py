@@ -266,6 +266,8 @@ def test_drop_forgets_what_is_queued(port: UdpPort, client: socket.socket) -> No
 class FailingSocket(socket.socket):
     """Reports an error at every try, but for a datagram at the tries in `datagrams`."""
 
+    error: OSError = OSError(errno.ENETDOWN, "network is down")
+
     def __init__(self, *datagrams: int) -> None:
         super().__init__(socket.AF_INET, socket.SOCK_DGRAM)
         self.bind(("127.0.0.1", 0))
@@ -276,7 +278,25 @@ class FailingSocket(socket.socket):
         self.tries.append(time.perf_counter())
         if len(self.tries) in self.datagrams:
             return b"hello", ("192.0.2.1", 3074)
-        raise ConnectionResetError
+        raise self.error
+
+
+@pytest.mark.parametrize(
+    "error", [ConnectionResetError(), OSError(errno.ENETRESET, "time to live expired")]
+)
+def test_clients_that_are_gone_do_not_make_the_port_deaf(
+    monkeypatch: pytest.MonkeyPatch, received: Received, error: OSError
+) -> None:
+    """Windows reports each packet that found nobody, and a client that vanished in a download gets
+    hundreds of them."""
+    monkeypatch.setattr(udp, "_PAUSE", 60.0)
+    gone = FailingSocket(3000)
+    gone.error = error
+    monkeypatch.setattr(udp, "_bind", lambda host, port: gone)
+    with closing(UdpPort("127.0.0.1", 0)) as port:
+        port.start(lambda data, address: received.put((data, address)))
+        assert received.get(timeout=5)[0] == b"hello"
+        assert port.errors >= 2999
 
 
 def test_a_socket_that_keeps_failing_does_not_spin(

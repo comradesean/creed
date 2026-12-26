@@ -7,8 +7,10 @@ multiplayer program.
 The client tells us nothing when it discards a packet, and it waits forever for the answer to a
 request that we acknowledged. So a connection that can no longer deliver every message is closed
 and gets no more acknowledgements: the client then gives up after 20 attempts (0x146bb90) and
-signs in again by itself, after about 40 seconds. A call of the server's own is different: nothing
-in the client waits for it, so one that is never acknowledged is only forgotten.
+signs in again by itself, after about 40 seconds. For the same reason a request for which there is
+no room is refused before it is acknowledged: the client sends it again. A call of the server's own
+is different: nothing in the client waits for it, so one that is never acknowledged is only
+forgotten.
 """
 
 import logging
@@ -21,6 +23,7 @@ from typing import Any, Protocol
 
 from acb.log import EventLog, Limit, LimitByAddress, Who, address_text
 from acb.prudp.inbox import Inbox
+from acb.prudp.kept import Kept
 from acb.prudp.offers import Offers
 from acb.prudp.outbox import Outbox, Outgoing
 from acb.prudp.packet import (
@@ -34,7 +37,7 @@ from acb.prudp.packet import (
     split,
     unseal,
 )
-from acb.prudp.places import Address, Placed, Places
+from acb.prudp.places import Address, Placed, Places, Standing
 from acb.prudp.tickets import (
     FALLBACK_KEY,
     Challenge,
@@ -115,6 +118,7 @@ class Connection(Placed):
         self._sent_again = 0
         self._given_up = 0  # without the server's own calls
         self._served = 0.0  # when it last sent packets again
+        self._told_full = False  # whether it was logged that too much waits
 
     @property
     def who(self) -> Who:
@@ -208,6 +212,7 @@ class Transport:
         # a datagram came from (0x1422410), so we know it even without a CONNECT.
         self._signature = port << 16 | int(IPv4Address(address))
         self._places: Places[Connection] = Places()
+        self._kept: Kept[Connection] = Kept()  # the bytes of every `_outbox`
         self._offers = Offers()
         self._next_check = 0.0
         self._now = 0.0  # the last time that we were told
@@ -225,10 +230,10 @@ class Transport:
         """How many there are."""
         return len(self._places)
 
-    def knows(self, address: Address) -> bool:
-        """Whether this address has a connection and received our answer to its SYN. A CONNECT
+    def standing(self, address: Address) -> Standing:
+        """Whether this address has a connection, and received our answer to its SYN. A CONNECT
         alone can come from an invented one. Any thread may ask."""
-        return self._places.reached(address)
+        return self._places.standing(address)
 
     def too_long(self, data: bytes, address: Address, now: float) -> bool:
         """Whether `receive` would drop this datagram for its length, which is logged. Any thread
@@ -316,7 +321,7 @@ class Transport:
             return False
         if connection._outbox.optional_waiting >= _MAX_OPTIONAL:
             return False
-        self._send(connection, connection._outbox.queue(message, optional=True))
+        self._queue(connection, message, optional=True)
         return True
 
     def reply(self, connection: Connection, message: bytes) -> bool:
@@ -349,6 +354,7 @@ class Transport:
             # Only our DATA is waiting for one.
             if packet.type == PacketType.DATA and connection:
                 connection._outbox.acknowledge(packet.sequence, packet.part)
+                self._kept.note(connection, connection._outbox.size)
             return
         match packet.type:
             case PacketType.SYN:
@@ -372,6 +378,8 @@ class Transport:
                 if not connection:
                     self._report_unknown(packet, address)
                     return
+                if packet.type == PacketType.DATA and not self._may_ask(packet, connection):
+                    return  # not acknowledged, so that it comes again
                 self._answer(packet, address, connection)
                 if packet.type == PacketType.DATA:
                     self._request(packet, connection)
@@ -522,6 +530,7 @@ class Transport:
 
     def _close(self, connection: Connection, reason: str, problem: str = "") -> None:
         self._places.remove(connection)
+        self._kept.note(connection, 0)
         self._link.drop(connection.address, connection.vport)
         if reason == "gave way":
             level = logging.INFO
@@ -724,6 +733,32 @@ class Transport:
         else:
             self._link.send_last(address, data, packet)
 
+    def _may_ask(self, packet: Packet, connection: Connection) -> bool:
+        """Whether there is room for the reply to this, which is no question for what was taken
+        before. If all connections together keep too much, one gives its own up: see `Kept`."""
+        if Flag.RELIABLE in packet.flags and connection._inbox.is_repeat(packet.sequence):
+            return True
+        limit = self._kept.full_for(connection)
+        while not limit and (of_all := self._kept.all_full()):
+            first = self._kept.first_to_go()
+            if connection.reached and first.address[0] != connection.address[0]:
+                self._close(first, "too much waited for its acknowledgement")
+            else:
+                limit = of_all
+        if limit and not connection._told_full and self._may_log(connection, logging.WARNING):
+            connection._told_full = True
+            _log.warning(
+                "connection.too_much_waiting",
+                "port {vport} asks for more while {waiting} bytes wait for its acknowledgement, "
+                "and gets no answer until less than {limit} bytes wait. A game asks again by "
+                "itself",
+                who=connection.who,
+                vport=connection.vport.port,
+                waiting=connection._outbox.size,
+                limit=limit,
+            )
+        return not limit
+
     def _request(self, packet: Packet, connection: Connection) -> None:
         """Run a request that was just acknowledged, once its last fragment is here."""
         connection._session_id = packet.session_id
@@ -752,7 +787,12 @@ class Transport:
     def _reply(self, connection: Connection, message: bytes) -> None:
         # Something that is no call gets no reply, so it does not count as one.
         self._places.called(connection)
-        self._send(connection, connection._outbox.queue(message))
+        self._queue(connection, message)
+
+    def _queue(self, connection: Connection, message: bytes, *, optional: bool = False) -> None:
+        packets = connection._outbox.queue(message, optional=optional)
+        self._kept.note(connection, connection._outbox.size)
+        self._send(connection, packets)
 
     def _send(self, connection: Connection, packets: list[Outgoing]) -> None:
         """Send packets of the outbox, for the first time or again."""
@@ -789,6 +829,8 @@ class Transport:
         # The one that waited longest goes first, or the other could take every pass.
         for connection in sorted(connections, key=lambda each: each._served):
             again, given_up = connection._outbox.due(now, room)
+            if given_up:
+                self._kept.note(connection, connection._outbox.size)
             for packet in given_up:
                 _log.debug(
                     "connection.given_up",

@@ -5,6 +5,7 @@ everybody. What an address sends beyond its budget is dropped before it is ackno
 honest client sends it again, and by then has time again.
 """
 
+import math
 import threading
 
 from acb.log import EventLog, Limit, Who
@@ -24,6 +25,12 @@ _MOST_ADDRESSES = 10_000
 # is charged to nobody, so it must not happen for each new address.
 _FORGOTTEN_AT_ONCE = 1_000
 
+# What an address used counts for its turn, less with each second: after 42 s it is half as much.
+# This is longer than a sign-in, so that even among 60 busy addresses, of which none can use more
+# than a sixtieth of the loop, a newcomer is before them the whole way to the menu.
+_REMEMBERED = 60.0  # seconds
+_LITTLE = 0.001  # seconds of use; who used less and is rested is forgotten
+
 _TOLD_SECONDS = 60.0  # before the same is told of an address again
 _MOST_TOLD = 1024  # that are remembered as told
 _MOST_EVENTS = 5  # in 10 s, of all addresses together
@@ -36,14 +43,17 @@ class Budget:
     the reserve. It is allowed to go on while something is left, so one long call may take more
     than that. The caller says what time it is.
 
-    Any thread may call `allows` and `tell_share`. The rest is for the event loop's thread, which
-    alone changes what an address has left; to read one number of a dictionary needs no lock.
+    Any thread may call `allows`, `used` and `tell_share`. The rest is for the event loop's thread,
+    which alone changes what an address has left; to read one number of a dictionary needs no lock.
     """
 
     def __init__(self, share: float = _SHARE, reserve: float = _RESERVE) -> None:
         self._share = share
         self._longest = reserve / share  # the seconds that an empty reserve needs to be full
         self._full_at: dict[str, float] = {}  # when each address has its whole reserve again
+        # What each address used, see `used`. The logarithm of the seconds, plus the time divided by
+        # `_REMEMBERED`: so it changes only when the address uses more, though all of it fades.
+        self._used: dict[str, float] = {}
         self._lock = threading.Lock()  # guards the next three, and is not held to log
         #: All refusals since the start.
         self.refused = 0
@@ -53,7 +63,7 @@ class Budget:
         self._events = Limit(_MOST_EVENTS, _log_left_out)
 
     def __len__(self) -> int:
-        """The addresses that are remembered: those without a full reserve."""
+        """The addresses without a full reserve."""
         return len(self._full_at)
 
     def allows(self, host: str, now: float) -> bool:
@@ -72,9 +82,14 @@ class Budget:
             )
         return False
 
+    def used(self, host: str) -> float:
+        """How much of the loop's time this address used lately. Only to compare: the lower used
+        less. It stays right for an address that uses nothing meanwhile."""
+        return self._used.get(host, -math.inf)
+
     def tell_share(self, host: str, now: float) -> None:
-        """Log that this address has all the places that one may have, of the datagrams that wait
-        for the event loop. The events have one limit, so that is here and not at the queue."""
+        """Log that this address has all the places that one may have now, of the datagrams that
+        wait for the event loop. The events have one limit, so that is here and not at the queue."""
         if self._may_tell("share", host, now):
             _log.warning(
                 "port.address_over_share",
@@ -86,15 +101,20 @@ class Budget:
     def spend(self, host: str, seconds: float, now: float) -> None:
         """Charge the address for the time that it took, which began at `now`."""
         self._full_at[host] = max(self._full_at.get(host, now), now) + seconds / self._share
-        if len(self._full_at) > _MOST_ADDRESSES:
-            # Those who used least lose nothing by it, or next to nothing.
-            for each in sorted(self._full_at, key=self._full_at.__getitem__)[:_FORGOTTEN_AT_ONCE]:
-                del self._full_at[each]
+        faded = now / _REMEMBERED
+        used = math.exp(self.used(host) - faded) + seconds
+        if used > 0:  # a clock can stand still
+            self._used[host] = math.log(used) + faded
+        for each in (self._full_at, self._used):
+            _forget_the_least(each)
 
     def tick(self, now: float) -> int:
         """Forgets who is rested. Returns how many were refused since the last call."""
         for host in [host for host, full_at in self._full_at.items() if full_at <= now]:
             del self._full_at[host]
+        little = math.log(_LITTLE) + now / _REMEMBERED
+        for host in [host for host, used in self._used.items() if used <= little]:
+            del self._used[host]
         self._events.tick(now)
         with self._lock:
             while self._told and self._told[first := next(iter(self._told))] <= now:
@@ -118,6 +138,13 @@ class Budget:
             if len(self._told) > _MOST_TOLD:
                 del self._told[next(iter(self._told))]
         return self._events.allows(now)
+
+
+def _forget_the_least(remembered: dict[str, float]) -> None:
+    """If there are too many. Those who used least lose nothing by it, or next to nothing."""
+    if len(remembered) > _MOST_ADDRESSES:
+        for host in sorted(remembered, key=remembered.__getitem__)[:_FORGOTTEN_AT_ONCE]:
+            del remembered[host]
 
 
 def _log_left_out(count: int) -> None:

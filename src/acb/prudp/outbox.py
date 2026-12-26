@@ -40,6 +40,8 @@ class Outbox:
 
     def __init__(self) -> None:
         self._waiting: list[Outgoing] = []
+        #: The bytes of all that waits.
+        self.size = 0
         # Every number that a waiting small reply has used.
         self._small: dict[int, Outgoing] = {}
         # For part 0 only: how often each number was sent, by `reliable`, and how many
@@ -84,6 +86,7 @@ class Outbox:
             for packet in packets:
                 self._count_new(packet)
         self._waiting += packets
+        self.size += len(message)
         return packets
 
     def acknowledge(self, sequence: int, part: int) -> bool:
@@ -160,4 +163,5 @@ class Outbox:
 
     def _forget(self, packet: Outgoing) -> None:
         self._waiting.remove(packet)
+        self.size -= len(packet.body)
         self._small = {number: p for number, p in self._small.items() if p is not packet}

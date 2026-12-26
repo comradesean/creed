@@ -4,7 +4,7 @@ import random
 
 import pytest
 
-from acb.prudp import Address, VPort
+from acb.prudp import Address, Standing, VPort
 from acb.prudp.places import Placed, Places
 
 PLAYER = VPort(3, 15)
@@ -115,11 +115,11 @@ def test_an_address_is_reached_while_one_of_it_is() -> None:
     one, two = add(places, 1), add(places, 1, TRACKING)
     three = add(places, 2, reached=False)
     places.protect(three, 65536)  # a ticket can be shown from invented addresses too
-    assert not places.reached(three.address)
+    assert places.standing(three.address) is Standing.UNPROVEN
     places.remove(one)
-    assert places.reached(one.address)
+    assert places.standing(one.address) is Standing.KNOWN
     places.remove(two)
-    assert not places.reached(one.address)
+    assert places.standing(one.address) is Standing.NEWCOMER
 
 
 @pytest.mark.parametrize("host", ["", "192.0.2.1"])

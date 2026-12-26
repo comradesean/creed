@@ -94,6 +94,7 @@ from acb.prudp import (
     Connection,
     Flag,
     PacketType,
+    Standing,
     Transport,
     UdpPort,
     VPort,
@@ -922,7 +923,7 @@ def test_datagrams_that_find_no_room_are_counted(
             nonlocal folder
             folder = server.run_folder
             send_five(server.login_port)
-            while len(taken) < 2:
+            while not taken:
                 await asyncio.sleep(0.01)
 
     def send_five(port: int) -> None:
@@ -934,14 +935,14 @@ def test_datagrams_that_find_no_room_are_counted(
 
     folder = Path()
     taken: list[bytes] = []
-    monkeypatch.setattr(app, "_MOST_BEFORE_STRANGERS", 2)
+    monkeypatch.setattr("acb.prudp.arrivals._MOST_OF_STRANGERS", 1)
     monkeypatch.setattr(Transport, "receive", lambda self, data, *_: taken.append(data))
     run(test)
-    assert taken == [b"\0", b"\1"]
+    assert taken == [b"\0"]
     found = [each for each in entries(folder) if "dropped" in each["text"]]
     assert [(each["event"], each["level"], each["count"]) for each in found] == [
-        ("server.datagrams_waiting", "WARNING", 2),
-        ("server.datagrams_dropped", "WARNING", 3),
+        ("server.datagrams_waiting", "WARNING", 1),
+        ("server.datagrams_dropped", "WARNING", 4),
     ]
 
 
@@ -1152,8 +1153,8 @@ class _Taker:
     taken: list[tuple[bytes, str]] = field(default_factory=list)
     too_long_ones: list[int] = field(default_factory=list)
 
-    def knows(self, address: tuple[str, int]) -> bool:
-        return address[0] not in self.strangers
+    def standing(self, address: tuple[str, int]) -> Standing:
+        return Standing.NEWCOMER if address[0] in self.strangers else Standing.KNOWN
 
     def too_long(self, data: bytes, address: tuple[str, int], now: float) -> bool:
         if len(data) > 4096:
@@ -1182,7 +1183,7 @@ def fake_port(taker: _Taker, budget: Budget | None = None) -> app._Port:
 
 async def take_all(port: app._Port) -> None:
     """Lets the loop run until nothing waits any more."""
-    while port._waiting:
+    while len(port._waiting):
         await asyncio.sleep(0)
 
 
@@ -1199,7 +1200,9 @@ def test_one_address_has_a_quarter_of_the_places(caplog: pytest.LogCaptureFixtur
 
     taker = _Taker()
     run(test)
-    assert taker.taken == [(b"%d" % n, FLOODER[0]) for n in range(1024)] + [(b"honest", HONEST[0])]
+    # The one who waits longest is first, and then has used more than the other.
+    assert taker.taken[:2] == [(b"0", FLOODER[0]), (b"honest", HONEST[0])]
+    assert taker.taken[2:] == [(b"%d" % n, FLOODER[0]) for n in range(1, 1024)]
     [event] = caught(caplog, "port.address_over_share")
     assert event.who == Who(address=FLOODER[0])
     [dropped] = caught(caplog, "server.datagrams_dropped")
@@ -1222,11 +1225,10 @@ def test_who_has_no_connection_gives_way_to_who_has_one(
 
     taker = _Taker(strangers={FLOODER[0]})
     run(test)
-    assert [host for _, host in taker.taken] == [FLOODER[0]] * 256 + [HONEST[0], FLOODER[0]]
-    [event] = caught(caplog, "server.datagrams_waiting")
-    assert event.fields["count"] == 256
+    assert [host for _, host in taker.taken] == [HONEST[0]] + [FLOODER[0]] * 129
+    assert caught(caplog, "port.address_over_share")
     [dropped] = caught(caplog, "server.datagrams_dropped")
-    assert dropped.fields["count"] == 44
+    assert dropped.fields["count"] == 172
 
 
 def test_what_an_address_loses_does_not_hide_a_full_queue(
@@ -1234,9 +1236,10 @@ def test_what_an_address_loses_does_not_hide_a_full_queue(
 ) -> None:
     async def test() -> None:
         port = fake_port(_Taker())
-        for host in range(1, 6):
-            for _ in range(1025):
-                port._deliver(b"", (f"192.0.2.{host}", 3074))
+        for _ in range(1025):
+            port._deliver(b"", FLOODER)
+        for host in range(4096 - 1024 + 1):
+            port._deliver(b"", (f"198.51.{host >> 8}.{host & 255}", 3074))
         port.close()
 
     run(test)
@@ -1250,8 +1253,7 @@ def test_what_waits_cannot_be_long(caplog: pytest.LogCaptureFixture) -> None:
         port._deliver(bytes(65_507), FLOODER)  # the most that UDP carries
         port._deliver(bytes(4097), HONEST)
         port._deliver(bytes(4096), HONEST)
-        assert sum(len(data) for data, _ in port._waiting) == 4096
-        assert port._held == {HONEST[0]: 1}
+        assert len(port._waiting) == port._waiting.held(HONEST[0]) == 1
         await asyncio.sleep(0)
         port.close()
 
@@ -1270,11 +1272,11 @@ def test_the_places_are_given_back(fails: bool) -> None:
             for _ in range(1100):
                 port._deliver(b"", FLOODER)
             await take_all(port)
-            assert port._held == {}
+            assert not len(port._waiting)
         assert len(taker.taken) == 3 * 1024
         port._deliver(b"", FLOODER)
         port.close()
-        assert port._held == {}
+        assert not len(port._waiting)
 
     taker = _Taker(fails)
     run(test)
@@ -1285,7 +1287,7 @@ def test_the_places_are_counted_right_while_both_threads_work() -> None:
         port = fake_port(taker)
         await asyncio.to_thread(deliver, port)
         await take_all(port)
-        assert port._held == {}
+        assert not len(port._waiting)
         assert len(taker.taken) + port._dropped == 20_000
 
     def deliver(port: app._Port) -> None:
@@ -1339,6 +1341,54 @@ def test_what_waits_at_one_port_leaves_the_other_its_turn(monkeypatch: pytest.Mo
     assert taker.taken.index((b"honest", HONEST[0])) < 5
 
 
+def test_whoever_used_least_is_taken_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def test() -> None:
+        budget = Budget()
+        port = fake_port(taker, budget)
+        budget.spend(FLOODER[0], 0.5, time.monotonic())
+        budget.spend(HONEST[0], 0.1, time.monotonic())
+        for _ in range(3):
+            port._deliver(b"", FLOODER)
+        port._deliver(b"", HONEST)
+        port._deliver(b"", ("192.0.2.3", 3074))
+        await take_all(port)
+        port.close()
+
+    taker = _Taker()
+    run(test)
+    assert [host for _, host in taker.taken] == ["192.0.2.3", HONEST[0]] + [FLOODER[0]] * 3
+
+
+@pytest.mark.parametrize("fails", [1, 3])
+def test_a_loop_that_cannot_be_woken_once_is_woken_later(
+    fails: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def test() -> None:
+        loop = asyncio.get_running_loop()
+        wake = loop.call_soon_threadsafe
+
+        def fail(*args: Any) -> asyncio.Handle:
+            tries.append(None)
+            if len(tries) <= fails:
+                raise RuntimeError
+            return wake(*args)
+
+        monkeypatch.setattr(loop, "call_soon_threadsafe", fail)
+        port = fake_port(taker)
+        for _ in range(fails):
+            with pytest.raises(RuntimeError):  # which the receiver's thread logs
+                port._deliver(b"lost", HONEST)
+        port._deliver(b"later", HONEST)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        port.close()
+
+    tries: list[None] = []
+    taker = _Taker()
+    run(test)
+    assert taker.taken == [(b"lost", HONEST[0])] * fails + [(b"later", HONEST[0])]
+
+
 def test_an_address_over_its_budget_costs_the_loop_nothing() -> None:
     async def test() -> None:
         budget = Budget()
@@ -1381,7 +1431,7 @@ def test_a_failing_budget_does_not_make_a_port_deaf(
             await take_all(port)
         port._deliver(b"other", FLOODER)
         await take_all(port)
-        assert not port._held
+        assert not len(port._waiting)
         port.close()
 
     taker = _Taker()
@@ -1400,13 +1450,13 @@ def test_strangers_do_not_hide_that_all_places_are_taken(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     async def test() -> None:
-        port = fake_port(_Taker(strangers={FLOODER[0]}))
-        for _ in range(258):
-            port._deliver(b"", FLOODER)
-        for host in range(10, 15):
-            for _ in range(1024):
-                port._deliver(b"", (f"192.0.2.{host}", 3074))
-        port._deliver(b"", FLOODER)
+        strangers = {f"192.0.2.{number}" for number in range(256)} | {"192.0.3.1"}
+        port = fake_port(_Taker(strangers=strangers))
+        for host in strangers:
+            port._deliver(b"", (host, 3074))
+        for number in range(4097):
+            port._deliver(b"", (f"198.51.{number >> 8}.{number & 255}", 3074))
+        port._deliver(b"", ("192.0.3.1", 3074))
         port.close()
 
     run(test)
@@ -1421,7 +1471,7 @@ def test_what_waits_when_the_budget_ends_is_dropped() -> None:
         port._deliver(b"", FLOODER)
         budget.spend(FLOODER[0], 50.0, time.monotonic())
         await asyncio.sleep(0)
-        assert (budget.refused, port._held) == (1, {})
+        assert (budget.refused, len(port._waiting)) == (1, 0)
         port.close()
 
     taker = _Taker()
@@ -3161,7 +3211,7 @@ def test_dropped_datagrams_and_a_late_loop_are_in_the_numbers(
                 assert not budget.allows("127.0.0.1", time.monotonic())
 
     stopped: App
-    monkeypatch.setattr(app, "_MOST_BEFORE_STRANGERS", 2)
+    monkeypatch.setattr("acb.prudp.arrivals._MOST_OF_STRANGERS", 4)
     run(test)
     last = live_numbers(stopped)
     assert last["datagrams_dropped"] == 7

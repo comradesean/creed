@@ -888,9 +888,9 @@ def test_too_many_statistics_are_refused(menu: Menu) -> None:
 def test_the_whole_reply_has_a_limit(
     menu: Menu, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    query = StatQuery(statistic=1, parts=[1] * 200)
-    most = ReadPlayerStats(queries=[query], players=["testplayer1"] * 50)
-    assert len(menu.ask(most, ReadPlayerStatsReply).containers) == 50
+    query = StatQuery(statistic=1, parts=[1] * 81)
+    most = ReadPlayerStats(queries=[query], players=["testplayer1"] * 8)
+    assert len(menu.ask(most, ReadPlayerStatsReply).containers) == 8
     assert not caplog.records
 
     def looked_up(*_: object) -> None:
@@ -899,11 +899,11 @@ def test_the_whole_reply_has_a_limit(
     monkeypatch.setattr(menu.database.players, "principal_of", looked_up)
     monkeypatch.setattr(menu.database.statistics, "of", looked_up)
     one = StatQuery(statistic=1, parts=[1])
-    spread = [StatQuery(statistic=1, parts=[1] * 250)] * 40
+    spread = [StatQuery(statistic=1, parts=[1] * 216)] * 3
     for above, count in (
-        (ReadPlayerStats(queries=[query] * 50 + [one]), 10001),  # for the caller
-        (ReadPlayerStats(queries=[*spread, one], players=["testplayer1"]), 10001),
-        (ReadPlayerStats(queries=[query, one], players=["testplayer1"] * 50), 10050),
+        (ReadPlayerStats(queries=[query] * 8 + [one]), 649),  # for the caller
+        (ReadPlayerStats(queries=[*spread, one], players=["testplayer1"]), 649),
+        (ReadPlayerStats(queries=[query, one], players=["testplayer1"] * 8), 656),
     ):
         caplog.clear()
         assert menu.refusal(above) == DENIED

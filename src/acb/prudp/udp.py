@@ -22,8 +22,9 @@ from acb.prudp.places import Address
 
 _BUFFER = 65535  # the largest datagram, so that none is cut off or an error
 
-# One error for each packet that found nobody is normal. A socket that reports nothing else would
-# keep a processor busy.
+# A socket that reports nothing but errors would keep a processor busy. Those about a packet that
+# found nobody do not count: there is only one for each packet that we sent, and what others send
+# waits behind them. 60 clients that vanished in a download caused thousands.
 _MAX_ERRORS = 100  # in a row, before the receiver pauses
 _PAUSE = 0.05  # seconds between two tries from then on
 
@@ -170,12 +171,12 @@ class UdpPort:
                 self._closed.wait(_PAUSE)
             try:
                 data, address = self._socket.recvfrom(_BUFFER)
-            except OSError:
-                # On Windows also the news that an earlier packet found nobody.
-                if self._count_error():
+            except OSError as error:
+                if not self._count_error():
+                    return
+                if not _is_about_a_packet(error):
                     failures += 1
-                    continue
-                return
+                continue
             failures = 0
             if self._closing:
                 return
@@ -260,6 +261,11 @@ class UdpPort:
                 error=error,
                 port=self.number,
             )
+
+
+def _is_about_a_packet(error: OSError) -> bool:
+    """Whether Windows says so that an earlier packet found nobody, or was too long on its way."""
+    return isinstance(error, ConnectionResetError) or error.errno == errno.ENETRESET
 
 
 def _one_of_each(

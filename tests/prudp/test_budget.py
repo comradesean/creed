@@ -64,6 +64,36 @@ def test_a_rested_address_is_forgotten() -> None:
     assert len(budget) == 0
 
 
+def test_who_used_less_lately_is_told_apart() -> None:
+    budget = Budget()
+    assert budget.used(HOST) == budget.used(OTHER)  # nothing yet
+    budget.spend(HOST, 0.3, 100.0)
+    budget.spend(OTHER, 0.2, 100.0)
+    assert budget.used("newcomer") < budget.used(OTHER) < budget.used(HOST)
+    budget.spend(OTHER, 0.2, 100.0)
+    assert budget.used(HOST) < budget.used(OTHER)
+    # What was used long ago counts less.
+    budget.spend(HOST, 0.2, 160.0)
+    assert budget.used(OTHER) < budget.used(HOST)
+    # It is remembered longer than the reserve needs, or a newcomer had no advantage over many busy
+    # addresses that take turns.
+    budget.tick(200.0)
+    assert len(budget) == 0
+    assert budget.used("newcomer") < budget.used(OTHER) < budget.used(HOST)
+    budget.tick(700.0)
+    assert budget.used("newcomer") == budget.used(OTHER) == budget.used(HOST)
+
+
+def test_what_was_used_is_forgotten_of_those_who_used_least() -> None:
+    budget = Budget()
+    for number in range(20_000):
+        budget.spend(f"address {number}", 0.001, 100.0 + number)
+        budget.tick(100.0 + number) if number % 5 == 0 else None
+        budget.spend(HOST, 0.001, 100.0 + number)
+        assert len(budget._used) <= 10_000
+    assert budget.used(HOST) > budget.used("address 19999") > budget.used("newcomer")
+
+
 def test_who_only_asks_is_not_remembered() -> None:
     budget = Budget()
     assert budget.allows(HOST, 100.0)
@@ -98,7 +128,7 @@ def test_a_flood_of_new_addresses_seldom_looks_at_all(monkeypatch: pytest.Monkey
     for number in range(20_000):
         budget.spend(f"address {number}", 0.0001, 100.0)
         assert len(budget) <= 10_000
-    assert 1 <= len(looks) <= 11
+    assert 2 <= len(looks) <= 22  # at both of what is remembered of an address
     assert not budget.allows(HOST, 100.0)
 
 

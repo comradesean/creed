@@ -598,8 +598,15 @@ The server limits what one address can do, so that one player or one stranger do
 - **A flood that does not fill the line can still slow a sign-in down,** or make it fail while it lasts. Afterwards all is
   as before. We measured on our PC how long a simulated player then needed to the menu:
   - With 2,200 addresses that send only the first packet of a connection (SYN): up to 2 seconds at 15,000 packets a
-    second of all together, up to 12 at 40,000, and once 16 at 57,000.
-  - With 900 addresses that pretend to have a connection: up to 15 seconds at 40,000 packets a second.
+    second of all together, and up to 16 at 40,000. At 57,000 it was up to 22, and one of six sign-ins failed.
+  - With 900 addresses that pretend to have a connection: up to 5 seconds at 40,000 packets a second.
+- **Many addresses with costly questions slow all others down,** but keep nobody out. We measured 60 addresses that each
+  asked 20 times a second for the largest table of statistics that the server gives. A simulated player who came then
+  needed up to 4 seconds to the menu, instead of a quarter of a second. With 5 such addresses it was half a second, with
+  20 one second. More than 60 were not tried.
+- **Who asks for much and never confirms that it came** costs memory, but not without end: we measured 73 MB for the
+  whole server, with 900 addresses that did so. While that goes on, the game of an honest player can have to ask again,
+  which it does by itself. In the worst case the connection that waits for most is closed.
 - **Invented names can take all places** on UDP port 21031. It takes 256 names, which one address can make in about
   half a day, and many addresses faster. Who is in stays in, but nobody new gets in while it goes on.
 - **Who knows the name of a player can push that one out,** by signing in under it and flooding the port. All others

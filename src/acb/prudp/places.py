@@ -7,6 +7,7 @@ server.
 
 from collections import OrderedDict
 from collections.abc import Collection, Iterator
+from enum import Enum, auto
 
 from acb.prudp.packet import VPort
 
@@ -19,6 +20,14 @@ _MOST_OF_ONE_HOST = 128
 # Of the connections of one player, those that never give way. A console has one or two at a time on
 # the secure port, and after a restart its old ones stay for up to 60 seconds.
 _MOST_OF_ONE_PLAYER = 8
+
+
+class Standing(Enum):
+    """What the connections of an address say about it."""
+
+    KNOWN = auto()  # it received something from us
+    NEWCOMER = auto()  # it has none
+    UNPROVEN = auto()  # it has one, but never showed that it receives what we send
 
 
 class Placed:
@@ -80,10 +89,12 @@ class Places[P: Placed]:
         """Those of one address."""
         return self._by_address.get(address, {}).values()
 
-    def reached(self, address: Address) -> bool:
-        """Whether one of this address was reached. Any thread may ask: it is one look into a
-        dictionary, and the answer may be old by a moment."""
-        return address in self._reached
+    def standing(self, address: Address) -> Standing:
+        """Any thread may ask: it only looks into two dictionaries, and the answer may be old by a
+        moment."""
+        if address in self._reached:
+            return Standing.KNOWN
+        return Standing.UNPROVEN if address in self._by_address else Standing.NEWCOMER
 
     def by_address(self) -> Iterator[Collection[P]]:
         """Those of each address, as they are now."""

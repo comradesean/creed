@@ -25,6 +25,7 @@ from acb.prudp import (
     Outgoing,
     Packet,
     PacketType,
+    Standing,
     TicketOffice,
     Transport,
     VPort,
@@ -308,15 +309,15 @@ def test_an_offer_is_for_one_address_and_some_time() -> None:
 def test_only_who_has_a_connection_is_known() -> None:
     server = Server()
     server.give(syn())
-    assert not server.transport.knows(ADDRESS)
+    assert server.transport.standing(ADDRESS) is Standing.NEWCOMER
     server.connect()
     server.connect(TRACKING)
-    assert server.transport.knows(ADDRESS)
-    assert not server.transport.knows((ADDRESS[0], 3075))
+    assert server.transport.standing(ADDRESS) is Standing.KNOWN
+    assert server.transport.standing((ADDRESS[0], 3075)) is Standing.NEWCOMER
     server.give(plain(PacketType.DISCONNECT))
-    assert server.transport.knows(ADDRESS)
+    assert server.transport.standing(ADDRESS) is Standing.KNOWN
     server.give(plain(PacketType.DISCONNECT, TRACKING))
-    assert not server.transport.knows(ADDRESS)
+    assert server.transport.standing(ADDRESS) is Standing.NEWCOMER
 
 
 def test_a_syn_takes_no_place() -> None:
@@ -390,12 +391,13 @@ def test_who_may_have_invented_the_address_comes_after_the_others(offered: bool)
     answers += server.give(data(3))
     assert len(answers) == 2 + 3 + 4  # it is served all the same
     assert len(server.link.last) == (0 if offered else len(answers))
-    assert server.transport.knows(ADDRESS) is offered
+    standing = Standing.KNOWN if offered else Standing.UNPROVEN
+    assert server.transport.standing(ADDRESS) is standing
     # Its next SYN brings it the offer.
     server.connect()
     server.link.last.clear()
     server.give(data(2))
-    assert server.transport.knows(ADDRESS)
+    assert server.transport.standing(ADDRESS) is Standing.KNOWN
     assert not server.link.last
 
 
@@ -405,7 +407,7 @@ def test_a_ticket_does_not_show_that_an_address_is_real() -> None:
     server.give(connect(payload=ticket(server)))
     [connection] = server.handler.opened_connections
     assert connection.player
-    assert not server.transport.knows(ADDRESS)
+    assert server.transport.standing(ADDRESS) is Standing.UNPROVEN
 
 
 def test_a_connect_without_a_payload_has_no_challenge() -> None:
@@ -717,6 +719,106 @@ def test_a_reply_goes_out_again_without_running_the_request() -> None:
     server.now += 5
     server.transport.tick(server.now)
     assert server.link.take() == []
+
+
+def test_a_request_without_room_for_its_reply_is_not_acknowledged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    server = Server()
+    connection = server.connect()
+    server.handler.reply = bytes(50_000)
+    for number in (2, 3, 4):
+        assert is_ack(server.give(data(number))[0])
+    assert not server.give(data(5))
+    assert not server.give(data(5))  # as the client does until there is room
+    assert len(server.handler.messages) == 3
+    assert is_ack(server.give(data(4))[0])  # its reply is on the way, so nothing is wrong with it
+    assert is_ack(server.give(plain(PacketType.PING))[0])
+    server.handler.reply = b"reply"
+    server.connect(address=OTHER_ADDRESS)
+    assert is_ack(server.give(data(2), address=OTHER_ADDRESS)[0])
+    [event] = caught(caplog, "connection.too_much_waiting")
+    assert event.who is not None
+    assert event.who.connection == connection.number
+    assert dict(event.fields) == {"vport": 15, "waiting": 150_000, "limit": 128 * 1024}
+    # The first reply arrives, so there is room.
+    for number in range(1, 53):
+        server.give(ack(number, 0 if number == 52 else number))
+    assert is_ack(server.give(data(5))[0])
+    assert len(server.handler.messages) == 5
+
+
+def test_no_reply_is_too_long_for_a_connection_that_waits_for_nothing() -> None:
+    """The archive of an earlier server had 511 KB in our captures."""
+    server = Server()
+    server.connect()
+    server.handler.reply = bytes(511_000)
+    assert len(server.give(data(2))) == 1 + 531
+
+
+def test_eight_consoles_at_one_address_are_served_at_once(caplog: pytest.LogCaptureFixture) -> None:
+    """Each asks for the settings and for the longest list of statistics."""
+    server = Server()
+    for port in range(8):
+        address = ADDRESS[0], 3074 + port
+        server.connect(address=address)
+        for number, size in ((2, 33_600), (3, 49_000)):
+            server.handler.reply = bytes(size)
+            assert is_ack(server.give(data(number), address=address)[0])
+    assert not caught(caplog)
+
+
+def test_who_may_be_invented_cannot_fill_the_memory() -> None:
+    server = Server()
+    server.connect()
+    server.handler.reply = bytes(33_600)
+    for number in range(900):
+        server.give(connect(), address=stranger(number))
+    for sequence in range(2, 5):
+        for number in range(900):
+            server.give(data(sequence), address=stranger(number))
+    assert 2 * 1024 * 1024 <= len(server.transport._kept) < 2 * 1024 * 1024 + 33_600
+    assert is_ack(server.give(data(2))[0])  # a player is served all the same
+    assert not server.handler.reasons
+
+
+def test_all_together_have_a_limit_and_a_slow_console_keeps_its_download(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr("acb.prudp.kept._MOST_OF_ALL", 1_000_000)
+    server = Server()
+    server.handler.reply = bytes(33_600)
+    slow = server.connect()
+    server.give(data(2))
+    invented = OTHER_ADDRESS
+    server.give(connect(), address=invented)
+    server.give(data(2), address=invented)
+    for port in range(20):  # one address with many connections
+        collector = "192.0.2.3", port
+        server.connect(address=collector)
+        for number in (2, 3, 4, 5):
+            server.give(data(number), address=collector)
+    assert len(server.transport._kept) < 1_000_000 + 33_600
+    [first] = server.handler.closed_connections  # the others were refused
+    assert first.address == invented
+    assert "too much waited" in server.handler.reasons[0]
+    # Whoever comes now is served, and one of the collector gives up what it has.
+    for number in range(5):
+        server.connect(address=stranger(number))
+        assert is_ack(server.give(data(2), address=stranger(number))[0])
+    gone = server.handler.closed_connections[1:]
+    assert gone
+    assert {each.address[0] for each in gone} == {"192.0.2.3"}
+    assert slow not in server.handler.closed_connections
+    # Who is not proven is refused, and nobody has to go for it.
+    server.give(connect(), address=invented)
+    for port in range(20, 25):
+        server.connect(address=("192.0.2.3", port))
+        server.give(data(2), address=("192.0.2.3", port))
+    assert server.transport._kept.all_full()
+    before = len(server.handler.closed_connections)
+    assert not server.give(data(2), address=invented)
+    assert len(server.handler.closed_connections) == before
 
 
 def test_an_acknowledged_reply_is_not_sent_again() -> None:
@@ -2033,6 +2135,9 @@ def test_nothing_is_kept_of_connections_that_are_over() -> None:
     server.transport.tick(server.now)
     assert len(server.handler.reasons) == 11
     places = server.transport._places
+    waiting = server.transport._kept
+    assert not len(waiting)
+    assert not any((waiting._of, waiting._by_host, waiting._unproven, waiting._all_unproven))
     kept = (places._all, places._by_address, places._by_host)
     lines = (places._unreached, places._strangers, places._callers)
     assert not any((*kept, *lines, places._players, places._reached))
@@ -2065,6 +2170,13 @@ def assert_in_step(server: Server) -> None:
     can_go = {each for each in can_go if each.reached}
     assert set(places._callers) == {each for each in can_go if each.has_called}
     assert set(places._strangers) == {each for each in can_go if not each.has_called}
+    kept = server.transport._kept
+    sizes = {each: sum(len(p.body) for p in each._outbox._waiting) for each in open_ones}
+    assert all(each._outbox.size == size for each, size in sizes.items())
+    assert kept._of == {each: size for each, size in sizes.items() if size}
+    assert len(kept) == sum(sizes.values()) == sum(kept._by_host.values())
+    assert set(kept._unproven) == {each for each in kept._of if not each.reached}
+    assert kept._all_unproven == sum(kept._of[each] for each in kept._unproven)
     for line in (places._unreached, places._callers, places._strangers):
         turns = [each.turn for each in line]
         assert turns == sorted(turns)
@@ -2076,6 +2188,8 @@ def test_the_places_stay_in_step_whatever_the_handler_raises(
     caplog.set_level(logging.CRITICAL, "acb")
     for name, most in (("CONNECTIONS", 12), ("OF_ONE_HOST", 5), ("OF_ONE_PLAYER", 2)):
         monkeypatch.setattr(f"acb.prudp.places._MOST_{name}", most)
+    for name, most in (("ONE", 10), ("UNPROVEN", 10), ("ALL", 20)):
+        monkeypatch.setattr(f"acb.prudp.kept._MOST_OF_{name}", most)
     chance = random.Random(6)
     server = Server()
     proofs = [ticket_of(server, 65536 + number) for number in range(4)]
@@ -2112,6 +2226,7 @@ def test_the_places_stay_in_step_whatever_the_handler_raises(
     assert raised == {"opened", "identified", "message", "closed"}
     reasons = {reason.split(" (")[0] for reason in server.handler.reasons}
     assert reasons >= {"gave way", "restarted", "disconnected", "silent", "a request failed"}
+    assert "too much waited for its acknowledgement" in reasons
     server.transport.close()
     assert_in_step(server)
     assert not len(server.transport._places)
