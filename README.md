@@ -48,6 +48,10 @@ Settings go in `acb.toml`, described in `acb.example.toml`. After installing the
 .venv\Scripts\python -m acb import-go runtime\data\acbserver.sqlite   # makes the database from the Go server's
 ```
 
+**Running it.** [Running the server](docs/running.md) is the guide for its owner on Windows, one step at a time: the
+settings, the ports, start and stop, a backup, an update. On Linux and in Docker it was [not tried
+yet](TODO/linux-and-docker/README.md).
+
 **Players and accounts.** `accounts` also sets a new password and lets a player with a changed online ID in, and
 `grant` gives extras, Uplay units and rewards. Both work while the server runs. `import-go` moves everybody over from
 the Go server.

@@ -22,6 +22,7 @@ called out.
 | [`uplay.md`](uplay.md) | The rewards economy: the browser overlay's REST API and the game's RMC view of it |
 | [`uplay-package.md`](uplay-package.md) | How to make the files that the overlay downloads, and every edit made to its package |
 | [`accounts.md`](accounts.md) | Registration, password storage, the unit ledger progress hangs off, and how a player is identified: the Uplay session token, the RPCN ticket signature, and what each of them does and does not prove |
+| [`running.md`](running.md) | For the owner of the Python server on Windows: set it up, open its ports, start and stop it, see how it is doing, back it up, update it, and what no limit can prevent |
 | [`players-and-accounts.md`](players-and-accounts.md) | For the owner of the Python server: list the players, set a password, release a PSN account, give extras, units and rewards, and move everybody over from the Go server |
 | [`game-data.md`](game-data.md) | The settings archive: container, compression, XML, and the class schema |
 | [`facebook.md`](facebook.md) | The Project Legacy link: what protocol `0x79` must return, what each value grants, and why title update 01.01 is what makes it reachable |
