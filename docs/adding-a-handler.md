@@ -167,8 +167,8 @@ def link_account(self, request: LinkAccount, caller: Caller) -> Later[bool]:
 - **A player who is gone gets no work done.** The `Dispatcher` looks just before the work would begin.
 - **Between the two anything can happen.** `then` reads again what it relies on. The `Dispatcher` has checked that the
   connection stands and belongs to the same player. If not, `then` is not called and nothing is sent.
-- **One work runs at a time,** and 16 wait, at most 8 of these 17 from one IP address. The next call gets what `if_storage_fails` has for it, so a service with a
-  `Later` needs an entry there if an error would do harm.
+- **One work runs at a time,** and 16 wait, at most 8 of these 17 from one IP address. The next call gets what
+  `if_storage_fails` has for it, so a service with a `Later` needs an entry there if an error would do harm.
 - Whatever costs a thread needs a limit for each address, counted before the `Later` is returned.
 
 In a test, a `Dispatcher` without `run_later` does the work at once, and `answer` returns the reply as usual.

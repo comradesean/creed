@@ -1009,6 +1009,7 @@ Per field:
   `0x1420a3c`. Nothing decomposes it. **There is no age gate.** The Go server sent an
   arbitrary 2001-09-27, and this one sends the date of the account: what the game sent
   when it was made, or 1 January 1980 if that was no date. For a player without an account it sends 0.
+  An account that was imported from the Go server keeps the date that is stored there, also if that is 0 or no date.
 - **account identifier** — read by the generic string reader at `0x13eb24c`. No GUID parse, no
   length check, no character validation, and the member is never read again. The synthesised GUID
   shape is not required by this build.

@@ -19,7 +19,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/comradesean/acb-server/internal/store"
+	"MODULE/internal/store" // MODULE is the name in the first line of go.mod
 )
 
 func TestWriteMenuFixture(t *testing.T) {

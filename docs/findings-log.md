@@ -268,7 +268,7 @@ A capture of the retail PS3 game under RPCS3 settled everything that had been de
 - **The RC4 payload key is `CD&ML`** — the same as the PC build, despite the literal being absent
   from the PS3 binaries. All 54 encrypted payloads recovered with it.
 - **The wire is little endian**, even though the PS3 is a big-endian machine. The proof is a Quazal
-  string length: the client sends `0c 00` followed by `comradesean\0`, and 12 is exactly the length
+  string length: the client sends `0c 00` followed by `testplayer1\0`, and 12 is exactly the length
   of that string including its terminator. Read big endian the length would be 3072.
 
 The opening exchange, verbatim from the capture:
@@ -279,7 +279,7 @@ out SYN      ACK                OldRVSec:1  -> OldRVSec:15  sess=0x00 seq=0
 in  CONNECT  RELIABLE|NEED_ACK  OldRVSec:15 -> OldRVSec:1   sess=0xf6 seq=1  (no payload)
 out CONNECT  ACK                OldRVSec:1  -> OldRVSec:15  sess=0xf6 seq=1
 in  DATA     RELIABLE|NEED_ACK  OldRVSec:15 -> OldRVSec:1   sess=0xf6 seq=2
-      Authentication.1 request callID=8, body: "comradesean"
+      Authentication.1 request callID=8, body: "testplayer1"
 ```
 
 (The capture tool spelled stream 3 `OldRVSec` at the time; the client's own name for it is `RVSec`.)
@@ -761,8 +761,8 @@ Brotherhood clients run in two Hyper-V VMs whose logs are not on this machine at
 went into that file before the title line was checked.
 
 **Check whose log it is before mining it.** What the file did establish is worth one line: RPCN
-connects and logs in successfully from this host (`rpcn: You are now logged in RPCN(comradesean |
-comradesean)!`). And `rpcs3.exe` itself carries `np_handler::send_basic_event`, the
+connects and logs in successfully from this host (`rpcn: You are now logged in RPCN(testplayer1 |
+testplayer1)!`). And `rpcs3.exe` itself carries `np_handler::send_basic_event`, the
 `basic_event: event:%d, …` format and RPCN parsers for `FriendStatus` and `FriendPresenceChanged`, so
 the presence machinery is implemented rather than stubbed — necessary, not sufficient, and not a
 substitute for a log taken inside a VM during a Brotherhood session.
@@ -979,7 +979,7 @@ its dead ends are still worth not re-walking.**
 and `HermesAchievements` (`0x74`), and `ref/acb-rdv`'s own `RMCP.cs` has the identical gap — that
 project has never seen this protocol either, so there was nothing to read off it. 23 real calls to
 `Protocol(0x73).method1` are in `runtime/logs/acbserver-20260813-211956.log`, all from `pid=65536`
-(comradesean's principal), all exactly 12 bytes.
+(testplayer1's principal), all exactly 12 bytes.
 
 **The session context is the strongest evidence recovered, and it is solid.** Filtering that log to
 every call on `vport=15` — the connection these 23 calls arrived on — shows nothing but
@@ -1174,7 +1174,7 @@ and the two trailing zeros do not fit that request's shape at all, so this is fl
 unresolved word sequence, not a parsed request.
 
 `method5` (`callID=85`/`77`): 34 bytes: the same leading pair `11, 2` as `method4`, then an
-unambiguous `qString` — a `u16` length `12` (`0c00`) followed by `comradesean` (11 ASCII bytes) and
+unambiguous `qString` — a `u16` length `12` (`0c00`) followed by `testplayer1` (11 ASCII bytes) and
 a NUL, 12 bytes total — then 13 trailing bytes (`00 01 00 00 00 00 00 00 00 00 00 00 00`) that do
 not divide evenly into u32s and were not resolved. So `method5` carries an account name where
 `method4` doesn't; a name-keyed stats lookup is a plausible shape for what the trailing bytes might
@@ -1529,14 +1529,14 @@ GRADE PYRAMID, have not been tried.
 visits:
 
 ```
-method5   0b000000 02000000 0c00 "comradesean\0" 01000000 00000000 00000000
+method5   0b000000 02000000 0c00 "testplayer1\0" 01000000 00000000 00000000
           u32 11, u32 2, qString(12), u32 1, u32 0, u32 0          -- 34 bytes
 method4   0b000000 02000000 01000000 14000000 00000000 00000000
           u32 11, u32 2, u32 1, u32 20, u32 0, u32 0               -- 24 bytes
 ```
 
 `method5`'s tail **does** divide evenly: the earlier reading mis-sliced the `qString`, whose `u16`
-length of 12 covers `comradesean` plus its NUL, leaving exactly three u32s after it. So both calls
+length of 12 covers `testplayer1` plus its NUL, leaving exactly three u32s after it. So both calls
 are `(11, 2)` followed by either a player name or a range.
 
 **Inferred, not established:** `11` and `2` are the board and its scope — the leading pair is shared

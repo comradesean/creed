@@ -222,7 +222,7 @@ that is ready. What it relies on is checked then, not before:
   else, nothing is stored and nothing is sent. The log has `call.dropped`. This is also checked just before the hash
   begins, and then none is made.
 - **The password.** If the account has another one by now, or is locked, the sign-in is refused.
-- **The memory.** A hash needs 16 MB. Without them the call gets an error and the log has `call.unhandled`: it says
+- **The memory.** A hash needs 17 MB. Without them the call gets an error and the log has `call.unhandled`: it says
   nothing about the password, so there is no `account.sign_in_refused`.
 - **The name and the e-mail address** of a new account. If somebody else took one, the reply says so as usual.
 
@@ -230,7 +230,8 @@ One hash is made at a time and 16 more can wait, so the last of them waits about
 of these 17 places at once, so that it cannot keep all others from signing in. A call without a place is answered
 at once as if the database had failed, with `call.no_room` in the log. No limit is known for how long the game waits for a
 reply. When the server stops, it waits for the hash that is being made and forgets the others. A new password from the
-Uplay overlay has [threads of its own](uplay.md#editing-the-profile).
+Uplay overlay has [threads of its own](uplay.md#editing-the-profile), at most two at a time. So up to three hashes are
+made at once, one for the sign-ins and two for the overlay. Together they take 51 MB while they last.
 
 ## Signing in
 

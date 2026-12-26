@@ -444,7 +444,13 @@ while it writes can be useless.
    ```
 
    It has to say `True` and then `False`. **If the second says `True`,** the server was running, or was ended without a
-   stop before. Do not rely on this copy. Start the server, stop it with Ctrl+C, and begin again with step 2.
+   stop before. Do not rely on this copy. Give it a name that says so, with that of yours:
+
+   ```powershell
+   Rename-Item ..\acb-backups\2026-12-26-014658 unusable-2026-12-26-014658
+   ```
+
+   Then start the server, stop it with Ctrl+C, and begin again with step 2.
 7. Copy the settings too. This replaces the copy from last time:
 
    ```powershell
@@ -522,7 +528,7 @@ goes wrong](#if-going-back-goes-wrong). Nothing here deletes anything, so nothin
 | Step 5: `The process cannot access the file because it is being used by another process` | The server still runs, or another program has a file in `data` open. Only a part was moved. Stop the server, close the other program, and begin again with step 2. Step 5 then moves the rest into a second folder `replaced-...`. Keep both: together they are what you had |
 | Step 6 says `True` | The same. Do not do step 7: it would put the backup inside the old folder, and step 9 would show the old players |
 | Step 7: `Cannot find path` | The name is not right. `data` is missing now, which does no harm. Do step 7 again with the right name |
-| Step 9: `it does not exist. To make it, start the server once` | **Do not follow that here.** It would make an empty database. The backup is not in its place: do steps 6 and 7 again |
+| Step 8 says `False`, or step 9: `it does not exist. To make it, start the server once` | **Do not follow that here.** It would make an empty database. The backup is not in its place: do steps 6 and 7 again |
 | Step 9 says `there are no players yet`, or shows the wrong ones | The server was started without the backup in its place, or the backup lies inside the old folder, or it is another one than you wanted. Begin again with step 1 |
 
 If you begin again and step 5 says `Cannot find path`, there is no `data` to move. Go on with step 6.

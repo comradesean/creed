@@ -970,7 +970,8 @@ What the server does with a form:
 - A new password signs nobody out, as `accounts set-password` without `--sign-out`.
 - The hash is made on the thread of the request, so the server goes on meanwhile. After it everything is checked again:
   the token, the account, which must be the same, and whether it is locked. At most two hashes are made at once, and one
-  for each account. Any more are refused at once.
+  for each account. Any more are refused at once. With the one of the sign-ins in the game that is
+  [up to three](accounts.md#while-the-hash-is-made).
 
 | Status | `FaultDesc` | Why |
 |---|---|---|
