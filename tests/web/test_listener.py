@@ -20,6 +20,7 @@ from server_log import caught
 from acb.log import Event, Who, label
 from acb.web import PATH as CONFIG
 from acb.web import HttpListener, Response, WebRequest, listener, online_config_route
+from acb.web.on_loop import LoopBusy
 
 PATH = "/page"
 BODY = b"the page"
@@ -1061,24 +1062,96 @@ def test_what_was_left_out_is_told_while_the_listener_runs(
 # What the live numbers get
 
 
-def test_every_answer_is_counted() -> None:
-    def count(status: int, seconds: float) -> None:
-        counted.append((status, seconds))
+class Counted:
+    """A listener that notes for each answer whether it was a failure of the server."""
 
-    counted: list[tuple[int, float]] = []
-    routes = {PATH: page, "/broken": broken}
-    server = HttpListener("127.0.0.1", 0, routes, count)
+    def __init__(self) -> None:
+        self.failures: list[bool] = []
+        self.server = HttpListener("127.0.0.1", 0, ROUTES, self.failures.append)
+
+
+def busy(request: WebRequest) -> Response:
+    raise LoopBusy
+
+
+def without_memory(request: WebRequest) -> Response:
+    raise MemoryError
+
+
+def no_database(request: WebRequest) -> Response:
+    return Response(503, failed=True)
+
+
+ROUTES = {
+    PATH: page,
+    "/broken": broken,
+    "/busy": busy,
+    "/memory": without_memory,
+    "/database": no_database,
+}
+
+
+@pytest.fixture
+def counted() -> Iterator[Counted]:
+    counted = Counted()
+    counted.server.start()
+    yield counted
+    counted.server.stop()
+
+
+def test_every_answer_is_counted(counted: Counted) -> None:
+    assert ask(counted.server, PATH)[0] == 200
+    assert counted.failures == [False]  # before the client has all of it
+    assert ask(counted.server, "/nothing")[0] == 404
+    send(counted.server, b"nonsense\r\n\r\n")
+    assert counted.failures == [False] * 3
+
+
+@pytest.mark.parametrize(
+    ("line", "status"),
+    [
+        ("HEAD /page HTTP/1.1", 501),
+        ("OPTIONS * HTTP/1.1", 501),
+        ("PUT /page HTTP/1.1", 501),
+        ("GET /page HTTP/2.0", 505),
+        ("PRI * HTTP/2.0", 505),
+    ],
+)
+def test_what_a_scanner_sends_is_no_failure_of_the_server(
+    counted: Counted, line: str, status: int
+) -> None:
+    answer = send(counted.server, f"{line}\r\n\r\n".encode())
+    assert answer.startswith(f"HTTP/1.1 {status} ".encode())
+    assert counted.failures == [False]
+
+
+@pytest.mark.parametrize(
+    ("path", "status", "failed"),
+    [
+        ("/broken", 500, True),
+        ("/memory", 500, True),
+        ("/database", 503, True),
+        ("/busy", 503, False),
+    ],
+)
+def test_only_an_error_of_the_server_is_a_failure(
+    counted: Counted, path: str, status: int, failed: bool
+) -> None:
+    assert ask(counted.server, path)[0] == status
+    assert counted.failures == [failed]
+
+
+def test_a_count_that_fails_costs_nobody_the_answer(caplog: pytest.LogCaptureFixture) -> None:
+    def fail(failed: bool) -> None:
+        raise RuntimeError("invented")
+
+    server = HttpListener("127.0.0.1", 0, {PATH: page}, fail)
     server.start()
     try:
-        assert ask(server, PATH)[0] == 200
-        assert [status for status, _ in counted] == [200]  # before the client has all of it
-        assert ask(server, "/nothing")[0] == 404
-        assert ask(server, "/broken")[0] == 500
-        send(server, b"nonsense\r\n\r\n")
+        assert ask(server, PATH)[2] == BODY
     finally:
         server.stop()
-    assert [status for status, _ in counted] == [200, 404, 500, 400]
-    assert all(seconds >= 0 for _, seconds in counted)
+    assert [event.name for event in caught(caplog)] == ["web.request_failed"]
 
 
 def test_the_refused_connections_are_counted(

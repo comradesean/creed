@@ -752,3 +752,18 @@ def test_what_is_no_call_is_not_counted(caller: Caller, message: bytes) -> None:
     counted: list[object] = []
     Dispatcher([], count=lambda *values: counted.append(values)).answer(message, caller)
     assert counted == []
+
+
+def test_a_count_that_fails_costs_nobody_the_reply(
+    echo: Echo, caller: Caller, caplog: pytest.LogCaptureFixture, clock: list[float]
+) -> None:
+    def fail(*_: object) -> None:
+        raise RuntimeError("invented")
+
+    dispatcher = Dispatcher([echo], count=fail)
+    for _ in range(300):
+        reply = ask(dispatcher, caller, SetLocaleCode, locale("en-US"))
+        assert isinstance(reply, ReplyEnvelope)
+    events = caught(caplog)
+    assert [event.name for event in events] == ["server.step_failed"] * 200  # the limit of calls
+    assert events[0].error == "RuntimeError"

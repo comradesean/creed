@@ -51,11 +51,11 @@ class StatusFile:
         self._give(summary, 0.0)
         return True
 
-    def close(self, summary: Summary) -> None:
-        """Writes this as the last one, with `stopped`, and ends the thread. A disk that hangs
-        leaves it out."""
+    def close(self, summary: Summary | None) -> None:
+        """Writes this, if there is any, as the last one, with `stopped`, and ends the thread. A
+        disk that hangs leaves it out."""
         end = time.monotonic() + _STOP_LIMIT
-        if self._idle.wait(_STOP_LIMIT):
+        if self._idle.wait(_STOP_LIMIT) and summary:
             self._give(replace(summary, stopped=True), end)
         self._work.put(None)
         if self._thread:
@@ -118,6 +118,7 @@ class StatusRounds:
         self._numbers = numbers
         self._file = file
         self._begun = False
+        self._last: Summary | None = None
         self._next = 0.0
         self._next_event = 0.0
         self._anybody = False  # was online since the last event
@@ -134,7 +135,7 @@ class StatusRounds:
         if not self._begun or now < self._next:
             return
         self._next = now + _ROUND
-        summary = self._numbers.summary(now)
+        summary = self._last = self._numbers.summary(now)
         self._file.write(summary)
         self._anybody |= summary.players_online > 0
         if now >= self._next_event:
@@ -144,9 +145,14 @@ class StatusRounds:
             self._anybody, self._calls = False, summary.calls
 
     def close(self, now: float) -> None:
-        """Writes the last one."""
-        if self._begun:
-            self._file.close(self._numbers.summary(now))
+        """Writes the last one. If that cannot be collected, the one before is written as the
+        last, so that the file still tells of the stop."""
+        if not self._begun:
+            return
+        try:
+            self._last = self._numbers.summary(now)
+        finally:
+            self._file.close(self._last)
 
 
 def _log_numbers(summary: Summary) -> None:

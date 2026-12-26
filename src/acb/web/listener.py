@@ -89,6 +89,9 @@ class Response:
     body: bytes = b""
     headers: Mapping[str, str] = field(default_factory=dict)
     note: str = ""  # for the log
+    #: Whether something in the server went wrong, whatever the status. Only counted. To be busy
+    #: is no failure, and neither is a request that nobody could answer.
+    failed: bool = field(default=False, compare=False)
     #: Lives until the answer is sent, for who wants to know whether `body` is still in use.
     held: object = field(default=None, repr=False, compare=False)
 
@@ -96,9 +99,8 @@ class Response:
 #: Answers a request. It runs on the thread of that request. `LoopBusy` becomes a 503.
 type Route = Callable[[WebRequest], Response]
 
-#: Gets the status of each answer and the seconds since the connection got its thread, on the
-#: thread of the request.
-type Count = Callable[[int, float], object]
+#: Gets the `Response.failed` of each answer, on the thread of the request.
+type Count = Callable[[bool], object]
 
 
 class HttpListener:
@@ -406,7 +408,6 @@ class _RequestHandler(BaseHTTPRequestHandler):
     requestline = ""
     headers = Message()  # none
 
-    _began = 0.0
     _end = 0.0  # when the whole request must be here
     _received = b""  # the start of the body, which came with the head
     _expects_continue = False
@@ -417,8 +418,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
         self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, _SEND_BUFFER)
 
     def handle(self) -> None:
-        self._began = time.monotonic()
-        self._end = self._began + _TIME_LIMIT
+        self._end = time.monotonic() + _TIME_LIMIT
         head = self._read_head()
         if head is not None:
             self.rfile.close()
@@ -534,7 +534,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
             response = Response(HTTPStatus.SERVICE_UNAVAILABLE)
         except Exception as error:  # noqa: BLE001 - whatever the route raises
             self.server.log_failure(self.client_address, error)
-            response = Response(HTTPStatus.INTERNAL_SERVER_ERROR)
+            response = Response(HTTPStatus.INTERNAL_SERVER_ERROR, failed=True)
         self._respond(response)
 
     def _has_broken_head(self) -> bool:
@@ -580,8 +580,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
             sent = self._send(first, rest[:-1])
         else:
             sent = self._send(first[:-1])
-        if self.server.count:
-            self.server.count(response.status, time.monotonic() - self._began)
+        self._count(response)
         if sent < size - 1:
             if self.server.may_log(logging.INFO):
                 self._log_cut_off(response, sent, size)
@@ -589,6 +588,13 @@ class _RequestHandler(BaseHTTPRequestHandler):
         if self.server.may_log(logging.INFO):
             self._log_request(response)
         self._send((rest or first)[-1:])
+
+    def _count(self, response: Response) -> None:
+        if self.server.count:
+            try:
+                self.server.count(response.failed)
+            except Exception as error:  # noqa: BLE001 - the client gets its answer all the same
+                self.server.log_failure(self.client_address, error)
 
     def _head(self, response: Response) -> bytes:
         head = BytesIO()

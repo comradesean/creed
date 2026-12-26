@@ -670,7 +670,8 @@ async def _tick(
     while True:
         await asyncio.sleep(_TICK)
         now = time.monotonic()
-        live.loop_late(now - planned)
+        with _logged_errors("measuring the event loop"):
+            live.loop_late(now - planned)
         planned = now + _TICK  # from here, so that what this does itself counts too
         for port in ports:
             port.tick()

@@ -124,11 +124,13 @@ def _delete_events(folder: Path) -> bool:
     for _, path in reversed(parts):
         _refuse_if_written(path)
         path.unlink()
-    # Also without parts: a program that had them open can have kept them the last time.
+    # Also without parts: a program that had them open can have kept them the last time. That is no
+    # failure, as this is about the log and the next start tries again.
     numbers = [folder / name for name in (STATUS_FILE, STATUS_FILE_BESIDE)]
     numbers = [path for path in numbers if _is_plain(path, stat.S_ISREG)]
     for path in numbers:
-        path.unlink()
+        with suppress(OSError):
+            path.unlink()
     if parts or numbers:
         with suppress(OSError):  # it is not empty
             folder.rmdir()

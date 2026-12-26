@@ -161,11 +161,12 @@ class Numbers:
         known.count += 1
         known.longest = max(known.longest, milliseconds)
 
-    def web(self, status: int, seconds: float) -> None:
-        """A web request was answered. No field of the `Summary` needs the time so far."""
+    def web(self, failed: bool) -> None:
+        """A web request was answered. `failed` is for what went wrong in the server itself. The
+        status does not tell: strangers get a 501 or 505 at will."""
         with self._web_lock:
             self._web_requests += 1
-            if status >= 500:
+            if failed:
                 self._web_failed += 1
 
     def loop_late(self, seconds: float) -> None:

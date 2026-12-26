@@ -139,6 +139,25 @@ def test_live_numbers_that_were_left_go_later(runs: Path, caplog: pytest.LogCapt
     assert caplog.records == []
 
 
+def test_live_numbers_in_use_are_no_failure_of_the_log(
+    runs: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(path: Path, missing_ok: bool = False) -> None:
+        if path.name == "status.json":
+            raise PermissionError
+        unlink(path, missing_ok)
+
+    unlink = Path.unlink
+    make(runs / OLD, "events.jsonl", "status.json", "status.json.tmp")
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", refuse)
+        assert clean(runs) == 1
+    assert logged(caplog) == [("server.runs_cleaned", logging.INFO, 1)]
+    assert everything(runs / OLD) == ["status.json"]
+    assert clean(runs) == 0
+    assert not (runs / OLD).exists()
+
+
 def test_the_live_numbers_of_a_recorded_run_stay(runs: Path) -> None:
     make(runs / OLD, "events.jsonl", "status.json", "traffic.acbcap")
     before = everything(runs)

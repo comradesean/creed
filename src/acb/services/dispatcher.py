@@ -374,7 +374,13 @@ class Dispatcher:
     def _count_call(self, call: _Call) -> None:
         if self._count:
             kind = call.kind.__name__ if call.kind else "unknown"
-            self._count(kind, time.perf_counter() - call.started, call.outcome)
+            try:
+                self._count(kind, time.perf_counter() - call.started, call.outcome)
+            except Exception as error:  # noqa: BLE001 - the player gets the reply all the same
+                if self._may_log(call.caller, logging.ERROR):
+                    _server_log.error(
+                        "server.step_failed", "{step} failed", error=error, step="counting a call"
+                    )
 
     def _guarded(self, call: _Call, answer: Callable[[], bytes | None]) -> bytes | None:
         """What `answer` returns, or the answer to what it raises."""

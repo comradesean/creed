@@ -138,7 +138,7 @@ def test_kinds_beyond_the_most_count_as_unknown(live: Numbers, clock: Clock) -> 
 def test_many_threads_count_right(live: Numbers, clock: Clock) -> None:
     def ask() -> None:
         for number in range(1000):
-            live.web(500 if number % 10 == 0 else 200 if number % 2 else 404, 0.001)
+            live.web(number % 10 == 0)
 
     threads = [threading.Thread(target=ask) for _ in range(16)]
     for thread in threads:
@@ -461,6 +461,40 @@ def test_the_rounds(tmp_path: Path, file: StatusFile, live: Numbers, clock: Cloc
     turns.close(clock.now)
     found = read(tmp_path)
     assert (found["calls"], found["stopped"]) == (2, True)
+
+
+def test_the_file_is_closed_also_without_the_last_numbers(
+    tmp_path: Path, file: StatusFile, live: Numbers, clock: Clock
+) -> None:
+    def fail() -> Seen:
+        raise RuntimeError("invented")
+
+    turns = StatusRounds(live, file)
+    turns.begin(clock.now)
+    live.call("Login", 0.001, ANSWERED)
+    turns.tick(clock.now)
+    written(file)
+    live.look = fail
+    with pytest.raises(RuntimeError):
+        turns.close(clock.now)
+    assert file._thread
+    assert not file._thread.is_alive()
+    found = read(tmp_path)
+    assert (found["calls"], found["stopped"]) == (1, True)  # those of the last round
+
+
+def test_a_file_that_never_got_numbers_is_closed(
+    tmp_path: Path, file: StatusFile, live: Numbers, clock: Clock
+) -> None:
+    def fail() -> Seen:
+        raise RuntimeError("invented")
+
+    live.look = fail
+    turns = StatusRounds(live, file)
+    turns.begin(clock.now)
+    with pytest.raises(RuntimeError):
+        turns.close(clock.now)
+    assert not list(tmp_path.iterdir())
 
 
 def test_the_history_in_the_log(

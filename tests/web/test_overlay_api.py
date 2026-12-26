@@ -432,12 +432,14 @@ def test_a_history_that_cannot_be_read_is_refused(
 ) -> None:
     shop.loop.busy = True
     refused = refusal("LspError", 503)
-    assert shop.ask(HISTORY) == refused
+    answer = shop.ask(HISTORY)
+    assert (answer, answer.failed) == (refused, False)
     [busy] = caught(caplog)
     assert (busy.name, busy.fields["call"]) == ("overlay.refused", "History")
     shop.loop.busy = False
     monkeypatch.setattr(shop.database.units, "entries", fail)
-    assert shop.ask(HISTORY) == refused
+    answer = shop.ask(HISTORY)
+    assert (answer, answer.failed) == (refused, True)
     [failed] = caught(caplog, "overlay.storage_failed")
     assert dict(failed.fields) == {"call": "History", "reason": "invented"}
 
@@ -981,6 +983,7 @@ def test_only_so_many_passwords_are_hashed_at_once(
         monkeypatch.setattr("acb.web.overlay_api.hash_password", innermost)
         same = editor.edit(tokens[0], Password="again1")
         other = editor.edit(tokens[1], Password="again1")
+        assert not same.failed
         inside.extend((same.status, other.status, editor.edit(tokens[0], FirstName="A").status))
         return hash_password(password)
 
@@ -1021,6 +1024,7 @@ def test_a_hash_without_memory_is_refused_with_a_body(
         answer = editor.edit(Password="new1", FirstName="A")
     assert answer == refusal("LspError", 503)
     assert answer.body
+    assert answer.failed
     assert editor.accounts() == before
     [event] = caught(caplog, "overlay.refused")
     assert event.fields["reason"] == "not enough memory for the hash"
@@ -1287,3 +1291,16 @@ def test_a_strange_game_or_platform_is_404(shop: Shop, method: str, path: str) -
             )
     finally:
         server.stop()
+
+
+def test_a_menu_without_the_database_is_a_failure(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The overlay gets one all the same."""
+    assert not shop.ask(MENU).failed
+    shop.loop.busy = True
+    assert not shop.ask(MENU).failed
+    shop.loop.busy = False
+    monkeypatch.setattr(shop.database.accounts, "of_player", fail)
+    answer = shop.ask(MENU)
+    assert (answer.status, answer.failed) == (200, True)

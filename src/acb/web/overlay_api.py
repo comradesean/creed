@@ -67,11 +67,12 @@ _PASSWORD_FAULTS = {
 class _Refused(Exception):
     """A call that is not done. The overlay gets the `name` of a fault, the log the `reason`."""
 
-    def __init__(self, name: str, status: int, reason: str) -> None:
+    def __init__(self, name: str, status: int, reason: str, *, failed: bool = False) -> None:
         super().__init__(reason)
         self.name = name
         self.status = status
         self.reason = reason
+        self.failed = failed  # see `Response.failed`
 
 
 class OverlayApi:
@@ -105,13 +106,13 @@ class OverlayApi:
             return call()
         except _Refused as refused:
             log_refused(name, request, refused.reason)
-            return refusal(refused.name, refused.status)
+            return refusal(refused.name, refused.status, failed=refused.failed)
         except LoopBusy:
             log_refused(name, request, _BUSY)
             return refusal("LspError", 503)
         except StorageError as error:
             log_storage_failed(name, error)
-            return refusal("LspError", 503)
+            return refusal("LspError", 503, failed=True)
 
     def _find(self, request: WebRequest) -> tuple[str, Callable[[], Response]] | None:
         """The name of the call, for the log, and what answers it."""
@@ -149,7 +150,7 @@ class OverlayApi:
                 return 0, None
             return principal, self._holder(principal)
 
-        principal, holder = 0, None
+        principal, holder, failed = 0, None, False
         try:
             principal, holder = self._on_loop.call(read)
         except LoopBusy:
@@ -157,6 +158,7 @@ class OverlayApi:
         except StorageError as error:
             log_storage_failed("menu", error)
             reason = "the database failed"
+            failed = True
         else:
             if not principal:
                 reason = _NO_TOKEN
@@ -165,7 +167,8 @@ class OverlayApi:
             else:
                 reason = "with a Ubisoft account"
         log_opened(request, principal, reason)
-        return _xml(documents.menu(self._catalog, principal, holder, platform, game))
+        menu = documents.menu(self._catalog, principal, holder, platform, game)
+        return _xml(menu, failed=failed)
 
     def _history(self, request: WebRequest, user: str) -> Response:
         """After a purchase the overlay replaces the history of the menu by this one. A refusal
@@ -271,7 +274,8 @@ class OverlayApi:
         try:
             return hash_password(password)
         except MemoryError:
-            raise _Refused("LspError", 503, "not enough memory for the hash") from None
+            reason = "not enough memory for the hash"
+            raise _Refused("LspError", 503, reason, failed=True) from None
         finally:
             with self._hashing_lock:
                 self._hashing.remove(account)
@@ -335,13 +339,13 @@ def _changes(edit: Edit, account: Account) -> dict[str, str | int | bool]:
     return changes
 
 
-def refusal(name: str, status: int = 400) -> Response:
+def refusal(name: str, status: int = 400, *, failed: bool = False) -> Response:
     """The overlay tells the player nothing about a refusal without a body."""
-    return Response(status, documents.fault(name), _HEADERS)
+    return Response(status, documents.fault(name), _HEADERS, failed=failed)
 
 
-def _xml(body: bytes) -> Response:
-    return Response(200, body, _HEADERS)
+def _xml(body: bytes, *, failed: bool = False) -> Response:
+    return Response(200, body, _HEADERS, failed=failed)
 
 
 def _is_user(part: str) -> bool:

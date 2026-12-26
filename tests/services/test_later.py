@@ -392,6 +392,18 @@ def test_a_later_reply_is_counted_once_with_its_whole_time() -> None:
     assert [each[2] for each in desktop.counted[1:]] == [Outcome.REFUSED, *[Outcome.FAILED] * 3]
 
 
+def test_a_count_that_fails_costs_nobody_a_later_reply(caplog: pytest.LogCaptureFixture) -> None:
+    def fail(*_: object) -> None:
+        raise RuntimeError("invented")
+
+    desktop = Desktop()
+    desktop.dispatcher._count = fail
+    desktop.ask()
+    desktop.desk.finish()
+    assert desktop.answers() == [(1, 0)]
+    assert [each.name for each in caught(caplog)] == ["server.step_failed"]
+
+
 def test_a_call_that_nobody_waits_for_is_not_counted() -> None:
     desktop = Desktop()
     for begun in True, False:

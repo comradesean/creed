@@ -215,11 +215,11 @@ Times in milliseconds are 0 if there was nothing to measure.
 | `call_ms_longest` | The longest time of a call lately. A sign-in to a Ubisoft account takes about a second by design, and longer if others wait too |
 | `slowest_calls` | Up to 5 kinds of calls lately, the one with the longest time first. Each has its `kind`, the name of its class or `unknown`, its `count` and its `longest_ms` |
 | `web_requests` | Web requests that were answered, in all, also with an error |
-| `web_failed` | Of these, those with an error of the server, a status from 500 on |
+| `web_failed` | Of these, those in which something went wrong in the server itself: an error in it, its database, or no memory. A server that is only too busy (503) does not count, and neither does a request that it does not understand, such as the 501 and 505 that scanners get |
 | `loop_late_ms` | The longest time lately that the server stood still for everybody: how much later than planned it came to its work of every 100 ms. Up to about 20 is normal on Windows, and more after a write to the database |
 | `warnings` | Events of the level WARNING, in all, that the console or the file takes. Those that a limit left out are not among them |
 | `errors` | The same for the level ERROR |
-| `datagrams_dropped` | UDP packets that were dropped in all, as their address was over its budget or no place was free. The game sends them again |
+| `datagrams_dropped` | UDP packets that were dropped in all, as their address was over its budget, or as too many waited for the server already, in all or of their address. The game sends them again. It is not about the places for connections, which `connection.no_place` tells of |
 | `requests_refused_busy` | Web connections that were closed as all places were taken, and calls without a place for their work (`call.no_room`), in all |
 | `players_known` | Players in the database |
 | `accounts_known` | Ubisoft accounts in the database |
