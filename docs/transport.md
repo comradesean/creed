@@ -301,6 +301,15 @@ three kinds (`src/acb/prudp/arrivals.py`):
 - **An address gets no place if it has 1,024 already, or as many as are still free.** So one address can take half of the
   places of its kind and not more. What finds no place is dropped, and the game sends it again.
 
+### What the server does by itself
+
+Every 100 ms it sends again what is late, and every 10 seconds it closes the connections that were silent for a minute.
+
+- **Each of the two takes at most 30 ms at a time on a port.** The rest goes on 100 ms later. The address whose last
+  turn is longest ago comes first, so everybody has one: with 2,000 addresses that acknowledge nothing, about every 3
+  seconds. Without a flood all are done at once.
+- **What is sent again counts for the budget of its IP address,** like a packet from there.
+
 ### What waits to be sent
 
 One thread of each UDP port sends (`src/acb/prudp/udp.py`). What is short goes at once: acknowledgements and small

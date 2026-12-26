@@ -7,6 +7,7 @@ import logging
 import math
 import random
 import struct
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from itertools import count
@@ -143,7 +144,11 @@ class Server:
     """A `Transport` with everything around it that a test looks at."""
 
     def __init__(
-        self, enforce: bool = False, keeps_players: bool = True, shared_principal: int = 0
+        self,
+        enforce: bool = False,
+        keeps_players: bool = True,
+        shared_principal: int = 0,
+        charge: Callable[[str, float, float], None] = lambda host, seconds, now: None,
     ) -> None:
         self.link = FakeLink()
         self.handler = FakeHandler()
@@ -159,6 +164,7 @@ class Server:
             numbers=count(1),
             keeps_players=keeps_players,
             shared_principal=shared_principal,
+            charge=charge,
         )
 
     def give(self, *raws: bytes, address: Address = ADDRESS) -> list[Packet]:
@@ -894,6 +900,78 @@ def test_eight_packets_per_pass_are_shared_by_an_address() -> None:
 
 
 # Restarts and the end of a connection
+
+
+class SlowClock:
+    """Each look at it takes 10 ms, as if everything between two looks took so long."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        self.now += 0.01
+        return self.now
+
+
+def wait_for_reply(server: Server, address: Address) -> None:
+    """It asks, and the reply is lost on its way."""
+    server.connect(address=address)
+    server.transport.receive(data(2), address, server.now)
+    server.link.leave(server.now)
+    server.link.take()
+
+
+def test_a_pass_that_takes_long_ends_and_the_next_one_goes_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("acb.prudp.transport.perf_counter", SlowClock())
+    server = Server()
+    for number in range(12):
+        wait_for_reply(server, stranger(number))
+    rounds = []
+    for _ in range(12):
+        server.now += 0.4  # so that all are late at each pass
+        server.transport.tick(server.now)
+        rounds.append([address for address, _, _ in server.link.sent])
+        server.link.leave(server.now)
+        server.link.take()
+    assert all(0 < len(served) < 6 for served in rounds)
+    # Everybody has as many turns.
+    turns = Counter(address for served in rounds for address in served)
+    assert len(turns) == 12
+    assert max(turns.values()) - min(turns.values()) <= 1
+
+
+def test_sending_again_is_charged_to_its_address() -> None:
+    charged: list[tuple[str, float, float]] = []
+    server = Server(charge=lambda *what: charged.append(what))
+    wait_for_reply(server, ADDRESS)
+    wait_for_reply(server, OTHER_ADDRESS)
+    server.give(ack(1), address=OTHER_ADDRESS)
+    server.transport.tick(server.now)
+    assert not charged  # nothing is late
+    server.tick_until(server.now + 0.5)
+    [(host, seconds, now)] = charged
+    assert host == ADDRESS[0]
+    assert seconds > 0
+    assert 1000 < now < server.now + 0.1
+
+
+def test_many_silent_connections_are_closed_in_several_passes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("acb.prudp.transport.perf_counter", SlowClock())
+    server = Server()
+    for number in range(20):
+        server.connect(address=stranger(number))
+    server.now += 60
+    closed = [0]
+    while closed[-1] < 20:
+        server.transport.tick(server.now)
+        closed.append(len(server.handler.reasons))
+        assert 0 < closed[-1] - closed[-2] < 6
+        server.now += 0.1
+    assert set(server.handler.reasons) == {"silent"}
 
 
 def test_a_syn_resets_only_its_own_port() -> None:

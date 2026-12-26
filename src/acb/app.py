@@ -475,6 +475,7 @@ class App:
                 tickets=tickets,
                 enforce=checker.trust is Trust.ENFORCE,
                 numbers=numbers,
+                charge=budget.spend,
                 keeps_players=udp is secure,
                 shared_principal=TRACKING_PRINCIPAL,
             )

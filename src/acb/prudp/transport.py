@@ -1,4 +1,4 @@
-"""The connections of one UDP port, from SYN to the end, without a socket or a clock.
+"""The connections of one UDP port, from SYN to the end, without a socket or the time of day.
 
 `Transport` is given datagrams and the time, and hands what it sends to a `Link`. All of it runs
 on one thread. What the client does is in docs/transport.md; the addresses here are in the 1.0
@@ -14,11 +14,12 @@ forgotten.
 """
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import partial
 from ipaddress import IPv4Address
 from itertools import islice
+from time import perf_counter
 from typing import Any, Protocol
 
 from acb.log import EventLog, Limit, LimitByAddress, Who, address_text
@@ -56,6 +57,11 @@ _RESEND_LIMIT = 8  # packets per pass and address: a burst overruns the client's
 _MAX_OPTIONAL = 16  # of the server's own calls that wait on a connection; other players cause them
 _MAX_SILENCE = 60.0  # seconds; the longest that a live connection had in our captures is 20
 _SILENCE_CHECK = 10.0  # seconds between two checks
+# So long one pass may send again, and as long close what is silent. The rest has to wait for the
+# next pass, which comes after 100 ms. To send one packet of a long reply takes 60 us, so 50
+# consoles that each lost 8 of them are done in one. Everything else on the event loop waits
+# meanwhile, and both ports have such passes: with 2,000 addresses one took 1.4 s.
+_LONGEST_PASS = 0.03  # seconds
 
 # Events in 10 s. The first is for each IP address, and for warnings: one console caused at most 43
 # SYN packets in a minute. The other is for all connections together that are of no player we
@@ -186,7 +192,8 @@ class Transport:
     names a principal without a ticket for it: true believes the ticket, false the client.
     `numbers` numbers the connections, and is one for all ports. `keeps_players` is false for the
     login port, on which nobody stays: see `_make_room`. `shared_principal` is one that many use
-    at once, so that its ticket makes nobody a player.
+    at once, so that its ticket makes nobody a player. `charge` is told how many seconds went to
+    an IP address without a datagram from it, and when.
     """
 
     def __init__(
@@ -201,12 +208,14 @@ class Transport:
         numbers: Iterator[int],
         keeps_players: bool = True,
         shared_principal: int = 0,
+        charge: Callable[[str, float, float], None] = lambda host, seconds, now: None,
     ) -> None:
         self._handler = handler
         self._link = link
         self._tickets = tickets
         self._enforce = enforce
         self._numbers = numbers
+        self._charge = charge
         self._keeps_players = keeps_players
         self._shared_principal = shared_principal
         # What the client expects on everything we send. It computes this from the address that
@@ -292,14 +301,35 @@ class Transport:
         for limit in self._limits:
             limit.tick(now)
         if now >= self._next_check:
-            self._next_check = now + _SILENCE_CHECK
-            for connection in self._places:
-                if now - connection._heard >= _MAX_SILENCE:
-                    self._close(connection, "silent")
+            self._close_silent(now)
+        self._send_late(now)
+
+    def _close_silent(self, now: float) -> None:
+        end = perf_counter() + _LONGEST_PASS
+        for connection in self._places:
+            if now - connection._heard >= _MAX_SILENCE:
+                self._close(connection, "silent")
+                if perf_counter() >= end:
+                    return  # and the next pass goes on
+        self._next_check = now + _SILENCE_CHECK
+
+    def _send_late(self, now: float) -> None:
+        """The address whose last turn is longest ago goes first, so that everybody has one, however
+        many there are."""
+        waiting = []
         for connections in self._places.by_address():
-            waiting = [each for each in connections if each._outbox.waiting]
-            if waiting:
-                self._send_again(waiting, now)
+            if own := [each for each in connections if each._outbox.waiting]:
+                waiting.append(own)
+        waiting.sort(key=lambda own: max(each._served for each in own))
+        began = perf_counter()
+        end = began + _LONGEST_PASS
+        for own in waiting:
+            if self._send_again(own, now):
+                after = perf_counter()
+                self._charge(own[0].address[0], after - began, now)
+                if after >= end:
+                    return
+                began = after
 
     def push(self, connection: Connection, message: bytes) -> bool:
         """Send a call of the server's own. Whether it was sent, not whether it arrives. It is
@@ -824,12 +854,15 @@ class Transport:
             payload=packet.body,
         )
 
-    def _send_again(self, connections: list[Connection], now: float) -> None:
-        """One pass for the connections of one address, which share the limit."""
+    def _send_again(self, connections: list[Connection], now: float) -> bool:
+        """One pass for the connections of one address, which share the limit. False if nothing was
+        late."""
         room = _RESEND_LIMIT
+        late = False
         # The one that waited longest goes first, or the other could take every pass.
         for connection in sorted(connections, key=lambda each: each._served):
             again, given_up = connection._outbox.due(now, room)
+            late = late or bool(again or given_up)
             if given_up:
                 self._kept.note(connection, connection._outbox.size)
             for packet in given_up:
@@ -871,6 +904,7 @@ class Transport:
                         attempt=packet.attempts,
                     )
                 self._send(connection, again)
+        return late
 
 
 @contextmanager
