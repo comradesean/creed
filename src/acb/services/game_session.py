@@ -8,13 +8,14 @@ from datetime import UTC, datetime
 from acb.game import (
     LONGEST_MESSAGE,
     MOST_PLAYERS,
-    MOST_URLS,
     Matchmaking,
     NotInSession,
     OnlinePlayer,
     SessionFull,
+    TooManyPlayers,
     TooManyProperties,
     UnknownSession,
+    addresses_fit,
 )
 from acb.log import EventLog
 from acb.messages import Moment, Url
@@ -72,7 +73,7 @@ def _refusals() -> Iterator[None]:
         raise CallRefused(code) from None
     except NotInSession:
         raise CallRefused(_NOT_A_PARTICIPANT) from None
-    except TooManyProperties:
+    except (TooManyPlayers, TooManyProperties):
         raise CallRefused(ACCESS_DENIED) from None
 
 
@@ -190,7 +191,7 @@ class GameSessionService(Service):
 
     @handles(RegisterUrls)
     def publish(self, request: RegisterUrls, caller: Caller) -> RegisterUrlsReply:
-        if len(request.urls) > MOST_URLS:
+        if not addresses_fit(request.urls):
             raise CallRefused(ACCESS_DENIED)
         own = self._own_urls.of(request.urls, caller, RegisterUrls.__name__)
         urls = [self._correct_port(url) for url in own]

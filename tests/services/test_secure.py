@@ -607,10 +607,19 @@ def test_who_came_first_under_the_name_can_be_released(server: Server) -> None:
     assert server.bound == ("RPCN", "1234")
 
 
-def test_too_many_urls_bind_and_vouch_for_nobody(server: Server) -> None:
+@pytest.mark.parametrize(
+    "urls",
+    [
+        [Url("prudp", {})] * 65,
+        [Url("prudp", {str(number): "" for number in range(129)})],
+        [Url("prudp", {"x": "a" * 4096})],
+    ],
+    ids=["addresses", "parameters", "characters"],
+)
+def test_too_many_urls_bind_and_vouch_for_nobody(server: Server, urls: list[Url]) -> None:
     client = Client(server, NAME)
     login = AnyValue("SonyNPTicket", rpcn_ticket(RPCN))
-    assert client.is_refused(RegisterEx(urls=[Url("prudp", {})] * 65, login_data=login))
+    assert client.is_refused(RegisterEx(urls=urls, login_data=login))
     assert not client.caller.vouched
     assert server.bound is None
 

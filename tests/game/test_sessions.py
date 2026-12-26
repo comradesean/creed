@@ -488,6 +488,33 @@ def test_a_session_waits_5_minutes_for_a_host(
     assert game.sessions.drop(GUEST) == Departure(ended=[], left=[])
 
 
+def test_only_so_many_sessions_wait_for_a_host(
+    game: Game, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Each is left by another player, of whom a stranger can be any number."""
+    monkeypatch.setattr("acb.game.sessions.MOST_WAITING", 3)
+    played = game.create(game.stranger)
+    left = []
+    for number in range(5):
+        host = player(70_000 + number)
+        game.players.add(host)
+        session = game.create(host)
+        game.sessions.add(session.key, host.principal, [host.principal, GUEST], [])
+        left.append(session)
+    # The order in which they are left counts, and not that in which they were made.
+    caplog.set_level(logging.INFO, "acb")
+    for number in (1, 0, 2, 3, 4):
+        game.now += 1
+        game.sessions.drop(70_000 + number)
+    assert list(game.sessions) == [played, left[2], left[3], left[4]]
+    ended = caught(caplog, "session.ended")
+    assert [event.fields["session"] for event in ended] == [
+        left[1].key.session_id,
+        left[0].key.session_id,
+    ]
+    assert {event.fields["reason"] for event in ended} == {"too many waited for a new host"}
+
+
 def test_a_session_with_a_host_does_not_end_by_itself(game: Game) -> None:
     session = game.match()
     game.now += 100_000

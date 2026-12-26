@@ -8,6 +8,7 @@ from consoles import PROPERTIES, Console, Lobby, add, create, listed, match, mes
 from server_log import caught
 
 from acb.builds import GameBuild, v1_00
+from acb.game import OnlinePlayer
 from acb.messages import Moment, Url, game_session
 from acb.messages.common import ResultRange, SessionKey
 from acb.messages.game_session import (
@@ -247,6 +248,48 @@ def test_too_many_addresses_are_refused(lobby: Lobby) -> None:
     assert lobby.host.refusal(RegisterUrls(urls=[PUBLISHED] * 65)) == DENIED
     [session] = lobby.matchmaking.sessions
     assert session.urls == [PUBLISHED] * 64
+
+
+@pytest.mark.parametrize(
+    ("fits", "more"),
+    [
+        ({str(number): "" for number in range(128)}, {"PID": "1"}),
+        ({"x": "a" * 4090}, {"y": ""}),
+    ],
+    ids=["parameters", "characters"],
+)
+def test_addresses_with_too_much_in_them_are_refused(
+    lobby: Lobby, fits: dict[str, str], more: dict[str, str]
+) -> None:
+    """One request with thousands of empty parameters took 600 KB for as long as its player was
+    online."""
+    create(lobby.host)
+    large = Url("prudp", fits)
+    lobby.host.ask(RegisterUrls(urls=[large]), RegisterUrlsReply)
+    assert lobby.host.refusal(RegisterUrls(urls=[large, Url("prudp", more)])) == DENIED
+    [session] = lobby.matchmaking.sessions
+    assert session.urls == [large]
+
+
+def test_a_session_has_at_most_64_players(lobby: Lobby) -> None:
+    key = create(lobby.host)
+    [session] = lobby.matchmaking.sessions
+    players = lobby.matchmaking.players
+    mine = lobby.host.caller.principal
+    crowd = list(range(70_000, 70_064))
+    for principal in crowd:
+        players.add(OnlinePlayer(principal, "", [], PUBLISHED, push=lambda probe: True))
+
+    def add(public: list[int], private: list[int]) -> AddParticipants:
+        return AddParticipants(key=key, public_participants=public, private_participants=private)
+
+    lobby.host.ask(add([mine, *crowd[:62]], []), AddParticipantsReply)
+    assert lobby.host.refusal(add([], crowd[62:])) == DENIED
+    assert (len(session.public), len(session.private)) == (63, 0)
+    lobby.host.ask(add([], crowd[61:63]), AddParticipantsReply)
+    assert (len(session.public), len(session.private)) == (62, 2)
+    # Who is in it already takes no place.
+    lobby.host.ask(add([mine, *crowd[:10]], []), AddParticipantsReply)
 
 
 def test_a_session_has_at_most_64_properties(lobby: Lobby) -> None:

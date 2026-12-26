@@ -442,10 +442,11 @@ def test_a_client_without_urls_still_gets_one(menu: Menu) -> None:
 @pytest.mark.parametrize("kind", [Register, RegisterEx])
 def test_too_many_urls_are_refused(menu: Menu, kind: type[Register]) -> None:
     menu.sign_in()
-    menu.ask(Register(urls=[Url.parse(CLIENT_URL)] * 64), RegisterReply)
+    small = Url("prudp", {"sid": "15"})
+    menu.ask(Register(urls=[small] * 64), RegisterReply)
     menu.caller.session.build = v1_00.BUILD
     player = menu.caller.player
-    assert menu.refusal(kind(urls=[Url.parse(CLIENT_URL)] * 65)) == DENIED
+    assert menu.refusal(kind(urls=[small] * 65)) == DENIED
     # The earlier registration stays as it was.
     assert player is not None and menu.caller.player is player
     assert menu.caller.session.build is v1_00.BUILD

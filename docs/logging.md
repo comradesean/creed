@@ -407,7 +407,7 @@ A test compares this table with the code.
 | `session.taken_over` | matchmaking | INFO | `principal`, `session`, `mode`, `type`, `previous`, `reason` | `principal` is now the host, and `previous` was the last one. `reason` is the way it was done. If `previous` never joined its own session, this is the only event that tells that it is out of it |
 | `session.not_taken_over` | matchmaking | WARNING | `principal`, `session` | A player who is not in the session asked to be its host. Nothing changed |
 | `session.left` | matchmaking | INFO | `principal`, `session`, `principals`, `reason`, `waits` | The players `principals` are out of the session. `principal` is whose doing it was. `waits` tells that the session has no host now and waits for a new one, for 5 minutes at most |
-| `session.ended` | matchmaking | INFO | `session`, `mode`, `type`, `reason` | The session is gone: its last player went, nobody took it over in time, or its host left another one without a host too |
+| `session.ended` | matchmaking | INFO | `session`, `mode`, `type`, `reason` | The session is gone: its last player went, nobody took it over in time, its host left another one without a host too, or more than 512 waited for a new host |
 | `session.searched` | matchmaking | DEBUG | `mode`, `found` | A player searched for sessions of this mode and got so many |
 | `session.build_unknown` | matchmaking | WARNING | `session` | A player made a session, but the server does not know its version of the game, so nobody finds the session |
 | `session.marker_unexpected` | matchmaking | WARNING | `session`, `marker`, `build`, `expected` | A new session has another marker than its version of the game sends |

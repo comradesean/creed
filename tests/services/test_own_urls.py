@@ -84,7 +84,7 @@ def test_a_host_that_publishes_the_number_of_another(
     }
 
 
-@pytest.mark.parametrize("text", ["", "0", "none", "-1", "065536", "+65536", "65536 ", "9" * 5000])
+@pytest.mark.parametrize("text", ["", "0", "none", "-1", "065536", "+65536", "65536 ", "9" * 4000])
 def test_any_other_text_is_replaced_too(lobby: Lobby, text: str) -> None:
     """Who reads it may read it in another way than the server."""
     assert lobby.host.principal == 65536
@@ -109,7 +109,7 @@ def test_the_players_own_addresses_stay_as_they_are(
 def test_the_warnings_are_limited(lobby: Lobby, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.WARNING, "acb")
     create(lobby.host)
-    request = RegisterUrls(urls=[url(PID="5")] * 64)
+    request = RegisterUrls(urls=[url(PID="5")] * 16)
     for _ in range(25):
         lobby.host.ask(request, RegisterUrlsReply)
         register_ex(lobby.guest, *request.urls)

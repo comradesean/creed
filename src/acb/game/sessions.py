@@ -9,7 +9,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 
 from acb.builds import GameBuild
-from acb.game.limits import LONGEST_WAIT, MOST_PROPERTIES
+from acb.game.limits import LONGEST_WAIT, MOST_PLAYERS, MOST_PROPERTIES, MOST_WAITING
 from acb.game.players import OnlinePlayer, OnlinePlayers
 from acb.log import EventLog
 from acb.messages import Url
@@ -60,6 +60,10 @@ class NotInSession(Exception):
 
 class TooManyProperties(Exception):
     """The session would have more than `MOST_PROPERTIES`."""
+
+
+class TooManyPlayers(Exception):
+    """The session would have more than `MOST_PLAYERS`, whatever slots it says that it has."""
 
 
 class SessionFull(Exception):
@@ -210,6 +214,9 @@ class Sessions:
         if caller not in session:
             raise NotInSession
         before = {*session.public, *session.private}
+        online = [one for one in (*public, *private) if self._players.find(one) is not None]
+        if len(before.union(online)) > MOST_PLAYERS:
+            raise TooManyPlayers
         offline = 0
         for principals, slots, others in (
             (public, session.public, session.private),
@@ -432,6 +439,9 @@ class Sessions:
             if other.host is None and other.left_by == host and other is not session:
                 self._end(other, "its host left another one")
         session.left_by, session.left_at = host, self._clock()
+        waiting = [one for one in self if one.host is None]
+        if len(waiting) > MOST_WAITING:
+            self._end(min(waiting, key=lambda one: one.left_at), "too many waited for a new host")
 
     def _end(self, session: GameSession, reason: str) -> None:
         del self._sessions[session.key.session_id]

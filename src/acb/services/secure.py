@@ -7,7 +7,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from acb.formats.npticket import BadTicket, NpTicket, Signature, TicketChecker, Trust
-from acb.game import MOST_URLS, Departure, Matchmaking, OnlinePlayer
+from acb.game import Departure, Matchmaking, OnlinePlayer, addresses_fit
 from acb.log import EventLog, LimitByAddress, Who, address_text
 from acb.messages import Url
 from acb.messages.secure import Register, RegisterEx, RegisterExReply, RegisterReply
@@ -244,7 +244,7 @@ class SecureService(Service):
 
     def _registered[R: RegisterReply](self, request: Register, caller: Caller, reply: type[R]) -> R:
         events: _Events = []
-        fits = len(request.urls) <= MOST_URLS
+        fits = addresses_fit(request.urls)
         proven = fits and self._proves(request, caller, events)
         # Before anything changes: the player may be online on another connection.
         refused = not fits or (self._checker.trust is Trust.ENFORCE and not proven)

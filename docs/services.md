@@ -850,12 +850,15 @@ session. A player cannot add itself, as a stranger could then take any session o
 `AddParticipants` came from the host.
 
 A session without a host waits 5 minutes for a player in it to take it over, then it ends. A player
-leaves only one such session behind: when it leaves a second one, the first ends. A player
+leaves only one such session behind: when it leaves a second one, the first ends. At most 512 wait at
+a time, and with one more the one that waits longest ends. A player
 hosts one session at most: when it takes one over, it leaves the other as if it had created a new one.
 
-The server also sets limits (`acb.game.limits`): a session has at most 64 properties, and one
-`AddParticipants`, `RemoveParticipants` or `SendInvitation` names at most 64 players. More is refused
-with `0x80010009` and changes nothing. The largest in our captures are 13 properties and one player.
+The server also sets limits (`acb.game.limits`): a session has at most 64 properties and 64 players,
+and one `AddParticipants`, `RemoveParticipants` or `SendInvitation` names at most 64 players. A player
+registers or publishes at most 64 addresses, with 128 parameters and 4,096 characters in all of them
+together. More is refused with `0x80010009` and changes nothing. The largest in our captures are 13
+properties, one player, and 3 addresses with 16 parameters and 222 characters.
 
 Matchmaking. A session is described entirely by numbered properties rather than named fields, so
 those identifiers are its vocabulary:
