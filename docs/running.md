@@ -611,10 +611,11 @@ The server limits what one address can do, so that one player or one stranger do
   needed up to 4 seconds to the menu, instead of a quarter of a second. With 5 such addresses it was half a second, with
   20 one second. More than 60 were not tried.
 - **Who asks for much and never confirms that it came** costs memory, but not without end. We measured up to 86 MB for
-  the whole server, with 5 addresses that each sent 4,000 small calls a second, and 63 MB with 900 addresses that asked
-  for the settings again and again. With the 5, a simulated player who came then needed up to 5 seconds to the menu, and
-  up to 10 while the PC was also busy with other work. The game of an honest player can have to ask again, which it does
-  by itself. In the worst case the connection that waits for most is closed.
+  the whole server, with 5 addresses that each sent 4,000 small calls a second, and 63 MB with 900 addresses that
+  asked for the settings again and again. While the 5 did so and began their connections anew all the time, a
+  simulated player who came then needed up to 8 seconds to the menu, and up to 13 while the PC was also busy with
+  other work. With one such address it was a quarter of a second, as without. The game of an honest player can have to
+  ask again, which it does by itself. In the worst case the connection that waits for most is closed.
 - **Invented names can take all places** on UDP port 21031. It takes 256 names, which one address can make in about
   half a day, and many addresses faster. Who is in stays in, but nobody new gets in while it goes on.
 - **Who knows the name of a player can push that one out,** by signing in under it and flooding the port. All others
