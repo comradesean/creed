@@ -98,10 +98,10 @@ These hold for every call and are not repeated in the rows.
   before 1 MiB), and limits the connections and the time that one address may use.
 - **Broken requests and failures.** Each Python handler has a fixed reply for a request it cannot read and for a
   failing database. It is mostly that of the Go server. For a failing database the rows name the exceptions, but for
-  these, which are now refused: 0x53.1, where Go left the names out but for the caller's own, if the session had one;
-  0x53.2 if the request names others, as Go used no database for it; 0x72.3, where Go answered as usual; and with
-  `enforce` 0x0B.4, where Go let the player in. A text without its closing zero was read by Go and is refused by
-  Python, in every call with a text; no recording has one. For other requests that cannot be read the exceptions are:
+  these, which are now refused: 0x53.1, where Go left the names out; 0x53.2 if the request names others, as Go used no
+  database for it; 0x72.3, where Go answered as usual; and with `enforce` 0x0B.4, where Go let the player in. A text
+  without its closing zero was read by Go. Python takes such a request as one it cannot read, in every call with a text.
+  No recording has one. For other requests that cannot be read the exceptions are:
   - 0x1F.2, 0x1F.8, 0x1F.9, 0x1F.10 and 0x6F.1, and 0x0A.2, 0x0B.4 and 0x78.8 if only the part after the name, the
     addresses or the code is broken: Go answered as usual, now the call is refused with "access denied".
   - 0x1D.5 to 0x1D.8, 0x23.1, 0x78.5, 0x78.7 and 0x78.9: Go answered with what it could read, now the reply is a fixed
