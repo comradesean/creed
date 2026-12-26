@@ -1,5 +1,5 @@
-"""The import of the Go server's database. The old files are made here, from the schema in the Go
-code, and everybody in them is invented."""
+"""The import of the Go server's database. The old files are made here, from the schema of the Go
+server in tests/fixtures/go_schema.sql, and everybody in them is invented."""
 
 import asyncio
 import hashlib
@@ -39,8 +39,9 @@ from acb.storage import Database
 
 type Row = Mapping[str, Any]
 
-STORE = Path(__file__).parents[1] / "internal" / "store" / "store.go"
+SCHEMA = Path(__file__).parent / "fixtures" / "go_schema.sql"
 CREATED = re.compile(r"CREATE TABLE IF NOT EXISTS (\w+)")
+ADDED = re.compile(r"ALTER TABLE \w+ ADD COLUMN (\w+)")
 HASH = "$argon2id$v=19$invented"
 CARRIED = "carried over from the console this account signed in from"
 T = 1_800_000_000
@@ -197,15 +198,11 @@ PROFILE = "first_name", "last_name", "gender", "timezone", "avatar", "quote"
 
 def go_schema() -> tuple[list[str], list[str]]:
     """The statements of the newest schema, and those that add the later columns."""
-    text = re.sub(r"^\s*//.*$", "", STORE.read_text(encoding="utf-8"), flags=re.MULTILINE)
-    tables = text.split("var schema = []string{", 1)[1].split("\n}", 1)[0]
-    later = text.split("var columns = []addedColumn{", 1)[1].split("\n}", 1)[0]
-    added = re.findall(r'\{"(\w+)", "(\w+)", `([^`]*)`\}', later)
-    assert [column for _, column, _ in added] == list(PROFILE)
-    return (
-        re.findall(r"`([^`]*)`", tables),
-        [f"ALTER TABLE {table} ADD COLUMN {column} {rest}" for table, column, rest in added],
-    )
+    text = re.sub(r"^--.*$", "", SCHEMA.read_text(encoding="utf-8"), flags=re.MULTILINE)
+    statements = [each.strip() for each in text.split(";") if each.strip()]
+    added = [each for each in statements if each.startswith("ALTER TABLE")]
+    assert ADDED.findall("\n".join(added)) == list(PROFILE)
+    return statements[: -len(added)], added
 
 
 def insert(old: sqlite3.Connection, table: str, rows: Sequence[Row]) -> None:

@@ -1,0 +1,352 @@
+# The Go server and the Python server, feature by feature (2026-12-26)
+
+What the Go server did, and what became of it in `src/acb`. Written before the Go code is removed, so that
+nothing is lost unseen. Compared at commit c3a4180, by reading both. The Go servers were not run for it.
+
+## In plain words
+
+"Shown" below means with the real game. With the Python server the real game has only been to the multiplayer
+menu ([live test 1](live-test-1.md)), and the real Uplay overlay has opened. All the rest was shown with
+recorded calls or simulated players.
+
+**What works better**
+
+- One program instead of two, with one settings file that is checked at the start.
+- A player can be held to its PSN account (`ticket_trust = "enforce"`), also on a real PlayStation once its key is
+  found. Only simulated players have shown this. The Go server took one key, that of RPCN unless told otherwise.
+- A player who is not signed in can no longer change anything, and nobody can change a match they are not in.
+- When a host disappears, the others have five minutes to take the match over. The Go server ended the match,
+  unless a handover had already begun.
+- Match search lists the fullest matches first. The Go server listed them in random order.
+- Challenge boards that count points begin with the highest score. The Go server began with the lowest.
+- Passwords, sign-ins, connections and requests have limits, so one player or a stranger cannot stop the server.
+- News can be added while the server runs, also if there was no news file at the start.
+- The Uplay overlay stores a profile form as a whole or not at all, and its token is no longer part of the address.
+- There are commands to see who is on, to search the log, and to set a password.
+
+**What works differently**
+
+- A new player starts with 1000 experience, not 0. `starting_xp = 0` in `acb.toml` brings the old value back.
+- The settings of `.env` are not read. What was changed there has to be written into `acb.toml` by hand.
+- Players' accounts arrive by `import-go` without their passwords. Each needs a new one.
+- The game must be version 1.0 to get its settings file.
+- The overlay's files come from `python -m acb overlay build`. They are no longer fetched from Ubisoft or changed
+  while they are served.
+- If the statistics cannot be read, the game gets an error and not zeros.
+- Names that nobody could read, and too many new names from one address, are refused.
+- If the server starts again, an Uplay overlay that was open has to be opened anew. In Go its token lasted 12 hours.
+
+**What is gone**
+
+- The web calls of the overlay on the disc. The overlay that is used now never makes them.
+- Test helps: invented sessions, statistics that number themselves, "never refuse a password", "always show the
+  sign-in screen", a free choice of the overlay's token.
+- Research tools for the game's files, which nothing in the server needs. They stay under the tag `go-final`.
+
+**What is missing**
+
+- The settings files for version 1.05 of the game and for the PC. They are planned for step 7.
+- A check of the settings files at the start. The Go server refused a value that the game cannot read.
+- Five calls that the 1.0 game never makes: two about friends, two about messages, one about accounts. The Go
+  server only pretended to answer them.
+
+**What nobody has tried**: the Python server on Linux or in Docker.
+
+## How to read the tables
+
+| Word | Meaning |
+|---|---|
+| **the same** | The same reply and effect for all that the game was seen to ask, apart from the general differences below |
+| **different** | Both have it, and the row says how they differ |
+| **dropped** | Left out on purpose, and the row says why |
+| **missing** | Only the Go server has it |
+
+The last column says what shows it:
+
+| Word | Meaning |
+|---|---|
+| captured | `tests/services/test_against_go.py`: the reply equals one the Go server gave the real game, but for fields it names |
+| replayed | `tests/services/test_sessions_against_go.py`: five recorded matches, made again call by call |
+| Go values | `tests/services/test_go_values.py`: what the tests of the Go server expect. No recording exists |
+| simulated | Only our own tests or simulated players show it |
+| not shown | Nothing shows it but reading both programs |
+| pretends | The reply is empty or invented in both. "The same" then means the same reply, not that the feature works |
+
+Test files without a folder are in `tests/services/`.
+
+### General differences
+
+These hold for every call and are not repeated in the rows.
+
+- **Who asks.** The Go server let a connection that had not signed in act as player 0. The Python server refuses it
+  or stores nothing. With `ticket_trust = "enforce"` nearly every call is refused until the ticket was checked.
+- **Limits.** The Python server refuses lists, texts and requests far larger than the game's own (requests above 16 KiB,
+  before 1 MiB), and limits the connections and the time that one address may use.
+- **Broken requests and failures.** Each Python handler has a fixed reply for a request it cannot read and for a failing
+  database. It is mostly that of the Go server. Where it is not, the row says so.
+- **Transport.** Both send a lost packet again every 300 ms, ten times. The Python server spaces the parts of a long
+  reply by 2 ms. See [the measurements](2026-12-24-transport-measurements.md).
+- **Tickets of our own server.** The Go server kept its key in the database, so a ticket outlived a restart. The Python
+  server keeps it in memory.
+
+## 1. Calls of the game
+
+72 calls in 22 protocols. The Python server answers none that the Go server does not.
+
+| Call | Kind | How, and why | Shown by |
+|---|---|---|---|
+| 0x03.1 NATTraversal RequestProbeInitiation | **the same** | Introduces two players to each other by a push. A target named twice is told once | replayed; `test_nat_traversal.py` |
+| 0x0A.1 Login | **different** | The same reply. Names that are empty, too long or cannot be shown are refused, and so are too many new names (20 an hour from one address). If the database fails, the Go server invented a number for the player; now only known players get in | captured; `test_menu.py` |
+| 0x0A.2 LoginEx | **different** | As Login | simulated: `test_menu.py` |
+| 0x0A.3 RequestTicket | **different** | The same reply. The ticket ends with the server, see above | captured; `test_menu.py` |
+| 0x0B.1 Secure Register | **different** | The same rule for the public address. The connection number is random each time, where Go kept one for each address | simulated: `test_menu.py` |
+| 0x0B.4 Secure RegisterEx | **different** | As Register. The PSN ticket is checked by title, age and signature. Go bound a player to the first PSN account that came; now only a valid ticket binds. An address that names another player is corrected to the caller | captured; `test_secure.py`, `test_own_urls.py` |
+| 0x14.12 Friends GetDetailedList | **missing** | Go pretends: an empty list. No 1.0 program can send it ([call audit](2026-12-24-call-audit.md)) | not shown |
+| 0x14.13 Friends GetRelationships | **missing** | As 0x14.12 | not shown |
+| 0x17.3 Messaging GetMessagesHeaders | **missing** | Go pretends: an empty list. The 1.0 programs do not have this protocol at all | not shown |
+| 0x17.5 Messaging RetrieveMessages | **missing** | As 0x17.3 | not shown |
+| 0x18.4 PersistentStore GetItem | **different** | The same archive for version 1.0. Go also served every other tree in `gamesettings`, so version 1.05, and the PC archive. Step 7 | captured, before the archive was pruned; live test 1 |
+| 0x1D.1 CreateAccount | **different** | The same form, checks and codes. More is refused: names that cannot be shown or hold `@`, passwords over 16 characters, over ten attempts a minute from one address. The same name in another spelling counts as taken. Passwords are kept with scrypt, not argon2id | Go values; `test_account.py` |
+| 0x1D.2 UpdateAccount | **missing** | Go pretends: it sends the account back and changes nothing. No 1.0 program and not the overlay can send it | not shown |
+| 0x1D.3 GetAccount | **different** | The same reply with and without an account. The choice "always show the sign-in screen" is gone. If the database fails, Go said that there is no account; now it says that there is one | captured; Go values; `test_account.py` |
+| 0x1D.4 LinkAccount | **different** | The same error for a wrong name or password. New: at most ten attempts a minute from one address, and locked accounts, which imported ones are until they get a password | simulated: `test_account.py` |
+| 0x1D.5 GetTOS | **the same** | The text of `privacy.txt`, three times. A text that does not fit one reply is found at the start | simulated: `test_account.py` |
+| 0x1D.6 ValidateUsername | **different** | The same code for a taken name. Another spelling of it, such as wide letters, counts as taken too | simulated: `test_account.py` |
+| 0x1D.7 ValidatePassword | **the same** | Only says whether the password holds the name | simulated: `test_account.py` |
+| 0x1D.8 ValidateEmail | **different** | As ValidateUsername | simulated: `test_account.py` |
+| 0x1D.9 GetCountryList | **the same** | Pretends: an empty list | simulated: `test_account.py` |
+| 0x1F.2 News GetChannelsByTypes | **the same** | Pretends: no channel | captured |
+| 0x1F.8 GetNewsHeaders | **different** | The same items. A news file that comes later is found without a restart. An empty list in the file means no news, where Go did not start | captured; `test_news.py` |
+| 0x1F.9 GetNewsMessages | **different** | As 0x1F.8. An item asked for twice is sent once, and the list is cut to what fits one packet | captured; `test_news.py` |
+| 0x1F.10 GetNumberOfNews | **different** | As 0x1F.8 | captured; `test_news.py` |
+| 0x21.1 UbiNews GetNewsChannel | **the same** | One fixed channel | captured |
+| 0x23.1 GetPrivileges | **different** | The same numbers. The text beside each is another; nothing is known to show it | captured; Go values; `test_rewards.py` |
+| 0x27.2 SetLocaleCode | **the same** | Pretends: an empty reply, and the language is not used | captured |
+| 0x2A.1 GameSession CreateSession | **different** | The same reply. The host must have registered, a player hosts one session only, and a session has at most 64 properties | replayed; `test_game_session.py` |
+| 0x2A.2 UpdateSession | **different** | Only for players of the session, others get error 0x8012000A. In Go anybody could | replayed, but its effect only by `test_game_session.py` |
+| 0x2A.4 MigrateSession | **different** | The same reply. A stranger changes nothing, where in Go it put the session in the state of waiting for a host | replayed, but its effect only by `test_game_session.py` |
+| 0x2A.5 LeaveSession | **different** | If the host leaves and others remain, the session waits up to 300 seconds for a new host. Go ended it, unless a handover had begun | replayed; `test_game_session.py`, `tests/game/test_sessions.py` |
+| 0x2A.6 GetSession | **different** | The same reply and errors. A session of another version of the game, or without a host, is not told of | simulated: `test_game_session.py` |
+| 0x2A.7 SearchSessions | **different** | The same rule for what matches. Now the fullest first and at most 100, and no session of another version, without a host, or that the caller is in. Go sent all in random order, without the caller's own. The level is ignored in both | replayed; `tests/game/test_matchmaking.py`, `tests/game/test_cross_mode.py` |
+| 0x2A.8 AddParticipants | **different** | Only for players of the session. Who is not online is not added | replayed; `test_game_session.py` |
+| 0x2A.9 RemoveParticipants | **different** | Only for players of the session. If the host is removed, the session waits for a new one | replayed, but its effect only by `test_game_session.py` |
+| 0x2A.12 SendInvitation | **different** | Only players who are online get it, 20 wait for each, and a text has at most 1024 characters. The game's own Invite button does not use this call | simulated: `test_game_session.py`, `tests/game/test_invitations.py` |
+| 0x2A.14 GetInvitationsReceived | **different** | The same order and pages. What waits ends when the player goes offline or the server stops | simulated: as above |
+| 0x2A.17 AcceptInvitation | **the same** | Removes the invitation. The game has to join by itself | simulated: as above |
+| 0x2A.21 RegisterUrls | **different** | The same choice of session. An address that names another player is corrected to the caller, and more than 64 are refused | replayed; `test_own_urls.py` |
+| 0x2A.23 AbandonSession | **different** | As LeaveSession | replayed; `test_game_session.py` |
+| 0x53.1 SonyNP LookupSceNpIds | **the same** | All stored players are found | captured; `test_menu.py` |
+| 0x53.2 LookupPrincipalIds | **different** | Now finds all stored players. In Go the search was never connected, so it found only the caller | simulated: `test_statistics.py` |
+| 0x65.1 SinglePlayerStats WritePlayerStats | **different** | The same empty reply, always a success, always stored for the caller. A player has at most 5,000 values, and a value that is no number becomes 0 | simulated with a captured request: `test_statistics.py` |
+| 0x6C.2 SendPlayerStats | **different** | The same sum: experience is added, the rest replaced. A total stops at 4,294,967,295, where Go began again at 0, and a player has at most 5,000 values | captured; Go values; `test_statistics.py` |
+| 0x6C.3 ReadPlayerStats | **different** | The same reply. If the database fails, an error, where Go sent zeros. The game adds to what it reads, so zeros could cost a player its progress | captured; `test_menu.py`, `test_statistics.py` |
+| 0x6C.4 ReadLeaderboardByRange | **the same** | Rows, ranks, ratios and total | Go values; `test_leaderboards.py` |
+| 0x6C.5 ReadLeaderboardForPlayer | **different** | The same for one row, and for the ME button on pages of up to 11 rows. On longer pages Go began ten ranks above the player and could miss the start of the page; now the page is whole | Go values; `test_leaderboards.py` |
+| 0x6C.6 ReadLeaderboardByNames | **the same** | The rows of friends, ranked among themselves | Go values; `test_leaderboards.py` |
+| 0x6F.1 GetTagConfiguration | **the same** | Pretends: says that telemetry is wanted, and uses none | captured |
+| 0x71.5 GetFileListOnGameStorage | **different** | As 0x18.4: only the archive of version 1.0 has a size | captured, before the archive was pruned; `test_menu.py` |
+| 0x72.3 RetrieveGameSessionFromContact | **different** | The same reply. Asking for an unknown name no longer makes a player of it. Only sessions of the same version, and a name asked for twice is answered once | captured; replayed; `test_contacts.py` |
+| 0x73.1 Leaderboard SubmitStats | **different** | The same empty reply. Of each challenge a player's last 100 scores are kept, and always the best. Go kept all | Go values; `test_challenges.py` |
+| 0x73.2 GetFriendScores | **different** | From challenge 100 up the highest score is first. Go put the lowest first, which is wrong ([challenge replies](2026-12-25-challenge-replies.md)). If the database fails: an error, where Go sent an empty board. The 1.0 game cannot send it | Go values; `test_challenges.py` |
+| 0x73.3 GetPlayerRanks | **different** | As 0x73.2, but the game can send it | Go values; `test_challenges.py` |
+| 0x73.4 GetRanksCount | **different** | The same number of players. If the database fails, an error, where Go sent 0 | Go values; `test_challenges.py` |
+| 0x73.5 GetRanks | **different** | As 0x73.3 | Go values; `test_challenges.py` |
+| 0x73.6 GetRanksNearPlayer | **different** | As 0x73.2 | Go values; `test_challenges.py` |
+| 0x76.1 Virgin SendInformation | **different** | The same empty reply. Two reports of one match are told apart from two matches by when it began, and 100 are kept for each player. Only version 1.05 sends it | simulated with logged requests: `test_challenges.py` |
+| 0x78.5 UplayWin GetRewards | **different** | The same rewards. One that was bought for two platforms is listed once, as PS3 | captured, an empty list; Go values |
+| 0x78.7 GetActions | **the same** | The catalog once after a new account, otherwise nothing | simulated: `test_rewards.py` |
+| 0x78.8 SetActionCompleted | **the same** | Pays for a known action once. An unknown one is called completed and pays nothing | simulated: `test_rewards.py` |
+| 0x78.9 SetActionsCompleted | **the same** | The whole catalog, with what the account has done | simulated: `test_rewards.py` |
+| 0x78.11 GetUserToken | **different** | Go sent the text of a setting, empty unless changed. Now a token that identifies the player in the overlay and ends with the connection | simulated: `test_rewards.py`; the real overlay took it on 2026-12-25 |
+| 0x79.1 RegisterSaveGame | **the same** | The number from the settings | simulated: `test_project_legacy.py` |
+| 0x79.2 GetACPLAssassins | **the same** | The recruits from the settings, for every player | simulated: `test_project_legacy.py` |
+| 0x79.3 GetACPLCash | **the same** | From the settings | simulated: `test_project_legacy.py` |
+| 0x79.4 GetACPLCollections | **the same** | From the settings | simulated: `test_project_legacy.py` |
+| 0x79.5 GetACPLContracts | **the same** | From the settings | simulated: `test_project_legacy.py` |
+| 0x79.6 GetACPLLandmarks | **the same** | From the settings | simulated: `test_project_legacy.py` |
+| 0x79.7 UpdateAssassins | **the same** | Pretends: logged, not stored | simulated: `test_project_legacy.py` |
+| 0x79.8 UpdateContracts | **the same** | Pretends: logged, not stored | simulated: `test_project_legacy.py` |
+| 0x79.9 UpdateSaveGame | **the same** | Pretends: logged, not stored | simulated: `test_project_legacy.py` |
+
+## 2. Web addresses
+
+What `uplayserver` answers: 5 kinds of address, and 25 calls of the profile service. `REST` stands for
+`/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/XML`. The Python server answers every call that is
+**dropped** here with 404 and a body that the overlay reads as an error. Why "never asked" holds for the overlay we serve:
+[uplay.md](../../docs/uplay.md) and the list of its services in [mainfeu-map.md](../../docs/mainfeu-map.md).
+
+| Address | Kind | How, and why | Shown by |
+|---|---|---|---|
+| `/OnlineConfigService.svc/GetOnlineConfig` | **different** | The same ten names in the same order. Go put a token for the overlay into one of the addresses, made from the PSN ticket in the request. Now the ticket is ignored, and only GET is answered | `tests/web/test_online_config.py`; live test 1 |
+| `/u/Uplay/...` | **different** | Files from `data/content` only. Go fetched missing ones from Ubisoft if told to, kept them, and changed texts on the way out. A missing language now gets the English texts | `tests/web/test_content.py`; the real overlay loaded from it |
+| `/uplay-probe/...` | **dropped** | Marked which address the overlay had read. That question is settled | not shown |
+| `/s/<token>/...` | **dropped** | Told who asks. The header `Token` does it now | `tests/web/test_overlay_api.py` |
+| any other path | **the same** | 404 | `tests/web/test_online_config.py` |
+| `REST/{user}/{platform}/{game}/{culture}`, the menu | **different** | The same document for the same rows. Without an account the name is empty. A reward counts as owned whatever platform it was bought for | `tests/web/test_overlay_api.py`, against a menu of the Go server; the real overlay showed it, with many broken letters, reason open |
+| `GET REST/{user}/History/...` | **different** | The same entries. A player without an account gets an error, where Go sent an empty list. The start and the number of entries that the overlay asks for are now kept to | simulated: `tests/web/test_overlay_api.py` |
+| `REST/GetSecureURL` | **the same** | Sends the address back | simulated: `tests/web/test_overlay_api.py` |
+| `REST/getHelpSections/...` | **the same** | Pretends: no help | simulated: `tests/web/test_overlay_api.py` |
+| `POST REST/{user}/Rewards/{platform}`, a purchase | **different** | The same price and charge, once. Only XML and only PS3, where Go took other forms too. A refusal has a body that says why | simulated; Go did it with the real overlay |
+| `POST REST/{user}/Profile` | **different** | A form is stored whole or not at all, where Go stored each field by itself. E-mail, password, avatar and gender are checked, and a locked account cannot be changed. Go checked an old password if one was sent; now it is ignored, as the overlay sends none | simulated; Go did it with the real overlay |
+| `POST REST/{user}/UserInfos` | **different** | As `Profile` | simulated |
+| `GET REST/{user}` | **dropped** | Never asked by the overlay we serve, only by the older one on the disc | not shown |
+| `GET REST/{user}/Profile`, `.../UserInfos` | **dropped** | As above | not shown |
+| `GET REST/{user}/ProfileFields` | **dropped** | As above. Go only pretended | not shown |
+| `REST/{user}/Accounts` | **dropped** | As above | not shown |
+| `REST/{user}/Accounts/Balance` | **dropped** | As above. The menu has the units | not shown |
+| `REST/{user}/Accounts/Id` | **dropped** | As above | not shown |
+| `REST/{user}/Platforms` | **dropped** | As above | not shown |
+| `REST/{user}/Games` | **dropped** | As above | not shown |
+| `REST/{user}/WelcomeUser` | **dropped** | As above. Go only pretended | not shown |
+| `POST REST/{user}/Actions/{platform}` | **dropped** | As above. The game reports actions by call 0x78.8 | not shown |
+| `REST/{user}/Actions` | **dropped** | As above. The menu has the actions | not shown |
+| `REST/{user}/Actions/Completed` | **dropped** | As above | not shown |
+| `REST/{user}/Actions/Count` | **dropped** | As above | not shown |
+| `REST/{user}/Actions/Completed/Count` | **dropped** | As above | not shown |
+| `REST/{user}/Rewards` | **dropped** | As above. The menu has the rewards | not shown |
+| `REST/{user}/Rewards/Purchased` | **dropped** | As above | not shown |
+| `REST/{user}/Rewards/Count` | **dropped** | As above | not shown |
+| `REST/{user}/Rewards/Purchased/Count` | **dropped** | As above | not shown |
+
+## 3. Settings
+
+48 variables and 17 flags of the two programs. In Go a flag won over a variable, and that over `.env`. The Python server
+reads only `acb.toml` (`--config` names another), and [acb.example.toml](../../acb.example.toml) explains each setting.
+Every setting has a new name, so **the same** means here: the same effect and the same default.
+Shown by `tests/test_config.py`, and by the tests of what the setting changes.
+
+| Go | Python | Kind | How, and why |
+|---|---|---|---|
+| `ACB_ADVERTISE` | `server.address` | **different** | Go found out the address of the PC by itself. Now the default is 127.0.0.1, so for a console it must be set |
+| `ACB_AUTH_PORT` | `server.login_port` | **the same** | 21030 |
+| `ACB_RDV_PORT` | `server.secure_port` | **the same** | 21031 |
+| `ACB_HTTP` | `server.http_port`, `server.listen` | **different** | Port 80 as before. The address to listen on is one setting for all ports, and is this PC only as long as `address` is 127.0.0.1 |
+| `ACB_GAME_AUTH_PORT` | none | **dropped** | Told the one program the port of the other. There is one program now |
+| `ACB_SETTINGS` | `server.assets` | **different** | One folder for all files that come with the server, with fixed names in it |
+| `ACB_PRIVACY` | `server.assets` | **different** | `privacy.txt` in it |
+| `ACB_NEWS_PATH` | `server.assets` | **different** | `news.json` in it |
+| `ACB_UPLAY_CATALOG` | `server.assets` | **different** | `uplay/catalog.json` in it |
+| `ACB_TICKET_KEY` | `server.assets`, `server.data` | **different** | `ticket_public.pem` in the first. Keys of Sony lie in `psn_keys` in the second |
+| `ACB_DB` | `server.data` | **different** | A folder, with `acb.sqlite` in it |
+| `ACB_LOG_DIR` | `server.runs` | **different** | A folder for each run |
+| `ACB_LOG_FORMAT` | none | **dropped** | The file is always JSON lines. `python -m acb logs` shows them as text |
+| `ACB_RC4_KEY` | none | **dropped** | The key is part of the game and never differs |
+| `ACB_REAP_AFTER` | none | **dropped** | Always 60 seconds of silence, the default of Go |
+| `ACB_TICKET_TRUST` | `server.ticket_trust` | **different** | The same three words and default, `off`. More is checked, see 0x0B.4 |
+| `ACB_STARTING_XP` | `game.starting_xp` | **different** | **1000 by default, before 0** |
+| `ACB_CROSS_MODE_MATCHMAKING` | `game.cross_mode_matchmaking` | **the same** | Off |
+| `ACB_PEER_PORT_REMAP` | `rpcs3.peer_port_remap` | **different** | On or off, off by default. Other ports than 3658 and 3659 can no longer be given, as nobody needed them |
+| `ACB_FAKE_SESSIONS` | none | **dropped** | Invented sessions for a test of the search. `python -m acb simulate --players 2` makes real ones |
+| `ACB_UBI_SIGNUP_BONUS` | `game.sign_up_units` | **the same** | 10 |
+| `ACB_UBI_ACCOUNT_LINKED` | `accounts.sign_in_screen` | **different** | `auto` is `true`, the default in both, and `true` is `false`. "Always show the screen" is gone: it was for tests |
+| `ACB_UBI_SIGNIN_REJECT` | none | **dropped** | Let any password in. It was for tests |
+| `ACB_GRANT_ONLINE_PASS` | `game.granted_privileges` | **the same** | A number in a list. Given with a new Ubisoft account, none by default |
+| `ACB_GRANT_TRAJANS_MARKET` | `game.granted_privileges` | **the same** | As above |
+| `ACB_GRANT_AQUEDUCTS` | `game.granted_privileges` | **the same** | As above |
+| `ACB_GRANT_HELMSCHMIED_ARMOR` | `game.granted_privileges` | **the same** | As above |
+| `ACB_GRANT_HARLEQUIN` | `game.granted_privileges` | **the same** | As above |
+| `ACB_GRANT_OFFICER` | `game.granted_privileges` | **the same** | As above |
+| `ACB_FACEBOOK_SGID` | `project_legacy.save_id` | **the same** | 1. The value 0, which stops everything, is refused |
+| `ACB_FACEBOOK_CASH` | `project_legacy.cash` | **the same** | 0 |
+| `ACB_FACEBOOK_COLLECTIONS` | `project_legacy.collections` | **the same** | 0 |
+| `ACB_FACEBOOK_LANDMARKS` | `project_legacy.landmarks` | **the same** | 0 |
+| `ACB_FACEBOOK_CONTRACTS` | `project_legacy.contracts` | **the same** | 0 |
+| `ACB_FACEBOOK_ASSASSINS` | `project_legacy.assassins` | **the same** | None. Written as a table, at most 118 |
+| `ACB_UPLAY_ALLOW_CREDENTIAL_EDITS` | `uplay.credential_edits` | **the same** | Off |
+| `ACB_UPLAY_CONTENT` | `server.data` | **different** | `content` in it, made by `overlay build` |
+| `ACB_UPLAY_UPSTREAM` | none | **dropped** | Nothing is fetched. All files the overlay needs are in the folder, but for two pictures that nobody has |
+| `ACB_UPLAY_PATCH_VARS` | none | **dropped** | Changed a file while it was served. `overlay build` makes the changes that proved useful |
+| `ACB_UPLAY_PAGE` | none | **dropped** | Served another page for a test |
+| `ACB_UPLAY_PAGE_ASSETS` | none | **dropped** | As above |
+| `ACB_UPLAY_PROBE` | none | **dropped** | See `/uplay-probe/` in list 2 |
+| `ACB_UPLAY_REQUIRE_SESSION` | none | **dropped** | Asked whether the player is in the game when the token is used. Now the token ends with the player's connection |
+| `ACB_UPLAY_METHOD11` | none | **dropped** | The reply of 0x78.11 is the token now |
+| `ACB_NEWS_TEXT` | none | **dropped** | Had no effect any more in Go but a warning that points to `news.json` |
+| `ACB_TICKET_SIGNATURES` | none | **dropped** | Replaced by `ACB_TICKET_TRUST` already in Go, which did not start with it |
+| `ACB_TICKET_IDENTITY` | none | **dropped** | As above |
+| `ACB_CONNECT_PRINCIPAL` | none | **dropped** | As above |
+| `acbserver -advertise` | `server.address` | **different** | As `ACB_ADVERTISE` |
+| `acbserver -auth-port` | `server.login_port` | **the same** | 21030 |
+| `acbserver -rdv-port` | `server.secure_port` | **the same** | 21031 |
+| `acbserver -capture` | `server.traffic_log` | **different** | On or off. One file in the folder of the run, before one for each port in a folder of your choice |
+| `acbserver -env` | `--config` | **different** | Another kind of file |
+| `acbserver -log-source` | none | **dropped** | An event has a name, by which its place in the code is found |
+| `acbserver -fragment-delay` | `server.fragment_pace_ms` | **different** | Whole milliseconds from 1 to 20, 2 by default |
+| `acbserver -v` | `logging.console`, `logging.file` | **different** | A level for each area |
+| `acbserver -probe-stats` | none | **dropped** | Numbered the statistics to find out which is which. That is known now |
+| `acbserver -trace` | none | **dropped** | Every packet in the log. `traffic_log` and `python -m acb decode` show them |
+| `uplayserver -advertise` | `server.address` | **different** | As `ACB_ADVERTISE` |
+| `uplayserver -game-auth-port` | none | **dropped** | As `ACB_GAME_AUTH_PORT` |
+| `uplayserver -http` | `server.http_port`, `server.listen` | **different** | As `ACB_HTTP` |
+| `uplayserver -env` | `--config` | **different** | Another kind of file |
+| `uplayserver -log-source` | none | **dropped** | As above |
+| `uplayserver -v` | `logging.console`, `logging.file` | **different** | As above |
+| `uplayserver -trace` | none | **dropped** | Each request is in the log anyway, as `web.request`, up to a limit |
+
+`ACB_CXB_REFERENCE` is read by a Go test only. New in the Python server: `server.titles`, `logging.keep_runs` and
+`logging.run_megabytes`.
+
+## 4. Tools
+
+All of them stay under the tag `go-final`. "No successor" means that a question about the game's files needs the old tool.
+
+| Tool | Kind | Successor, or why there is none |
+|---|---|---|
+| `cmd/tools/capscan` | **different** | `python -m acb decode` lists the calls of a recording. The questions it had about keys and checksums are answered |
+| `cmd/tools/cxbgen` | **dropped** | Made a row of settings archives to find out what the game takes. That is known |
+| `cmd/tools/ddlparse` | **dropped** | No successor. Its results are in `docs/ddl` |
+| `cmd/tools/forge` | **dropped** | No successor. Reads the game's `.forge` archives; the server never does |
+| `cmd/tools/gearbig` | **different** | `python -m acb overlay list`, `extract` and `verify`. Packing and replacing files is done by `overlay build` only, or in code with `acb.formats.big_file` |
+| `cmd/tools/pinggap` | **dropped** | Measured how often the game says that it is there. The results are in [the measurements](2026-12-24-transport-measurements.md) |
+| `cmd/tools/replayactions` | **dropped** | Paid for actions that an old log held and the server of that time had not answered. The game reports all of them again at each start, by 0x78.9 |
+| `cmd/tools/uplayclient` | **different** | `python -m acb simulate --overlay`. It reads replies as the real overlay does, but it cannot judge a saved file. The old tool stays the better one for that |
+| `cmd/tools/uplayprobe` | **different** | `python -m acb simulate --overlay`, with `--server` for a server on another PC |
+| `cmd/tools/internal/cxbpeek` | **different** | Shows what is in a settings archive. `acb.formats` reads one in code, but there is no command |
+| `cmd/tools/internal/prudpclient` | **different** | `src/acb/sim/client.py`, for the simulated players |
+| `tools/cxb_toolkit.py` | **different** | `acb.formats` packs and unpacks in code, but there is no command. Needs no Go code |
+| `tools/grant.py` | **different** | `python -m acb grant` and `accounts list`. A player may be given by name. An exact number of units, "all at once" and a note of your own are gone. The old tool works on the old database only |
+| `tools/make_fixtures.py` | **the same** | Belongs to the Python tests, and stays |
+| `tools/ppuhash.py` | **dropped** | No successor. Works out the name under which RPCS3 looks for a patch. Needs no Go code, and [client-patches.md](../../docs/client-patches.md) and `patches/` need it, so it should stay |
+| `tools/feu/restore_bootstrap.py` | **the same** | Edit in `src/acb/overlay/page_edits.py`. `tests/overlay/test_page_edits.py` compares all six with the old scripts, byte for byte |
+| `tools/feu/highlight_format.py` | **the same** | As above |
+| `tools/feu/add_stage_placements.py` | **the same** | As above |
+| `tools/feu/show_ps3_avatar.py` | **the same** | As above |
+| `tools/feu/add_uplay_logo.py` | **the same** | As above |
+| `tools/feu/add_bottom_bar.py` | **the same** | As above |
+| `tools/feu/as2.py` | **dropped** | No successor. Shows the code of the overlay's pages as text. Needs no Go code, and [uplay-package.md](../../docs/uplay-package.md) uses it, so it should stay |
+
+New commands: `check`, `simulate`, `logs`, `status`, `psn-key`, `accounts set-password` and `release`, `import-go`, `docs`.
+
+## 5. Files
+
+`import-go` reads the old database only. "Players" says whether a file holds data of players, which is private.
+
+| File | Players | Kind | For the move to the new server |
+|---|---|---|---|
+| `runtime/data/acbserver.sqlite`, with `-wal` and `-shm` | yes | **different** | Now `data/acb.sqlite`. **`import-go` takes over** players, statistics, privileges, Ubisoft accounts without their passwords, units, rewards, actions, scores and match reports. It leaves out who is online, the tokens of the overlay, the server's keys and the consoles (`tests/test_import_go.py`). Keep the old file |
+| `runtime/logs/acbserver-<time>.log` | yes | **different** | Now `runs/<run>/events.jsonl`. Not taken over, not needed. Research reads old ones |
+| `runtime/logs/uplayserver-<time>.log` | yes | **different** | As above |
+| `<time>-auth.acbcap`, `<time>-rdv.acbcap` | yes, with tickets | **different** | Now `runs/<run>/traffic.acbcap`, in the same format, with `traffic_log = true`. Docker made them at every start, in `ref/captures`. Not needed by the server. The tests replay them, so keep them |
+| `.env` | maybe | **different** | Now `acb.toml`. Not taken over: see list 3 for each name |
+| `runtime/assets/gamesettings/gamesettings_C50049_D50041_S6155/` | no | **the same** | Needed. Used where it is |
+| `runtime/assets/gamesettings/gamesettings_C60257_D50041_S6155/` | no | **missing** | Settings of version 1.05. Not served. **Stays for step 7** |
+| `runtime/assets/gamesettings/gamesettings_c1380_d873_s6285.cxb` | no | **missing** | Settings of the PC version. Not served. **Stays for step 7** |
+| `docs/client-schema.txt` | no | **missing** | Go checked the settings trees against it at the start and refused what the game cannot read. The Python server has no such check |
+| `docs/client-gamebricks.txt`, or `gamebricks.txt` in a tree | no | **missing** | As above, for the parts of a game mode |
+| `runtime/assets/privacy.txt` | no | **the same** | Used where it is |
+| `runtime/assets/news.json` | no | **the same** | Used where it is. Read again at every call |
+| `runtime/assets/ticket_public.pem` | no | **the same** | The public key of RPCN. Used where it is |
+| `runtime/assets/uplay/catalog.json` | no | **the same** | Used where it is |
+| `runtime/assets/uplay/content/` | no | **different** | Go served it, and wrote what it fetched into it. Now `overlay build` copies from it to `data/content`. Not in git, so keep it |
+| `runtime/assets/uplay/splash/uplay-splash.png` | no | **different** | Input of `overlay build`, before of the scripts. In git, and stays |
+| `runtime/assets/uplay/package-original/`, `logo/`, `ps3buttons/` | no | **different** | As above, but not in git, so keep them |
+| the file of `ACB_UPLAY_PAGE`, such as those in `runtime/assets/uplay/pages/`, and the folder of `ACB_UPLAY_PAGE_ASSETS` | no | **dropped** | For tests of other pages. Not needed |
+| `Dockerfile` | no | **different** | Builds the Go programs. A new one comes with step 6. Not tried yet: the test on Linux was put off by the owner on 2026-12-25 |
+| `docker-compose.yml` | no | **different** | Two containers with published ports. One container on the network of the host is planned, for Linux only. Not tried yet |
+| `.dockerignore` | no | **different** | Comes with the new `Dockerfile`. Not tried yet |
+| `Makefile` | no | **dropped** | Started and built the Go programs. `python -m acb serve` needs no build |
+| `go.mod`, `go.sum` | no | **dropped** | Go only. `pyproject.toml` lists what Python needs |
+| `bin/acbserver`, `bin/uplayserver` | no | **dropped** | Built programs, not in git. Not needed |
+
+New files of the Python server: `data/psn_keys/`, for keys of Sony, and `runs/<run>/status.json`, for `python -m acb status`.
+All in `data` and `runs` but the overlay's files is private.
