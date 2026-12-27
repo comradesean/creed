@@ -16,12 +16,11 @@ import json
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass, field
-from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 from xml.dom import minidom
 from xml.parsers.expat import ExpatError
 
-from acb.builds.all import ALL_BUILDS
+from acb.builds import GameBuild
 from acb.config import Config
 from acb.messages.ubi_account import (
     CreateAccount,
@@ -31,7 +30,9 @@ from acb.messages.ubi_account import (
     UbiAccount,
 )
 from acb.messages.uplay_win import GetRewards, GetRewardsReply, GetUserToken, GetUserTokenReply
+from acb.sim.behaviour import USUAL_BUILD
 from acb.sim.client import ScenarioFailed, SimulatedClient
+from acb.sim.invented import make_settings
 from acb.sim.link import LossyLink
 from acb.sim.scenario import (
     HTTP_LIMIT,
@@ -249,14 +250,20 @@ class OverlayPage:
 
 @asynccontextmanager
 async def overlay_connection(
-    server: ServerAddress, link: LossyLink, report: Report, name: str = "testplayer1"
+    server: ServerAddress,
+    link: LossyLink,
+    report: Report,
+    name: str = "testplayer1",
+    *,
+    build: GameBuild = USUAL_BUILD,
 ) -> AsyncIterator[tuple[Player, Bases]]:
     """The overlay's settings and its connection to the secure port, before it registers. In the end
     the overlay is gone without a word, as in `signed_in`."""
     config = await asyncio.to_thread(online_config, server, SINGLE_PLAYER)
     bases = Bases.read(config)
-    secure, ticket = await get_ticket(SimulatedClient(*login_server(config), link, _VPORT), name)
-    client = SimulatedClient(*secure, link, _VPORT)
+    login = SimulatedClient(*login_server(config), link, _VPORT, build=build)
+    secure, ticket = await get_ticket(login, name)
+    client = SimulatedClient(*secure, link, _VPORT, build=build)
     try:
         await client.connect(ticket)
         yield Player(client, ticket.principal, name, report), bases
@@ -272,9 +279,11 @@ async def start_overlay(
     name: str = "testplayer1",
     *,
     ticket: bytes | None = None,
+    build: GameBuild = USUAL_BUILD,
 ) -> AsyncIterator[OverlayPage]:
     """The overlay with the player's token, before it loads anything. `ticket` is that of PSN."""
-    async with overlay_connection(server, link, report, name) as (player, bases):
+    connection = overlay_connection(server, link, report, name, build=build)
+    async with connection as (player, bases):
         await player.register(ticket)
         if not (await player.ask(GetAccount(), GetAccountReply)).exists:
             raise ScenarioFailed("GetAccount: no account, so the overlay stops at its login screen")
@@ -284,11 +293,13 @@ async def start_overlay(
         await player.client.close()
 
 
-async def open_overlay(server: ServerAddress, link: LossyLink, report: Report) -> None:
+async def open_overlay(
+    server: ServerAddress, link: LossyLink, report: Report, *, build: GameBuild = USUAL_BUILD
+) -> None:
     """A new player makes an account in the game, buys the cheapest reward in the overlay, changes
     the quote there, and has the reward in the game afterwards. The server has never seen the player
     before. `report` gets a line per step."""
-    async with signed_in(server, link, report) as game:
+    async with signed_in(server, link, report, build=build) as game:
         await game.register()
         made = await game.ask(CreateAccount(account=_FORM), CreateAccountReply)
         if made.problems:
@@ -296,7 +307,7 @@ async def open_overlay(server: ServerAddress, link: LossyLink, report: Report) -
         report("CreateAccount: made")
         await game.client.close()
 
-    async with start_overlay(server, link, report) as page:
+    async with start_overlay(server, link, report, build=build) as page:
         await page.load_package()
         icons = await page.load_content()
         menu = await page.menu()
@@ -311,7 +322,7 @@ async def open_overlay(server: ServerAddress, link: LossyLink, report: Report) -
         if after.quote != _QUOTE or bought in after.rewards:
             raise ScenarioFailed("menu: the purchase or the new quote is not in it")
 
-    async with signed_in(server, link, report) as game:
+    async with signed_in(server, link, report, build=build) as game:
         await game.register()
         request = GetRewards(count=_MOST_ROWS, sort_expression="Code", culture_name=_CULTURE)
         rewards = (await game.ask(request, GetRewardsReply)).rewards
@@ -416,7 +427,6 @@ def make_invented_files(config: Config) -> None:
     """All that a server needs for `open_overlay`, in the folders of `config`. None of it is
     Ubisoft's, and the real overlay could not use it."""
     assert config.data is not None
-    settings = config.assets / "gamesettings"
     reward = {
         "code": INVENTED_REWARD,
         "name": "Invented Reward",
@@ -439,10 +449,6 @@ def make_invented_files(config: Config) -> None:
     content = config.data / "content"
     catalog = {"rewards": [reward], "actions": [action]}
     files = {
-        **{
-            settings / Path(build.settings_archive).stem / "globalparams.xml": "<invented/>"
-            for build in ALL_BUILDS
-        },
         config.assets / "uplay" / "catalog.json": json.dumps(catalog),
         content / "UPlay10/Localized/en-us.xml": '<l><t name="Invented" text="Invented" /></l>',
         content / "Games/Common/iconList.xml": icons,
@@ -457,6 +463,7 @@ def make_invented_files(config: Config) -> None:
         icon,
     ):
         files[content / str(name)] = "invented"
+    make_settings(config.assets)
     for path, text in files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")

@@ -105,6 +105,7 @@ to make them. The game runs without them.
 .venv\Scripts\python -m acb logs       # shows the log of the newest run; --follow goes on with new events
 .venv\Scripts\python -m acb simulate   # takes a simulated player to the menu, losing 20 % of datagrams
 .venv\Scripts\python -m acb simulate --players 2   # two simulated players share a match, a third looks on
+.venv\Scripts\python -m acb simulate --game both   # players of 1.0 and 1.05 on one server; --game 1.05 for 1.05 alone
 .venv\Scripts\python -m acb simulate --overlay   # a simulated Uplay overlay buys a reward, and the game is told
 .venv\Scripts\python -m acb accounts list   # shows the players and their Ubisoft accounts
 .venv\Scripts\python -m acb grant privilege --list   # shows the extras that a player can be given
@@ -143,8 +144,8 @@ the Go server.
 [The log](docs/logging.md) has every option and every event by name.
 
 At 20 % loss a `simulate` run fails by chance about once in 1,300 runs, and with `--players 2`, where
-three players sign in, about once in 550. On a server given by `--server`, nobody else may have a public
-match of mode 4 meanwhile, or of any mode if `cross_mode_matchmaking` is on.
+three players sign in, about once in 550, both measured with version 1.0. On a server given by `--server`, nobody else with the same version may
+have a public match of mode 4 meanwhile, or of any mode if `cross_mode_matchmaking` is on.
 
 ## The Python package
 

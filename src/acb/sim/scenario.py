@@ -4,7 +4,8 @@ player earns and finds again later.
 The calls are those of our captures, and so is their order, except that Tracking signs in before the
 player here, while in the captures either can be first. Each reply is checked for what the game is
 known to need of it; the message classes have the evidence. A failure is a `ScenarioFailed` that
-names the call.
+names the call. The captures are all of version 1.0. What 1.05 does differently is in
+`acb.sim.behaviour`.
 
 What makes and reads `Progress` is ours. It has the calls of both game programs on one connection,
 in no captured order.
@@ -13,16 +14,17 @@ in no captured order.
 import asyncio
 import http.client
 import re
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime
 from hashlib import sha1
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 
 from acb.app import App
-from acb.builds import v1_00
+from acb.builds import GameBuild
 from acb.config import Config
 from acb.formats import BadArchive, cxb, scimitar
 from acb.log import LEVELS, Levels, LogSettings
@@ -76,6 +78,17 @@ from acb.messages.uplay_win import (
 )
 from acb.prudp import Address
 from acb.rmc import Reply, Request, is_error
+from acb.sim.behaviour import (
+    EXPERIENCE,
+    SCORE,
+    USUAL_BUILD,
+    Behaviour,
+    Figure,
+    Figures,
+    Outcome,
+    Policy,
+    behaviour_of,
+)
 from acb.sim.client import ScenarioFailed, SimulatedClient, Ticket
 from acb.sim.link import LossyLink
 from acb.wire import AnyValue
@@ -88,15 +101,8 @@ _CONFIG_PATH = "/OnlineConfigService.svc/GetOnlineConfig"
 MULTIPLAYER = "1ebebc7e4d514f60a3f15f90029adf1e"
 SINGLE_PLAYER = "d2f9d73de80e4e10971ff979e9d25649"
 HTTP_LIMIT = 10.0  # seconds
-_ARCHIVE = v1_00.BUILD.settings_archive
 _CHANNEL_TYPE = 2  # of a `NewsRecipient`
 _IDENTITY_SIZE = 36  # what the game copies of an identity, 0x13d4d50
-# As many as the game asks for. Which ones is our choice: the reply only has to match.
-_STATISTICS = [StatQuery(statistic=number, parts=list(range(1, 10))) for number in (1, 10, 11)]
-# The statistic and the part of each. The second is the first ranked board (docs/leaderboards.md).
-_EXPERIENCE = 1, 1
-_SCORE = 11, 2
-_ADD, _REPLACE = 0, 2  # the write policies that the game sends with them
 
 
 @dataclass(frozen=True)
@@ -118,6 +124,11 @@ class Player:
     #: Its addresses as a host publishes them, once it has registered: its own, and what the
     #: server saw of it.
     urls: list[Url] = field(default_factory=list)
+    #: That of its version. What the player chose in the menu may change it.
+    behaviour: Behaviour = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.behaviour = behaviour_of(self.client.build)
 
     @property
     def url(self) -> Url:
@@ -147,16 +158,18 @@ class Player:
         self.report("RegisterEx: registered")
 
     async def download(self) -> bytes:
-        """The settings archive, first its size and then its contents."""
+        """The settings archive, first its size and then its contents. It tells the server which
+        version the console has."""
+        archive = self.client.build.settings_archive
         listing = await self.ask(
-            GetFileListOnGameStorage(min_elements=0, max_elements=50, name=_ARCHIVE),
+            GetFileListOnGameStorage(min_elements=0, max_elements=50, name=archive),
             GetFileListOnGameStorageReply,
         )
-        sizes = [file.size for file in listing.files if file.name == _ARCHIVE]
+        sizes = [file.size for file in listing.files if file.name == archive]
         if len(sizes) != 1 or not sizes[0]:
             raise ScenarioFailed("GetFileListOnGameStorage: the settings archive is not listed")
         self.report(f"GetFileListOnGameStorage: {sizes[0]} bytes to download")
-        contents: bytes = (await self.ask(GetItem(name=_ARCHIVE), GetItemReply)).contents
+        contents: bytes = (await self.ask(GetItem(name=archive), GetItemReply)).contents
         if len(contents) != sizes[0]:
             raise ScenarioFailed(f"GetItem: {len(contents)} bytes, but {sizes[0]} were listed")
         blocks = _unpacked_blocks(contents)
@@ -182,10 +195,15 @@ def _unpacked_blocks(archive: bytes) -> int:
 
 
 async def reach_menu(
-    server: ServerAddress, link: LossyLink, report: Report, name: str = "testplayer1"
+    server: ServerAddress,
+    link: LossyLink,
+    report: Report,
+    name: str = "testplayer1",
+    *,
+    build: GameBuild = USUAL_BUILD,
 ) -> None:
     """Sign in, and make every call up to the multiplayer menu. `report` gets a line per step."""
-    async with signed_in(server, link, report, name) as player:
+    async with signed_in(server, link, report, name, build=build) as player:
         await player.register()
         await player.download()
         await player.ask(SetLocaleCode(locale_code="en-US"), SetLocaleCodeReply)
@@ -231,16 +249,7 @@ async def _read_news(player: Player) -> None:
 
 
 async def _read_players(player: Player) -> None:
-    request = ReadPlayerStats(queries=_STATISTICS, players=[player.name])
-    containers = (await player.ask(request, ReadPlayerStatsReply)).containers
-    shape = [
-        (c.player_name, [(e.statistic, [p.part for p in e.parts]) for e in c.statistics])
-        for c in containers
-    ]
-    if shape != [(player.name, [(query.statistic, query.parts) for query in _STATISTICS])]:
-        raise ScenarioFailed("ReadPlayerStats: the reply does not mirror the request")
-    if containers[0].principal != player.principal:
-        raise ScenarioFailed("ReadPlayerStats: the statistics are of another player")
+    await read_figures(player)
     player.report("ReadPlayerStats: as asked")
     pids = [player.principal]
     npids = (await player.ask(LookupSceNpIds(pids=pids), LookupSceNpIdsReply)).npids
@@ -248,6 +257,26 @@ async def _read_players(player: Player) -> None:
     if len(identity) != _IDENTITY_SIZE or identity[:16].rstrip(b"\0") != player.name.encode():
         raise ScenarioFailed("LookupSceNpIds: not the identity of the player")
     player.report("LookupSceNpIds: the identity of the player")
+
+
+async def read_figures(player: Player) -> Figures:
+    """All statistics that the console asks for on the way to the menu."""
+    queries = player.behaviour.queries
+    request = ReadPlayerStats(queries=queries, players=[player.name])
+    containers = (await player.ask(request, ReadPlayerStatsReply)).containers
+    shape = [
+        (c.player_name, [(e.statistic, [p.part for p in e.parts]) for e in c.statistics])
+        for c in containers
+    ]
+    if shape != [(player.name, [(query.statistic, query.parts) for query in queries])]:
+        raise ScenarioFailed("ReadPlayerStats: the reply does not mirror the request")
+    if containers[0].principal != player.principal:
+        raise ScenarioFailed("ReadPlayerStats: the statistics are of another player")
+    return {
+        (entry.statistic, part.part): part.value.int32
+        for entry in containers[0].statistics
+        for part in entry.parts
+    }
 
 
 @dataclass(frozen=True)
@@ -273,22 +302,38 @@ async def make_progress(
         codes = [problem.code for problem in made.problems]
         raise ScenarioFailed(f"CreateAccount: refused with the problems {codes}")
     player.report("CreateAccount: made")
-    await report_match(player, experience, score)
+    await report_match(player, Outcome(experience, score))
     await report_action(player, action)
     return await read_progress(player)
 
 
-async def report_match(player: Player, experience: int, score: int) -> None:
-    """The result of a match that earned this much."""
-    before = await _total(player, _EXPERIENCE)
-    # As the game does: what the match earned, and the new total of the rest.
-    total = await _total(player, _SCORE) + score
-    result = [_submitted(_EXPERIENCE, experience, _ADD), _submitted(_SCORE, total, _REPLACE)]
-    await player.ask(SendPlayerStats(statistics=result), SendPlayerStatsReply)
-    player.report(f"SendPlayerStats: {experience} experience after {before}")
-    now = await _total(player, _EXPERIENCE)
-    if now != before + experience:
-        raise ScenarioFailed(f"ReadPlayerStats: {now} experience, not {before + experience}")
+async def report_match(player: Player, outcome: Outcome, mode: int = 4) -> None:
+    """Send the result of a match of this mode, and see that the server has added it."""
+    before = await read_figures(player)
+    day = _today()
+    held = player.behaviour.held(before, day)
+    result = player.behaviour.result(held, outcome, mode, day)
+    await player.ask(SendPlayerStats(statistics=_submitted(result)), SendPlayerStatsReply)
+    player.report(
+        f"SendPlayerStats: {outcome.experience} experience after {before[EXPERIENCE]}, "
+        f"{len(result)} values"
+    )
+    now = await read_figures(player)
+    # The server may have ended the week of the match in between, and then it starts to count anew.
+    same_week = _today() == day
+    for figure, (value, policy) in result.items():
+        if player.behaviour.is_of_the_week(figure) and not same_week:
+            continue
+        expected = held[figure] + value if policy is Policy.ADD else value
+        if now[figure] != expected:
+            statistic, part = figure
+            what = "experience" if figure == EXPERIENCE else f"in {statistic}/{part}"
+            raise ScenarioFailed(f"ReadPlayerStats: {now[figure]} {what}, not {expected}")
+
+
+def _today() -> date:
+    """That of the game, whose clock is the network time of PSN."""
+    return datetime.now(UTC).date()
 
 
 async def report_action(player: Player, action: str) -> None:
@@ -306,7 +351,7 @@ async def read_progress(player: Player) -> Progress:
     # The reply has every action there is. The game would name those that it knows of, which would
     # complete them.
     listed = await player.ask(SetActionsCompleted(action_codes=[]), SetActionsCompletedReply)
-    statistic, part = _SCORE
+    statistic, part = SCORE
     board = LeaderboardBoard(statistic=statistic, part=part)
     request = ReadLeaderboardForPlayer(board=board, player_name=player.name, count=1)
     rows = (await player.ask(request, ReadLeaderboardForPlayerReply)).rows
@@ -315,7 +360,7 @@ async def read_progress(player: Player) -> Progress:
     progress = Progress(
         principal=player.principal,
         username=account.account.username,
-        experience=await _total(player, _EXPERIENCE),
+        experience=await read_experience(player),
         actions=frozenset(each.code for each in listed.actions if _is_completed(each)),
         rank=rows[0].statistics[0].rank,
     )
@@ -326,19 +371,21 @@ async def read_progress(player: Player) -> Progress:
     return progress
 
 
-async def _total(player: Player, figure: tuple[int, int]) -> int:
-    statistic, part = figure
+async def read_experience(player: Player) -> int:
+    statistic, part = EXPERIENCE
     request = ReadPlayerStats(queries=[StatQuery(statistic=statistic, parts=[part])])
     containers = (await player.ask(request, ReadPlayerStatsReply)).containers
-    total: int = containers[0].statistics[0].parts[0].value.int32
-    return total
+    experience: int = containers[0].statistics[0].parts[0].value.int32
+    return experience
 
 
-def _submitted(figure: tuple[int, int], value: int, policy: int) -> SubmittedStatistic:
-    statistic, part = figure
-    number = StatValue(int32=value, type_tag=VariantType.INT32)
-    parts = [SubmittedPart(part=part, value=number, write_policy=policy)]
-    return SubmittedStatistic(statistic=statistic, parts=parts)
+def _submitted(result: Mapping[Figure, tuple[int, Policy]]) -> list[SubmittedStatistic]:
+    parts: dict[int, list[SubmittedPart]] = {}
+    for (statistic, part), (value, policy) in result.items():
+        number = StatValue(int32=value, type_tag=VariantType.INT32)
+        submitted = SubmittedPart(part=part, value=number, write_policy=policy)
+        parts.setdefault(statistic, []).append(submitted)
+    return [SubmittedStatistic(statistic=number, parts=each) for number, each in parts.items()]
 
 
 def _is_completed(action: Action) -> bool:
@@ -353,6 +400,7 @@ async def signed_in(
     name: str = "testplayer1",
     *,
     vport: int = 15,
+    build: GameBuild = USUAL_BUILD,
 ) -> AsyncIterator[Player]:
     """HTTP, then the login port, and a connection to the secure port, on the virtual port `vport`.
     In the end the console is gone without a word; `Player.client.close` before that says
@@ -360,14 +408,15 @@ async def signed_in(
     host, port = login_server(await asyncio.to_thread(online_config, server, MULTIPLAYER))
     report(f"HTTP: the login server is {host} port {port}")
     # 14 stays open beside the player's own port, as in the captures.
-    telemetry = SimulatedClient(host, port, link, 14)
+    telemetry = SimulatedClient(host, port, link, 14, build=build)
     try:
         await telemetry.connect()
         await _sign_in(telemetry, "Tracking")
         report("Login: Tracking, on virtual port 14")
-        secure, ticket = await get_ticket(SimulatedClient(host, port, link, beside=telemetry), name)
+        beside = SimulatedClient(host, port, link, beside=telemetry, build=build)
+        secure, ticket = await get_ticket(beside, name)
         report(f"Login: {name} is {ticket.principal}, with a ticket for {secure[0]} {secure[1]}")
-        client = SimulatedClient(*secure, link, vport)
+        client = SimulatedClient(*secure, link, vport, build=build)
         try:
             await client.connect(ticket)
             report("CONNECT: the secure server knows the ticket")
@@ -458,32 +507,41 @@ async def simulate(
     *,
     players: int = 1,
     overlay: bool = False,
+    build: GameBuild = USUAL_BUILD,
+    both: bool = False,
 ) -> None:
     """One player on the way to the menu, two who share a match, or one who buys something in the
-    `overlay`, on a bad network: for each datagram that is lost, half of one is swapped and a
-    quarter of one doubled. Without a `server` it starts one of its own, which leaves nothing
-    behind. For the overlay it always does, with invented files."""
+    `overlay`, all with the version `build`, or players of `both` versions at once. The network is
+    bad: for each datagram that is lost, half of one is swapped and a quarter of one doubled.
+    Without a `server` it starts one of its own, which leaves nothing behind. For the overlay and
+    for both versions it always does, and the overlay's has invented files."""
     # They are made from the parts above.
-    from acb.sim.match import play_match
+    from acb.sim.match import play_both, play_match
     from acb.sim.overlay import make_invented_files, open_overlay
 
     if overlay and (server or players != 1):
         raise ValueError("the overlay needs a server of its own and one player")
+    if both and (server or overlay):
+        raise ValueError("both versions need a server of their own, without the overlay")
 
     def link(number: int) -> LossyLink:
         return LossyLink(loss, duplicate=loss / 4, reorder=loss / 2, seed=number)
 
     # The numbers of a match are of no other seed's match.
-    links = [link(seed)] if players == 1 else [link(3 * seed + each) for each in range(3)]
+    alone = players == 1 and not both
+    links = [link(seed)] if alone else [link(3 * seed + each) for each in range(3)]
 
     async def play(server: ServerAddress) -> None:
         if overlay:
-            await open_overlay(server, links[0], report)
-        elif players == 1:
-            await reach_menu(server, links[0], report)
+            await open_overlay(server, links[0], report, build=build)
+        elif alone:
+            await reach_menu(server, links[0], report, build=build)
         else:
             one, two, three = links
-            await play_match(server, (one, two, three), report)
+            if both:
+                await play_both(server, (one, two, three), report)
+            else:
+                await play_match(server, (one, two, three), report, build=build)
 
     try:
         if server:

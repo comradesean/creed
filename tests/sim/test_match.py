@@ -4,30 +4,39 @@ Nothing here shows that the game itself works: that takes a live test.
 """
 
 import asyncio
+import itertools
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 import pytest
 from server_log import ALL_IN_FILE, entries, log_text
 
+from acb.__main__ import main
 from acb.app import App
+from acb.builds import GameBuild, v1_05
+from acb.builds.all import ALL_BUILDS
 from acb.config import Config
 from acb.game import GameSession, Sessions
 from acb.log import stop_logging
 from acb.messages.game_session import SessionSearchResult
 from acb.messages.nat_traversal import InitiateProbe
-from acb.prudp import Transport
+from acb.messages.virgin import SendInformation
+from acb.prudp import Flag, Packet, PacketType, Transport, unseal
+from acb.rmc import ReplyEnvelope, decode_envelope
 from acb.services.nat_traversal import NatTraversalService
 from acb.sim import client as client_module
-from acb.sim.client import ScenarioFailed
+from acb.sim.client import ScenarioFailed, SimulatedClient
+from acb.sim.invented import make_settings
 from acb.sim.link import LossyLink
-from acb.sim.match import Match, find_nothing, play_match, search
-from acb.sim.scenario import Player, ServerAddress, signed_in
+from acb.sim.match import Match, find_nothing, play_both, play_match, search
+from acb.sim.scenario import Player, ServerAddress, signed_in, simulate
+from acb.storage import TemplarWeeks
 
 ROOT = Path(__file__).parents[2]
 
@@ -315,7 +324,179 @@ def test_what_the_third_player_must_not_see(
     run(test)
 
 
+# Both versions of the game
+
+
+@pytest.fixture
+def invented(config: Config) -> Config:
+    """With small settings archives, which take no time."""
+    assets = config.runs.parent / "assets"
+    make_settings(assets)
+    return replace(config, assets=assets, ticket_trust="off")
+
+
+def events(server: App, name: str) -> list[dict[str, Any]]:
+    return [each for each in entries(server.run_folder) if each["event"] == name]
+
+
+def test_a_match_of_the_update(invented: Config) -> None:
+    async def test() -> None:
+        async with App(invented) as server:
+            await play_match(address(server), perfect_links(), print, build=v1_05.BUILD)
+            reported = [
+                (each["player"], each["ended"], each["score"], each["kills"])
+                for each in events(server, "statistics.match_reported")
+            ]
+            assert reported == [
+                ("testplayer1", False, 0, 0),
+                ("testplayer2", False, 0, 0),
+                ("testplayer1", True, 3450, 2),
+                ("testplayer2", True, 500, 0),
+            ]
+            # The players come back in the same week, and what they do is added to that.
+            await play_match(address(server), perfect_links(), print, build=v1_05.BUILD)
+            assert "ERROR" not in log_text(server.run_folder)
+            assert events(server, "statistics.unexpected_policy") == []
+            assert events(server, "statistics.unknown_week") == []
+
+    run(test)
+
+
+def test_both_versions_under_loss(invented: Config, monkeypatch: pytest.MonkeyPatch) -> None:
+    """At once on one server, and in the same modes. Each match fails if it finds one of the other
+    version. Both sides send again sooner than they do in earnest, which saves most of the time, and
+    makes it unlikely that a call fails by chance."""
+    monkeypatch.setattr(client_module, "_FIRST_WAIT", 0.05)
+    monkeypatch.setattr(client_module, "_LIMIT", 60.0)
+    monkeypatch.setattr("acb.prudp.outbox._RESEND_AFTER", 0.06)
+    monkeypatch.setattr("acb.services.authentication._MOST_NEW", 100)
+
+    def links(number: int) -> Links:
+        one, two, three = (
+            LossyLink(loss=0.2, duplicate=0.05, reorder=0.1, seed=3 * number + each)
+            for each in range(3)
+        )
+        return one, two, three
+
+    async def test() -> None:
+        async with App(invented) as server:
+            matches = [
+                play_match(
+                    address(server),
+                    links(number),
+                    print,
+                    build=build,
+                    mode=mode,
+                    names=names_of(number),
+                )
+                for number, (build, mode) in enumerate(itertools.product(ALL_BUILDS, (2, 3, 4)))
+            ]
+            both = play_both(address(server), links(6), print, mode=5, names=names_of(6))
+            await asyncio.gather(*matches, both)
+            assert list(server.matchmaking.sessions) == []
+
+    run(test)
+
+
+def test_the_version_alone_keeps_lobbies_apart(
+    invented: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scenario fails on a server that does not look at it."""
+
+    def to_anybody(self: GameSession, build: GameBuild | None) -> bool:
+        return original(self, self.build)
+
+    original = GameSession.may_be_told_to
+    monkeypatch.setattr(GameSession, "may_be_told_to", to_anybody)
+    # Else the scenario ends there, before the search.
+    monkeypatch.setattr(Match, "find_by_contact", _nothing)
+
+    async def test() -> None:
+        async with App(invented) as server:
+            with pytest.raises(ScenarioFailed, match="1 sessions where none is expected"):
+                await play_both(address(server), perfect_links(), print)
+
+    run(test)
+
+
+async def _nothing(*_: object) -> None:
+    pass
+
+
+def test_the_end_of_a_match_is_answered_after_a_lost_reply(
+    invented: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The game leaves out the second report while the first has no reply."""
+    lost: list[int] = []
+
+    def receive(self: SimulatedClient, packet: Packet) -> None:
+        if not lost and packet.type == PacketType.DATA and Flag.ACK not in packet.flags:
+            message = decode_envelope(unseal(packet))
+            if isinstance(message, ReplyEnvelope) and message.protocol == SendInformation.protocol:
+                lost.append(message.call_id)
+                return
+        original(self, packet)
+
+    original = SimulatedClient.receive
+    monkeypatch.setattr(SimulatedClient, "receive", receive)
+
+    async def test() -> None:
+        async with App(invented) as server:
+            await play_match(address(server), perfect_links(), print, build=v1_05.BUILD)
+            assert len(lost) == 1
+            assert len(events(server, "statistics.match_reported")) == 4
+
+    run(test)
+
+
+@pytest.mark.parametrize("turned", [True, False], ids=["the week ends", "the server forgets"])
+def test_the_week_may_end_during_a_match(
+    invented: Config, monkeypatch: pytest.MonkeyPatch, turned: bool
+) -> None:
+    """Then the server's counts may begin anew before the player reads them. On any other day a
+    match that is not counted is a fault."""
+
+    def not_counted(self: TemplarWeeks, *given: Any) -> Any:
+        recorded = original(self, *given)
+        kept = {key: 0 if key == (2, 2) else each for key, each in recorded.values.items()}
+        return replace(recorded, values=kept)
+
+    original = TemplarWeeks.record
+    monkeypatch.setattr(TemplarWeeks, "record", not_counted)
+    sunday, monday = date(2026, 12, 27), date(2026, 12, 28)
+    days = itertools.cycle((sunday, monday if turned else sunday))
+    monkeypatch.setattr("acb.sim.scenario._today", lambda: next(days))
+
+    async def test() -> None:
+        async with App(invented) as server:
+            match = play_match(address(server), perfect_links(), print, build=v1_05.BUILD)
+            if turned:
+                await match
+                return
+            with pytest.raises(ScenarioFailed, match="ReadPlayerStats: 0 in 2/2, not 1"):
+                await match
+
+    run(test)
+
+
 # The command
+
+
+def test_a_simulation_of_both_versions(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(ROOT)
+    lines: list[str] = []
+    run(lambda: simulate(None, 0.0, 1, lines.append, both=True))
+    assert lines[-2] == "simulated: 1.0 and 1.05 have matches apart and share the progress"
+
+
+@pytest.mark.parametrize("other", [("--server", "127.0.0.1"), ("--overlay",)])
+def test_both_versions_need_a_server_of_their_own(
+    capsys: pytest.CaptureFixture[str], other: tuple[str, ...]
+) -> None:
+    with pytest.raises(SystemExit) as ended:
+        main(["simulate", "--game", "both", *other])
+    assert ended.value.code == 2
+    assert f"--game both does not go with {other[0]}" in capsys.readouterr().err
 
 
 def simulate_command(*arguments: str) -> "subprocess.CompletedProcess[str]":

@@ -23,7 +23,6 @@ from ubi_accounts import make_account, sign_in
 from acb.__main__ import main
 from acb.admin import Admin
 from acb.app import App
-from acb.builds import v1_00
 from acb.config import load_config
 from acb.log import LEVELS, Levels, LogSettings, stop_logging
 from acb.messages.privileges import GetPrivileges, GetPrivilegesReply
@@ -41,6 +40,7 @@ from acb.messages.uplay_win import GetRewards, GetRewardsReply
 from acb.own_command import options_for
 from acb.sim import scenario
 from acb.sim.client import Refused
+from acb.sim.invented import make_settings
 from acb.sim.link import LossyLink
 from acb.storage import (
     Accounts,
@@ -720,9 +720,7 @@ def test_the_exit_status_and_the_one_line(owner: Owner) -> None:
 @pytest.fixture
 def served(owner: Owner) -> Iterator[Owner]:
     """With what the server itself needs, on free ports."""
-    tree = owner.assets / "gamesettings" / Path(v1_00.BUILD.settings_archive).stem
-    tree.mkdir(parents=True)
-    (tree / "globalparams.xml").write_text("<invented/>", encoding="utf-8")
+    make_settings(owner.assets)
     yield owner
     stop_logging()
 

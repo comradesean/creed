@@ -298,7 +298,7 @@ def simulate_command(folder: Path, *arguments: str) -> "subprocess.CompletedProc
 
 def test_the_command(tmp_path: Path) -> None:
     """Also without the assets of the repository."""
-    done = simulate_command(tmp_path, "--overlay", "--loss", "0.1", "--seed", "3")
+    done = simulate_command(tmp_path, "--overlay", "--game", "1.05", "--loss", "0.1", "--seed", "3")
     assert done.returncode == 0, done.stderr
     assert "simulated: " in done.stdout.splitlines()[-2]
 

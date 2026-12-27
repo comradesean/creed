@@ -1155,7 +1155,8 @@ console plus the fixture below covered everything else.
 The middle timeline comes from a fixture that only the Go server had: every search was answered with
 a set number of invented sessions built to match what it asked for. They could not be joined — the
 hosts did not exist — which is exactly what made each attempt fail and the cycle run. The Python server
-has none. `python -m acb simulate --players 2` makes sessions, but between its own players.
+has none. `python -m acb simulate --players 2` makes sessions, with `--game 1.05` those of 01.05, but
+between its own players.
 
 **The invented sessions were served ahead of the real ones**, which was deliberate: the client's
 attempt machinery is what the fixture existed to exercise. That made the count load-bearing. The

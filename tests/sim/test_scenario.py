@@ -15,11 +15,12 @@ from psn_tickets import rpcn_key, rpcn_ticket
 from server_log import ALL_IN_FILE, entries
 
 from acb.app import App
-from acb.builds import v1_00
 from acb.config import Config
 from acb.log import stop_logging
 from acb.messages.ubi_account import UbiAccount
+from acb.sim.behaviour import Outcome
 from acb.sim.client import Refused, ScenarioFailed
+from acb.sim.invented import make_settings
 from acb.sim.link import LossyLink
 from acb.sim.scenario import (
     Player,
@@ -50,9 +51,7 @@ def _no_log_left_open() -> Iterator[None]:
 def config(request: pytest.FixtureRequest, tmp_path: Path) -> Config:
     """The public key is that of `KEY`, which only this test has."""
     assets = tmp_path / "assets"
-    tree = assets / "gamesettings" / Path(v1_00.BUILD.settings_archive).stem
-    tree.mkdir(parents=True)
-    (tree / "globalparams.xml").write_text("<invented/>", encoding="utf-8")
+    make_settings(assets)
     (assets / "ticket_public.pem").write_bytes(KEY.pem)
     action = {"code": ACTION, "name": "Invented", "description": "", "award": AWARD, "gameCode": ""}
     (assets / "uplay").mkdir()
@@ -124,11 +123,11 @@ def test_progress_survives_a_restart(config: Config) -> None:
 
     async def play_other(player: Player) -> None:
         await make_progress(player, OTHER, 100, 400, ACTION)
-        await report_match(player, 50, 50)
+        await report_match(player, Outcome(50, 50))
 
     async def play(player: Player) -> Progress:
         await make_progress(player, FORM, 250, 300, ACTION)
-        await report_match(player, 100, 200)
+        await report_match(player, Outcome(100, 200))
         return await read_progress(player)
 
     async def before() -> None:

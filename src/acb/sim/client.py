@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from ipaddress import IPv4Address
 from typing import Self
 
-from acb.builds import v1_00
+from acb.builds import GameBuild
 from acb.prudp import (
     FRAGMENT_SIZE,
     Address,
@@ -56,6 +56,7 @@ from acb.rmc import (
     ServerRequest,
     decode_envelope,
 )
+from acb.sim.behaviour import USUAL_BUILD
 from acb.sim.link import LossyLink
 
 _WINDOW = 8  # 0x14544cc
@@ -149,9 +150,11 @@ class SimulatedClient:
         vport: int = 15,
         *,
         beside: "SimulatedClient | None" = None,
+        build: GameBuild = USUAL_BUILD,
     ) -> None:
         if beside and vport in beside._console.clients:
             raise ValueError(f"virtual port {vport} is in use")
+        self.build = build  # the version of the game, whose calls it knows
         self._vport = VPort(3, vport)
         self._console: _Console = beside._console if beside else _Console((host, port), link)
         if self._console.server != (host, port):
@@ -240,7 +243,7 @@ class SimulatedClient:
             ) from None
         finally:
             self._calls.pop(call_id, None)
-        return _read(request, envelope)
+        return self._read(request, envelope)
 
     async def next_call[C: ServerRequest](self, kind: type[C]) -> C:
         """The next call of this kind that the server makes, or the oldest that was not handed out
@@ -452,7 +455,7 @@ class SimulatedClient:
             self._end(ScenarioFailed("the server gave two of its calls the same number"))
             return
         try:
-            call = _read_call(envelope)
+            call = self._read_call(envelope)
         except ScenarioFailed as problem:
             self._end(problem)
             return
@@ -468,6 +471,29 @@ class SimulatedClient:
                 listener.call.set_result(call)
                 return
         self._not_handed_out.append(call)
+
+    def _read(self, request: Request, envelope: ReplyEnvelope | ErrorEnvelope) -> Reply:
+        kind = type(request)
+        if isinstance(envelope, ErrorEnvelope):
+            raise Refused(kind.__name__, envelope.code)
+        if (envelope.protocol, envelope.method) != (request.protocol, request.method):
+            raise ScenarioFailed(f"{kind.__name__}: the reply is to another method")
+        try:
+            return self.build.calls.reply_to(kind).decode(envelope.body)
+        except DecodeError as error:
+            raise ScenarioFailed(f"{kind.__name__}: the reply cannot be read: {error}") from None
+
+    def _read_call(self, envelope: RequestEnvelope) -> ServerRequest:
+        numbers = f"protocol {envelope.protocol:#04x} method {envelope.method}"
+        kind = self.build.calls.find(envelope.protocol, envelope.method)
+        if kind is None or not issubclass(kind, ServerRequest):
+            raise ScenarioFailed(f"the server made a call that the game does not know, {numbers}")
+        try:
+            return kind.decode(envelope.body)
+        except DecodeError as error:
+            raise ScenarioFailed(
+                f"the server's call {kind.__name__} cannot be read, {numbers}: {error}"
+            ) from None
 
     def _unsealed(self, packet: Packet) -> bytes:
         try:
@@ -502,31 +528,6 @@ class SimulatedClient:
 def _proof(number: int) -> bytes:
     """What shows that the server could open our ticket, 0x13f3290."""
     return (4).to_bytes(4, "little") + ((number + 1) & 0xFFFFFFFF).to_bytes(4, "little")
-
-
-def _read(request: Request, envelope: ReplyEnvelope | ErrorEnvelope) -> Reply:
-    kind = type(request)
-    if isinstance(envelope, ErrorEnvelope):
-        raise Refused(kind.__name__, envelope.code)
-    if (envelope.protocol, envelope.method) != (request.protocol, request.method):
-        raise ScenarioFailed(f"{kind.__name__}: the reply is to another method")
-    try:
-        return v1_00.BUILD.calls.reply_to(kind).decode(envelope.body)
-    except DecodeError as error:
-        raise ScenarioFailed(f"{kind.__name__}: the reply cannot be read: {error}") from None
-
-
-def _read_call(envelope: RequestEnvelope) -> ServerRequest:
-    numbers = f"protocol {envelope.protocol:#04x} method {envelope.method}"
-    kind = v1_00.BUILD.calls.find(envelope.protocol, envelope.method)
-    if kind is None or not issubclass(kind, ServerRequest):
-        raise ScenarioFailed(f"the server made a call that the game does not know, {numbers}")
-    try:
-        return kind.decode(envelope.body)
-    except DecodeError as error:
-        raise ScenarioFailed(
-            f"the server's call {kind.__name__} cannot be read, {numbers}: {error}"
-        ) from None
 
 
 class _Console:

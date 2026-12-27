@@ -113,6 +113,7 @@ from acb.rmc import ErrorEnvelope, Reply, ReplyEnvelope, Request, RequestEnvelop
 from acb.services import Caller, Dispatcher, GradeUpdates, StorageFailures
 from acb.sim import scenario
 from acb.sim.client import Refused, SimulatedClient
+from acb.sim.invented import make_settings
 from acb.sim.link import LossyLink
 from acb.startup import StartError
 from acb.storage import (
@@ -158,10 +159,7 @@ OVERLAY_FILES = (
 
 
 def make_config(folder: Path) -> Config:
-    for archive in (ARCHIVE, ARCHIVE_1_05):
-        tree = folder / "assets" / "gamesettings" / Path(archive).stem
-        tree.mkdir(parents=True)
-        (tree / "globalparams.xml").write_text("<invented/>", encoding="utf-8")
+    make_settings(folder / "assets")
     catalog = folder / "assets" / "uplay" / "catalog.json"
     catalog.parent.mkdir()
     catalog.write_text('{"rewards": [], "actions": []}', encoding="utf-8")

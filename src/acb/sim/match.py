@@ -8,10 +8,19 @@ the guest ends the session with its goodbye.
 
 Everything is judged by what the clients are told, as the server may be another one. A failure is a
 `ScenarioFailed` that names the call.
+
+A match of version 1.05 also has what its logs show: the host goes on searching while it waits, and
+both players report the start and the end of the match and send its result. In which order the last
+two come is not known. `play_both` has players of both versions on one server, which is ours.
 """
 
-from contextlib import AsyncExitStack
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
+from acb.builds import GameBuild
+from acb.builds.all import ALL_BUILDS
+from acb.messages import Moment
 from acb.messages.common import SessionAttribute, SessionKey, SessionProperty
 from acb.messages.contacts import (
     RetrieveGameSessionFromContact,
@@ -41,45 +50,29 @@ from acb.messages.nat_traversal import (
     RequestProbeInitiation,
     RequestProbeInitiationReply,
 )
+from acb.messages.virgin import SendInformation, SendInformationReply
+from acb.sim.behaviour import USUAL_BUILD, Outcome, without_content
 from acb.sim.client import ScenarioFailed
 from acb.sim.link import LossyLink
-from acb.sim.scenario import Player, Report, ServerAddress, signed_in
+from acb.sim.scenario import (
+    Player,
+    Report,
+    ServerAddress,
+    read_experience,
+    report_match,
+    signed_in,
+)
 
 _TYPE = 1  # of every captured session key
-_NOT_IN_A_SESSION = 1  # the query mode of 1.0 (docs/play-now-lifecycle.md)
 
-# Both from capture 20260823-045319-rdv, a public match of mode 4, in the captured order. The mode
-# is replaced by that of the match.
-_SESSION = {
-    SessionAttribute.IS_PRIVATE: 0,
-    SessionAttribute.MAX_PUBLIC_SLOTS: 8,
-    SessionAttribute.MAX_PRIVATE_SLOTS: 0,
-    SessionAttribute.GAME_MODE: 4,
-    SessionAttribute.CONSTANT_ONE: 1,
-    SessionAttribute.SESSION_TYPE: 1,
-    SessionAttribute.LANGUAGE: 1,
-    SessionAttribute.DLC_SELECTION: 0,
-    SessionAttribute.MAP: 3484289820,
-    SessionAttribute.LEVEL_BAND: 0,
-    SessionAttribute.COUNTRY_INDEX: 17,
-    SessionAttribute.OPAQUE_CALLER_VALUE: 3326214704,
-    SessionAttribute.SESSION_FLAGS: 0,
-}
-_SEARCH = {
-    SessionAttribute.MAX_CURRENT_SLOTS: 7,
-    SessionAttribute.GAME_MODE: 4,
-    SessionAttribute.CONSTANT_ONE: 1,
-    SessionAttribute.SESSION_TYPE: 1,
-    SessionAttribute.OPAQUE_CALLER_VALUE: 3326214704,
-    SessionAttribute.COUNTRY_INDEX: 17,
-    SessionAttribute.LANGUAGE: 1,
-    SessionAttribute.LEVEL_BAND_MINIMUM: 0,
-    SessionAttribute.LEVEL_BAND_MAXIMUM: 0,
-    SessionAttribute.DLC_SELECTION: 0,
-}
 # The two values of the captured updates.
 _FLAGS_OF_THE_HOST = 3
 _FLAGS_OF_THE_SUCCESSOR = 0
+
+# What the host and the guest get out of a match.
+_OUTCOMES = Outcome(experience=900, score=3450, kills=2), Outcome(experience=300, score=500)
+
+type Links = tuple[LossyLink, LossyLink, LossyLink]
 
 
 class Match:
@@ -90,11 +83,13 @@ class Match:
         self.host = host
         self.players = [host]
         self.properties = properties  # without the counts
+        self.mode = properties[SessionAttribute.GAME_MODE]
+        self._begun = Moment(0)
 
     @classmethod
     async def create(cls, host: Player, mode: int) -> "Match":
         """The host is in its session, and can be reached, only after the two calls that follow."""
-        properties = {**_SESSION, SessionAttribute.GAME_MODE: mode}
+        properties = {**host.behaviour.session, SessionAttribute.GAME_MODE: mode}
         request = CreateSession(type_id=_TYPE, properties=_listed(properties))
         key = (await host.ask(request, CreateSessionReply)).key
         if key.type_id != _TYPE or not key.session_id:
@@ -124,6 +119,39 @@ class Match:
         self.properties[number] = value
         self.host.report(f"UpdateSession: property {number:#x} is {value}")
 
+    async def begin(self) -> None:
+        """Each player reports it, if the version does."""
+        self._begun = Moment.from_datetime(datetime.now(UTC))
+        for player in self._reporters():
+            await self._send_report(player, end=Moment(0), outcome=Outcome(0, 0))
+            player.report("SendInformation: the match has begun")
+
+    async def end(self) -> None:
+        """The second report and the result. The game would leave the second report out if the
+        first had no reply yet."""
+        now = Moment.from_datetime(datetime.now(UTC))
+        for player, outcome in zip(self._reporters(), _OUTCOMES, strict=False):
+            await self._send_report(player, end=now, outcome=outcome)
+            player.report("SendInformation: the match has ended")
+            await report_match(player, outcome, self.mode)
+
+    def _reporters(self) -> list[Player]:
+        return [player for player in self.players if player.behaviour.reports_matches]
+
+    async def _send_report(self, player: Player, *, end: Moment, outcome: Outcome) -> None:
+        request = SendInformation(
+            pid=player.principal,
+            session_id=self.key.session_id,
+            begin=self._begun,
+            end=end,
+            host=player is self.host,
+            unique_player_max=len(self.players),
+            game_mode=self.mode,
+            score=outcome.score,
+            kill_number=outcome.kills,
+        )
+        await player.ask(request, SendInformationReply)
+
     async def migrate(self, successor: Player) -> None:
         """The successor asks and removes the old host, which has yet to `abandon` the session."""
         old = self.host
@@ -146,7 +174,7 @@ class Match:
 
     async def find(self, seeker: Player) -> SessionSearchResult:
         """A search that must find this session, as it is now, and nothing else."""
-        found = await search(seeker, self.properties[SessionAttribute.GAME_MODE])
+        found = await search(seeker, self.mode)
         if len(found) != 1:
             raise ScenarioFailed(f"SearchSessions: {len(found)} sessions where 1 is expected")
         self.check(found[0], "SearchSessions")
@@ -156,10 +184,23 @@ class Match:
         )
         return found[0]
 
+    async def look(self, stranger: Player) -> None:
+        """A search from outside. A console of another version must not find the session."""
+        if self._is_for(stranger):
+            await self.find(stranger)
+        else:
+            await find_nothing(stranger, self.mode)
+
     async def find_by_contact(self, seeker: Player, contact: Player) -> None:
+        """It must be told to a console of the same version, and to no other."""
         request = RetrieveGameSessionFromContact(session_type=_TYPE, names=[contact.name])
         contacts = (await seeker.ask(request, RetrieveGameSessionFromContactReply)).contacts
         call = "RetrieveGameSessionFromContact"
+        if not self._is_for(seeker):
+            if contacts:
+                raise ScenarioFailed(f"{call}: a session of another version")
+            seeker.report(f"{call}: nothing, as expected")
+            return
         if [(one.name, one.principal, one.has_session) for one in contacts] != [
             (contact.name, contact.principal, True)
         ]:
@@ -189,6 +230,9 @@ class Match:
             if told[number] != value:
                 raise ScenarioFailed(f"{call}: property {number:#x} is {told[number]}, not {value}")
 
+    def _is_for(self, player: Player) -> bool:
+        return player.client.build is self.host.client.build
+
     async def _add(self, player: Player) -> None:
         request = AddParticipants(key=self.key, public_participants=[player.principal])
         await self.host.ask(request, AddParticipantsReply)
@@ -201,66 +245,130 @@ def _listed(properties: dict[SessionAttribute, int]) -> list[SessionProperty]:
     return [SessionProperty(id=int(number), value=value) for number, value in properties.items()]
 
 
-async def search(player: Player, mode: int) -> list[SessionSearchResult]:
-    """A search of a player who is in no session."""
-    parameters = _listed({**_SEARCH, SessionAttribute.GAME_MODE: mode})
-    request = SearchSessions(type_id=_TYPE, query_mode=_NOT_IN_A_SESSION, parameters=parameters)
-    return (await player.ask(request, SearchSessionsReply)).sessions
+async def search(player: Player, mode: int, *, hosting: bool = False) -> list[SessionSearchResult]:
+    """The searches of a player who is in no session, or of a host who waits, up to the first that
+    finds something."""
+    behaviour = player.behaviour
+    burst = behaviour.waiting if hosting else behaviour.looking
+    if burst is None:
+        raise ValueError(f"no host of version {player.client.build.name} searches here")
+    parameters = _listed({**behaviour.search, **burst.also, SessionAttribute.GAME_MODE: mode})
+    request = SearchSessions(type_id=_TYPE, query_mode=burst.query_mode, parameters=parameters)
+    for _ in range(burst.searches):
+        if found := (await player.ask(request, SearchSessionsReply)).sessions:
+            return found
+    return []
 
 
-async def find_nothing(player: Player, mode: int) -> None:
-    if found := await search(player, mode):
+async def find_nothing(player: Player, mode: int, *, hosting: bool = False) -> None:
+    if found := await search(player, mode, hosting=hosting):
         raise ScenarioFailed(f"SearchSessions: {len(found)} sessions where none is expected")
     player.report("SearchSessions: nothing, as expected")
 
 
 async def play_match(
     server: ServerAddress,
-    links: tuple[LossyLink, LossyLink, LossyLink],
+    links: Links,
     report: Report,
     *,
+    build: GameBuild = USUAL_BUILD,
     mode: int = 4,
     host_port: int = 15,
     names: tuple[str, str, str] = ("testplayer1", "testplayer2", "testplayer3"),
 ) -> None:
     """The host, the guest and the third player each have their link and their name. `host_port` is
-    the virtual port of the host. Nobody else may have a public match of this mode on the server."""
-    ports = host_port, 15, 15
-    async with AsyncExitStack[bool | None]() as consoles:
-        players = []
-        for name, link, vport in zip(names, links, ports, strict=True):
-            lines = _named(name, report)
-            player = await consoles.enter_async_context(
-                signed_in(server, link, lines, name, vport=vport)
-            )
-            await player.register()
-            await player.download()
-            players.append(player)
-        host, guest, third = players
-
-        await find_nothing(host, mode)
-        match = await Match.create(host, mode)
-
-        found = await match.find(guest)
-        await match.introduce(guest, found)
-
-        await match.seat(guest)
-        await match.find(third)
-        await match.find_by_contact(third, guest)
-
-        await match.update(SessionAttribute.SESSION_FLAGS, _FLAGS_OF_THE_HOST)
-        await match.find(third)
-
-        await match.migrate(guest)
-        await match.find(third)  # before the old host leaves by itself
-        await match.abandon(host)
-        await match.find(third)
-
-        await _say_goodbye(guest)
-        await find_nothing(third, mode)
+    the virtual port of the host. Nobody else may have a public match of this mode and version on
+    the server."""
+    async with (
+        _at_the_lobby(server, links[0], report, names[0], build, host_port) as host,
+        _at_the_lobby(server, links[1], report, names[1], build) as guest,
+        _at_the_lobby(server, links[2], report, names[2], build) as third,
+    ):
+        await _share_match(host, guest, third, mode)
         await _say_goodbye(host)
         await _say_goodbye(third)
     report(f"simulated: {host.name} and {guest.name} shared a match, and nothing is left of it")
+
+
+async def play_both(
+    server: ServerAddress,
+    links: Links,
+    report: Report,
+    *,
+    mode: int = 4,
+    names: tuple[str, str, str] = ("testplayer1", "testplayer2", "testplayer3"),
+) -> None:
+    """Two players of version 1.05 share a match, and the third has 1.0 and sees nothing of it. Then
+    the third hosts, and the first sees nothing of that. In the end the first plays 1.0, and has
+    the experience of the match.
+
+    1.0 has no downloadable content, so a player who has chosen some never finds its sessions. That
+    the version alone is enough is shown by the first player's search without any."""
+    old, new = ALL_BUILDS
+    async with (
+        _at_the_lobby(server, links[0], report, names[0], new) as host,
+        _at_the_lobby(server, links[1], report, names[1], new) as guest,
+        _at_the_lobby(server, links[2], report, names[2], old) as third,
+    ):
+        await _share_match(host, guest, third, mode)
+        host.behaviour = without_content(host.behaviour)
+        await Match.create(third, mode)
+        await find_nothing(host, mode)
+        earned = await read_experience(host)
+        await _say_goodbye(host)
+        await _say_goodbye(third)
+    async with _at_the_lobby(server, links[0], report, names[0], old) as again:
+        kept = await read_experience(again)
+        if kept != earned:
+            raise ScenarioFailed(f"ReadPlayerStats: {kept} experience in {old.name}, not {earned}")
+        again.report(f"ReadPlayerStats: {kept} experience, also in version {old.name}")
+        await _say_goodbye(again)
+    report(f"simulated: {old.name} and {new.name} have matches apart and share the progress")
+
+
+@asynccontextmanager
+async def _at_the_lobby(
+    server: ServerAddress,
+    link: LossyLink,
+    report: Report,
+    name: str,
+    build: GameBuild,
+    vport: int = 15,
+) -> AsyncIterator[Player]:
+    """A console that has registered and said its version."""
+    lines = _named(name, report)
+    async with signed_in(server, link, lines, name, vport=vport, build=build) as player:
+        await player.register()
+        await player.download()
+        yield player
+
+
+async def _share_match(host: Player, guest: Player, third: Player, mode: int) -> None:
+    """In the end the guest has left the server, and the others are in no session."""
+    await find_nothing(host, mode)
+    match = await Match.create(host, mode)
+    if host.behaviour.waiting:
+        await find_nothing(host, mode, hosting=True)
+
+    found = await match.find(guest)
+    await match.introduce(guest, found)
+
+    await match.seat(guest)
+    await match.look(third)
+    await match.find_by_contact(third, guest)
+
+    await match.update(SessionAttribute.SESSION_FLAGS, _FLAGS_OF_THE_HOST)
+    await match.look(third)
+    await match.begin()
+    await match.end()
+
+    await match.migrate(guest)
+    await match.look(third)  # before the old host leaves by itself
+    await match.abandon(host)
+    await match.look(third)
+
+    await _say_goodbye(guest)
+    await find_nothing(third, mode)
 
 
 async def _say_goodbye(player: Player) -> None:

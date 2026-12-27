@@ -18,7 +18,6 @@ import pytest
 from acb import import_go as importer
 from acb.__main__ import main
 from acb.app import App
-from acb.builds import v1_00
 from acb.config import load_config
 from acb.import_go import ImportFailed, ImportReport, import_go
 from acb.log import LEVELS, Levels, LogSettings, stop_logging
@@ -34,6 +33,7 @@ from acb.messages.privileges import GetPrivileges, GetPrivilegesReply
 from acb.messages.ubi_account import GetAccount, GetAccountReply
 from acb.messages.uplay_win import GetRewards, GetRewardsReply
 from acb.sim import scenario
+from acb.sim.invented import make_settings
 from acb.sim.link import LossyLink
 from acb.storage import Database
 
@@ -939,10 +939,7 @@ def settings(tmp_path: Path) -> Path:
     """With what the server needs. Its database is where `Old` has its target."""
     file = tmp_path / "acb.toml"
     file.write_text("[server]\ndata = 'data'\nassets = 'assets'\nruns = 'runs'\n", encoding="utf-8")
-    archive = Path(v1_00.BUILD.settings_archive).stem
-    tree = tmp_path / "assets" / "gamesettings" / archive
-    tree.mkdir(parents=True)
-    (tree / "globalparams.xml").write_text("<invented/>", encoding="utf-8")
+    make_settings(tmp_path / "assets")
     (tmp_path / "assets" / "uplay").mkdir()
     (tmp_path / "assets" / "uplay" / "catalog.json").write_text(
         '{"actions": [], "rewards": [{"code": "ACBREWARD02", "name": "An invented outfit",'

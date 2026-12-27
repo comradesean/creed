@@ -6,6 +6,7 @@ import sys
 from ipaddress import AddressValueError, IPv4Address
 
 from acb.app import serve
+from acb.builds.all import ALL_BUILDS
 from acb.check import ERROR, check
 from acb.commands.base import Command, Commands
 from acb.config import ConfigError, load_config
@@ -46,6 +47,10 @@ class Check(Command):
         if any(line.startswith(ERROR) for line in lines):
             sys.exit(1)
         print("the server can start")
+
+
+_BUILDS = {build.name: build for build in ALL_BUILDS}
+_BOTH = "both"
 
 
 class Simulate(Command):
@@ -94,26 +99,46 @@ class Simulate(Command):
             help="open a simulated Uplay overlay, buy a reward in it and find it in the game, on a "
             "server of its own with invented files; not with --server or --players 2",
         )
+        simulated.add_argument(
+            "--game",
+            choices=(*_BUILDS, _BOTH),
+            default=ALL_BUILDS[0].name,
+            help="the version of the game that the players have; with both, two of 1.05 share a "
+            "match that one of 1.0 must not see, and then one of the two plays 1.0 with the same "
+            "progress, on a server of its own, whatever --players is; both does not go with "
+            "--server or --overlay (default: %(default)s)",
+        )
         simulated.set_defaults(parser=simulated)
 
     def check_usage(
         self, parser: argparse.ArgumentParser, arguments: argparse.Namespace, unknown: list[str]
     ) -> None:
         super().check_usage(parser, arguments, unknown)
-        if not arguments.overlay:
-            return
-        for option, given in (
-            ("--server", arguments.server is not None),
-            ("--players", arguments.players != 1),
-        ):
-            if given:
-                arguments.parser.error(f"--overlay does not go with {option}")
+        server = "--server", arguments.server is not None
+        excluded = {}
+        if arguments.game == _BOTH:
+            excluded["--game both"] = server, ("--overlay", arguments.overlay)
+        if arguments.overlay:
+            excluded["--overlay"] = server, ("--players", arguments.players != 1)
+        for option, others in excluded.items():
+            for other, given in others:
+                if given:
+                    arguments.parser.error(f"{option} does not go with {other}")
 
     def run(self, arguments: argparse.Namespace) -> None:
-        server, loss, seed = arguments.server, arguments.loss, arguments.seed
-        players, overlay = arguments.players, arguments.overlay
+        both = arguments.game == _BOTH
+        simulation = simulate(
+            arguments.server,
+            arguments.loss,
+            arguments.seed,
+            print,
+            players=arguments.players,
+            overlay=arguments.overlay,
+            build=ALL_BUILDS[0] if both else _BUILDS[arguments.game],
+            both=both,
+        )
         try:
-            asyncio.run(simulate(server, loss, seed, print, players=players, overlay=overlay))
+            asyncio.run(simulation)
         except (ScenarioFailed, StartError) as error:
             sys.exit(f"error: simulated player: {error}")
 
