@@ -1122,7 +1122,9 @@ def test_a_flood_of_bad_datagrams_does_not_fill_the_log(config: Config) -> None:
     found = entries(folder)
     assert len([each for each in found if each["event"] == "packet.unreadable"]) == 20
     [left_out] = [each for each in found if each["event"] == "port.events_left_out"]
-    assert (left_out["port"], left_out["count"]) == (port, 180)
+    # A PC that is busy with something else looks at fewer: the port drops what it has no time for.
+    dropped = sum(each["count"] for each in found if each["event"] == "server.datagrams_dropped")
+    assert (left_out["port"], left_out["count"] + dropped) == (port, 180)
     assert found[0]["event"] == "server.started"
 
 
