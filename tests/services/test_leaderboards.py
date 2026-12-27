@@ -103,11 +103,27 @@ def test_every_row_has_every_column(lobby: Lobby, ranked: int) -> None:
         assert [part.part for part in entry.parts] == COLUMNS[ranked]
 
 
-def test_rows_name_no_principal(lobby: Lobby) -> None:
-    """The game would look up the names of every page."""
+def test_rows_name_the_principal(lobby: Lobby) -> None:
+    """Version 1.0 draws a line of dashes after a row without one."""
     fill(lobby, 3)
-    rows = by_range(lobby, 1, 20)[0] + for_player(lobby, "testplayer9", 30)[0]
+    known = {
+        name: lobby.database.players.principal_of(name)
+        for name in ("testplayer1", "testplayer2", "testplayer3")
+    }
+    rows = by_range(lobby, 1, 20)[0] + for_player(lobby, "testplayer1", 30)[0]
     rows += for_player(lobby, "testplayer1", 1)[0] + by_names(lobby, "testplayer1")[0]
+    assert len(rows) == 3 + 10 + 1 + 1
+    assert all(row.principal == known.get(row.player_name, 0) for row in rows)
+    assert all(known.values())
+
+
+def test_the_player_has_a_principal_also_on_an_empty_board(lobby: Lobby) -> None:
+    rows, _ = for_player(lobby, "testplayer1", 30)
+    assert [row.principal for row in rows] == [lobby.host.principal, *[0] * 9]
+
+
+def test_a_name_that_is_not_the_callers_gets_no_principal(lobby: Lobby) -> None:
+    rows, _ = for_player(lobby, "testplayer9", 30)
     assert {row.principal for row in rows} == {0}
 
 

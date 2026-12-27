@@ -749,8 +749,8 @@ share its element decoder — then one `u32` the other methods lack:
 ```
 u32  container count
      per container:
-       u32     principal identifier of this row's player -- this server sends 0: a non-zero
-                                        value makes the client answer with LookupSceNpIds
+       u32     principal identifier of this row's player -- a non-zero value makes the client
+                                        answer with LookupSceNpIds; 0 for a row without a player
        string  player name           -- what the row prints
        u32     entry count           -- one: the board's statistic
          u32   statistic identifier

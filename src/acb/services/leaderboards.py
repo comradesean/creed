@@ -86,8 +86,9 @@ class LeaderboardsService(Service):
             board = []
         own = next((standing for standing in board if standing.name == name), None)
         if request.count > 1:
-            rank = own.rank if own else len(board) + 1
-            shown = _around(board, rank, name, request)
+            principal = caller.principal if name == caller.name else 0
+            seat = Standing(principal, name, len(board) + 1, _zeros(request.board))
+            shown = _around(board, own or seat, request)
             total = max(len(board), shown[-1].rank)
         else:
             shown = [own] if own else []
@@ -142,14 +143,19 @@ def _end_of_page(rank: int, page: int) -> int:
     return _start_of_page(rank, page) + page - 1
 
 
+def _zeros(board: LeaderboardBoard) -> dict[int, int]:
+    return dict.fromkeys(board_columns(board.part), 0)
+
+
 def _around(
-    board: Sequence[Standing], rank: int, name: str, request: ReadLeaderboardForPlayer
+    board: Sequence[Standing], player: Standing, request: ReadLeaderboardForPlayer
 ) -> list[Standing]:
     """What the ME button needs: the player's row, and all ranks of their page.
 
     Where the board ends before that, rows of zeros without a name follow. A player who is not on
     the board gets the first of them, with the name: the game looks for it.
     """
+    rank = player.rank
     page = request.count - _ADDED_BY_ME
     if page <= 0:
         page = _PAGE
@@ -157,9 +163,9 @@ def _around(
     # A page of more than 11 rows can begin further up.
     start = max(min(rank - _ABOVE, _start_of_page(rank, page)), 1)
     end = max(min(start + request.count - 1, total), _end_of_page(rank, page))
-    zeros = dict.fromkeys(board_columns(request.board.part), 0)
+    zeros = _zeros(request.board)
     padding = [
-        Standing(0, name if at == rank else "", at, zeros)
+        player if at == rank else Standing(0, "", at, zeros)
         for at in range(max(start, total + 1), end + 1)
     ]
     return [*board[start - 1 : end], *padding]
@@ -170,7 +176,9 @@ def _rows(board: LeaderboardBoard, standings: Sequence[Standing]) -> list[StatCo
     updated = Moment.from_datetime(datetime.now(UTC) - timedelta(days=1))
     return [
         StatContainer(
-            principal=0,  # the game would look up the PSN identity of any other
+            # The game looks up the PSN identity of each that is not 0. Without one, version 1.0
+            # draws a line of dashes after the row (docs/leaderboards.md).
+            principal=standing.principal,
             player_name=standing.name,
             statistics=[
                 StatEntry(

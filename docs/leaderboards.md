@@ -145,10 +145,9 @@ list goes straight to the shared converter `0x13d2f40`, which builds the 236-byt
 > found on these task classes, and conclude that principal 0 and the real value were equally safe.
 > The search was honest and the conclusion was not: served real principals, the client answered
 > **every leaderboard reply** with `SonyNP.LookupSceNpIds` naming exactly those players (observed
-> live, 2026-08-24). The pass exists; the static read just never found the path to it. Principal 0
-> remains what this server sends — the container already carries the name the row draws, so the
-> lookup buys nothing — but as a choice, not as the only safe value: `LookupSceNpIds` is answered,
-> so real principals would resolve too. The crash that prompted the re-examination was not
+> live, 2026-08-24). The pass exists; the static read just never found the path to it. The Go server
+> then sent principal 0 to save the lookup. That has a price in version 1.0:
+> [lines of dashes](#lines-of-dashes-in-version-10). The crash that prompted the re-examination was not
 > this lookup either way; it was the missing column parts, below.
 
 ### The trailing `u32`
@@ -363,6 +362,26 @@ coverage, so an empty friends board draws cleanly.
 **Confirmed on the console, 2026-08-24**: with the coverage claim served, every FRIENDS board in
 both menus draws immediately and none spins.
 
+## Lines of dashes in version 1.0
+
+**Seen on 2026-12-26** with version 1.0 and this server, before and after the ME button: rank 1, a line with
+only `-`, rank 2, a line with only `-`, and so on. The rows then had principal 0, as from the Go server, whose
+boards were only tried with 01.05. Addresses are those of the disc build.
+
+- **A line of dashes is one that the screen never wrote.** Its ten lines begin as `-` in each column
+  (`RankingPage.feu` in `multi/dataps3_extra.forge`). So on a board of two players the lines below them have dashes too.
+- **The program sends the rows as one text.** It puts `#` between two rows and `|` between the six fields of a row
+  (`0x41fc4c`, format `0x1c7b518`). The screen splits it at `#` and gives each piece the next line. It skips a
+  piece without a `|`, but that line is used up.
+- **The sixth field is the PSN identity**, printed by `0x1397004`. It is only filled in after `LookupSceNpIds`, which the
+  game does not ask for principal 0 (`0x13d4870`, flag at record `+0xe8`). Then the field has what was left in the
+  memory of the program.
+- **Inferred, not seen:** that rest has a `#`, which makes one piece too many for each row. No other field can have one
+  but the name. A model of the screen's script draws exactly the lines that were seen if it does.
+
+So the rows of players carry their principal now. **Not tried with the game yet.** Placeholders stay at 0: the
+program does not clear the identity between two rows, so they should repeat that of the last player.
+
 ## An empty board is safe to ship
 
 **Except for the ME button.** Method 5 with a `count` above 1 needs the whole page of the player, also on a board with
@@ -507,8 +526,10 @@ are followed exactly. The choices the evidence did not force are these:
   row"), placeholder rows included, with unrecorded parts served as zero and derived parts recomputed
   like the ranked ones. A part outside the table names a board this client does not have; it is served
   with the ranked part alone, and what an unseen screen would fetch is not determined.
-- **Containers are headed with principal 0.** Zero suppresses a `LookupSceNpIds` round trip per page
-  that buys nothing, because the name the row draws is already in the container.
+- **Each row of a player has the principal of that player**, and a placeholder has 0. The game asks
+  `LookupSceNpIds` once for each reply then. The Go server sent 0 to save that call, and the screen of
+  version 1.0 then drew a line of dashes after each row: see
+  [Lines of dashes](#lines-of-dashes-in-version-10).
 - **Each row is dated a day ago**, as the console's clock may be behind ours.
 - **What the game never sends is refused**: a part above 255, and more than 256 rows, queries or
   names. Of several queries in method 6 only the first is served, and `statistics.more_boards` is
