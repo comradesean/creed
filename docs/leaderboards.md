@@ -6,7 +6,8 @@ server answered them `UNIMPLEMENTED`, whose RMC error status is
 what made the screen show "The Assassin's Creed: Brotherhood server is not available at this time."
 
 **Confirmed working on the console with the Go server, 2026-08-24.** The Python server sends the same
-shapes, but has not been tried with the game. With the Go server every board in both menus, under both filters,
+shapes, but with the principals of the players, and its ranked boards worked with version 1.0 on 2026-12-26.
+With the Go server every board in both menus, under both filters,
 draws without spinning: WORLDWIDE pages, the ME jump, and FRIENDS. Getting there cost three
 separate faults, each of which took a client that gave no diagnostic of its own — a hard crash, a
 silent deadlock, and an endless re-ask. All three are written up below, because the shape of them
@@ -490,8 +491,8 @@ client with nothing cached was not tried.
 
 The Python server has the three handlers in `src/acb/services/leaderboards.py` and the ranking in
 `src/acb/storage/leaderboards.py`. The shape of its replies is that of the Go server,
-which is the one confirmed on the console. **The Python server
-itself has not been tried with the game**: only its tests have shown these replies. The layouts above
+which is the one confirmed on the console. The Python server
+was tried with version 1.0 on 2026-12-26: WORLDWIDE, FRIENDS and the ME button of ranked boards. The layouts above
 are followed exactly. The choices the evidence did not force are these:
 
 - **Boards are ranked at request time** from the statistics table: everyone who has recorded any

@@ -475,7 +475,7 @@ Write A and B, never an online ID: this file is shared.
 | Step | What happened |
 |---|---|
 | 2. Both at the menu | |
-| 2. Tutorial: offered or not, started, played | |
+| 2. Tutorial: offered or not, started, played | Offered, started and played to its end, with one console in live test 3 on 2026-12-26 |
 | 3. The lobby counter; the match; what each screen showed at the end | |
 | 4. Host left the lobby: did the other stay; taken over or ended | |
 | 5. Host closed: seconds until taken over or ended; did the match go on | |

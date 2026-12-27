@@ -1,6 +1,7 @@
 # Live test 3: what a player earns is kept
 
-Not run yet. Fill in [Results](#results) at the end.
+**Parts 1 to 3 were run on 2026-12-26, but for the account and the units:** see [Results](#results).
+The other parts are open.
 
 **[Live test 1](live-test-1.md) must have passed.** Setting up RPCS3, stopping the Go server and quitting are
 explained there and only named here.
@@ -53,7 +54,8 @@ you start a part, above all on another evening:
 
 - This guide does not use the Uplay overlay. The server has it since then, and [live test 4](live-test-4.md) tries it.
   Here units are looked at with a command.
-- Nobody has seen the game's own screen to sign in without that overlay. Part 2 is the first try, and
+- **Version 1.0 needs no Ubisoft account for multiplayer**, and showed no screen to sign in or to make one, neither in
+  the single-player menu nor on the way to multiplayer (2026-12-26). So steps 2 to 7 of part 2 need the overlay, and
   [live test 4, part 6](live-test-4.md#part-6-the-screens-to-sign-in) looks at it beside the overlay.
 - Reward codes, extras and units can be given, but no command takes an extra or a reward back.
 
@@ -281,8 +283,9 @@ If the account was refused, the game shows a reason. Send its words, and whether
 **You should see:**
 
 - After the restart the server names at least as many players as before.
-- Every board opens. ME shows a page with your own name on it. For a player without results that is a row of zeros
-  below the others, with empty rows after it. FRIENDS may be empty if neither you nor a friend has a result.
+- Every board opens. ME shows a page with your own name on it, and rows of zeros without a name below the last
+  player. For a player without results the game does not offer ME.
+  FRIENDS may be empty if neither you nor a friend has a result.
 - In the log window, when the game asks for news after each edit:
 
   ```
@@ -290,8 +293,8 @@ If the account was refused, the game shows a reason. Send its words, and whether
   ... INFO    server       the menu now shows 0 news items, from runtime\assets\news.json
   ```
 
-  The first also comes at each start of the server. The menu shows your text, and after step 8 no news. How the menu
-  looks without any was never seen.
+  The first also comes at each start of the server. The menu shows your text, and after step 8 no news: the
+  bar for them is gone from both menus.
 
 **If not:**
 
@@ -732,19 +735,19 @@ Write A and B, never an online ID: this file is shared.
 
 | | |
 |---|---|
-| Date | |
-| Commit (`git log -1 --oneline`) | |
-| Consoles (RPCS3 version, or PS3) | |
-| Folders in `runs`, by part | |
+| Date | 2026-12-26, parts 1 to 3 |
+| Commit (`git log -1 --oneline`) | da30811, and 4ca63e2 from the restart on |
+| Consoles (RPCS3 version, or PS3) | RPCS3 0.0.44-20783, Vulkan, version 1.0 of the game |
+| Folders in `runs`, by part | 1 and 2: `2026-12-26-18-46-30`. 3: `2026-12-26-19-20-24` |
 
 | Part | What happened |
 |---|---|
-| 1. Import: level, experience and extras before and after; did a screen to sign in come | |
-| 2. New player: when the screen came; account made; text of the welcome page after making it and after signing in | |
-| 2. Was `sign_in_screen = false` needed | |
-| 3. After the restart: account, experience, units, armor | |
-| 3. Boards: WORLDWIDE, FRIENDS, ME, for the new and for the old player | |
-| 3. News: edited, and empty | |
+| 1. Import: level, experience and extras before and after; did a screen to sign in come | All rows imported. Player A has level 50 and all personas, as the owner remembers it; no figures were noted before. No screen to sign in |
+| 2. New player: when the screen came; account made; text of the welcome page after making it and after signing in | No screen came, so no account was made. Player B was in multiplayer at once, with level 1 and 1000 experience. The tutorial was offered, started, and played to its end; its session ended as it should. It sent no statistics |
+| 2. Was `sign_in_screen = false` needed | No |
+| 3. After the restart: account, experience, units, armor | Experience and level of B as before. The armor was sent to the game, but B has no save to see it in. Account and units: left for live test 4 |
+| 3. Boards: WORLDWIDE, FRIENDS, ME, for the new and for the old player | All opened. With da30811 each row had a line of dashes after it, mended with 4ca63e2: [Lines of dashes](../../docs/leaderboards.md#lines-of-dashes-in-version-10). FRIENDS is empty for B. ME right for A, not offered to B |
+| 3. News: edited, and empty | Both came without a restart. Without news the bar is gone from both menus |
 | 4. Experience on A: before, first match, second match, after | |
 | 4. Experience on B: before, first match, second match, after | |
 | 4. After the reconnect: the same, or more | |
