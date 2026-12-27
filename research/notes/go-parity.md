@@ -267,7 +267,7 @@ Shown by `tests/test_config.py`, and by the tests of what the setting changes.
 | `ACB_LOG_FORMAT` | none | **dropped** | The file is always JSON lines. `python -m acb logs` shows them as text |
 | `ACB_RC4_KEY` | none | **dropped** | The key is part of the game and never differs |
 | `ACB_REAP_AFTER` | none | **dropped** | Always 60 seconds of silence, the default of Go, where it could also be turned off |
-| `ACB_TICKET_TRUST` | `server.ticket_trust` | **different** | The same three words and default, `off`. More is checked, see 0x0B.4 |
+| `ACB_TICKET_TRUST` | `server.ticket_trust` | **different** | The same three words. **`log` by default, before `off`.** More is checked, see 0x0B.4 |
 | `ACB_STARTING_XP` | `game.starting_xp` | **different** | **1000 by default, before 0** |
 | `ACB_CROSS_MODE_MATCHMAKING` | `game.cross_mode_matchmaking` | **the same** | Off |
 | `ACB_PEER_PORT_REMAP` | `rpcs3.peer_port_remap` | **different** | On or off, off by default. Other ports than 3658 and 3659 can no longer be given, as nobody needed them |

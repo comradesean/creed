@@ -171,6 +171,7 @@ def make_config(folder: Path) -> Config:
         assets=folder / "assets",
         runs=folder / "runs",
         data=folder / "data",
+        ticket_trust="off",  # there is no key in these assets
         logging=ALL_IN_FILE,
     )
 
@@ -3001,7 +3002,7 @@ def settings_file(folder: Path, config: Config) -> Path:
     path = folder / "acb.toml"
     path.write_text(
         f"[server]\nlogin_port = {login}\nsecure_port = {secure}\nhttp_port = {web}\n"
-        f"assets = '{config.assets}'\n",
+        f"assets = '{config.assets}'\nticket_trust = '{config.ticket_trust}'\n",
         encoding="utf-8",
     )
     return path

@@ -77,7 +77,7 @@ See Preparation.
 When all is well, it prints:
 
 ```
-note: server.ticket_trust is "off": PSN tickets are not checked, so anyone can log in under any name
+note: server.ticket_trust is "log": a PSN ticket with a wrong signature is only logged, so anyone can log in under any name. So is one for a title that is not in server.titles: UP0001-BLUS30537_00
 the server can start
 ```
 

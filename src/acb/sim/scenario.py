@@ -496,6 +496,7 @@ async def simulate(
                 http_port=0,
                 runs=Path(folder),
                 data=None,
+                ticket_trust="off",  # those of simulated players are signed by nobody
                 logging=LogSettings(console=Levels(LEVELS["WARNING"])),
             )
             if overlay:

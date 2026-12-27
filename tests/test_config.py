@@ -61,7 +61,7 @@ def test_the_defaults() -> None:
         runs=Path("runs"),
         data=Path("data"),
         traffic_log=False,
-        ticket_trust="off",
+        ticket_trust="log",
         titles=("UP0001-BLUS30537_00",),
         fragment_pace_ms=2,
         peer_port_remap=False,

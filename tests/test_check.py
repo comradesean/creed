@@ -89,14 +89,14 @@ def test_a_key_that_is_needed_and_missing(config: Config, tmp_path: Path, trust:
 
 
 def test_a_missing_settings_tree(config: Config, tmp_path: Path) -> None:
-    [line] = errors(replace(config, assets=tmp_path))
+    [line] = errors(replace(config, assets=tmp_path, ticket_trust="off"))
     assert "server.assets" in line
     assert "gamesettings_C50049_D50041_S6155" in line
 
 
 def test_a_privacy_text_that_does_not_fit(config: Config, tmp_path: Path) -> None:
     (tmp_path / "privacy.txt").write_text("x" * 65535, encoding="utf-8")
-    [_, line] = errors(replace(config, assets=tmp_path))
+    [_, line] = errors(replace(config, assets=tmp_path, ticket_trust="off"))
     assert "server.assets" in line
     assert "privacy.txt" in line
 
@@ -104,7 +104,7 @@ def test_a_privacy_text_that_does_not_fit(config: Config, tmp_path: Path) -> Non
 def test_a_damaged_catalog(config: Config, tmp_path: Path) -> None:
     (tmp_path / "uplay").mkdir()
     (tmp_path / "uplay" / "catalog.json").write_text('{"rewards": []}', encoding="utf-8")
-    [_, line] = errors(replace(config, assets=tmp_path))
+    [_, line] = errors(replace(config, assets=tmp_path, ticket_trust="off"))
     assert "server.assets" in line
     assert "catalog.json" in line
     assert "actions" in line
@@ -166,7 +166,7 @@ def test_the_files_of_the_overlay_are_looked_for_without_a_good_catalog(
 
 def test_a_damaged_news_file(config: Config, tmp_path: Path) -> None:
     (tmp_path / "news.json").write_text('{"version": 2, "items": []}', encoding="utf-8")
-    [_, line] = errors(replace(config, assets=tmp_path))
+    [_, line] = errors(replace(config, assets=tmp_path, ticket_trust="off"))
     assert "server.assets" in line
     assert "news.json" in line
     assert "version" in line

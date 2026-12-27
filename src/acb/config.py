@@ -51,7 +51,8 @@ class Config:
     #: The folder of the database. `None` keeps all in memory, which only code can ask for.
     data: Path | None = Path("data")
     traffic_log: bool = False
-    ticket_trust: str = "off"
+    #: "off", "log" or "enforce": what is done with the PSN ticket that proves who a player is.
+    ticket_trust: str = "log"
     #: The service IDs of the game, one of which a PSN ticket must be for.
     titles: tuple[str, ...] = ("UP0001-BLUS30537_00",)
     fragment_pace_ms: int = 2

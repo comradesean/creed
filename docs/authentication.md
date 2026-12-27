@@ -121,7 +121,7 @@ claim without a ticket of ours identifies nobody. With `off` and `log` it believ
 **Some of it can be verified, and the rest cannot.**
 
 A **PlayStation Network ticket from RPCN** is signed, and the server checks the signature unless
-`server.ticket_trust` is `off`, its default -- see [PlayStation Network tickets](#playstation-network-tickets)
+`server.ticket_trust` is `off` (`log` is its default) -- see [PlayStation Network tickets](#playstation-network-tickets)
 below. That makes the numeric account identifier in it evidence rather than a claim.
 
 **`Login` is still a name and nothing else.** It has no credential to check and cannot acquire one:
@@ -339,7 +339,7 @@ above.
 | Value | What happens |
 |---|---|
 | `off` | No signature is checked, and nobody is refused or bound |
-| `log` | Nobody is refused. What `enforce` would refuse is a warning in the [log](logging.md): a registration each time, and of the calls without one the first of each connection. A valid ticket binds the player |
+| `log`, the default | Nobody is refused. What `enforce` would refuse is a warning in the [log](logging.md): a registration each time, and of the calls without one the first of each connection. A valid ticket binds the player |
 | `enforce` | Only who proves the name gets in |
 
 **Leave it at `log` until the players you know have been bound**, and only then switch to `enforce`. For

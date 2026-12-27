@@ -338,8 +338,8 @@ with it:
 
 | Value | Who gets in |
 |---|---|
-| `off`, as at first | Everybody, under any name. **A stranger can write under the name of your player,** such as over the statistics |
-| `log` | The same, but the log tells what would be refused, and the server notes which PSN account belongs to which player |
+| `off` | Everybody, under any name. **A stranger can write under the name of your player,** such as over the statistics |
+| `log`, as at first | The same, but the log tells what would be refused, and the server notes which PSN account belongs to which player |
 | `enforce` | Only who proves the name |
 
 [Strict mode](authentication.md#strict-mode) has the details. **For a server on the internet the goal is `enforce`.**
@@ -348,7 +348,7 @@ Do not set it at once, or players you know may be locked out.
 **It is only for players of RPCN so far.** Those with a real PlayStation are all refused until the server has [Sony's
 key for this game](authentication.md#finding-the-key-for-this-game), which we do not have yet.
 
-1. Set `ticket_trust = "log"` in `acb.toml`, and stop and start the server.
+1. See that `ticket_trust` in `acb.toml` is `"log"`, or not there. If it was `"off"`, stop and start the server.
 2. Let it run for some days, until all players you know have been online.
 3. See who has the wrong account:
 

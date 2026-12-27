@@ -26,20 +26,29 @@ data = "data"
 # Records every datagram in the run's folder. The file holds login tickets and
 # passwords: never share it.
 traffic_log = false
-# What to do with the PSN ticket that a player registers with.
-# "off": it is not checked, so anybody can sign in under any name.
-# "log": the same, but what "enforce" would refuse is a warning in the log. A valid ticket binds
-#   the player to its PSN account, which "enforce" holds it to later. Leave it at "log" until the
-#   players you know have been bound, and only then switch to "enforce": whoever comes first with
-#   a valid ticket for a name gets what is stored under it. The command
-#   .venv\Scripts\python -m acb accounts list shows who is bound, and accounts release undoes it,
-#   see docs/players-and-accounts.md.
-# "enforce": only who has a valid, fresh ticket for the name gets in. That is known for RPCS3 with
-#   RPCN. For a PlayStation the server needs the key that Sony signs this game's tickets with, in
-#   the folder psn_keys in `data`. Without it, players with a PlayStation cannot play. The command
-#   .venv\Scripts\python -m acb psn-key finds it, see docs/authentication.md, "Finding the
-#   key for this game". The clock of this PC must be right, as a ticket is valid for 15 minutes.
-ticket_trust = "off"
+# Whether the server checks that players are who they say they are.
+#
+# The game sends no password when it signs in, only a name. What proves the name is the "ticket":
+# a note about the player that PSN hands out, or RPCN if the player uses RPCS3. It is signed, so
+# nobody else can make one. The game only passes it on and never checks it. The server does:
+#
+# "off": tickets are not checked. Anybody can sign in under any name, and nothing tells you.
+# "log": tickets are checked, but nobody is turned away. The first valid ticket for a name ties
+#   the player here to that PSN or RPCN account. Whoever "enforce" would turn away gets in with a
+#   warning in the log. So it shows you impostors, but does not stop them.
+# "enforce": only who has a valid ticket for the name gets in, no older than 15 minutes, and only
+#   with the account that the player is tied to. This is what stops impostors.
+#
+# When to go from "log" to "enforce": once the players you know have been tied to their accounts.
+# Whoever comes first with a valid ticket for a name gets what is stored under it. This shows who
+# is tied, and accounts release undoes it, see docs/players-and-accounts.md:
+#   .venv\Scripts\python -m acb accounts list
+#
+# "enforce" works for RPCS3 with RPCN. It turns away EVERY real PlayStation until the server has
+# the key to check Sony's tickets for this game, in the folder psn_keys in `data`. We do not have
+# it. Two starts of the game on a real PlayStation are enough to find it, see "Finding the key for
+# this game" in docs/authentication.md. The clock of this PC must be right for all of this.
+ticket_trust = "log"
 # The games whose PSN tickets count with "log" and "enforce", by service ID, at least one. The
 # default is the American edition, the only one we have seen. If another edition has another ID, the
 # log tells it as player.psn_ticket_of_another_title when somebody comes with it.
@@ -69,8 +78,8 @@ granted_privileges = []
 
 [accounts]
 # Tells a player without a Ubisoft account so, and the game then opens its screen to sign in or
-# to make one. Making one worked with version 1.0. Signing in to one was not tried. If players get stuck
-# there, false tells the game that everybody has an account, and the screen stays away.
+# to make one. Making one worked with version 1.0. Signing in to one was not tried. If players get
+# stuck there, false tells the game that everybody has an account, and the screen stays away.
 sign_in_screen = true
 
 [uplay]
@@ -79,7 +88,7 @@ sign_in_screen = true
 # else in the profile, such as the quote and the name, can be changed in any case.
 # CAUTION: the overlay asks for no old password. With true, whoever is in the game under a
 # player's online ID can take over the account that the player is signed in to, and with
-# ticket_trust = "off" that can be anybody. A locked account cannot be changed so.
+# ticket_trust at "off" or "log" that can be anybody. A locked account cannot be changed so.
 # The owner can always set a password: .venv\Scripts\python -m acb accounts set-password.
 credential_edits = false
 

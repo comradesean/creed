@@ -959,7 +959,9 @@ def test_an_imported_player_plays_on(old: Old, settings: Path) -> None:
     async def test() -> None:
         quiet = LogSettings(console=Levels(LEVELS["OFF"]))
         free = {"login_port": 0, "secure_port": 0, "http_port": 0}
-        async with App(replace(load_config(settings), **free, logging=quiet)) as server:
+        async with App(
+            replace(load_config(settings), **free, ticket_trust="off", logging=quiet)
+        ) as server:
             address = scenario.ServerAddress("127.0.0.1", server.http_port)
             link = LossyLink(0, duplicate=0, reorder=0, seed=1)
             async with scenario.signed_in(address, link, lambda _: None, "testplayer1") as one:
