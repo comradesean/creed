@@ -1,7 +1,8 @@
 package scimitar
 
 // Compression, ported from an implementation that reproduces this game's own
-// compressor byte for byte on its save data.
+// compressor byte for byte on its save data. That implementation is an earlier
+// project of this server's author.
 //
 // The token format is fixed by the decoder, but which token gets emitted where
 // is not: wherever several encodings are valid, the original made particular
