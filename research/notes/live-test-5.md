@@ -439,7 +439,8 @@ by chance. If you like, do it two or three times: each new pair of name and numb
 
 1. Quit the game and close RPCS3. Leave the server running.
 2. **In Explorer, move the folder `dev_hdd0\game\BLUS30537` out of `dev_hdd0\game`**, such as to the desktop. Do not
-   delete it: it is the update. Note where you put it. No command of this guide does that for you.
+   delete it: it is the update. Note where you put it. No command of this guide does that for you. Give it a place of
+   its own, and do not put it into a folder that has other files.
 3. Start RPCS3. The game list must show version 01.00. Start the game with **the same user of RPCN**, and open
    multiplayer.
 4. Compare level, experience and statistics with part 2.
@@ -460,7 +461,8 @@ as step 3 [below](#at-the-end) tells, and begin this part again with step 3.
 ## At the end
 
 1. Quit the game. Press Ctrl-C in the server's window, wait for `server stopped`, and press Ctrl-C in the log window.
-2. Close RPCS3, and move the folder `BLUS30537` back into `dev_hdd0\game` yourself, if you want to go on with 1.05.
+2. If you want to go on with 1.05, close RPCS3. Version 1.0 has made a folder `BLUS30537` of its own in
+   `dev_hdd0\game` meanwhile. Move that one away first, and then move yours back. Never let Explorer merge the two.
 3. If you want your old saves back: close RPCS3. In the folder from which you copied `savedata`, rename the present
    `savedata` to `savedata-test-5`. Copy your copy there, with the name `savedata`. What you played since the copy, in
    any game, is then only in `savedata-test-5`. If you did this in part 8 already, that name is taken: use
@@ -522,22 +524,25 @@ Never write an online ID here: this file is shared.
 
 | | |
 |---|---|
-| Date, and the time in UTC at the start | |
-| Commit (`git log -1 --oneline`) | |
-| RPCS3 version and renderer | |
-| Folders in `acb_live_test_5\runs`, by part | |
+| Date, and the time in UTC at the start | 2026-12-27, 09:56 |
+| Commit (`git log -1 --oneline`) | `51d9ca0` |
+| RPCS3 version and renderer | 0.0.44-20783, Vulkan |
+| Folders in `acb_live_test_5\runs`, by part | Parts 1 to 4: `04-56-49`. Part 5: `05-08-39` to `05-16-03`, as the server was started four times. Parts 6 to 8: `05-16-03` |
 
 | Part | What happened |
 |---|---|
-| 1. The menu of 1.05: came or not, how long, messages | |
-| 2. Level, experience and figures: the same as in 1.0 | |
-| 3. Ranked and player boards: WORLDWIDE, FRIENDS, ME | |
-| 3. The empty grade boards: what is drawn, is ME offered | |
-| 4. The pyramid before: which entries are open, their numbers | |
-| 5. The line of the grades; did the open pyramid change | |
-| 6. The pyramid after: grades, pictures, numbers | |
-| 6. The four grade boards: order, pictures, WORLDWIDE, FRIENDS, ME | |
-| 7. Play Now: name and number of the mode, lobby, leaving | |
-| 8. 1.0 again: level, experience, figures, a board | |
+| 1. The menu of 1.05: came or not, how long, messages | Came at the first try. The log says build 1.05. Project Legacy said that no new awards are available |
+| 2. Level, experience and figures: the same as in 1.0 | The same experience was seen in 1.0 afterwards. The figures were not told one by one |
+| 3. Ranked and player boards: WORLDWIDE, FRIENDS, ME | One board opened with all three filters |
+| 3. The empty grade boards: what is drawn, is ME offered | Not opened before the grades were made, so still not known |
+| 4. The pyramid before: which entries are open, their numbers | It opened. The numbers were not told |
+| 5. The line of the grades; did the open pyramid change | 25, 21, 11 and 25, as expected, at the full minute. The game was not signed in at that time, so the second question is open |
+| 6. The pyramid after: grades, pictures, numbers | All four grades as in the table, and the scores on the next update: 10600, 4850, 1650, 17100. The other numbers were not told |
+| 6. The four grade boards: order, pictures, WORLDWIDE, FRIENDS, ME | All four look right, WORLDWIDE and ME. FRIENDS was not tried on them |
+| 7. Play Now: name and number of the mode, lobby, leaving | Mode 12, lobby made, left after 86 seconds, and the session ended. The name on the screen was not told |
+| 8. 1.0 again: level, experience, figures, a board | Build 1.0 in the log, the same experience, and the boards are right. **It offered the tutorial again.** The server had no error, and no call of the game asks about the tutorial. The options save was written anew at that time, so the mark is probably in it, and 1.0 did not take it over from 1.05. That is not proven |
 
 What was not tried:
+
+- The empty grade boards, the pyramid while the grades are made, and FRIENDS on a grade board.
+- Matches of 1.05, which need two consoles. So the results that a real 1.05 sends after a match are still unseen.
