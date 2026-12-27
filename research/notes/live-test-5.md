@@ -2,6 +2,12 @@
 
 **Not run yet.** [Live test 1](live-test-1.md) must have passed. Setting up RPCS3 is explained there and only named here.
 
+**Do not start your real server from this folder until this test is over and you have a backup.** Your real server is the
+one that you start with `serve` and without `--config`. The version in this folder changes the database with all your
+players at its first start, and no server from before version 1.05 can open it after that. This guide never starts it.
+[At the end](#at-the-end) stands how to make the backup. If you have started it already, the
+players are all still there, and this test can be done all the same: it works on a copy.
+
 ## Goal
 
 The server knows version 1.05 of the game now, beside 1.0, and makes the weekly templar grades that only 1.05 has. **No
@@ -64,7 +70,7 @@ The test has a folder of its own, `acb_live_test_5`, beside the folder of the re
 
 - **Every command with `-m acb` in this guide ends with `--config ..\acb_live_test_5\acb.toml`. Never leave that out.**
   Without it `serve` opens your real database and brings it to the new form. A server from before version 1.05 then
-  refuses it for good. The one exception is the `check` in step 3 below, which only looks.
+  refuses it for good. The one exception is `check` in step 3 below and once at the end, which only looks.
 - For the test, invented results are written into the copy, for you too. The tool for that refuses every folder without
   the mark of step 6. **Never copy anything from the test folder back into `data`.**
 
@@ -101,8 +107,11 @@ The test has a folder of its own, `acb_live_test_5`, beside the folder of the re
    Test-Path ..\acb_live_test_5\data\acb.sqlite-wal
    ```
 
-   If the second says `True`, the server was still running or was not stopped with Ctrl-C. Move the test folder away,
-   start your server as you always do, stop it with Ctrl-C, and begin again with step 3.
+   If the first says `False`, the copy is not in its place. Move the test folder away and begin again with step 4.
+
+   If the second says `True`, the server was ended at some time without Ctrl-C. **That does no harm here:** its last
+   changes are in the file `acb.sqlite-wal`, and you have copied that too. Go on, and delete no file in the folder.
+   **Do not start your real server because of it.**
 6. Put the mark into the folder. It is an empty file that says that this folder may be filled with invented results:
 
    ```powershell
@@ -150,12 +159,31 @@ The test has a folder of its own, `acb_live_test_5`, beside the folder of the re
    The grades have to be made before Sunday 19:00 by this PC's clock
    ```
 
-   **Note the time in the last line.** Parts 1 to 6 have to be done by then. If it says `there is no player`, compare the
-   name with this list, and repeat both lines:
+   **Note the time in the last line.** Parts 1 to 6 have to be done by then.
+
+   If a line begins with `error:`, nothing was written:
+
+   | What it says | What to do |
+   |---|---|
+   | `there is no player` | Compare the name with the list that the command below shows, and repeat both lines |
+   | `another program has it open` | The server of the test runs. Stop it with Ctrl-C, and repeat both lines |
+   | `the invented players are there already` | It was done before. If that was in this week, go on with step 10. If not, move the test folder away and begin again with step 4 |
+   | `the grades after last week are made already` | See below |
 
    ```powershell
    .venv\Scripts\python.exe -m acb accounts list --config ..\acb_live_test_5\acb.toml
    ```
+
+   **`the grades after last week are made already`:** your real server had run with version 1.05 before last week was
+   over, and has made them itself. Copying `data` again does not help, as they are in there. If it ran with 1.05
+   for the first time only this week, this does not come. One of these does help:
+
+   - **You have a backup from before then.** Move the test folder away and begin again with step 4. In step 5 put the
+     folder of that backup in the place of the first `data`.
+   - **You have none.** Then test with an empty database. In Explorer delete the folder `data` in `acb_live_test_5`, and
+     only there. Do steps 10 to 16, open multiplayer once with 1.05, quit the game, and stop the server with Ctrl-C.
+     Now your player is there. Do step 9 again, then step 11, and go on with part 1. You begin at level 1, so parts 2,
+     3 and 8 can only compare with that.
 
 10. See whether the server can start:
 
@@ -180,11 +208,18 @@ The test has a folder of its own, `acb_live_test_5`, beside the folder of the re
     ```
 
 13. Open a third one, the **command window**. All other commands of this guide go into it.
-14. **Have version 1.05 in RPCS3.** RPCS3 starts an installed update in place of the disc. In its folder it is
+14. **Make a copy of your saves,** before the game is started with version 1.05. Whether 1.0 can read a save that 1.05
+    has changed is not known.
+    1. Close RPCS3.
+    2. In Explorer open the folder of RPCS3, then `dev_hdd0`, `home`, `00000001`. If you made several users in RPCS3
+       itself, it can be another number. If you gave `dev_hdd0` another place, look there.
+    3. Copy the whole folder `savedata` to a place outside RPCS3, such as the desktop. It has the saves of all games.
+       [At the end](#at-the-end) stands how to put it back.
+15. **Have version 1.05 in RPCS3.** RPCS3 starts an installed update in place of the disc. In its folder it is
     `dev_hdd0\game\BLUS30537`. If you moved that folder away for an earlier test, close RPCS3 and move it back yourself,
     in Explorer. The game list must then show version 01.05 for the game. If it shows 01.00, the update is not installed,
     and this test cannot be done yet.
-15. In RPCS3 check the network settings of [live test 1, step 3](live-test-1.md#3-set-up-rpcs3).
+16. In RPCS3 check the network settings of [live test 1, step 3](live-test-1.md#3-set-up-rpcs3).
 
 **In every part, before RPCS3 or the game in it is started again, copy its log** if something went wrong:
 `log\RPCS3.log` in the folder of RPCS3, into the newest folder in `acb_live_test_5\runs`. A start overwrites it.
@@ -213,7 +248,7 @@ The test has a folder of its own, `acb_live_test_5`, beside the folder of the re
 
 | What you see | What to do and to send |
 |---|---|
-| `build 1.0` in that line | RPCS3 started the disc. Look at step 14 of the preparation |
+| `build 1.0` in that line | RPCS3 started the disc. Look at step 15 of the preparation |
 | An `ERROR` line about a settings archive | Send the line. The rest of the test cannot be done |
 | "The Assassin's Creed: Brotherhood server is not available at this time" | Send the last lines of the log window, without names, and the time |
 | A screen to sign in to a Ubisoft account | Send that it came, and when. Sign in with your account, and go on |
@@ -411,16 +446,48 @@ by chance. If you like, do it two or three times: each new pair of name and numb
 
 **Note:** level, experience, and every figure that differs.
 
+**If 1.0 does not load your save,** or says that it is damaged, note what it says. Then put the copy of your saves back,
+as step 3 [below](#at-the-end) tells, and begin this part again with step 3.
+
 ## At the end
 
 1. Quit the game. Press Ctrl-C in the server's window, wait for `server stopped`, and press Ctrl-C in the log window.
 2. Close RPCS3, and move the folder `BLUS30537` back into `dev_hdd0\game` yourself, if you want to go on with 1.05.
-3. Keep the folder `acb_live_test_5` until we have looked at it together. Then delete it by hand in Explorer: it holds
+3. If you want your old saves back: close RPCS3. In the folder from which you copied `savedata`, rename the present
+   `savedata` to `savedata-test-5`. Copy your copy there, with the name `savedata`. What you played since the copy, in
+   any game, is then only in `savedata-test-5`.
+4. Keep the folder `acb_live_test_5` until we have looked at it together. Then delete it by hand in Explorer: it holds
    online IDs and password hashes. The invented players are only in there.
-4. **Your real server:** think before you start it. Its players in `data` are as they were before the test. If you start
-   the version in this folder without `--config`, it brings them to the new form, and no server from before version 1.05
-   can read them afterwards. [Make a backup](../../docs/running.md#back-up) first. With it you can
-   [go back](../../docs/running.md#go-back-to-the-version-before).
+
+### Before you start your real server again
+
+Its players in `data` are as they were before the test. The first start of the version in this folder brings them to the
+new form, and **no server from before version 1.05 can open the database afterwards**. Only a backup leads back. So make
+one first. If your `acb.toml` names another folder at `data`, take that one in place of `data`:
+
+1. See that no server runs. No line may say that a port `is in use`:
+
+   ```powershell
+   .venv\Scripts\python.exe -m acb check
+   ```
+
+2. Copy the whole folder, under the date and the time:
+
+   ```powershell
+   New-Item -ItemType Directory -Force ..\acb-backups
+   Copy-Item data "..\acb-backups\$(Get-Date -Format yyyy-MM-dd-HHmmss)" -Recurse
+   ```
+
+3. See that the newest copy has the database. It has to say `True`:
+
+   ```powershell
+   $newest = (Get-ChildItem ..\acb-backups -Directory | Sort-Object CreationTime | Select-Object -Last 1).FullName
+   Test-Path "$newest\acb.sqlite"
+   ```
+
+   If there is a file `acb.sqlite-wal` in it too, it belongs to the copy. Keep all files together.
+4. Now you can start the server as you always do. If you ever want the older server again,
+   [go back](../../docs/running.md#go-back-to-the-version-before) with this copy.
 
 ## When something fails
 
