@@ -30,10 +30,8 @@ _NEEDED = (
     _ENGLISH,
     "Games/Common/iconList.xml",
 )
-# The overlay asks for a film beside each picture, and does without. These two pictures of players
-# are in its list, but no copy of them is known.
+# The overlay asks for a film beside each picture, and does without.
 _FILM = ".bik"
-_LOST = ("Games/SC5/profile/SamFisher_s.png", "Games/SKT/profile/Shaun_s.png")
 
 _TYPES = {
     ".xml": "text/xml",
@@ -140,7 +138,7 @@ class ContentFolder:
         except ValueError:
             return Response(400)
         if copy is None or copy.data is None:
-            log_missing_file(name, expected=name.endswith(_FILM) or name in _LOST)
+            log_missing_file(name, expected=name.endswith(_FILM))
             return Response(404)
         content_type = _TYPES.get(os.path.splitext(name)[1].lower(), _OTHER_TYPE)
         return Response(200, copy.data, {"Content-Type": content_type}, held=copy)

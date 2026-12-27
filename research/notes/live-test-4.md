@@ -239,7 +239,7 @@ The shop of this test is **Rewards** in the panel Win. The history is **Units** 
 | The login screen | The game's player has no account. Compare the name in the log window with that in `accounts list`: it must be the same, capitals too. Quit the game, press Ctrl-C in the server's window and in the log window, move the folder `acb_live_test_4` away in Explorer, and begin again with step 6 of the preparation |
 | 0 units, and `player known: False` in the log | Send the text in the brackets of that line |
 | Broken letters | Check the [two settings](#broken-letters), and start the game anew. If they stay broken, go on, and send the version and the renderer |
-| A line with `404` | Send its path. Lines with `.bik`, `SamFisher_s.png` or `Shaun_s.png` are normal |
+| A line with `404` | Send its path. Lines with `.bik` are normal |
 
 ## Part 2: Buy a reward
 
@@ -539,7 +539,7 @@ Never write an online ID here: this file is shared.
 | 2. The same reward again: can it be bought | |
 | 2. Too few units: message, and could you go on | Refused: "Oops! The submitted information was either empty or invalid." |
 | 2. The reward in the game: the outfit, and the sizes of `GetRewards` | The outfit is there. 4 bytes before, 161 after |
-| 3. Quote, icon, names with an accent, date of birth, gender, ticks: saved | All saved. The date of birth is only shown. A last name with a line break at its end was refused, and saved without it. The icon Shaun White has an X in the strip at the top: its small picture is lost |
+| 3. Quote, icon, names with an accent, date of birth, gender, ticks: saved | All saved. The date of birth is only shown. A last name with a line break at its end was refused, and saved without it. The icon Shaun White had an X in the strip at the top: we lacked its small picture. The original was added afterwards, and not looked at in the overlay yet |
 | 3. The same after the restart | Yes |
 | 3. New password: message. New address: message | Both refused, as they should be |
 | 4. The open overlay after the restart: Rewards, Units, buying, leaving | Buying was refused, and nothing was taken |

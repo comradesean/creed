@@ -90,6 +90,3 @@ __pycache__/
 /acb.toml
 /data/
 /runs/
-
-# Files that we made in place of lost ones. NOT original, see the README there.
-/runtime/assets/uplay/replacements-not-original/Games/

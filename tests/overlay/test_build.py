@@ -99,17 +99,14 @@ def test_the_manifest_follows_from_the_archive(built: Path) -> None:
     assert sha1(updated).hexdigest() == "86ca1c3b02fbb81dba9efe7179f78e1e0a6984e3"
 
 
-def test_nothing_is_missing_but_the_two_lost_pictures(built: Path) -> None:
+def test_nothing_is_missing(built: Path) -> None:
     folder = ContentFolder(built)
     catalog = load_catalog(UPLAY / "catalog.json")
     assert folder.missing(pictures(catalog)) == []
     listed = (built / ICONS).read_text(encoding="utf-8")
     icons = re.findall(r'(?:imageUrl|smallUrl)="/([^"]+)"', listed)
     assert len(icons) > 10
-    assert folder.missing(icons) == [
-        "Games/SC5/profile/SamFisher_s.png",
-        "Games/SKT/profile/Shaun_s.png",
-    ]
+    assert folder.missing(icons) == []
 
 
 def test_all_other_files_are_copies(built: Path) -> None:

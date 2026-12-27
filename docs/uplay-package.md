@@ -42,9 +42,10 @@ changed. `python -m acb check` says if the overlay still lacks a file it needs.
   `--replace` makes both ours again.
 - **A link in `content` that leads out of it** stops the command before it writes anything.
 - **`--source FOLDER`** takes Ubisoft's files from another folder than `runtime/assets/uplay/`.
-- **Two small pictures of players are missing**, because no copy of them is known:
-  `Games/SC5/profile/SamFisher_s.png` and `Games/SKT/profile/Shaun_s.png`. If you find them, put them into
-  `runtime/assets/uplay/content/` and run the command again.
+- **Two small pictures of players were missing until 2026-12-26**: `Games/SC5/profile/SamFisher_s.png` and
+  `Games/SKT/profile/Shaun_s.png`. The originals came from Ubisoft's server, which still has them:
+  `http://static8.cdn.ubi.com/u/Uplay/` and the path in `content`. A folder made before that gets them when the
+  command is run again.
 
 The command makes the same package, byte for byte, as the older tools described below, and a test compares
 the hashes. The real overlay has opened with it, with this server in RPCS3 on 2026-12-25 and before that with the Go

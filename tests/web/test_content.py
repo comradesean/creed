@@ -218,19 +218,11 @@ def test_without_its_folder_every_file_is_missing(folder: Path) -> None:
     assert content.answer(WebRequest("GET", BASE + "x", {})).status == 200
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        "Games/ACB/rewards/reward1.bik",
-        "Games/SC5/profile/SamFisher_s.png",
-        "Games/SKT/profile/Shaun_s.png",
-    ],
-)
 def test_what_is_normally_missing_is_no_warning(
-    folder: Path, caplog: pytest.LogCaptureFixture, name: str
+    folder: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     for _ in range(30):
-        assert get(folder, name).status == 404
+        assert get(folder, "Games/ACB/rewards/reward1.bik").status == 404
     assert set(missing_levels(caplog)) == {logging.DEBUG}
     get(folder, "Games/ACB/one.jpg")  # which they do not hide
     assert missing_levels(caplog)[-1] == logging.WARNING
