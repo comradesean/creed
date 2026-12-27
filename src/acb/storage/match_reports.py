@@ -1,5 +1,5 @@
-"""What version 1.05 reports about each public match. By the program, ranked and
-private ones send no report. Nothing in the game reads it back."""
+"""What version 1.05 reports about each public match. Ranked and private ones should send no
+report, which is inferred: see `acb.messages.virgin`. Nothing in the game reads it back."""
 
 import time
 from dataclasses import dataclass

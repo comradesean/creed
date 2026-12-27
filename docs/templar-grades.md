@@ -136,7 +136,8 @@ Nothing was found for these, so they are ours. They are in
 
 **The clock of the server's PC must be right.** If it is ahead of the next update, even for a moment, the server makes the
 grades too early, and for each week that it seems to be ahead it takes a quarter off every score. Results of those weeks
-then count as late. Only a [backup](running.md#back-up) undoes that.
+then count as late. Only a [backup](running.md#back-up) undoes that. Once the clock is right again, the log says so as
+`grades.clock_was_ahead`.
 
 ## What is not known
 

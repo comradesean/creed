@@ -247,6 +247,38 @@ def test_an_unexpected_error_is_not_tried_again_at_each_pass(
 # The start
 
 
+def test_a_clock_that_was_ahead_is_told_at_the_start_and_once_a_week(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.tick(at(MONDAY + 3 * WEEK))
+    world.tick()
+    world.tick()
+    assert not caught(caplog, "grades.clock_was_ahead")
+    world.now = at(MONDAY + WEEK, 12)  # and MONDAY + 2 * WEEK is turned
+    world.updates = world.server()
+    world.updates.catch_up()
+    [event] = caught(caplog, "grades.clock_was_ahead")
+    assert event.fields == {"monday": "2026-11-30"}
+    assert caplog.records[-1].levelno == logging.WARNING
+    for hours in range(12, 8 * 24):
+        world.tick(at(MONDAY + WEEK) + timedelta(hours=hours))
+    # The second is of the week that is turned already.
+    assert len(caught(caplog, "grades.clock_was_ahead")) == 2
+    world.tick(at(MONDAY + 3 * WEEK))
+    assert len(caught(caplog, "grades.clock_was_ahead")) == 2
+
+
+def test_another_weekly_time_is_no_clock_that_was_ahead(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """By the later time the last turn was not due yet."""
+    assert world.tick(at(MONDAY + WEEK, 1)) == MONDAY
+    world.updates = world.server(WeeklyTime.parse("sunday 23:59"))
+    world.updates.catch_up()
+    assert world.tick(at(MONDAY + WEEK, 2)) == MONDAY
+    assert not caught(caplog, "grades.clock_was_ahead")
+
+
 def test_three_weeks_off_make_three_turns(world: World, caplog: pytest.LogCaptureFixture) -> None:
     one = world.play("testplayer1", MONDAY, 1600)
     world.now = at(MONDAY + 3 * WEEK, 5)

@@ -719,6 +719,8 @@ The server stores it, all of one call or nothing:
   After a match that is none of the best three of the week, 1.05 leaves statistic 4 out (branch at `0x273510` in the
   writer). Then the match counts for the week that it comes in, and the score of that week stays.
   Within a week no group's score goes down: a lower one that comes late replaces neither it nor its best matches.
+  A client that finds the same number of an earlier year goes on from those matches, which is the game's own: it stores
+  no year.
   In some years two neighbouring weeks have the same number, a mistake of the game's own function: first those
   of 2029-12-31 and 2030-01-07. The game then does not begin its best three again, so they count in both
   weeks, and a result of the first that comes in the second counts for the second.

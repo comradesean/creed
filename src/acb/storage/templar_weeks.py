@@ -128,7 +128,7 @@ class TemplarWeeks:
             if newest is not None and newest > week:
                 kept = {key: each for key, each in values.items() if key[0] not in _OF_A_WEEK}
             elif newest is not None and newest == monday:
-                kept = self._with_higher_scores(principal, number, values)
+                kept = self._with_higher_scores(principal, number, newest, values)
             else:
                 kept = dict(values)
             if monday is None:
@@ -237,11 +237,14 @@ class TemplarWeeks:
         return None if monday is None else date.fromisoformat(monday)
 
     def _with_higher_scores(
-        self, principal: int, number: int, values: Mapping[tuple[int, int], int]
+        self, principal: int, number: int, monday: date, values: Mapping[tuple[int, int], int]
     ) -> dict[tuple[int, int], int]:
         """The result, with what is stored in the place of each group's best matches that are
         lower. The game builds its next best three on them. If they are of another number, it
-        begins again from 0 in any case, and they are replaced."""
+        begins again from 0 in any case, and they are replaced.
+
+        So are those that are higher than the score kept for this week. They are of the week with
+        the same number in an earlier year, as the game stores no year."""
         kept = dict(values)
         stored = {
             (_BEST_MATCHES, part): value
@@ -253,32 +256,42 @@ class TemplarWeeks:
         }
         if stored.get(_WEEK_NUMBER) != number:
             return kept
-        before, sent = _group_scores(stored), _group_scores(values)
+        kept_scores = self._kept_scores(principal, monday)
+        before = {
+            group: score if score <= kept_scores.get(group, 0) else 0
+            for group, score in _group_scores(stored).items()
+        }
+        sent = _group_scores(values)
         better: dict[tuple[int, int], int] = {}
         for group, parts in _GROUPS.items():
             if before[group] > sent[group]:
                 better |= {
                     (_BEST_MATCHES, part): stored.get((_BEST_MATCHES, part), 0) for part in parts
                 }
-                better[group, _WEEK_SCORE] = before[group]
+                better[group, _WEEK_SCORE] = min(before[group], HIGHEST_VALUE)
         if better:
-            better[ALL_MODES, _WEEK_SCORE] = sum(max(before[each], sent[each]) for each in _GROUPS)
+            total = sum(max(before[each], sent[each]) for each in _GROUPS)
+            better[ALL_MODES, _WEEK_SCORE] = min(total, HIGHEST_VALUE)
         return kept | {key: value for key, value in better.items() if key in kept}
 
     def _higher_scores(
         self, principal: int, monday: date, values: Mapping[tuple[int, int], int]
     ) -> dict[int, int]:
         """By week statistic: of each group the higher of what is kept and sent, and their sum."""
-        kept = dict(
+        kept = self._kept_scores(principal, monday)
+        scores = {
+            group: max(score, kept.get(group, 0)) for group, score in _group_scores(values).items()
+        }
+        return scores | {ALL_MODES: sum(scores.values())}
+
+    def _kept_scores(self, principal: int, monday: date) -> dict[int, int]:
+        """The player's scores of this week, by week statistic."""
+        return dict(
             self._connection.execute(
                 "SELECT statistic, score FROM templar_weeks WHERE principal = ? AND monday = ?",
                 (principal, monday.isoformat()),
             )
         )
-        scores = {
-            group: max(score, kept.get(group, 0)) for group, score in _group_scores(values).items()
-        }
-        return scores | {ALL_MODES: sum(scores.values())}
 
     def _scores(self) -> dict[int, dict[int, int]]:
         """Those above 0 that the last turn wrote, by grade statistic and principal."""

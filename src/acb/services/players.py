@@ -39,14 +39,11 @@ from acb.services.stored_players import (
 )
 from acb.storage import Database, SinglePlayerValue, StorageError, WeekOf
 from acb.storage.statistics import MOST_STATISTICS, is_added
+from acb.storage.templar_weeks import GRADES
 
 _log = EventLog("statistics")
 
 _NEGATIVE = 0x8000_0000  # the top bit of a value
-
-# The templar grades of version 1.05: free for all, co-op, team and all modes. The game only reads
-# them. That a client cannot set them is our own rule: they are the server's to calculate.
-_GRADES = frozenset({3, 13, 23, 33})
 
 # As in the Go server. The game asks for one player, three statistics and 27 parts.
 _MOST_PLAYERS = 64
@@ -298,7 +295,9 @@ def _values(sent: list[SubmittedStatistic], caller: Caller) -> dict[tuple[int, i
     grades, unknown, unexpected, negative = [], [], [], []
     for each in sent:
         for part in each.parts:
-            if each.statistic in _GRADES:
+            # The game only reads the templar grades. That a client cannot set them is our own rule:
+            # they are the server's to calculate.
+            if each.statistic in GRADES:
                 grades.append((each.statistic, part.part))
                 continue
             # Only an INT32 is known to be sent. A 0 for another would erase a total.

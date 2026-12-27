@@ -320,6 +320,39 @@ def test_a_late_match_without_improvement_leaves_the_scores(world: World) -> Non
         assert world.parts(world.one, statistic) == {1: 900, 2: 2, 3: 1}
 
 
+def test_the_kept_scores_stop_at_the_highest_value(world: World) -> None:
+    """Nine matches of the highest that is not negative are more than a value holds."""
+    for group in 2, 12, 22:
+        world.play(world.one, FIRST, *[0x7FFF_FFFF] * 3, group=group)
+    lower = {(4, 1): game_week(FIRST), (4, 2): 5, (2, 1): 5, (32, 1): 5}
+    assert world.store(world.one, lower, noon(FIRST)) is WeekOf.OPEN
+    assert world.parts(world.one, 4)[2] == 0x7FFF_FFFF
+    assert [world.parts(world.one, each)[1] for each in (2, 32)] == [0xFFFF_FFFF] * 2
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        {(2, 1): 0, (2, 2): 1, (32, 1): 0, (32, 2): 1},
+        {(4, 1): game_week(FIRST), (2, 1): 0, (2, 2): 1, (32, 1): 0, (32, 2): 1},
+    ],
+    ids=["without statistic 4", "with 0 points"],
+)
+def test_the_same_week_of_an_earlier_year_is_not_kept(
+    world: World, first: Mapping[tuple[int, int], int]
+) -> None:
+    """The game stores the number of the week and no year."""
+    old = {(4, 1): game_week(FIRST), (4, 2): 9000, (2, 1): 9000, (32, 1): 9000}
+    world.database.statistics.record(world.one, old)
+    world.store(world.one, first, noon(FIRST))
+    new = {(4, 1): game_week(FIRST), (4, 2): 100, (2, 1): 100, (32, 1): 100}
+    assert world.store(world.one, new, noon(FIRST)) is WeekOf.OPEN
+    assert world.parts(world.one, 4)[2] == 100
+    assert [world.parts(world.one, each)[1] for each in (2, 32)] == [100, 100]
+    world.weeks.turn(FIRST)
+    assert world.scores() == world.scores(33) == [100, 0, 0]
+
+
 def test_a_negative_match_counts_as_0(world: World) -> None:
     world.play(world.one, FIRST, 0xFFFF_FFFF, 7, 0x7FFF_FFFF)
     world.weeks.turn(FIRST)

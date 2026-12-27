@@ -49,6 +49,11 @@ class WeeklyTime:
         return moment if moment <= now else moment - _WEEK
 
 
+def _monday_of(moment: datetime) -> date:
+    day = moment.astimezone(UTC).date()
+    return day - timedelta(day.weekday())
+
+
 class GradeUpdates:
     """Turns each week that is over when the set time comes. For the thread of the database.
 
@@ -99,8 +104,9 @@ class GradeUpdates:
 
     def _advance(self) -> None:
         """Turns the oldest week that is due, or finds that none is."""
-        moment = self._at.latest(self._clock())
-        finished = moment.date() - timedelta(moment.weekday()) - _WEEK
+        now = self._clock()
+        moment = self._at.latest(now)
+        finished = _monday_of(moment) - _WEEK
         last = self._weeks.last_turned()
         if last is None:
             self._weeks.begin(finished)
@@ -108,6 +114,15 @@ class GradeUpdates:
             self._turn(last + _WEEK)
             if last + _WEEK < finished:
                 return
+        elif last >= _monday_of(now):  # not `finished`: another weekly time can come later
+            _log.warning(
+                "grades.clock_was_ahead",
+                "the templar grades after the week of {monday} are made already, and that week is "
+                "not over by this PC's clock: the clock is behind now, or was ahead before. No "
+                "grades are made until the date has passed that week. If the clock was ahead, only "
+                "a backup from before that brings the right grades back",
+                monday=last.isoformat(),
+            )
         self._quiet = moment, moment + _WEEK
 
     def _turn(self, monday: date) -> None:
