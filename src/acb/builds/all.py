@@ -18,7 +18,8 @@ def calls_of_any(builds: Iterable[GameBuild]) -> CallSet:
     return CallSet(*dict.fromkeys(call for build in builds for call in build.calls))
 
 
-#: For a client whose version is not known: it has not asked for its settings archive yet.
+#: For a client whose version is not known: it has not asked for its settings archive, and its
+#: player has had no version yet since the server started.
 UNIDENTIFIED: CallSet = calls_of_any(ALL_BUILDS)
 
 

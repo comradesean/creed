@@ -2582,8 +2582,12 @@ the names come from acb-docs. The layout rests on logged bodies; no capture hold
 
 client → server.
 
-Two per session: an opening report with `end` zero and no outcome, and a closing one
+Two per public match: an opening report with `end` zero and no outcome, and a closing one
 with the same `pid` and `session_id`. Nothing in the game reads any of it back.
+
+The game makes them in 0x271030, and only for sessions whose menu says "Everyone" (0x102cd0).
+So ranked and private matches should send none, which is inferred. While a report waits for
+its reply, the next one is skipped (0x271074).
 
 | Field | Type | Meaning | Evidence |
 | --- | --- | --- | --- |
@@ -2592,17 +2596,19 @@ with the same `pid` and `session_id`. Nothing in the game reads any of it back.
 | `begin` | DateTime | confirmed | logged bodies of 01.05, Go server, virgin_bodies.hex |
 | `end` | DateTime | confirmed | logged bodies of 01.05, Go server, virgin_bodies.hex |
 | `host` | Bool | confirmed | logged bodies of 01.05, Go server, virgin_bodies.hex |
-| `has_quit` | Bool | hypothesis | logged bodies of 01.05, Go server, virgin_bodies.hex |
-| `unique_player_max` | I32 | hypothesis | logged bodies of 01.05, Go server, virgin_bodies.hex |
-| `game_mode` | I8 | unknown | logged bodies of 01.05, Go server, virgin_bodies.hex |
-| `platform` | I8 | unknown | logged bodies of 01.05, Go server, virgin_bodies.hex; always 0 |
+| `has_quit` | Bool | confirmed | logged bodies of 01.05, Go server, virgin_bodies.hex; mp 01.05 0x2710f4 |
+| `unique_player_max` | I32 | confirmed | logged bodies of 01.05, Go server, virgin_bodies.hex; counter mp 01.05 0xace864 |
+| `game_mode` | I8 | confirmed | logged bodies of 01.05, Go server, virgin_bodies.hex; mp 01.05 0x107264 |
+| `platform` | I8 | unknown | logged bodies of 01.05, Go server, virgin_bodies.hex; literal 0 at mp 01.05 0x271124 |
 | `score` | I32 | hypothesis | logged bodies of 01.05, Go server, virgin_bodies.hex |
 | `kill_number` | I32 | hypothesis | logged bodies of 01.05, Go server, virgin_bodies.hex |
 
 - `pid`: The caller's own principal.
 - `session_id`: Small numbers, the same from both consoles of a match; reused after a server restart.
-- `has_quit`: Seen on closing reports only.
-- `game_mode`: 2, 7, 8 and 13; with `has_quit` it reads 4 and `unique_player_max` 0, unexplained.
+- `has_quit`: The session ended before this console came to the final scores.
+- `unique_player_max`: How many players were added to the scoreboard, so who comes back may count twice. 0 with `has_quit`, as the scoreboard is empty then.
+- `game_mode`: The number of the mode, as in session attribute 0x6C: 4 is Wanted. With `has_quit` it is 4 in any mode, probably as the first in the list of modes: the game has left the real one by then.
+- `platform`: The program always sends 0.
 - `score`: Neither this nor `kill_number` was checked against a figure seen in game.
 
 Reply: `SendInformationReply`

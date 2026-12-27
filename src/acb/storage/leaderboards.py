@@ -98,7 +98,9 @@ class Leaderboards:
     def board(self, statistic: int, part: int) -> list[Standing]:
         """Everybody with any part of the statistic, best first, and of equals the older player.
 
-        By the position of a templar grade, only those who have a grade."""
+        By the position of a templar grade, the lowest first and only those who have a grade. That
+        the others are left out is our own rule, and so is that equals get ranks of their own: what
+        the original did is not known."""
         shown = board_columns(part)
         # Looking up a few parts of each player is several times faster than reading them all, and
         # materialized, none is looked up twice.

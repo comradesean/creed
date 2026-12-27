@@ -12,7 +12,7 @@ From the game (01.05 multiplayer program, 0x435e10, and its menus):
 
 Reported by players of the time, and not found in the game: `SHARES`.
 
-Our own rules, as nothing was found:
+Our own rules, as nothing was found in the game or from its time:
 
 - In the pyramid is who has a score above 0 after the turn.
 - Players with the same score have the same position, grade and position in the grade.
@@ -92,8 +92,9 @@ class TemplarGrades:
     def turn(self, scores: Mapping[int, int], week: Mapping[int, WeekResult]) -> dict[int, Grade]:
         """The new grades of free for all, co-op or team, from the old scores and the week.
 
-        Who is in neither, or falls to 0, is not in the result. For all modes, `rank` the sums of
-        the three new scores: the quarter is rounded in each group, not in the sum.
+        Who has no score in either is not in the result. Who stops playing stays in it, in the end
+        with 1, as a quarter of 1 is rounded to 0. For all modes, `rank` the sums of the three new
+        scores: the quarter is rounded in each group, not in the sum.
         """
         new = {
             principal: self.next_score(

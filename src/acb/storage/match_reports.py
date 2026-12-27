@@ -1,11 +1,13 @@
-"""What version 1.05 reports about each match. Nothing in the game reads it back."""
+"""What version 1.05 reports about each public match. By the program, ranked and
+private ones send no report. Nothing in the game reads it back."""
 
 import time
 from dataclasses import dataclass
 
 from acb.storage.connection import Connection
 
-# Who quits sends 4 and 0 in place of the mode and the players, so these stay as the match began.
+# Who quits sends 0 players and the mode 4, which is Wanted, whatever was played: the game has left
+# the match by then. So these two stay as the match began.
 _RECORD = """INSERT INTO match_reports (principal, session, "begin", "end", host, has_quit,
         unique_player_max, game_mode, platform, score, kill_number, updated)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -44,7 +46,7 @@ class MatchReport:
     has_quit: bool
     unique_player_max: int
     game_mode: int
-    platform: int
+    platform: int  # always 0
     score: int
     kill_number: int
 
