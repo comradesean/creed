@@ -1,9 +1,9 @@
 # The settings of 1.05
 
 **Open:** the Python server serves version 1.05, with the first of the two archives below, but the real game with
-version 1.05 has not been tried with it: [live test 5](../../research/notes/live-test-5.md) is the guide. The Go server served both, and the real game has used the first. A client that asks for the second
-is refused, and the log says so as `settings.archive_missing`. A match of 1.05, an invitation and its match report need
-two consoles, and have no guide yet.
+version 1.05 has not been tried with it: [live test 5](../../research/notes/live-test-5.md) is the guide. The Go server
+served both, and the real game has used the first. A client that asks for the second is refused, and the log says so as
+`settings.archive_missing`. A match of 1.05, an invitation and its match report need two consoles, and have no guide yet.
 
 - `runtime/assets/gamesettings/gamesettings_C60257_D50041_S6155/` is the tree of the **PS3 01.05**: the 28 documents of
   the **PC v1.05** archive, decoded, less two. Its name is the one that client announced on first contact (2026-08-24):

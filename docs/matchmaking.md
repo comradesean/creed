@@ -339,8 +339,8 @@ passes it on, but does not compare it, as that would hide lobbies.
 parser the disc build does not have: the strings `SearchParams`, `LevelRangeMinus` and `UseNat`
 appear nowhere in the disc executable in any encoding. So 01.05 reads the `<SearchParams>` block out
 of the settings archive and walks one rung per `<step>` — four of them — while the disc build cannot
-read it, leaves its rung plan empty, and falls back to the compiled-in six-pass counter ladder. Both
-builds are served the same archive; only one can use it.
+read it, leaves its rung plan empty, and falls back to the compiled-in six-pass counter ladder. Each
+build is served an archive of its own. Both have the block, and only the update can use it.
 
 That also explains the band sequence. Step 2 carries `LevelRangeMinus="-1"` and
 `LevelRangePlus="+1"`, so its bounds are `band − (−1)` and `band + 1`: the band *above*, exactly, not

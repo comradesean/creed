@@ -25,11 +25,10 @@ knows each by the settings that it asks for.
   their rules are our own, as nobody knows the original ones.
 
 **The real 1.05 has not been tried with this server yet**, only simulated players of it. [Live
-test 5](research/notes/live-test-5.md) is the guide for that. The versions in between, such as 1.01, and those for the PC and
-the Xbox 360 are not supported in multiplayer.
+test 5](research/notes/live-test-5.md) is the guide for that. The versions in between, such as 1.01,
+and those for the PC and the Xbox 360 are not supported in multiplayer.
 
 ## What was shown
-
 
 | What | Shown by |
 |---|---|
@@ -138,9 +137,9 @@ These need a file of yours. Put its name in the place of the word in capitals:
 .venv\Scripts\python -m acb import-go FILE   # makes the database from the Go server's, runtime\data\acbserver.sqlite
 ```
 
-**Players and accounts.** `accounts` also sets a new password and lets a player with a changed online ID in, and
-`grant` gives extras, Uplay units and rewards. Both work while the server runs. `import-go` moves everybody over from
-the Go server.
+**Players and accounts.** `accounts` also sets a new password and lets a player with a changed online
+ID in, and `grant` gives extras, Uplay units and rewards. Both work while the server runs. `import-go`
+moves everybody over from the Go server.
 [Players and accounts](docs/players-and-accounts.md) is the guide.
 
 **The log.** The server says what it does in named events, in its window and in a file.
@@ -175,9 +174,9 @@ disassembler:
 .venv\Scripts\python -m acb --help
 ```
 
-The tests take one to two minutes, and about 10 without `-n auto`. Those that replay recorded traffic read it
-from `ref/captures` and `runtime/logs`, or from the folders that `ACB_CAPTURES` and `ACB_LOGS` name, and are
-skipped without it.
+The tests take one to two minutes, and about 10 without `-n auto`. Those that replay recorded traffic
+read it from `ref/captures` and `runtime/logs`, or from the folders that `ACB_CAPTURES` and `ACB_LOGS`
+name, and are skipped without it.
 Captures and logs hold names, tickets and passwords: keep them private.
 
 [`CONVENTIONS.md`](CONVENTIONS.md) has the rules for the code,
