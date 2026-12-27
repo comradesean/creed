@@ -15,6 +15,7 @@ from acb.messages.game_info import (
 from acb.messages.persistent_store import GetItem, GetItemReply
 from acb.services.caller import Caller
 from acb.services.dispatcher import ACCESS_DENIED, CallRefused, Service, handles
+from acb.services.last_builds import LastBuilds
 
 _log = EventLog("player")
 
@@ -22,8 +23,11 @@ _MOST_LOGGED = 100  # characters of a file name, which a client can make as long
 
 
 class SettingsService(Service):
-    def __init__(self, archives: Mapping[str, bytes]) -> None:
+    """`last_builds` is the one that the `SecureService` has, too."""
+
+    def __init__(self, archives: Mapping[str, bytes], last_builds: LastBuilds) -> None:
         self._archives = {name.lower(): contents for name, contents in archives.items()}
+        self._last_builds = last_builds
 
     @handles(GetFileListOnGameStorage)
     def file_list(
@@ -62,7 +66,9 @@ class SettingsService(Service):
                 length=len(name),
             )
             return None
-        caller.session.build = build_for_archive(name)
+        build = caller.session.build = build_for_archive(name)
+        if build is not None and caller.player is not None:
+            self._last_builds.remember(caller.player.principal, build)
         contents = self._archives.get(name.lower())
         if contents is None:
             _log.error(

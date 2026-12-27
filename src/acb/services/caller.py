@@ -15,7 +15,9 @@ _LONGEST_NAME = 16  # an online ID, as a `SceNpId` holds it
 class Session:
     """What the connections of one address on the secure port share."""
 
-    build: GameBuild | None = None  # until the settings archive is asked for
+    #: From the settings archive that was asked for. Before that it is the one that the player had
+    #: last (`LastBuilds`), or None.
+    build: GameBuild | None = None
 
 
 def _no_connection(request: ServerRequest) -> bool:

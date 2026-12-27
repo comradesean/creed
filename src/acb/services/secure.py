@@ -19,6 +19,7 @@ from acb.services.dispatcher import (
     Service,
     handles,
 )
+from acb.services.last_builds import LastBuilds
 from acb.services.own_urls import OwnUrls
 from acb.services.storage_failures import StorageFailures
 from acb.storage import Players, StorageError
@@ -63,6 +64,8 @@ class SecureService(Service):
 
     Under `Trust.ENFORCE` only who proves a name with a PSN ticket is registered. Otherwise
     everybody is, and what is wrong with a ticket is only logged.
+
+    `last_builds` is the one that the `SettingsService` has, too.
     """
 
     def __init__(
@@ -72,12 +75,14 @@ class SecureService(Service):
         matchmaking: Matchmaking,
         correct_port: Callable[[Url], Url],
         failures: StorageFailures,
+        last_builds: LastBuilds,
     ) -> None:
         self._checker = checker
         self._players = players
         self._matchmaking = matchmaking
         self._correct_port = correct_port
         self._failures = failures
+        self._last_builds = last_builds
         self._own_urls = OwnUrls()
         # Each address has its own count, so that a flood does not hide why somebody else was
         # refused.
@@ -256,8 +261,9 @@ class SecureService(Service):
                 log()
         if refused:
             raise CallRefused(ACCESS_DENIED, logged=logged, reason=too_much)
-        # The address may have started another version of the game.
-        caller.session.build = None
+        # The address may have started another version of the game. The settings archive tells it,
+        # and until a game asks for that, if it does, the last one of this player counts.
+        caller.session.build = self._last_builds.of(caller.principal)
         # Never 0: it becomes the client's RVCID, and at 0 it does not attempt NAT traversal.
         connection_id = 1 + secrets.randbelow(0xFFFFFFFF)
         urls = self._own_urls.of(request.urls, caller, type(request).__name__)

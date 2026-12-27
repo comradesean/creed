@@ -67,7 +67,7 @@ class Console:
 
     def register(self, *urls: Url) -> None:
         self.ask(Register(urls=list(urls)), RegisterReply)
-        # The registration forgets it, and the download of the settings archive tells it again.
+        # As if it asked for its settings archive, which tells the version.
         self.caller.session.build = v1_00.BUILD
 
     def envelope(self, request: Request) -> ReplyEnvelope | ErrorEnvelope:

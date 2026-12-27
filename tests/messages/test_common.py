@@ -52,6 +52,6 @@ def test_a_shared_record_has_the_layout_of_the_description(record: Record, data:
 
 
 def test_values_outside_the_vocabulary_survive() -> None:
-    data = _hex("72000000 02000000")  # sent by 1.05, and no attribute we know
-    assert 0x72 not in set(SessionAttribute)
+    data = _hex("73000000 02000000")  # no attribute we know
+    assert 0x73 not in set(SessionAttribute)
     assert SessionProperty.decode(data).encode() == data

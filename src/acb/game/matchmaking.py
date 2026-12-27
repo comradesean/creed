@@ -13,9 +13,16 @@ from acb.messages.common import SessionAttribute, SessionProperty
 _PRIVATE = 2  # of SessionAttribute.SESSION_TYPE
 _MOST_RESULTS = 100
 
-#: Not compared. Whether they describe the player or the sessions it wants is not settled
-#: (docs/services.md), so a search may find more than it asked for.
-_IGNORED = frozenset({SessionAttribute.LEVEL_BAND_MINIMUM, SessionAttribute.LEVEL_BAND_MAXIMUM})
+#: Not compared, so a search may find more than it asked for. Whether the level bands describe the
+#: player or the sessions it wants is not settled (docs/services.md). The kind of NAT has other
+#: numbers in a search than on a session, and to compare them would hide lobbies.
+_IGNORED = frozenset(
+    {
+        SessionAttribute.LEVEL_BAND_MINIMUM,
+        SessionAttribute.LEVEL_BAND_MAXIMUM,
+        SessionAttribute.NAT_TYPE,
+    }
+)
 
 
 class Matchmaking:

@@ -2523,6 +2523,7 @@ The `id` of a `SessionProperty`. A search never carries the slot counts or `LEVE
 | 110 | `SESSION_TYPE` | 0 ranked, 1 public, 2 private |
 | 111 | `SESSION_FLAGS` | A byte of host flags; bit 0 is unexplained (0x13a3b68). The server must echo what the host last sent; absent, it reads as 0. |
 | 112 | `DLC_SELECTION` | The downloadable content that the player chose in the menu (mp 01.05 0x4d179c), 0 for none. 1.0 sends 0. |
+| 114 | `NAT_TYPE` | The kind of NAT; what it is for is a hypothesis. Only 1.05 has it. A session had 0, 1 or 2 in the logs, from a byte of its task (mp 01.05 0x15da8c). A search sends 2 if that byte is 2, and 1 if it is 3 (0x15e1b4). |
 
 ### ParticipationPolicy
 

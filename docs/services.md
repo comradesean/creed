@@ -892,8 +892,9 @@ helper at `0x15bd208` and reading back the identifier each passes.
 1 on a private session, 0 on any other. An earlier text here said that it does not exist and that
 there is no privacy flag; that is refuted, although the write site was not found
 ([port note](../research/notes/2026-12-24-message-port.md), "Settled by the captures"). `0x62` ("currently occupied slots") and `0x72` ("NAT
-type"), also from the PC community server's list, have no write site in the disc build; 01.05 sends
-`0x72` with the value 2, purpose unknown.
+type"), also from the PC community server's list, have no write site in the disc build; 01.05 has
+`0x72` in searches and on sessions, and this server does not compare it
+([matchmaking](matchmaking.md#two-clients-two-ladders)).
 
 **Privacy is the slot split too.** A private session puts its capacity in the
 private pool (4) and leaves the public one (3) at zero. The client's own writer has three branches,

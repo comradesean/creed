@@ -17,6 +17,7 @@ from acb.services.challenges import ChallengesService, MatchReportsService
 from acb.services.contacts import ContactsService
 from acb.services.dispatcher import CallRefused, Dispatcher, Outcome, Service, handles
 from acb.services.game_session import GameSessionService
+from acb.services.last_builds import LastBuilds
 from acb.services.later import Later, WorkThread
 from acb.services.leaderboards import LeaderboardsService
 from acb.services.lobby import LobbyService
@@ -81,11 +82,12 @@ def game_services(
     `failures` is the one that the `Dispatcher` has, too.
     """
     new_accounts = NewAccounts()
+    last_builds = LastBuilds()
     correct_port = port_correction(remap_peer_port)
     return [
         AuthenticationService(database.players, secure_server, issue_ticket, starting_xp, failures),
-        SecureService(checker, database.players, matchmaking, correct_port, failures),
-        SettingsService(archives),
+        SecureService(checker, database.players, matchmaking, correct_port, failures, last_builds),
+        SettingsService(archives, last_builds),
         AccountService(
             database,
             privacy,

@@ -320,11 +320,18 @@ Queries split into two families that never mix, and the split is by client build
 **The server keeps them apart** by the version that the settings archive of each client tells. `0x70`
 does not: it is the downloadable content that the player chose. 01.05 read 4 in the logs, but without
 any such content it should send 0, as the disc build does (inferred from the program, not seen).
+A console that registers and asks for no archive counts as the version that its player had last since the
+server started. That is a rule of this server. By the program, a game started by an accepted invitation
+does so; it was not seen.
+
+`0x72` appears to be the kind of NAT (a hypothesis). A search sends 1 or 2 (`0x15e1b4`), while the sessions
+in the logs had 0, 1 or 2 (`0x15da8c`), and the two are not on the same scale. The server stores it and
+passes it on, but does not compare it, as that would hide lobbies.
 
 | | 1.0 (disc) | 01.05 (update) |
 |---|---|---|
 | Country `0x68` | present, dropped at pass 0 | **never present** |
-| `0x72` | absent | present, value 2, never dropped |
+| `0x72` | absent | present, value 2 in the logs, never dropped. This server does not compare it |
 | Rungs per burst | 6 | 4 |
 | Level band sequence | own → own ± 1 → full → full | own (`4/4`) → **`5/5`** → full (`0/6`) → full |
 

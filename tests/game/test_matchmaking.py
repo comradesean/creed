@@ -4,13 +4,14 @@ from dataclasses import replace
 
 import pytest
 
-from acb.builds import GameBuild, v1_00
+from acb.builds import GameBuild, v1_00, v1_05
 from acb.game import Departure, GameSession, Matchmaking, OnlinePlayer
 from acb.messages import Moment, Url
 from acb.messages.common import SessionKey, SessionProperty
 
 HOST, GUEST, SEEKER = 65536, 65537, 65538
 V1 = v1_00.BUILD
+V1_05 = v1_05.BUILD
 OTHER = replace(V1, name="other")
 
 #: Both from capture 20260823-045319-rdv, a public match of mode 4.
@@ -41,6 +42,9 @@ CAPTURED_SEARCH = {
     0x6A: 0,
     0x70: 0,
 }
+#: What 1.05 has besides or instead, by the logs of the old server: a search names no country, and
+#: both have 0x72.
+OF_1_05 = {0x70: 4, 0x72: 2}
 NOTHING = Departure(ended=[], left=[])
 
 
@@ -124,6 +128,40 @@ def test_builds_do_not_mix(lobby: Lobby, ours: GameBuild | None, theirs: GameBui
     assert lobby.search(build=ours) == []
 
 
+@pytest.mark.parametrize("content", [0, 4])
+@pytest.mark.parametrize(("ours", "theirs"), [(V1, V1_05), (V1_05, V1)])
+def test_equal_properties_do_not_mix_1_0_and_1_05(
+    lobby: Lobby, ours: GameBuild, theirs: GameBuild, content: int
+) -> None:
+    """1.05 without any downloadable content sends 0, as 1.0 does."""
+    session = lobby.create({0x70: content}, build=theirs)
+    assert lobby.search({0x70: content}, build=ours) == []
+    assert lobby.search({0x70: content}, build=theirs) == [session]
+
+
+@pytest.mark.parametrize("hosts", [0, 1, 2, 3])
+@pytest.mark.parametrize("wanted", [1, 2])
+def test_the_kind_of_nat_hides_nothing(lobby: Lobby, hosts: int, wanted: int) -> None:
+    session = lobby.create(OF_1_05 | {0x72: hosts}, build=V1_05)
+    found = lobby.search(OF_1_05 | {0x72: wanted}, build=V1_05, without=0x68)
+    assert found == [session]
+    told = {each.id: each.value for each in session.result().properties}
+    assert told[0x72] == hosts
+
+
+@pytest.mark.parametrize(("hosts", "wanted"), [(0, 4), (4, 0), (1, 4)])
+def test_other_downloadable_content_is_not_found(lobby: Lobby, hosts: int, wanted: int) -> None:
+    """Its maps could not be loaded."""
+    lobby.create(OF_1_05 | {0x70: hosts}, build=V1_05)
+    assert lobby.search(OF_1_05 | {0x70: wanted}, build=V1_05, without=0x68) == []
+
+
+@pytest.mark.parametrize("country", [0, 17, 99])
+def test_a_search_without_a_country_finds_every_country(lobby: Lobby, country: int) -> None:
+    session = lobby.create(OF_1_05 | {0x68: country}, build=V1_05)
+    assert lobby.search(OF_1_05, build=V1_05, without=0x68) == [session]
+
+
 def test_nobody_finds_a_session_they_are_in(lobby: Lobby) -> None:
     session = lobby.create()
     assert lobby.search(caller=HOST) == []  # it hosts it, and has not added itself
@@ -193,7 +231,7 @@ def test_what_differs_is_not_found(lobby: Lobby, number: int) -> None:
     assert lobby.search(without=number) == [session]
 
 
-@pytest.mark.parametrize("number", [0x64, 0x68, 0x70, 0x72])
+@pytest.mark.parametrize("number", [0x64, 0x68, 0x70, 0x73])
 def test_what_the_session_does_not_have_is_not_compared(lobby: Lobby, number: int) -> None:
     session = lobby.create()
     session.properties.pop(number, None)

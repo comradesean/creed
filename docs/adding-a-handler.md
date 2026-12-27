@@ -106,8 +106,9 @@ sign-in and the registration.
 
 `Caller` ([`caller.py`](../src/acb/services/caller.py)) is the connection. `caller.principal` is 0 and
 `caller.name` is empty until the player has signed in, and `caller.player` is `None` until the console has
-registered on the secure port. Check before you use them. `caller.session.build` is the version of the game,
-and `None` until the settings archive was asked for. Players of two versions must not be told of
+registered on the secure port. Check before you use them. `caller.session.build` is the version of the game.
+The settings archive that the game asks for tells it. Before that it is the version that the player had last
+since the server started, or `None`. Players of two versions must not be told of
 each other's sessions.
 
 ## Logging

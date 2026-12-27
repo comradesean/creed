@@ -44,6 +44,10 @@ class SessionAttribute(IntEnum):
     #: The downloadable content that the player chose in the menu (mp 01.05 0x4d179c), 0 for none.
     #: 1.0 sends 0.
     DLC_SELECTION = 0x70
+    #: The kind of NAT; what it is for is a hypothesis. Only 1.05 has it. A session had 0, 1 or 2 in
+    #: the logs, from a byte of its task (mp 01.05 0x15da8c). A search sends 2 if that byte is 2,
+    #: and 1 if it is 3 (0x15e1b4).
+    NAT_TYPE = 0x72
 
 
 class ParticipationPolicy(IntEnum):
