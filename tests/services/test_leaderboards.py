@@ -63,14 +63,15 @@ def by_range(lobby: Lobby, first: int, count: int, part: int = 2, statistic: int
     return reply.rows, reply.board_total
 
 
-def for_player(lobby: Lobby, name: str, count: int, part: int = 2) -> Answer:
-    request = ReadLeaderboardForPlayer(board=board(part), player_name=name, count=count)
+def for_player(lobby: Lobby, name: str, count: int, part: int = 2, statistic: int = 11) -> Answer:
+    asked = board(part, statistic)
+    request = ReadLeaderboardForPlayer(board=asked, player_name=name, count=count)
     reply = lobby.host.ask(request, ReadLeaderboardForPlayerReply)
     return reply.rows, reply.board_total
 
 
-def by_names(lobby: Lobby, *names: str) -> Answer:
-    request = ReadLeaderboardByNames(queries=[board()], names=list(names))
+def by_names(lobby: Lobby, *names: str, part: int = 2, statistic: int = 11) -> Answer:
+    request = ReadLeaderboardByNames(queries=[board(part, statistic)], names=list(names))
     reply = lobby.host.ask(request, ReadLeaderboardByNamesReply)
     return reply.rows, reply.board_total
 
@@ -145,7 +146,7 @@ def test_what_else_is_in_a_row(lobby: Lobby) -> None:
 
 @pytest.mark.parametrize(("statistic", "policy"), [(1, 0), (3, 2), (11, 2)])
 def test_the_policy_is_that_of_the_statistic(lobby: Lobby, statistic: int, policy: int) -> None:
-    record(lobby, "testplayer1", {1: 5}, statistic)
+    record(lobby, "testplayer1", {1: 5, 2: 1}, statistic)
     [row] = by_range(lobby, 1, 20, 1, statistic)[0]
     assert {part.write_policy for part in row.statistics[0].parts} == {policy}
 
@@ -308,6 +309,73 @@ def test_no_query_gets_no_row(lobby: Lobby) -> None:
     fill(lobby, 1)
     request = ReadLeaderboardByNames(queries=[], names=["testplayer1"])
     assert lobby.host.ask(request, ReadLeaderboardByNamesReply) == ReadLeaderboardByNamesReply()
+
+
+# The templar grades
+
+
+def grade(lobby: Lobby, number: int, position: int) -> None:
+    parts = {1: position, 2: 1 + position, 6: 1000 - position, 7: 5}
+    record(lobby, f"testplayer{number}", parts, statistic=3)
+
+
+def grade_three(lobby: Lobby) -> None:
+    """testplayer3 leads, the other two share position 2, and testplayer4 lost the grade."""
+    for number, position in (1, 2), (2, 2), (3, 1):
+        grade(lobby, number, position)
+    record(lobby, "testplayer4", dict.fromkeys(range(1, 9), 0), statistic=3)
+
+
+def test_a_range_of_a_grade_board(lobby: Lobby) -> None:
+    grade_three(lobby)
+    rows, total = by_range(lobby, 1, 20, 1, 3)
+    assert names(rows) == ["testplayer3", "testplayer1", "testplayer2"]
+    # The rank is that of the row, also where two have the same position.
+    assert (ranks(rows), total) == ([1, 2, 3], 3)
+    assert [values(row) for row in rows] == [
+        {1: 1, 6: 999, 2: 2, 7: 5},
+        {1: 2, 6: 998, 2: 3, 7: 5},
+        {1: 2, 6: 998, 2: 3, 7: 5},
+    ]
+
+
+def test_friends_on_a_grade_board(lobby: Lobby) -> None:
+    grade_three(lobby)
+    asked = ("testplayer2", "testplayer3", "testplayer4", "testplayer9")
+    rows, total = by_names(lobby, *asked, part=1, statistic=3)
+    assert (names(rows), ranks(rows), total) == (["testplayer3", "testplayer2"], [1, 2], 10)
+    assert values(rows[1])[1] == 2
+    assert by_names(lobby, "testplayer4", part=1, statistic=3) == ([], 0)
+
+
+def test_me_with_a_grade(lobby: Lobby) -> None:
+    grade_three(lobby)
+    [own], total = for_player(lobby, "testplayer2", 1, 1, 3)
+    assert (own.player_name, ranks([own]), total) == ("testplayer2", [3], 3)
+    rows, total = for_player(lobby, "testplayer2", 30, 1, 3)
+    assert names(rows) == ["testplayer3", "testplayer1", "testplayer2", *[""] * 7]
+    assert (ranks(rows), total) == (list(range(1, 11)), 10)
+    assert [values(row) for row in rows[3:]] == [{1: 0, 6: 0, 2: 0, 7: 0}] * 7
+
+
+@pytest.mark.parametrize("player", ["testplayer4", "testplayer9"])
+def test_me_without_a_grade(lobby: Lobby, player: str) -> None:
+    grade_three(lobby)
+    assert for_player(lobby, player, 1, 1, 3) == ([], 3)
+    rows, total = for_player(lobby, player, 30, 1, 3)
+    assert names(rows) == ["testplayer3", "testplayer1", "testplayer2", player, *[""] * 6]
+    assert (ranks(rows), total) == (list(range(1, 11)), 10)
+    assert values(rows[3]) == {1: 0, 6: 0, 2: 0, 7: 0}
+
+
+def test_a_grade_board_without_a_grade_is_empty(lobby: Lobby) -> None:
+    record(lobby, "testplayer1", dict.fromkeys(range(1, 9), 0), statistic=3)
+    assert by_range(lobby, 1, 20, 1, 3) == ([], 0)
+    assert for_player(lobby, "testplayer1", 1, 1, 3) == ([], 0)
+    assert by_names(lobby, "testplayer1", part=1, statistic=3) == ([], 0)
+    rows, total = for_player(lobby, "testplayer1", 30, 1, 3)
+    assert (names(rows), total) == (["testplayer1", *[""] * 9], 10)
+    assert ranks(rows) == list(range(1, 11))
 
 
 # An error makes the game say that the server is not available

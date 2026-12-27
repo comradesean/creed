@@ -31,8 +31,8 @@ _WEEK_NUMBER = (_BEST_MATCHES, 1)
 
 # The parts of statistic 4 that make the score of each group's week.
 _GROUPS = {FREE_FOR_ALL: (2, 3, 4), CO_OP: (5, 6, 7), TEAM: (8, 9, 10)}
-# The statistic of the week by that of the grade.
-_WEEKS = {3: FREE_FOR_ALL, 13: CO_OP, 23: TEAM, 33: ALL_MODES}
+#: The statistic of the week by that of the grade.
+GRADES = {3: FREE_FOR_ALL, 13: CO_OP, 23: TEAM, 33: ALL_MODES}
 _OF_A_WEEK = {_BEST_MATCHES, *WEEKS}
 
 _WEEK_SCORE = 1  # parts of a week's statistic
@@ -195,7 +195,7 @@ class TemplarWeeks:
             scores = self._scores()
             grades = self._rules.turn(scores, self._week(monday))
             rows = []
-            for statistic in _WEEKS:
+            for statistic in GRADES:
                 new = grades.get(statistic, {})
                 gone = dict.fromkeys(scores[statistic].keys() - new.keys(), _NO_GRADE)
                 rows += [
@@ -211,7 +211,7 @@ class TemplarWeeks:
                 (monday.isoformat(),),
             )
             self._mark(monday, now)
-        return {statistic: len(grades.get(statistic, {})) for statistic in _WEEKS}
+        return {statistic: len(grades.get(statistic, {})) for statistic in GRADES}
 
     def _mark(self, monday: date, now: int) -> None:
         self._connection.execute(
@@ -282,7 +282,7 @@ class TemplarWeeks:
 
     def _scores(self) -> dict[int, dict[int, int]]:
         """Those above 0 that the last turn wrote, by grade statistic and principal."""
-        found: dict[int, dict[int, int]] = {statistic: {} for statistic in _WEEKS}
+        found: dict[int, dict[int, int]] = {statistic: {} for statistic in GRADES}
         for statistic, scores in found.items():
             # CROSS: from the players to their scores. The other way it goes through everything.
             scores.update(

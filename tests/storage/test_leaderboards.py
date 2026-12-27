@@ -109,6 +109,57 @@ def test_a_board_of_a_closed_database_is_an_error(database: Database) -> None:
         database.leaderboards.board(11, 2)
 
 
+# The templar grades
+
+
+GRADE_BOARDS = [3, 13, 23, 33]
+
+
+@pytest.mark.parametrize("statistic", GRADE_BOARDS)
+def test_the_lowest_position_leads_a_grade_board(database: Database, statistic: int) -> None:
+    for number, position in enumerate([4, 1, 2, 10, 2], 1):
+        record(database, number, {1: position, 2: 3}, statistic)
+    assert ranked(database, 1, statistic) == [
+        ("testplayer2", 1, 1),
+        ("testplayer3", 2, 2),
+        ("testplayer5", 3, 2),
+        ("testplayer1", 4, 4),
+        ("testplayer4", 5, 10),
+    ]
+
+
+def test_a_standing_with_a_grade_has_the_columns_of_the_board(database: Database) -> None:
+    parts = {1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 600, 7: 7, 8: 8}
+    principal = record(database, 1, parts, statistic=3)
+    assert database.leaderboards.board(3, 1) == [
+        Standing(principal, "testplayer1", 1, {1: 1, 6: 600, 2: 2, 7: 7})
+    ]
+
+
+@pytest.mark.parametrize("statistic", GRADE_BOARDS)
+def test_who_has_no_grade_is_not_on_a_grade_board(database: Database, statistic: int) -> None:
+    record(database, 1, dict.fromkeys(range(1, 9), 0), statistic)  # had one before
+    record(database, 2, {1: 1, 6: 900}, statistic)
+    record(database, 3, {1: 1, 2: 1}, statistic + 1)
+    assert database.leaderboards.board(statistic, 1) == []
+    record(database, 4, {1: 7, 2: 10}, statistic)
+    assert ranked(database, 1, statistic) == [("testplayer4", 1, 7)]
+
+
+@pytest.mark.parametrize(("statistic", "part"), [(3, 6), (33, 2), (11, 1), (1, 1), (2, 1)])
+def test_only_the_positions_of_grades_are_ranked_upwards(
+    database: Database, statistic: int, part: int
+) -> None:
+    record(database, 1, {part: 5}, statistic)
+    record(database, 2, {part: 9, 1: 9}, statistic)
+    record(database, 3, {8: 1}, statistic)
+    assert ranked(database, part, statistic) == [
+        ("testplayer2", 1, 9),
+        ("testplayer1", 2, 5),
+        ("testplayer3", 3, 0),
+    ]
+
+
 # The single-player challenges
 
 

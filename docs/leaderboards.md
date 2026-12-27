@@ -212,8 +212,8 @@ Two consequences for a server:
 
 - **Every row must carry every column its board fetches**, not just the ranked part. The ranked
   part is one of the columns everywhere except the templar boards, which rank by part 1 and fetch
-  6, 2 and 7 — parts 6 and 7 are never submitted by any client, so they must be served as zero,
-  not omitted. "Send what the player has recorded" is not enough.
+  6, 2 and 7. No client submits parts 6 and 7: the server makes them with the grades, and where it
+  has none they must be served as zero, not omitted. "Send what the player has recorded" is not enough.
 - The mapper is keyed by board index, which the request does not carry — but every board's ranked
   part is distinct, and both menus use the same parts (only the statistic differs), so a server
   can key the column set on the requested part. `_COLUMNS` in
@@ -447,7 +447,8 @@ board ranks players by one statistic part, and the parts are ones this server al
 Read that way, the queue function's "rewrite" at update `0x255838` stops being a special case: the
 templar entry has four children of its own, and choosing one selects a different **statistic** —
 3, 13, 23, 33, spaced by ten, one per mode class — rather than a different part of the ranked one.
-Part 1 is that statistic's primary value, the way statistic 1 part 1 is Experience.
+Part 1 is the player's position in the pyramid of those modes, so here the lowest value leads: see
+[The boards of the templar grades](#the-boards-of-the-templar-grades).
 
 **The same seven boards appear under every filter**, in the same order: RANKED FRIENDS offers what
 RANKED WORLDWIDE does, and PLAYER LEADERBOARDS offers the same list without the TEMPLAR GRADE
@@ -479,13 +480,45 @@ the two menus.
 **TEMPLAR GRADE PYRAMID asks this server for nothing.** Its FREE FOR ALL and ALL MODES views were
 opened on 2026-08-24 and produced **no RMC traffic of any kind** — not on `0x6C`, not on `0x70`, not
 on anything: the last call of the session was the news poll that followed the previous menu, over a
-minute earlier. The screen is drawn from what the client already holds, so a server has nothing to
-implement for it. `TaskRDV_GetRankingMetasession` was the standing lead and is refuted for this
+minute earlier. `TaskRDV_GetRankingMetasession` was the standing lead and is refuted for this
 screen.
+
+That does not mean that a server has nothing to do for it, as this section once said. The screen is drawn
+from what the client already holds, and that is what `ReadPlayerStats` told it of statistics 3, 13, 23
+and 33: the position, the grade and the score (mp 01.05, profile reader `0x25ce6c`, page `0x435e10`). The client
+calculates no grade. So the server has to make the grades each week and send them with the other
+statistics: see [services.md](services.md).
 
 Two limits on that: only the unlocked views were opened, since the grades the player has not earned
 are locked, and this was one session on a client that had already submitted stats — a first-run
 client with nothing cached was not tried.
+
+## The boards of the templar grades
+
+The four boards under TEMPLAR GRADE LEADERBOARD are ranked by part 1 of statistics 3, 13, 23 and 33. The server
+writes these statistics itself when it makes the grades of a week. Version 1.05 shows of each row:
+
+| On the screen | From |
+|---|---|
+| the rank | the rank of the row in the reply (`0x140a9d4`), not part 1 |
+| SCORE | part 6, the templar score |
+| the picture of the grade | part 2: 1 is Grand Master, 10 is Disciple, and 0 has no picture |
+| SESSIONS PLAYED LAST WEEK | part 7 |
+
+Part 1 is the position in the whole pyramid, from 1. The screen does not read it, but the row carries it like the
+ranked part of every board. What this server does differently here:
+
+- **The lowest part 1 leads.** Equal positions are ordered toward the older player, as on every board.
+- **Only players with a grade are listed**, that is with a part 2 above 0. Who lost the grade has zeros in all
+  parts, and would lead the board otherwise. This is our own rule: what the original did is not known.
+- **The rank stays the number of the row.** Two players who share position 2 have ranks 2 and 3 here, while their
+  pyramid pages both say 2. The ME button needs ranks without gaps or repeats, as the client calculates
+  the end of the window from the first rank and the number of rows.
+- A player without a grade has no row of their own, and after the ME button gets the named row of zeros below the
+  last player, as on the other boards.
+
+Ranked by any other part, which the game never asks for, these statistics behave like all others. No game has drawn
+these boards with grades in them yet.
 
 ## What this server does
 
@@ -496,7 +529,8 @@ was tried with version 1.0 on 2026-12-26: WORLDWIDE, FRIENDS and the ME button o
 are followed exactly. The choices the evidence did not force are these:
 
 - **Boards are ranked at request time** from the statistics table: everyone who has recorded any
-  part of the requested statistic, ordered by the requested part's value, best first, ties broken
+  part of the requested statistic, ordered by the requested part's value, highest first (but see
+  [The boards of the templar grades](#the-boards-of-the-templar-grades)), ties broken
   toward the older player (nothing observed says how the retail service ordered equals). No board
   table exists, exactly as "the part is the board" implies — an unknown pair ranks whatever is
   stored under it, which for a part nobody carries is an all-zero board, not an error.

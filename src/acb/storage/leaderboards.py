@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from acb.storage.connection import Connection
+from acb.storage.templar_weeks import GRADES
 
 # The three columns that the game's screen shows of a board, by the part it is ranked by: mapper
 # 0x246ab8 of mp 01.05. The four boards ranked by part 1 show 6, 2 and 7 instead (0x436358).
@@ -19,6 +20,9 @@ _COLUMNS = {
     17: (17, 18, 19),
     1: (1, 6, 2, 7),
 }
+
+# Parts of a templar grade. The first is a place in the pyramid, so there the lowest is the best.
+_POSITION, _GRADE = 1, 2
 
 # The parts that the game calculates from two others (0x238608): each is a ratio in hundredths, but
 # part 22 a plain average. Calculated here too, the order cannot contradict what the screen shows.
@@ -92,18 +96,24 @@ class Leaderboards:
         self._connection = connection
 
     def board(self, statistic: int, part: int) -> list[Standing]:
-        """Everybody with any part of the statistic, best first, and of equals the older player."""
+        """Everybody with any part of the statistic, best first, and of equals the older player.
+
+        By the position of a templar grade, only those who have a grade."""
         shown = board_columns(part)
         # Looking up a few parts of each player is several times faster than reading them all, and
         # materialized, none is looked up twice.
         stored = sorted({each for column in shown for each in _CALCULATED.get(column, (column,))})
+        if statistic in GRADES and part == _POSITION:
+            graded, order = f" WHERE part_{_GRADE} > 0", "ASC"
+        else:
+            graded, order = "", "DESC"
         found = self._connection.execute(
             "WITH stored AS MATERIALIZED ("
             f"SELECT principal, name, {', '.join(map(_stored, stored))}"
             " FROM players WHERE EXISTS (SELECT 1 FROM statistics"
             " WHERE principal = players.principal AND statistic = ?1))"
-            f" SELECT principal, name, {', '.join(map(_value, shown))} FROM stored"
-            " ORDER BY 3 DESC, principal",
+            f" SELECT principal, name, {', '.join(map(_value, shown))} FROM stored{graded}"
+            f" ORDER BY 3 {order}, principal",
             (statistic,),
         )
         return [

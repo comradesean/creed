@@ -11,7 +11,7 @@ import pytest
 from acb.game import ModeGroup, TemplarRules, game_week
 from acb.storage import Database, StorageError, WeekOf
 from acb.storage.database import _MIGRATIONS
-from acb.storage.templar_weeks import _WEEKS
+from acb.storage.templar_weeks import GRADES
 
 BEFORE, FIRST, SECOND, THIRD = (date(2026, 11, 9) + timedelta(7 * n) for n in range(4))
 NOTHING = dict.fromkeys(range(1, 9), 0)
@@ -81,7 +81,7 @@ def world() -> Iterator[World]:
 
 
 def test_the_statistics_are_those_of_the_game() -> None:
-    assert {each.grade_statistic: each.week_statistic for each in ModeGroup} == _WEEKS
+    assert {each.grade_statistic: each.week_statistic for each in ModeGroup} == GRADES
 
 
 # A turn
