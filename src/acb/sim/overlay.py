@@ -21,7 +21,7 @@ from urllib.parse import quote, unquote, urlsplit
 from xml.dom import minidom
 from xml.parsers.expat import ExpatError
 
-from acb.builds import v1_00
+from acb.builds.all import ALL_BUILDS
 from acb.config import Config
 from acb.messages.ubi_account import (
     CreateAccount,
@@ -416,7 +416,7 @@ def make_invented_files(config: Config) -> None:
     """All that a server needs for `open_overlay`, in the folders of `config`. None of it is
     Ubisoft's, and the real overlay could not use it."""
     assert config.data is not None
-    settings = config.assets / "gamesettings" / Path(v1_00.BUILD.settings_archive).stem
+    settings = config.assets / "gamesettings"
     reward = {
         "code": INVENTED_REWARD,
         "name": "Invented Reward",
@@ -439,7 +439,10 @@ def make_invented_files(config: Config) -> None:
     content = config.data / "content"
     catalog = {"rewards": [reward], "actions": [action]}
     files = {
-        settings / "globalparams.xml": "<invented/>",
+        **{
+            settings / Path(build.settings_archive).stem / "globalparams.xml": "<invented/>"
+            for build in ALL_BUILDS
+        },
         config.assets / "uplay" / "catalog.json": json.dumps(catalog),
         content / "UPlay10/Localized/en-us.xml": '<l><t name="Invented" text="Invented" /></l>',
         content / "Games/Common/iconList.xml": icons,

@@ -43,8 +43,8 @@ shared state and many methods.
    [`src/acb/wire`](../src/acb/wire).
 
 3. **[`src/acb/builds/v1_00.py`](../src/acb/builds/v1_00.py)** — a new module's `*<name>.CALLS` goes into
-   the `CallSet`. From then on the server can read the call and name it in the log. A call that only a
-   later version of the game makes does not belong there.
+   the `CallSet`. From then on the server can read the call and name it in the log. A call that only
+   1.05 makes goes into [`v1_05.py`](../src/acb/builds/v1_05.py) instead.
 
 4. **`src/acb/services/<name>.py`** — a subclass of `Service`, one for each protocol or group of small
    ones. It gets what it needs in `__init__`. Each method marked with `@handles` answers one call:

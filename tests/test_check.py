@@ -1,5 +1,6 @@
 """`check` says what would stop `serve`, and what the owner should know."""
 
+import os
 import socket
 import threading
 from collections.abc import Callable
@@ -88,10 +89,62 @@ def test_a_key_that_is_needed_and_missing(config: Config, tmp_path: Path, trust:
     assert "ticket_public.pem" in line
 
 
-def test_a_missing_settings_tree(config: Config, tmp_path: Path) -> None:
+TREES = {"1.0": "gamesettings_C50049_D50041_S6155", "1.05": "gamesettings_C60257_D50041_S6155"}
+
+
+def make_tree(assets: Path, build: str) -> Path:
+    tree = assets / "gamesettings" / TREES[build]
+    tree.mkdir(parents=True)
+    (tree / "globalparams.xml").write_text("<invented/>", encoding="utf-8")
+    return tree
+
+
+def test_without_any_settings_tree(config: Config, tmp_path: Path) -> None:
+    lines = check(replace(config, assets=tmp_path, ticket_trust="off"))
+    [line] = [line for line in lines if "gamesettings" in line]
+    assert line.startswith("error: server.assets")
+    assert all(tree in line for tree in TREES.values())
+
+
+@pytest.mark.parametrize(("there", "missing"), [("1.0", "1.05"), ("1.05", "1.0")])
+def test_the_missing_settings_tree_of_one_version_is_only_a_note(
+    config: Config, tmp_path: Path, there: str, missing: str
+) -> None:
+    make_tree(tmp_path, there)
+    changed = replace(config, assets=tmp_path, ticket_trust="off")
+    assert errors(changed) == []
+    [line] = [line for line in check(changed) if "gamesettings" in line]
+    assert line.startswith("note: ")
+    assert str(tmp_path / "gamesettings" / TREES[missing]) in line
+    assert f"version {missing} " in line
+    assert not [line for line in check(config) if "gamesettings" in line]
+
+
+def test_a_settings_tree_that_cannot_be_used_is_an_error(config: Config, tmp_path: Path) -> None:
+    make_tree(tmp_path, "1.0")
+    (make_tree(tmp_path, "1.05") / "globalparams.xml").unlink()
     [line] = errors(replace(config, assets=tmp_path, ticket_trust="off"))
     assert "server.assets" in line
-    assert "gamesettings_C50049_D50041_S6155" in line
+    assert TREES["1.05"] in line
+    assert TREES["1.0"] not in line
+
+
+def test_a_settings_tree_that_cannot_be_looked_at_is_not_missing(
+    config: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_tree(tmp_path, "1.0")
+    closed = make_tree(tmp_path, "1.05")
+    stat = Path.stat
+
+    def refuse(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if self == closed:
+            raise PermissionError(13, "denied")
+        return stat(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", refuse)
+    [line] = errors(replace(config, assets=tmp_path, ticket_trust="off"))
+    assert TREES["1.05"] in line
+    assert "denied" in line
 
 
 def test_a_privacy_text_that_does_not_fit(config: Config, tmp_path: Path) -> None:

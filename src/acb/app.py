@@ -32,6 +32,7 @@ from acb.startup import (
     content_folder,
     database_file,
     missing_content,
+    missing_settings,
     news_file,
     open_http,
     open_traffic_log,
@@ -201,6 +202,13 @@ class App:
     def _read_files(self) -> _Files:
         config = self._config
         archives = settings_archives(config)
+        for build, folder in missing_settings(config, archives).items():
+            _log.warning(
+                "server.settings_missing",
+                "there is no {folder}, so version {build} of the game gets no settings archive",
+                folder=str(folder),
+                build=build,
+            )
         privacy = privacy_text(config)
         checker = ticket_checker(config)
         catalog = uplay_catalog(config)

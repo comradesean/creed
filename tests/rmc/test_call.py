@@ -3,7 +3,8 @@ from typing import Any
 
 import pytest
 
-from acb.builds import GameBuild, v1_00
+from acb.builds import GameBuild, v1_00, v1_05
+from acb.messages.virgin import SendInformation
 from acb.rmc import CallSet, Protocol, Reply, Request, ServerRequest
 from acb.wire import U32, SchemaError
 
@@ -160,3 +161,15 @@ def test_the_1_0_programs() -> None:
     assert isinstance(v1_00.BUILD, GameBuild)
     with pytest.raises(dataclasses.FrozenInstanceError):
         v1_00.BUILD.name = "1.05"  # type: ignore[misc]
+
+
+def test_what_1_05_has_of_its_own() -> None:
+    build = v1_05.BUILD
+    assert build.name == "1.05"
+    assert build.settings_archive == "gamesettings_C60257_D50041_S6155.cxb"
+    assert build.programs == {
+        "scimitar_final.elf": "d50b91e46a241354e9ed77a8dc5680be",
+        "mp_scimitar_fin.elf": "45da115c8b9f8b2a88123a15f1577143",
+    }
+    assert set(build.calls) - set(v1_00.BUILD.calls) == {SendInformation}
+    assert set(v1_00.BUILD.calls) < set(build.calls)

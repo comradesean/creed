@@ -41,7 +41,9 @@ class SessionAttribute(IntEnum):
     #: A byte of host flags; bit 0 is unexplained (0x13a3b68). The server must echo what the
     #: host last sent; absent, it reads as 0.
     SESSION_FLAGS = 0x6F
-    OPAQUE_CALLER_VALUE_2 = 0x70  # 0 on 1.0, 4 on 1.05: echo it
+    #: The downloadable content that the player chose in the menu (mp 01.05 0x4d179c), 0 for none.
+    #: 1.0 sends 0.
+    DLC_SELECTION = 0x70
 
 
 class ParticipationPolicy(IntEnum):

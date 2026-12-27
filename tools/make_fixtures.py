@@ -193,7 +193,7 @@ _REPLACED_ATTRIBUTES = {
     SessionAttribute.COUNTRY_INDEX: 0,
     SessionAttribute.LEVEL_BAND_MINIMUM: 0,
     SessionAttribute.LEVEL_BAND_MAXIMUM: 6,
-    SessionAttribute.OPAQUE_CALLER_VALUE_2: 0,
+    SessionAttribute.DLC_SELECTION: 0,
 }
 
 

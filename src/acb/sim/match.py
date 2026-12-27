@@ -58,7 +58,7 @@ _SESSION = {
     SessionAttribute.CONSTANT_ONE: 1,
     SessionAttribute.SESSION_TYPE: 1,
     SessionAttribute.LANGUAGE: 1,
-    SessionAttribute.OPAQUE_CALLER_VALUE_2: 0,
+    SessionAttribute.DLC_SELECTION: 0,
     SessionAttribute.MAP: 3484289820,
     SessionAttribute.LEVEL_BAND: 0,
     SessionAttribute.COUNTRY_INDEX: 17,
@@ -75,7 +75,7 @@ _SEARCH = {
     SessionAttribute.LANGUAGE: 1,
     SessionAttribute.LEVEL_BAND_MINIMUM: 0,
     SessionAttribute.LEVEL_BAND_MAXIMUM: 0,
-    SessionAttribute.OPAQUE_CALLER_VALUE_2: 0,
+    SessionAttribute.DLC_SELECTION: 0,
 }
 # The two values of the captured updates.
 _FLAGS_OF_THE_HOST = 3

@@ -8,6 +8,7 @@ import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from acb.builds import GameBuild
 from acb.builds.all import ALL_BUILDS
 from acb.capture import TrafficLog
 from acb.config import Config
@@ -26,17 +27,46 @@ class StartError(Exception):
 
 
 def settings_archives(config: Config) -> dict[str, bytes]:
-    """The settings archive of every build, by the name the game asks for."""
+    """The settings archives, by the name the game asks for.
+
+    A build without its folder has none. That is an error only if no build has one.
+    """
     archives = {}
     for build in ALL_BUILDS:
-        folder = config.assets / "gamesettings" / Path(build.settings_archive).stem
+        folder = _settings_folder(config, build)
         try:
-            archives[build.settings_archive] = build_settings_archive(folder)
+            if _is_there(folder):
+                archives[build.settings_archive] = build_settings_archive(folder)
         except (OSError, ValueError) as error:
             raise StartError(
                 f"server.assets: no settings archive from {folder}: {reason_of(error)}"
             ) from error
+    if not archives:
+        folders = " and no ".join(str(_settings_folder(config, build)) for build in ALL_BUILDS)
+        raise StartError(f"server.assets: no settings archive: there is no {folders}")
     return archives
+
+
+def missing_settings(config: Config, archives: Mapping[str, bytes]) -> dict[str, Path]:
+    """The folders that `settings_archives` did not find, by the name of the build."""
+    return {
+        build.name: _settings_folder(config, build)
+        for build in ALL_BUILDS
+        if build.settings_archive not in archives
+    }
+
+
+def _settings_folder(config: Config, build: GameBuild) -> Path:
+    return config.assets / "gamesettings" / Path(build.settings_archive).stem
+
+
+def _is_there(path: Path) -> bool:
+    """Raises if it cannot be told, where newer versions of `Path.exists` say no."""
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def privacy_text(config: Config) -> str:

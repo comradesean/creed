@@ -1,8 +1,8 @@
-# The settings of 1.05 — kept for the day the server knows that version
+# The settings of 1.05
 
-**Open:** the Python server serves version 1.0 only. A client that asks for one of the two archives below is refused,
-and the log says so as `settings.archive_missing`. The Go server served both, and the real game has used the first.
-The data stays here for the work on that version.
+**Open:** the Python server serves the first of the two archives below, but the real game with version 1.05 has not
+been tried with it. The Go server served both, and the real game has used the first. A client that asks for the second
+is refused, and the log says so as `settings.archive_missing`.
 
 - `runtime/assets/gamesettings/gamesettings_C60257_D50041_S6155/` is the tree of the **PS3 01.05**: the 28 documents of
   the **PC v1.05** archive, decoded, less two. Its name is the one that client announced on first contact (2026-08-24):
@@ -29,7 +29,7 @@ The client asks for its archive by exact name, and the name encodes its own buil
 ```
 PS3 BLUS30537 v1.0    gamesettings_C50049_D50041_S6155.cxb   → built from gamesettings_C50049_D50041_S6155/
 PC v1.05              gamesettings_c1380_d873_s6285.cxb      → not served; the .cxb file is here
-PS3 01.05             gamesettings_C60257_D50041_S6155.cxb   → not served; gamesettings_C60257_D50041_S6155/ is here
+PS3 01.05             gamesettings_C60257_D50041_S6155.cxb   → built from gamesettings_C60257_D50041_S6155/
 ```
 
 For a new version the server needs a `GameBuild` of its own in `src/acb/builds`, in the list of `all.py`. Its

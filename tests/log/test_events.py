@@ -33,9 +33,9 @@ NO_PRINCIPALS = """
     sessions web_failed web_requests
     connection_id console_levels count credential_edits cross_mode database ended expected
     experience fields file file_levels found fragment_pace_ms friends given_up granted_privileges
-    command field has_quit
+    command field folder has_quit
     http_port identity issuer item keep_runs kept kills kind left left_over length limit listen
-    login_port marker method milliseconds mission mode name names note optional output part parts
+    login_port method milliseconds mission mode name names note optional output part parts
     path peer_port_remap player_known players policy port price private private_slots privileges
     project_legacy properties protocol public public_slots python reason recruits refused reliable
     reply_size reward run_folder run_megabytes save_time score seconds secure_port segments sent

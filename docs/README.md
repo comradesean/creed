@@ -138,10 +138,9 @@ sunset build with the pieces that repackaging deleted put back; see
 entry appear at all. Both servers answer protocol `0x79`. With the Go server the Venetian and Medici capes are granted
 through the game's own code path rather than by editing a save. See [facebook.md](facebook.md).
 
-The settings archive is authored here rather than borrowed: the server builds it at its start from the source tree
-of version 1.0 under [`../runtime/assets/gamesettings/`](../runtime/assets/gamesettings), and compresses it with the
-game's own codec. The whole format round-trips byte for byte against the PC 1.05 archive in the same folder. The tree
-of the PS3 version 01.05 is there too. The Go server also served that version; the Python server knows 1.0 only so far.
+The settings archives are authored here rather than borrowed: the server builds them at its start from the source trees
+of versions 1.0 and 01.05 under [`../runtime/assets/gamesettings/`](../runtime/assets/gamesettings), and compresses them
+with the game's own codec. The whole format round-trips byte for byte against the PC 1.05 archive in the same folder.
 See [game-data.md](game-data.md).
 
 **Finding somebody else's session works**: `SearchSessions`, `GetSession`, `SendInvitation`,

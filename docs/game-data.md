@@ -8,8 +8,9 @@ The formats are read and written by [`cxb.py`](../src/acb/formats/cxb.py),
 [`settings_archive.py`](../src/acb/formats/settings_archive.py). They build the same bytes as the Go
 server did, whose archives the real game has loaded.
 
-**The server serves the archive of 1.0 only**, the one version it knows. The trees and archives of
-01.05 below are kept as data for that version ([`TODO/1.05`](../TODO/1.05/README.md)).
+**The server serves the archives of PS3 1.0 and PS3 01.05**, each made from the tree of its version. It
+also starts with the tree of only one of them, and then refuses the archive of the other. The PC
+archive below is kept as data ([`TODO/1.05`](../TODO/1.05/README.md)).
 
 ## Finding it
 

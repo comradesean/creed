@@ -391,7 +391,7 @@ def test_a_restarted_server_does_not_acknowledge_the_old_connection(
 
 
 def test_an_unknown_version_is_refused(config: Config) -> None:
-    unknown = "gamesettings_C60257_D50041_S6155.cxb"
+    unknown = "gamesettings_C1_D2_S3.cxb"
 
     async def test() -> None:
         async with App(config) as server, signed_in(address(server), perfect(), print) as player:

@@ -116,7 +116,6 @@ def lobby() -> Lobby:
 def test_a_captured_search_finds_a_captured_session(lobby: Lobby) -> None:
     session = lobby.create()
     assert lobby.search() == [session]
-    assert V1.session_marker == CAPTURED_SESSION[0x70]
 
 
 @pytest.mark.parametrize(("ours", "theirs"), [(V1, OTHER), (V1, None), (None, V1), (None, None)])

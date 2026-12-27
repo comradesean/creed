@@ -104,25 +104,12 @@ class GameSessionService(Service):
         build = caller.session.build
         with _refusals():
             session = self._sessions.create(host, build, request.type_id, request.properties)
-        marker = {each.id: each.value for each in request.properties}.get(
-            SessionAttribute.OPAQUE_CALLER_VALUE_2
-        )
         if build is None:
             _log.warning(
                 "session.build_unknown",
                 "nobody finds session {session}: the build of its host is unknown",
                 who=caller.who,
                 session=session.key.session_id,
-            )
-        elif marker != build.session_marker:
-            _log.warning(
-                "session.marker_unexpected",
-                "session {session} has marker {marker}, but build {build} has {expected}",
-                who=caller.who,
-                session=session.key.session_id,
-                marker=marker,
-                build=build.name,
-                expected=build.session_marker,
             )
         return CreateSessionReply(key=session.key)
 

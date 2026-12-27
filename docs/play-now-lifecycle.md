@@ -278,7 +278,7 @@ account of the two.)
 | `0x69`/`0x6A` level band | The skill window, as band indices (band table `0x20d1520`, disc) | **widened** |
 | `0x68` country | ISO-3166 index (table `0x21aa12c`, loop `0x14d228`, disc) | dropped at the last pass (`0x14d1fc`, disc) — **and never sent at all by the 01.05 client** |
 | `0x67` language | The PS3 system language id, emitted when the rung's `Language` flag is set (`0x15e7bc`); the flag is the `Language` attribute of a served `<step>` (§5) | first two rungs only (`0x14d288`, disc); never seen in a 01.05 console query, because every served step sets `Language="false"` |
-| `0x64`, `0x6B`, `0x70` | Echoed / constant / unknown | never |
+| `0x64`, `0x6B`, `0x70` | Echoed / constant / the chosen downloadable content | never |
 | `0x72` | **01.05 only.** Constant 2 on every console query; absent from the disc build; purpose unidentified | never |
 | `0x65` map | **Never sent.** The map is not a search criterion | — |
 
@@ -935,7 +935,7 @@ The attribute list a PLAY NOW client writes when it gives up and hosts, verbatim
 ```
 attr0x7=0   attr0x3=8   attr0x4=0    privacy flag, then capacity: 8 public, 0 private
 attr0x6c=6  attr0x6b=1  attr0x6e=1   mode, unknown constant, session type (public)
-attr0x67=1  attr0x70=4               language (1 = English US); 0x70 unidentified
+attr0x67=1  attr0x70=4               language (1 = English US); downloadable content
 attr0x65=2479111139                  map
 attr0x66=4  attr0x68=17              level band, country index (17 = "us")
 attr0x64=2885267121                  opaque, echoed back by the server
@@ -962,7 +962,7 @@ publishing the addresses peers will actually send to.
 | `0x6D` | max current slots | Search only: a ceiling on the target's occupancy |
 | `0x6E` | session type | 0 ranked, 1 public, 2 private |
 | `0x6B` | constant 1 | A compiled-in literal on both the session and the search, compared for equality. Nothing sets it; a client that omitted it would match nothing |
-| `0x70` | build-dependent constant | 0 on the disc build, 4 on 01.05, never relaxed — which is why the two builds can never match each other. Echo it; see **PN-1** |
+| `0x70` | downloadable content | What the player chose in the menu, 0 for none; 0 on the disc build, 4 in the logs of 01.05. Never relaxed. It does not tell the two builds apart. Echo it; see **PN-1** |
 | `0x72` | 01.05 only | Constant 2 on every console query, absent from the disc build; purpose unidentified |
 | `0x6F` | session flags | A byte-wide flag word the host owns and republishes; never a search predicate |
 
@@ -1269,6 +1269,10 @@ is.* Five of the six are mechanism behind behaviour that is already fully charac
 
 #### PN-1 — What writes `0x70`'s initial value · priority: low
 
+**Answered since.** The mask is of downloadable content: coordinator `+0x548C` holds what is loaded,
+and `+0x5490` what the player chose in the menu (`0x4d179c`). So the `4` is no constant of the build,
+and a 01.05 player without such content should send 0. What follows is the entry as it was before.
+
 **Missing.** The origin of the constant — no site anywhere writes the literal `4`.
 
 **Established**, and the chain is now complete back to a named field. Attribute `0x70` is read from
@@ -1311,8 +1315,8 @@ had a further internal problem: if nothing writes `+0x64`, archive data cannot r
 **How to attack it.** A write breakpoint on **coordinator `+0x5490`** during startup — a far better
 target than the old suggestion of `task+0x50`, since this is the field everything else copies from.
 
-**What closing it buys.** Little. The consequence that matters — that a disc-build client and an
-01.05 client can never match, because `0x70` is never relaxed — holds regardless.
+**What closing it bought.** `0x70` does not keep a disc-build client and an 01.05 client apart. The
+server does, by the settings archive that each asked for.
 
 #### PN-2 — Whether the menus re-issue `PlayNow` mid-cycle · priority: **answered empirically**
 

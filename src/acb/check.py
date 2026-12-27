@@ -10,6 +10,7 @@ from acb.startup import (
     StartError,
     catalog_file,
     missing_content,
+    missing_settings,
     news_file,
     open_http,
     open_udp,
@@ -47,6 +48,13 @@ def check(config: Config) -> list[str]:
     def try_tickets() -> None:
         issuers.extend(ticket_checker(config).issuers)
 
+    def try_settings() -> None:
+        for build, folder in missing_settings(config, settings_archives(config)).items():
+            lines.append(
+                f"{NOTE}there is no {folder}, so version {build} of the game gets no settings "
+                "archive"
+            )
+
     catalog = Catalog()
 
     def try_catalog() -> None:
@@ -72,7 +80,7 @@ def check(config: Config) -> list[str]:
     attempts: tuple[Callable[[], object], ...] = (
         lambda: try_runs(config),
         lambda: try_data(config),
-        lambda: settings_archives(config),
+        try_settings,
         lambda: privacy_text(config),
         try_tickets,
         try_catalog,

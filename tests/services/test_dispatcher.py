@@ -1,13 +1,14 @@
 """The dispatcher, with services made for the test."""
 
 import logging
+from dataclasses import replace
 from typing import ClassVar
 
 import pytest
 from server_log import caught
 
-from acb.builds import v1_00
-from acb.builds.all import ALL_BUILDS, UNIDENTIFIED, build_for_archive
+from acb.builds import GameBuild, v1_00, v1_05
+from acb.builds.all import ALL_BUILDS, UNIDENTIFIED, build_for_archive, calls_of_any
 from acb.log import Who
 from acb.messages import Url
 from acb.messages.localization import SetLocaleCode, SetLocaleCodeReply
@@ -18,6 +19,7 @@ from acb.messages.secure import Register, RegisterEx, RegisterReply
 from acb.messages.ubi_account import LinkAccount, LinkAccountReply
 from acb.messages.virgin import SendInformation, SendInformationReply
 from acb.rmc import (
+    CallSet,
     ErrorEnvelope,
     Protocol,
     Reply,
@@ -41,6 +43,7 @@ from acb.services.dispatcher import (
     encode_call,
 )
 from acb.storage import StorageError
+from acb.wire import SchemaError
 
 PASSWORD = "hunter2 secret"
 FAILED = 0x80010009
@@ -315,6 +318,8 @@ def test_no_password_is_logged(
 def test_the_calls_are_those_of_the_build(dispatcher: Dispatcher, caller: Caller) -> None:
     body = SendInformation().encode()
     assert isinstance(ask(dispatcher, caller, SendInformation, body), ReplyEnvelope)
+    caller.session.build = v1_05.BUILD
+    assert isinstance(ask(dispatcher, caller, SendInformation, body), ReplyEnvelope)
     caller.session.build = v1_00.BUILD
     assert ask(dispatcher, caller, SendInformation, body) == error(SendInformation)
 
@@ -501,15 +506,29 @@ def test_two_servers_share_no_count_of_storage_failures(
 
 
 def test_a_build_is_found_by_its_archive() -> None:
-    assert ALL_BUILDS == (v1_00.BUILD,)
-    name = v1_00.BUILD.settings_archive
-    assert build_for_archive(name) is build_for_archive(name.upper()) is v1_00.BUILD
+    assert ALL_BUILDS == (v1_00.BUILD, v1_05.BUILD)
+    for build in ALL_BUILDS:
+        name = build.settings_archive
+        assert build_for_archive(name) is build_for_archive(name.upper()) is build
     assert build_for_archive("gamesettings_C1_D1_S1.cxb") is None
 
 
 def test_an_unidentified_client_may_make_the_calls_of_every_build() -> None:
-    assert set(v1_00.BUILD.calls) < set(UNIDENTIFIED)
+    assert set(UNIDENTIFIED) == {*v1_00.BUILD.calls, *v1_05.BUILD.calls}
     assert SendInformation in set(UNIDENTIFIED)
+
+
+def test_two_builds_cannot_read_one_call_in_two_ways() -> None:
+    class Other(Request, protocol=SetLocaleCode.protocol, method=SetLocaleCode.method):
+        pass
+
+    def build(*calls: type[Request]) -> GameBuild:
+        return replace(v1_00.BUILD, calls=CallSet(*calls))
+
+    first = build(SetLocaleCode)
+    assert set(calls_of_any([first, build(SetLocaleCode, GetItem)])) == {SetLocaleCode, GetItem}
+    with pytest.raises(SchemaError, match="SetLocaleCode and Other"):
+        calls_of_any([first, build(Other)])
 
 
 @pytest.mark.parametrize(

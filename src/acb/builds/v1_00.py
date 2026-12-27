@@ -31,7 +31,6 @@ from acb.rmc import CallSet
 BUILD = GameBuild(
     name="1.0",
     settings_archive="gamesettings_C50049_D50041_S6155.cxb",  # docs/game-data.md
-    session_marker=0,  # docs/matchmaking.md, "Two clients, two ladders"
     # One line for each module of `acb.messages`: `*authentication.CALLS,`
     calls=CallSet(
         *authentication.CALLS,

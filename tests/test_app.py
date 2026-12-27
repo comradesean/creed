@@ -6,6 +6,7 @@ import http.client
 import json
 import logging
 import os
+import shutil
 import signal
 import socket
 import sqlite3
@@ -39,7 +40,7 @@ from ubi_accounts import sign_in as sign_in_to
 from acb import app
 from acb.__main__ import main
 from acb.app import App
-from acb.builds import v1_00
+from acb.builds import GameBuild, v1_00, v1_05
 from acb.capture import Direction, Replay, read_capture
 from acb.config import Config
 from acb.game import Matchmaking, OnlinePlayer, OverlayTokens
@@ -65,6 +66,7 @@ from acb.messages.nat_traversal import (
     RequestProbeInitiation,
     RequestProbeInitiationReply,
 )
+from acb.messages.persistent_store import GetItem, GetItemReply
 from acb.messages.player_stats import (
     ReadPlayerStats,
     ReadPlayerStatsReply,
@@ -125,6 +127,7 @@ from acb.web import HttpListener, Response, Route, WebRequest
 from acb.wire import AnyValue
 
 ARCHIVE = v1_00.BUILD.settings_archive
+ARCHIVE_1_05 = v1_05.BUILD.settings_archive
 BOOTSTRAP = "/OnlineConfigService.svc/GetOnlineConfig"
 SERVER = VPort(3, 1)
 SECRET = "invented-secret"
@@ -153,9 +156,10 @@ OVERLAY_FILES = (
 
 
 def make_config(folder: Path) -> Config:
-    tree = folder / "assets" / "gamesettings" / Path(ARCHIVE).stem
-    tree.mkdir(parents=True)
-    (tree / "globalparams.xml").write_text("<invented/>", encoding="utf-8")
+    for archive in (ARCHIVE, ARCHIVE_1_05):
+        tree = folder / "assets" / "gamesettings" / Path(archive).stem
+        tree.mkdir(parents=True)
+        (tree / "globalparams.xml").write_text("<invented/>", encoding="utf-8")
     catalog = folder / "assets" / "uplay" / "catalog.json"
     catalog.parent.mkdir()
     catalog.write_text('{"rewards": [], "actions": []}', encoding="utf-8")
@@ -2871,6 +2875,13 @@ def empty_tree(config: Config) -> Config:
     return config
 
 
+def tree_is_a_file(config: Config) -> Config:
+    tree = config.assets / "gamesettings" / Path(ARCHIVE_1_05).stem
+    shutil.rmtree(tree)
+    tree.write_text("", encoding="utf-8")
+    return config
+
+
 def long_privacy(config: Config) -> Config:
     (config.assets / "privacy.txt").write_text("x" * 65535, encoding="utf-8")
     return config
@@ -2931,7 +2942,9 @@ def a_newer_database(config: Config) -> Config:
 
 BROKEN = [
     (no_tree, "server.assets", Path(ARCHIVE).stem),
+    (no_tree, "server.assets", Path(ARCHIVE_1_05).stem),
     (empty_tree, "server.assets", Path(ARCHIVE).stem),
+    (tree_is_a_file, "server.assets", Path(ARCHIVE_1_05).stem),
     (long_privacy, "server.assets", "privacy.txt"),
     (privacy_that_is_no_text, "server.assets", "privacy.txt"),
     (damaged_catalog, "server.assets", "catalog.json"),
@@ -2957,6 +2970,46 @@ def test_what_cannot_be_used_is_named(
 
     run(test)
     assert not logging.getLogger("acb").handlers
+
+
+@pytest.mark.parametrize(
+    ("served", "missing"),
+    [(v1_00.BUILD, v1_05.BUILD), (v1_05.BUILD, v1_00.BUILD)],
+    ids=["only 1.0", "only 1.05"],
+)
+def test_without_the_settings_of_one_version_the_other_is_served(
+    config: Config, served: GameBuild, missing: GameBuild
+) -> None:
+    tree = config.assets / "gamesettings" / Path(missing.settings_archive).stem
+    shutil.rmtree(tree)
+
+    async def test() -> None:
+        async with App(config) as server:
+            [warning] = [e for e in entries(server.run_folder) if e["level"] == "WARNING"]
+            assert warning["event"] == "server.settings_missing"
+            assert (warning["area"], warning["build"]) == ("server", missing.name)
+            assert warning["folder"] == str(tree)
+            address = scenario.ServerAddress("127.0.0.1", server.http_port)
+            async with scenario.signed_in(address, good_link(), lambda _: None) as player:
+                await player.register()
+                item = await player.ask(GetItem(name=served.settings_archive), GetItemReply)
+                assert item.contents
+                with pytest.raises(Refused) as caught:
+                    await player.client.call(GetItem(name=missing.settings_archive))
+                assert caught.value.code == 0x80010009
+            found = entries(server.run_folder)
+        [refused] = [each for each in found if each["event"] == "settings.archive_missing"]
+        assert refused["file"] == missing.settings_archive
+
+    run(test)
+
+
+def test_with_the_settings_of_both_versions_nothing_is_missing(config: Config) -> None:
+    async def test() -> None:
+        async with App(config) as server:
+            assert [e for e in entries(server.run_folder) if e["level"] == "WARNING"] == []
+
+    run(test)
 
 
 def test_without_a_catalog_the_server_starts_with_a_warning(config: Config) -> None:

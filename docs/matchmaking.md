@@ -175,7 +175,7 @@ refuses to search while it is zero (`0x13b49b8`).
 | `0x6E` session type | Which pool the player is searching: ranked 0, public 1, private 2. From selection struct `+0xC` | never relaxed |
 | `0x64` opaque caller value | Echoed by the server, unexamined. From selection struct `+0x10` | never relaxed |
 | `0x6B` | Constant 1 (`0x14d174`–`0x14d18c`). Purpose unknown | never relaxed |
-| `0x70` | From selection struct `+0x14`. Purpose unknown; observed 0 on 1.0, 4 on 01.05 | never relaxed |
+| `0x70` downloadable content | From selection struct `+0x14`. What the player chose in the menu (01.05, `0x4d179c`), 0 for none; observed 0 on 1.0, 4 on 01.05 | never relaxed |
 | `0x6D` max current slots | A ceiling on how full the target may already be: the mode's capacity less the caller's own party size (`0x14d4f8`–`0x14d51c`). Read backwards once; see `services.md` | query-mode-2 (refresh) passes only |
 | `0x68` country | ISO-3166 index, resolved against the 111-pointer table at `0x21aa12c` by the loop at `0x14d228`. Prefer countrymen | dropped at pass 0 (`pass > 0` gate at `0x14d1fc`) |
 | `0x67` language | The language filter — the **PS3 system language id** (`0` Japanese, `1` English US, `2` French, …), confirmed by switching a console to French and watching it go 1 → 2. A rung emits it exactly when its `Language` attribute is set (`0x15e7bc`) | emitted only while pass > 3 (`0x14d288`→`0x14d68c`) |
@@ -317,8 +317,9 @@ a mode the player chose and a mode the LCG drew are the same `0x6C` on the wire.
 ## Two clients, two ladders
 
 Queries split into two families that never mix, and the split is by client build, not by menu.
-**They cannot mix**: `0x70` reads 0 on the disc build and 4 on 01.05, and it is a search criterion
-that is never relaxed, so neither build can ever see the other's sessions whatever the server does.
+**The server keeps them apart** by the version that the settings archive of each client tells. `0x70`
+does not: it is the downloadable content that the player chose. 01.05 read 4 in the logs, but without
+any such content it should send 0, as the disc build does (inferred from the program, not seen).
 
 | | 1.0 (disc) | 01.05 (update) |
 |---|---|---|
@@ -394,8 +395,9 @@ readers are in its Appendix B.
 - **`0x6B`** — a compiled-in literal 1 at both emit sites; there is nothing behind it to identify.
   An equality tag, never relaxed.
 - **`0x70`** — `task+0x50`, copied from the session-config record and then propagated by adoption
-  from any session joined. **0 on the disc build, 4 on 01.05**, so the two builds can never match each
-  other: it is a search criterion and is never relaxed. What writes the 4 was not found.
+  from any session joined. It is the downloadable content that the player chose in the menu
+  (`0x4d179c`), 0 for none, and 4 in the logs of 01.05. It is a search criterion and is never relaxed,
+  but it does not tell the two builds apart.
 - (`0x67` is the language filter; see the attribute table above.)
 - **`0x6F`** is *not* a client matchmaking field: the matchmaking attribute builders call
   `addAttribute` (`0x15bd208`) with ids {0,3,4,100,101,103,104,105,106,107,108,109,110,112} and never

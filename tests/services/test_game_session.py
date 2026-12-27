@@ -7,7 +7,7 @@ import pytest
 from consoles import PROPERTIES, Console, Lobby, add, create, listed, match, messages
 from server_log import caught
 
-from acb.builds import GameBuild, v1_00
+from acb.builds import GameBuild, v1_00, v1_05
 from acb.game import OnlinePlayer
 from acb.messages import Moment, Url, game_session
 from acb.messages.common import ResultRange, SessionKey
@@ -505,37 +505,26 @@ def test_a_search_is_logged(lobby: Lobby, caplog: pytest.LogCaptureFixture) -> N
     assert messages(caplog, logging.INFO) == []
 
 
-@pytest.mark.parametrize(
-    ("known", "marker", "warnings"), [(True, 0, 0), (True, 4, 1), (True, None, 1), (False, 0, 1)]
-)
 def test_a_session_that_others_may_not_find_is_a_warning(
-    lobby: Lobby,
-    caplog: pytest.LogCaptureFixture,
-    known: bool,
-    marker: int | None,
-    warnings: int,
+    lobby: Lobby, caplog: pytest.LogCaptureFixture
 ) -> None:
-    if not known:
-        lobby.host.caller.session.build = None
-    properties = {key: value for key, value in PROPERTIES.items() if key != 0x70}
-    if marker is not None:
-        properties[0x70] = marker
-    request = CreateSession(type_id=1, properties=listed(properties))
-    lobby.host.ask(request, CreateSessionReply)
-    assert len(messages(caplog, logging.WARNING)) == warnings
-    name = "session.marker_unexpected" if known else "session.build_unknown"
-    found = caught(caplog, name)
-    assert len(found) == warnings
-    for event in found:
-        assert event.fields["session"] == 1
-        assert event.who == lobby.host.caller.who
-        if known:
-            build = v1_00.BUILD
-            assert event.fields["marker"] == marker
-            assert (event.fields["build"], event.fields["expected"]) == (
-                build.name,
-                build.session_marker,
-            )
+    lobby.host.caller.session.build = None
+    create(lobby.host)
+    assert len(messages(caplog, logging.WARNING)) == 1
+    [event] = caught(caplog, "session.build_unknown")
+    assert event.fields["session"] == 1
+    assert event.who == lobby.host.caller.who
+
+
+@pytest.mark.parametrize("build", [v1_00.BUILD, v1_05.BUILD], ids=lambda build: build.name)
+@pytest.mark.parametrize("content", [0, 4])
+def test_the_downloadable_content_of_a_session_is_no_warning(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture, build: GameBuild, content: int
+) -> None:
+    """It does not tell the version: 1.05 without any sends 0, as 1.0 does."""
+    lobby.host.caller.session.build = build
+    create(lobby.host, {0x70: content})
+    assert messages(caplog, logging.WARNING) == []
 
 
 def test_the_contents_of_calls_are_not_logged(

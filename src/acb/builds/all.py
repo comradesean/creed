@@ -1,15 +1,25 @@
 """Every version of the game that the server knows."""
 
-from acb.builds import v1_00
+from collections.abc import Iterable
+
+from acb.builds import v1_00, v1_05
 from acb.builds.base import GameBuild
-from acb.messages import virgin
 from acb.rmc import CallSet
 
-ALL_BUILDS: tuple[GameBuild, ...] = (v1_00.BUILD,)
+ALL_BUILDS: tuple[GameBuild, ...] = (v1_00.BUILD, v1_05.BUILD)
 
-#: For a client that has not asked for its settings archive yet: the calls of 1.0, and those
-#: that only later versions make.
-UNIDENTIFIED: CallSet = v1_00.BUILD.calls.with_calls(*virgin.CALLS)
+
+def calls_of_any(builds: Iterable[GameBuild]) -> CallSet:
+    """The calls that at least one of these builds makes.
+
+    Raises `SchemaError` if two of them have different classes for one call: nobody could read it
+    before the version of the client is known.
+    """
+    return CallSet(*dict.fromkeys(call for build in builds for call in build.calls))
+
+
+#: For a client that has not asked for its settings archive yet.
+UNIDENTIFIED: CallSet = calls_of_any(ALL_BUILDS)
 
 
 def build_for_archive(name: str) -> GameBuild | None:
