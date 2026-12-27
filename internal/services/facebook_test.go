@@ -46,7 +46,7 @@ func TestRegisterSaveGameAnswersANonZeroHandle(t *testing.T) {
 	f := &ACBProxyGameProfile{Profile: DefaultFacebookProfile()}
 
 	// i8 slot, string label, u32 last save time -- the body a live console sent.
-	req := qtypes.NewWriter().I8(0).String("comradesean").U32(1786571273).Bytes()
+	req := qtypes.NewWriter().I8(0).String("playerseven").U32(1786571273).Bytes()
 	body := callFacebook(t, f, MethodGameProfileRegisterSaveGame, req)
 
 	if len(body) != 8 {

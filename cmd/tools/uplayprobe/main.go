@@ -72,7 +72,7 @@ func main() {
 	flag.StringVar(&o.server, "server", "127.0.0.1", "server address for HTTP, host or host:port")
 	flag.UintVar(&o.authPort, "auth-port", 21030, "UDP port of the authentication server")
 	flag.StringVar(&o.rc4Key, "rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
-	flag.StringVar(&o.account, "account", "comradesean", "account name to log in as over RMC")
+	flag.StringVar(&o.account, "account", "playerseven", "account name to log in as over RMC")
 	flag.StringVar(&o.userID, "user", "", "the {userId} the REST calls carry; empty uses the account GUID the RMC session obtained, or -account's principal")
 	flag.StringVar(&o.configID, "config-id", "d2f9d73de80e4e10971ff979e9d25649", "onlineConfigID the client sends")
 	flag.StringVar(&o.psnTicket, "psn-ticket", "", "base64 psnTicket query parameter; empty sends a placeholder, as the server does not read it")

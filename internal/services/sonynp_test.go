@@ -33,12 +33,12 @@ func TestSonyNPLookupsRoundTrip(t *testing.T) {
 	s := &SonyNP{
 		Names: func(pid uint32) (string, bool) {
 			if pid == 0x10001 {
-				return "comradesean", true
+				return "playerseven", true
 			}
 			return "", false
 		},
 		Principals: func(name string) (uint32, bool) {
-			if name == "comradesean" {
+			if name == "playerseven" {
 				return 0x10001, true
 			}
 			return 0, false
@@ -60,7 +60,7 @@ func TestSonyNPLookupsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := onlineIDFrom(npid); got != "comradesean" {
+	if got := onlineIDFrom(npid); got != "playerseven" {
 		t.Fatalf("forward name = %q", got)
 	}
 
@@ -113,9 +113,9 @@ func TestSonyNPOmitsUnknownIdentities(t *testing.T) {
 func TestSonyNPResolvesTheCallerFromTheSession(t *testing.T) {
 	s := &SonyNP{}
 
-	body := qtypes.NewWriter().ListLen(1).QBuffer(sceNpID("comradesean")).Bytes()
+	body := qtypes.NewWriter().ListLen(1).QBuffer(sceNpID("playerseven")).Bytes()
 	r := qtypes.NewReader(dispatchSonyNP(t, s,
-		&rmc.Account{PID: 0x10001, Name: "comradesean"}, MethodSonyNPLookupPrincipalIds, body))
+		&rmc.Account{PID: 0x10001, Name: "playerseven"}, MethodSonyNPLookupPrincipalIds, body))
 	n, err := r.ListLen()
 	if err != nil {
 		t.Fatal(err)

@@ -684,11 +684,11 @@ func TestSessionsKeepTwoPlayersApart(t *testing.T) {
 	}
 	defer db.Close()
 
-	us, err := db.AccountFor(ctx, "comradesean", 10)
+	us, err := db.AccountFor(ctx, "playerseven", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	them, err := db.AccountFor(ctx, "mgnomad2", 10)
+	them, err := db.AccountFor(ctx, "player02", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -742,7 +742,7 @@ func TestRequestsWithoutAUsableSessionAreRefused(t *testing.T) {
 	defer db.Close()
 
 	// A single player on the server -- the case the old fallback answered for.
-	if _, err := db.AccountFor(ctx, "comradesean", 10); err != nil {
+	if _, err := db.AccountFor(ctx, "playerseven", 10); err != nil {
 		t.Fatal(err)
 	}
 	svc := New(Config{Catalog: testCatalog(), Store: db}, discardLogger())
@@ -775,7 +775,7 @@ func TestMintingReplacesTheEarlierSession(t *testing.T) {
 	}
 	defer db.Close()
 
-	us, err := db.AccountFor(ctx, "comradesean", 10)
+	us, err := db.AccountFor(ctx, "playerseven", 10)
 	if err != nil {
 		t.Fatal(err)
 	}

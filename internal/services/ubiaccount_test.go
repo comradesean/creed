@@ -19,7 +19,7 @@ func ubiRouter(u *UbiAccountManagement) *rmc.Router {
 func callUbi(t *testing.T, u *UbiAccountManagement, method uint32, body []byte) ([]byte, error) {
 	t.Helper()
 
-	return ubiRouter(u).Dispatch(&rmc.Context{Account: &rmc.Account{PID: 0x10000, Name: "comradesean"}},
+	return ubiRouter(u).Dispatch(&rmc.Context{Account: &rmc.Account{PID: 0x10000, Name: "playerseven"}},
 		&rmc.Message{
 			Protocol:  rmc.ProtoUbiAccountManagement,
 			MethodID:  method,
@@ -42,7 +42,7 @@ func TestNoUbiAccountMethodEverFails(t *testing.T) {
 		"empty":      {},
 		"truncated":  {0x05, 0x00, 'a'},
 		"garbage":    {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
-		"one string": qtypes.NewWriter().String("sstreight").Bytes(),
+		"one string": qtypes.NewWriter().String("playertwo").Bytes(),
 	}
 
 	methods := []uint32{
@@ -67,7 +67,7 @@ func TestNoUbiAccountMethodEverFails(t *testing.T) {
 func TestNameCheckAnswersAvailable(t *testing.T) {
 	u := &UbiAccountManagement{}
 
-	body, err := callUbi(t, u, MethodUbiUnknown6, qtypes.NewWriter().String("sstreight").Bytes())
+	body, err := callUbi(t, u, MethodUbiUnknown6, qtypes.NewWriter().String("playertwo").Bytes())
 	if err != nil {
 		t.Fatalf("checking a name: %v", err)
 	}
@@ -157,7 +157,7 @@ func TestSigninRepliesWithNothing(t *testing.T) {
 	u := &UbiAccountManagement{}
 
 	body, err := callUbi(t, u, MethodUbiSignin,
-		qtypes.NewWriter().String("sstreight").String("hunter2").Bytes())
+		qtypes.NewWriter().String("playertwo").String("hunter2").Bytes())
 	if err != nil {
 		t.Fatalf("signing in: %v", err)
 	}
@@ -243,11 +243,12 @@ func TestNoUbiAccountMethodRepliesWithAnEmptyString(t *testing.T) {
 	}
 }
 
-// The body a console actually sent when a player registered, captured live.
+// The body a console actually sent when a player registered, captured live,
+// with an invented name and address.
 // It is the whole account structure, not the six-field prefix the notes
 // described: eighty-three bytes, fourteen fields, nothing left over.
-const liveRegistration = "0100000c00636f6d726164657365616e000900313233343536376100000000000000000e00" +
-	"31313140676d61696c2e636f6d000000000000000000000000000300757300010101000001000001000000000000"
+const liveRegistration = "0100000c00706c61796572736576656e000900313233343536376100000000000000000e00" +
+	"31406578616d706c652e636f6d000000000000000000000000000300757300010101000001000001000000000000"
 
 func TestRegistrationDecodesTheBodyAConsoleSent(t *testing.T) {
 	body, err := hex.DecodeString(liveRegistration)
@@ -259,13 +260,13 @@ func TestRegistrationDecodesTheBodyAConsoleSent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the registration: %v", err)
 	}
-	if form.Username != "comradesean" {
-		t.Errorf("username = %q, want comradesean", form.Username)
+	if form.Username != "playerseven" {
+		t.Errorf("username = %q, want playerseven", form.Username)
 	}
 	if form.Password != "1234567a" {
 		t.Errorf("password = %q, want the one that was typed", form.Password)
 	}
-	if form.Email != "111@gmail.com" {
+	if form.Email != "1@example.com" {
 		t.Errorf("email = %q", form.Email)
 	}
 	if form.CountryCode != "us" {
@@ -317,7 +318,7 @@ func TestRegisteringLeavesThePlayerLinked(t *testing.T) {
 	if !linked {
 		t.Fatal("registration did not reach the store")
 	}
-	if stored.Username != "comradesean" || stored.Email != "111@gmail.com" {
+	if stored.Username != "playerseven" || stored.Email != "1@example.com" {
 		t.Errorf("stored %+v, want what was registered", stored)
 	}
 
@@ -333,7 +334,7 @@ func TestRegisteringLeavesThePlayerLinked(t *testing.T) {
 
 // Whitespace around what the player typed is not part of it.
 //
-// Observed live: a registration arrived with the e-mail "qweer@gmail.com " --
+// Observed live: a registration arrived with the e-mail "player@example.com " --
 // the on-screen keyboard left a trailing space in the field. Stored as it came,
 // that is an address the player can never type again, because sign-in matches
 // the whole string. Our own validation would not have caught it either: it
@@ -353,9 +354,9 @@ func TestRegistrationTrimsWhatThePlayerTyped(t *testing.T) {
 	}
 
 	form := UbiAccount{
-		Username:          "  comradesean  ",
+		Username:          "  playerseven  ",
 		Password:          " pass1234 ",
-		Email:             "qweer@gmail.com ",
+		Email:             "player@example.com ",
 		CountryCode:       " us ",
 		PreferredLanguage: " en ",
 	}
@@ -367,8 +368,8 @@ func TestRegistrationTrimsWhatThePlayerTyped(t *testing.T) {
 	}
 
 	for _, c := range []struct{ field, got, want string }{
-		{"username", stored.Username, "comradesean"},
-		{"e-mail", stored.Email, "qweer@gmail.com"},
+		{"username", stored.Username, "playerseven"},
+		{"e-mail", stored.Email, "player@example.com"},
 		{"country", stored.CountryCode, "us"},
 		{"language", stored.Language, "en"},
 	} {
@@ -393,11 +394,11 @@ func TestSigninTrimsTheLogin(t *testing.T) {
 	}
 
 	if _, err := callUbi(t, u, MethodUbiSignin,
-		qtypes.NewWriter().String("  sstreight ").String(" pass1234 ").Bytes()); err != nil {
+		qtypes.NewWriter().String("  playertwo ").String(" pass1234 ").Bytes()); err != nil {
 		t.Fatalf("signing in: %v", err)
 	}
-	if seenLogin != "sstreight" {
-		t.Errorf("login looked up as %q, want %q", seenLogin, "sstreight")
+	if seenLogin != "playertwo" {
+		t.Errorf("login looked up as %q, want %q", seenLogin, "playertwo")
 	}
 	if seenPassword != " pass1234 " {
 		t.Errorf("password checked as %q; it must be taken exactly as typed", seenPassword)
@@ -512,7 +513,7 @@ func TestAnUnregisteredPlayerIsReportedUnlinked(t *testing.T) {
 // refused for something the form accepted and has nothing to correct.
 func TestRegistrationRulesMatchTheScreen(t *testing.T) {
 	u := &UbiAccountManagement{}
-	ok := RegisteredAccount{Username: "comradesean", Email: "111@gmail.com"}
+	ok := RegisteredAccount{Username: "playerseven", Email: "1@example.com"}
 
 	if problems := u.validate(ok, "1234567a"); len(problems) != 0 {
 		t.Errorf("a registration the screen accepted was refused: %+v", problems)
@@ -526,13 +527,13 @@ func TestRegistrationRulesMatchTheScreen(t *testing.T) {
 		password string
 		want     UbiAccountProblem
 	}{
-		{"an empty username", RegisteredAccount{Email: "111@gmail.com"}, "1234567a", ProblemUsernameFormat},
-		{"a username of two", RegisteredAccount{Username: "ab", Email: "111@gmail.com"}, "1234567a", ProblemUsernameFormat},
-		{"a username of sixteen", RegisteredAccount{Username: "abcdefghijklmnop", Email: "111@gmail.com"}, "1234567a", ProblemUsernameFormat},
-		{"an e-mail with no at", RegisteredAccount{Username: "comradesean", Email: "gmail.com"}, "1234567a", ProblemEmailWrongFormat},
+		{"an empty username", RegisteredAccount{Email: "1@example.com"}, "1234567a", ProblemUsernameFormat},
+		{"a username of two", RegisteredAccount{Username: "ab", Email: "1@example.com"}, "1234567a", ProblemUsernameFormat},
+		{"a username of sixteen", RegisteredAccount{Username: "abcdefghijklmnop", Email: "1@example.com"}, "1234567a", ProblemUsernameFormat},
+		{"an e-mail with no at", RegisteredAccount{Username: "playerseven", Email: "example.com"}, "1234567a", ProblemEmailWrongFormat},
 		{"a password of only digits", ok, "12345678", ProblemPasswordWrongFormat},
 		{"a password of only letters", ok, "abcdefgh", ProblemPasswordWrongFormat},
-		{"a password holding the username", ok, "comradesean1", ProblemPasswordWithinUsername},
+		{"a password holding the username", ok, "playerseven1", ProblemPasswordWithinUsername},
 	} {
 		problems := u.validate(c.account, c.password)
 		var found bool
@@ -598,14 +599,14 @@ func TestAWrongPasswordSignsNobodyIn(t *testing.T) {
 		},
 		Registered: func(context.Context, uint32) (*RegisteredAccount, error) {
 			if signedIn {
-				return &RegisteredAccount{Username: "sstreight"}, nil
+				return &RegisteredAccount{Username: "playertwo"}, nil
 			}
 			return nil, nil
 		},
 	}
 
 	body, err := callUbi(t, u, MethodUbiSignin,
-		qtypes.NewWriter().String("sstreight").String("wrong").Bytes())
+		qtypes.NewWriter().String("playertwo").String("wrong").Bytes())
 	if err != nil {
 		t.Fatalf("the default must not fail the call: %v", err)
 	}
@@ -641,7 +642,7 @@ func TestAWrongPasswordSignsNobodyIn(t *testing.T) {
 	} {
 		result = c.result
 		_, err := callUbi(t, u, MethodUbiSignin,
-			qtypes.NewWriter().String("sstreight").String("wrong").Bytes())
+			qtypes.NewWriter().String("playertwo").String("wrong").Bytes())
 		if err == nil {
 			t.Errorf("%s was accepted", c.name)
 			continue
@@ -674,14 +675,14 @@ func TestTheRightPasswordSignsIn(t *testing.T) {
 	}
 
 	body, err := callUbi(t, u, MethodUbiSignin,
-		qtypes.NewWriter().String("sstreight").String("1234567a").Bytes())
+		qtypes.NewWriter().String("playertwo").String("1234567a").Bytes())
 	if err != nil {
 		t.Fatalf("signing in: %v", err)
 	}
 	if len(body) != 0 {
 		t.Errorf("replied with %d bytes, want none", len(body))
 	}
-	if got != "sstreight/1234567a" {
+	if got != "playertwo/1234567a" {
 		t.Errorf("the handler passed %q to the store", got)
 	}
 }
@@ -698,7 +699,7 @@ func TestAFailedLookupIsNotAWrongPassword(t *testing.T) {
 
 	// It still refuses, but the call itself must not be the thing that breaks.
 	if _, err := callUbi(t, u, MethodUbiSignin,
-		qtypes.NewWriter().String("sstreight").String("1234567a").Bytes()); err == nil {
+		qtypes.NewWriter().String("playertwo").String("1234567a").Bytes()); err == nil {
 		t.Error("a failed check let the sign-in through while rejecting was on")
 	}
 }

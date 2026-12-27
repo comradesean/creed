@@ -388,8 +388,8 @@ func TestEmptyLeaderboardIsAnAnswerNotAnError(t *testing.T) {
 	} {
 		for method, body := range map[uint32][]byte{
 			MethodPlayerStatsLeaderboardByRange:       byRange(11, 2, 1, 20),
-			MethodPlayerStatsLeaderboardForPlayer:     forPlayer(11, 2, "comradesean", 1),
-			MethodPlayerStatsLeaderboardByPlayerNames: byNames(11, 2, "comradesean"),
+			MethodPlayerStatsLeaderboardForPlayer:     forPlayer(11, 2, "playerseven", 1),
+			MethodPlayerStatsLeaderboardByPlayerNames: byNames(11, 2, "playerseven"),
 		} {
 			rows, total := readLeaderboard(t, dispatchLeaderboard(t, h, method, body))
 			if len(rows) != 0 || total != 0 {
@@ -404,15 +404,15 @@ func TestEmptyLeaderboardIsAnAnswerNotAnError(t *testing.T) {
 // board's total. A player with nothing recorded gets no row -- not an invented
 // one -- over the total the board really has.
 func TestLeaderboardRowForPlayer(t *testing.T) {
-	h := standingsOf(scored(1, "ahead", 90), scored(2, "comradesean", 50), scored(3, "behind", 10))
+	h := standingsOf(scored(1, "ahead", 90), scored(2, "playerseven", 50), scored(3, "behind", 10))
 
 	rows, total := readLeaderboard(t, dispatchLeaderboard(t, h,
-		MethodPlayerStatsLeaderboardForPlayer, forPlayer(11, 2, "comradesean", 1)))
+		MethodPlayerStatsLeaderboardForPlayer, forPlayer(11, 2, "playerseven", 1)))
 	if len(rows) != 1 || total != 3 {
 		t.Fatalf("got %d rows over total %d, want the one row over 3", len(rows), total)
 	}
-	if rows[0].name != "comradesean" || rows[0].rank != 2 || rows[0].value != 50 {
-		t.Errorf("row is %+v, want comradesean at rank 2 with 50", rows[0])
+	if rows[0].name != "playerseven" || rows[0].rank != 2 || rows[0].value != 50 {
+		t.Errorf("row is %+v, want playerseven at rank 2 with 50", rows[0])
 	}
 
 	rows, total = readLeaderboard(t, dispatchLeaderboard(t, h,
@@ -431,10 +431,10 @@ func TestLeaderboardRowForPlayer(t *testing.T) {
 // padding: placeholder rows through rank 10, and the trailing u32 raised to
 // match, because the client clamps its coverage to it.
 func TestLeaderboardMEWindowCoversThePlayersPage(t *testing.T) {
-	h := standingsOf(scored(1, "comradesean", 90), scored(2, "gmnomad", 10))
+	h := standingsOf(scored(1, "playerseven", 90), scored(2, "player3", 10))
 
 	rows, total := readLeaderboard(t, dispatchLeaderboard(t, h,
-		MethodPlayerStatsLeaderboardForPlayer, forPlayer(11, 2, "comradesean", 30)))
+		MethodPlayerStatsLeaderboardForPlayer, forPlayer(11, 2, "playerseven", 30)))
 	if len(rows) != 10 {
 		t.Fatalf("got %d rows, want the full 10-row page the client demands", len(rows))
 	}
@@ -453,8 +453,8 @@ func TestLeaderboardMEWindowCoversThePlayersPage(t *testing.T) {
 				" as a real one", i, row.parts, want)
 		}
 	}
-	if rows[0].name != "comradesean" || rows[1].name != "gmnomad" {
-		t.Errorf("real rows are %q, %q, want comradesean then gmnomad", rows[0].name, rows[1].name)
+	if rows[0].name != "playerseven" || rows[1].name != "player3" {
+		t.Errorf("real rows are %q, %q, want playerseven then player3", rows[0].name, rows[1].name)
 	}
 	for i := 2; i < 10; i++ {
 		if rows[i].name != "" || rows[i].value != 0 {
@@ -562,26 +562,26 @@ func TestLeaderboardMEWindowPadsThePartialLastPage(t *testing.T) {
 func TestLeaderboardByPlayerNamesDropsTheUnknown(t *testing.T) {
 	h := standingsOf(
 		scored(1, "somebody", 99), // on the board, not named: must not appear
-		scored(2, "comradesean", 50),
-		scored(3, "gmnomad", 70),
+		scored(2, "playerseven", 50),
+		scored(3, "player3", 70),
 	)
 
 	rows, total := readLeaderboard(t, dispatchLeaderboard(t, h,
 		MethodPlayerStatsLeaderboardByPlayerNames,
-		byNames(11, 2, "comradesean", "gmnomad", "mgnomad2")))
+		byNames(11, 2, "playerseven", "player3", "player02")))
 	if total != 10 {
 		t.Errorf("trailing u32 is %d, want the page-covering claim 10: the client"+
 			" serves the visible page only if this reaches its end, and shows"+
 			" its own row count as the total regardless", total)
 	}
 	if len(rows) != 2 {
-		t.Fatalf("got %d rows, want gmnomad and comradesean: %+v", len(rows), rows)
+		t.Fatalf("got %d rows, want player3 and playerseven: %+v", len(rows), rows)
 	}
-	if rows[0].name != "gmnomad" || rows[0].rank != 1 {
-		t.Errorf("first row is %q at rank %d, want gmnomad at 1", rows[0].name, rows[0].rank)
+	if rows[0].name != "player3" || rows[0].rank != 1 {
+		t.Errorf("first row is %q at rank %d, want player3 at 1", rows[0].name, rows[0].rank)
 	}
-	if rows[1].name != "comradesean" || rows[1].rank != 2 {
-		t.Errorf("second row is %q at rank %d, want comradesean at the dense 2", rows[1].name, rows[1].rank)
+	if rows[1].name != "playerseven" || rows[1].rank != 2 {
+		t.Errorf("second row is %q at rank %d, want playerseven at the dense 2", rows[1].name, rows[1].rank)
 	}
 }
 
@@ -664,7 +664,7 @@ func TestLeaderboardRowsCarryEveryColumnTheScreenFetches(t *testing.T) {
 
 	// One player with a few raw counters; most columns have no recorded row
 	// and must still be served, as zero.
-	h := standingsOf(PlayerStanding{Principal: 1, Name: "comradesean",
+	h := standingsOf(PlayerStanding{Principal: 1, Name: "playerseven",
 		Parts: map[uint8]uint32{
 			PartAllTimeScore:   1200,
 			PartSessionsPlayed: 4,
@@ -700,7 +700,7 @@ func TestLeaderboardRowsCarryEveryColumnTheScreenFetches(t *testing.T) {
 // so there is no column set to invent: the reply carries the ranked part
 // alone, exactly as before.
 func TestUnknownBoardCarriesTheRankedPartAlone(t *testing.T) {
-	h := standingsOf(PlayerStanding{Principal: 1, Name: "comradesean",
+	h := standingsOf(PlayerStanding{Principal: 1, Name: "playerseven",
 		Parts: map[uint8]uint32{9: 7}})
 
 	rows, _ := readLeaderboard(t, dispatchLeaderboard(t, h,

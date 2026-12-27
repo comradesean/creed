@@ -26,7 +26,7 @@ func presenceFor(t *testing.T, s *Store, name string) uint32 {
 func TestPresenceIsWrittenAndReadBack(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
-	pid := presenceFor(t, s, "comradesean")
+	pid := presenceFor(t, s, "playerseven")
 
 	if err := s.RecordPresence(ctx, []Presence{{Principal: pid, LastSeen: 1000}}); err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestPresenceIsWrittenAndReadBack(t *testing.T) {
 func TestPresenceIsReplacedNotAccumulated(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
-	pid := presenceFor(t, s, "comradesean")
+	pid := presenceFor(t, s, "playerseven")
 
 	for _, at := range []int64{1000, 2000} {
 		if err := s.RecordPresence(ctx, []Presence{{Principal: pid, LastSeen: at}}); err != nil {
@@ -86,7 +86,7 @@ func TestPresenceIsReplacedNotAccumulated(t *testing.T) {
 func TestPresenceSkipsAPrincipalWithNoAccount(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
-	pid := presenceFor(t, s, "comradesean")
+	pid := presenceFor(t, s, "playerseven")
 
 	if err := s.RecordPresence(ctx, []Presence{{Principal: 105, LastSeen: 1000}, {Principal: pid, LastSeen: 1000}}); err != nil {
 		t.Fatalf("a principal with no account failed the whole batch: %v", err)
@@ -105,7 +105,7 @@ func TestPresenceSkipsAPrincipalWithNoAccount(t *testing.T) {
 func TestClearPresenceForgetsAPlayer(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
-	pid := presenceFor(t, s, "comradesean")
+	pid := presenceFor(t, s, "playerseven")
 
 	if err := s.RecordPresence(ctx, []Presence{{Principal: pid, LastSeen: 1000}}); err != nil {
 		t.Fatal(err)
@@ -143,7 +143,7 @@ func TestUplaySessionPresenceModes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := open(t)
 			ctx := context.Background()
-			pid := presenceFor(t, s, "comradesean")
+			pid := presenceFor(t, s, "playerseven")
 
 			token, err := s.MintUplaySession(ctx, pid, now)
 			if err != nil {
@@ -179,7 +179,7 @@ func TestUplaySessionPresenceModes(t *testing.T) {
 func TestUplaySessionIgnoresPresenceUntilAskedFor(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
-	pid := presenceFor(t, s, "comradesean")
+	pid := presenceFor(t, s, "playerseven")
 
 	token, err := s.MintUplaySession(ctx, pid, 1000)
 	if err != nil {
@@ -232,7 +232,7 @@ func TestUplaySessionPresenceLogsWhatEnforceWouldRefuse(t *testing.T) {
 	var buf bytes.Buffer
 	s := open(t)
 	ctx := context.Background()
-	pid := presenceFor(t, s, "comradesean")
+	pid := presenceFor(t, s, "playerseven")
 
 	token, err := s.MintUplaySession(ctx, pid, 1_000_000)
 	if err != nil {
@@ -278,7 +278,7 @@ func TestUplaySessionPresenceQueryFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := open(t)
 			ctx := context.Background()
-			pid := presenceFor(t, s, "comradesean")
+			pid := presenceFor(t, s, "playerseven")
 
 			now := time.Now().Unix()
 			token, err := s.MintUplaySession(ctx, pid, now)

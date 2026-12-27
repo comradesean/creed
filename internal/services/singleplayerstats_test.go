@@ -38,7 +38,7 @@ func TestWritePlayerStatsDecodesTheCapturedBody(t *testing.T) {
 	if board != 1 {
 		t.Errorf("board = %d, want 1", board)
 	}
-	// The request names the caller: this capture is comradesean, principal
+	// The request names the caller: this capture is playerseven, principal
 	// 65536, which is what the session carried on the same connection.
 	if pid != 0x10000 {
 		t.Errorf("pid = %#x, want 0x10000", pid)

@@ -34,12 +34,12 @@ func TestBothProtocolsDescribeOnePlayerTheSameWay(t *testing.T) {
 	}
 	defer db.Close()
 
-	player, err := db.AccountFor(ctx, "comradesean", 1)
+	player, err := db.AccountFor(ctx, "playerseven", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	account, err := db.CreateUbiAccount(ctx, playerstore.UbiAccount{
-		Username: "comradesean", Email: "111@gmail.com", Password: "hash", Status: 2,
+		Username: "playerseven", Email: "1@example.com", Password: "hash", Status: 2,
 	}, 100)
 	if err != nil {
 		t.Fatal(err)

@@ -32,7 +32,7 @@ const (
 	// MethodUbiUnknown6 is the first call the registration screen makes, and it
 	// asks about the username the player typed.
 	//
-	// Observed live: the create form sent a single string, "sstreight", the
+	// Observed live: the create form sent a single string, "playertwo", the
 	// moment the form was submitted, and the screen went no further because
 	// this method was unimplemented -- an unanswered call on this protocol is
 	// fatal, so that is what a failed registration looks like. Its reply is a
@@ -548,7 +548,7 @@ func (u *UbiAccountManagement) createAccount(ctx *rmc.Context, req *rmc.Message)
 
 	// Trimmed, because the console sends what the on-screen keyboard left in the
 	// field and that has included a trailing space: a live registration arrived
-	// with the e-mail "qweer@gmail.com ". Stored as it came, that is an address
+	// with the e-mail "player@example.com ". Stored as it came, that is an address
 	// the player can never type again -- sign-in matches on the whole string, so
 	// the space would have to be reproduced exactly.
 	//

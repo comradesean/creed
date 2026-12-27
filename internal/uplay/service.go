@@ -1226,7 +1226,7 @@ type identity struct {
 // created here the first time it logs in and never authenticated; the Ubisoft
 // account is registered deliberately and has a password behind it. Reporting
 // the first while the player is signed in to the second is what made a
-// freshly-registered "sstreight" appear in the overlay as "comradesean".
+// freshly-registered "playertwo" appear in the overlay as "playerseven".
 func (s *Service) identity(ctx context.Context, principal uint32, identified bool) identity {
 	who := identity{Name: "Player", Country: "US"}
 	if !identified || s.cfg.Store == nil {

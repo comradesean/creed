@@ -14,8 +14,8 @@ import (
 // body of a live CreateUbiAccount call.
 func registration() UbiAccount {
 	return UbiAccount{
-		Username:        "comradesean",
-		Email:           "111@gmail.com",
+		Username:        "playerseven",
+		Email:           "1@example.com",
 		Password:        "$argon2id$v=19$m=65536,t=3,p=2$c2FsdHNhbHRzYWx0c2E$a2V5",
 		Status:          2,
 		CountryCode:     "us",
@@ -36,11 +36,11 @@ func TestUbiAccountRoundTrip(t *testing.T) {
 		t.Fatal("the account came back without an identifier")
 	}
 
-	got, found, err := s.UbiAccountByLogin(ctx, "comradesean")
+	got, found, err := s.UbiAccountByLogin(ctx, "playerseven")
 	if err != nil || !found {
 		t.Fatalf("looking up by username: found=%v err=%v", found, err)
 	}
-	if got.Email != "111@gmail.com" || got.CountryCode != "us" || !got.OptIn {
+	if got.Email != "1@example.com" || got.CountryCode != "us" || !got.OptIn {
 		t.Errorf("stored account = %+v, want the one that was registered", got)
 	}
 }
@@ -56,7 +56,7 @@ func TestUbiAccountIsFoundByEitherNameAndAnyCase(t *testing.T) {
 		t.Fatalf("creating: %v", err)
 	}
 
-	for _, login := range []string{"comradesean", "ComradeSean", "COMRADESEAN", "111@gmail.com", "111@GMail.com", "  comradesean  "} {
+	for _, login := range []string{"playerseven", "PlayerSeven", "PLAYERSEVEN", "1@example.com", "1@Example.com", "  playerseven  "} {
 		if _, found, err := s.UbiAccountByLogin(ctx, login); err != nil || !found {
 			t.Errorf("%q did not find the account: found=%v err=%v", login, found, err)
 		}
@@ -77,15 +77,15 @@ func TestUbiAccountRefusesTakenNamesSeparately(t *testing.T) {
 	}
 
 	sameUser := registration()
-	sameUser.Email = "different@gmail.com"
-	sameUser.Username = "ComradeSean" // a different casing of a taken name
+	sameUser.Email = "different@example.com"
+	sameUser.Username = "PlayerSeven" // a different casing of a taken name
 	if _, err := s.CreateUbiAccount(ctx, sameUser, 200); !errors.Is(err, ErrUbiUsernameTaken) {
 		t.Errorf("re-registering the username gave %v, want ErrUbiUsernameTaken", err)
 	}
 
 	sameMail := registration()
 	sameMail.Username = "someoneelse"
-	sameMail.Email = "111@GMAIL.COM"
+	sameMail.Email = "1@EXAMPLE.COM"
 	if _, err := s.CreateUbiAccount(ctx, sameMail, 200); !errors.Is(err, ErrUbiEmailTaken) {
 		t.Errorf("re-registering the e-mail gave %v, want ErrUbiEmailTaken", err)
 	}
@@ -97,7 +97,7 @@ func TestUbiAccountLinksToAPrincipal(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
-	player, err := s.AccountFor(ctx, "comradesean", 1)
+	player, err := s.AccountFor(ctx, "playerseven", 1)
 	if err != nil {
 		t.Fatalf("creating the console identity: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestLinkingASecondAccountReplacesTheFirst(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
-	player, err := s.AccountFor(ctx, "comradesean", 1)
+	player, err := s.AccountFor(ctx, "playerseven", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestLinkingASecondAccountReplacesTheFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := registration()
-	other.Username, other.Email = "someoneelse", "other@gmail.com"
+	other.Username, other.Email = "someoneelse", "other@example.com"
 	second, err := s.CreateUbiAccount(ctx, other, 100)
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +165,7 @@ func TestDeletingAPlayerRemovesTheLink(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
-	player, err := s.AccountFor(ctx, "comradesean", 1)
+	player, err := s.AccountFor(ctx, "playerseven", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestUpdateUbiProfileWritesTheOptInColumns(t *testing.T) {
 	}, 200); err != nil {
 		t.Fatalf("updating: %v", err)
 	}
-	if a, _, _ := s.UbiAccountByLogin(ctx, "comradesean"); a.OptIn || a.ThirdPartyOptIn {
+	if a, _, _ := s.UbiAccountByLogin(ctx, "playerseven"); a.OptIn || a.ThirdPartyOptIn {
 		t.Errorf("opt-ins = %v/%v, want both false", a.OptIn, a.ThirdPartyOptIn)
 	}
 
@@ -225,7 +225,7 @@ func TestUpdateUbiProfileWritesTheOptInColumns(t *testing.T) {
 	}, 300); err != nil {
 		t.Fatalf("updating: %v", err)
 	}
-	if a, _, _ := s.UbiAccountByLogin(ctx, "comradesean"); !a.OptIn || !a.ThirdPartyOptIn {
+	if a, _, _ := s.UbiAccountByLogin(ctx, "playerseven"); !a.OptIn || !a.ThirdPartyOptIn {
 		t.Errorf("opt-ins = %v/%v, want both true", a.OptIn, a.ThirdPartyOptIn)
 	}
 
@@ -240,7 +240,7 @@ func TestUpdateUbiProfileWritesTheOptInColumns(t *testing.T) {
 	if len(unknown) != 1 || unknown[0] != "optinubisoft" {
 		t.Errorf("unparseable opt-in reported as %v, want it named", unknown)
 	}
-	if a, _, _ := s.UbiAccountByLogin(ctx, "comradesean"); !a.OptIn {
+	if a, _, _ := s.UbiAccountByLogin(ctx, "playerseven"); !a.OptIn {
 		t.Error("an unparseable opt-in changed the column")
 	}
 }

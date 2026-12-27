@@ -15,12 +15,12 @@ import (
 	"github.com/comradesean/acb-server/internal/rmc"
 )
 
-// capturedLogin is the RMC message the retail PS3 game actually sent on the
+// capturedLogin is, but for the invented name, what the retail PS3 game sent on the
 // player virtual port, reassembled from a capture:
 //
 //	size 0x17, protocol 0x0A with the request bit, call 8, method 1,
-//	body "comradesean"
-const capturedLogin = "170000008a0800000001000000" + "0c00636f6d726164657365616e00"
+//	body "playerseven"
+const capturedLogin = "170000008a0800000001000000" + "0c00706c61796572736576656e00"
 
 // capturedLoginTracking is the same call on the telemetry port, with call 13
 // and body "Tracking".
@@ -72,8 +72,8 @@ func TestLoginFromCapturedTraffic(t *testing.T) {
 	if ctx.Account == nil {
 		t.Fatal("login did not establish an account")
 	}
-	if ctx.Account.Name != "comradesean" {
-		t.Errorf("account name = %q, want %q", ctx.Account.Name, "comradesean")
+	if ctx.Account.Name != "playerseven" {
+		t.Errorf("account name = %q, want %q", ctx.Account.Name, "playerseven")
 	}
 
 	assertLoginResponse(t, ctx, body)
@@ -177,8 +177,8 @@ func assertLoginResponse(t *testing.T, ctx *rmc.Context, body []byte) {
 func TestPrincipalIDsAreStable(t *testing.T) {
 	a := NewAccounts()
 
-	first := a.Lookup(t.Context(), "comradesean").PID
-	if second := a.Lookup(t.Context(), "comradesean").PID; first != second {
+	first := a.Lookup(t.Context(), "playerseven").PID
+	if second := a.Lookup(t.Context(), "playerseven").PID; first != second {
 		t.Errorf("PID changed between lookups: %d then %d", first, second)
 	}
 	if a.Lookup(t.Context(), "someoneelse").PID == first {
@@ -186,7 +186,7 @@ func TestPrincipalIDsAreStable(t *testing.T) {
 	}
 	// Names are matched case-insensitively so that a differently-cased login
 	// is the same player.
-	if a.Lookup(t.Context(), "ComradeSean").PID != first {
+	if a.Lookup(t.Context(), "PlayerSeven").PID != first {
 		t.Error("PID is case sensitive; it should not be")
 	}
 	// Telemetry must not be reachable as a player name.
@@ -264,13 +264,13 @@ func TestLookupPrefersTheAllocator(t *testing.T) {
 		return 0x20000 + uint32(len(asked)), nil
 	}
 
-	first := a.Lookup(t.Context(), "comradesean").PID
+	first := a.Lookup(t.Context(), "playerseven").PID
 	if first != 0x20001 {
 		t.Errorf("principal %#x, want the allocated 0x20001", first)
 	}
 
 	// A second lookup must not allocate again.
-	if again := a.Lookup(t.Context(), "comradesean").PID; again != first {
+	if again := a.Lookup(t.Context(), "playerseven").PID; again != first {
 		t.Errorf("principal changed from %#x to %#x", first, again)
 	}
 	if len(asked) != 1 {
@@ -297,11 +297,11 @@ func TestLookupFallsBackConsistently(t *testing.T) {
 		return 0, errors.New("database is unavailable")
 	}
 
-	first := a.Lookup(t.Context(), "comradesean").PID
+	first := a.Lookup(t.Context(), "playerseven").PID
 	if first == 0 {
 		t.Fatal("no principal was produced")
 	}
-	if again := a.Lookup(t.Context(), "comradesean").PID; again != first {
+	if again := a.Lookup(t.Context(), "playerseven").PID; again != first {
 		t.Errorf("principal changed from %#x to %#x after a failure", first, again)
 	}
 	if calls != 1 {

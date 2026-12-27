@@ -164,14 +164,14 @@ func TestIdentityIsJoinedFromThePrincipalNotStoredOnTheScore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.LinkNPAccount(ctx, before.Principal, 334697); err != nil {
+	if err := s.LinkNPAccount(ctx, before.Principal, 100001); err != nil {
 		t.Fatal(err)
 	}
 	after, err := s.AccountFor(ctx, "new-name", 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.LinkNPAccount(ctx, after.Principal, 334697); err != nil {
+	if err := s.LinkNPAccount(ctx, after.Principal, 100001); err != nil {
 		t.Fatal(err)
 	}
 	if before.Principal == after.Principal {
@@ -217,7 +217,7 @@ func TestUbisoftAccountIsReachableFromAScore(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
-	a, err := s.AccountFor(ctx, "comradesean", 1)
+	a, err := s.AccountFor(ctx, "playerseven", 1)
 	if err != nil {
 		t.Fatal(err)
 	}

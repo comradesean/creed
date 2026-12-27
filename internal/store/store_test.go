@@ -23,7 +23,7 @@ func TestPrincipalsAreAllocatedAndStable(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
-	a, err := s.AccountFor(ctx, "comradesean", 1)
+	a, err := s.AccountFor(ctx, "playerseven", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestPrincipalsAreAllocatedAndStable(t *testing.T) {
 		t.Errorf("principal %d is below the reserved range", a.Principal)
 	}
 
-	again, err := s.AccountFor(ctx, "comradesean", 3)
+	again, err := s.AccountFor(ctx, "playerseven", 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,14 +53,14 @@ func TestNetworkAccountIsLinkedAfterTheFact(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
-	a, err := s.AccountFor(ctx, "comradesean", 1)
+	a, err := s.AccountFor(ctx, "playerseven", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a.NPAccount != 0 {
 		t.Errorf("a fresh account should have no network identifier, got %d", a.NPAccount)
 	}
-	if err := s.LinkNPAccount(ctx, a.Principal, 334697); err != nil {
+	if err := s.LinkNPAccount(ctx, a.Principal, 100001); err != nil {
 		t.Fatal(err)
 	}
 
@@ -68,8 +68,8 @@ func TestNetworkAccountIsLinkedAfterTheFact(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("account not found: %v %v", ok, err)
 	}
-	if got.NPAccount != 334697 {
-		t.Errorf("network account is %d, want 334697", got.NPAccount)
+	if got.NPAccount != 100001 {
+		t.Errorf("network account is %d, want 100001", got.NPAccount)
 	}
 }
 
@@ -77,7 +77,7 @@ func TestStatisticsRoundTripAndReplace(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
-	a, err := s.AccountFor(ctx, "comradesean", 1)
+	a, err := s.AccountFor(ctx, "playerseven", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,11 +131,11 @@ func TestStandingsCarryEveryPlayersParts(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
-	a, err := s.AccountFor(ctx, "comradesean", 1)
+	a, err := s.AccountFor(ctx, "playerseven", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := s.AccountFor(ctx, "gmnomad", 2)
+	b, err := s.AccountFor(ctx, "player3", 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestStandingsCarryEveryPlayersParts(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("got %d players, want the two who recorded statistic 11: %v", len(got), got)
 	}
-	if got[0].Principal != a.Principal || got[0].Name != "comradesean" {
+	if got[0].Principal != a.Principal || got[0].Name != "playerseven" {
 		t.Errorf("first player is %d %q, want the oldest account first", got[0].Principal, got[0].Name)
 	}
 	if got[0].Parts[2] != 9990 || got[0].Parts[5] != 42 {
@@ -171,7 +171,7 @@ func TestStandingsCarryEveryPlayersParts(t *testing.T) {
 	if _, leaked := got[0].Parts[1]; leaked {
 		t.Error("a part of statistic 1 leaked into statistic 11's standings")
 	}
-	if got[1].Name != "gmnomad" || got[1].Parts[2] != 400 {
+	if got[1].Name != "player3" || got[1].Parts[2] != 400 {
 		t.Errorf("second player came back wrong: %+v", got[1])
 	}
 }

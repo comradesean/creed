@@ -11,7 +11,7 @@ func TestSinglePlayerStatsAreReplacedNotAccumulated(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
-	a, err := s.AccountFor(ctx, "comradesean", 1)
+	a, err := s.AccountFor(ctx, "playerseven", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestSinglePlayerStatsKeepEveryValueField(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
-	a, err := s.AccountFor(ctx, "comradesean", 1)
+	a, err := s.AccountFor(ctx, "playerseven", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestSinglePlayerStatsAreSeparatePerBoard(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
-	a, err := s.AccountFor(ctx, "comradesean", 1)
+	a, err := s.AccountFor(ctx, "playerseven", 1)
 	if err != nil {
 		t.Fatal(err)
 	}

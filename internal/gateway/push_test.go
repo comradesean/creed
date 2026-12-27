@@ -31,7 +31,7 @@ func TestPushRequestToKnownConnection(t *testing.T) {
 
 	targetPeer := &net.UDPAddr{IP: net.ParseIP("192.168.1.50"), Port: 4000}
 	conn := h.Registry.Get(targetPeer)
-	conn.identify(65537, "mgnomad2")
+	conn.identify(65537, "player02")
 	conn.rememberPlayerRoute(prudp.VPort{Type: prudp.StreamRVSec, Port: 15}, 0xea)
 
 	r := &capturingResponder{}
@@ -108,7 +108,7 @@ func TestPushRequestToPlayerOnPort14(t *testing.T) {
 
 	peer := &net.UDPAddr{IP: net.ParseIP("192.168.1.121"), Port: 58342}
 	conn := h.Registry.Get(peer)
-	conn.identify(65537, "mgnomad2")
+	conn.identify(65537, "player02")
 	conn.rememberPlayerRoute(prudp.VPort{Type: prudp.StreamRVSec, Port: 14}, 0x54)
 
 	r := &capturingResponder{}
@@ -143,10 +143,10 @@ func TestByPIDPrefersAPushableConnection(t *testing.T) {
 	h := NewHandshake(prudp.NewCodec("HgBfd54p", []byte("CD&ML")), nil)
 
 	silent := h.Registry.Get(&net.UDPAddr{IP: net.ParseIP("192.168.1.121"), Port: 4100})
-	silent.identify(65537, "mgnomad2")
+	silent.identify(65537, "player02")
 
 	live := h.Registry.Get(&net.UDPAddr{IP: net.ParseIP("192.168.1.121"), Port: 4101})
-	live.identify(65537, "mgnomad2")
+	live.identify(65537, "player02")
 	live.rememberPlayerRoute(prudp.VPort{Type: prudp.StreamRVSec, Port: 14}, 0x54)
 
 	for i := 0; i < 20; i++ {
@@ -206,12 +206,12 @@ func TestByPIDPrefersTheMostRecentlyHeardConnection(t *testing.T) {
 	route := prudp.VPort{Type: prudp.StreamRVSec, Port: 15}
 
 	orphan := h.Registry.Get(&net.UDPAddr{IP: net.ParseIP("172.18.0.1"), Port: 45966})
-	orphan.identify(65536, "comradesean")
+	orphan.identify(65536, "playerseven")
 	orphan.rememberPlayerRoute(route, 0x11)
 	orphan.lastIn.Store(1000)
 
 	live := h.Registry.Get(&net.UDPAddr{IP: net.ParseIP("172.18.0.1"), Port: 47889})
-	live.identify(65536, "comradesean")
+	live.identify(65536, "playerseven")
 	live.rememberPlayerRoute(route, 0x22)
 	live.lastIn.Store(2000)
 

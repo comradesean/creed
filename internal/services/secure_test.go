@@ -29,7 +29,7 @@ func testStationContext(t *testing.T) *rmc.Context {
 	t.Helper()
 	return &rmc.Context{
 		Peer:       &net.UDPAddr{IP: net.IPv4(192, 168, 1, 100), Port: 3658},
-		Account:    &rmc.Account{PID: 0x12345, Name: "comradesean"},
+		Account:    &rmc.Account{PID: 0x12345, Name: "playerseven"},
 		Advertise:  "192.168.1.50",
 		SecurePort: 21031,
 		ServerPID:  0x1000,
@@ -356,14 +356,14 @@ func TestNetworkAccountIdentifierIsRecorded(t *testing.T) {
 		return nil
 	}
 
-	ctx := &rmc.Context{Account: &rmc.Account{PID: 0x10000, Name: "comradesean"}}
-	s.recordNPAccount(ctx, 0x10000, &npticket.Ticket{OnlineID: "comradesean", AccountID: 334697})
+	ctx := &rmc.Context{Account: &rmc.Account{PID: 0x10000, Name: "playerseven"}}
+	s.recordNPAccount(ctx, 0x10000, &npticket.Ticket{OnlineID: "playerseven", AccountID: 100001})
 
 	if got.calls != 1 {
 		t.Fatalf("LinkNPAccount called %d times, want once", got.calls)
 	}
-	if got.principal != 0x10000 || got.npAccount != 334697 {
-		t.Errorf("recorded %d/%d, want 0x10000/334697", got.principal, got.npAccount)
+	if got.principal != 0x10000 || got.npAccount != 100001 {
+		t.Errorf("recorded %d/%d, want 0x10000/100001", got.principal, got.npAccount)
 	}
 }
 
@@ -374,7 +374,7 @@ func TestAMismatchedTicketIsNotRecorded(t *testing.T) {
 	s := NewSecure(NewStations())
 	s.LinkNPAccount = func(context.Context, uint32, uint64) error { calls++; return nil }
 
-	ctx := &rmc.Context{Account: &rmc.Account{PID: 0x10000, Name: "comradesean"}}
+	ctx := &rmc.Context{Account: &rmc.Account{PID: 0x10000, Name: "playerseven"}}
 	s.recordNPAccount(ctx, 0x10000, &npticket.Ticket{OnlineID: "someone-else", AccountID: 999})
 
 	if calls != 0 {
@@ -389,9 +389,9 @@ func TestNoTicketRecordsNothing(t *testing.T) {
 	s := NewSecure(NewStations())
 	s.LinkNPAccount = func(context.Context, uint32, uint64) error { calls++; return nil }
 
-	ctx := &rmc.Context{Account: &rmc.Account{PID: 0x10000, Name: "comradesean"}}
+	ctx := &rmc.Context{Account: &rmc.Account{PID: 0x10000, Name: "playerseven"}}
 	s.recordNPAccount(ctx, 0x10000, nil)
-	s.recordNPAccount(ctx, 0x10000, &npticket.Ticket{OnlineID: "comradesean"}) // no account id
+	s.recordNPAccount(ctx, 0x10000, &npticket.Ticket{OnlineID: "playerseven"}) // no account id
 
 	if calls != 0 {
 		t.Errorf("recorded %d times, want none", calls)
@@ -408,7 +408,7 @@ func TestNoTicketRecordsNothing(t *testing.T) {
 func TestAPrincipalIsHeldToItsNetworkAccount(t *testing.T) {
 	const (
 		pid   = uint32(0x10000)
-		bound = uint64(334697)
+		bound = uint64(100001)
 	)
 
 	cases := []struct {
@@ -422,7 +422,7 @@ func TestAPrincipalIsHeldToItsNetworkAccount(t *testing.T) {
 			name:    "the same player",
 			mode:    IdentityEnforce,
 			boundTo: bound,
-			ticket:  &npticket.Ticket{OnlineID: "comradesean", AccountID: bound},
+			ticket:  &npticket.Ticket{OnlineID: "playerseven", AccountID: bound},
 		},
 		{
 			name:    "somebody else's genuine ticket",
@@ -456,7 +456,7 @@ func TestAPrincipalIsHeldToItsNetworkAccount(t *testing.T) {
 			name:    "an unbound principal binds rather than refuses",
 			mode:    IdentityEnforce,
 			boundTo: 0,
-			ticket:  &npticket.Ticket{OnlineID: "comradesean", AccountID: bound},
+			ticket:  &npticket.Ticket{OnlineID: "playerseven", AccountID: bound},
 		},
 		{
 			name:    "an unbound principal with no ticket",
@@ -473,7 +473,7 @@ func TestAPrincipalIsHeldToItsNetworkAccount(t *testing.T) {
 			s.NPAccountFor = func(context.Context, uint32) (uint64, error) { return tc.boundTo, nil }
 
 			ctx := &rmc.Context{
-				Account: &rmc.Account{PID: pid, Name: "comradesean"},
+				Account: &rmc.Account{PID: pid, Name: "playerseven"},
 				Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 			}
 			err := s.holdToIdentity(ctx, pid, tc.ticket)
@@ -503,7 +503,7 @@ func TestAFailedIdentityLookupAdmits(t *testing.T) {
 	}
 
 	ctx := &rmc.Context{
-		Account: &rmc.Account{PID: 0x10000, Name: "comradesean"},
+		Account: &rmc.Account{PID: 0x10000, Name: "playerseven"},
 		Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	if err := s.holdToIdentity(ctx, 0x10000, &npticket.Ticket{AccountID: 999}); err != nil {

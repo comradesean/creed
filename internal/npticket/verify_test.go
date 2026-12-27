@@ -17,14 +17,14 @@ import (
 	"testing"
 )
 
-// testVerifier is a Verifier in the named mode holding RPCN's published
-// signing key, read from testdata. The key is public -- RPCN ships it in its
-// repository root as ticket_public.pem -- so keeping a copy here is a fixture,
-// not a secret.
+// inventedKey is the public half of the key that signed inventedTicket.
+const inventedKey = "testdata/invented_ticket_public.pem"
+
+// testVerifier is a Verifier in the named mode holding that key.
 func testVerifier(t *testing.T, mode Mode) *Verifier {
 	t.Helper()
 
-	v, err := LoadVerifier(mode, "testdata/rpcn_ticket_public.pem")
+	v, err := LoadVerifier(mode, inventedKey)
 	if err != nil {
 		t.Fatalf("LoadVerifier: %v", err)
 	}
@@ -37,10 +37,10 @@ func quietLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-func mustParseCaptured(t *testing.T) (*Ticket, []byte) {
+func mustParseInvented(t *testing.T) (*Ticket, []byte) {
 	t.Helper()
 
-	raw, err := hex.DecodeString(capturedTicket)
+	raw, err := hex.DecodeString(inventedTicket)
 	if err != nil {
 		t.Fatalf("fixture is not valid hex: %v", err)
 	}
@@ -51,11 +51,10 @@ func mustParseCaptured(t *testing.T) (*Ticket, []byte) {
 	return ticket, raw
 }
 
-// TestVerifyCapturedTicket is the experiment this whole feature rests on: a
-// real ticket, captured from this project's own session, checks out against
-// RPCN's published key.
-func TestVerifyCapturedTicket(t *testing.T) {
-	ticket, _ := mustParseCaptured(t)
+// TestVerifyTicket checks a ticket in RPCN's layout against the key that signed
+// it.
+func TestVerifyTicket(t *testing.T) {
+	ticket, _ := mustParseInvented(t)
 
 	if ticket.IssuerName != "RPCN" {
 		t.Fatalf("issuer = %q, want RPCN -- the fixture is not a signed ticket", ticket.IssuerName)
@@ -65,14 +64,13 @@ func TestVerifyCapturedTicket(t *testing.T) {
 	}
 }
 
-// TestCapturedTicketDigest records how the digest was determined, rather than
-// leaving SHA-224 as an unexplained constant. RPCN's digest is per-instance
-// configuration, so the only way to know the public instance's is to try them
-// against a real ticket: exactly one works.
-func TestCapturedTicketDigest(t *testing.T) {
-	ticket, _ := mustParseCaptured(t)
+// TestTicketDigest checks that only SHA-224 is accepted. RPCN's digest is
+// per-instance configuration; that the public instance uses this one was found
+// by trying them all against a real ticket, which is not kept here.
+func TestTicketDigest(t *testing.T) {
+	ticket, _ := mustParseInvented(t)
 
-	key, err := ParsePublicKeyPEM(readFile(t, "testdata/rpcn_ticket_public.pem"))
+	key, err := ParsePublicKeyPEM(readFile(t, inventedKey))
 	if err != nil {
 		t.Fatalf("ParsePublicKeyPEM: %v", err)
 	}
@@ -103,7 +101,7 @@ func TestCapturedTicketDigest(t *testing.T) {
 // serialised body blob including its own tag and length header, so the first
 // four bytes of the signed message are the 0x3000 tag and the body's length.
 func TestSignedBytesFraming(t *testing.T) {
-	ticket, raw := mustParseCaptured(t)
+	ticket, raw := mustParseInvented(t)
 
 	if len(ticket.SignedBytes) < 4 {
 		t.Fatalf("SignedBytes is %d bytes", len(ticket.SignedBytes))
@@ -127,8 +125,8 @@ func TestVerifyRejectsTamperedTicket(t *testing.T) {
 
 	// The account identifier is the field a forger would want to change: it is
 	// what an account is keyed on, so everything about the player follows it.
-	original, raw := mustParseCaptured(t)
-	field := indexOf(raw, mustHex(t, "000200080000000000051b69"))
+	original, raw := mustParseInvented(t)
+	field := indexOf(raw, mustHex(t, "0002000800000000000186a1"))
 	if field < 0 {
 		t.Fatal("could not find the account identifier field in the fixture")
 	}
@@ -153,7 +151,7 @@ func TestVerifyRejectsTamperedTicket(t *testing.T) {
 
 func TestVerifyRejectsBadSignatures(t *testing.T) {
 	v := testVerifier(t, ModeEnforce)
-	good, _ := mustParseCaptured(t)
+	good, _ := mustParseInvented(t)
 
 	tests := []struct {
 		name string
@@ -167,7 +165,7 @@ func TestVerifyRejectsBadSignatures(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			ticket, _ := mustParseCaptured(t)
+			ticket, _ := mustParseInvented(t)
 			ticket.Signature = tc.sig
 			if got := v.Check(ticket); got != Invalid {
 				t.Errorf("Check = %v, want invalid", got)
@@ -216,12 +214,12 @@ func TestUnsignedTicketIsNotInvalid(t *testing.T) {
 // admitted even under enforce. Refusing it would refuse every real console
 // rather than every forgery.
 func TestAdmitByResult(t *testing.T) {
-	valid, _ := mustParseCaptured(t)
+	valid, _ := mustParseInvented(t)
 
-	retail, _ := mustParseCaptured(t)
+	retail, _ := mustParseInvented(t)
 	retail.IssuerName = "np"
 
-	tampered, _ := mustParseCaptured(t)
+	tampered, _ := mustParseInvented(t)
 	tampered.Signature = flipLast(tampered.Signature)
 
 	tests := []struct {
@@ -360,7 +358,7 @@ func TestParsePublicKey(t *testing.T) {
 func unsignedTicket(t *testing.T) *Ticket {
 	t.Helper()
 
-	signed, _ := mustParseCaptured(t)
+	signed, _ := mustParseInvented(t)
 
 	footer := make([]byte, 0, 4+4+4+4+56)
 	footer = append(footer, 0x00, 0x08, 0x00, 0x04, 0, 0, 0, 0)

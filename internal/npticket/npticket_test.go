@@ -6,26 +6,23 @@ import (
 	"time"
 )
 
-// capturedTicket is the SonyNPTicket structure the retail game presented to the
-// secure server, taken verbatim from a capture. It was issued by RPCN, RPCS3's
-// replacement for PlayStation Network.
-//
-// It contains a real account's identifiers. They are not secrets -- the online
-// ID is visible to every other player -- but it is worth knowing they are here
-// if this repository is ever published.
-const capturedTicket = "" +
+// inventedTicket is a SonyNPTicket structure in the layout that RPCN, RPCS3's
+// replacement for PlayStation Network, issues. Its player and numbers are
+// invented, and it is signed with a key made for these tests, whose public
+// half is testdata/invented_ticket_public.pem.
+const inventedTicket = "" +
 	"05010000ff000000ff0021010000000000f7300000a400080014313238383838" +
-	"00000000000000000000000000000001000400000100000700080000019ff2a5" +
-	"24dc000700080000019ff2b2e07c000200080000000000051b6900040020636f" +
-	"6d726164657365616e0000000000000000000000000000000000000000000008" +
+	"0000000000000000000000000000000100040000010000070008000001a3185c" +
+	"500000070008000001a3186a0ba00002000800000000000186a100040020706c" +
+	"61796572736576656e0000000000000000000000000000000000000000000008" +
 	"00046272000000040004756e0000000800185550303030312d424c5553333035" +
 	"33375f30300000000000000100040000000000000000000000003002004b0008" +
-	"00045250434e0008003f303d021c77f9359ffb275f5df50ae85116dc0a2ba3e4" +
-	"d82f5c5c224a78e43230021d00e12dfe7aa2077360f8d40d7c2de6b976bd73d8" +
-	"65639adba2aec1fee3"
+	"00045250434e0008003f303d021c22ef799e18441c3823549a30d3597fc0ac5f" +
+	"333ad0484715e7316977021d0083f387ccfabd31a4d9b413f3f027cbdedcdf67" +
+	"841507fb335b22e536"
 
-func TestParseCapturedTicket(t *testing.T) {
-	raw, err := hex.DecodeString(capturedTicket)
+func TestParseTicket(t *testing.T) {
+	raw, err := hex.DecodeString(inventedTicket)
 	if err != nil {
 		t.Fatalf("fixture is not valid hex: %v", err)
 	}
@@ -41,8 +38,8 @@ func TestParseCapturedTicket(t *testing.T) {
 
 	// The online ID is the player's visible name and must match what the
 	// client sent in its login call.
-	if ticket.OnlineID != "comradesean" {
-		t.Errorf("OnlineID = %q, want %q", ticket.OnlineID, "comradesean")
+	if ticket.OnlineID != "playerseven" {
+		t.Errorf("OnlineID = %q, want %q", ticket.OnlineID, "playerseven")
 	}
 
 	// The service ID confirms the ticket was issued for this title rather than
@@ -83,12 +80,12 @@ func TestParseCapturedTicket(t *testing.T) {
 		t.Error("FromRPCN should be true for an RPCN-issued ticket")
 	}
 	if len(ticket.Signature) == 0 {
-		t.Error("signature not captured")
+		t.Error("signature not read")
 	}
 }
 
 func TestParseRejectsMalformed(t *testing.T) {
-	raw, err := hex.DecodeString(capturedTicket)
+	raw, err := hex.DecodeString(inventedTicket)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +101,7 @@ func TestParseRejectsMalformed(t *testing.T) {
 }
 
 func TestExpiry(t *testing.T) {
-	raw, _ := hex.DecodeString(capturedTicket)
+	raw, _ := hex.DecodeString(inventedTicket)
 	ticket, err := ParseQuazalTicket(raw)
 	if err != nil {
 		t.Fatal(err)

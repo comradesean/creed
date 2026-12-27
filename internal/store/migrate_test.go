@@ -49,7 +49,7 @@ func TestOpeningAnOlderDatabaseAddsTheNewColumns(t *testing.T) {
 	if _, err := raw.ExecContext(ctx,
 		`INSERT INTO ubi_accounts
 		   (username, username_fold, email, email_fold, password, created, updated)
-		 VALUES ('comradesean', 'comradesean', '111@gmail.com', '111@gmail.com', 'hash', 1, 1)`); err != nil {
+		 VALUES ('playerseven', 'playerseven', '1@example.com', '1@example.com', 'hash', 1, 1)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := raw.Close(); err != nil {
@@ -77,7 +77,7 @@ func TestOpeningAnOlderDatabaseAddsTheNewColumns(t *testing.T) {
 
 	// The account that was there is still there, and reads back through the
 	// current columns.
-	a, found, err := s.UbiAccountByLogin(ctx, "comradesean")
+	a, found, err := s.UbiAccountByLogin(ctx, "playerseven")
 	if err != nil || !found {
 		t.Fatalf("the existing account did not survive: found=%v err=%v", found, err)
 	}

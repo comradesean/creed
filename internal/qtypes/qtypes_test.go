@@ -10,30 +10,30 @@ import (
 // on the wire: a 16-bit length that counts the terminator, then the
 // characters, then the terminator.
 func TestStringEncoding(t *testing.T) {
-	got := NewWriter().String("comradesean").Bytes()
-	want := append([]byte{0x0c, 0x00}, append([]byte("comradesean"), 0x00)...)
+	got := NewWriter().String("playerseven").Bytes()
+	want := append([]byte{0x0c, 0x00}, append([]byte("playerseven"), 0x00)...)
 
 	if !bytes.Equal(got, want) {
-		t.Errorf("String(%q) = %x, want %x", "comradesean", got, want)
+		t.Errorf("String(%q) = %x, want %x", "playerseven", got, want)
 	}
 }
 
-// This is the literal byte sequence captured from the retail game, which is
+// This is a byte sequence of the retail game, with an invented name, which is
 // what fixed the byte order question.
 func TestStringMatchesCapturedBytes(t *testing.T) {
-	captured := []byte{0x0c, 0x00, 'c', 'o', 'm', 'r', 'a', 'd', 'e', 's', 'e', 'a', 'n', 0x00}
+	captured := []byte{0x0c, 0x00, 'p', 'l', 'a', 'y', 'e', 'r', 's', 'e', 'v', 'e', 'n', 0x00}
 
 	got, err := NewReader(captured).String()
 	if err != nil {
 		t.Fatalf("String: %v", err)
 	}
-	if got != "comradesean" {
-		t.Errorf("decoded %q, want %q", got, "comradesean")
+	if got != "playerseven" {
+		t.Errorf("decoded %q, want %q", got, "playerseven")
 	}
 }
 
 func TestStringRoundTrip(t *testing.T) {
-	for _, want := range []string{"", "a", "Tracking", "comradesean", "a longer name with spaces"} {
+	for _, want := range []string{"", "a", "Tracking", "playerseven", "a longer name with spaces"} {
 		raw := NewWriter().String(want).Bytes()
 		got, err := NewReader(raw).String()
 		if err != nil {

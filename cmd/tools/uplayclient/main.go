@@ -115,7 +115,7 @@ func main() {
 	flag.StringVar(&o.server, "server", "127.0.0.1", "server address for HTTP, host or host:port")
 	flag.UintVar(&o.authPort, "auth-port", 21030, "UDP port of the authentication server, used when the config names no station")
 	flag.StringVar(&o.rc4Key, "rc4-key", "CD&ML", "RC4 key for secure-stream payloads")
-	flag.StringVar(&o.account, "account", "comradesean", "account name to log in as")
+	flag.StringVar(&o.account, "account", "playerseven", "account name to log in as")
 	flag.StringVar(&o.configID, "config-id", "d2f9d73de80e4e10971ff979e9d25649", "onlineConfigID the overlay sends")
 	flag.StringVar(&o.sandbox, "sandbox", "", "override SandboxUrlPS3 instead of taking it from the online config")
 	flag.StringVar(&o.pkgBase, "package-base", "", "override uplay_PackageBaseUrl")

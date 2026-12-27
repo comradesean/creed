@@ -186,7 +186,7 @@ func (v *Verifier) Mode() Mode {
 // (SignTicketsDigest in rpcn.cfg), so this is not the format speaking: it is
 // what the public instance is measurably using. A real captured ticket from
 // this project's own session verifies under SHA-224 and under none of SHA-1,
-// SHA-256, SHA-384 or SHA-512 -- see TestVerifyCapturedTicket. An instance
+// SHA-256, SHA-384 or SHA-512 -- see TestTicketDigest. An instance
 // configured differently would fail here, which is the first reason to deploy
 // in ModeLog.
 func (v *Verifier) Check(t *Ticket) Result {
