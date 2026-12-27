@@ -64,8 +64,6 @@ TODO/                  what was put off, each with its reason
 
 tools/                 make_fixtures.py (anonymous test messages, from private captures),
                        cxb_toolkit.py (an independent settings-archive round trip),
-                       ppuhash.py (the PPU executable hash RPCS3 files a patch under, so a patch
-                       can be aimed at a build without booting it),
                        feu/ (the .feu/SWF decompiler and the scripts that first made the edits of
                        the Uplay overlay's page),
                        grant.py (gives rewards in the Go server's database only)

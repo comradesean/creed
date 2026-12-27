@@ -213,9 +213,9 @@ RPCS3's cache holds shader data under both module hashes, so both have run
 there at some point. Shipping both entries in one file sidesteps it — RPCS3
 applies whichever hash matches and ignores the other.
 
-The hashes were computed rather than read out of a log, by
-[`../tools/ppuhash.py`](../tools/ppuhash.py), which ports the algorithm from
-RPCS3's `ppu_load_exec()`: SHA-1 absorbs each program header's
+The hashes were computed rather than read out of a log, by a small tool that is
+no longer in the repository. RPCS3 also writes the hash of a program into
+`RPCS3.log` when it boots it. This is how it is made: SHA-1 absorbs each program header's
 big-endian `p_type` and `p_flags` in order, and for every `PT_LOAD` with a
 non-zero `p_memsz` also its `p_vaddr`, `p_memsz` and `p_filesz` bytes of file
 data; the key is `PPU-` plus the lowercase hex digest. **The implementation was

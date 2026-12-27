@@ -342,7 +342,7 @@ All of them stay under the tag `go-final`. "No successor" means that a question 
 | `tools/cxb_toolkit.py` | **different** | `acb.formats` packs and unpacks in code, but there is no command. Needs no Go code |
 | `tools/grant.py` | **different** | `python -m acb grant` and `accounts list`. A player may be given by name. An exact number of units, "all at once" and a note of your own are gone. The old tool works on the old database only |
 | `tools/make_fixtures.py` | **the same** | Belongs to the Python tests, and stays |
-| `tools/ppuhash.py` | **dropped** | No successor. Works out the name under which RPCS3 looks for a patch. Needs no Go code, and [client-patches.md](../../docs/client-patches.md) and `patches/` need it, so it should stay |
+| `tools/ppuhash.py` | **dropped** | No successor. Worked out the name under which RPCS3 looks for a patch. Removed on 2026-12-27, as it followed source of RPCS3, which is under the GPL-2.0. [client-patches.md](../../docs/client-patches.md) says how the name is made |
 | `tools/feu/restore_bootstrap.py` | **the same** | Edit in `src/acb/overlay/page_edits.py`. `tests/overlay/test_page_edits.py` compares the page after all six edits with a recorded hash of what the six scripts made together. It does not run the scripts |
 | `tools/feu/highlight_format.py` | **the same** | As above |
 | `tools/feu/add_stage_placements.py` | **the same** | As above |

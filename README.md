@@ -191,6 +191,4 @@ to Python of the deflate algorithm of the zlib library, and is under
 [zlib's own licence](src/acb/formats/deflate.LICENSE), which is permissive. It is there because the game's archives were made with
 C zlib, and another implementation gives a valid but different file.
 
-Other servers for Quazal games were consulted for how the protocol behaves, and none of their code was copied. Outside
-the server, the small tool [`tools/ppuhash.py`](tools/ppuhash.py) follows the hash algorithm in the source of RPCS3,
-which is under the GPL-2.0.
+Other servers for Quazal games were consulted for how the protocol behaves, and none of their code was copied.
