@@ -2,7 +2,6 @@
 
 Source: `Main.feu.as`, decompiled
 (23,453 lines; 267 AVM1 constant-pool blocks; 244 named classes).
-Class→line index written to `class_index.txt` in the same directory.
 
 Every claim below is tagged **[READ]** (read from the decompiled code / raw bytecode, with line
 numbers) or **[INFER]** (reasoned, not directly read). Where a claim was checked against the raw
