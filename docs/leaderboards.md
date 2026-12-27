@@ -379,8 +379,11 @@ boards were only tried with 01.05. Addresses are those of the disc build.
 - **Inferred, not seen:** that rest has a `#`, which makes one piece too many for each row. No other field can have one
   but the name. A model of the screen's script draws exactly the lines that were seen if it does.
 
-So the rows of players carry their principal now. **Not tried with the game yet.** Placeholders stay at 0: the
-program does not clear the identity between two rows, so they should repeat that of the last player.
+So the rows of players carry their principal now. **Confirmed with version 1.0 on 2026-12-26:** the same board of
+two players under WORLDWIDE had ranks 1 and 2 in its first two lines and dashes only below them, with one
+`LookupSceNpIds` for each reply. After the ME button it had ranks 1 to 10 without dashes, the last eight with zeros and
+no name. Placeholders stay at 0: the program does not clear the identity between two rows, so they repeat that of
+the last player. The ME button is not offered to a player who is not on the board.
 
 ## An empty board is safe to ship
 
