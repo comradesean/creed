@@ -185,14 +185,12 @@ telemetry, when in fact the game's substream lands on either number depending on
 whose game came up on 14 could never be introduced to. Fixed; see services.md's NATTraversalRelay
 section.
 
-**`UNREACHABLE` under Join Friends is a different thing, and it is not ours to clear.** Joining a
-friend's private match never produces a single RMC call, in any log on disk: the client asks for the
-contact's session, gets it, and stops. The row's status is chosen at `0x4202c0` from two contact
-fields (`+0x148` bit 0 and `+0x14C`) that are written once at contact construction from the
-PSN/RPCN friend-list path and by nothing this server sends; the one field we do drive,
-`Contact::IsPlaying()`, gates the join *action*, not the label, and we already set it. See
-services.md's "Join Friends shows UNREACHABLE" section for the full trace and for what is
-established versus inferred.
+**Joining a friend's private match worked once with the Go server,** on 2026-08-24: the friend's client fetched the
+private session with `GetSession`, was introduced to the host, and the host added it to the session. The attempts of
+the day before had stopped before the first of these calls, with the friend shown as `UNREACHABLE` under Join Friends.
+That label is chosen in the game from two contact fields that nothing this server sends can set. It is not known what
+made the difference. With the Python server it was not tried yet. See services.md's "Join Friends shows UNREACHABLE"
+section.
 
 **The introduction works and the probes arrive; the port they are addressed to is wrong, and that is
 now corrected.** RPCS3 reserves UDP 3658 -- Quazal's default -- for its own PlayStation Network

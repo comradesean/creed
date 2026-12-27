@@ -1141,9 +1141,9 @@ invite travels game → `sceNpBasicSendMessageGui` → RPCN → recipient's RPCS
 the system software's job — on hardware, the XMB message inbox boots the game into the session.
 No Quazal message is involved at any point, and a `GlobalNotificationEvent` push would not help:
 the accept-UI the recipient lacks is system-level, outside the game process this server talks to.
-A fix belongs in RPCS3's `sceNpBasic` emulation or RPCN, not here. Meanwhile the recipient is not
-stranded: Join Friends reaches the same session by hand through `SearchSessions` →
-`RequestProbeInitiation` (see the `NATTraversalRelay` section). *Inferred:* an accepted invite
+A fix belongs in RPCS3's `sceNpBasic` emulation or RPCN, not here. Meanwhile the recipient may not be
+stranded: a private session was joined through `GetSession` → `RequestProbeInitiation` on 2026-08-24
+(see [the section on Join Friends](#join-friends-shows-unreachable--where-that-decision-is-actually-made)). *Inferred:* an accepted invite
 would complete its join through that same `GameSession`/`NATTraversalRelay` flow, since the invite
 message itself carries no addressing a peer could use.
 
@@ -1337,8 +1337,25 @@ on different networks. This server in Docker is [not tried yet](../TODO/linux-an
 
 ## "Join Friends shows UNREACHABLE" — where that decision is actually made
 
-**Established, from the logs of the Go server: joining a friend's *private* match never reaches the server at all.**
-Across every run recorded there the shape is identical. The host creates a private
+**Corrected 2026-12-27: joining a friend's private match does work.** This section was written on 2026-08-23, after
+attempts that all failed, and concluded that the client never asks the server for a friend's private session. The log of
+2026-08-24, 07:09:07, shows the opposite, with the Go server and two consoles:
+
+| Time | Call | What it shows |
+|---|---|---|
+| 07:23:29 | `CreateSession` by the host | Session 2, private: `attr0x7=1 attr0x4=8 attr0x6c=1 attr0x6e=2` |
+| 07:24:10 | `RetrieveGameSessionFromContact` by the friend | `playing=1` |
+| 07:24:40 | `GetSession` by the friend, sent twice | Session 2 of the host is found |
+| 07:24:42 | `RequestProbeInitiation` by the friend | The host is connected and answers |
+| 07:24:43 | `AddParticipants` by the host | The friend is in the private pool, `nowInSession=2` |
+| 07:25:34 | `MigrateSession` by the friend | It takes the session over as the host leaves |
+
+So a private session is joined through `GetSession`, not through `SearchSessions`. The log does not tell whether the
+friend used Join Friends or accepted an invitation, nor what differed from the day before. What follows about the failed
+attempts and about the label still holds for them, but not as a rule.
+
+**The failed attempts of 2026-08-23: the join never reached the server.**
+Across those runs the shape is identical. The host creates a private
 session — `attr0x7=1 attr0x3=0 attr0x4=8 attr0x6c=1 attr0x6e=2`, i.e. no public capacity, eight
 private, session type 2 — and puts itself in the private pool. The friend's client then calls
 `ContactsExtensions.RetrieveGameSessionFromContact` and this server answers `playing=1` with the full
@@ -1346,8 +1363,8 @@ session description, host URLs and all. And then nothing: no `SearchSessions` fo
 `GetSession`, no `NATTraversalRelay.RequestProbeInitiation`, no `AddParticipants`. The next RMC call
 is always an ordinary matchmaking ladder for a *different* mode and type
 (on 2026-08-23, in the log of 05:12:50 at 05:16:37→05:17:26, of 05:28:09 at 05:32:35→05:32:48, of 05:47:55 at
-05:50:21→05:50:48, of 09:39:04 at 09:44:10→09:44:21, and of 09:55:35 at 10:02:00 and 10:03:24). The client decides the
-friend is unreachable before it ever asks this server anything about them.
+05:50:21→05:50:48, of 09:39:04 at 09:44:10→09:44:21, and of 09:55:35 at 10:02:00 and 10:03:24). In these runs the client
+decided that the friend was unreachable before it asked this server anything about them.
 
 **`GameSession.GetSession` is in no capture, and one log holds it**, that of 2026-08-24, 07:09:07: two
 calls. An earlier text here said it was never called ([port note](../research/notes/2026-12-24-message-port.md)). In the runs above it was not: the only

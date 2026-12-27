@@ -705,6 +705,11 @@ section.
 
 ## Join Friends' `UNREACHABLE`: chasing a label the server does not write
 
+**Corrected 2026-12-27:** the conclusion below is too strong. One day after it was written, on 2026-08-24 at 07:24, a
+friend did join a private match, through `GetSession`, `RequestProbeInitiation` and the host's `AddParticipants`:
+[services.md](services.md#join-friends-shows-unreachable--where-that-decision-is-actually-made). The two `GetSession`
+calls had been noticed later, but not what they meant.
+
 `UNREACHABLE` under Play → Join Friends survived four consecutive server-side fixes to
 `NATTraversalRelay` — push addressing, push session ID, push reliability, and the virtual-port role
 assumption — which is a strong hint on its own that the last one was not a fifth server bug. It was

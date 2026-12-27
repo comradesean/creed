@@ -23,7 +23,8 @@ console B: you will see their online IDs instead.
   settings for both guides together. So leave out steps 2.1 and 2.2 here, and at the end 8.5 and 8.6.
 - Leaderboards are answered, but no game has opened one on this server. This test does not need them; live test 3
   opens them.
-- "UNREACHABLE" under Join Friends is decided in the game, not by the server. It is not a failure.
+- "UNREACHABLE" under Join Friends is decided in the game, not by the server. But joining a private match did work once
+  with the Go server, on 2026-08-24, so step 7 is worth more than one try.
 - The game wants six players. The RPCS3 patch in `patches` lowers that to two; our notes have
   no run of it yet. There is none for real consoles, where a ranked match needs six players. Whether a
   Player Match starts there with two is not known.
@@ -357,8 +358,9 @@ server. If five tries never gave the same mode, write that down; it is no failur
 3. Note word for word what B's screen shows beside A, but write A and B, never an online ID. Try
    to join, and note what happens.
 
-**Pass:** the private session was created, and what B showed is written down. "UNREACHABLE" is known and
-not a failure.
+**Pass:** B is in A's private lobby. With the Go server this worked on 2026-08-24. If B shows "UNREACHABLE", write that
+down, wait a minute, open Join Friends again, and try the Invite button too. It also failed that way on 2026-08-23, and
+the reason is not known.
 
 ### 8. Stop
 
