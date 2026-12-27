@@ -22,7 +22,7 @@ better, what works differently and what is missing. It was not tried yet on Linu
 
 All commands go into a **PowerShell** window, a window in which you type what Windows should do, and they need the
 **folder of the server**, the one with `README.md` and `acb.example.toml` in it. If you do not have it yet, the
-[quick start](../README.md#quick-start) gets it from `https://github.com/comradesean/creed`.
+[README](../README.md#hosting-a-server) gets it from `https://github.com/comradesean/creed`.
 
 1. Open that folder in the Explorer.
 2. Click into the address line at the top, type `powershell` and press Enter.

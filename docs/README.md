@@ -99,6 +99,25 @@ offset lands `0x10000` bytes away, in unrelated code that disassembles perfectly
 
 ## Status
 
+What was tried with the real game and the Python server, in RPCS3 on Windows:
+
+| What | 1.0 | 1.05 |
+|---|---|---|
+| Sign in and reach the multiplayer menu | [Works](../research/notes/live-test-1.md#results) | [Works](../research/notes/live-test-5.md#results) |
+| Progress is kept | [Works](../research/notes/live-test-3.md#results), also over a restart of the server | [Works](../research/notes/live-test-5.md#results), shared with 1.0 |
+| Leaderboards | [Work](../research/notes/live-test-3.md#results) | [Work](../research/notes/live-test-5.md#results), as far as they were opened |
+| Weekly templar grades | Not in this version | [Work](../research/notes/live-test-5.md#results), made from invented match results |
+| Uplay overlay: open it, buy a reward, edit the profile, make an account | [Works](../research/notes/live-test-4.md#results) | Not tested |
+| Play Now opens a lobby | Not tested | [Works](../research/notes/live-test-5.md#results), with one player |
+| A match between two consoles | [Not tested](../research/notes/live-test-2.md) | Not tested |
+
+Also not tested with this server: signing in to an account that is there through the overlay, a real PS3, releases other
+than `BLUS30537`, players connecting over the internet, and running it on
+[Linux or in Docker](../TODO/linux-and-docker/README.md). Matchmaking was only tried with simulated players. The RPCS3
+patch that lowers the lobby to two players has no recorded run ([client patches](client-patches.md)).
+
+After going back from 1.05 to 1.0, the game offered the tutorial again. Experience was not affected.
+
 **This section tells what was shown with the real game, and nearly all of that was with the Go server** that
 the Python server in `src/acb` replaces. That one answers the same calls. With it the real game has been to the
 multiplayer menu ([live test 1](../research/notes/live-test-1.md)), kept its progress over a restart, drew the ranked

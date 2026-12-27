@@ -99,11 +99,11 @@ Settings → Network:
 
 | Setting | Value |
 |---|---|
-| Internet enabled | `Connected` |
-| IP swap list | `onlineconfigservice.ubi.com=<server address>` |
+| Network Status | `Connected` |
+| IP/Hosts switches | `onlineconfigservice.ubi.com=<server address>` |
 | PSN status | `RPCN` or `Simulated` |
 
-The IP swap list intercepts the hostname at the emulator's socket layer, which is why nothing inside
+That switch intercepts the hostname at the emulator's socket layer, which is why nothing inside
 the game needs changing.
 
 The game always asks on port 80. On Windows the server needs no administrator rights for it, and if it cannot

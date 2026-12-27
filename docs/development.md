@@ -1,7 +1,7 @@
 # Development
 
 How to work on the Python server: set it up, test it, and find your way in the code. For the first installation see the
-[README](../README.md#quick-start).
+[README](../README.md#hosting-a-server).
 
 - [`CONVENTIONS.md`](../CONVENTIONS.md) has the rules for the code, the evidence and the commits.
 - [`adding-a-handler.md`](adding-a-handler.md) tells how to add a call.
@@ -90,4 +90,4 @@ The protocol notes in this folder were won with the Go server and hold for both.
 Some notes name `ref/acb-rdv`. That is a third-party community server for the **PC** build of the game, which was used
 to compare the protocol. It is not in this repository, not used at runtime and not part of the build. Several other
 servers for Quazal games are under the AGPL-3.0 or GPL-2.0, so do not copy code from them:
-[Licence](../README.md#licence).
+[Licence](../README.md#legal-and-licence).
