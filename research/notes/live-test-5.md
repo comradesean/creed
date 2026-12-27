@@ -100,7 +100,7 @@ The test has a folder of its own, `acb_live_test_5`, beside the folder of the re
    Copy-Item data ..\acb_live_test_5\data -Recurse
    ```
 
-   See whether the copy is a good one. It has to say `True` and then `False`:
+   See whether the copy is a good one. The first has to say `True`, and the second usually says `False`:
 
    ```powershell
    Test-Path ..\acb_live_test_5\data\acb.sqlite
