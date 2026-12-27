@@ -2034,6 +2034,10 @@ between the two builds, so it is not a served value.
 relaxed, so a disc-build client (0) and an 01.05 client (4) can never see each other's sessions, no
 matter what this server does. Mixed-build play is impossible by construction.
 
+> **Corrected 2026-12-27.** `0x70` does not tell the builds apart. It is the downloadable content that the player
+> chose in the menu (01.05, `0x4d179c`), so 01.05 without any should send 0 like the disc build. The Python server keeps the
+> two apart by the settings archive that each asks for. See [matchmaking.md](matchmaking.md#two-clients-two-ladders).
+
 An earlier `.ksy` note said "a fresh host sends zero" for `0x70`. That was derived from the disc
 build and is false on 01.05; corrected.
 

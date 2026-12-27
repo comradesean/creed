@@ -425,8 +425,10 @@ tags and gates nothing the lobby needs.
 
 ## Virgin, 0x76
 
-A per-session report the multiplayer game makes about itself. **Added by the 01.05 title update** —
-the disc build has no trace of it (see [`protocol-inventory.md`](protocol-inventory.md)).
+A report that the multiplayer game makes about each public match. **Added by the 01.05 title update** —
+the disc build has no trace of it (see [`protocol-inventory.md`](protocol-inventory.md)). It is only
+sent for sessions whose menu says "Everyone" (`0x102cd0`, addresses here are of mp 01.05), so ranked and private matches
+should send none. That is inferred.
 
 **SendVirginInformation(...)** — one method, returning nothing. Its dispatcher accepts exactly one
 method id and errors on anything else, matching every call observed.
@@ -454,7 +456,11 @@ than merely fitting them:
 - a **closing** report repeats the same `pid`, `sessionID` and `begin` with `end` filled. In all nine
   pairs of the recorded bodies `begin` is the same;
 - three closing reports, all from one console, have `hasQuit` set. They send 4 as `gameMode` and 0 as
-  `uniquePlayerMax`, whatever the opening report said;
+  `uniquePlayerMax`, whatever the opening report said. 4 is no sign of quitting: it is the number of Wanted, which a
+  finished match of Wanted sends too. Who quits has left the mode, and the game then takes its default, probably
+  the first in its list (`0x107264`);
+- `platform` is always 0, a fixed number in the program (`0x271124`);
+- `uniquePlayerMax` counts who was added to the scoreboard (`0xace864`), so who leaves and comes back may count twice;
 - a finished match carries `score` 3450 and `killNumber` 2, on a report where `host` is true.
 
 The name and field names came from an outside documentation set (see below); the confirmation above
@@ -477,7 +483,8 @@ player is logged as `statistics.of_another`. The reply is an empty success also 
 read or stored.
 
 **This is telemetry in the plain sense.** There are no reading methods to pair with it, and nothing
-in the game consumes what is stored.
+in the game consumes what is stored. But it has to be answered at once: while a report waits, the game leaves out the
+next one (`0x271074`).
 
 ## SinglePlayerStats (PlayerStatistics), 0x65
 
@@ -716,7 +723,8 @@ The server stores it, all of one call or nothing:
   of 2029-12-31 and 2030-01-07. The game then does not begin its best three again, so they count in both
   weeks, and a result of the first that comes in the second counts for the second.
 - **Making the grades of a week** writes parts 1 to 8 of statistics 3, 13, 23 and 33, and sets the counts to 0
-  for who has not played since. A result of that week which comes later changes neither. All of this is our own rule.
+  for who has not played since. A result of that week which comes later changes neither. When it happens is our own
+  rule. [The templar grades](templar-grades.md) tells how they are calculated, and which rules are the game's.
   It happens once a week, at the time in UTC that `server.templar_update` sets: Monday at 00:00 by default, as soon as
   the week is over. The weeks that ended while the server was off are made up for at its next start, in order. A
   database that has never had grades made catches nothing up.
@@ -731,8 +739,8 @@ The server stores it, all of one call or nothing:
   logged, as it would be the first sign that these rules are wrong.
 
 **Known limit:** a packet that is sent again counts once. But if the game sends a result again as a new
-call, for example after a reconnect, its experience is added twice: the call has nothing to tell the two
-apart. We have not seen the game do that.
+call, for example after a reconnect, its experience is added twice, and so are its matches of the week: the call has
+nothing to tell the two apart. We have not seen the game do that.
 
 If the database cannot be read, `ReadPlayerStats` is refused instead of answered with zeros.
 

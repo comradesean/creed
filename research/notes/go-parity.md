@@ -62,7 +62,8 @@ recorded calls or simulated players.
 
 **What is missing**
 
-- The settings files for version 1.05 of the game and for the PC. They are planned for step 7.
+- The settings file for the PC version of the game. *Corrected 2026-12-27: that for 1.05 was missing too when this was
+  written, and is served now.*
 - A check of the settings files at the start. The Go server refused a value that the game cannot read.
 - Five calls that the 1.0 game never makes: two about friends, two about messages, one about accounts. The Go
   server only pretended to answer them.
@@ -136,7 +137,7 @@ These hold for every call and are not repeated in the rows.
 | 0x14.13 Friends GetRelationships | **missing** | As 0x14.12 | not shown |
 | 0x17.3 Messaging GetMessagesHeaders | **missing** | Go pretends: an empty list. The 1.0 programs do not have this protocol at all | not shown |
 | 0x17.5 Messaging RetrieveMessages | **missing** | As 0x17.3 | not shown |
-| 0x18.4 PersistentStore GetItem | **different** | The same archive for version 1.0. Go also served every other tree in `gamesettings`, so version 1.05, and the PC archive. Step 7 | captured, before the archive was pruned; live test 1 |
+| 0x18.4 PersistentStore GetItem | **different** | The same archive for version 1.0. Go also served every other tree in `gamesettings`, so version 1.05, and the PC archive. *2026-12-27: 1.05 is served too now* | captured, before the archive was pruned; live test 1 |
 | 0x1D.1 CreateAccount | **different** | The same form, checks and codes. More is refused: names that cannot be shown or hold `@`, passwords over 16 characters, more than ten attempts a minute from one address, codes of a country or language that are too long or cannot be shown. The same name in another spelling counts as taken. Passwords are kept with scrypt, not argon2id. The account, its units and its extras are stored together or not at all, where Go stored one after another | Go values; `test_account.py` |
 | 0x1D.2 UpdateAccount | **missing** | Go pretends: it sends the account back and changes nothing. No 1.0 program and not the overlay can send it | not shown |
 | 0x1D.3 GetAccount | **different** | The same reply with and without an account. The choice "always show the sign-in screen" is gone. If the database fails, Go said that there is no account; now it says that there is one | captured; Go values; `test_account.py` |
@@ -169,13 +170,13 @@ These hold for every call and are not repeated in the rows.
 | 0x53.1 SonyNP LookupSceNpIds | **the same** | All stored players are found | simulated: `test_menu.py`. The captured replies are empty, as Go knew no names then, so they do not show it |
 | 0x53.2 LookupPrincipalIds | **different** | Now finds all stored players. In Go the search was never connected, so it found only the caller | simulated: `test_statistics.py` |
 | 0x65.1 SinglePlayerStats WritePlayerStats | **different** | The same empty reply, always a success, always stored for the caller. A player has at most 5,000 values, and a value that is no number becomes 0 | simulated with a captured request: `test_statistics.py` |
-| 0x6C.2 SendPlayerStats | **different** | The same sum for version 1.0: experience is added, the rest replaced. What 1.05 counts for a week is added too, and templar grades are not taken from a client. A total stops at 4,294,967,295, where Go began again at 0, and a player has at most 5,000 values. A value of another type is ignored, where Go stored 0 over the total, and negative experience is not added | captured; Go values; `test_statistics.py` |
+| 0x6C.2 SendPlayerStats | **different** | The same sum for version 1.0: experience is added, the rest replaced. What 1.05 counts for a week is added too, and templar grades are not taken from a client. *2026-12-27: the server makes them itself now, [each week](../../docs/templar-grades.md), which the Go server never did.* A total stops at 4,294,967,295, where Go began again at 0, and a player has at most 5,000 values. A value of another type is ignored, where Go stored 0 over the total, and negative experience is not added | captured; Go values; `test_statistics.py` |
 | 0x6C.3 ReadPlayerStats | **different** | The same reply. If the database fails, an error, where Go sent zeros. The game adds to what it reads, so zeros could cost a player its progress. An unknown name gets the number 0, where Go made a player of it and sent the new number | captured; `test_menu.py`, `test_statistics.py` |
 | 0x6C.4 ReadLeaderboardByRange | **the same** | Rows, ranks, ratios and total | Go values; `test_leaderboards.py` |
 | 0x6C.5 ReadLeaderboardForPlayer | **different** | The same for one row, and for the ME button on pages of up to 11 rows. On longer pages Go began ten ranks above the player and could miss the start of the page; now the page is whole | Go values; `test_leaderboards.py` |
 | 0x6C.6 ReadLeaderboardByNames | **the same** | The rows of friends, ranked among themselves | Go values; `test_leaderboards.py` |
 | 0x6F.1 GetTagConfiguration | **the same** | Pretends: says that telemetry is wanted, and uses none | captured |
-| 0x71.5 GetFileListOnGameStorage | **different** | As 0x18.4: only the archive of version 1.0 has a size | captured, before the archive was pruned; `test_menu.py` |
+| 0x71.5 GetFileListOnGameStorage | **different** | As 0x18.4: only the archive of version 1.0 has a size. *2026-12-27: that of 1.05 too now* | captured, before the archive was pruned; `test_menu.py` |
 | 0x72.3 RetrieveGameSessionFromContact | **different** | The same reply. Asking for an unknown name no longer makes a player of it. Only sessions of the same version that have a host and are complete, the one that the player hosts first. A name asked for twice is answered once | captured; replayed; `test_contacts.py` |
 | 0x73.1 Leaderboard SubmitStats | **different** | The same empty reply. Of each challenge a player's last 100 scores are kept, and always the best, for at most 1,000 challenges. Go kept all | Go values; `test_challenges.py` |
 | 0x73.2 GetFriendScores | **different** | From challenge 100 up the highest score is first. Go put the lowest first, which is wrong ([challenge replies](2026-12-25-challenge-replies.md)). If the database fails: an error, where Go sent an empty board. The 1.0 game cannot send it | Go values; `test_challenges.py` |
@@ -364,8 +365,8 @@ New commands: `check`, `simulate`, `logs`, `status`, `psn-key`, `accounts set-pa
 | `<time>-auth.acbcap`, `<time>-rdv.acbcap` | yes, with tickets | **different** | Now `runs/<run>/traffic.acbcap`, in the same format, with `traffic_log = true`. Docker made them at every start, in `ref/captures`. Not needed by the server. The tests replay them, so keep them |
 | `.env` | maybe | **different** | Now `acb.toml`. Not taken over: see list 3 for each name |
 | `runtime/assets/gamesettings/gamesettings_C50049_D50041_S6155/` | no | **the same** | Needed. Used where it is |
-| `runtime/assets/gamesettings/gamesettings_C60257_D50041_S6155/` | no | **missing** | Settings of version 1.05. Not served. **Stays for step 7** |
-| `runtime/assets/gamesettings/gamesettings_c1380_d873_s6285.cxb` | no | **missing** | Settings of the PC version. Not served. **Stays for step 7** |
+| `runtime/assets/gamesettings/gamesettings_C60257_D50041_S6155/` | no | **missing** | Settings of version 1.05. *2026-12-27: served now, so it stays* |
+| `runtime/assets/gamesettings/gamesettings_c1380_d873_s6285.cxb` | no | **missing** | Settings of the PC version. Not served. *2026-12-27: stays as data, see [TODO/1.05](../../TODO/1.05/README.md)* |
 | `docs/client-schema.txt` | no | **missing** | Go checked the settings trees against it at the start and refused what the game cannot read. The Python server has no such check |
 | `docs/client-gamebricks.txt`, or `gamebricks.txt` in a tree | no | **missing** | As above, for the parts of a game mode |
 | `runtime/assets/privacy.txt` | no | **the same** | Used where it is |

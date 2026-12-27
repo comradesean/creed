@@ -66,7 +66,13 @@ fragment_pace_ms = 2
 #
 # This moves only the work of the server, and not the week of the game. By the clock of PSN or
 # RPCN, the game itself begins its new week on Monday at 00:00, and until 01:00 it says that the
-# grades are being updated. No setting can change that, so the default fits it best.
+# grades are being updated. No setting can change that, so the default fits it best. With a later
+# time, such as "monday 00:30", a result of the old week that arrives late still counts for it.
+# After the grades are made, it is too late.
+#
+# CAUTION: the clock of this PC must be right. If it is ahead, even for a moment, the grades are
+# made too early, and every score loses a quarter for each week that the clock seems to have
+# passed. Only a backup undoes that. docs/templar-grades.md has all the rules.
 templar_update = "monday 00:00"
 
 [rpcs3]

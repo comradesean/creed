@@ -18,10 +18,9 @@ timings are in the appendices. Where a term is this game's own — a *rung*, a *
 the *coordinator* — it is defined where it first appears.
 
 **Whose server.** The console observations, timings and log lines here were made with the Go server,
-which served 01.05 as well as 1.0. The Python server has not been tried with this flow. It serves the
-settings archive of 1.0 only, so what is said of the 01.05 archive that "this server" sends holds once
-01.05 is supported ([`TODO/1.05`](../TODO/1.05/README.md)). What it does with a search is described from
-its code.
+which served 01.05 as well as 1.0. The Python server serves both too, but no real game has gone through this
+flow with it ([live test 5](../research/notes/live-test-5.md) is to try it up to the lobby). What it does with a
+search is described from its code.
 
 If you only need the shape, the diagram below and the eight decision boxes are the whole story; the
 addresses are there so any of it can be checked rather than believed. **Appendix F says how to run
@@ -279,7 +278,7 @@ account of the two.)
 | `0x68` country | ISO-3166 index (table `0x21aa12c`, loop `0x14d228`, disc) | dropped at the last pass (`0x14d1fc`, disc) — **and never sent at all by the 01.05 client** |
 | `0x67` language | The PS3 system language id, emitted when the rung's `Language` flag is set (`0x15e7bc`); the flag is the `Language` attribute of a served `<step>` (§5) | first two rungs only (`0x14d288`, disc); never seen in a 01.05 console query, because every served step sets `Language="false"` |
 | `0x64`, `0x6B`, `0x70` | Echoed / constant / the chosen downloadable content | never |
-| `0x72` | **01.05 only.** Constant 2 on every console query; absent from the disc build; purpose unidentified | never |
+| `0x72` | **01.05 only**, absent from the disc build. Probably the kind of NAT. 2 on every query in the logs, and 1 is possible (`0x15e1b4`). This server does not compare it | never |
 | `0x65` map | **Never sent.** The map is not a search criterion | — |
 
 A fresh 01.05 query therefore carries exactly eight criteria — `0x6C`, `0x6B`, `0x6E`, `0x64`,
@@ -939,7 +938,7 @@ attr0x67=1  attr0x70=4               language (1 = English US); downloadable con
 attr0x65=2479111139                  map
 attr0x66=4  attr0x68=17              level band, country index (17 = "us")
 attr0x64=2885267121                  opaque, echoed back by the server
-attr0x72=2  attr0x6f=0               unidentified; 0x6f is set deeper, in Hermes
+attr0x72=2  attr0x6f=0               probably the kind of NAT; 0x6f is set deeper, in Hermes
 ```
 
 `AddParticipants` (8) and `RegisterURLs` (21) follow immediately — the host adding itself and
@@ -963,7 +962,7 @@ publishing the addresses peers will actually send to.
 | `0x6E` | session type | 0 ranked, 1 public, 2 private |
 | `0x6B` | constant 1 | A compiled-in literal on both the session and the search, compared for equality. Nothing sets it; a client that omitted it would match nothing |
 | `0x70` | downloadable content | What the player chose in the menu, 0 for none; 0 on the disc build, 4 in the logs of 01.05. Never relaxed. It does not tell the two builds apart. Echo it; see **PN-1** |
-| `0x72` | 01.05 only | Constant 2 on every console query, absent from the disc build; purpose unidentified |
+| `0x72` | 01.05 only, probably the kind of NAT | 2 on every query in the logs, 0, 1 or 2 on sessions, and not on the same scale. This server stores it and does not compare it |
 | `0x6F` | session flags | A byte-wide flag word the host owns and republishes; never a search predicate |
 
 ### What this server returns
@@ -1132,8 +1131,8 @@ To watch this flow yourself you need a dumped copy of the game with **update 01.
 either a PS3 or RPCS3 to run it on, this server running, and somewhere to read what happens. In
 short:
 
-1. **Run the server**, as [`running.md`](running.md) says. It knows 1.0 only so far. What follows about
-   01.05 was observed with the Go server, which also served that version.
+1. **Run the server**, as [`running.md`](running.md) says. It knows 1.0 and 01.05. What follows about
+   01.05 was observed with the Go server.
 2. **Point the console at it.** The client is told where to connect during boot; that path is
    [`bootstrap.md`](bootstrap.md), and account setup is [`accounts.md`](accounts.md).
 3. **Watch the log.** `.venv\Scripts\python -m acb logs --follow` shows the events of the run, and
@@ -1317,7 +1316,8 @@ had a further internal problem: if nothing writes `+0x64`, archive data cannot r
 target than the old suggestion of `task+0x50`, since this is the field everything else copies from.
 
 **What closing it bought.** `0x70` does not keep a disc-build client and an 01.05 client apart. The
-server does, by the settings archive that each asked for.
+server does, by the settings archive that each asked for. A console that asks for none counts as the version
+that its player had last since the server started.
 
 #### PN-2 — Whether the menus re-issue `PlayNow` mid-cycle · priority: **answered empirically**
 

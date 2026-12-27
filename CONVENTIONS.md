@@ -37,5 +37,6 @@ These are the rules for the Python package in `src/acb`.
 
 - Everything that differs between versions lives in `acb.builds`: one `GameBuild` per version. Nothing else compares version numbers.
 - Which captures and logs back the calls of a version is in `acb.evidence`, not in the `GameBuild`: it does not carry over to another version.
-- An address belongs to one executable. A later version starts from an earlier message set and replaces only the messages that differ. Reusing a class needs a recorded check against that version's executable.
-- The first target is version 1.0. An address refers to the 1.0 multiplayer program unless it names another program and version.
+- An address belongs to one executable. A later version starts from the calls of an earlier one and adds its own. Reusing a class needs a recorded check against that version's executable.
+- No version can have another class for a call that an earlier one has: the server reads the first calls of a client before it knows its version, so `acb.builds.all` refuses this at import. If a layout ever differs, that rule has to be thought over first.
+- The server serves versions 1.0 and 1.05. An address refers to the 1.0 multiplayer program unless it names another program and version.

@@ -14,6 +14,8 @@ silent deadlock, and an endless re-ask. All three are written up below, because 
 is a warning about this client: it does not validate what it is given, it assumes, and where an
 assumption fails it stops rather than complains.
 
+The weekly grades behind four of the boards of 1.05 are in [templar-grades.md](templar-grades.md).
+
 Addresses are **runtime** (file offset + `0x10000`) unless marked otherwise. Disc addresses are from
 `mp_scimitar_fin.elf` MD5 `eef16992…`; update (01.05) addresses from MD5 `45da115c…`. Both builds
 were read and agree structurally everywhere they were compared; the load-bearing claims were verified
@@ -487,7 +489,7 @@ That does not mean that a server has nothing to do for it, as this section once 
 from what the client already holds, and that is what `ReadPlayerStats` told it of statistics 3, 13, 23
 and 33: the position, the grade and the score (mp 01.05, profile reader `0x25ce6c`, page `0x435e10`). The client
 calculates no grade. So the server has to make the grades each week and send them with the other
-statistics: see [services.md](services.md).
+statistics: see [templar-grades.md](templar-grades.md).
 
 Two limits on that: only the unlocked views were opened, since the grades the player has not earned
 are locked, and this was one session on a client that had already submitted stats — a first-run
@@ -511,8 +513,8 @@ ranked part of every board. What this server does differently here:
 - **The lowest part 1 leads.** Equal positions are ordered toward the older player, as on every board.
 - **Only players with a grade are listed**, that is with a part 2 above 0. Who lost the grade has zeros in all
   parts, and would lead the board otherwise. This is our own rule: what the original did is not known.
-- **The rank stays the number of the row.** Two players who share position 2 have ranks 2 and 3 here, while their
-  pyramid pages both say 2. The ME button needs ranks without gaps or repeats, as the client calculates
+- **The rank stays the number of the row.** This too is our own choice. Two players who share position 2 have ranks 2
+  and 3 here, while their pyramid pages both say 2. The ME button needs ranks without gaps or repeats, as the client calculates
   the end of the window from the first rank and the number of rows.
 - A player without a grade has no row of their own, and after the ME button gets the named row of zeros below the
   last player, as on the other boards.
@@ -587,7 +589,9 @@ Python server cannot: both consumers are established from the binary since.
    both menus draws without spinning.
 3. What the screen paints for a successful **zero-row board** remains unobserved (the boards
    opened live all had rows).
-4. Watch for **`0x70` GetRankingMetasession** when the pyramid is opened.
+4. ~~Watch for `0x70` GetRankingMetasession when the pyramid is opened.~~ **Done, 2026-08-24**: it makes no call. It needs
+   the grades of statistics 3, 13, 23 and 33, which the server makes now: see [templar-grades.md](templar-grades.md).
+   Whether the game draws them is for [live test 5](../research/notes/live-test-5.md).
 5. Whether the retail service carried each friend's **worldwide** rank on method 6 rather than a
    rank dense within the friend set is unobserved. Both satisfy the client, which sorts by the
    field and prints it, so this is a question about what a player saw in 2010, not correctness.

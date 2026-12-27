@@ -26,6 +26,7 @@ not content revisions. They differ per build:
 | Build | Archive |
 |---|---|
 | PS3 `BLUS30537` v1.0 | `gamesettings_C50049_D50041_S6155.cxb` |
+| PS3 `BLUS30537` v1.05 | `gamesettings_C60257_D50041_S6155.cxb` |
 | PC v1.05 | `gamesettings_c1380_d873_s6285.cxb` |
 
 Note the PS3 string uses uppercase `C/D/S` and the PC archive lowercase, so those came from

@@ -1,7 +1,7 @@
 # acb-server
 
 A custom server for the multiplayer of **Assassin's Creed Brotherhood**, targeting the **PS3** release
-(`BLUS30537`), version 1.0, running under RPCS3.
+(`BLUS30537`), versions 1.0 and 1.05, running under RPCS3.
 
 The game's backend is Ubisoft's **Quazal Rendez-Vous / NetZ** middleware
 (`Copyright (c) 1998-2009 Quazal Technologies Inc, 2009-2010 Ubisoft Entertainment`), which has been
@@ -14,18 +14,34 @@ project began with and which is still in the repository until the owner has move
 [The comparison](research/notes/go-parity.md) says what works better, what works differently and what is
 missing. The protocol notes in [`docs/`](docs/README.md) were won with the Go server and hold for both.
 
+## The versions of the game
+
+**1.0**, the disc, and **1.05**, with the title update, can be used at the same time, without any setting. The server
+knows each by the settings that it asks for.
+
+- **Shared:** accounts, level, progress and the leaderboards. A player can change between the two.
+- **Apart:** lobbies. The server shows a player only those of the same version, so there is no match between 1.0 and 1.05.
+- **Only in 1.05:** more modes, and the weekly [templar grades](docs/templar-grades.md), which the server makes. Some of
+  their rules are our own, as nobody knows the original ones.
+
+**The real 1.05 has not been tried with this server yet**, only simulated players of it. [Live
+test 5](research/notes/live-test-5.md) is the guide for that. The versions in between, such as 1.01, and those for the PC and
+the Xbox 360 are not supported in multiplayer.
+
 ## What was shown
+
 
 | What | Shown by |
 |---|---|
 | The game signs in and reaches the multiplayer menu | The real game, 1.0 in RPCS3: [live test 1](research/notes/live-test-1.md) passed |
 | The Uplay overlay opens and shows its menu | The real game, on 2026-12-25. Its text is clean only with [two settings of RPCS3](#the-uplay-overlay-in-rpcs3) |
 | Two players share a match | Simulated players and recorded calls. [Live test 2](research/notes/live-test-2.md) was not run |
-| Progress, accounts and boards are kept over a restart | Simulated players. [Live test 3](research/notes/live-test-3.md) was not run |
-| The overlay sells a reward and changes the profile | Simulated requests. [Live test 4](research/notes/live-test-4.md) was not run |
+| Progress and boards are kept over a restart | The real game, 1.0, on 2026-12-26: [live test 3](research/notes/live-test-3.md), parts 1 to 3 |
+| The overlay sells a reward, changes the profile and makes an account | The real game, 1.0, on 2026-12-26: [live test 4](research/notes/live-test-4.md). Signing in to an account that is there was not tried |
+| Version 1.05, beside 1.0, and its templar grades | Simulated players. [Live test 5](research/notes/live-test-5.md) was not run |
 | It runs on Linux or in Docker | Nothing: [not tried yet](TODO/linux-and-docker/README.md) |
 
-**With the Go server** the real game did far more: register an account, sign in, host, play, leave, the
+**With the Go server** the real game did more: register an account, sign in, host, play, leave, the
 boards, the overlay's store, and a complete two-player match in RPCS3. Joining a friend's private match
 did not work there: it is gated by client-side contact state that no reply from a server writes.
 [`docs/README.md`](docs/README.md#status) has the detail.
@@ -144,8 +160,9 @@ the Go server.
 [The log](docs/logging.md) has every option and every event by name.
 
 At 20 % loss a `simulate` run fails by chance about once in 1,300 runs, and with `--players 2`, where
-three players sign in, about once in 550, both measured with version 1.0. On a server given by `--server`, nobody else with the same version may
-have a public match of mode 4 meanwhile, or of any mode if `cross_mode_matchmaking` is on.
+three players sign in, about once in 550, both measured with version 1.0. On a server given by `--server`,
+nobody else with the same version may have a public match of mode 4 meanwhile, or of any mode if
+`cross_mode_matchmaking` is on.
 
 ## The Python package
 
@@ -158,8 +175,9 @@ disassembler:
 .venv\Scripts\python -m acb --help
 ```
 
-The tests take one to two minutes, and about 10 without `-n auto`. Those that replay recorded traffic read it from `ref/captures` and
-`runtime/logs`, or from the folders that `ACB_CAPTURES` and `ACB_LOGS` name, and are skipped without it.
+The tests take one to two minutes, and about 10 without `-n auto`. Those that replay recorded traffic read it
+from `ref/captures` and `runtime/logs`, or from the folders that `ACB_CAPTURES` and `ACB_LOGS` name, and are
+skipped without it.
 Captures and logs hold names, tickets and passwords: keep them private.
 
 [`CONVENTIONS.md`](CONVENTIONS.md) has the rules for the code,

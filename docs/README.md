@@ -2,7 +2,7 @@
 
 Everything needed to rebuild this server from scratch, without reading the code.
 
-The target is the PlayStation 3 release, `BLUS30537`, game version 1.0, running under RPCS3. The
+The target is the PlayStation 3 release, `BLUS30537`, game versions 1.0 and 1.05, running under RPCS3. The
 backend it expects is Ubisoft's Quazal Rendez-Vous middleware. Where the PC release differs, that is
 called out.
 
@@ -18,6 +18,7 @@ called out.
 | [`play-now-lifecycle.md`](play-now-lifecycle.md) | PLAY NOW end to end: every decision from the menu press to a shared lobby, with the wire formats, the archive values that govern it and the observed timings. Self-contained |
 | [`matchmaking.md`](matchmaking.md) | What the *client* does around `SearchSessions`: how it picks a mode, how it widens a search that finds nothing, and what it does with a session that comes back |
 | [`leaderboards.md`](leaderboards.md) | PROGRESSION → RANKED LEADERBOARDS: the three `HermesPlayerStats` reads behind it, their request and reply layouts, what this server serves, and what is still unknown |
+| [`templar-grades.md`](templar-grades.md) | The weekly grades of version 1.05: what the game does, what players reported, our own rules, and what is not known |
 | [`adding-a-handler.md`](adding-a-handler.md) | Turning a documented protocol above into a working handler in this server |
 | [`uplay.md`](uplay.md) | The rewards economy: the browser overlay's REST API and the game's RMC view of it |
 | [`uplay-package.md`](uplay-package.md) | How to make the files that the overlay downloads, and every edit made to its package |
@@ -29,7 +30,7 @@ called out.
 | [`binaries.md`](binaries.md) | Constants, file offsets and tables recovered from the game executables |
 | [`client-patches.md`](client-patches.md) | The one thing the server cannot do from the server: RPCS3 runtime patches, why each is needed, and how each address was found |
 | [`field-semantics.md`](field-semantics.md) | What individual fields *mean*, with the address of the code that reads each |
-| [`protocol/reference.md`](protocol/reference.md) | Every call of game version 1.0 with its fields, types, meaning and evidence. Generated from the classes in `src/acb/` |
+| [`protocol/reference.md`](protocol/reference.md) | Every call of game version 1.0, and at the end the one that 1.05 adds, with its fields, types, meaning and evidence. Generated from the classes in `src/acb/` |
 | [`proto-open-questions.md`](proto-open-questions.md) | Historical: the open list as of 2026-08-25. What is open now is in [`../research/notes/open-questions.md`](../research/notes/open-questions.md) |
 | [`../research/notes/go-parity.md`](../research/notes/go-parity.md) | The Go server and the Python server, feature by feature |
 | [`implementation-notes.md`](implementation-notes.md) | Mistakes that cost time, and what the symptoms looked like |
@@ -99,12 +100,13 @@ offset lands `0x10000` bytes away, in unrelated code that disassembles perfectly
 
 **This section tells what was shown with the real game, and nearly all of that was with the Go server** that
 the Python server in `src/acb` replaces. That one answers the same calls. With it the real game has been to the
-multiplayer menu ([live test 1](../research/notes/live-test-1.md)), and the Uplay overlay has opened. Matches,
-accounts, boards and everything that is kept were only tried with simulated players and recorded calls. The guides for
-the next tests, none of which was run yet, are
-[live test 2](../research/notes/live-test-2.md), [live test 3](../research/notes/live-test-3.md) and, for the Uplay
-overlay, [live test 4](../research/notes/live-test-4.md). Where the two
-servers differ, the paragraph says so.
+multiplayer menu ([live test 1](../research/notes/live-test-1.md)), kept its progress over a restart, drew the ranked
+boards ([live test 3](../research/notes/live-test-3.md), parts 1 to 3) and used the Uplay overlay
+([live test 4](../research/notes/live-test-4.md), all but part 5 and signing in to an account that is there). **All of that
+was version 1.0.** Matches were only tried with simulated players and recorded calls:
+[live test 2](../research/notes/live-test-2.md) was not run. **Version 1.05 was only tried with simulated players too.**
+[Live test 5](../research/notes/live-test-5.md) is the guide for the real one. Where the two servers differ, the
+paragraph says so.
 
 **A player can register an account, sign in, log in, host a session, play, leave and log out.** That
 path works end to end with the Go server.
@@ -115,8 +117,10 @@ created, joined by their host, updated and abandoned.
 
 **The leaderboards work.** PROGRESSION's boards draw in both menus, under both the WORLDWIDE and
 FRIENDS filters, including the ME jump, ranked from the statistics players actually submit. That was with
-the Go server. The Python server gives the same rows, ranks and totals, and no game has drawn them yet. The
-templar grade pyramid beside them asks the server for nothing. See
+the Go server. With the Python server version 1.0 drew the ranked ones on 2026-12-26. The
+templar grade pyramid of 1.05 beside them makes no call of its own, but it needs the grades that the server sends with
+the other statistics. The Python server makes them each week, and no game has shown them yet:
+[templar-grades.md](templar-grades.md). For the boards see
 [leaderboards.md](leaderboards.md), which is worth reading before touching that code: the client
 validates nothing it is sent and stops dead rather than complaining when an assumption fails.
 

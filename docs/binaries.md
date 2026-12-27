@@ -102,6 +102,9 @@ Search for these as literals.
 | `JaDe!` | adjacent to `Tracking` | telemetry account password |
 | `UP0001-BLUS30537_00`, `NPWR01254` | | PlayStation Network identifiers |
 
+Version 01.05 has the same configuration identifiers, access key and command line. So the server cannot tell the two
+versions apart by them, and goes by the settings archive that each asks for ([game-data.md](game-data.md)).
+
 The multiplayer default command line is worth finding whole:
 
 ```
@@ -171,6 +174,24 @@ identifies the 15 the PC 1.05 content uses that are absent here.
 | 0x46eb98 / 0x46eb9c | literal `min=0`/`max=50` for `GameInfo.GetFileListOnGameStorage`, right after the `0x4479dc` filename build; see `field-semantics.md` |
 | 0x13ca1d0 | client-side cap: refuses to call GetFileListOnGameStorage at all if asked for `max > 50` |
 | 0x13d71dc | `PersistentStore.GetItem`'s `unknown` argument's only writer: zero-init in the request-task constructor |
+
+### In the multiplayer program of 01.05
+
+Runtime addresses in the `mp_scimitar_fin.elf` with the MD5 `45da115c…`. None of them holds for the disc build. What is
+behind them is in [templar-grades.md](templar-grades.md), [leaderboards.md](leaderboards.md) and
+[services.md](services.md).
+
+| Address | What |
+|---|---|
+| 0x435e10 | the page of the templar pyramid, with the formula of the next score |
+| 0x4362a8 | builds the rows of a leaderboard; 0x436358 and 0x43664c are for the four boards of the grades |
+| 0x10e6e98 | the number of the week, from the time of the PlayStation Network |
+| 0x24b6a8, 0x24b758 | the first hour of a week, and the start of a new one |
+| 0x25ce6c | reads the statistics of the week and of the grades from the reply of `ReadPlayerStats` |
+| 0x2733bc, 0x274d3c | writes the statistics of the week after a match, and the end of the match that calls it |
+| 0x271030 | makes the report about a public match, protocol `0x76`; 0x78af34 writes it |
+| 0x15da8c, 0x15e1b4 | session attribute `0x72` when a session is made, and in a search |
+| 0x4d179c | the menu in which the player chooses the downloadable content, session attribute `0x70` |
 
 ## Source paths
 

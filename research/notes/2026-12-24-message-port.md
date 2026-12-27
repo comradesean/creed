@@ -41,6 +41,8 @@ satisfy every attribute of a search.
   bit 0.
 - `0x70`, like `0x64`, is copied from the session configuration (`0x15f964`) and taken over on
   joining (`0x15f7fc`). It differs between builds, so 1.0 and 1.05 never match each other.
+  *Corrected 2026-12-27: it is the downloadable content that the player chose (mp 01.05, `0x4d179c`), and not the
+  build. 1.05 without any should send 0 too. The server tells the versions apart by their settings archives.*
 - `0x65`: the `.ksy` calls it the map. docs/findings-log.md saw two values during one map's
   queue, so the name is not proven.
 - `0x62` and `0x72`, listed by the PC community server, have no write site in the disc build.
