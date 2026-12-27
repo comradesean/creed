@@ -10,7 +10,7 @@ WHAT THIS SERVER STORES
 When you register an account here, the server keeps:
 
   - the username and e-mail address you type on the registration screen,
-  - your password, stored only as an argon2id hash, never in readable form,
+  - your password, stored only as a salted hash, never in readable form,
   - your PlayStation Network online ID and the principal identifier your console
     presents when it connects,
   - your Uplay unit balance, the rewards you have bought, and the actions you
