@@ -1,6 +1,6 @@
 # Live test 4: the Uplay overlay opens and spends units
 
-Not run yet as a whole. Fill in [Results](#results) at the end.
+**Run on 2026-12-26, but for part 5 and signing in to an account that is there:** see [Results](#results).
 
 **[Live test 1](live-test-1.md) must have passed.** Setting up RPCS3 is explained there and only named here.
 
@@ -311,8 +311,8 @@ The shop of this test is **Rewards** in the panel Win. The history is **Units** 
 2. Open Uplay. It should show the number that the command said.
 3. *Change Quote*: type `Nothing is true`, and save. Write down what the screen says.
 4. *Change Icon*: choose another picture, and save.
-5. *Personal Information*: type the first name `Zoé`, with the accent, and the last name `Test`. Change the date of
-   birth and the gender. Save. If the keyboard on the screen has no `é`, take another letter with an accent and note it.
+5. *Personal Information*: type the first name `Zoé`, with the accent, and the last name `Test`. Change the gender.
+   The date of birth is only shown and cannot be changed there. Save. If the keyboard on the screen has no `é`, take another letter with an accent and note it.
 6. *Notifications*: change both ticks, and save.
 7. *Email and Password*: type a new password, `invented2`, and save. **It must be refused.** Write down the message.
    Again the guess is: "The submitted information was either empty or invalid."
@@ -525,28 +525,31 @@ Never write an online ID here: this file is shared.
 
 | | |
 |---|---|
-| Date | |
-| Commit (`git log -1 --oneline`) | |
-| RPCS3 version and renderer | |
-| Folders in `acb_live_test_4\runs`, by part | |
+| Date | 2026-12-26 |
+| Commit (`git log -1 --oneline`) | 74bdce1 |
+| RPCS3 version and renderer | 0.0.44-20783, Vulkan, version 1.0 of the game |
+| Folders in `acb_live_test_4\runs`, by part | 1 to 3: `2026-12-26-19-35-39`. 4 and the new account: `2026-12-26-19-50-51`. Strict mode: `2026-12-26-20-06-22` |
 
 | Part | What happened |
 |---|---|
 | Letters: right or broken, with the two settings on | |
-| 1. Front page: panels, strip, units, button bar | |
+| 1. Front page: panels, strip, units, button bar | Opened, with the pictures of all panels. 110 units: 100, and 10 that the game had earned at its sign-in with action 1, "Technical Difficulties" |
 | 1. Actions, Rewards, Units | |
-| 2. The purchase: message, units before and after, entry in Units | |
+| 2. The purchase: message, units before and after, entry in Units | Bought, 110 before and 90 after |
 | 2. The same reward again: can it be bought | |
-| 2. Too few units: message, and could you go on | |
-| 2. The reward in the game: the outfit, and the sizes of `GetRewards` | |
-| 3. Quote, icon, names with an accent, date of birth, gender, ticks: saved | |
-| 3. The same after the restart | |
-| 3. New password: message. New address: message | |
-| 4. The open overlay after the restart: Rewards, Units, buying, leaving | |
-| 4. Opened again, and a second time | |
+| 2. Too few units: message, and could you go on | Refused: "Oops! The submitted information was either empty or invalid." |
+| 2. The reward in the game: the outfit, and the sizes of `GetRewards` | The outfit is there. 4 bytes before, 161 after |
+| 3. Quote, icon, names with an accent, date of birth, gender, ticks: saved | All saved. The date of birth is only shown. A last name with a line break at its end was refused, and saved without it. The icon Shaun White has an X in the strip at the top: its small picture is lost |
+| 3. The same after the restart | Yes |
+| 3. New password: message. New address: message | Both refused, as they should be |
+| 4. The open overlay after the restart: Rewards, Units, buying, leaving | Buying was refused, and nothing was taken |
+| 4. Opened again, and a second time | The profile and 100 units were there. The robes were bought once, 80 units after it |
 | 5. The numbers before, and the new one after the replay | |
 | 6. Did the game show a screen of its own, and when | |
 | 6. Signing in: wrong password, right password, what came next | |
-| 6. New account: screens, welcome page, units | |
+| 6. New account: screens, welcome page, units | Made with the real game, and signed in to at once. 10 units. The overlay opened with it |
 
-What was not tried:
+Strict mode, beside the parts: with `ticket_trust = "enforce"` both players got in with valid tickets of RPCN, were bound
+to their accounts, and opened the overlay without a password. Nobody without a valid ticket tried to get in.
+
+What was not tried: part 5, and signing in to an account that is there, with a right or a wrong password.

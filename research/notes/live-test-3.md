@@ -751,7 +751,7 @@ Write A and B, never an online ID: this file is shared.
 | 4. Experience on A: before, first match, second match, after | |
 | 4. Experience on B: before, first match, second match, after | |
 | 4. After the reconnect: the same, or more | |
-| 5. `log`: warnings, and who was not bound. `enforce`: the menu came or not | |
+| 5. `log`: warnings, and who was not bound. `enforce`: the menu came or not | `enforce` let both players in on 2026-12-26, in the folder of live test 4. The rest of the part is open |
 | 6. The key: found or not, and what the command said | |
 | 7. Mission by time: name, old best or never finished, time of the run, best afterwards, number in the log, order and ranks | |
 | 7. Mission by points: name, old best or never finished, points of the run, best afterwards, number in the log, order and ranks | |

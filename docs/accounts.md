@@ -283,9 +283,10 @@ which player asks.
 
 A player without one is told the truth: only the identifier, and `exists` false. That sends the console to
 its sign-in screen. The Uplay overlay does the same: it stops at its login screen, asks for no token and never
-gets to its menu (seen with version 1.0 in RPCS3 on 2026-12-25). **That a player can sign in there with this
-server has not been shown**; [live test 4](../research/notes/live-test-4.md#part-6-the-screens-to-sign-in), part 6,
-tries it. If players get stuck there:
+gets to its menu (seen with version 1.0 in RPCS3 on 2026-12-25). On 2026-12-26 a player without an
+account made one with version 1.0, had its 10 units, and the overlay opened. **Signing in to an account that is there
+has not been shown yet**; [live test 4](../research/notes/live-test-4.md#part-6-the-screens-to-sign-in), part 6, tries
+it. If players get stuck there:
 
 ```toml
 [accounts]
@@ -532,6 +533,13 @@ Everything here hangs on a principal, and a principal is **this** server's alloc
 is Ubisoft's, shared across titles, and a second game server beside this one would allocate its
 own principals for the same human being. The identity that crosses titles is the PlayStation Network account in the
 ticket, `players.psn_issuer` and `psn_account`. Nothing of this is built.
+
+### A link stays, on purpose
+
+The password is only checked when a player is linked to an account. After that the client never asks for it again: a
+player cannot log out, and nobody is put out over a wrong password. Ubisoft's system worked like that, and this
+server keeps it for the sake of accuracy. Only the owner of the server can end a link, with
+`accounts set-password --sign-out`.
 
 ### Credential edits are off by default
 

@@ -401,5 +401,6 @@ connection had proved.
 | Whose tickets? | All are signed by RPCN, valid, and not expired when they were recorded; each had more than 13 minutes left. 149 had the name of the ticket from the login port. The other recording began after that |
 | With whose ticket does `Tracking` (105) register? | With none that we saw. It signs in on the login port 853 times, and no connection to the secure port is known to be its own. 10 of those began before their recording, so whose they are is not known; 1 of them registers, and that ticket has a player's name |
 
-All 150 tickets are for `UP0001-BLUS30537_00`. So `enforce` would have refused none of them. The tests replay them all against it. That a real game plays
-on under `enforce` has not been shown.
+All 150 tickets are for `UP0001-BLUS30537_00`. So `enforce` would have refused none of them. The tests replay them all against it. With version 1.0 in
+RPCS3, two players got into the single-player menu and the Uplay overlay under `enforce` on 2026-12-26. Multiplayer and
+matches under it were not tried.
