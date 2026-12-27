@@ -42,7 +42,7 @@ from acb.messages.game_session import (
     UpdateSessionReply,
 )
 from acb.rmc import Reply, Request
-from acb.services import Dispatcher
+from acb.services import Dispatcher, StorageFailures
 from acb.services.game_session import GameSessionService
 
 DENIED = 0x80010009
@@ -231,7 +231,9 @@ def test_each_published_address_is_corrected(lobby: Lobby) -> None:
     def correct(url: Url) -> Url:
         return Url(url.scheme, url.params | {"port": "3659"})
 
-    lobby.dispatcher = Dispatcher([GameSessionService(lobby.matchmaking, correct)])
+    lobby.dispatcher = Dispatcher(
+        [GameSessionService(lobby.matchmaking, correct)], StorageFailures()
+    )
     create(lobby.host)
     second = Url("prudp", {"address": "192.0.2.51", "port": "3658"})
     lobby.host.ask(RegisterUrls(urls=[PUBLISHED, second]), RegisterUrlsReply)

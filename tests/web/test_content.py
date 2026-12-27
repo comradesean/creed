@@ -15,7 +15,7 @@ from links import link
 from server_log import caught
 
 from acb.log import Event
-from acb.web import ContentFolder, HttpListener, Response, WebRequest, close_overlay_events
+from acb.web import ContentFolder, HttpListener, OverlayEvents, Response, WebRequest
 
 BASE = "/u/Uplay/"
 ENGLISH = "UPlay10/Localized/en-us.xml"
@@ -28,20 +28,24 @@ NEEDED = [
 
 
 @pytest.fixture
-def folder(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> Iterator[Path]:
+def folder(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> Path:
     """With a file outside that nobody may get."""
     caplog.set_level(logging.DEBUG)
-    close_overlay_events()
     (tmp_path / "x").write_bytes(b"secret")
     folder = tmp_path / "content"
     folder.mkdir()
-    yield folder
-    close_overlay_events()
+    return folder
+
+
+@pytest.fixture
+def events() -> OverlayEvents:
+    """One for several calls of `get` whose events are counted together."""
+    return OverlayEvents()
 
 
 @pytest.fixture
 def server(folder: Path) -> Iterator[HttpListener]:
-    server = HttpListener("127.0.0.1", 0, {BASE: ContentFolder(folder).answer})
+    server = HttpListener("127.0.0.1", 0, {BASE: ContentFolder(folder, OverlayEvents()).answer})
     server.start()
     yield server
     server.stop()
@@ -53,8 +57,11 @@ def put(folder: Path, name: str, data: bytes = b"invented") -> None:
     path.write_bytes(data)
 
 
-def get(folder: Path, name: str, method: str = "GET") -> Response:
-    return ContentFolder(folder).answer(WebRequest(method, BASE + name, {}))
+def get(
+    folder: Path, name: str, method: str = "GET", events: OverlayEvents | None = None
+) -> Response:
+    content = ContentFolder(folder, events or OverlayEvents())
+    return content.answer(WebRequest(method, BASE + name, {}))
 
 
 def missing_events(caplog: pytest.LogCaptureFixture) -> list[Event]:
@@ -212,39 +219,39 @@ def test_the_name_is_logged_only_up_to_an_odd_character(
 
 
 def test_without_its_folder_every_file_is_missing(folder: Path) -> None:
-    content = ContentFolder(folder / "nothing")
+    content = ContentFolder(folder / "nothing", OverlayEvents())
     assert content.answer(WebRequest("GET", BASE + "Packages/1.0.1/Main.pkg", {})).status == 404
     put(folder / "nothing", "x")  # it may come later
     assert content.answer(WebRequest("GET", BASE + "x", {})).status == 200
 
 
 def test_what_is_normally_missing_is_no_warning(
-    folder: Path, caplog: pytest.LogCaptureFixture
+    folder: Path, events: OverlayEvents, caplog: pytest.LogCaptureFixture
 ) -> None:
     for _ in range(30):
-        assert get(folder, "Games/ACB/rewards/reward1.bik").status == 404
+        assert get(folder, "Games/ACB/rewards/reward1.bik", events=events).status == 404
     assert set(missing_levels(caplog)) == {logging.DEBUG}
-    get(folder, "Games/ACB/one.jpg")  # which they do not hide
+    get(folder, "Games/ACB/one.jpg", events=events)  # which they do not hide
     assert missing_levels(caplog)[-1] == logging.WARNING
 
 
 def test_a_flood_of_missing_files_is_counted(
-    folder: Path, caplog: pytest.LogCaptureFixture
+    folder: Path, events: OverlayEvents, caplog: pytest.LogCaptureFixture
 ) -> None:
     for number in range(25):
-        get(folder, f"{number}.jpg")
+        get(folder, f"{number}.jpg", events=events)
     assert len(missing_events(caplog)) == 20
-    close_overlay_events()
+    events.close()
     [event] = caught(caplog, "overlay.events_left_out")
     assert (event.fields["kind"], event.fields["count"]) == ("overlay.content_missing", 5)
 
 
 def test_left_out_events_of_what_is_normally_missing_are_no_warning(
-    folder: Path, caplog: pytest.LogCaptureFixture
+    folder: Path, events: OverlayEvents, caplog: pytest.LogCaptureFixture
 ) -> None:
     for number in range(25):
-        get(folder, f"{number}.bik")
-    close_overlay_events()
+        get(folder, f"{number}.bik", events=events)
+    events.close()
     [record] = [r for r in caplog.records if r.msg.name == "overlay.events_left_out"]
     assert record.levelno == logging.DEBUG
     assert dict(record.msg.fields) == {"kind": "overlay.content_missing", "count": 5}
@@ -258,7 +265,7 @@ def test_a_file_that_is_too_large_is_not_read(
         file.truncate(64 * 1024 * 1024 + 1)
     assert get(folder, "Packages/1.0.1/Main.pkg").status == 404
     assert len(missing_events(caplog)) == 1
-    assert "Packages/1.0.1/Main.pkg" in ContentFolder(folder).missing()
+    assert "Packages/1.0.1/Main.pkg" in ContentFolder(folder, OverlayEvents()).missing()
 
 
 @pytest.mark.parametrize("method", ["GET", "POST"])
@@ -284,7 +291,7 @@ def test_a_service_call_is_told_as_such(
 def test_missing_names_what_the_overlay_needs(
     folder: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    content = ContentFolder(folder)
+    content = ContentFolder(folder, OverlayEvents())
     images = ["Games/ACB/one.jpg", "Games/ACB/two.jpg", "Games/ACB/one.jpg", "../x"]
     assert content.missing() == NEEDED
     assert content.missing(images) == [*NEEDED, "Games/ACB/one.jpg", "Games/ACB/two.jpg", "../x"]
@@ -357,7 +364,7 @@ def test_who_asks_at_the_same_time_gets_one_copy(
 ) -> None:
     """The first is still reading when the others come."""
     put(folder, "one.jpg", bytes(size))
-    content = ContentFolder(folder)
+    content = ContentFolder(folder, OverlayEvents())
     begun, go_on = threading.Event(), threading.Event()
     original = Path.open
     opened: list[Path] = []
@@ -386,7 +393,7 @@ def test_who_asks_at_the_same_time_gets_one_copy(
 
 
 def test_a_replaced_file_is_read_anew(folder: Path, opened: list[str]) -> None:
-    content = ContentFolder(folder)
+    content = ContentFolder(folder, OverlayEvents())
     put(folder, "one.jpg", b"first")
     os.utime(folder / "one.jpg", ns=(10**18, 10**18))
     opened.clear()
@@ -408,7 +415,7 @@ def test_a_file_that_changes_while_it_is_read_does_not_stay(
     folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     put(folder, "one.jpg", b"first")
-    content = ContentFolder(folder)
+    content = ContentFolder(folder, OverlayEvents())
     original = Path.open
 
     def replaced(self: Path, *arguments: Any, **options: Any) -> Any:
@@ -425,7 +432,7 @@ def test_a_file_that_changes_while_it_is_read_does_not_stay(
 
 
 def test_large_files_do_not_stay(folder: Path, opened: list[str]) -> None:
-    content = ContentFolder(folder)
+    content = ContentFolder(folder, OverlayEvents())
     put(folder, "large.jpg", bytes(9_000_000))
     opened.clear()
     answer = ask_for(content, "large.jpg")
@@ -438,7 +445,7 @@ def test_large_files_do_not_stay(folder: Path, opened: list[str]) -> None:
 
 
 def test_only_the_last_8_mb_stay(folder: Path, opened: list[str]) -> None:
-    content = ContentFolder(folder)
+    content = ContentFolder(folder, OverlayEvents())
     for name in "abc":
         put(folder, name, bytes(3_000_000))
     opened.clear()
@@ -456,7 +463,7 @@ def test_a_file_that_cannot_be_read_is_tried_again(
         raise PermissionError
 
     put(folder, "one.jpg")
-    content = ContentFolder(folder)
+    content = ContentFolder(folder, OverlayEvents())
     with monkeypatch.context() as patch:
         patch.setattr(Path, "open", fail)
         assert ask_for(content, "one.jpg").status == 404
@@ -464,7 +471,7 @@ def test_a_file_that_cannot_be_read_is_tried_again(
 
 
 def test_a_link_is_checked_although_there_is_a_copy(folder: Path) -> None:
-    content = ContentFolder(folder)
+    content = ContentFolder(folder, OverlayEvents())
     put(folder, "a/x")
     link(folder / "b", folder / "a")
     assert ask_for(content, "b/x").status == 200

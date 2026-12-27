@@ -44,9 +44,9 @@ from acb.services.dispatcher import (
     CallUnreadable,
     Service,
     handles,
-    log_storage_failed,
 )
 from acb.services.later import Later
+from acb.services.storage_failures import StorageFailures
 from acb.services.wire_text import to_wire
 from acb.storage import (
     Account,
@@ -249,6 +249,7 @@ class AccountService(Service):
         database: Database,
         privacy: str,
         new_accounts: NewAccounts,
+        failures: StorageFailures,
         *,
         sign_in_screen: bool,
         sign_up_units: int,
@@ -267,6 +268,7 @@ class AccountService(Service):
         self._units = database.units
         self._privacy = privacy_statement(privacy)
         self._new_accounts = new_accounts
+        self._failures = failures
         self._sign_in_screen = sign_in_screen
         self._sign_up_units = sign_up_units
         self._granted_privileges = tuple(granted_privileges)
@@ -285,7 +287,7 @@ class AccountService(Service):
         try:
             account = self._accounts.of_player(caller.principal)
         except StorageError as error:
-            log_storage_failed(GetAccount.__name__, caller, error)
+            self._failures.log(GetAccount.__name__, caller, error)
         else:
             if account is not None:
                 return GetAccountReply(account=_reported(account, caller), exists=True)

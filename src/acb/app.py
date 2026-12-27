@@ -43,17 +43,13 @@ from acb.services import (
     Dispatcher,
     SecureServer,
     Session,
+    StorageFailures,
     WorkThread,
     game_services,
 )
 from acb.services.account import privacy_statement
 from acb.services.authentication import TRACKING_PRINCIPAL
-from acb.services.dispatcher import (
-    close_storage_failures,
-    encode_call,
-    log_storage_failed,
-    tick_storage_failures,
-)
+from acb.services.dispatcher import encode_call
 from acb.services.secure import log_offline
 from acb.status_file import StatusFile, StatusRounds
 from acb.storage import Database, Players, StorageError, try_database
@@ -64,12 +60,11 @@ from acb.web import (
     HttpListener,
     OnLoop,
     OverlayApi,
+    OverlayEvents,
     Route,
-    close_overlay_events,
     online_config,
     online_config_route,
     pictures,
-    tick_overlay_events,
 )
 
 _TICK = 0.1  # seconds between two calls of `Transport.tick` and of `Matchmaking.tick`
@@ -144,7 +139,8 @@ def missing_content(config: Config, catalog: Catalog) -> list[Path]:
     folder = content_folder(config)
     if folder is None:
         return []
-    return [folder / name for name in ContentFolder(folder).missing(pictures(catalog))]
+    content = ContentFolder(folder, OverlayEvents())  # which answers nobody, so it logs nothing
+    return [folder / name for name in content.missing(pictures(catalog))]
 
 
 def news_file(config: Config) -> tuple[NewsFile, list[str]]:
@@ -393,8 +389,9 @@ class App:
             parts.callback(traffic.close)
             tap = traffic.record
         # After the ports are closed, and before the log is.
-        parts.callback(close_storage_failures)
-        parts.callback(close_overlay_events)
+        failures, overlay_events = StorageFailures(), OverlayEvents()
+        parts.callback(failures.close)
+        parts.callback(overlay_events.close)
         budget = Budget()  # one for both ports
         parts.callback(budget.close)
         try:
@@ -421,6 +418,7 @@ class App:
             catalog or Catalog(),
             self.overlay_tokens,
             self._on_loop,
+            overlay_events,
             credential_edits=config.credential_edits,
         )
         routes = {
@@ -428,7 +426,7 @@ class App:
             "/UplayServices/": overlay.answer,
         }
         if folder := content_folder(config):
-            routes["/u/Uplay/"] = ContentFolder(folder).answer
+            routes["/u/Uplay/"] = ContentFolder(folder, overlay_events).answer
         http = open_http(config, routes, live.web)
         parts.callback(http.stop)
         self.http_port = http.port
@@ -457,7 +455,9 @@ class App:
                 granted_privileges=config.granted_privileges,
                 news=news,
                 project_legacy=config.project_legacy,
+                failures=failures,
             ),
+            failures,
             trust=checker.trust,
             run_later=self._hashing.run,
             charge=budget.spend,
@@ -466,7 +466,9 @@ class App:
         parts.callback(dispatcher.close)
         ports = []
         for udp in (login, secure):
-            calls = _Calls(dispatcher, database.players, self.matchmaking, self.overlay_tokens)
+            calls = _Calls(
+                dispatcher, database.players, self.matchmaking, self.overlay_tokens, failures
+            )
             transport = Transport(
                 calls,
                 udp,
@@ -487,7 +489,18 @@ class App:
         live.look = lambda: _look(ports, budget, self.matchmaking, dispatcher, http, known)
         parts.push_async_callback(
             _cancel,
-            asyncio.create_task(_tick(ports, budget, self.matchmaking, dispatcher, live, rounds)),
+            asyncio.create_task(
+                _tick(
+                    ports,
+                    budget,
+                    self.matchmaking,
+                    dispatcher,
+                    failures,
+                    overlay_events,
+                    live,
+                    rounds,
+                )
+            ),
         )
         # The first to be closed: the stop of the listener waits for its requests, and on this
         # thread. One that waited for the event loop meanwhile would never end.
@@ -710,6 +723,8 @@ async def _tick(
     budget: Budget,
     matchmaking: Matchmaking,
     dispatcher: Dispatcher,
+    failures: StorageFailures,
+    overlay_events: OverlayEvents,
     live: Numbers,
     rounds: StatusRounds,
 ) -> None:
@@ -727,11 +742,11 @@ async def _tick(
         with _logged_errors("looking after the sessions"):
             matchmaking.tick()
         with _logged_errors("counting what the database refused"):
-            tick_storage_failures(time.monotonic())
+            failures.tick(time.monotonic())
         with _logged_errors("counting the calls that were refused"):
             dispatcher.tick(time.monotonic())
         with _logged_errors("counting the requests of overlays"):
-            tick_overlay_events(time.monotonic())
+            overlay_events.tick(time.monotonic())
         with _logged_errors("collecting the live numbers"):
             rounds.tick(time.monotonic())
 
@@ -774,11 +789,13 @@ class _Calls:
         players: Players,
         matchmaking: Matchmaking,
         overlay_tokens: OverlayTokens,
+        failures: StorageFailures,
     ) -> None:
         self._dispatcher = dispatcher
         self._players = players
         self._matchmaking = matchmaking
         self._overlay_tokens = overlay_tokens
+        self._failures = failures
         self._shared: dict[Address, _Shared] = {}
 
     def opened(self, connection: Connection) -> None:
@@ -800,7 +817,7 @@ class _Calls:
             try:
                 connection.name = self._players.name_of(connection.principal) or ""
             except StorageError as error:
-                log_storage_failed("CONNECT", caller, error)
+                self._failures.log("CONNECT", caller, error)
         with self._token_only_for_the_same(caller):
             caller.principal, caller.name = connection.principal, connection.name
 

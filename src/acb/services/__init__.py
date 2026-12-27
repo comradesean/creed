@@ -27,6 +27,7 @@ from acb.services.project_legacy import ProjectLegacy, ProjectLegacyService
 from acb.services.rewards import RewardsService
 from acb.services.secure import SecureService, port_correction
 from acb.services.settings import SettingsService
+from acb.services.storage_failures import StorageFailures
 from acb.storage import Database
 
 __all__ = [
@@ -38,6 +39,7 @@ __all__ = [
     "SecureServer",
     "Service",
     "Session",
+    "StorageFailures",
     "WorkThread",
     "game_services",
     "handles",
@@ -62,6 +64,7 @@ def game_services(
     granted_privileges: Sequence[int],
     news: NewsFile,
     project_legacy: ProjectLegacy,
+    failures: StorageFailures,
 ) -> list[Service]:
     """The services from the sign-in to the match.
 
@@ -74,26 +77,29 @@ def game_services(
 
     `sign_in_screen` tells a player without a Ubisoft account so. `sign_up_units` are Uplay units
     for a new account, and `granted_privileges` are for the player who made it.
+
+    `failures` is the one that the `Dispatcher` has, too.
     """
     new_accounts = NewAccounts()
     correct_port = port_correction(remap_peer_port)
     return [
-        AuthenticationService(database.players, secure_server, issue_ticket, starting_xp),
-        SecureService(checker, database.players, matchmaking, correct_port),
+        AuthenticationService(database.players, secure_server, issue_ticket, starting_xp, failures),
+        SecureService(checker, database.players, matchmaking, correct_port, failures),
         SettingsService(archives),
         AccountService(
             database,
             privacy,
             new_accounts,
+            failures,
             sign_in_screen=sign_in_screen,
             sign_up_units=sign_up_units,
             granted_privileges=granted_privileges,
         ),
-        RewardsService(database, catalog, new_accounts, overlay_tokens),
+        RewardsService(database, catalog, new_accounts, overlay_tokens, failures),
         NewsService(news),
         ProjectLegacyService(project_legacy),
         PlayersService(database),
-        LeaderboardsService(database.leaderboards),
+        LeaderboardsService(database.leaderboards, failures),
         ChallengesService(database),
         MatchReportsService(database),
         LobbyService(database.players),

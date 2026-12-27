@@ -82,7 +82,7 @@ from acb.rmc import (
     RequestEnvelope,
     decode_envelope,
 )
-from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
+from acb.services import Caller, Dispatcher, SecureServer, Session, StorageFailures, game_services
 from acb.services.project_legacy import ProjectLegacy
 from acb.storage import Database, StorageError
 from acb.wire import AnyValue
@@ -121,6 +121,7 @@ class Menu:
         self.issued: list[tuple[int, str, int, str]] = []
         self.checker = Checker()
         self.matchmaking = Matchmaking(cross_mode=False)
+        failures = StorageFailures()
         self.dispatcher = Dispatcher(
             game_services(
                 database=self.database,
@@ -139,7 +140,9 @@ class Menu:
                 granted_privileges=(),
                 news=NewsFile(NEWS),
                 project_legacy=ProjectLegacy(),
-            )
+                failures=failures,
+            ),
+            failures,
         )
         self.caller = Caller(("192.0.2.7", 3074), Session())
 

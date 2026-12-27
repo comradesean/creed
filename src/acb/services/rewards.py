@@ -34,7 +34,8 @@ from acb.messages.uplay_win import (
 from acb.rmc import Reply, Request
 from acb.services.account import NewAccounts
 from acb.services.caller import Caller
-from acb.services.dispatcher import CallRefused, Service, handles, log_storage_failed
+from acb.services.dispatcher import CallRefused, Service, handles
+from acb.services.storage_failures import StorageFailures
 from acb.services.wire_text import to_wire
 from acb.storage import FIRST_PRINCIPAL, Database, StorageError
 
@@ -66,6 +67,7 @@ class RewardsService(Service):
         catalog: Catalog,
         new_accounts: NewAccounts,
         tokens: OverlayTokens,
+        failures: StorageFailures,
     ) -> None:
         self._accounts = database.accounts
         self._units = database.units
@@ -73,6 +75,7 @@ class RewardsService(Service):
         self._actions = {each.code: each for each in catalog.actions}
         self._new_accounts = new_accounts
         self._tokens = tokens
+        self._failures = failures
         self._token_events = Limit(_MOST_TOKEN_EVENTS, _log_tokens_left_out)
 
     def tick(self, now: float) -> None:
@@ -165,7 +168,7 @@ class RewardsService(Service):
                         account=account.account,
                     )
         except StorageError as error:
-            log_storage_failed(call.__name__, caller, error)
+            self._failures.log(call.__name__, caller, error)
         return done
 
     def _catalog(self, done: set[str]) -> list[Action]:

@@ -26,13 +26,19 @@ from acb.rmc import (
     RequestEnvelope,
     decode_envelope,
 )
-from acb.services import Caller, CallRefused, Dispatcher, Outcome, Service, Session, handles
+from acb.services import (
+    Caller,
+    CallRefused,
+    Dispatcher,
+    Outcome,
+    Service,
+    Session,
+    StorageFailures,
+    handles,
+)
 from acb.services.dispatcher import (
     _body,
-    close_storage_failures,
     encode_call,
-    log_storage_failed,
-    tick_storage_failures,
 )
 from acb.storage import StorageError
 
@@ -92,7 +98,7 @@ def echo() -> Echo:
 
 @pytest.fixture
 def dispatcher(echo: Echo) -> Dispatcher:
-    return Dispatcher([echo, Accounts()])
+    return Dispatcher([echo, Accounts()], StorageFailures())
 
 
 @pytest.fixture
@@ -319,7 +325,7 @@ def test_a_subclass_of_a_call_reaches_the_same_handler() -> None:
         def register(self, request: Register, caller: Caller) -> Reply:
             return RegisterReply()
 
-    dispatcher = Dispatcher([Secure()])
+    dispatcher = Dispatcher([Secure()], StorageFailures())
     assert dispatcher.handles(Register)
     assert dispatcher.handles(RegisterEx)
     assert not dispatcher.handles(LinkAccount)
@@ -327,7 +333,7 @@ def test_a_subclass_of_a_call_reaches_the_same_handler() -> None:
 
 def test_two_handlers_of_one_call_are_an_error() -> None:
     with pytest.raises(TypeError, match="two services handle LinkAccount"):
-        Dispatcher([Accounts(), Accounts()])
+        Dispatcher([Accounts(), Accounts()], StorageFailures())
     with pytest.raises(TypeError, match="both handle LinkAccount"):
 
         class Twice(Service):
@@ -346,7 +352,9 @@ def test_a_call_that_cannot_be_read_gets_the_reply_named_for_it(
     class Lenient(Echo):
         if_unreadable: ClassVar = {SetLocaleCode: SetLocaleCodeReply()}
 
-    answer = ask(Dispatcher([Lenient()]), caller, SetLocaleCode, locale("en")[:-1])
+    answer = ask(
+        Dispatcher([Lenient()], StorageFailures()), caller, SetLocaleCode, locale("en")[:-1]
+    )
     assert answer == ReplyEnvelope(SetLocaleCode.protocol, 77, SetLocaleCode.method, b"")
     [event] = caught(caplog)
     assert event.name == "call.unreadable"
@@ -360,7 +368,7 @@ def test_an_error_can_be_named_in_the_place_of_a_reply(
         if_unreadable: ClassVar = {SetLocaleCode: CallRefused(0x80090004)}
         if_storage_fails: ClassVar = {SetLocaleCode: CallRefused(0x80090005)}
 
-    dispatcher = Dispatcher([Strict()])
+    dispatcher = Dispatcher([Strict()], StorageFailures())
     for body, code in (locale("en")[:-1], 0x80090004), (locale("storage"), 0x80090005):
         assert ask(dispatcher, caller, SetLocaleCode, body) == ErrorEnvelope(
             SetLocaleCode.protocol, 77, code
@@ -392,7 +400,7 @@ def test_a_wrong_reply_in_the_place_of_a_handler_is_found_at_the_start(
 
     for service in (Wrong(), AlsoWrong(), WrongAsWell()):
         with pytest.raises((TypeError, ValueError), match=problem.replace("Wrong", r"\w*Wrong\w*")):
-            Dispatcher([Accounts(), service])
+            Dispatcher([Accounts(), service], StorageFailures())
 
 
 def test_the_reply_of_if_handler_fails_is_sent(
@@ -401,7 +409,7 @@ def test_the_reply_of_if_handler_fails_is_sent(
     class Unshaken(Echo):
         if_handler_fails: ClassVar = {SetLocaleCode: SetLocaleCodeReply()}
 
-    dispatcher = Dispatcher([Unshaken()])
+    dispatcher = Dispatcher([Unshaken()], StorageFailures())
     for text in "fail", "wrong class":
         answer = ask(dispatcher, caller, SetLocaleCode, locale(text))
         assert answer == ReplyEnvelope(SetLocaleCode.protocol, 77, SetLocaleCode.method, b"")
@@ -417,7 +425,7 @@ class Forgiving(Echo):
 def test_the_reply_of_if_storage_fails_is_sent(
     caller: Caller, caplog: pytest.LogCaptureFixture
 ) -> None:
-    dispatcher = Dispatcher([Forgiving()])
+    dispatcher = Dispatcher([Forgiving()], StorageFailures())
     for _ in range(100):
         answer = ask(dispatcher, caller, SetLocaleCode, locale("storage"))
         assert answer == ReplyEnvelope(SetLocaleCode.protocol, 77, SetLocaleCode.method, b"")
@@ -453,28 +461,43 @@ def test_one_call_does_not_hide_the_storage_failures_of_another(
 def test_the_storage_failures_that_were_not_logged_are_counted(
     caller: Caller, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    failures = StorageFailures()
     now = 100.0
-    monkeypatch.setattr("acb.services.dispatcher.time.monotonic", lambda: now)
+    monkeypatch.setattr("acb.services.storage_failures.time.monotonic", lambda: now)
 
     def fail(times: int) -> None:
         for _ in range(times):
-            log_storage_failed("GetItem", caller, StorageError("disk I/O error"))
+            failures.log("GetItem", caller, StorageError("disk I/O error"))
 
     def left_out() -> list[dict[str, object]]:
         return [dict(e.fields) for e in caught(caplog, "server.storage_failures_left_out")]
 
     fail(5)
-    tick_storage_failures(now + 9)
+    failures.tick(now + 9)
     assert left_out() == []
-    tick_storage_failures(now + 10)
+    failures.tick(now + 10)
     assert left_out() == [{"call": "GetItem", "count": 4}]
     now += 10
     fail(3)
     assert len(caught(caplog, "server.storage_failed")) == 2
-    close_storage_failures()
+    failures.close()
     assert left_out()[1:] == [{"call": "GetItem", "count": 2}]
     fail(1)  # after a stop everything begins anew
     assert len(caught(caplog, "server.storage_failed")) == 3
+
+
+def test_two_servers_share_no_count_of_storage_failures(
+    caller: Caller, caplog: pytest.LogCaptureFixture
+) -> None:
+    one, other = StorageFailures(), StorageFailures()
+    for failures in one, one, one, other:
+        failures.log("GetItem", caller, StorageError("disk I/O error"))
+    assert len(caught(caplog, "server.storage_failed")) == 2
+    other.close()
+    assert not caught(caplog, "server.storage_failures_left_out")
+    one.close()
+    [left_out] = caught(caplog, "server.storage_failures_left_out")
+    assert dict(left_out.fields) == {"call": "GetItem", "count": 2}
 
 
 def test_a_build_is_found_by_its_archive() -> None:
@@ -721,7 +744,7 @@ def test_every_call_is_counted_once_also_without_its_event(
     outcome: Outcome,
 ) -> None:
     counted: list[tuple[str, float, Outcome]] = []
-    dispatcher = Dispatcher([echo], count=lambda *values: counted.append(values))
+    dispatcher = Dispatcher([echo], StorageFailures(), count=lambda *values: counted.append(values))
     for _ in range(300):  # more than the log takes
         dispatcher.answer(message, caller)
     assert [(each[0], each[2]) for each in counted] == [(kind, outcome)] * 300
@@ -734,7 +757,9 @@ def test_a_failure_with_a_reply_in_its_place_is_counted_as_one(caller: Caller) -
         if_handler_fails: ClassVar = {SetLocaleCode: SetLocaleCodeReply()}
 
     counted: list[Outcome] = []
-    dispatcher = Dispatcher([Unshaken()], count=lambda *values: counted.append(values[2]))
+    dispatcher = Dispatcher(
+        [Unshaken()], StorageFailures(), count=lambda *values: counted.append(values[2])
+    )
     for text in "storage", "fail":
         assert isinstance(ask(dispatcher, caller, SetLocaleCode, locale(text)), ReplyEnvelope)
     assert counted == [Outcome.FAILED] * 2
@@ -750,7 +775,9 @@ def test_a_failure_with_a_reply_in_its_place_is_counted_as_one(caller: Caller) -
 )
 def test_what_is_no_call_is_not_counted(caller: Caller, message: bytes) -> None:
     counted: list[object] = []
-    Dispatcher([], count=lambda *values: counted.append(values)).answer(message, caller)
+    Dispatcher([], StorageFailures(), count=lambda *values: counted.append(values)).answer(
+        message, caller
+    )
     assert counted == []
 
 
@@ -760,7 +787,7 @@ def test_a_count_that_fails_costs_nobody_the_reply(
     def fail(*_: object) -> None:
         raise RuntimeError("invented")
 
-    dispatcher = Dispatcher([echo], count=fail)
+    dispatcher = Dispatcher([echo], StorageFailures(), count=fail)
     for _ in range(300):
         reply = ask(dispatcher, caller, SetLocaleCode, locale("en-US"))
         assert isinstance(reply, ReplyEnvelope)

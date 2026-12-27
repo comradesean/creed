@@ -6,7 +6,7 @@ from acb.web.listener import Count, HttpListener, Response, Route, WebRequest
 from acb.web.on_loop import OnLoop
 from acb.web.online_config import PATH, online_config, online_config_route
 from acb.web.overlay_api import OverlayApi
-from acb.web.overlay_events import close_overlay_events, tick_overlay_events
+from acb.web.overlay_events import OverlayEvents
 
 __all__ = [
     "PATH",
@@ -15,12 +15,11 @@ __all__ = [
     "HttpListener",
     "OnLoop",
     "OverlayApi",
+    "OverlayEvents",
     "Response",
     "Route",
     "WebRequest",
-    "close_overlay_events",
     "online_config",
     "online_config_route",
     "pictures",
-    "tick_overlay_events",
 ]

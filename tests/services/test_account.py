@@ -45,7 +45,7 @@ from acb.rmc import (
 from acb.services import Caller, Dispatcher, Session
 from acb.services.account import AccountService, NewAccounts, privacy_statement
 from acb.storage import NewAccount, StorageError
-from acb.web import OnLoop, OverlayApi, WebRequest
+from acb.web import OnLoop, OverlayApi, OverlayEvents, WebRequest
 
 NOT_FOUND = 0x80090004
 DENIED = 0x80010009
@@ -83,7 +83,7 @@ def serve(
 ) -> None:
     """Has the lobby served by an `AccountService` with these settings."""
     lobby.dispatcher = Dispatcher(
-        [account_service(lobby, screen=screen, privacy=privacy, clock=clock)]
+        [account_service(lobby, screen=screen, privacy=privacy, clock=clock)], lobby.failures
     )
 
 
@@ -94,6 +94,7 @@ def account_service(
         lobby.database,
         privacy,
         NewAccounts(),
+        lobby.failures,
         sign_in_screen=screen,
         sign_up_units=10,
         granted_privileges=(),
@@ -690,7 +691,9 @@ def test_a_new_password_works_at_the_next_sign_in(lobby: Lobby) -> None:
 
     create(lobby.host)
     token = lobby.host.ask(GetUserToken(), GetUserTokenReply).token
-    api = OverlayApi(lobby.database, Catalog(), lobby.tokens, Here(), credential_edits=True)
+    api = OverlayApi(
+        lobby.database, Catalog(), lobby.tokens, Here(), OverlayEvents(), credential_edits=True
+    )
     path = "/UplayServices/UplayFacade/ProfileServicesFacadeRESTXML.svc/REST/XML/UplayUserId/"
     body = (
         "<ArrayOfKeyValuePair><KeyValuePair><Key>Password</Key><Value> été%201 </Value>"

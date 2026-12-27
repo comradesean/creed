@@ -27,7 +27,7 @@ from acb.rmc import (
     ServerRequest,
     decode_envelope,
 )
-from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
+from acb.services import Caller, Dispatcher, SecureServer, Session, StorageFailures, game_services
 from acb.services.project_legacy import ProjectLegacy
 from acb.storage import Database
 
@@ -110,6 +110,7 @@ class Lobby:
         project_legacy: ProjectLegacy | None = None,
     ) -> None:
         """Has the lobby served by new services with these settings."""
+        self.failures = StorageFailures()
         self.dispatcher = Dispatcher(
             game_services(
                 database=self.database,
@@ -128,7 +129,9 @@ class Lobby:
                 granted_privileges=granted_privileges,
                 news=news or NewsFile(NEWS),
                 project_legacy=project_legacy or ProjectLegacy(),
-            )
+                failures=self.failures,
+            ),
+            self.failures,
         )
 
 

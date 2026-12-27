@@ -27,6 +27,7 @@ from acb.rmc import (
 )
 from acb.services.caller import Caller
 from acb.services.later import Later, RunLater
+from acb.services.storage_failures import StorageFailures
 from acb.storage import StorageError
 
 _log = EventLog("call")
@@ -179,67 +180,15 @@ def _bodies(
     return bodies
 
 
-# For each call by its name, as one that fails must not hide that another does too.
-_storage_failures: dict[str, Limit] = {}
-
-
-def may_log_storage_failure(call: str, tell: Callable[[int], None]) -> bool:
-    """Whether one more failure of this call may be logged, which is one in 10 seconds.
-
-    `tell` logs how many were left out; the first one given for a call is kept.
-    """
-    limit = _storage_failures.get(call)
-    if limit is None:
-        limit = _storage_failures[call] = Limit(1, tell)
-    return limit.allows(time.monotonic())
-
-
-def log_storage_failed(call: str, caller: Caller, error: StorageError) -> None:
-    """Logs that `call` could not use the database, once in 10 seconds for each call.
-
-    For whoever catches a `StorageError`. The `Dispatcher` does it for the others. `call` is the
-    name of a message class, never what a client sent.
-    """
-
-    def tell(count: int) -> None:
-        _server_log.warning(
-            "server.storage_failures_left_out",
-            "{call}: the database could not be used {count} more times",
-            call=call,
-            count=count,
-        )
-
-    if not may_log_storage_failure(call, tell):
-        return
-    _server_log.error(
-        "server.storage_failed",
-        "{call}: the database cannot be used ({reason})",
-        who=caller.who,
-        error=error,
-        call=call,
-        reason=str(error),
-    )
-
-
-def tick_storage_failures(now: float) -> None:
-    """Tells how many failures were not logged, when their time is over."""
-    for limit in _storage_failures.values():
-        limit.tick(now)
-
-
-def close_storage_failures() -> None:
-    """Tells it at once, for a server that stops. The next one begins anew."""
-    for limit in _storage_failures.values():
-        limit.close()
-    _storage_failures.clear()
-
-
 class Dispatcher:
     """Gives each call to the service that handles its class or, failing that, its nearest
     base class: a later version of the game may replace a call by a subclass.
 
     With `Trust.ENFORCE`, that is so only for a `Caller.vouched`. Before that no handler runs but
     those of the sign-in and the registration. With `Trust.LOG` the log tells whom that would stop.
+
+    `failures` logs the calls that could not use the database. The services that catch such an error
+    themselves have the same one.
 
     `run_later` takes the work of a `Later`. Without it, as in tests, that runs at once. `charge` is
     told how long the event loop was busy with a reply that came later: the IP address, the seconds
@@ -251,6 +200,7 @@ class Dispatcher:
     def __init__(
         self,
         services: Sequence[Service],
+        failures: StorageFailures,
         *,
         trust: Trust = Trust.OFF,
         run_later: RunLater | None = None,
@@ -258,6 +208,7 @@ class Dispatcher:
         count: Callable[[str, float, Outcome], object] | None = None,
     ) -> None:
         self._services = tuple(services)
+        self._failures = failures
         self._run_later = run_later
         self._charge = charge
         self._count = count
@@ -484,7 +435,7 @@ class Dispatcher:
             return self._unreadable(call, kind, error)
         except StorageError as error:
             call.outcome = Outcome.FAILED
-            log_storage_failed(kind.__name__, call.caller, error)
+            self._failures.log(kind.__name__, call.caller, error)
             default = self._if_storage_fails.get(kind, CallRefused(ACCESS_DENIED))
             if isinstance(default, CallRefused):
                 raise CallRefused(default.code) from None

@@ -16,7 +16,7 @@ from weakref import WeakValueDictionary
 
 from acb.formats.plain_name import is_plain_name
 from acb.web.listener import Response, WebRequest
-from acb.web.overlay_events import log_missing_file, log_unknown_call
+from acb.web.overlay_events import OverlayEvents
 
 _PREFIX = "/u/Uplay/"
 # What the overlay puts after the address of its services. Without an address it asks here.
@@ -118,14 +118,15 @@ def _load(file: _File) -> tuple[bytes | None, bool]:
 class ContentFolder:
     """Answers what is below `/u/Uplay/`. The folder may be made or filled later."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, events: OverlayEvents) -> None:
         self._folder = folder
+        self._events = events
         self._copies = _Copies()
 
     def answer(self, request: WebRequest) -> Response:
         # First, so that a purchase, which is a POST, is told as well.
         if _SERVICE_CALL in request.path.lower():
-            log_unknown_call(request)
+            self._events.unknown_call(request)
             return Response(404)
         if request.method != "GET":
             return Response(405, headers={"Allow": "GET"})
@@ -138,7 +139,7 @@ class ContentFolder:
         except ValueError:
             return Response(400)
         if copy is None or copy.data is None:
-            log_missing_file(name, expected=name.endswith(_FILM))
+            self._events.missing_file(name, expected=name.endswith(_FILM))
             return Response(404)
         content_type = _TYPES.get(os.path.splitext(name)[1].lower(), _OTHER_TYPE)
         return Response(200, copy.data, {"Content-Type": content_type}, held=copy)

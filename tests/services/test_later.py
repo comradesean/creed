@@ -21,6 +21,7 @@ from acb.services import (
     Outcome,
     Service,
     Session,
+    StorageFailures,
     WorkThread,
     handles,
 )
@@ -124,6 +125,7 @@ class Desktop:
         self.counted: list[tuple[str, float, Outcome]] = []
         self.dispatcher = Dispatcher(
             [self.service],
+            StorageFailures(),
             trust=trust,
             run_later=self.desk.take,
             charge=lambda *values: self.charged.append(values),
@@ -182,7 +184,7 @@ def test_without_a_thread_the_work_runs_at_once(everything: pytest.LogCaptureFix
     service = Slow()
     request = LinkAccount(login="right")
     call = RequestEnvelope(request.protocol, 9, request.method, request.encode()).encode()
-    answer = Dispatcher([service]).answer(call, Caller(WHO, Session()))
+    answer = Dispatcher([service], StorageFailures()).answer(call, Caller(WHO, Session()))
     assert answer is not None
     reply = decode_envelope(answer)
     assert isinstance(reply, ReplyEnvelope)

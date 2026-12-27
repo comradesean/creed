@@ -106,8 +106,7 @@ from acb.prudp import (
 )
 from acb.prudp import Login as Ticket
 from acb.rmc import ErrorEnvelope, Reply, ReplyEnvelope, Request, RequestEnvelope, decode_envelope
-from acb.services import Caller, Dispatcher
-from acb.services.dispatcher import close_storage_failures, tick_storage_failures
+from acb.services import Caller, Dispatcher, StorageFailures
 from acb.sim import scenario
 from acb.sim.client import Refused, SimulatedClient
 from acb.sim.link import LossyLink
@@ -614,8 +613,10 @@ def test_storage_failures_are_counted_by_the_passes_and_at_the_stop(
 ) -> None:
     folder = Path()
 
-    def ten_seconds_later(now: float) -> None:
-        tick_storage_failures(now + 10)
+    tick = StorageFailures.tick
+
+    def ten_seconds_later(self: StorageFailures, now: float) -> None:
+        tick(self, now + 10)
 
     def fail(self: Players, name: str, *, starting_xp: int = 0) -> int:
         raise StorageError("database is locked")
@@ -638,7 +639,7 @@ def test_storage_failures_are_counted_by_the_passes_and_at_the_stop(
             nonlocal folder
             folder = server.run_folder
             await asyncio.to_thread(log_in, server.login_port)
-            monkeypatch.setattr(app, "tick_storage_failures", ten_seconds_later)
+            monkeypatch.setattr(StorageFailures, "tick", ten_seconds_later)
             while not left_out(folder):
                 await asyncio.sleep(0.05)
             monkeypatch.undo()
@@ -2754,7 +2755,10 @@ def connection(vport: int, address: tuple[str, int] = ("192.0.2.7", 3074)) -> Co
 
 def calls(database: Database, matchmaking: Matchmaking | None = None) -> app._Calls:
     matchmaking = matchmaking or Matchmaking(cross_mode=False)
-    return app._Calls(Dispatcher([]), database.players, matchmaking, OverlayTokens())
+    failures = StorageFailures()
+    return app._Calls(
+        Dispatcher([], failures), database.players, matchmaking, OverlayTokens(), failures
+    )
 
 
 def caller(connection: Connection) -> Caller:
@@ -2810,7 +2814,6 @@ def test_a_name_that_cannot_be_read_leaves_the_player_known_by_number(
     assert (caller(one).principal, caller(one).name) == (65536, "")
     [event] = caught(caplog, "server.storage_failed")
     assert event.fields["call"] == "CONNECT"
-    close_storage_failures()
 
 
 @pytest.mark.parametrize(

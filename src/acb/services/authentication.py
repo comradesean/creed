@@ -21,8 +21,8 @@ from acb.services.dispatcher import (
     CallRefused,
     Service,
     handles,
-    log_storage_failed,
 )
+from acb.services.storage_failures import StorageFailures
 from acb.storage import Players, StorageError
 
 _log = EventLog("player")
@@ -106,11 +106,13 @@ class AuthenticationService(Service):
         secure_server: SecureServer,
         issue_ticket: Callable[[int, str, int, str], bytes],
         starting_xp: int,
+        failures: StorageFailures,
     ) -> None:
         self._players = players
         self._secure_server = secure_server
         self._issue_ticket = issue_ticket
         self._starting_xp = starting_xp
+        self._failures = failures
         self._new_players = _NewPlayers()
 
     @handles(Login)
@@ -132,7 +134,7 @@ class AuthenticationService(Service):
             try:
                 self._players.record_sign_in(principal)
             except StorageError as error:  # no reason to keep a known player out
-                log_storage_failed(type(request).__name__, caller, error)
+                self._failures.log(type(request).__name__, caller, error)
         else:
             _log.warning(
                 "player.name_refused",

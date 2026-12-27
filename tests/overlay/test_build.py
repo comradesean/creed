@@ -18,7 +18,7 @@ from acb.formats.big_file import BigFile, update_manifest
 from acb.formats.catalog import load_catalog
 from acb.overlay import build as build_module
 from acb.overlay.build import KNOWN_INPUTS, BuildError, build
-from acb.web import ContentFolder, pictures
+from acb.web import ContentFolder, OverlayEvents, pictures
 
 UPLAY = Path(__file__).parents[2] / "runtime/assets/uplay"
 ARCHIVE = "Packages/1.0.1/Main.pkz.cpf"
@@ -100,7 +100,7 @@ def test_the_manifest_follows_from_the_archive(built: Path) -> None:
 
 
 def test_nothing_is_missing(built: Path) -> None:
-    folder = ContentFolder(built)
+    folder = ContentFolder(built, OverlayEvents())
     catalog = load_catalog(UPLAY / "catalog.json")
     assert folder.missing(pictures(catalog)) == []
     listed = (built / ICONS).read_text(encoding="utf-8")

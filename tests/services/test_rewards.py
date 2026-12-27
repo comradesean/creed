@@ -367,8 +367,8 @@ def test_the_token_is_empty_and_no_error_whatever_fails(
 
 
 def test_enforce_gives_a_token_only_to_who_is_vouched_for(lobby: Lobby) -> None:
-    service = RewardsService(lobby.database, CATALOG, NewAccounts(), lobby.tokens)
-    lobby.dispatcher = Dispatcher([service], trust=Trust.ENFORCE)
+    service = RewardsService(lobby.database, CATALOG, NewAccounts(), lobby.tokens, lobby.failures)
+    lobby.dispatcher = Dispatcher([service], lobby.failures, trust=Trust.ENFORCE)
     assert token_of(lobby.host) == ""
     lobby.host.caller.vouch()
     assert lobby.tokens.player(token_of(lobby.host)) == lobby.host.principal
@@ -393,7 +393,8 @@ def test_every_uplay_call_has_a_handler(lobby: Lobby) -> None:
 def test_without_a_catalog_rewards_keep_their_codes(lobby: Lobby) -> None:
     lobby.database.units.give(sign_up(lobby.host), "ACBREWARD02", "PS3")
     lobby.dispatcher = Dispatcher(
-        [RewardsService(lobby.database, Catalog(), NewAccounts(), lobby.tokens)]
+        [RewardsService(lobby.database, Catalog(), NewAccounts(), lobby.tokens, lobby.failures)],
+        lobby.failures,
     )
     assert [each.code for each in rewards(lobby.host)] == ["ACBREWARD02"]
     assert report(lobby.host, ["1"]) == []

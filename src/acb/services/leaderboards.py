@@ -28,9 +28,9 @@ from acb.services.dispatcher import (
     CallRefused,
     Service,
     handles,
-    log_storage_failed,
 )
 from acb.services.stat_parts import stat_part
+from acb.services.storage_failures import StorageFailures
 from acb.storage import Leaderboards, Standing, StorageError, board_columns
 
 _log = EventLog("statistics")
@@ -55,8 +55,9 @@ class LeaderboardsService(Service):
         ReadLeaderboardByNames: ReadLeaderboardByNamesReply(),
     }
 
-    def __init__(self, leaderboards: Leaderboards) -> None:
+    def __init__(self, leaderboards: Leaderboards, failures: StorageFailures) -> None:
         self._leaderboards = leaderboards
+        self._failures = failures
 
     @handles(ReadLeaderboardByRange)
     def by_range(
@@ -82,7 +83,7 @@ class LeaderboardsService(Service):
             if request.count <= 1:
                 raise
             # The ME button waits for ever if it gets less than a page.
-            log_storage_failed(type(request).__name__, caller, error)
+            self._failures.log(type(request).__name__, caller, error)
             board = []
         own = next((standing for standing in board if standing.name == name), None)
         if request.count > 1:

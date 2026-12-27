@@ -18,7 +18,7 @@ from acb.messages.game_session import RegisterUrls
 from acb.messages.secure import RegisterEx
 from acb.messages.ubi_account import GetAccount, GetAccountReply
 from acb.rmc import ReplyEnvelope, Request, RequestEnvelope
-from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
+from acb.services import Caller, Dispatcher, SecureServer, Session, StorageFailures, game_services
 from acb.services.project_legacy import ProjectLegacy
 from acb.storage import Database
 from acb.wire import Record, Url
@@ -83,6 +83,7 @@ def differing_paths(ours: Record, theirs: Record) -> list[str]:
 
 
 def dispatcher(database: Database, *, remap_peer_port: bool = False) -> Dispatcher:
+    failures = StorageFailures()
     return Dispatcher(
         game_services(
             database=database,
@@ -104,5 +105,7 @@ def dispatcher(database: Database, *, remap_peer_port: bool = False) -> Dispatch
             # The file that the Go server read when the newest replies were captured.
             news=NewsFile(_ASSETS / "news.json"),
             project_legacy=ProjectLegacy(),
-        )
+            failures=failures,
+        ),
+        failures,
     )

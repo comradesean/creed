@@ -25,7 +25,7 @@ from acb.messages.player_stats import (
 from acb.messages.single_player_stats import SpStatistic, WritePlayerStats, WritePlayerStatsReply
 from acb.messages.sony_np import LookupPrincipalIds, LookupPrincipalIdsReply
 from acb.rmc import ReplyEnvelope, Request, RequestEnvelope, decode_envelope
-from acb.services import Caller, Session, dispatcher
+from acb.services import Caller, Session
 from acb.services.stored_players import LostEvents
 from acb.storage import Database, SinglePlayerValue, StorageError
 from acb.storage.statistics import MOST_STATISTICS
@@ -239,7 +239,7 @@ def test_who_lost_something_is_forgotten(lobby: Lobby, caplog: pytest.LogCapture
     write_protect(lobby)
     send(lobby, result(s1=[part(1, 250, 0)]))
     # What the dispatcher remembers until the stop is one for each kind of call.
-    assert list(dispatcher._storage_failures) == ["SendPlayerStats"]
+    assert list(lobby.failures._limits) == ["SendPlayerStats"]
     lost = LostEvents("SendPlayerStats")
     now = time.monotonic()
     for number in range(20_000):

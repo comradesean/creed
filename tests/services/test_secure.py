@@ -76,7 +76,7 @@ from acb.rmc import (
     ServerRequest,
     decode_envelope,
 )
-from acb.services import Caller, Dispatcher, SecureServer, Session, game_services
+from acb.services import Caller, Dispatcher, SecureServer, Session, StorageFailures, game_services
 from acb.services.project_legacy import ProjectLegacy
 from acb.storage import Database, MatchReport, NewAccount, Players, SinglePlayerValue, StorageError
 from acb.wire import AnyValue
@@ -146,6 +146,7 @@ class Server:
         checker = TicketChecker(trust, key, keys, Config().titles)
         self.database = Database(file)
         self.matchmaking = Matchmaking(cross_mode=False)
+        failures = StorageFailures()
         self.dispatcher = Dispatcher(
             game_services(
                 database=self.database,
@@ -164,7 +165,9 @@ class Server:
                 granted_privileges=(1000,),
                 news=NewsFile(NEWS),
                 project_legacy=ProjectLegacy(cash=77),
+                failures=failures,
             ),
+            failures,
             trust=trust,
         )
 

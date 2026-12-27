@@ -18,9 +18,9 @@ from acb.services.dispatcher import (
     CallRefused,
     Service,
     handles,
-    log_storage_failed,
 )
 from acb.services.own_urls import OwnUrls
+from acb.services.storage_failures import StorageFailures
 from acb.storage import Players, StorageError
 
 _log = EventLog("player")
@@ -71,11 +71,13 @@ class SecureService(Service):
         players: Players,
         matchmaking: Matchmaking,
         correct_port: Callable[[Url], Url],
+        failures: StorageFailures,
     ) -> None:
         self._checker = checker
         self._players = players
         self._matchmaking = matchmaking
         self._correct_port = correct_port
+        self._failures = failures
         self._own_urls = OwnUrls()
         # Each address has its own count, so that a flood does not hide why somebody else was
         # refused.
@@ -201,7 +203,7 @@ class SecureService(Service):
                     done = players.bind(principal, *account)
                 except StorageError as error:
                     # The ticket has proved the name, and the next registration can bind it.
-                    log_storage_failed(RegisterEx.__name__, caller, error)
+                    self._failures.log(RegisterEx.__name__, caller, error)
                     return True
                 if done:
                     _log_bound(who, ticket.issuer, known)
@@ -211,7 +213,7 @@ class SecureService(Service):
                 holder = players.with_psn_account(*account)
         except StorageError as error:
             # It may be another account, and nobody could tell.
-            log_storage_failed(RegisterEx.__name__, caller, error)
+            self._failures.log(RegisterEx.__name__, caller, error)
             return False
         if ticket.account_id and bound == account:
             return True

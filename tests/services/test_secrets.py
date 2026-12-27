@@ -20,7 +20,7 @@ from acb.log import Levels, LogSettings, start_logging, stop_logging
 from acb.messages.common import SessionKey
 from acb.messages.ubi_account import LinkAccount
 from acb.rmc import Reply, Request, RequestEnvelope
-from acb.services import Caller, Dispatcher, Service, Session, handles
+from acb.services import Caller, Dispatcher, Service, Session, StorageFailures, handles
 from acb.wire import AnyData, Buffer, Bytes, Field, List, Map, Nested, QBuffer, Record
 
 #: A field with one of these in its name is taken for a secret.
@@ -114,7 +114,7 @@ def test_only_the_size_of_a_secret_is_logged(
     caplog.set_level(logging.DEBUG, "acb")
     body = kind().encode() + b"hunter2"
     call = RequestEnvelope(kind.protocol, 1, kind.method, body)
-    Dispatcher([]).answer(call.encode(), Caller(("192.0.2.7", 3074), Session()))
+    Dispatcher([], StorageFailures()).answer(call.encode(), Caller(("192.0.2.7", 3074), Session()))
     [event] = caught(caplog)
     assert event.fields["size"] == len(body)
     assert f"{len(body)} bytes" in str(event)
@@ -135,7 +135,10 @@ def test_no_secret_is_in_either_output(tmp_path: Path, capfd: pytest.CaptureFixt
     start_logging(tmp_path, LogSettings(console=everything, file=everything))
     try:
         caller = Caller(("192.0.2.7", 3074), Session())
-        for dispatcher in Dispatcher([]), Dispatcher([Failing()]):
+        for dispatcher in (
+            Dispatcher([], StorageFailures()),
+            Dispatcher([Failing()], StorageFailures()),
+        ):
             for kind in SECRET:
                 body = kind().encode() + b"hunter2"
                 call = RequestEnvelope(kind.protocol, 1, kind.method, body)

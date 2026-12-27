@@ -30,16 +30,7 @@ from acb.web import documents
 from acb.web.documents import Holder
 from acb.web.listener import Response, WebRequest
 from acb.web.on_loop import LoopBusy, OnLoop
-from acb.web.overlay_events import (
-    log_bought,
-    log_credentials_changed,
-    log_fields_left_out,
-    log_opened,
-    log_profile_changed,
-    log_refused,
-    log_storage_failed,
-    log_unknown_call,
-)
+from acb.web.overlay_events import OverlayEvents
 from acb.web.requests import BadRequest, Edit, read_edit, read_value
 
 _PREFIX = "/uplayservices/uplayfacade/profileservicesfacaderestxml.svc/rest/xml/"
@@ -84,6 +75,7 @@ class OverlayApi:
         catalog: Catalog,
         tokens: OverlayTokens,
         on_loop: OnLoop,
+        events: OverlayEvents,
         *,
         credential_edits: bool,
     ) -> None:
@@ -92,6 +84,7 @@ class OverlayApi:
         self._rewards = {each.code: each for each in catalog.rewards}
         self._tokens = tokens
         self._on_loop = on_loop
+        self._events = events
         self._credential_edits = credential_edits
         self._hashing: set[int] = set()  # accounts
         self._hashing_lock = threading.Lock()
@@ -99,19 +92,19 @@ class OverlayApi:
     def answer(self, request: WebRequest) -> Response:
         found = self._find(request)
         if found is None:
-            log_unknown_call(request)
+            self._events.unknown_call(request)
             return refusal("InvalidParameter", 404)
         name, call = found
         try:
             return call()
         except _Refused as refused:
-            log_refused(name, request, refused.reason)
+            self._events.refused(name, request, refused.reason)
             return refusal(refused.name, refused.status, failed=refused.failed)
         except LoopBusy:
-            log_refused(name, request, _BUSY)
+            self._events.refused(name, request, _BUSY)
             return refusal("LspError", 503)
         except StorageError as error:
-            log_storage_failed(name, error)
+            self._events.storage_failed(name, error)
             return refusal("LspError", 503, failed=True)
 
     def _find(self, request: WebRequest) -> tuple[str, Callable[[], Response]] | None:
@@ -156,7 +149,7 @@ class OverlayApi:
         except LoopBusy:
             reason = _BUSY
         except StorageError as error:
-            log_storage_failed("menu", error)
+            self._events.storage_failed("menu", error)
             reason = "the database failed"
             failed = True
         else:
@@ -166,7 +159,7 @@ class OverlayApi:
                 reason = _NO_ACCOUNT
             else:
                 reason = "with a Ubisoft account"
-        log_opened(request, principal, reason)
+        self._events.opened(request, principal, reason)
         menu = documents.menu(self._catalog, principal, holder, platform, game)
         return _xml(menu, failed=failed)
 
@@ -216,7 +209,7 @@ class OverlayApi:
         if purchase is Purchase.TOO_FEW:
             raise _Refused("InvalidParameter", 402, "too few units")
         if purchase is Purchase.BOUGHT:
-            log_bought(request, reward, balance, account)
+            self._events.bought(request, reward, balance, account)
         return _xml(documents.decimal_value(balance))
 
     def _edit(self, request: WebRequest, user: str, call: str) -> Response:
@@ -258,11 +251,11 @@ class OverlayApi:
         if record is not None:
             credentials.append("password")
         if profile := [name for name in changed if name != "email"]:
-            log_profile_changed(request, profile, number)
+            self._events.profile_changed(request, profile, number)
         if credentials:
-            log_credentials_changed(request, credentials, number)
+            self._events.credentials_changed(request, credentials, number)
         if edit.left_out:
-            log_fields_left_out(request, edit.left_out, number)
+            self._events.fields_left_out(request, edit.left_out, number)
         return _xml(documents.done())
 
     def _hashed(self, account: int, password: str) -> str:

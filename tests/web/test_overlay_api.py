@@ -26,10 +26,9 @@ from acb.web import (
     HttpListener,
     OnLoop,
     OverlayApi,
+    OverlayEvents,
     Response,
     WebRequest,
-    close_overlay_events,
-    tick_overlay_events,
 )
 from acb.web.on_loop import LoopBusy
 from acb.web.overlay_api import refusal
@@ -110,6 +109,7 @@ class Shop:
         self.database = Database(None)
         self.tokens = OverlayTokens()
         self.loop = Here()
+        self.events = OverlayEvents()
         self.serve(catalog)
         self.principal = self.database.players.principal_for("testplayer1")
         self.token = self.tokens.give(1, self.principal)
@@ -122,6 +122,7 @@ class Shop:
             catalog,
             self.tokens,
             loop or self.loop,
+            self.events,
             credential_edits=credential_edits,
         )
 
@@ -184,7 +185,6 @@ def shop(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> I
     clock = itertools.count(1_700_000_000)
     monkeypatch.setattr("acb.storage.units.time", SimpleNamespace(time=lambda: next(clock)))
     caplog.set_level(logging.DEBUG)
-    close_overlay_events()
     shop = Shop()
     account = shop.sign_up()
     ledger = shop.database.units
@@ -199,7 +199,6 @@ def shop(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> I
     )
     yield shop
     shop.database.close()
-    close_overlay_events()
 
 
 @pytest.fixture
@@ -628,7 +627,7 @@ def test_refusals_do_not_hide_a_purchase(buyer: Shop, caplog: pytest.LogCaptureF
         buyer.serve(Catalog((replace(CATALOG.rewards[0], code=f"INVENTED{code}", price=0),)))
         assert buyer.buy(f"INVENTED{code}").status == 200
     assert len(caught(caplog, "overlay.reward_bought")) == 20
-    close_overlay_events()
+    buyer.events.close()
     left_out = [dict(event.fields) for event in caught(caplog, "overlay.events_left_out")]
     assert sorted(left_out, key=lambda each: str(each["kind"])) == [
         {"kind": "overlay.refused", "count": 5},
@@ -1095,7 +1094,7 @@ def test_many_edits_leave_few_events_and_their_number(
     }
     for kind, count in most.items():
         assert len(caught(caplog, kind)) == count
-    close_overlay_events()
+    editor.events.close()
     left_out = [dict(event.fields) for event in caught(caplog, "overlay.events_left_out")]
     assert sorted(left_out, key=lambda each: str(each["kind"])) == [
         {"kind": "overlay.credentials_changed", "count": 17, "field": "email", "account": 1},
@@ -1114,7 +1113,7 @@ def test_one_account_does_not_hide_the_change_of_another(
     assert editor.edit(other, Email="player1@example.com").body == DONE
     events = caught(caplog, "overlay.credentials_changed")
     assert [event.fields["account"] for event in events] == [1] * 5 + [2]
-    tick_overlay_events(time.monotonic() + 11)
+    editor.events.tick(time.monotonic() + 11)
     [event] = caught(caplog, "overlay.events_left_out")
     assert dict(event.fields) == {
         "kind": "overlay.credentials_changed",
@@ -1132,7 +1131,7 @@ def test_what_was_left_out_names_its_account(
         assert editor.edit(Email=f"player{number + 3}@example.com").body == DONE
     for number in range(6):
         assert editor.edit(other, Email=f"player{number + 10}@example.com").body == DONE
-    close_overlay_events()
+    editor.events.close()
     lines = [str(event) for event in caught(caplog, "overlay.events_left_out")]
     left_out = "overlay.credentials_changed left out, each with a new email, of the Ubisoft account"
     assert lines == [
@@ -1157,7 +1156,7 @@ def test_what_was_left_out_tells_passwords_from_addresses(
 ) -> None:
     for number in range(7):
         assert editor.edit(Password=f"new{number}").body == DONE
-    close_overlay_events()
+    editor.events.close()
     [event] = caught(caplog, "overlay.events_left_out")
     assert (event.fields["field"], event.fields["count"]) == ("password", 2)
 
@@ -1242,13 +1241,31 @@ def test_many_requests_leave_few_events_and_their_number(
         "overlay.storage_failed": 5,
     }.items():
         assert len(caught(caplog, name)) == most
-    close_overlay_events()
+    shop.events.close()
     left_out = [dict(event.fields) for event in caught(caplog, "overlay.events_left_out")]
     assert sorted(left_out, key=lambda each: str(each["kind"])) == [
         {"kind": "overlay.opened", "count": 2},
         {"kind": "overlay.storage_failed", "count": 3},
         {"kind": "overlay.unknown_call", "count": 5},
     ]
+
+
+def test_two_servers_share_no_count(caplog: pytest.LogCaptureFixture) -> None:
+    one, other = OverlayEvents(), OverlayEvents()
+    request = WebRequest("GET", BASE, {})
+    for number in range(25):
+        one.unknown_call(request)
+        one.credentials_changed(request, ("email",), 1)
+        if number < 5:
+            other.unknown_call(request)
+            other.credentials_changed(request, ("email",), 1)
+    assert len(caught(caplog, "overlay.unknown_call")) == 20 + 5
+    assert len(caught(caplog, "overlay.credentials_changed")) == 5 + 5
+    other.close()
+    assert not caught(caplog, "overlay.events_left_out")
+    one.close()
+    left_out = [event.fields["count"] for event in caught(caplog, "overlay.events_left_out")]
+    assert left_out == [5, 20]
 
 
 def test_over_http(shop: Shop) -> None:
