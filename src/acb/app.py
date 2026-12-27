@@ -1,253 +1,74 @@
 """`App`: starts all parts of the server and stops them again."""
 
 import asyncio
-import errno
-import os
 import signal
 import sys
-import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AsyncExitStack, contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
 from itertools import count
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
-from acb.builds.all import ALL_BUILDS
-from acb.capture import RunFolder, TrafficLog
+from acb.capture import RunFolder
 from acb.config import Config
-from acb.formats.catalog import Catalog, load_catalog
+from acb.formats.catalog import Catalog
 from acb.formats.news_file import NewsFile
-from acb.formats.npticket import BadTicket, TicketChecker, Trust
-from acb.formats.settings_archive import build_settings_archive
-from acb.game import Matchmaking, OnlinePlayer, OverlayTokens
-from acb.log import EventLog, Limit, clean_up, log_counts, start_logging, stop_logging
-from acb.numbers import Known, Numbers, Seen
+from acb.formats.npticket import TicketChecker, Trust
+from acb.game import Matchmaking, OverlayTokens
+from acb.log import EventLog, clean_up, start_logging, stop_logging
+from acb.numbers import Known, Numbers
 from acb.own_command import own_command
-from acb.prudp import (
-    Address,
-    Arrivals,
-    Budget,
-    Connection,
-    Standing,
-    TicketOffice,
-    Transport,
-    UdpPort,
-)
-from acb.rmc import ServerRequest
-from acb.services import (
-    Caller,
-    Dispatcher,
-    SecureServer,
-    Session,
-    StorageFailures,
-    WorkThread,
-    game_services,
-)
-from acb.services.account import privacy_statement
+from acb.ports import GamePort, PortCalls
+from acb.prudp import Address, Budget, TicketOffice, Transport, UdpPort
+from acb.services import Dispatcher, SecureServer, StorageFailures, WorkThread, game_services
 from acb.services.authentication import TRACKING_PRINCIPAL
-from acb.services.dispatcher import encode_call
-from acb.services.secure import log_offline
+from acb.startup import (
+    StartError,
+    catalog_file,
+    content_folder,
+    database_file,
+    missing_content,
+    news_file,
+    open_http,
+    open_traffic_log,
+    open_udp,
+    privacy_text,
+    reason_of,
+    runs_error,
+    settings_archives,
+    ticket_checker,
+    uplay_catalog,
+)
 from acb.status_file import StatusFile, StatusRounds
-from acb.storage import Database, Players, StorageError, try_database
+from acb.storage import Database, StorageError
+from acb.upkeep import Upkeep
 from acb.web import (
     PATH,
     ContentFolder,
-    Count,
     HttpListener,
     OnLoop,
     OverlayApi,
     OverlayEvents,
-    Route,
     online_config,
     online_config_route,
-    pictures,
 )
-
-_TICK = 0.1  # seconds between two calls of `Transport.tick` and of `Matchmaking.tick`
-# The event loop takes datagrams for so long before it does something else. To wake it for each one
-# would cost the receiver's thread more than all else: in a flood of 38,000 SYN packets a second it
-# then took less than half of them from the socket, and lost as much of what the players sent.
-_TAKING = 0.005  # seconds
-_MOST_FAILURES = 5  # errors with datagrams that are logged in 10 s, for each port
-
-# How a connection ends when nothing went wrong.
-_QUIET_ENDS = ("disconnected", "the server stopped")
 
 _log = EventLog("server")
 
 
-class StartError(Exception):
-    """The server cannot start; the message says why, in one line."""
+@dataclass(frozen=True)
+class _Files:
+    """What is read once, at the start."""
 
-
-# What a start needs. `check` tries each of these too.
-
-
-def settings_archives(config: Config) -> dict[str, bytes]:
-    """The settings archive of every build, by the name the game asks for."""
-    archives = {}
-    for build in ALL_BUILDS:
-        folder = config.assets / "gamesettings" / Path(build.settings_archive).stem
-        try:
-            archives[build.settings_archive] = build_settings_archive(folder)
-        except (OSError, ValueError) as error:
-            raise StartError(
-                f"server.assets: no settings archive from {folder}: {_reason(error)}"
-            ) from error
-    return archives
-
-
-def privacy_text(config: Config) -> str:
-    """The privacy statement. Without the file there is none, which is no error."""
-    path = config.assets / "privacy.txt"
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-        privacy_statement(text)  # refuses one that does not fit
-    except FileNotFoundError:
-        return ""
-    except (OSError, ValueError) as error:
-        raise StartError(f"server.assets: {path}: {_reason(error)}") from error
-    return text
-
-
-def catalog_file(config: Config) -> Path:
-    return config.assets / "uplay" / "catalog.json"
-
-
-def uplay_catalog(config: Config) -> Catalog | None:
-    """The Uplay rewards and actions. `None` without the file, which is no error."""
-    path = catalog_file(config)
-    try:
-        return load_catalog(path)
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError) as error:
-        raise StartError(f"server.assets: {path}: {_reason(error)}") from error
-
-
-def content_folder(config: Config) -> Path | None:
-    """Where the files lie that the Uplay overlay downloads. `None` if all is kept in memory."""
-    return None if config.data is None else config.data / "content"
-
-
-def missing_content(config: Config, catalog: Catalog) -> list[Path]:
-    """The files that the Uplay overlay needs and that are not there, which is no error."""
-    folder = content_folder(config)
-    if folder is None:
-        return []
-    content = ContentFolder(folder, OverlayEvents())  # which answers nobody, so it logs nothing
-    return [folder / name for name in content.missing(pictures(catalog))]
-
-
-def news_file(config: Config) -> tuple[NewsFile, list[str]]:
-    """The news of the menu, and what the owner should know about its file.
-
-    The file may come later, and an item that cannot be shown is left out. Neither is an error.
-    """
-    path = config.assets / "news.json"
-    news = NewsFile(path)
-    try:
-        return news, [f"{path}: {problem}" for problem in news.check()]
-    except FileNotFoundError:
-        return news, [f"there is no {path}, so the menu shows no news"]
-    except (OSError, ValueError) as error:
-        raise StartError(f"server.assets: {path}: {_reason(error)}") from error
-
-
-def psn_keys_folder(config: Config) -> Path | None:
-    """Where the keys of Sony lie that `ticket_checker` reads."""
-    return None if config.data is None else config.data / "psn_keys"
-
-
-def ticket_checker(config: Config) -> TicketChecker:
-    rpcn_key = config.assets / "ticket_public.pem"
-    try:
-        return TicketChecker(
-            Trust(config.ticket_trust), rpcn_key, psn_keys_folder(config), config.titles
-        )
-    except BadTicket as error:
-        raise StartError(f"server.ticket_trust: {error}") from error
-
-
-def try_runs(config: Config) -> None:
-    """Whether a run could have its folder. For `check`, so it leaves nothing behind."""
-    if problem := _folder_problem(config.runs):
-        raise _runs_error(config, problem)
-
-
-def try_data(config: Config) -> None:
-    """Whether the database could be opened or made. For `check`, so it leaves nothing behind."""
-    file = database_file(config)
-    if file is None:
-        return
-    # SQLite needs files beside the database, so the folder matters also if that is there.
-    if problem := _folder_problem(file.parent):
-        raise StartError(f"server.data: no database in {file.parent}: {problem}")
-    try:
-        try_database(file)
-    except StorageError as error:
-        raise StartError(f"server.data: {error}") from error
-
-
-def _folder_problem(wanted: Path) -> str:
-    """Why nothing can be put in this folder, which need not be there yet, or nothing."""
-    places = (wanted, *wanted.parents)
-    try:
-        folder = next((path for path in places if path.exists()), None)
-        if folder is None:  # such as a drive that is not there
-            return f"{places[-1]} does not exist"
-        if not folder.is_dir():
-            return f"{folder} is not a folder"
-        trial = folder / f".acb-check-{os.getpid()}"
-        trial.mkdir()
-        trial.rmdir()
-    except OSError as error:
-        return _reason(error)
-    return ""
-
-
-def database_file(config: Config) -> Path | None:
-    """`None` if the server keeps everything in memory."""
-    return None if config.data is None else config.data / "acb.sqlite"
-
-
-def _runs_error(config: Config, reason: str) -> StartError:
-    return StartError(f"server.runs: no logs in {config.runs}: {reason}")
-
-
-def open_udp(
-    config: Config, setting: str, tap: Callable[[bool, Address, bytes], None] | None = None
-) -> UdpPort:
-    """The port that `setting` names, `login_port` or `secure_port`."""
-    port = getattr(config, setting)
-    try:
-        return UdpPort(config.listen, port, pace=config.fragment_pace_ms / 1000, tap=tap)
-    except OSError as error:
-        raise _port_error(config, setting, error) from error
-
-
-def open_http(
-    config: Config, routes: Mapping[str, Route], count: Count | None = None
-) -> HttpListener:
-    try:
-        return HttpListener(config.listen, config.http_port, routes, count)
-    except OSError as error:
-        raise _port_error(config, "http_port", error) from error
-
-
-def _port_error(config: Config, setting: str, error: OSError) -> StartError:
-    where = f"{config.listen} port {getattr(config, setting)}"
-    name = "server.listen" if error.errno == errno.EADDRNOTAVAIL else f"server.{setting}"
-    return StartError(f"{name}: cannot listen on {where}: {_reason(error)}")
-
-
-def _reason(error: Exception) -> str:
-    """Without the error number and the path that `str` adds to an `OSError`."""
-    return (isinstance(error, OSError) and error.strerror) or str(error)
+    archives: Mapping[str, bytes]
+    privacy: str
+    checker: TicketChecker
+    catalog: Catalog  # empty without the file
+    news: NewsFile
 
 
 class App:
@@ -266,9 +87,17 @@ class App:
     matchmaking: Matchmaking
     #: Which players the open Uplay overlays belong to.
     overlay_tokens: OverlayTokens
-    _on_loop: OnLoop
-    _hashing: WorkThread
+    # What several of the steps in `_open_parts` need, each set by the one that opens it.
+    _failures: StorageFailures
+    _overlay_events: OverlayEvents
+    _budget: Budget
+    _database: Database
     _players_at_start: int
+    _numbers: Numbers
+    _upkeep: Upkeep
+    _on_loop: OnLoop
+    _tickets: TicketOffice
+    _hashing: WorkThread
 
     def __init__(self, config: Config) -> None:
         self._config = config
@@ -352,11 +181,24 @@ class App:
             parts.callback(loop.set_exception_handler, loop.get_exception_handler())
             loop.set_exception_handler(_log_loop_error)
         except OSError as error:
-            raise _runs_error(config, _reason(error)) from error
+            raise runs_error(config, reason_of(error)) from error
         except RuntimeError as error:  # the system gives no more threads
             raise StartError(str(error)) from error
 
     def _open_parts(self, parts: AsyncExitStack[bool | None]) -> None:
+        """Each step opens what the next ones need, so they are closed in the reverse order."""
+        files = self._read_files()
+        tap = self._open_traffic_log(parts)
+        self._open_counts(parts)
+        self._open_database(parts)
+        self._open_numbers(parts)
+        sockets = self._open_sockets(parts, tap)
+        http = self._open_web(parts, files.catalog)
+        dispatcher = self._open_services(parts, files)
+        ports = self._open_ports(parts, sockets, dispatcher, files.checker.trust)
+        self._run(parts, ports, http, dispatcher)
+
+    def _read_files(self) -> _Files:
         config = self._config
         archives = settings_archives(config)
         privacy = privacy_text(config)
@@ -368,7 +210,8 @@ class App:
                 "there is no {file}, so no Uplay action earns units",
                 file=str(catalog_file(config)),
             )
-        if missing := missing_content(config, catalog or Catalog()):
+        catalog = catalog or Catalog()
+        if missing := missing_content(config, catalog):
             _log.warning(
                 "server.overlay_files_missing",
                 "the Uplay overlay lacks {count} of its files, the first is {file}. "
@@ -379,46 +222,67 @@ class App:
             )
         news, _ = news_file(config)
         news.items()  # which logs what is wrong with the file, now and not at the first call
-        tap = None
-        if config.traffic_log:
-            path = self.run_folder / "traffic.acbcap"
-            try:
-                traffic = TrafficLog(path)
-            except OSError as error:
-                raise StartError(f"server.traffic_log: {path}: {_reason(error)}") from error
-            parts.callback(traffic.close)
-            tap = traffic.record
-        # After the ports are closed, and before the log is.
-        failures, overlay_events = StorageFailures(), OverlayEvents()
-        parts.callback(failures.close)
-        parts.callback(overlay_events.close)
-        budget = Budget()  # one for both ports
-        parts.callback(budget.close)
+        return _Files(archives, privacy, checker, catalog, news)
+
+    def _open_traffic_log(
+        self, parts: AsyncExitStack[bool | None]
+    ) -> Callable[[bool, Address, bytes], None] | None:
+        """What records each datagram, if the settings want that."""
+        if not self._config.traffic_log:
+            return None
+        traffic = open_traffic_log(self.run_folder / "traffic.acbcap")
+        parts.callback(traffic.close)
+        return traffic.record
+
+    def _open_counts(self, parts: AsyncExitStack[bool | None]) -> None:
+        """They tell what they left out after the ports are closed, and before the log is."""
+        self._failures, self._overlay_events = StorageFailures(), OverlayEvents()
+        parts.callback(self._failures.close)
+        parts.callback(self._overlay_events.close)
+        self._budget = Budget()  # one for both ports
+        parts.callback(self._budget.close)
+
+    def _open_database(self, parts: AsyncExitStack[bool | None]) -> None:
         try:
-            database = Database(database_file(config))
-            parts.callback(database.close)
-            self._players_at_start = database.players.count()
-            database.accounts.count()  # the first time takes longest, so before anybody plays
+            self._database = Database(database_file(self._config))
+            parts.callback(self._database.close)
+            self._players_at_start = self._database.players.count()
+            self._database.accounts.count()  # the first time takes longest, so before anybody plays
         except StorageError as error:
             raise StartError(f"server.data: {error}") from error
-        live = Numbers(time.monotonic)
-        rounds = StatusRounds(live, StatusFile(self.run_folder))
-        # After all that is counted has ended, and before the database is closed.
-        parts.callback(_close_rounds, rounds)
 
-        login = open_udp(config, "login_port", tap)
+    def _open_numbers(self, parts: AsyncExitStack[bool | None]) -> None:
+        self._numbers = Numbers(time.monotonic)
+        rounds = StatusRounds(self._numbers, StatusFile(self.run_folder))
+        self._upkeep = Upkeep(
+            self._budget, self._failures, self._overlay_events, self._numbers, rounds
+        )
+        # After all that is counted has ended, and before the database is closed.
+        parts.callback(self._upkeep.close_rounds)
+
+    def _open_sockets(
+        self,
+        parts: AsyncExitStack[bool | None],
+        tap: Callable[[bool, Address, bytes], None] | None,
+    ) -> tuple[UdpPort, UdpPort]:
+        """Those of the login port and of the secure port."""
+        login = open_udp(self._config, "login_port", tap)
         parts.callback(login.close)
-        secure = open_udp(config, "secure_port", tap)
+        secure = open_udp(self._config, "secure_port", tap)
         parts.callback(secure.close)
         self.login_port, self.secure_port = login.number, secure.number
+        return login, secure
+
+    def _open_web(self, parts: AsyncExitStack[bool | None], catalog: Catalog) -> HttpListener:
+        config = self._config
         self.overlay_tokens = OverlayTokens()
         self._on_loop = OnLoop(asyncio.get_running_loop())
         overlay = OverlayApi(
-            database,
-            catalog or Catalog(),
+            self._database,
+            catalog,
             self.overlay_tokens,
             self._on_loop,
-            overlay_events,
+            self._overlay_events,
             credential_edits=config.credential_edits,
         )
         routes = {
@@ -426,82 +290,95 @@ class App:
             "/UplayServices/": overlay.answer,
         }
         if folder := content_folder(config):
-            routes["/u/Uplay/"] = ContentFolder(folder, overlay_events).answer
-        http = open_http(config, routes, live.web)
+            routes["/u/Uplay/"] = ContentFolder(folder, self._overlay_events).answer
+        http = open_http(config, routes, self._numbers.web)
         parts.callback(http.stop)
         self.http_port = http.port
+        return http
 
+    def _open_services(self, parts: AsyncExitStack[bool | None], files: _Files) -> Dispatcher:
+        config = self._config
         # One for both ports: a ticket from the login port is shown at the other.
-        tickets = TicketOffice()
-        numbers = count(1)
+        self._tickets = TicketOffice()
         self.matchmaking = Matchmaking(cross_mode=config.cross_mode)
         self._hashing = WorkThread(asyncio.get_running_loop().call_soon_threadsafe)
         parts.callback(self._hashing.close)
         dispatcher = Dispatcher(
             game_services(
-                database=database,
+                database=self._database,
                 matchmaking=self.matchmaking,
                 overlay_tokens=self.overlay_tokens,
                 secure_server=SecureServer(config.address, self.secure_port),
-                issue_ticket=tickets.issue,
-                checker=checker,
-                archives=archives,
-                privacy=privacy,
+                issue_ticket=self._tickets.issue,
+                checker=files.checker,
+                archives=files.archives,
+                privacy=files.privacy,
                 starting_xp=config.starting_xp,
                 remap_peer_port=config.peer_port_remap,
                 sign_in_screen=config.sign_in_screen,
-                catalog=catalog or Catalog(),
+                catalog=files.catalog,
                 sign_up_units=config.sign_up_units,
                 granted_privileges=config.granted_privileges,
-                news=news,
+                news=files.news,
                 project_legacy=config.project_legacy,
-                failures=failures,
+                failures=self._failures,
             ),
-            failures,
-            trust=checker.trust,
+            self._failures,
+            trust=files.checker.trust,
             run_later=self._hashing.run,
-            charge=budget.spend,
-            count=live.call,
+            charge=self._budget.spend,
+            count=self._numbers.call,
         )
         parts.callback(dispatcher.close)
+        return dispatcher
+
+    def _open_ports(
+        self,
+        parts: AsyncExitStack[bool | None],
+        sockets: tuple[UdpPort, UdpPort],
+        dispatcher: Dispatcher,
+        trust: Trust,
+    ) -> list[GamePort]:
+        _, secure = sockets
+        numbers = count(1)  # of the connections, one for both ports
         ports = []
-        for udp in (login, secure):
-            calls = _Calls(
-                dispatcher, database.players, self.matchmaking, self.overlay_tokens, failures
+        for udp in sockets:
+            calls = PortCalls(
+                dispatcher,
+                self._database.players,
+                self.matchmaking,
+                self.overlay_tokens,
+                self._failures,
             )
             transport = Transport(
                 calls,
                 udp,
-                address=config.address,
+                address=self._config.address,
                 port=udp.number,
-                tickets=tickets,
-                enforce=checker.trust is Trust.ENFORCE,
+                tickets=self._tickets,
+                enforce=trust is Trust.ENFORCE,
                 numbers=numbers,
-                charge=budget.spend,
+                charge=self._budget.spend,
                 keeps_players=udp is secure,
                 shared_principal=TRACKING_PRINCIPAL,
             )
             calls.send, calls.reply = transport.push, transport.reply
-            port = _Port(udp, transport, budget, asyncio.get_running_loop())
+            port = GamePort(udp, transport, self._budget, asyncio.get_running_loop())
             parts.callback(port.close)
             ports.append(port)
-        known = Known(database, time.monotonic)
-        live.look = lambda: _look(ports, budget, self.matchmaking, dispatcher, http, known)
-        parts.push_async_callback(
-            _cancel,
-            asyncio.create_task(
-                _tick(
-                    ports,
-                    budget,
-                    self.matchmaking,
-                    dispatcher,
-                    failures,
-                    overlay_events,
-                    live,
-                    rounds,
-                )
-            ),
-        )
+        return ports
+
+    def _run(
+        self,
+        parts: AsyncExitStack[bool | None],
+        ports: Sequence[GamePort],
+        http: HttpListener,
+        dispatcher: Dispatcher,
+    ) -> None:
+        """Lets the game and the overlay in."""
+        known = Known(self._database, time.monotonic)
+        self._upkeep.start(ports, http, self.matchmaking, dispatcher, known)
+        parts.push_async_callback(self._upkeep.stop)
         # The first to be closed: the stop of the listener waits for its requests, and on this
         # thread. One that waited for the event loop meanwhile would never end.
         parts.callback(self._on_loop.close)
@@ -511,7 +388,7 @@ class App:
             http.start()
         except RuntimeError as error:  # the system gives no more threads
             raise StartError(str(error)) from error
-        rounds.begin(time.monotonic())
+        self._upkeep.begin_rounds()
 
     def _log_end(
         self,
@@ -541,327 +418,6 @@ def _log_loop_error(loop: asyncio.AbstractEventLoop, context: dict[str, Any]) ->
         "something failed on the event loop, outside of what looks after it",
         error=context.get("exception"),
     )
-
-
-class _Port:
-    """Brings the datagrams of one UDP port from its receiver thread to the event loop, where
-    its `Transport` runs, and with it the services and the database. What comes from an address
-    that is over its `budget` is dropped without an answer, so that the client sends it again."""
-
-    def __init__(
-        self,
-        udp: UdpPort,
-        transport: Transport,
-        budget: Budget,
-        loop: asyncio.AbstractEventLoop,
-    ) -> None:
-        self._udp = udp
-        self._transport = transport
-        self._budget = budget
-        self._loop = loop
-        self._lock = threading.Lock()  # guards the next two, which both threads change
-        self._waiting = Arrivals(budget.used)
-        self._woken = False  # whether `_take_all` is on its way or runs
-        # Only for the receiver's thread, until that has ended.
-        self._dropped = 0
-        self._told_full: set[Standing] = set()  # of whom it was told that all places are taken
-        self._failures = Limit(_MOST_FAILURES, self._log_left_out)
-
-    @property
-    def connections(self) -> int:
-        return self._transport.connections
-
-    @property
-    def dropped(self) -> int:
-        """The datagrams that found no place, for any thread to read."""
-        return self._dropped
-
-    def start(self) -> None:
-        self._udp.start(self._deliver)
-
-    def close(self) -> None:
-        with _logged_errors("closing the connections"):
-            self._transport.close()
-        self._udp.close()
-        with self._lock:  # a call of `_take_all` may still come, and finds nothing
-            self._waiting.clear()
-        self._failures.close()
-        if self._dropped:
-            _log.warning(
-                "server.datagrams_dropped",
-                "UDP port {port} dropped {count} datagrams",
-                port=self._udp.number,
-                count=self._dropped,
-            )
-
-    def _deliver(self, data: bytes, address: Address) -> None:
-        """On the receiver's thread. What is dropped here costs the event loop nothing."""
-        host = address[0]  # without the port, which a client can change at will
-        now = time.monotonic()
-        # What is too long is dropped here too, or a few thousand of them would fill the memory.
-        if not self._budget.allows(host, now) or self._transport.too_long(data, address, now):
-            return
-        standing = self._transport.standing(address)
-        with self._lock:
-            full = self._waiting.add(data, address, standing)
-            wake = full is None and not self._woken
-            if wake:
-                self._woken = True
-        if wake:
-            try:
-                self._loop.call_soon_threadsafe(self._take_all)
-            except BaseException:
-                with self._lock:  # or nothing would ever wake the loop again
-                    self._woken = False
-                raise
-        if full is None:
-            return
-        self._dropped += 1
-        if not full:
-            self._budget.tell_share(host, now)
-        elif standing not in self._told_full:
-            # Each apart, so that a few packets of strangers do not hide that later all is full.
-            self._told_full.add(standing)
-            _log.warning(
-                "server.datagrams_waiting",
-                "UDP port {port}: {count} datagrams wait already, so more are dropped",
-                port=self._udp.number,
-                count=full,
-            )
-
-    def _take_all(self) -> None:
-        """Takes what waits. After `_TAKING` the rest has to wait for what else the loop has to do,
-        such as the other port."""
-        end = time.monotonic() + _TAKING
-        while self._take():
-            if time.monotonic() >= end:
-                self._loop.call_soon(self._take_all)
-                return
-
-    def _take(self) -> bool:
-        """Takes the next one. False if none waits, and then the next to come wakes the loop."""
-        began = time.perf_counter()
-        now = time.monotonic()
-        with self._lock:
-            taken = self._waiting.take()
-            if taken is None:
-                self._woken = False
-                return False
-        data, address, standing = taken
-        host = address[0]
-        # Nothing may leave here: the loop would not be woken again, and the port would be deaf.
-        with self._logged_failures(now):
-            # Asked again: it may have used up its budget while this waited.
-            if self._budget.allows(host, now):
-                try:
-                    with self._logged_failures(now):
-                        self._transport.receive(data, address, now)
-                finally:
-                    took = time.perf_counter() - began
-                    with self._lock:
-                        self._waiting.spend(standing, took)
-                    self._budget.spend(host, took, now)
-        return True
-
-    @contextmanager
-    def _logged_failures(self, now: float) -> Iterator[None]:
-        """`_logged_errors` for a datagram. Whoever can cause one could cause any number."""
-        try:
-            yield
-        except Exception as error:  # noqa: BLE001 - the port must go on
-            if self._failures.allows(now):
-                _log.error("server.step_failed", "{step} failed", error=error, step="a datagram")
-
-    def _log_left_out(self, count: int) -> None:
-        _log.warning(
-            "server.datagram_failures_left_out",
-            "UDP port {port}: {count} more datagrams failed and were not logged",
-            port=self._udp.number,
-            count=count,
-        )
-
-    def tick(self) -> None:
-        self._failures.tick(time.monotonic())
-        with _logged_errors("sending again"):
-            self._transport.tick(time.monotonic())
-
-
-def _look(
-    ports: list[_Port],
-    budget: Budget,
-    matchmaking: Matchmaking,
-    dispatcher: Dispatcher,
-    http: HttpListener,
-    known: Known,
-) -> Seen:
-    """What the parts of the server know, for the live numbers."""
-    logged = log_counts()
-    players_known, accounts_known = known.read()
-    return Seen(
-        players_online=len(matchmaking.players),
-        most_players_online=matchmaking.players.most,
-        sessions=len(matchmaking.sessions),
-        players_in_sessions=matchmaking.sessions.players(),
-        connections=sum(port.connections for port in ports),
-        warnings=logged.warnings,
-        errors=logged.errors,
-        datagrams_dropped=budget.refused + sum(port.dropped for port in ports),
-        requests_refused_busy=http.refused + dispatcher.without_room,
-        players_known=players_known,
-        accounts_known=accounts_known,
-        log_events_lost=logged.lost,
-    )
-
-
-def _close_rounds(rounds: StatusRounds) -> None:
-    with _logged_errors("writing the last live numbers"):
-        rounds.close(time.monotonic())
-
-
-async def _tick(
-    ports: list[_Port],
-    budget: Budget,
-    matchmaking: Matchmaking,
-    dispatcher: Dispatcher,
-    failures: StorageFailures,
-    overlay_events: OverlayEvents,
-    live: Numbers,
-    rounds: StatusRounds,
-) -> None:
-    planned = time.monotonic() + _TICK
-    while True:
-        await asyncio.sleep(_TICK)
-        now = time.monotonic()
-        with _logged_errors("measuring the event loop"):
-            live.loop_late(now - planned)
-        planned = now + _TICK  # from here, so that what this does itself counts too
-        for port in ports:
-            port.tick()
-        with _logged_errors("looking after the budget"):
-            budget.tick(time.monotonic())
-        with _logged_errors("looking after the sessions"):
-            matchmaking.tick()
-        with _logged_errors("counting what the database refused"):
-            failures.tick(time.monotonic())
-        with _logged_errors("counting the calls that were refused"):
-            dispatcher.tick(time.monotonic())
-        with _logged_errors("counting the requests of overlays"):
-            overlay_events.tick(time.monotonic())
-        with _logged_errors("collecting the live numbers"):
-            rounds.tick(time.monotonic())
-
-
-async def _cancel(task: asyncio.Task[None]) -> None:
-    task.cancel()
-    await asyncio.wait([task])
-
-
-@contextmanager
-def _logged_errors(step: str) -> Iterator[None]:
-    """Keeps one failure from stopping a port."""
-    try:
-        yield
-    except Exception as error:  # noqa: BLE001 - the port must go on
-        _log.error("server.step_failed", "{step} failed", error=error, step=step)
-
-
-@dataclass
-class _Shared:
-    """What the open connections of one address have in common."""
-
-    session: Session
-    connections: int = 0
-
-
-class _Calls:
-    """The `Handler` of one port: knows the `Caller` of each connection, has its calls answered,
-    and tells the matchmaking when its player is gone. A token of the overlay ends with it, or
-    before that, when the connection no longer stands for the same proven player."""
-
-    #: `Transport.push` and `Transport.reply`. The transport is made with its handler, so these are
-    #: set after it.
-    send: Callable[[Connection, bytes], bool]
-    reply: Callable[[Connection, bytes], bool]
-
-    def __init__(
-        self,
-        dispatcher: Dispatcher,
-        players: Players,
-        matchmaking: Matchmaking,
-        overlay_tokens: OverlayTokens,
-        failures: StorageFailures,
-    ) -> None:
-        self._dispatcher = dispatcher
-        self._players = players
-        self._matchmaking = matchmaking
-        self._overlay_tokens = overlay_tokens
-        self._failures = failures
-        self._shared: dict[Address, _Shared] = {}
-
-    def opened(self, connection: Connection) -> None:
-        shared = self._shared.setdefault(connection.address, _Shared(Session()))
-        shared.connections += 1
-        numbers = count(1)
-
-        def push(request: ServerRequest) -> bool:
-            return self.send(connection, encode_call(request, next(numbers)))
-
-        connection.context = Caller(
-            connection.address, shared.session, push=push, connection=connection.number
-        )
-
-    def identified(self, connection: Connection) -> None:
-        caller: Caller = connection.context
-        # Without a ticket there is only a number, and the name is that of the player who has it.
-        if not connection.name:
-            try:
-                connection.name = self._players.name_of(connection.principal) or ""
-            except StorageError as error:
-                self._failures.log("CONNECT", caller, error)
-        with self._token_only_for_the_same(caller):
-            caller.principal, caller.name = connection.principal, connection.name
-
-    def message(self, connection: Connection, data: bytes) -> bytes | None:
-        caller: Caller = connection.context
-        with self._token_only_for_the_same(caller):
-            reply = self._dispatcher.answer(
-                data, caller, lambda later: self.reply(connection, later)
-            )
-        # After a Login they are known, and the transport logs them.
-        connection.principal, connection.name = caller.principal, caller.name
-        return reply
-
-    @contextmanager
-    def _token_only_for_the_same(self, caller: Caller) -> Iterator[None]:
-        """Ends the token if the caller is another player afterwards, or is no longer vouched
-        for. A registration that proves the same player again changes neither."""
-        principal, vouched = caller.principal, caller.vouched
-        try:
-            yield
-        finally:
-            if caller.principal != principal or (vouched and not caller.vouched):
-                self._overlay_tokens.end(caller.connection)
-
-    def closed(self, connection: Connection, reason: str) -> None:
-        caller: Caller = connection.context
-        caller.closed = True
-        self._overlay_tokens.end(connection.number)
-        shared = self._shared[connection.address]
-        shared.connections -= 1
-        if not shared.connections:
-            del self._shared[connection.address]
-        # Only a registration makes a player, so the login connection and Tracking have none.
-        if caller.player is not None:
-            self._depart(caller.player, connection, reason)
-
-    def _depart(self, player: OnlinePlayer, connection: Connection, reason: str) -> None:
-        """The end of a registration that a newer one replaced was told when that came."""
-        if not self._matchmaking.players.has(player):
-            return
-        gone = self._matchmaking.depart(player)
-        # The connection may have signed in as somebody else since.
-        who = replace(connection.who, player=player.name, principal=player.principal)
-        log_offline(who, reason, gone, quiet=reason in _QUIET_ENDS)
 
 
 async def serve(config: Config) -> None:

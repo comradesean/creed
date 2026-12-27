@@ -22,7 +22,7 @@ from acb.admin import (
     release,
     set_password,
 )
-from acb.app import StartError, content_folder, serve
+from acb.app import serve
 from acb.builds import v1_00
 from acb.capture import Call, Direction, Replay, read_capture
 from acb.check import ERROR, check
@@ -37,6 +37,7 @@ from acb.overlay.build import BuildError, build
 from acb.own_command import own_command
 from acb.rmc import ErrorEnvelope, Protocol, ReplyEnvelope, RequestEnvelope
 from acb.sim import ScenarioFailed, ServerAddress, simulate
+from acb.startup import StartError, content_folder
 from acb.status import NoNumbers, follow, look, running
 
 

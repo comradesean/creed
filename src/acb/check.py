@@ -2,7 +2,11 @@
 
 from collections.abc import Callable
 
-from acb.app import (
+from acb.config import Config
+from acb.formats.catalog import Catalog
+from acb.formats.npticket import Trust
+from acb.own_command import own_command
+from acb.startup import (
     StartError,
     catalog_file,
     missing_content,
@@ -16,10 +20,6 @@ from acb.app import (
     try_runs,
     uplay_catalog,
 )
-from acb.config import Config
-from acb.formats.catalog import Catalog
-from acb.formats.npticket import Trust
-from acb.own_command import own_command
 
 ERROR = "error: "
 NOTE = "note: "

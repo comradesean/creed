@@ -14,7 +14,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from acb.app import psn_keys_folder
 from acb.capture import Cause, Direction, Replay, read_capture
 from acb.config import Config
 from acb.formats.npticket import RPCN, BadTicket, NpTicket, psn_key_file
@@ -22,6 +21,7 @@ from acb.formats.psn_key import NoKey, different, find_key, readable, store_key
 from acb.messages.secure import RegisterEx
 from acb.own_command import own_command
 from acb.rmc import RequestEnvelope
+from acb.startup import psn_keys_folder
 from acb.wire import DecodeError
 
 ERROR = "error: "

@@ -38,7 +38,7 @@ from ubi_accounts import sign_in as sign_in_to
 
 from acb import app
 from acb.__main__ import main
-from acb.app import App, StartError
+from acb.app import App
 from acb.builds import v1_00
 from acb.capture import Direction, Replay, read_capture
 from acb.config import Config
@@ -89,6 +89,7 @@ from acb.messages.uplay_win import (
     GetUserToken,
     GetUserTokenReply,
 )
+from acb.ports import GamePort, PortCalls
 from acb.prudp import (
     Budget,
     Connection,
@@ -110,6 +111,7 @@ from acb.services import Caller, Dispatcher, StorageFailures
 from acb.sim import scenario
 from acb.sim.client import Refused, SimulatedClient
 from acb.sim.link import LossyLink
+from acb.startup import StartError
 from acb.storage import (
     Accounts,
     Database,
@@ -1138,7 +1140,7 @@ def budgets(monkeypatch: pytest.MonkeyPatch) -> list[Budget]:
 
 
 class _FakeUdp:
-    """The socket of a `_Port` whose datagrams a test hands over itself."""
+    """The socket of a `GamePort` whose datagrams a test hands over itself."""
 
     number = 21030
 
@@ -1175,15 +1177,15 @@ class _Taker:
 FLOODER, HONEST = ("192.0.2.1", 3074), ("192.0.2.2", 3074)
 
 
-def fake_port(taker: _Taker, budget: Budget | None = None) -> app._Port:
+def fake_port(taker: _Taker, budget: Budget | None = None) -> GamePort:
     """To be called on a running loop. `_deliver` then plays the receiver's thread."""
     if budget is None:
         budget = Budget()
     loop = asyncio.get_running_loop()
-    return app._Port(cast(UdpPort, _FakeUdp()), cast(Transport, taker), budget, loop)
+    return GamePort(cast(UdpPort, _FakeUdp()), cast(Transport, taker), budget, loop)
 
 
-async def take_all(port: app._Port) -> None:
+async def take_all(port: GamePort) -> None:
     """Lets the loop run until nothing waits any more."""
     while len(port._waiting):
         await asyncio.sleep(0)
@@ -1292,7 +1294,7 @@ def test_the_places_are_counted_right_while_both_threads_work() -> None:
         assert not len(port._waiting)
         assert len(taker.taken) + port._dropped == 20_000
 
-    def deliver(port: app._Port) -> None:
+    def deliver(port: GamePort) -> None:
         for number in range(20_000):
             port._deliver(b"", (f"192.0.2.{number % 3}", 3074))
 
@@ -1323,7 +1325,7 @@ def test_many_datagrams_wake_the_loop_once(monkeypatch: pytest.MonkeyPatch) -> N
 
     woken: list[object] = []
     taker = _Taker(fails=True)
-    monkeypatch.setattr(app, "_TAKING", 60.0)
+    monkeypatch.setattr("acb.ports._TAKING", 60.0)
     run(test)
 
 
@@ -1337,7 +1339,7 @@ def test_what_waits_at_one_port_leaves_the_other_its_turn(monkeypatch: pytest.Mo
         await take_all(other)
 
     taker = _Taker()
-    monkeypatch.setattr(app, "_TAKING", 0.0)
+    monkeypatch.setattr("acb.ports._TAKING", 0.0)
     run(test)
     assert len(taker.taken) == 101
     assert taker.taken.index((b"honest", HONEST[0])) < 5
@@ -1550,9 +1552,9 @@ def test_both_ports_charge_one_budget_also_after_an_error(
 
     clock = [100.0]
     spent: list[tuple[str, float]] = []
-    # Of the module `time`, `app` uses only these two.
+    # Of the module `time`, `acb.ports` uses only these two.
     times = SimpleNamespace(perf_counter=lambda: clock[0], monotonic=time.monotonic)
-    monkeypatch.setattr(app, "time", times)
+    monkeypatch.setattr("acb.ports.time", times)
     monkeypatch.setattr(Transport, "receive", receive)
     monkeypatch.setattr(Budget, "spend", spend)
     run(test)
@@ -2753,10 +2755,10 @@ def connection(vport: int, address: tuple[str, int] = ("192.0.2.7", 3074)) -> Co
     return Connection(4, address, VPort(3, vport), 1, 0.0, reached=True)
 
 
-def calls(database: Database, matchmaking: Matchmaking | None = None) -> app._Calls:
+def calls(database: Database, matchmaking: Matchmaking | None = None) -> PortCalls:
     matchmaking = matchmaking or Matchmaking(cross_mode=False)
     failures = StorageFailures()
-    return app._Calls(
+    return PortCalls(
         Dispatcher([], failures), database.players, matchmaking, OverlayTokens(), failures
     )
 

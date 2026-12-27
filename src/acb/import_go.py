@@ -20,11 +20,11 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from acb.admin import Say, shown, table
-from acb.app import database_file
 from acb.config import Config
 from acb.formats.npticket import RPCN
 from acb.messages.privileges import PrivilegeKey
 from acb.own_command import own_command
+from acb.startup import database_file
 from acb.storage import Database, StorageError, spelling_key
 from acb.storage.connection import Connection
 from acb.storage.players import FIRST_PRINCIPAL

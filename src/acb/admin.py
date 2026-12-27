@@ -13,13 +13,13 @@ import warnings
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing, contextmanager
 
-from acb.app import catalog_file, database_file, uplay_catalog
 from acb.config import Config
 from acb.formats.catalog import PLATFORM, Catalog
 from acb.formats.npticket import RPCN
 from acb.messages.privileges import PrivilegeKey
 from acb.own_command import own_command
 from acb.services.caller import is_player_name
+from acb.startup import catalog_file, database_file, uplay_catalog
 from acb.storage import (
     Account,
     AccountProblem,
