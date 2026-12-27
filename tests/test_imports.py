@@ -23,6 +23,8 @@ MAY_USE: dict[str, set[str]] = {
 }
 # "everything except services"
 MAY_USE["sim"] = set(MAY_USE) - {"services"} | {"app", "config", "docs"}
+# The command line stands above all of them.
+MAY_USE["commands"] = {path.stem for path in SOURCE.iterdir()}
 # "every package may use it"
 for _package in MAY_USE.values():
     _package.add("log")

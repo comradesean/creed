@@ -182,6 +182,7 @@ src/acb/formats        file formats: settings archive, GEAR BigFile, zlib, PSN t
 src/acb/log            the event log and its viewer
 src/acb/capture        reads and writes recordings of the traffic
 src/acb/sim            the simulated players and the simulated overlay
+src/acb/commands       the commands of `python -m acb`, each a class
 tests/                 its tests
 
 docs/                  guides, protocol notes, the generated reference and extracted DDL definitions

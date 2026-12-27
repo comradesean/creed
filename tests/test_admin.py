@@ -21,7 +21,7 @@ from psn_tickets import rpcn_key, rpcn_ticket
 from ubi_accounts import make_account, sign_in
 
 from acb.__main__ import main
-from acb.admin import set_password
+from acb.admin import Admin
 from acb.app import App
 from acb.builds import v1_00
 from acb.config import load_config
@@ -288,7 +288,7 @@ def test_whose_account_it_is_is_shown_before_the_password_is_asked(
 
     monkeypatch.setattr("acb.admin._has_console", lambda: True)
     monkeypatch.setattr(getpass, "getpass", ask)
-    set_password(load_config(owner.settings), "player1@example.com", said.append)
+    Admin(load_config(owner.settings), said.append).set_password("player1@example.com")
     text = "\n".join(before)
     assert f'account 1 "{FIRST}"' in text
     assert ('player 65536 "a\\u{200b}b"' in text) is signed_in
