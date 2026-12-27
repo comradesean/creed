@@ -94,7 +94,7 @@ The test has a folder of its own, `acb_live_test_5`, beside the folder of the re
 
    **If it says that the folder exists,** there was an earlier try. Move that folder away in Explorer, and repeat this.
 5. Copy your players into it. If your `acb.toml` names another folder at `data`, take that one in place of the first
-   `data`:
+   `data`, in quotation marks if there is a space in it:
 
    ```powershell
    Copy-Item data ..\acb_live_test_5\data -Recurse
@@ -179,11 +179,19 @@ The test has a folder of its own, `acb_live_test_5`, beside the folder of the re
    for the first time only this week, this does not come. One of these does help:
 
    - **You have a backup from before then.** Move the test folder away and begin again with step 4. In step 5 put the
-     folder of that backup in the place of the first `data`.
-   - **You have none.** Then test with an empty database. In Explorer delete the folder `data` in `acb_live_test_5`, and
-     only there. Do steps 10 to 16, open multiplayer once with 1.05, quit the game, and stop the server with Ctrl-C.
-     Now your player is there. Do step 9 again, then step 11, and go on with part 1. You begin at level 1, so parts 2,
-     3 and 8 can only compare with that.
+     folder of that backup in the place of the first `data`, in quotation marks if there is a space in it.
+   - **You have none.** Then test with an empty database. Delete nothing. This puts the copy aside, and tells the game
+     not to ask for a Ubisoft account, as the empty database has none:
+
+     ```powershell
+     Rename-Item ..\acb_live_test_5\data data-not-used
+     Add-Content -Encoding utf8 ..\acb_live_test_5\acb.toml '[accounts]'
+     Add-Content -Encoding utf8 ..\acb_live_test_5\acb.toml 'sign_in_screen = false'
+     ```
+
+     Do steps 10 to 16, open multiplayer once with 1.05, quit the game, and stop the server with Ctrl-C. Now your
+     player is there. Do step 9 again, then step 11, and go on with part 1. You begin at level 1, so parts 2, 3 and 8
+     can only compare with that.
 
 10. See whether the server can start:
 
@@ -455,7 +463,8 @@ as step 3 [below](#at-the-end) tells, and begin this part again with step 3.
 2. Close RPCS3, and move the folder `BLUS30537` back into `dev_hdd0\game` yourself, if you want to go on with 1.05.
 3. If you want your old saves back: close RPCS3. In the folder from which you copied `savedata`, rename the present
    `savedata` to `savedata-test-5`. Copy your copy there, with the name `savedata`. What you played since the copy, in
-   any game, is then only in `savedata-test-5`.
+   any game, is then only in `savedata-test-5`. If you did this in part 8 already, that name is taken: use
+   `savedata-test-5b` now.
 4. Keep the folder `acb_live_test_5` until we have looked at it together. Then delete it by hand in Explorer: it holds
    online IDs and password hashes. The invented players are only in there.
 
@@ -463,7 +472,8 @@ as step 3 [below](#at-the-end) tells, and begin this part again with step 3.
 
 Its players in `data` are as they were before the test. The first start of the version in this folder brings them to the
 new form, and **no server from before version 1.05 can open the database afterwards**. Only a backup leads back. So make
-one first. If your `acb.toml` names another folder at `data`, take that one in place of `data`:
+one first. If your `acb.toml` names another folder at `data`, take that one in place of `data`, in quotation marks if
+there is a space in it:
 
 1. See that no server runs. No line may say that a port `is in use`:
 
@@ -487,7 +497,8 @@ one first. If your `acb.toml` names another folder at `data`, take that one in p
 
    If there is a file `acb.sqlite-wal` in it too, it belongs to the copy. Keep all files together.
 4. Now you can start the server as you always do. If you ever want the older server again,
-   [go back](../../docs/running.md#go-back-to-the-version-before) with this copy.
+   [go back](../../docs/running.md#go-back-to-the-version-before) with this copy. The number of the version before is
+   `846bdb8`.
 
 ## When something fails
 
