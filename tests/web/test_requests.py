@@ -3,6 +3,7 @@
 import contextlib
 import itertools
 import string
+import time
 import tracemalloc
 from xml.etree.ElementTree import Element, SubElement, tostring
 
@@ -243,6 +244,14 @@ def packed(year: int, month: int, day: int) -> int:
         ("UserInfos", "FirstName", "Zo%C3%A9", "first_name", "Zo%C3%A9"),
         ("UserInfos", "FirstName", "a" * 64, "first_name", "a" * 64),
         ("UserInfos", "LastName", "", "last_name", ""),
+        ("UserInfos", "LastName", "Test\n ", "last_name", "Test"),
+        ("UserInfos", "LastName", "Test%0A%20", "last_name", "Test"),
+        ("UserInfos", "LastName", "Test%0d%0a", "last_name", "Test"),
+        ("UserInfos", "FirstName", "Zo%C3%A9%0A", "first_name", "Zo%C3%A9"),
+        ("UserInfos", "FirstName", "a" * 64 + "%0A", "first_name", "a" * 64),
+        ("UserInfos", "FirstName", "%0A", "first_name", ""),
+        ("UserInfos", "FirstName", "50%2520", "first_name", "50%2520"),  # typed: 50%20
+        ("Profile", "Quote", "Nothing%20is%20true%0A", "quote", "Nothing%20is%20true"),
         ("UserInfos", "Gender", "F", "gender", "F"),
         ("UserInfos", "DateOfBirth", "03-02-1990", "date_of_birth", packed(1990, 2, 3)),
         ("UserInfos", "BirthDate", "29-2-2000", "date_of_birth", packed(2000, 2, 29)),
@@ -258,6 +267,14 @@ def test_an_edit_is_read(call: str, name: str, text: str, column: str, value: ob
     assert text == "" or text not in repr(edit)
 
 
+def test_a_long_blank_end_is_cut_at_once() -> None:
+    start = time.perf_counter()
+    assert edit_of("UserInfos", ("LastName", "a" + "%20" * 15_000)).changes == {"last_name": "a"}
+    with pytest.raises(BadRequest):
+        edit_of("UserInfos", ("LastName", "%20" * 15_000 + "a"))
+    assert time.perf_counter() - start < 1
+
+
 def test_a_new_password_is_read_as_it_is() -> None:
     edit = edit_of("UserInfos", ("PassWord", " Secret%201 "))
     assert (dict(edit.changes), edit.password) == ({}, " Secret%201 ")
@@ -268,7 +285,7 @@ def test_a_new_password_is_read_as_it_is() -> None:
     ("call", "name", "text", "fault"),
     [
         ("Profile", "Quote", "a" * 26, "UseOfRestrictedWord"),
-        ("Profile", "Quote", "%20" * 26, "UseOfRestrictedWord"),
+        ("Profile", "Quote", "%20" * 25 + "a", "UseOfRestrictedWord"),
         ("Profile", "Quote", "a\nb", "InvalidParameter"),
         ("Profile", "Quote", "a%0Ab", "InvalidParameter"),
         ("Profile", "Quote", "a%0db", "InvalidParameter"),

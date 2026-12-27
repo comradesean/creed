@@ -976,7 +976,7 @@ What the server does with a form:
 | Status | `FaultDesc` | Why |
 |---|---|---|
 | 400 | `Uplay: UseOfRestrictedWord` | the quote is too long |
-| 400 | `Uplay: InvalidParameter` | another value beyond its limit, a line end in a value, a malformed e-mail address, or a body that cannot be read |
+| 400 | `Uplay: InvalidParameter` | another value beyond its limit, a line end in a value (at the end of the quote or a name it is cut off instead, with other white space), a malformed e-mail address, or a body that cannot be read |
 | 400 | `Uplay: PasswordWrongFormat` | no digit in the password, nothing else, or more than 16 characters |
 | 400 | `Uplay: PasswordWithinUsername` | the username is in the password |
 | 400 | `Uplay: EmailNotAvailable` | another account has the address |

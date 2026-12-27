@@ -21,6 +21,9 @@ _ENCODINGS = ("utf-8", "utf-16")
 _MOST_ELEMENTS = 256
 
 _LINE_END = re.compile("[\n\r\x85\u2028\u2029]")
+# White space at the end of a text, as it is or from `escape`. For the text in reverse: searched for
+# at the end of the text itself, a long run in its middle would take the square of its length.
+_BLANK_END = re.compile(r"(?:\s|(?:[9A-Da-d]0|02)%)*")
 _DATE = re.compile("([0-9]{1,2})-([0-9]{1,2})-([0-9]{4})")
 
 
@@ -108,10 +111,13 @@ def _checked(text: str) -> str:
 
 def _short(most: int, fault: str = "InvalidParameter") -> Callable[[str], str]:
     """The page sends the quote and the names through `escape`, and a `<` of the quote as `&lt;`
-    before that. It undoes that itself when it reads the menu, so the text is stored as it comes.
-    The limit is for what the player typed."""
+    before that. It undoes that itself when it reads the menu, so the text is stored as it comes,
+    but for white space at its end: the keyboard of the console can leave a line end there. The
+    limit is for what the player typed."""
 
     def read(text: str) -> str:
+        blank = _BLANK_END.match(text[::-1])
+        text = text[: len(text) - (blank.end() if blank else 0)]
         typed = _checked(unquote(text)).replace("&lt;", "<").replace("&gt;", ">")
         if len(typed) > most:
             raise BadRequest("a text is too long", fault)
