@@ -39,7 +39,8 @@ class World:
         now: datetime | None = None,
     ) -> WeekOf:
         """Stores a result of that week as the service does. It comes in the same week, if `now`
-        does not say otherwise. `best` are the best matches of the group so far."""
+        does not say otherwise. `best` are the best matches of the group so far. As the game does,
+        it leaves statistic 4 out if the match did not improve them."""
         first = {2: 2, 12: 5, 22: 8}[group]
         known = self._best.setdefault((principal, monday), dict.fromkeys(range(2, 11), 0))
         known |= dict(enumerate(best, first))
@@ -47,6 +48,8 @@ class World:
         values |= {(4, part): score for part, score in known.items()}
         for statistic, score in (group, sum(best)), (32, sum(known.values())):
             values |= {(statistic, 1): score, (statistic, 2): 1, (statistic, 3): improved}
+        if not improved:
+            values = {key: value for key, value in values.items() if key[0] != 4}
         return self.store(principal, values, now or noon(monday + timedelta(2)))
 
     def store(self, principal: int, values: Mapping[tuple[int, int], int], now: datetime) -> WeekOf:
@@ -283,14 +286,14 @@ def test_the_first_result_of_a_new_week_begins_the_counts(world: World) -> None:
     world.play(world.one, FIRST, 400)
     world.play(world.one, FIRST, 30, group=12)
     world.play(world.two, FIRST, 400)
-    world.play(world.one, SECOND, 50, improved=0)
-    assert world.parts(world.one, 2) == {1: 50, 2: 1, 3: 0}
+    world.play(world.one, SECOND, 50)
+    assert world.parts(world.one, 2) == {1: 50, 2: 1, 3: 1}
     # Also those of a group without a match in the new week.
     assert world.parts(world.one, 12) == {1: 30, 2: 0, 3: 0}
-    assert world.parts(world.one, 32) == {1: 50, 2: 1, 3: 0}
+    assert world.parts(world.one, 32) == {1: 50, 2: 1, 3: 1}
     assert world.parts(world.two, 2) == {1: 400, 2: 1, 3: 1}
     world.play(world.one, SECOND, 50, 60)
-    assert world.parts(world.one, 2) == {1: 110, 2: 2, 3: 1}
+    assert world.parts(world.one, 2) == {1: 110, 2: 2, 3: 2}
 
 
 def test_a_turn_ends_the_counts_of_who_has_not_played_since(world: World) -> None:
@@ -338,6 +341,45 @@ def test_a_week_that_cannot_be_stored_takes_the_result_with_it(world: World) -> 
     with pytest.raises(StorageError):
         world.play(world.one, FIRST, 400)
     assert world.database.statistics.of(world.one) == before
+
+
+# A match that did not improve the best three
+
+
+def test_a_match_without_improvement_counts_as_a_session(world: World) -> None:
+    world.play(world.one, FIRST, 400)
+    assert world.play(world.one, FIRST, 400, improved=0) is WeekOf.OPEN
+    assert world.parts(world.one, 2) == {1: 400, 2: 2, 3: 1}
+    world.weeks.turn(FIRST)
+    for statistic in 3, 33:
+        parts = world.parts(world.one, statistic)
+        assert (parts[6], parts[7], parts[8]) == (400, 2, 1)
+
+
+def test_a_new_week_can_begin_without_improvement(world: World) -> None:
+    world.play(world.one, FIRST, 400)
+    world.play(world.one, FIRST, 400, 30)
+    assert world.play(world.one, SECOND, improved=0) is WeekOf.OPEN
+    assert world.parts(world.one, 2) == {1: 0, 2: 1, 3: 0}
+    assert world.parts(world.one, 4)[2] == 400  # still of the old week
+    world.weeks.turn(FIRST)
+    assert world.scores() == [430, 0, 0]
+    assert world.parts(world.one, 2) == {1: 0, 2: 1, 3: 0}
+    world.play(world.one, SECOND, 50)
+    assert world.parts(world.one, 2) == {1: 50, 2: 2, 3: 1}
+    world.weeks.turn(SECOND)
+    assert world.scores() == [430 - 108 + 50, 0, 0]
+    assert world.parts(world.one, 3)[7] == 2
+
+
+def test_a_week_without_any_improvement_brings_no_score(world: World) -> None:
+    world.play(world.one, FIRST, 400)
+    world.weeks.turn(FIRST)
+    world.play(world.one, SECOND, improved=0)
+    assert world.parts(world.one, 32) == {1: 0, 2: 1, 3: 0}
+    world.weeks.turn(SECOND)
+    assert world.scores() == world.scores(33) == [300, 0, 0]
+    assert [world.parts(world.one, 3)[part] for part in (7, 8)] == [1, 0]
 
 
 # A database of before

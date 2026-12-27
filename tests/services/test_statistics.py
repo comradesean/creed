@@ -39,9 +39,11 @@ FIXTURE = Path(__file__).parents[1] / "fixtures" / "writeplayerstats.hex"
 
 @pytest.fixture
 def kept(lobby: Lobby) -> int:
-    """The host, who has 1000 experience, and 7 and 9 in statistic 2."""
-    lobby.database.statistics.record(lobby.host.principal, {(1, 1): 1000, (2, 1): 7, (2, 2): 9})
-    return lobby.host.principal
+    """The host, who has 1000 experience, and 7 and 9 in statistic 2, of this week."""
+    values, principal = {(1, 1): 1000, (2, 1): 7, (2, 2): 9}, lobby.host.principal
+    lobby.database.templar_weeks(TemplarRules()).record(principal, values, datetime.now(UTC))
+    lobby.database.statistics.record(principal, values)
+    return principal
 
 
 @pytest.fixture
@@ -161,13 +163,14 @@ def test_another_policy_is_stored_by_the_rule_and_reported(
 def result_of_1_05(score: int, improved: int) -> SendPlayerStats:
     """What the game sends after a match of its first group of modes."""
     week = [part(1, score), part(2, 1, 0), part(3, improved, 0)]
+    best = {"s4": [part(1, 35), part(2, score), *(part(which, 0) for which in range(3, 11))]}
     return result(
         s1=[part(1, 250, 0)],
         s10=[part(1, 60)],
         s11=[part(1, 60)],
         s2=week,
         s32=week,
-        s4=[part(1, 35), part(2, score), *(part(which, 0) for which in range(3, 11))],
+        **(best if improved else {}),
     )
 
 
@@ -219,6 +222,19 @@ def test_the_game_reads_the_grade_that_its_matches_made(
     assert not [record for record in caplog.records if record.levelno > logging.INFO]
     stored = lobby.database.statistics.of(lobby.host.principal)
     assert (stored[1, 1], stored[4, 2], stored[2, 2], stored[33, 6]) == (500, 700, 0, 500)
+
+
+def test_a_result_that_is_lost_counts_for_no_week(
+    lobby: Lobby, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_day(monkeypatch, 26)
+    lobby.database._connection.execute(
+        "CREATE TRIGGER broken BEFORE INSERT ON statistics"
+        " BEGIN SELECT raise(ABORT, 'invented'); END"
+    )
+    send(lobby, result_of_1_05(500, 1))
+    weeks = lobby.database._connection.execute("SELECT count(*) FROM templar_weeks")
+    assert weeks.fetchone() == (0,)
 
 
 def test_a_result_of_no_near_week_is_reported_and_stored(

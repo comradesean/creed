@@ -39,7 +39,6 @@ from acb.services.stored_players import (
 )
 from acb.storage import Database, SinglePlayerValue, StorageError, WeekOf
 from acb.storage.statistics import MOST_STATISTICS, is_added
-from acb.storage.templar_weeks import WEEK_NUMBER
 
 _log = EventLog("statistics")
 
@@ -144,7 +143,6 @@ class PlayersService(Service):
     def _store_result(self, values: Mapping[tuple[int, int], int], caller: Caller) -> None:
         # One transaction, so that a result is stored exactly when the log says so.
         now = datetime.fromtimestamp(time.time(), UTC)
-        number = values.get(WEEK_NUMBER, 0)
         with self._database.transaction():
             recorded = self._weeks.record(caller.principal, values, now)
             values = recorded.values
@@ -157,7 +155,7 @@ class PlayersService(Service):
                 "sent a result of week {week}, which is neither this week nor the last one, so it "
                 "does not count for a templar grade; the rest is stored",
                 who=caller.who,
-                week=number,
+                week=recorded.number,
             )
         elif recorded.week is WeekOf.TURNED:
             _log.info(
@@ -165,7 +163,7 @@ class PlayersService(Service):
                 "sent a result of week {week} after its templar grades were made, so it does not "
                 "count for them; the rest is stored",
                 who=caller.who,
-                week=number,
+                week=recorded.number,
             )
         values = {key: value for key, value in values.items() if key not in left_out}
         if not values:

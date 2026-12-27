@@ -17,8 +17,7 @@ from acb.storage.statistics import HIGHEST_VALUE, is_added
 
 # The number of the week and then the best three matches of free for all, co-op and team.
 _BEST_MATCHES = 4
-#: The statistic and the part with the number of the week.
-WEEK_NUMBER = (_BEST_MATCHES, 1)
+_WEEK_NUMBER = (_BEST_MATCHES, 1)
 
 # The statistic of the week by that of the grade, and the parts of statistic 4 that make its score.
 _GROUPS = {3: (2, (2, 3, 4)), 13: (12, (5, 6, 7)), 23: (22, (8, 9, 10))}
@@ -37,10 +36,11 @@ _COUNTS = (
     f"statistic IN ({', '.join(map(str, _WEEKS.values()))}) AND part IN ({_SESSIONS}, {_IMPROVED})"
 )
 
+# Without a score that of the week stays, and is 0 in a new one.
 _RECORD = f"""INSERT INTO templar_weeks (principal, monday, statistic, score, sessions, improved)
-    VALUES (?, ?, ?, ?, ?, ?)
+    VALUES (?1, ?2, ?3, ifnull(?4, 0), ?5, ?6)
     ON CONFLICT (principal, monday, statistic) DO UPDATE SET
-        score = excluded.score,
+        score = ifnull(?4, score),
         sessions = min(sessions + excluded.sessions, {HIGHEST_VALUE}),
         improved = min(improved + excluded.improved, {HIGHEST_VALUE})"""
 
@@ -71,7 +71,7 @@ class GradeRules(Protocol):
 class WeekOf(Enum):
     """What the week of a result is."""
 
-    NONE = auto()  # it names none
+    NONE = auto()  # it says nothing of one, as those of version 1.0
     OPEN = auto()  # not turned yet, so the result counts for it
     TURNED = auto()  # too late to count
     UNKNOWN = auto()  # neither this week nor the last one
@@ -80,6 +80,7 @@ class WeekOf(Enum):
 @dataclass(frozen=True)
 class RecordedWeek:
     week: WeekOf
+    number: int | None  # that the game gives the week
     #: What of the result belongs in the statistics that the game reads.
     values: Mapping[tuple[int, int], int]
 
@@ -98,13 +99,23 @@ class TemplarWeeks:
         The statistics hold one week of each player, the newest. The first result of a newer one
         sets their counts to 0, so that they begin with it. Of a result of an older week they get
         nothing that belongs to a week, and if that week is turned, no counts in any case.
+
+        After a match that is none of the best three, version 1.05 sends the counts without
+        statistic 4, so without the number of the week (the branch at 0x273510 in the writer
+        0x2733bc of its multiplayer program). Such a result counts for the week that contains `now`
+        and leaves its score. The game writes none in the first hour of a week, so only one that
+        was long on its way could be taken for the wrong week.
         """
-        number = values.get(WEEK_NUMBER)
-        if number is None:
-            return RecordedWeek(WeekOf.NONE, values)
-        monday = self._monday(number, now)
+        number = values.get(_WEEK_NUMBER)
+        if number is not None:
+            monday = self._monday(number, now)
+        elif any(statistic in _OF_A_WEEK for statistic, _ in values):
+            number = self._rules.week_number(now.astimezone(UTC).date())
+            monday = _monday_of(now)
+        else:
+            return RecordedWeek(WeekOf.NONE, None, values)
         if monday is None:
-            return RecordedWeek(WeekOf.UNKNOWN, values)
+            return RecordedWeek(WeekOf.UNKNOWN, number, values)
         with self._connection.transaction():
             newest = self._newest(principal)
             if newest is not None and newest > monday:
@@ -114,19 +125,28 @@ class TemplarWeeks:
             last = self.last_turned()
             if last is not None and monday <= last:
                 kept = {key: each for key, each in kept.items() if not _is_count(*key)}
-                return RecordedWeek(WeekOf.TURNED, kept)
+                return RecordedWeek(WeekOf.TURNED, number, kept)
             if newest is None or newest < monday:
                 self._connection.execute(
                     f"UPDATE statistics SET value = 0 WHERE principal = ? AND {_COUNTS}",
                     (principal,),
                 )
-            for statistic, score in _scores(values).items():
+            scores = _scores(values) if _WEEK_NUMBER in values else {}
+            for statistic in _WEEKS.values():
                 sessions = values.get((statistic, _SESSIONS), 0)
                 improved = values.get((statistic, _IMPROVED), 0)
                 self._connection.execute(
-                    _RECORD, (principal, monday.isoformat(), statistic, score, sessions, improved)
+                    _RECORD,
+                    (
+                        principal,
+                        monday.isoformat(),
+                        statistic,
+                        scores.get(statistic),
+                        sessions,
+                        improved,
+                    ),
                 )
-        return RecordedWeek(WeekOf.OPEN, kept)
+        return RecordedWeek(WeekOf.OPEN, number, kept)
 
     def last_turned(self) -> date | None:
         """The Monday of the last week that was turned, or `None` before `begin`."""
@@ -193,8 +213,7 @@ class TemplarWeeks:
     def _monday(self, number: int, now: datetime) -> date | None:
         """The week that the game gives this number: this one or the last. The number can change
         within a week, so each of its days is asked."""
-        today = now.astimezone(UTC).date()
-        this = today - timedelta(today.weekday())
+        this = _monday_of(now)
         for monday in this, this - _WEEK:
             if any(self._rules.week_number(monday + timedelta(day)) == number for day in range(7)):
                 return monday
@@ -245,6 +264,11 @@ def _scores(values: Mapping[tuple[int, int], int]) -> dict[int, int]:
 
     scores = {week: sum(map(match, parts)) for week, parts in _GROUPS.values()}
     return scores | {_ALL_MODES[1]: sum(scores.values())}
+
+
+def _monday_of(now: datetime) -> date:
+    today = now.astimezone(UTC).date()
+    return today - timedelta(today.weekday())
 
 
 def _is_count(statistic: int, part: int) -> bool:
