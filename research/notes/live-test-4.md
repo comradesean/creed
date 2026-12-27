@@ -128,7 +128,7 @@ What was seen before that, with neither of them on:
 
    ```powershell
    $player = "testplayer1"
-   .venv\Scripts\python.exe -c "import sys; from pathlib import Path; from acb.storage import Database, NewAccount; d = Database(Path('../acb_live_test_4/data/acb.sqlite')); d.accounts.create(NewAccount('player01', 'player1@example.com', 'invented1'), d.players.principal_for(sys.argv[1], starting_xp=1000)); d.close()" $player
+   .venv\Scripts\python.exe -c "import sys; from pathlib import Path; from acb.storage import Database, NewAccount, hash_password; d = Database(Path('../acb_live_test_4/data/acb.sqlite')); d.accounts.create(NewAccount('player01', 'player1@example.com'), d.players.principal_for(sys.argv[1], starting_xp=1000), hash_password('invented1')); d.close()" $player
    ```
 
    It prints nothing. The account is called `player01`, and its password is `invented1`. Do this only once: a second
