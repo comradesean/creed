@@ -54,10 +54,12 @@ class Server:
         self.socket.bind(("127.0.0.1", port))
         self.port: int = self.socket.getsockname()[1]
         self.signature = self.port << 16 | 0x7F000001
+        self.closed = False
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
     def close(self) -> None:
+        self.closed = True
         with suppress(OSError):
             self.socket.shutdown(socket.SHUT_RDWR)
         self.socket.close()
@@ -83,7 +85,11 @@ class Server:
                     self.acknowledge(packet)
 
     def send(self, packet: bytes) -> None:
-        self.socket.sendto(packet, self.client)
+        try:
+            self.socket.sendto(packet, self.client)
+        except OSError:
+            if not self.closed:  # else the test ended while this answered
+                raise
 
     def acknowledge(self, packet: Packet, payload: bytes = b"", signature: int = 0) -> None:
         self.send(

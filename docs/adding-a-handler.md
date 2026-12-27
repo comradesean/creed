@@ -178,7 +178,7 @@ In a test, a `Dispatcher` without `run_later` does the work at once, and `answer
 
 ```
 .venv\Scripts\python -m acb docs
-.venv\Scripts\python -m pytest
+.venv\Scripts\python -m pytest -n auto --dist worksteal
 .venv\Scripts\python -m mypy
 .venv\Scripts\python -m ruff check
 .venv\Scripts\python -m ruff format --check

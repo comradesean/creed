@@ -153,11 +153,11 @@ disassembler:
 
 ```
 .venv\Scripts\python -m pip install -e ".[dev,research]"
-.venv\Scripts\python -m pytest
+.venv\Scripts\python -m pytest -n auto --dist worksteal
 .venv\Scripts\python -m acb --help
 ```
 
-The tests take about 10 minutes. Those that replay recorded traffic read it from `ref/captures` and
+The tests take one to two minutes, and about 10 without `-n auto`. Those that replay recorded traffic read it from `ref/captures` and
 `runtime/logs`, or from the folders that `ACB_CAPTURES` and `ACB_LOGS` name, and are skipped without it.
 Captures and logs hold names, tickets and passwords: keep them private.
 

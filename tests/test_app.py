@@ -2958,7 +2958,9 @@ BROKEN = [
 ]
 
 
-@pytest.mark.parametrize(("damage", "setting", "file"), BROKEN, ids=lambda value: str(value))
+@pytest.mark.parametrize(
+    ("damage", "setting", "file"), BROKEN, ids=lambda value: getattr(value, "__name__", value)
+)
 def test_what_cannot_be_used_is_named(
     config: Config, damage: Callable[[Config], Config], setting: str, file: str
 ) -> None:

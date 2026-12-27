@@ -9,7 +9,7 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest", "mypy", "ruff"]
+dev = ["pytest", "pytest-xdist", "mypy", "ruff"]
 research = ["capstone"]
 
 [tool.setuptools.packages.find]
