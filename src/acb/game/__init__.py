@@ -1,9 +1,10 @@
-"""Who is online and which sessions they are in, as plain objects.
+"""Who is online, which sessions they are in, and the rules of the grades, as plain objects.
 
 No bytes, sockets or SQL. Everything here runs on the one thread that `acb.services` runs on.
 """
 
 from acb.game.cross_mode import SearchStreaks
+from acb.game.game_week import game_week
 from acb.game.invitations import Invitations
 from acb.game.limits import LONGEST_MESSAGE, MOST_PLAYERS, too_much_in
 from acb.game.matchmaking import Matchmaking
@@ -19,14 +20,18 @@ from acb.game.sessions import (
     TooManyProperties,
     UnknownSession,
 )
+from acb.game.templar_grades import SHARES, Grade, ModeGroup, TemplarGrades, WeekResult
 
 __all__ = [
     "LONGEST_MESSAGE",
     "MOST_PLAYERS",
+    "SHARES",
     "Departure",
     "GameSession",
+    "Grade",
     "Invitations",
     "Matchmaking",
+    "ModeGroup",
     "NotInSession",
     "OnlinePlayer",
     "OnlinePlayers",
@@ -34,9 +39,12 @@ __all__ = [
     "SearchStreaks",
     "SessionFull",
     "Sessions",
+    "TemplarGrades",
     "TooManyPlayers",
     "TooManyProperties",
     "UnknownSession",
+    "WeekResult",
     "account_id",
+    "game_week",
     "too_much_in",
 ]
