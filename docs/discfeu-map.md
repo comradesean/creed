@@ -1,7 +1,6 @@
 # Complete map of the four disc-era Uplay Flash pages
 
-Sources: `UplayLinkApp.as`, `Splash.as`, `StartLoadingPage.as`, `connecting.as` in
-`/tmp/claude-1000/-mnt-f-ClaudeHole-acb-server/774326f2-d34f-4031-9083-9bbac53a7c91/scratchpad/`.
+Sources: `UplayLinkApp.as`, `Splash.as`, `StartLoadingPage.as`, `connecting.as`, decompiled.
 
 **Evidence marking.** Every claim is tagged **[READ]** (with file:line) or **[INFER]**.
 Line numbers are valid for both the original `*.as` files and the re-rendered `*_b.as` files —

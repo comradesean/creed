@@ -414,7 +414,7 @@ I looked specifically for what the owner suspected and did not find it. Stated p
 - **The one thing that behaves like a stub is on our side**, and there are three:
   the `w.Bool(true)` of `GetAccount`; `signin` returning `nil, nil` (which is correct, but by
   luck of the wire format rather than by design); and `createAccount` returning `nil, nil` with
-  its parameters unparsed — the subagent's table now gives that method's request shape
+  its parameters unparsed — the decoded table now gives that method's request shape
   (one `BASE` structure) and its reply shape, so it can be implemented properly.
 
 The docs are also carrying a claim that should now be withdrawn. `docs/uplay.md` says:

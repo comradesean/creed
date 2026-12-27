@@ -62,11 +62,7 @@ def _tracked_folders() -> frozenset[str]:
 
 
 def _documents() -> list[str]:
-    return sorted(
-        name
-        for name in _tracked()
-        if name.endswith(".md") and not name.startswith("docs/superpowers/")
-    )
+    return sorted(name for name in _tracked() if name.endswith(".md"))
 
 
 @cache

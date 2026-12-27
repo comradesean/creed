@@ -20,8 +20,7 @@ from pathlib import Path
 
 import capstone  # type: ignore[import-untyped]
 
-#: Environment variable -> (name of the program in notes, MD5). From
-#: docs/superpowers/specs/2026-12-24-python-rewrite-design.md, "The executables".
+#: Environment variable -> (name of the program in notes, MD5).
 PROGRAMS = {
     "ACB_EBOOT": ("EBOOT.elf 1.0", "d26ad03546e70e81793ded4887f95bcb"),
     "ACB_MP": ("mp_scimitar_fin.elf 1.0", "eef169923c5734543d2efafe15a2084b"),

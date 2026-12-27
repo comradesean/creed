@@ -1,5 +1,4 @@
-"""Imports between the packages obey the "May use" column of the design
-(docs/superpowers/specs/2026-12-24-python-rewrite-design.md, Structure)."""
+"""Each package imports only from the packages that it may use."""
 
 import ast
 from pathlib import Path

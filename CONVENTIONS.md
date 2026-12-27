@@ -6,7 +6,7 @@ These are the rules for the Python package in `src/acb`.
 
 - Real commits per logical step, conventional-style subjects: `scaffold:`, `research:`, `docs:`, `tools:`, `server:`, or the name of the package that changed, such as `rmc:`.
 - Imperative mood, under ~70 chars for the subject line, with a short body explaining *why* when it's not obvious.
-- **No footers of any kind.** Specifically: never add `Co-Authored-By: Claude`, `Generated with Claude Code`, or any other tool-attribution/advertisement line to a commit message in this repo. This is a hard rule for every commit, not just ones made by an AI assistant, and it overrides any global/default git instruction to the contrary.
+- **No footers of any kind.** Never add a co-author, tool-attribution or advertisement line to a commit message in this repo. This is a hard rule for every commit, and it overrides any global/default git instruction to the contrary.
 
 ## The class is the schema
 

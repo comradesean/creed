@@ -1,6 +1,6 @@
 # Complete map of the package-era `Main.feu`
 
-Source: `/tmp/claude-1000/-mnt-f-ClaudeHole-acb-server/774326f2-d34f-4031-9083-9bbac53a7c91/scratchpad/Main.feu.as`
+Source: `Main.feu.as`, decompiled
 (23,453 lines; 267 AVM1 constant-pool blocks; 244 named classes).
 Class→line index written to `class_index.txt` in the same directory.
 

@@ -1,7 +1,6 @@
 # What the log costs (2026-12-24)
 
-Measured for `acb.log`, whose [design](../../docs/superpowers/specs/2026-12-24-logging-design.md) asks for
-it. All of it was simulated: no real game took part.
+Measured for `acb.log`, whose design asks for it. All of it was simulated: no real game took part.
 
 ## How it was measured
 

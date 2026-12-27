@@ -37,7 +37,7 @@ def _documents() -> dict[str, str]:
     return {
         name: (_ROOT / name).read_text(encoding="utf-8")
         for name in listed.stdout.split("\0")
-        if name and not name.startswith("docs/superpowers/")
+        if name
     }
 
 
