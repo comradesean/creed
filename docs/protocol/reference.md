@@ -1155,7 +1155,7 @@ means something only together with its `statistic`.
 
 client → server. The request is in our captures.
 
-The caller's figures after a match, believed to be lifetime totals except experience
+The caller's figures after a match, believed to be totals except for what is added
 (see `SubmittedPart.write_policy`). No player is named.
 
 | Field | Type | Meaning | Evidence |
@@ -2427,9 +2427,9 @@ leftover stack bytes.
 | --- | --- | --- | --- |
 | `part` | U8 | confirmed | built by 0x13cdc38; capture 20260823-074312-rdv |
 | `value` | StatValue | confirmed | built by 0x13cdc38; capture 20260823-074312-rdv |
-| `write_policy` | U8 | hypothesis | 2 at 0x23caa0, 0 at 0x266310 |
+| `write_policy` | U8 | hypothesis | 2 at 0x23caa0, 0 at 0x266310; mp 01.05 0x2733bc |
 
-- `write_policy`: 2, or 0 for experience (0x266310). Believed: replace the total, or add to it.
+- `write_policy`: 2, or 0 for experience (0x266310) and for the matches of a week in version 1.05 (0x2733bc). Believed: replace the total, or add to it.
 
 ### SubmittedStatistic
 

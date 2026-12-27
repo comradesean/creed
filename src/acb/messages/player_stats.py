@@ -31,8 +31,11 @@ class SubmittedPart(Record):
 
     part = U8(evidence=_SUBMIT)
     value = Nested(StatValue, evidence=_SUBMIT)
-    #: 2, or 0 for experience (0x266310). Believed: replace the total, or add to it.
-    write_policy = U8(evidence="2 at 0x23caa0, 0 at 0x266310", meaning="hypothesis")
+    #: 2, or 0 for experience (0x266310) and for the matches of a week in version 1.05 (0x2733bc).
+    #: Believed: replace the total, or add to it.
+    write_policy = U8(
+        evidence="2 at 0x23caa0, 0 at 0x266310; mp 01.05 0x2733bc", meaning="hypothesis"
+    )
 
 
 class SubmittedStatistic(Record):
@@ -41,7 +44,7 @@ class SubmittedStatistic(Record):
 
 
 class SendPlayerStats(Request, protocol=Protocol.HERMES_PLAYER_STATS, method=2):
-    """The caller's figures after a match, believed to be lifetime totals except experience
+    """The caller's figures after a match, believed to be totals except for what is added
     (see `SubmittedPart.write_policy`). No player is named."""
 
     statistics = List(SubmittedStatistic, evidence=_SUBMIT)

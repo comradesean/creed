@@ -700,12 +700,18 @@ The server stores it, all of one call or nothing:
 - **Statistic 1, experience, is added** to what is stored, every part of it, and stops at
   4,294,967,295. The game keeps no lifetime total of it and sends what the match earned. A negative
   value is left out and logged: as an unsigned number it would put the player at the maximum for good.
-- **Every other statistic replaces** what is stored. The game sends totals: it adds the match to what
+- **The matches of a week are added too**, by the same rules: parts 2 and 3 of statistics 2, 12, 22 and 32,
+  which only version 1.05 sends. Part 2 is always 1, and part 3 is 1 if the match made the score of the
+  week better, else 0 (writer `0x2733bc` of 1.05). Both come with write policy 0, as experience does. That 0
+  means "add" is inferred. Part 1, the score, is a total.
+- **The templar grades are not taken from a client**: statistics 3, 13, 23 and 33 are left out and logged. No
+  version sends them by itself. This is our own rule.
+- **Everything else replaces** what is stored. The game sends totals: it adds the match to what
   `ReadPlayerStats` gave it. So a wrong figure that the server sends becomes permanent.
 - Parts that were not sent stay. If a part comes twice, the last one counts.
 - Only the `int32` of a value counts, elsewhere as an unsigned number. The long and double members are
   leftovers of the game's memory. A part of another type than 1 is left out.
-- The write policy changes nothing. The client sends 0 for experience and 2 for the rest. Another one is
+- The write policy changes nothing. The client sends 0 for what is added and 2 for the rest. Another one is
   logged, as it would be the first sign that these rules are wrong.
 
 **Known limit:** a packet that is sent again counts once. But if the game sends a result again as a new

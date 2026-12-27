@@ -43,17 +43,44 @@ def test_every_part_of_statistic_1_is_added(database: Database, player: int) -> 
     assert database.statistics.of(player) == {(1, 1): 6, (1, 2): 8, (11, 1): 5}
 
 
+@pytest.mark.parametrize("statistic", [2, 12, 22, 32])
+def test_the_matches_of_a_week_are_added_and_its_score_replaced(
+    database: Database, player: int, statistic: int
+) -> None:
+    for score, improved in (500, 1), (700, 1), (700, 0):
+        match = {1: score, 2: 1, 3: improved, 4: score}
+        database.statistics.record(player, {(statistic, n): v for n, v in match.items()})
+    assert database.statistics.of(player) == {
+        (statistic, 1): 700,
+        (statistic, 2): 3,
+        (statistic, 3): 2,
+        (statistic, 4): 700,
+    }
+
+
+@pytest.mark.parametrize("statistic", [3, 4, 10, 11, 13, 23, 33])
+def test_the_same_parts_of_other_statistics_are_replaced(
+    database: Database, player: int, statistic: int
+) -> None:
+    for value in 5, 6:
+        database.statistics.record(player, {(statistic, 2): value, (statistic, 3): value})
+    assert database.statistics.of(player) == {(statistic, 2): 6, (statistic, 3): 6}
+
+
 def test_a_match_adds_to_the_starting_experience(database: Database) -> None:
     player = database.players.principal_for("testplayer2", starting_xp=1000)
     database.statistics.record(player, {(1, 1): 250})
     assert database.statistics.of(player) == {(1, 1): 1250}
 
 
-def test_experience_stops_at_its_highest_value(database: Database, player: int) -> None:
-    database.statistics.record(player, {(1, 1): 0xFFFF_FFF0})
+@pytest.mark.parametrize("key", [(1, 1), (2, 2), (32, 3)])
+def test_a_sum_stops_at_its_highest_value(
+    database: Database, player: int, key: tuple[int, int]
+) -> None:
+    database.statistics.record(player, {key: 0xFFFF_FFF0})
     for _ in range(2):
-        database.statistics.record(player, {(1, 1): 100})
-        assert database.statistics.of(player) == {(1, 1): 0xFFFF_FFFF}
+        database.statistics.record(player, {key: 100})
+        assert database.statistics.of(player) == {key: 0xFFFF_FFFF}
 
 
 def test_a_result_is_kept_whole_or_not_at_all(database: Database, player: int) -> None:

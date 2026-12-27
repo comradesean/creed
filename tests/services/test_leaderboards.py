@@ -22,6 +22,7 @@ from acb.messages.player_stats import (
     StatContainer,
 )
 from acb.rmc import Request
+from acb.services.stat_parts import stat_part
 
 DENIED = 0x80010009
 
@@ -147,6 +148,12 @@ def test_the_policy_is_that_of_the_statistic(lobby: Lobby, statistic: int, polic
     record(lobby, "testplayer1", {1: 5}, statistic)
     [row] = by_range(lobby, 1, 20, 1, statistic)[0]
     assert {part.write_policy for part in row.statistics[0].parts} == {policy}
+
+
+@pytest.mark.parametrize("statistic", [2, 12, 22, 32])
+def test_the_policy_of_a_week_is_that_of_the_part(statistic: int) -> None:
+    policies = [stat_part(statistic, part, 5).write_policy for part in (1, 2, 3, 4, 0x102)]
+    assert policies == [2, 0, 0, 2, 0]
 
 
 def test_a_column_is_calculated_from_the_counters(lobby: Lobby) -> None:

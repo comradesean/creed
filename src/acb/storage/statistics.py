@@ -14,18 +14,28 @@ MOST_STATISTICS = 5_000
 
 # Statistic 1 is experience, and its part 1 the figure the levels are counted from.
 _EXPERIENCE = (1, 1)
-_MOST_EXPERIENCE = 0xFFFF_FFFF  # what the 32 bits of a value hold
+_HIGHEST = 0xFFFF_FFFF  # what the 32 bits of a value hold
 
-# The game has no lifetime total of its experience, so of statistic 1 it sends what one match
-# earned. Everything else it sends is a total: it adds the match to what the server told it.
-_RECORD = f"""INSERT INTO statistics (principal, statistic, part, value, updated)
+# Version 1.05 has a score of the week for each of three groups of modes, and for all of them. Of
+# each it counts the matches in part 2, and in part 3 those that made the score better.
+_WEEKS = (2, 12, 22, 32)
+_MATCHES = (2, 3)
+
+_RECORD = """INSERT INTO statistics (principal, statistic, part, value, updated)
     VALUES (?, ?, ?, ?, ?)
     ON CONFLICT (principal, statistic, part) DO UPDATE SET
-        value = CASE statistic
-            WHEN {_EXPERIENCE[0]} THEN min(value + excluded.value, {_MOST_EXPERIENCE})
-            ELSE excluded.value
-        END,
-        updated = excluded.updated"""
+        value = {}, updated = excluded.updated"""
+_REPLACE = _RECORD.format("excluded.value")
+_ADD = _RECORD.format(f"min(value + excluded.value, {_HIGHEST})")
+
+
+def is_added(statistic: int, part: int) -> bool:
+    """Whether the game sends what one match earned, so that it is added to what is recorded.
+
+    So it is with experience, of which the game has no lifetime total, and with the matches of a
+    week. Everything else it sends is a total: it adds the match to what the server told it.
+    """
+    return statistic == _EXPERIENCE[0] or (statistic in _WEEKS and part in _MATCHES)
 
 
 @dataclass(frozen=True)
@@ -55,7 +65,7 @@ class Statistics:
     def record(self, principal: int, values: Mapping[tuple[int, int], int]) -> set[tuple[int, int]]:
         """Keeps what a match earned, all of it or nothing.
 
-        `values` has them by statistic and part. Those of statistic 1 are added to what is
+        `values` has them by statistic and part. Those that `is_added` names are added to what is
         recorded, up to 0xFFFFFFFF. The others take its place. What is not in it stays.
 
         Returns those that are not kept, as the player has `MOST_STATISTICS`: the last of the new
@@ -67,7 +77,10 @@ class Statistics:
             left_out = _left_out(values, known, lambda: self.count(principal))
             for (statistic, part), value in values.items():
                 if (statistic, part) not in left_out:
-                    self._connection.execute(_RECORD, (principal, statistic, part, value, now))
+                    self._connection.execute(
+                        _ADD if is_added(statistic, part) else _REPLACE,
+                        (principal, statistic, part, value, now),
+                    )
         return left_out
 
     def record_single_player(

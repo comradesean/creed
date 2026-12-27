@@ -2,13 +2,14 @@
 
 from acb.messages.common import StatValue, VariantType
 from acb.messages.player_stats import StatPart
+from acb.storage.statistics import is_added
 
 EXPERIENCE = 1  # the statistic
 
 
-def write_policy(statistic: int) -> int:
-    """What the client itself sends with a statistic: add to experience, replace the rest."""
-    return 0 if statistic == EXPERIENCE else 2
+def write_policy(statistic: int, part: int) -> int:
+    """What the client itself sends with a value: 0 if it is to be added, 2 if it replaces."""
+    return 0 if is_added(statistic, part) else 2
 
 
 def stat_part(statistic: int, part: int, value: int) -> StatPart:
@@ -16,7 +17,7 @@ def stat_part(statistic: int, part: int, value: int) -> StatPart:
     return StatPart(
         part=_signed(part, 1),
         value=_number(value),
-        write_policy=write_policy(statistic),
+        write_policy=write_policy(statistic, part & 0xFF),
         value2=_number(0),
         value3=_number(0),
     )

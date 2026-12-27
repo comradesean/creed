@@ -1,5 +1,6 @@
 """What the game sends after a match and in single player, and what is kept of it."""
 
+import json
 import logging
 import sqlite3
 import time
@@ -140,8 +141,8 @@ def test_a_value_of_another_type_changes_nothing(
     assert dict(event.fields) == {"count": 2, "statistic": 1, "part": 1, "type": kind}
     assert not caught(caplog, "statistics.unexpected_policy")
     caplog.clear()
-    send(lobby, result(s2=[part(1, 0, kind=kind), part(2, 10)]))
-    assert lobby.database.statistics.of(kept) == {**before, (2, 2): 10}
+    send(lobby, result(s2=[part(1, 0, kind=kind), part(5, 10)]))
+    assert lobby.database.statistics.of(kept) == {**before, (2, 5): 10}
 
 
 def test_another_policy_is_stored_by_the_rule_and_reported(
@@ -149,10 +150,85 @@ def test_another_policy_is_stored_by_the_rule_and_reported(
 ) -> None:
     send(lobby, result(s1=[part(1, 250, 0)], s2=[part(1, 8, 2)]))
     assert not caplog.records
-    send(lobby, result(s1=[part(1, 250, 2)], s2=[part(1, 5, 0), part(2, 6, 2)]))
-    assert lobby.database.statistics.of(kept) == {(1, 1): 1500, (2, 1): 5, (2, 2): 6}
+    send(lobby, result(s1=[part(1, 250, 2)], s2=[part(1, 5, 0), part(2, 6, 2), part(3, 1, 0)]))
+    assert lobby.database.statistics.of(kept) == {(1, 1): 1500, (2, 1): 5, (2, 2): 15, (2, 3): 1}
     [event] = caught(caplog, "statistics.unexpected_policy")
-    assert dict(event.fields) == {"count": 2, "statistic": 1, "part": 1, "policy": 2}
+    assert dict(event.fields) == {"count": 3, "statistic": 1, "part": 1, "policy": 2}
+
+
+def result_of_1_05(score: int, improved: int) -> SendPlayerStats:
+    """What the game sends after a match of its first group of modes."""
+    week = [part(1, score), part(2, 1, 0), part(3, improved, 0)]
+    return result(
+        s1=[part(1, 250, 0)],
+        s10=[part(1, 60)],
+        s11=[part(1, 60)],
+        s2=week,
+        s32=week,
+        s4=[part(1, 35), part(2, score), *(part(which, 0) for which in range(3, 11))],
+    )
+
+
+def test_the_matches_of_1_05_are_counted(lobby: Lobby, caplog: pytest.LogCaptureFixture) -> None:
+    for score, improved in (500, 1), (700, 1), (700, 0):
+        send(lobby, result_of_1_05(score, improved))
+    assert not caplog.records
+    stored = lobby.database.statistics.of(lobby.host.principal)
+    assert stored == {
+        (1, 1): 750,
+        (10, 1): 60,
+        (11, 1): 60,
+        **{(statistic, 1): 700 for statistic in (2, 32)},
+        **{(statistic, 2): 3 for statistic in (2, 32)},
+        **{(statistic, 3): 2 for statistic in (2, 32)},
+        (4, 1): 35,
+        (4, 2): 700,
+        **{(4, which): 0 for which in range(3, 11)},
+    }
+
+
+def test_the_captured_result_of_1_0_is_stored_as_it_came(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture
+) -> None:
+    calls = json.loads((FIXTURE.parent / "calls.json").read_text())
+    [body] = [call["body"] for call in calls if call["call"] == "SendPlayerStats"]
+    request = SendPlayerStats.decode(bytes.fromhex(body))
+    sent = {
+        (each.statistic, one.part): one.value.int32
+        for each in request.statistics
+        for one in each.parts
+    }
+    assert {statistic for statistic, _ in sent} == {1, 11}
+    for _ in range(2):
+        send(lobby, request)
+    assert not caplog.records
+    stored = lobby.database.statistics.of(lobby.host.principal)
+    assert stored == {**sent, (1, 1): 2 * sent[1, 1]}
+
+
+def test_grades_from_a_client_are_not_stored(
+    lobby: Lobby, kept: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    lobby.database.statistics.record(kept, {(3, 2): 7})
+    before = lobby.database.statistics.of(kept)
+    # Neither the policy nor the type of what is refused is told as well.
+    grades = [part(2, 1, 0), part(6, 9999, kind=VariantType.EMPTY)]
+    send(lobby, result(s3=grades, s13=grades, s23=grades, s33=grades, s2=[part(1, 8)]))
+    assert lobby.database.statistics.of(kept) == {**before, (2, 1): 8}
+    [record] = caplog.records
+    [event] = caught(caplog, "statistics.grades_from_client")
+    assert record.levelno == logging.WARNING
+    assert event.who == lobby.host.caller.who
+    assert dict(event.fields) == {"count": 8, "statistic": 3, "part": 2}
+
+
+@pytest.mark.parametrize("statistic", [3, 13, 23, 33])
+def test_each_statistic_of_the_grades_is_refused(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture, statistic: int
+) -> None:
+    send(lobby, result(**{f"s{statistic}": [part(1, 1)]}))
+    assert lobby.database.statistics.of(lobby.host.principal) == {}
+    assert len(caught(caplog, "statistics.grades_from_client")) == 1
 
 
 @pytest.mark.parametrize(
@@ -167,7 +243,7 @@ def test_an_enormous_result_is_not_stored(
     kept_: bool,
 ) -> None:
     many = [part(which % 256, 5) for which in range(parts)]
-    send(lobby, result(**{f"s{number + 2}": many for number in range(statistics)}))
+    send(lobby, result(**{f"s{number + 100}": many for number in range(statistics)}))
     stored = lobby.database.statistics.of(lobby.host.principal)
     assert len(stored) == (statistics * parts if kept_ else 0)
     warned = caught(caplog, "statistics.result_too_long")
@@ -275,8 +351,25 @@ def test_a_negative_experience_is_not_added(
         (2, 1): 0xFFFF_FFFF,
         (2, 2): 9,
     }
-    [event] = caught(caplog, "statistics.negative_experience")
-    assert dict(event.fields) == {"count": 1, "part": which, "value": value}
+    [event] = caught(caplog, "statistics.negative_increment")
+    assert dict(event.fields) == {"count": 1, "statistic": 1, "part": which, "value": value}
+
+
+def test_a_negative_number_of_matches_is_not_added(
+    lobby: Lobby, kept: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    week = [part(1, 8), part(2, -1, 0), part(3, 1, 0)]
+    send(lobby, result(s2=week, s32=week))
+    assert lobby.database.statistics.of(kept) == {
+        (1, 1): 1000,
+        (2, 1): 8,
+        (2, 2): 9,
+        (2, 3): 1,
+        (32, 1): 8,
+        (32, 3): 1,
+    }
+    [event] = caught(caplog, "statistics.negative_increment")
+    assert dict(event.fields) == {"count": 2, "statistic": 2, "part": 2, "value": -1}
 
 
 def test_the_highest_experience_that_is_added(
@@ -431,7 +524,7 @@ def test_what_finds_no_place_is_told_and_the_rest_stored(
     fill(lobby, kept)
     caplog.set_level(logging.INFO, "acb")
     caplog.clear()
-    send(lobby, result(s1=[part(1, 250, 0)], s3=[part(1, 5), part(2, 6), part(3, 7)]))
+    send(lobby, result(s1=[part(1, 250, 0)], s5=[part(1, 5), part(2, 6), part(3, 7)]))
     [stored] = caught(caplog, "statistics.stored")
     assert dict(stored.fields) == {"statistics": 2, "parts": 2, "experience": 250, "total": 1250}
     stats = [SpStatistic(property_id=n) for n in (1, 2, 3)]
@@ -490,13 +583,13 @@ def test_a_call_of_which_nothing_is_stored_is_not_logged_as_stored(
     lobby: Lobby, kept: int, caplog: pytest.LogCaptureFixture
 ) -> None:
     fill(lobby, kept)
-    lobby.database.statistics.record(kept, {(3, 1): 1})
+    lobby.database.statistics.record(kept, {(5, 1): 1})
     lobby.database.statistics.record_single_player(
         kept, 119, [SinglePlayerValue(249, 0, "", 0.0, 0, 0)]
     )
     caplog.set_level(logging.INFO, "acb")
     caplog.clear()
-    send(lobby, result(s3=[part(2, 6)]))
+    send(lobby, result(s5=[part(2, 6)]))
     report = WritePlayerStats(board_id=99, stats=[SpStatistic(property_id=1)])
     lobby.host.ask(report, WritePlayerStatsReply)
     assert [event.name for event in caught(caplog)] == ["statistics.no_place"] * 2
@@ -508,7 +601,7 @@ def test_what_finds_no_place_does_not_fill_the_log(
     fill(lobby, kept)
     fill(lobby, lobby.guest.principal)
     caplog.clear()
-    request = result(s3=[part(1, 5), part(2, 6)])
+    request = result(s5=[part(1, 5), part(2, 6)])
     for _ in range(9):
         send(lobby, request)
     lobby.guest.ask(request, SendPlayerStatsReply)  # at another address

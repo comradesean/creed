@@ -37,11 +37,15 @@ from acb.services.stored_players import (
     is_stored_player,
 )
 from acb.storage import Database, SinglePlayerValue, StorageError
-from acb.storage.statistics import MOST_STATISTICS
+from acb.storage.statistics import MOST_STATISTICS, is_added
 
 _log = EventLog("statistics")
 
 _NEGATIVE = 0x8000_0000  # the top bit of a value
+
+# The templar grades of version 1.05: free for all, co-op, team and all modes. The game only reads
+# them. That a client cannot set them is our own rule: they are the server's to calculate.
+_GRADES = frozenset({3, 13, 23, 33})
 
 # As in the Go server. The game asks for one player, three statistics and 27 parts.
 _MOST_PLAYERS = 64
@@ -270,23 +274,37 @@ def _values(sent: list[SubmittedStatistic], caller: Caller) -> dict[tuple[int, i
     """What can be stored of a result, by statistic and part. The last of two equal parts counts:
     the client appends to its list, and nobody found where it empties it."""
     values = {}
-    unknown, unexpected, negative = [], [], []
+    grades, unknown, unexpected, negative = [], [], [], []
     for each in sent:
         for part in each.parts:
+            if each.statistic in _GRADES:
+                grades.append((each.statistic, part.part))
+                continue
             # Only an INT32 is known to be sent. A 0 for another would erase a total.
             if part.value.type_tag != VariantType.INT32:
                 unknown.append((each.statistic, part.part, part.value.type_tag))
                 continue
-            if part.write_policy != write_policy(each.statistic):
+            if part.write_policy != write_policy(each.statistic, part.part):
                 unexpected.append((each.statistic, part.part, part.write_policy))
             # Its other members are leftovers of the game's memory.
             value = part.value.int32 & 0xFFFF_FFFF
-            if each.statistic == EXPERIENCE and value >= _NEGATIVE:
+            if is_added(each.statistic, part.part) and value >= _NEGATIVE:
                 # Added as it is, it would put the player at the maximum for good.
-                negative.append((part.part, part.value.int32))
+                negative.append((each.statistic, part.part, part.value.int32))
                 continue
             values[each.statistic, part.part] = value
     # One event for each call, however many parts it has.
+    if grades:
+        statistic, number = grades[0]
+        _log.warning(
+            "statistics.grades_from_client",
+            "sent {count} values of templar grades, which only the server calculates, so they are "
+            "not stored; the first is part {part} of statistic {statistic}",
+            who=caller.who,
+            count=len(grades),
+            statistic=statistic,
+            part=number,
+        )
     if unknown:
         statistic, number, kind = unknown[0]
         _log.warning(
@@ -312,13 +330,14 @@ def _values(sent: list[SubmittedStatistic], caller: Caller) -> dict[tuple[int, i
             policy=policy,
         )
     if negative:
-        number, lost = negative[0]
+        statistic, number, lost = negative[0]
         _log.warning(
-            "statistics.negative_experience",
-            "sent {count} negative values of experience, which are not added; the first is part "
-            "{part}, with {value}",
+            "statistics.negative_increment",
+            "sent {count} negative values to add to what is stored, which are not added; the first "
+            "is part {part} of statistic {statistic}, with {value}",
             who=caller.who,
             count=len(negative),
+            statistic=statistic,
             part=number,
             value=lost,
         )
