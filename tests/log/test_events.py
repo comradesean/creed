@@ -31,6 +31,7 @@ NO_PRINCIPALS = """
     call_ms_half call_ms_longest calls calls_failed calls_refused code connections
     datagrams_dropped loop_late_ms most_players_online players_online requests_refused_busy
     sessions web_failed web_requests
+    all_modes co_op free_for_all monday team templar_update
     connection_id console_levels count credential_edits cross_mode database ended expected
     experience fields file file_levels found fragment_pace_ms friends given_up granted_privileges
     command field folder has_quit

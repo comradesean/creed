@@ -12,9 +12,11 @@ from acb.messages.game_profile import ACPLAssassin, GetACPLAssassins, GetACPLAss
 from acb.messages.privileges import PrivilegeKey
 from acb.prudp import FRAGMENT_SIZE
 from acb.rmc import ReplyEnvelope
+from acb.services.grade_updates import WeeklyTime
 from acb.services.project_legacy import ProjectLegacy
 
 _TRUST = ("off", "log", "enforce")
+_NEW_WEEK = WeeklyTime(0, 0, 0)  # when the game begins its own
 #: Such as "UP0001-BLUS30537_00".
 _TITLE = re.compile(r"[A-Z0-9]{6}-[A-Z0-9]{9}_[A-Z0-9]{2}")
 _TYPE_NAMES = {str: "text", int: "a whole number", bool: "true or false"}
@@ -56,6 +58,8 @@ class Config:
     #: The service IDs of the game, one of which a PSN ticket must be for.
     titles: tuple[str, ...] = ("UP0001-BLUS30537_00",)
     fragment_pace_ms: int = 2
+    #: When the templar grades of the finished week are made, in UTC.
+    templar_update: WeeklyTime = _NEW_WEEK
     #: `rpcs3.peer_port_remap` in the file: corrects the addresses that other players are given.
     peer_port_remap: bool = False
     starting_xp: int = 1000
@@ -258,6 +262,14 @@ def _log_settings(table: _Table) -> LogSettings:
     )
 
 
+def _weekly_time(table: _Table, key: str, default: WeeklyTime) -> WeeklyTime:
+    text = table.take(key, str(default))
+    try:
+        return WeeklyTime.parse(text)
+    except ValueError as error:
+        raise ConfigError(f"{table.name}.{key} {error}") from None
+
+
 def _project_legacy(table: _Table) -> ProjectLegacy:
     usual = ProjectLegacy()
     return ProjectLegacy(
@@ -296,6 +308,7 @@ def _config(content: dict[str, Any], folder: Path) -> Config:
         ticket_trust=server.take("ticket_trust", usual.ticket_trust),
         titles=server.texts("titles", usual.titles),
         fragment_pace_ms=server.take("fragment_pace_ms", usual.fragment_pace_ms),
+        templar_update=_weekly_time(server, "templar_update", usual.templar_update),
         peer_port_remap=rpcs3.take("peer_port_remap", usual.peer_port_remap),
         starting_xp=game.take("starting_xp", usual.starting_xp),
         cross_mode=game.take("cross_mode_matchmaking", usual.cross_mode),

@@ -17,6 +17,7 @@ from acb.services.challenges import ChallengesService, MatchReportsService
 from acb.services.contacts import ContactsService
 from acb.services.dispatcher import CallRefused, Dispatcher, Outcome, Service, handles
 from acb.services.game_session import GameSessionService
+from acb.services.grade_updates import GradeUpdates
 from acb.services.last_builds import LastBuilds
 from acb.services.later import Later, WorkThread
 from acb.services.leaderboards import LeaderboardsService
@@ -35,6 +36,7 @@ __all__ = [
     "CallRefused",
     "Caller",
     "Dispatcher",
+    "GradeUpdates",
     "Later",
     "Outcome",
     "SecureServer",

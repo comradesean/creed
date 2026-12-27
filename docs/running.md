@@ -112,6 +112,7 @@ has run, there is a new database, and the import stops.
 | `ticket_trust` | Who may come in under which name. See [below](#let-only-real-players-in) |
 | `peer_port_remap` | `true` if your players use RPCS3, `false` for real consoles |
 | `traffic_log` | Leave it at `false`. Its file holds passwords |
+| `templar_update` | When the weekly templar grades of version 1.05 are made, in UTC. The default fits the game best |
 | `credential_edits` | Leave it at `false`, at least until `ticket_trust` is `enforce` |
 
 The server reads its settings only at the start. So after each change save the file, [stop](#stop) the server, do

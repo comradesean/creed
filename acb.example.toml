@@ -55,6 +55,19 @@ ticket_trust = "log"
 titles = ["UP0001-BLUS30537_00"]
 # Milliseconds between the fragments of a long reply, 1 to 20.
 fragment_pace_ms = 2
+# When the server makes the new templar grades, the weekly ranking of version 1.05. Version 1.0
+# has none. Write a day of the week in English and a time from 00:00 to 23:59, such as
+# "wednesday 12:30". The time is UTC, which can differ from the clock on your wall by hours.
+#
+# At this time the week that is over is counted, from Monday 00:00 to the next Monday 00:00. Until
+# then everybody keeps the grade of the week before. What is played meanwhile counts for the new
+# week. With "sunday 23:00" the week that ends an hour later is not over yet, so it waits for
+# the next Sunday. If the server was off at this time, it makes the grades at its next start.
+#
+# This moves only the work of the server, and not the week of the game. By the clock of PSN or
+# RPCN, the game itself begins its new week on Monday at 00:00, and until 01:00 it says that the
+# grades are being updated. No setting can change that, so the default fits it best.
+templar_update = "monday 00:00"
 
 [rpcs3]
 # RPCS3 says port 3658 and listens on 3659. true corrects what other players are

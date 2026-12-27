@@ -9,6 +9,7 @@ import pytest
 
 from acb.config import Config, ConfigError, load_config
 from acb.log import AREAS, OFF, Levels, LogSettings
+from acb.services.grade_updates import WeeklyTime
 from acb.services.project_legacy import ProjectLegacy
 
 ROOT = Path(__file__).parents[1]
@@ -64,6 +65,7 @@ def test_the_defaults() -> None:
         ticket_trust="log",
         titles=("UP0001-BLUS30537_00",),
         fragment_pace_ms=2,
+        templar_update=WeeklyTime(0, 0, 0),
         peer_port_remap=False,
         starting_xp=1000,
         cross_mode=False,
@@ -119,6 +121,7 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         ticket_trust = "enforce"
         titles = ["XX0000-TEST00000_00", "XX0000-TEST00000_01"]
         fragment_pace_ms = 20
+        templar_update = "Sunday 23:05"
         [rpcs3]
         peer_port_remap = true
         [game]
@@ -164,6 +167,7 @@ def test_every_setting_is_read(tmp_path: Path) -> None:
         ticket_trust="enforce",
         titles=("XX0000-TEST00000_00", "XX0000-TEST00000_01"),
         fragment_pace_ms=20,
+        templar_update=WeeklyTime(6, 23, 5),
         peer_port_remap=True,
         starting_xp=0,
         cross_mode=True,
@@ -282,6 +286,9 @@ def test_config_built_in_code_may_use_free_ports() -> None:
         ("[server]\ntitles = ['UP0001-BLUS30537_00 ']\n", "server.titles"),
         ("[server]\nfragment_pace_ms = 0\n", "server.fragment_pace_ms"),
         ("[server]\nfragment_pace_ms = 21\n", "server.fragment_pace_ms"),
+        ("[server]\ntemplar_update = 0\n", "server.templar_update"),
+        ("[server]\ntemplar_update = ''\n", "server.templar_update must be a day"),
+        ("[server]\ntemplar_update = 'monday'\n", 'such as "monday 00:00", not "monday"'),
     ],
 )
 def test_a_mistake_names_the_setting(tmp_path: Path, text: str, names: str) -> None:

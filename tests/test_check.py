@@ -378,6 +378,13 @@ def test_the_command_fails_only_for_what_stops_the_server(
 
 
 @pytest.mark.parametrize("command", ["check", "serve"])
+def test_a_wrong_time_for_the_templar_grades(tmp_path: Path, command: str) -> None:
+    arguments = write(tmp_path, "[server]\ntemplar_update = 'monday 24:00'\n")
+    with pytest.raises(SystemExit, match=r'error: .*server\.templar_update .*"monday 00:00"'):
+        main([command, *arguments[1:]])
+
+
+@pytest.mark.parametrize("command", ["check", "serve"])
 def test_settings_that_cannot_be_read(tmp_path: Path, command: str) -> None:
     arguments = write(tmp_path, "[server]\nport = 1\n")
     with pytest.raises(SystemExit, match=r"error: .*acb\.toml.*server\.port"):

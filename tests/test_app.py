@@ -17,6 +17,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager, closing
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -43,7 +44,7 @@ from acb.app import App
 from acb.builds import GameBuild, v1_00, v1_05
 from acb.capture import Direction, Replay, read_capture
 from acb.config import Config
-from acb.game import Matchmaking, OnlinePlayer, OverlayTokens
+from acb.game import Matchmaking, OnlinePlayer, OverlayTokens, TemplarRules
 from acb.log import STATUS_FILE, Levels, LogSettings, Who, label, stop_logging
 from acb.log.writer import FileSink, Writer
 from acb.messages import Url
@@ -109,7 +110,7 @@ from acb.prudp import (
 )
 from acb.prudp import Login as Ticket
 from acb.rmc import ErrorEnvelope, Reply, ReplyEnvelope, Request, RequestEnvelope, decode_envelope
-from acb.services import Caller, Dispatcher, StorageFailures
+from acb.services import Caller, Dispatcher, GradeUpdates, StorageFailures
 from acb.sim import scenario
 from acb.sim.client import Refused, SimulatedClient
 from acb.sim.link import LossyLink
@@ -121,6 +122,7 @@ from acb.storage import (
     OwnedReward,
     Players,
     StorageError,
+    TemplarWeeks,
     hash_password,
 )
 from acb.web import HttpListener, Response, Route, WebRequest
@@ -599,6 +601,59 @@ def test_a_resent_result_is_added_once(config: Config) -> None:
     run(test)
 
 
+def test_the_templar_grades_of_missed_weeks_are_made_at_the_start(config: Config) -> None:
+    assert config.data
+    today = datetime.now(UTC).date()
+    monday = today - timedelta(today.weekday() + 21)
+    with closing(Database(config.data / "acb.sqlite")) as database:
+        database.templar_weeks(TemplarRules()).begin(monday)
+
+    def seen(folder: Path) -> list[str]:
+        known = ("server.started", "grades.updated")
+        return [each["event"] for each in entries(folder) if each["event"] in known]
+
+    async def test() -> None:
+        async with App(config) as server:
+            assert seen(server.run_folder) == ["grades.updated"] * 2 + ["server.started"]
+        async with App(config) as server:
+            assert seen(server.run_folder) == ["server.started"]
+
+    run(test)
+
+
+def test_templar_grades_that_cannot_be_made_stop_the_start(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(self: TemplarWeeks) -> None:
+        raise StorageError("disk is full")
+
+    async def test() -> None:
+        with pytest.raises(StartError, match=r"^server\.data: .*disk is full"):
+            await App(config).__aenter__()
+
+    monkeypatch.setattr(TemplarWeeks, "last_turned", fail)
+    run(test)
+
+
+def test_the_passes_look_after_the_templar_grades(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def test() -> None:
+        async with App(config):
+            while len(times) < 2:
+                await asyncio.sleep(0.01)
+
+    def tick(self: GradeUpdates, now: float) -> None:
+        times.append(now)
+        raise RuntimeError(SECRET)
+
+    times: list[float] = []
+    monkeypatch.setattr(GradeUpdates, "tick", tick)
+    before = time.monotonic()
+    run(test)
+    assert before <= times[0] < times[1] <= time.monotonic()
+
+
 def test_a_database_in_memory_is_gone_after_the_run(config: Config, tmp_path: Path) -> None:
     async def test() -> None:
         for _ in range(2):
@@ -1001,6 +1056,7 @@ def test_the_start_tells_the_settings(config: Config, tmp_path: Path) -> None:
                 "traffic_log": False,
                 "ticket_trust": "off",
                 "credential_edits": False,
+                "templar_update": "monday 00:00",
             }
             assert {name: started[name] for name in expected} == expected
             assert started["python"].startswith("3.")

@@ -712,6 +712,9 @@ The server stores it, all of one call or nothing:
   writer). Then the match counts for the week that it comes in, and the score of that week stays.
 - **Making the grades of a week** writes parts 1 to 8 of statistics 3, 13, 23 and 33, and sets the counts to 0
   for who has not played since. A result of that week which comes later changes neither. All of this is our own rule.
+  It happens once a week, at the time in UTC that `server.templar_update` sets: Monday at 00:00 by default, as soon as
+  the week is over. The weeks that ended while the server was off are made up for at its next start, in order. A
+  database that has never had grades made catches nothing up.
 - **The templar grades are not taken from a client**: statistics 3, 13, 23 and 33 are left out and logged. No
   version sends them by itself. This is our own rule.
 - **Everything else replaces** what is stored. The game sends totals: it adds the match to what

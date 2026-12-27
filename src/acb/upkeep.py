@@ -9,7 +9,7 @@ from acb.log import log_counts
 from acb.numbers import Known, Numbers, Seen
 from acb.ports import GamePort, logged_errors
 from acb.prudp import Budget
-from acb.services import Dispatcher, StorageFailures
+from acb.services import Dispatcher, GradeUpdates, StorageFailures
 from acb.status_file import StatusRounds
 from acb.web import HttpListener, OverlayEvents
 
@@ -36,12 +36,14 @@ class Upkeep:
         budget: Budget,
         failures: StorageFailures,
         overlay_events: OverlayEvents,
+        grades: GradeUpdates,
         numbers: Numbers,
         rounds: StatusRounds,
     ) -> None:
         self._budget = budget
         self._failures = failures
         self._overlay_events = overlay_events
+        self._grades = grades
         self._numbers = numbers
         self._rounds = rounds
 
@@ -98,6 +100,8 @@ class Upkeep:
             self._dispatcher.tick(time.monotonic())
         with logged_errors("counting the requests of overlays"):
             self._overlay_events.tick(time.monotonic())
+        with logged_errors("updating the templar grades"):
+            self._grades.tick(time.monotonic())
         with logged_errors("collecting the live numbers"):
             self._rounds.tick(time.monotonic())
 

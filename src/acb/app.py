@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AsyncExitStack, contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
 from types import TracebackType
@@ -18,13 +18,20 @@ from acb.config import Config
 from acb.formats.catalog import Catalog
 from acb.formats.news_file import NewsFile
 from acb.formats.npticket import TicketChecker, Trust
-from acb.game import Matchmaking, OverlayTokens
+from acb.game import Matchmaking, OverlayTokens, TemplarRules
 from acb.log import EventLog, clean_up, start_logging, stop_logging
 from acb.numbers import Known, Numbers
 from acb.own_command import own_command
 from acb.ports import GamePort, PortCalls
 from acb.prudp import Address, Budget, TicketOffice, Transport, UdpPort
-from acb.services import Dispatcher, SecureServer, StorageFailures, WorkThread, game_services
+from acb.services import (
+    Dispatcher,
+    GradeUpdates,
+    SecureServer,
+    StorageFailures,
+    WorkThread,
+    game_services,
+)
 from acb.services.authentication import TRACKING_PRINCIPAL
 from acb.startup import (
     StartError,
@@ -94,6 +101,7 @@ class App:
     _budget: Budget
     _database: Database
     _players_at_start: int
+    _grades: GradeUpdates
     _numbers: Numbers
     _upkeep: Upkeep
     _on_loop: OnLoop
@@ -155,6 +163,7 @@ class App:
             ticket_trust=config.ticket_trust,
             titles=config.titles,
             fragment_pace_ms=config.fragment_pace_ms,
+            templar_update=str(config.templar_update),
             peer_port_remap=config.peer_port_remap,
             starting_xp=config.starting_xp,
             cross_mode=config.cross_mode,
@@ -256,6 +265,12 @@ class App:
             parts.callback(self._database.close)
             self._players_at_start = self._database.players.count()
             self._database.accounts.count()  # the first time takes longest, so before anybody plays
+            self._grades = GradeUpdates(
+                self._database.templar_weeks(TemplarRules()),
+                self._config.templar_update,
+                lambda: datetime.now(UTC),
+            )
+            self._grades.catch_up()  # also before anybody plays, as several weeks take a while
         except StorageError as error:
             raise StartError(f"server.data: {error}") from error
 
@@ -263,7 +278,12 @@ class App:
         self._numbers = Numbers(time.monotonic)
         rounds = StatusRounds(self._numbers, StatusFile(self.run_folder))
         self._upkeep = Upkeep(
-            self._budget, self._failures, self._overlay_events, self._numbers, rounds
+            self._budget,
+            self._failures,
+            self._overlay_events,
+            self._grades,
+            self._numbers,
+            rounds,
         )
         # After all that is counted has ended, and before the database is closed.
         parts.callback(self._upkeep.close_rounds)
