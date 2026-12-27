@@ -27,7 +27,9 @@ def sent(figures: dict[Figure, int], score: int, mode: int, day: date) -> dict[F
 
 
 def test_every_version_has_its_behaviour() -> None:
-    assert [behaviour_of(build).looking.query_mode for build in ALL_BUILDS] == [1, 3]
+    """By name, so that the versions in another order do not get each other's."""
+    modes = {build.name: behaviour_of(build).looking.query_mode for build in ALL_BUILDS}
+    assert modes == {"1.0": 1, "1.05": 3}
 
 
 def test_the_twelve_statistics_in_the_order_of_the_game() -> None:

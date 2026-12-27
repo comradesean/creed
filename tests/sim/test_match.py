@@ -391,8 +391,11 @@ def test_both_versions_under_loss(invented: Config, monkeypatch: pytest.MonkeyPa
                 )
                 for number, (build, mode) in enumerate(itertools.product(ALL_BUILDS, (2, 3, 4)))
             ]
-            both = play_both(address(server), links(6), print, mode=5, names=names_of(6))
-            await asyncio.gather(*matches, both)
+            both = [
+                play_both(address(server), links(number), print, mode=mode, names=names_of(number))
+                for number, mode in ((6, 5), (7, 13))  # 13 is free for all
+            ]
+            await asyncio.gather(*matches, *both)
             assert list(server.matchmaking.sessions) == []
 
     run(test)
@@ -487,6 +490,11 @@ def test_a_simulation_of_both_versions(monkeypatch: pytest.MonkeyPatch) -> None:
     lines: list[str] = []
     run(lambda: simulate(None, 0.0, 1, lines.append, both=True))
     assert lines[-2] == "simulated: 1.0 and 1.05 have matches apart and share the progress"
+
+
+def test_a_simulation_of_both_versions_takes_no_single_one() -> None:
+    with pytest.raises(ValueError, match="none to choose"):
+        run(lambda: simulate(None, 0.0, 1, print, build=v1_05.BUILD, both=True))
 
 
 @pytest.mark.parametrize("other", [("--server", "127.0.0.1"), ("--overlay",)])

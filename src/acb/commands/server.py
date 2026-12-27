@@ -134,7 +134,7 @@ class Simulate(Command):
             print,
             players=arguments.players,
             overlay=arguments.overlay,
-            build=ALL_BUILDS[0] if both else _BUILDS[arguments.game],
+            build=None if both else _BUILDS[arguments.game],
             both=both,
         )
         try:

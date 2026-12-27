@@ -507,14 +507,15 @@ async def simulate(
     *,
     players: int = 1,
     overlay: bool = False,
-    build: GameBuild = USUAL_BUILD,
+    build: GameBuild | None = None,
     both: bool = False,
 ) -> None:
     """One player on the way to the menu, two who share a match, or one who buys something in the
-    `overlay`, all with the version `build`, or players of `both` versions at once. The network is
-    bad: for each datagram that is lost, half of one is swapped and a quarter of one doubled.
-    Without a `server` it starts one of its own, which leaves nothing behind. For the overlay and
-    for both versions it always does, and the overlay's has invented files."""
+    `overlay`, all with the version `build`, else the usual one, or players of `both` versions at
+    once, without a `build`. The network is bad: for each datagram that is lost, half of one is
+    swapped and a quarter of one doubled. Without a `server` it starts one of its own, which leaves
+    nothing behind. For the overlay and for both versions it always does, and the overlay's has
+    invented files."""
     # They are made from the parts above.
     from acb.sim.match import play_both, play_match
     from acb.sim.overlay import make_invented_files, open_overlay
@@ -523,6 +524,9 @@ async def simulate(
         raise ValueError("the overlay needs a server of its own and one player")
     if both and (server or overlay):
         raise ValueError("both versions need a server of their own, without the overlay")
+    if both and build:
+        raise ValueError("both versions are played, so there is none to choose")
+    build = build or USUAL_BUILD
 
     def link(number: int) -> LossyLink:
         return LossyLink(loss, duplicate=loss / 4, reorder=loss / 2, seed=number)

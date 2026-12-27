@@ -12,10 +12,12 @@ import pytest
 from psn_tickets import psn_key, write_keys
 
 from acb.__main__ import main
+from acb.builds.all import ALL_BUILDS
 from acb.check import check
 from acb.config import Config
 from acb.formats.catalog import load_catalog
 from acb.prudp import UdpPort
+from acb.sim.invented import make_settings
 from acb.storage import Database
 
 ASSETS = Path(__file__).parents[1] / "runtime" / "assets"
@@ -93,10 +95,8 @@ TREES = {"1.0": "gamesettings_C50049_D50041_S6155", "1.05": "gamesettings_C60257
 
 
 def make_tree(assets: Path, build: str) -> Path:
-    tree = assets / "gamesettings" / TREES[build]
-    tree.mkdir(parents=True)
-    (tree / "globalparams.xml").write_text("<invented/>", encoding="utf-8")
-    return tree
+    make_settings(assets, [each for each in ALL_BUILDS if each.name == build])
+    return assets / "gamesettings" / TREES[build]
 
 
 def test_without_any_settings_tree(config: Config, tmp_path: Path) -> None:
