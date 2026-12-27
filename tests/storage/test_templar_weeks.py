@@ -257,7 +257,25 @@ def test_a_result_of_no_near_week_is_stored_but_counts_for_none(world: World, da
     assert world.weeks.turn(FIRST) == {3: 0, 13: 0, 23: 0, 33: 0}
 
 
-def test_a_number_that_changes_within_the_week_is_that_week() -> None:
+@pytest.mark.parametrize("newest", [SECOND, THIRD])
+def test_a_result_of_no_near_week_does_not_spoil_a_near_one(world: World, newest: date) -> None:
+    """The game would build its next best three on what it reads."""
+    world.play(world.one, newest, 50)
+    before = world.database.statistics.of(world.one)
+    now = noon(THIRD)
+    assert world.play(world.one, BEFORE, 900, now=now) is WeekOf.UNKNOWN
+    assert world.database.statistics.of(world.one) == before | {(1, 1): 200}
+
+
+def test_a_result_of_no_near_week_is_stored_over_an_old_one(world: World) -> None:
+    world.play(world.one, FIRST, 50)
+    world.play(world.one, BEFORE, 900, now=noon(THIRD))
+    assert world.parts(world.one, 2) == {1: 900, 2: 2, 3: 2}
+    assert world.parts(world.one, 4)[2] == 900
+
+
+@pytest.mark.parametrize("after", [150, 60])
+def test_a_number_that_changes_within_the_week_is_that_week(after: int) -> None:
     """2032 begins on a Thursday, and with it the game's week 2, after three days of week 1."""
     monday = date(2031, 12, 29)
     assert [game_week(monday + timedelta(day)) for day in (0, 3)] == [1, 2]
@@ -265,12 +283,41 @@ def test_a_number_that_changes_within_the_week_is_that_week() -> None:
         weeks = database.templar_weeks(TemplarRules())
         weeks.begin(monday - timedelta(7))
         player = database.players.principal_for("testplayer1")
-        for number, score in (1, 100), (2, 150):
+        for number, score in (1, 100), (2, after):
             values = {(4, 1): number, (4, 2): score, (32, 2): 1}
-            assert weeks.record(player, values, noon(monday + timedelta(4))).week is WeekOf.OPEN
+            recorded = weeks.record(player, values, noon(monday + timedelta(4)))
+            assert (recorded.week, recorded.values) == (WeekOf.OPEN, values)
+            database.statistics.record(player, recorded.values)
         weeks.turn(monday)
-        assert database.statistics.value_of(player, 33, 6) == 150
+        assert database.statistics.value_of(player, 33, 6) == max(100, after)
         assert database.statistics.value_of(player, 33, 7) == 2
+
+
+def test_the_score_of_a_week_never_goes_down(world: World) -> None:
+    world.play(world.one, FIRST, 500, 400)
+    world.play(world.one, FIRST, 30, group=12)
+    lower = {(1, 1): 100, (4, 1): game_week(FIRST), (4, 2): 500, (4, 3): 0, (4, 5): 70}
+    lower |= {(2, 1): 500, (2, 2): 1, (12, 1): 70, (32, 1): 570, (32, 2): 1}
+    assert world.store(world.one, lower, noon(FIRST)) is WeekOf.OPEN
+    # What the game reads has the higher of each group too, or it would go on from the lower.
+    best = world.parts(world.one, 4)
+    assert (best[2], best[3], best[5]) == (500, 400, 70)
+    assert [world.parts(world.one, each)[1] for each in (2, 12, 32)] == [900, 70, 970]
+    assert world.parts(world.one, 32)[2] == 3
+    rows = world.database._connection.execute(
+        "SELECT statistic, score FROM templar_weeks ORDER BY statistic"
+    )
+    assert rows.fetchall() == [(2, 900), (12, 70), (22, 0), (32, 970)]
+    world.weeks.turn(FIRST)
+    assert (world.scores()[0], world.scores(13)[0], world.scores(33)[0]) == (900, 70, 970)
+
+
+def test_a_late_match_without_improvement_leaves_the_scores(world: World) -> None:
+    world.play(world.one, FIRST, 500, 400)
+    late = {(2, 1): 500, (2, 2): 1, (2, 3): 0, (32, 1): 500, (32, 2): 1, (32, 3): 0}
+    assert world.store(world.one, late, noon(FIRST)) is WeekOf.OPEN
+    for statistic in 2, 32:
+        assert world.parts(world.one, statistic) == {1: 900, 2: 2, 3: 1}
 
 
 def test_a_negative_match_counts_as_0(world: World) -> None:

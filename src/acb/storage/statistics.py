@@ -19,14 +19,15 @@ HIGHEST_VALUE = 0xFFFF_FFFF
 
 # Version 1.05 has a score of the week for each of three groups of modes, and for all of them. Of
 # each it counts the matches in part 2, and in part 3 those that made the score better.
-_WEEKS = (2, 12, 22, 32)
-_MATCHES = (2, 3)
+WEEKS = FREE_FOR_ALL, CO_OP, TEAM, ALL_MODES = (2, 12, 22, 32)
+WEEK_COUNTS = (2, 3)
 
 _RECORD = """INSERT INTO statistics (principal, statistic, part, value, updated)
     VALUES (?, ?, ?, ?, ?)
     ON CONFLICT (principal, statistic, part) DO UPDATE SET
         value = {}, updated = excluded.updated"""
-_REPLACE = _RECORD.format("excluded.value")
+#: For a principal, a statistic, a part, a value and the time.
+REPLACE = _RECORD.format("excluded.value")
 _ADD = _RECORD.format(f"min(value + excluded.value, {HIGHEST_VALUE})")
 
 
@@ -36,7 +37,7 @@ def is_added(statistic: int, part: int) -> bool:
     So it is with experience, of which the game has no lifetime total, and with the matches of a
     week. Everything else it sends is a total: it adds the match to what the server told it.
     """
-    return statistic == _EXPERIENCE[0] or (statistic in _WEEKS and part in _MATCHES)
+    return statistic == _EXPERIENCE[0] or (statistic in WEEKS and part in WEEK_COUNTS)
 
 
 @dataclass(frozen=True)
@@ -81,7 +82,7 @@ class Statistics:
             for (statistic, part), value in values.items():
                 if (statistic, part) not in left_out:
                     self._connection.execute(
-                        _ADD if is_added(statistic, part) else _REPLACE,
+                        _ADD if is_added(statistic, part) else REPLACE,
                         (principal, statistic, part, value, now),
                     )
         return left_out

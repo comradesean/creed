@@ -707,9 +707,14 @@ The server stores it, all of one call or nothing:
 - **These counts are of one week.** Part 1 of statistic 4 is the number that the game gives the week. The first
   result of a newer week makes the counts begin with it, and a result of an older one then changes nothing in
   statistics 2, 4, 12, 22 and 32. What each player did in a week is also kept apart, for the templar grades, if
-  the number is that of this week or the last one, in UTC. A result with another number is stored and logged.
+  the number is that of this week or the last one, in UTC. A result with another number is logged. It is
+  stored, but for these five statistics if the player has a week that is this one or the last.
   After a match that is none of the best three of the week, 1.05 leaves statistic 4 out (branch at `0x273510` in the
   writer). Then the match counts for the week that it comes in, and the score of that week stays.
+  Within a week no group's score goes down: a lower one that comes late replaces neither it nor its best matches.
+  In some years two neighbouring weeks have the same number, a mistake of the game's own function: first those
+  of 2029-12-31 and 2030-01-07. The game then does not begin its best three again, so they count in both
+  weeks, and a result of the first that comes in the second counts for the second.
 - **Making the grades of a week** writes parts 1 to 8 of statistics 3, 13, 23 and 33, and sets the counts to 0
   for who has not played since. A result of that week which comes later changes neither. All of this is our own rule.
   It happens once a week, at the time in UTC that `server.templar_update` sets: Monday at 00:00 by default, as soon as
