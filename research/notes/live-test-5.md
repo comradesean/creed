@@ -1,6 +1,6 @@
 # Live test 5: version 1.05 and the templar grades
 
-**Not run yet.** [Live test 1](live-test-1.md) must have passed. Setting up RPCS3 is explained there and only named here.
+**Run on 2026-12-27:** see [Results](#results). The text above them is the guide as it was before. [Live test 1](live-test-1.md) must have passed. Setting up RPCS3 is explained there and only named here.
 
 **Do not start your real server from this folder until this test is over and you have a backup.** Your real server is the
 one that you start with `serve` and without `--config`. The version in this folder changes the database with all your

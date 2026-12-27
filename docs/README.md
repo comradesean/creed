@@ -1,6 +1,7 @@
-# Assassin's Creed Brotherhood server documentation
+# The Creed Reborn: documentation
 
-Everything needed to rebuild this server from scratch, without reading the code.
+Everything needed to rebuild this server for the multiplayer of Assassin's Creed Brotherhood from scratch, without
+reading the code. To play or to host, begin with the [README](../README.md).
 
 The target is the PlayStation 3 release, `BLUS30537`, game versions 1.0 and 1.05, running under RPCS3. The
 backend it expects is Ubisoft's Quazal Rendez-Vous middleware. Where the PC release differs, that is
@@ -19,11 +20,13 @@ called out.
 | [`matchmaking.md`](matchmaking.md) | What the *client* does around `SearchSessions`: how it picks a mode, how it widens a search that finds nothing, and what it does with a session that comes back |
 | [`leaderboards.md`](leaderboards.md) | PROGRESSION → RANKED LEADERBOARDS: the three `HermesPlayerStats` reads behind it, their request and reply layouts, what this server serves, and what is still unknown |
 | [`templar-grades.md`](templar-grades.md) | The weekly grades of version 1.05: what the game does, what players reported, our own rules, and what is not known |
+| [`development.md`](development.md) | For work on the server: the tests, the layout of the code, the tools |
 | [`adding-a-handler.md`](adding-a-handler.md) | Turning a documented protocol above into a working handler in this server |
 | [`uplay.md`](uplay.md) | The rewards economy: the browser overlay's REST API and the game's RMC view of it |
 | [`uplay-package.md`](uplay-package.md) | How to make the files that the overlay downloads, and every edit made to its package |
 | [`accounts.md`](accounts.md) | Registration, password storage, the unit ledger progress hangs off, and how a player is identified: the Uplay session token, the RPCN ticket signature, and what each of them does and does not prove |
 | [`running.md`](running.md) | For the owner of the server on Windows: set it up, open its ports, start and stop it, see how it is doing, back it up, update it, and what no limit can prevent |
+| [`commands.md`](commands.md) | Every command of `python -m acb`, with the guide to each |
 | [`players-and-accounts.md`](players-and-accounts.md) | For the owner of the server: list the players, set a password, release a PSN account, give extras, units and rewards, and move everybody over from the Go server |
 | [`game-data.md`](game-data.md) | The settings archive: container, compression, XML, and the class schema |
 | [`facebook.md`](facebook.md) | The Project Legacy link: what protocol `0x79` must return, what each value grants, and why title update 01.01 is what makes it reachable |
@@ -49,11 +52,9 @@ rather than reading order — reach for them when a question is about what the *
 | [`discfeu-map.md`](discfeu-map.md) | The four Flash pages that ship on the disc, including the link app that registration and sign-in run in |
 | [`uplay-live-read.md`](uplay-live-read.md) | Reading the overlay's boot state at runtime, when static analysis has run out |
 
-> **The built overlay package is on its own branch, not on `master`.** `python -m acb overlay build` makes the same
-> one. `runtime/assets/uplay/content/` is
-> gitignored here because those files are Ubisoft's. `git checkout uplay-package` has them, one
-> commit per edit, with checksums in each commit message. See
-> [uplay-package.md](uplay-package.md#where-the-built-package-lives).
+> **The built overlay package is not in this repository,** and `runtime/assets/uplay/content/` is ignored by git, because
+> those files are Ubisoft's. `python -m acb overlay build` makes the package from the original files:
+> [uplay-package.md](uplay-package.md#making-the-folder).
 
 Machine-readable companions:
 
@@ -103,10 +104,10 @@ the Python server in `src/acb` replaces. That one answers the same calls. With i
 multiplayer menu ([live test 1](../research/notes/live-test-1.md)), kept its progress over a restart, drew the ranked
 boards ([live test 3](../research/notes/live-test-3.md), parts 1 to 3) and used the Uplay overlay
 ([live test 4](../research/notes/live-test-4.md), all but part 5 and signing in to an account that is there). **All of that
-was version 1.0.** Matches were only tried with simulated players and recorded calls:
-[live test 2](../research/notes/live-test-2.md) was not run. **Version 1.05 was only tried with simulated players too.**
-[Live test 5](../research/notes/live-test-5.md) is the guide for the real one. Where the two servers differ, the
-paragraph says so.
+was version 1.0.** Version 1.05 was tried on 2026-12-27 ([live test 5](../research/notes/live-test-5.md#results)): it
+reached the menu with the experience of 1.0, drew a ranked board, the templar grades and their boards (made from
+invented results), and Play Now opened a lobby. **Matches were only tried with simulated players and recorded calls**, in both versions:
+[live test 2](../research/notes/live-test-2.md) was not run. Where the two servers differ, the paragraph says so.
 
 **A player can register an account, sign in, log in, host a session, play, leave and log out.** That
 path works end to end with the Go server.
@@ -119,7 +120,7 @@ created, joined by their host, updated and abandoned.
 FRIENDS filters, including the ME jump, ranked from the statistics players actually submit. That was with
 the Go server. With the Python server version 1.0 drew the ranked ones on 2026-12-26. The
 templar grade pyramid of 1.05 beside them makes no call of its own, but it needs the grades that the server sends with
-the other statistics. The Python server makes them each week, and no game has shown them yet:
+the other statistics. The Python server makes them each week, and the real 1.05 showed them on 2026-12-27:
 [templar-grades.md](templar-grades.md). For the boards see
 [leaderboards.md](leaderboards.md), which is worth reading before touching that code: the client
 validates nothing it is sent and stops dead rather than complaining when an assumption fails.
@@ -131,8 +132,8 @@ Everything earned hangs off the account rather than the console, so it survives 
 login. See [accounts.md](accounts.md).
 
 **The Uplay overlay works** with the Go server. With the Python server the real overlay opened and showed its menu
-on 2026-12-25. Its text is clean once [two settings of RPCS3](uplay.md#garbled-text-in-rpcs3) are on. That server also
-sells rewards and saves the profile, which was shown with simulated requests only.
+on 2026-12-25. Its text is clean once [two settings of RPCS3](uplay.md#garbled-text-in-rpcs3) are on. On 2026-12-26 it
+also bought a reward, which the game then had, saved the profile and made an account.
 With the Go server the real overlay has used the store, the unit ledger and its history, the profile and account
 pages, the notification settings, the account strip. The package it runs is rebuilt from the 2024
 sunset build with the pieces that repackaging deleted put back; see

@@ -1,7 +1,7 @@
 # The settings of 1.05
 
-**Open:** the Python server serves version 1.05, with the first of the two archives below, but the real game with
-version 1.05 has not been tried with it: [live test 5](../../research/notes/live-test-5.md) is the guide. The Go server
+**Open:** the Python server serves version 1.05, with the first of the two archives below, and the real game with
+version 1.05 has used it up to the lobby: [live test 5](../../research/notes/live-test-5.md#results). The Go server
 served both, and the real game has used the first. A client that asks for the second is refused, and the log says so as
 `settings.archive_missing`. A match of 1.05, an invitation and its match report need two consoles, and have no guide yet.
 

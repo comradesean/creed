@@ -21,7 +21,8 @@ better, what works differently and what is missing. It was not tried yet on Linu
 ## Where to type the commands
 
 All commands go into a **PowerShell** window, a window in which you type what Windows should do, and they need the
-**folder of the server**, the one with `README.md` and `acb.example.toml` in it.
+**folder of the server**, the one with `README.md` and `acb.example.toml` in it. If you do not have it yet, the
+[quick start](../README.md#quick-start) gets it from `https://github.com/comradesean/creed`.
 
 1. Open that folder in the Explorer.
 2. Click into the address line at the top, type `powershell` and press Enter.
@@ -30,9 +31,14 @@ A window opens, and the line in it ends with the name of the folder and `>`. Typ
 Enter.
 
 - **`The module '.venv' could not be loaded`** means that the window is in another folder. Do 1 and 2 again. If the
-  folder is right, the server is not installed yet. The first two commands under "Start it" in the
-  [README](../README.md#start-it) install it. They need Python 3.12 or newer and the internet. Then go on with
-  [Before the first start](#before-the-first-start) here.
+  folder is right, the server is not installed yet. These two commands install it. They need Python 3.12 or newer and
+  the internet. Then go on with [Before the first start](#before-the-first-start) here.
+
+  ```powershell
+  py -m venv .venv
+  .venv\Scripts\python -m pip install -e .
+  ```
+
 - **`No module named acb`** means that `.venv\Scripts\` is missing before `python`. Commands that the server names in its
   texts can be typed as they are.
 

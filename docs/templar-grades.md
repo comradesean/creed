@@ -8,8 +8,10 @@ server has to make it, and this tells by which rules. What comes from where is k
 - [Our own rules](#our-own-rules), where neither says anything.
 - [What is not known](#what-is-not-known).
 
-**No real game has shown a grade made by this server yet.** All of it was tried with simulated players only.
-[Live test 5](../research/notes/live-test-5.md) is the guide for a try with the real one.
+**The real 1.05 has shown grades made by this server**, on 2026-12-27 with one player: all four grades and their scores in
+the pyramid, and the four boards, WORLDWIDE and ME. [Live test 5](../research/notes/live-test-5.md#results) has the
+results, and what was not looked at. The grades were made from invented results of a week, as real matches need two
+consoles.
 
 Addresses are runtime addresses of the multiplayer program of 01.05, `mp_scimitar_fin.elf` with the MD5 `45da115c…`.
 The menus were read from an installation of the European edition, BLES00909. That the American one has the same is assumed.
@@ -149,4 +151,4 @@ then count as late. Only a [backup](running.md#back-up) undoes that. Once the cl
 - What part 8 is for.
 - Whether the grade had an effect on who was put together in ranked matches. The first wiki says so.
 - How the original answered the grade boards for players without a grade.
-- Whether the real game draws all of this from our server.
+- What the real game draws on a grade board that is empty, and under FRIENDS. The rest it drew, see above.

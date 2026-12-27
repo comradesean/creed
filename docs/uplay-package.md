@@ -92,10 +92,11 @@ avatar. A package without them is complete too, but only [the older scripts](#on
 
 The server has it in `data/content/Packages/1.0.1/`, where the command puts it. It is not in git there, because the
 package is Ubisoft's and is re-downloadable from their content host. What `master` carries is this
-document and the code that makes the package, and nothing of Ubisoft's.
+document and the code that makes the package, and nothing of the package itself.
 
 The packages that were built for the Go server are on a branch of their own, `uplay-package`, in the folder
-`assets/uplay/content/Packages/1.0.1/`.
+`assets/uplay/content/Packages/1.0.1/`. **That branch is not published:** it exists only in the owner's copy of the
+repository. The commands above make the files without it.
 
 **The branch is orphaned.** It shares no history with `master` — it is six commits, each holding
 nothing but `Main.pkz.cpf` and `Main.pkg`. One commit per stage, with its checksums in the commit message:

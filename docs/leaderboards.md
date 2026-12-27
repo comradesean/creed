@@ -519,8 +519,8 @@ ranked part of every board. What this server does differently here:
 - A player without a grade has no row of their own, and after the ME button gets the named row of zeros below the
   last player, as on the other boards.
 
-Ranked by any other part, which the game never asks for, these statistics behave like all others. No game has drawn
-these boards with grades in them yet.
+Ranked by any other part, which the game never asks for, these statistics behave like all others. The real 1.05 drew
+these boards with grades in them on 2026-12-27, WORLDWIDE and ME. FRIENDS was not tried on them.
 
 ## What this server does
 
@@ -591,7 +591,7 @@ Python server cannot: both consumers are established from the binary since.
    opened live all had rows).
 4. ~~Watch for `0x70` GetRankingMetasession when the pyramid is opened.~~ **Done, 2026-08-24**: it makes no call. It needs
    the grades of statistics 3, 13, 23 and 33, which the server makes now: see [templar-grades.md](templar-grades.md).
-   Whether the game draws them is for [live test 5](../research/notes/live-test-5.md).
+   The real 1.05 drew them on 2026-12-27: [live test 5](../research/notes/live-test-5.md#results).
 5. Whether the retail service carried each friend's **worldwide** rank on method 6 rather than a
    rank dense within the friend set is unobserved. Both satisfy the client, which sorts by the
    field and prints it, so this is a question about what a player saw in 2010, not correctness.
