@@ -21,6 +21,7 @@ from acb.game.sessions import (
     UnknownSession,
 )
 from acb.game.templar_grades import SHARES, Grade, ModeGroup, TemplarGrades, WeekResult
+from acb.game.templar_rules import TemplarRules
 
 __all__ = [
     "LONGEST_MESSAGE",
@@ -40,6 +41,7 @@ __all__ = [
     "SessionFull",
     "Sessions",
     "TemplarGrades",
+    "TemplarRules",
     "TooManyPlayers",
     "TooManyProperties",
     "UnknownSession",

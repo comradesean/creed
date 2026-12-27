@@ -2,7 +2,7 @@
 
 import os
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Self
@@ -36,6 +36,12 @@ class _Cursor(sqlite3.Cursor):
     def execute(self, sql: str, parameters: Any = (), /) -> Self:
         try:
             return super().execute(sql, parameters)
+        except sqlite3.Error as error:
+            raise _storage_error(error) from None
+
+    def executemany(self, sql: str, parameters: Any, /) -> Self:
+        try:
+            return super().executemany(sql, parameters)
         except sqlite3.Error as error:
             raise _storage_error(error) from None
 
@@ -82,15 +88,22 @@ class Connection:
         self._in_transaction = False
 
     def execute(self, sql: str, values: Sequence[_Value] = ()) -> sqlite3.Cursor:
+        return self._cursor().execute(sql, values)
+
+    def execute_many(self, sql: str, rows: Iterable[Sequence[_Value]]) -> None:
+        """The statement for each of the rows. To be called in a `transaction`, or some could be
+        kept without the others."""
+        self._cursor().executemany(sql, rows)
+
+    def _cursor(self) -> _Cursor:
         # For some errors, such as a full disk, SQLite ends the transaction by itself. Whoever
         # goes on after one would then write for good what belongs to the rest.
         if self._in_transaction and not self._sqlite.in_transaction:
             raise StorageError("the transaction has ended after an error")
         try:
-            cursor = self._sqlite.cursor(_Cursor)
+            return self._sqlite.cursor(_Cursor)
         except sqlite3.Error as error:  # it is closed
             raise _storage_error(error) from None
-        return cursor.execute(sql, values)
 
     @contextmanager
     def transaction(self) -> Iterator[None]:

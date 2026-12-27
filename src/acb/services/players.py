@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import ClassVar
 
+from acb.game import TemplarRules
 from acb.log import EventLog
 from acb.messages import Moment
 from acb.messages.common import VariantType
@@ -36,8 +37,9 @@ from acb.services.stored_players import (
     check_claim,
     is_stored_player,
 )
-from acb.storage import Database, SinglePlayerValue, StorageError
+from acb.storage import Database, SinglePlayerValue, StorageError, WeekOf
 from acb.storage.statistics import MOST_STATISTICS, is_added
+from acb.storage.templar_weeks import WEEK_NUMBER
 
 _log = EventLog("statistics")
 
@@ -76,6 +78,7 @@ class PlayersService(Service):
         self._database = database
         self._players = database.players
         self._statistics = database.statistics
+        self._weeks = database.templar_weeks(TemplarRules())
         self._no_place_events = NoPlaceEvents()
         self._lost_events = LostEvents("SendPlayerStats")
 
@@ -140,10 +143,30 @@ class PlayersService(Service):
 
     def _store_result(self, values: Mapping[tuple[int, int], int], caller: Caller) -> None:
         # One transaction, so that a result is stored exactly when the log says so.
+        now = datetime.fromtimestamp(time.time(), UTC)
+        number = values.get(WEEK_NUMBER, 0)
         with self._database.transaction():
+            recorded = self._weeks.record(caller.principal, values, now)
+            values = recorded.values
             left_out = self._statistics.record(caller.principal, values)
             total = self._statistics.value_of(caller.principal, EXPERIENCE, 1)
         self._no_place_events.tell("SendPlayerStats", caller, len(left_out), MOST_STATISTICS)
+        if recorded.week is WeekOf.UNKNOWN:
+            _log.warning(
+                "statistics.unknown_week",
+                "sent a result of week {week}, which is neither this week nor the last one, so it "
+                "does not count for a templar grade; the rest is stored",
+                who=caller.who,
+                week=number,
+            )
+        elif recorded.week is WeekOf.TURNED:
+            _log.info(
+                "statistics.late_week",
+                "sent a result of week {week} after its templar grades were made, so it does not "
+                "count for them; the rest is stored",
+                who=caller.who,
+                week=number,
+            )
         values = {key: value for key, value in values.items() if key not in left_out}
         if not values:
             return

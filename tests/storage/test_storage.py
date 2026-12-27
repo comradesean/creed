@@ -35,6 +35,8 @@ SCHEMA = {
     "challenge_scores": "ENTRY principal mission score friends submitted",
     "match_reports": "PRINCIPAL SESSION BEGIN end host has_quit unique_player_max game_mode "
     "platform score kill_number updated",
+    "templar_weeks": "PRINCIPAL MONDAY STATISTIC score sessions improved",
+    "templar_turns": "MONDAY turned",
 }
 
 
@@ -203,7 +205,7 @@ def test_schema_1_becomes_that_of_today_with_its_rows(tmp_path: Path) -> None:
         assert database.statistics.of(65536) == {(1, 1): 1250}
         assert database.players.principal_for("testplayer3") == 65538
     with closing(sqlite3.connect(path)) as raw:
-        assert raw.execute("PRAGMA user_version").fetchone() == (3,)
+        assert raw.execute("PRAGMA user_version").fetchone() == (4,)
         assert schema(raw) == SCHEMA
         assert indexes(raw) == INDEXES
 
@@ -253,11 +255,11 @@ def test_a_locked_file_gives_a_storage_error(tmp_path: Path) -> None:
 def test_a_file_of_a_newer_server_is_refused_and_left_alone(tmp_path: Path) -> None:
     path = tmp_path / "acb.sqlite"
     raw = sqlite3.connect(path)
-    raw.execute("PRAGMA user_version = 4")
+    raw.execute("PRAGMA user_version = 5")
     raw.close()
     before = path.read_bytes()
     for attempt in (Database, try_database):
-        with pytest.raises(StorageError, match=r"acb\.sqlite.*newer.*schema 4, this one knows 3"):
+        with pytest.raises(StorageError, match=r"acb\.sqlite.*newer.*schema 5, this one knows 4"):
             attempt(path)
     assert path.read_bytes() == before
     assert list(tmp_path.iterdir()) == [path]

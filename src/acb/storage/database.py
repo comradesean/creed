@@ -9,6 +9,7 @@ from acb.storage.leaderboards import Leaderboards
 from acb.storage.match_reports import MatchReports
 from acb.storage.players import FIRST_PRINCIPAL, Players
 from acb.storage.statistics import Statistics
+from acb.storage.templar_weeks import GradeRules, TemplarWeeks
 from acb.storage.units import Units
 
 # The statements that lead from one `user_version` to the next. A release is never
@@ -146,6 +147,24 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
         # everybody. Within an index equal keys are ordered by `entry`.
         "CREATE INDEX challenge_scores_player ON challenge_scores (principal, mission)",
     ),
+    (
+        # What a player did in one week of version 1.05, by the statistic that the game counts it
+        # in. `monday` is the day it began on, as 2026-12-28, so that a text sorts like the days.
+        """CREATE TABLE templar_weeks (
+            principal INTEGER NOT NULL REFERENCES players(principal) ON DELETE CASCADE,
+            monday TEXT NOT NULL,
+            statistic INTEGER NOT NULL,
+            score INTEGER NOT NULL,
+            sessions INTEGER NOT NULL,
+            improved INTEGER NOT NULL,
+            PRIMARY KEY (principal, monday, statistic)
+        ) WITHOUT ROWID""",
+        # The weeks after which the templar grades were made, and when.
+        """CREATE TABLE templar_turns (
+            monday TEXT PRIMARY KEY NOT NULL,
+            turned INTEGER NOT NULL
+        ) WITHOUT ROWID""",
+    ),
 )
 
 # How every SQLite file begins, and where its `user_version` is (sqlite.org/fileformat2.html).
@@ -215,6 +234,10 @@ class Database:
     def _version(self) -> int:
         (version,) = self._connection.execute("PRAGMA user_version").fetchone()
         return int(version)
+
+    def templar_weeks(self, rules: GradeRules) -> TemplarWeeks:
+        """The weeks of version 1.05, with the game's rules, which the storage does not know."""
+        return TemplarWeeks(self._connection, rules)
 
     def transaction(self) -> AbstractContextManager[None]:
         """All that the repositories write inside is kept, or none of it.

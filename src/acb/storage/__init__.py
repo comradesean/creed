@@ -25,6 +25,7 @@ from acb.storage.match_reports import MatchReport, MatchReports
 from acb.storage.passwords import hash_password, password_matches, record_of_nobody
 from acb.storage.players import FIRST_PRINCIPAL, Players
 from acb.storage.statistics import SinglePlayerValue, Statistics
+from acb.storage.templar_weeks import GradeRules, RecordedWeek, TemplarWeeks, WeekOf
 from acb.storage.units import LedgerEntry, OwnedReward, Purchase, Units
 
 __all__ = [
@@ -35,6 +36,7 @@ __all__ = [
     "ChallengeRank",
     "Database",
     "EmailTaken",
+    "GradeRules",
     "Leaderboards",
     "LedgerEntry",
     "MatchReport",
@@ -44,11 +46,14 @@ __all__ = [
     "OwnedReward",
     "Players",
     "Purchase",
+    "RecordedWeek",
     "SinglePlayerValue",
     "Standing",
     "Statistics",
     "StorageError",
+    "TemplarWeeks",
     "Units",
+    "WeekOf",
     "board_columns",
     "email_problems",
     "hash_password",

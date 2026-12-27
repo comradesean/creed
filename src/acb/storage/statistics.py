@@ -14,7 +14,8 @@ MOST_STATISTICS = 5_000
 
 # Statistic 1 is experience, and its part 1 the figure the levels are counted from.
 _EXPERIENCE = (1, 1)
-_HIGHEST = 0xFFFF_FFFF  # what the 32 bits of a value hold
+#: What the 32 bits of a value hold.
+HIGHEST_VALUE = 0xFFFF_FFFF
 
 # Version 1.05 has a score of the week for each of three groups of modes, and for all of them. Of
 # each it counts the matches in part 2, and in part 3 those that made the score better.
@@ -26,7 +27,7 @@ _RECORD = """INSERT INTO statistics (principal, statistic, part, value, updated)
     ON CONFLICT (principal, statistic, part) DO UPDATE SET
         value = {}, updated = excluded.updated"""
 _REPLACE = _RECORD.format("excluded.value")
-_ADD = _RECORD.format(f"min(value + excluded.value, {_HIGHEST})")
+_ADD = _RECORD.format(f"min(value + excluded.value, {HIGHEST_VALUE})")
 
 
 def is_added(statistic: int, part: int) -> bool:
@@ -70,6 +71,8 @@ class Statistics:
 
         Returns those that are not kept, as the player has `MOST_STATISTICS`: the last of the new
         ones. What the player has already is always kept.
+
+        What a result says of a week goes through `TemplarWeeks.record` first.
         """
         now = int(time.time())
         with self._connection.transaction():

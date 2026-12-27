@@ -704,6 +704,12 @@ The server stores it, all of one call or nothing:
   which only version 1.05 sends. Part 2 is always 1, and part 3 is 1 if the match made the score of the
   week better, else 0 (writer `0x2733bc` of 1.05). Both come with write policy 0, as experience does. That 0
   means "add" is inferred. Part 1, the score, is a total.
+- **These counts are of one week.** Part 1 of statistic 4 is the number that the game gives the week. The first
+  result of a newer week makes the counts begin with it, and a result of an older one then changes nothing in
+  statistics 2, 4, 12, 22 and 32. What each player did in a week is also kept apart, for the templar grades, if
+  the number is that of this week or the last one, in UTC. A result with another number is stored and logged.
+- **Making the grades of a week** writes parts 1 to 8 of statistics 3, 13, 23 and 33, and sets the counts to 0
+  for who has not played since. A result of that week which comes later changes neither. All of this is our own rule.
 - **The templar grades are not taken from a client**: statistics 3, 13, 23 and 33 are left out and logged. No
   version sends them by itself. This is our own rule.
 - **Everything else replaces** what is stored. The game sends totals: it adds the match to what

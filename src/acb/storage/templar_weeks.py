@@ -1,0 +1,256 @@
+"""The weeks of version 1.05: what each player did in one, and the templar grades at its end.
+
+A week is named by its Monday, in UTC. The scores and counts of one are kept apart from the
+statistics that the game reads, as the first results of a new week can come before the old one is
+turned, and the last ones of the old week after that.
+"""
+
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from enum import Enum, auto
+from typing import Protocol
+
+from acb.storage.connection import Connection
+from acb.storage.statistics import HIGHEST_VALUE, is_added
+
+# The number of the week and then the best three matches of free for all, co-op and team.
+_BEST_MATCHES = 4
+#: The statistic and the part with the number of the week.
+WEEK_NUMBER = (_BEST_MATCHES, 1)
+
+# The statistic of the week by that of the grade, and the parts of statistic 4 that make its score.
+_GROUPS = {3: (2, (2, 3, 4)), 13: (12, (5, 6, 7)), 23: (22, (8, 9, 10))}
+_ALL_MODES = (33, 32)
+_WEEKS = {**{grade: week for grade, (week, _) in _GROUPS.items()}, _ALL_MODES[0]: _ALL_MODES[1]}
+_OF_A_WEEK = {_BEST_MATCHES, *_WEEKS.values()}
+
+_SESSIONS, _IMPROVED = 2, 3  # parts of a week's statistic
+_SCORE = 6  # the part of a grade's statistic
+_NO_GRADE = dict.fromkeys(range(1, 9), 0)
+
+_NEGATIVE = 0x8000_0000  # the top bit of a value
+_WEEK = timedelta(days=7)
+
+_COUNTS = (
+    f"statistic IN ({', '.join(map(str, _WEEKS.values()))}) AND part IN ({_SESSIONS}, {_IMPROVED})"
+)
+
+_RECORD = f"""INSERT INTO templar_weeks (principal, monday, statistic, score, sessions, improved)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (principal, monday, statistic) DO UPDATE SET
+        score = excluded.score,
+        sessions = min(sessions + excluded.sessions, {HIGHEST_VALUE}),
+        improved = min(improved + excluded.improved, {HIGHEST_VALUE})"""
+
+_WRITE_GRADE = """INSERT INTO statistics (principal, statistic, part, value, updated)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (principal, statistic, part) DO UPDATE SET
+        value = excluded.value, updated = excluded.updated"""
+
+
+class GradeRules(Protocol):
+    """The rules of the game, which the storage does not know: `acb.game.TemplarRules`."""
+
+    def week_number(self, day: date) -> int:
+        """The number that the game gives the week of this day."""
+
+    def turn(
+        self,
+        scores: Mapping[int, Mapping[int, int]],
+        week: Mapping[int, Mapping[int, tuple[int, int, int]]],
+    ) -> Mapping[int, Mapping[int, Mapping[int, int]]]:
+        """The new parts by grade statistic and principal, of those who have a grade.
+
+        `scores` are the old ones by grade statistic and principal. `week` has the score, the
+        sessions and those that improved it, by week statistic and principal.
+        """
+
+
+class WeekOf(Enum):
+    """What the week of a result is."""
+
+    NONE = auto()  # it names none
+    OPEN = auto()  # not turned yet, so the result counts for it
+    TURNED = auto()  # too late to count
+    UNKNOWN = auto()  # neither this week nor the last one
+
+
+@dataclass(frozen=True)
+class RecordedWeek:
+    week: WeekOf
+    #: What of the result belongs in the statistics that the game reads.
+    values: Mapping[tuple[int, int], int]
+
+
+class TemplarWeeks:
+    def __init__(self, connection: Connection, rules: GradeRules) -> None:
+        self._connection = connection
+        self._rules = rules
+
+    def record(
+        self, principal: int, values: Mapping[tuple[int, int], int], now: datetime
+    ) -> RecordedWeek:
+        """Keeps what a result says of its week. To be called in the transaction that then stores
+        the returned values with `Statistics.record`.
+
+        The statistics hold one week of each player, the newest. The first result of a newer one
+        sets their counts to 0, so that they begin with it. Of a result of an older week they get
+        nothing that belongs to a week, and if that week is turned, no counts in any case.
+        """
+        number = values.get(WEEK_NUMBER)
+        if number is None:
+            return RecordedWeek(WeekOf.NONE, values)
+        monday = self._monday(number, now)
+        if monday is None:
+            return RecordedWeek(WeekOf.UNKNOWN, values)
+        with self._connection.transaction():
+            newest = self._newest(principal)
+            if newest is not None and newest > monday:
+                kept = {key: each for key, each in values.items() if key[0] not in _OF_A_WEEK}
+            else:
+                kept = dict(values)
+            last = self.last_turned()
+            if last is not None and monday <= last:
+                kept = {key: each for key, each in kept.items() if not _is_count(*key)}
+                return RecordedWeek(WeekOf.TURNED, kept)
+            if newest is None or newest < monday:
+                self._connection.execute(
+                    f"UPDATE statistics SET value = 0 WHERE principal = ? AND {_COUNTS}",
+                    (principal,),
+                )
+            for statistic, score in _scores(values).items():
+                sessions = values.get((statistic, _SESSIONS), 0)
+                improved = values.get((statistic, _IMPROVED), 0)
+                self._connection.execute(
+                    _RECORD, (principal, monday.isoformat(), statistic, score, sessions, improved)
+                )
+        return RecordedWeek(WeekOf.OPEN, kept)
+
+    def last_turned(self) -> date | None:
+        """The Monday of the last week that was turned, or `None` before `begin`."""
+        [(monday,)] = self._connection.execute("SELECT max(monday) FROM templar_turns").fetchall()
+        return None if monday is None else date.fromisoformat(monday)
+
+    def begin(self, monday: date) -> None:
+        """Takes the week as turned without making grades, in a database that has no turn yet."""
+        _check_monday(monday)
+        with self._connection.transaction():
+            if self.last_turned() is not None:
+                raise ValueError("there is a turn already")
+            self._mark(monday, int(time.time()))
+
+    def turn(self, monday: date) -> dict[int, int] | None:
+        """Makes the grades after the week that began on `monday`, all of it or nothing.
+
+        They are parts 1 to 8 of statistics 3, 13, 23 and 33. Who had a grade and has none now gets
+        zeros there. The counts of the week begin again at 0, but for those who have played in a
+        newer one.
+
+        Returns how many players have a grade, by statistic, or `None` if the week was turned
+        before: then nothing is done. Each week has to be turned, in order, after a `begin`.
+        """
+        _check_monday(monday)
+        now = int(time.time())
+        with self._connection.transaction():
+            last = self.last_turned()
+            if last is None:
+                raise ValueError("no week is taken as turned yet")
+            if monday <= last:
+                return None
+            if monday != last + _WEEK:
+                raise ValueError(f"the week of {last + _WEEK} has to be turned before {monday}")
+            scores = self._scores()
+            grades = self._rules.turn(scores, self._week(monday))
+            rows = []
+            for statistic in _WEEKS:
+                new = grades.get(statistic, {})
+                gone = dict.fromkeys(scores[statistic].keys() - new.keys(), _NO_GRADE)
+                rows += [
+                    (principal, statistic, part, value, now)
+                    for principal, parts in (*new.items(), *gone.items())
+                    for part, value in parts.items()
+                ]
+            rows.sort()  # as the table is, which makes it faster
+            self._connection.execute_many(_WRITE_GRADE, rows)
+            self._connection.execute(
+                f"UPDATE statistics SET value = 0 WHERE {_COUNTS} AND value <> 0"
+                " AND principal NOT IN (SELECT principal FROM templar_weeks WHERE monday > ?)",
+                (monday.isoformat(),),
+            )
+            self._mark(monday, now)
+        return {statistic: len(grades.get(statistic, {})) for statistic in _WEEKS}
+
+    def _mark(self, monday: date, now: int) -> None:
+        self._connection.execute(
+            "INSERT INTO templar_turns (monday, turned) VALUES (?, ?)", (monday.isoformat(), now)
+        )
+        self._connection.execute(
+            "DELETE FROM templar_weeks WHERE monday < ?", (monday.isoformat(),)
+        )
+
+    def _monday(self, number: int, now: datetime) -> date | None:
+        """The week that the game gives this number: this one or the last. The number can change
+        within a week, so each of its days is asked."""
+        today = now.astimezone(UTC).date()
+        this = today - timedelta(today.weekday())
+        for monday in this, this - _WEEK:
+            if any(self._rules.week_number(monday + timedelta(day)) == number for day in range(7)):
+                return monday
+        return None
+
+    def _newest(self, principal: int) -> date | None:
+        [(monday,)] = self._connection.execute(
+            "SELECT max(monday) FROM templar_weeks WHERE principal = ?", (principal,)
+        ).fetchall()
+        return None if monday is None else date.fromisoformat(monday)
+
+    def _scores(self) -> dict[int, dict[int, int]]:
+        """Those above 0 that the last turn wrote, by grade statistic and principal."""
+        found: dict[int, dict[int, int]] = {statistic: {} for statistic in _WEEKS}
+        for statistic, scores in found.items():
+            # CROSS: from the players to their scores. The other way it goes through everything.
+            scores.update(
+                self._connection.execute(
+                    "SELECT principal, value FROM players CROSS JOIN statistics USING (principal)"
+                    " WHERE statistic = ? AND part = ? AND value > 0",
+                    (statistic, _SCORE),
+                )
+            )
+        return found
+
+    def _week(self, monday: date) -> dict[int, dict[int, tuple[int, int, int]]]:
+        found: dict[int, dict[int, tuple[int, int, int]]] = {
+            statistic: {} for statistic in _WEEKS.values()
+        }
+        for statistic, principal, *result in self._connection.execute(
+            "SELECT statistic, principal, score, sessions, improved FROM templar_weeks"
+            " WHERE monday = ?",
+            (monday.isoformat(),),
+        ):
+            score, sessions, improved = result
+            found[statistic][principal] = (score, sessions, improved)
+        return found
+
+
+def _scores(values: Mapping[tuple[int, int], int]) -> dict[int, int]:
+    """The score of each week statistic: what the game's own page adds up for its forecast."""
+
+    def match(part: int) -> int:
+        # No match of the game has a negative score here, as the best three begin at 0. As an
+        # unsigned number it would lead every pyramid.
+        value = values.get((_BEST_MATCHES, part), 0)
+        return value if value < _NEGATIVE else 0
+
+    scores = {week: sum(map(match, parts)) for week, parts in _GROUPS.values()}
+    return scores | {_ALL_MODES[1]: sum(scores.values())}
+
+
+def _is_count(statistic: int, part: int) -> bool:
+    return statistic in _OF_A_WEEK and is_added(statistic, part)
+
+
+def _check_monday(day: date) -> None:
+    if day.weekday() != 0:
+        raise ValueError(f"{day} is no Monday")

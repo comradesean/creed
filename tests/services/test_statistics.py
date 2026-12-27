@@ -6,12 +6,14 @@ import sqlite3
 import time
 from collections.abc import Iterator
 from contextlib import closing
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
 from consoles import Lobby
 from server_log import caught
 
+from acb.game import TemplarRules
 from acb.log import Who
 from acb.messages.common import StatValue, VariantType
 from acb.messages.player_stats import (
@@ -169,7 +171,16 @@ def result_of_1_05(score: int, improved: int) -> SendPlayerStats:
     )
 
 
-def test_the_matches_of_1_05_are_counted(lobby: Lobby, caplog: pytest.LogCaptureFixture) -> None:
+def set_day(monkeypatch: pytest.MonkeyPatch, day: int) -> None:
+    """Noon of this day of August 2026, UTC. Week 35 is from the 24th, a Monday, to the 30th."""
+    now = datetime(2026, 8, day, 12, tzinfo=UTC).timestamp()
+    monkeypatch.setattr(time, "time", lambda: now)
+
+
+def test_the_matches_of_1_05_are_counted(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_day(monkeypatch, 26)
     for score, improved in (500, 1), (700, 1), (700, 0):
         send(lobby, result_of_1_05(score, improved))
     assert not caplog.records
@@ -185,6 +196,41 @@ def test_the_matches_of_1_05_are_counted(lobby: Lobby, caplog: pytest.LogCapture
         (4, 2): 700,
         **{(4, which): 0 for which in range(3, 11)},
     }
+
+
+def test_the_game_reads_the_grade_that_its_matches_made(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caplog.set_level(logging.INFO, "acb")
+    set_day(monkeypatch, 26)
+    weeks = lobby.database.templar_weeks(TemplarRules())
+    weeks.begin(date(2026, 8, 17))
+    send(lobby, result_of_1_05(500, 1))
+    weeks.turn(date(2026, 8, 24))
+    query = StatQuery(statistic=33, parts=list(range(1, 9)))
+    [player] = lobby.host.ask(ReadPlayerStats(queries=[query]), ReadPlayerStatsReply).containers
+    assert [each.value.int32 for each in player.statistics[0].parts] == [1, 1, 1, 1, 1, 500, 1, 1]
+    assert not caught(caplog, "statistics.late_week")
+
+    send(lobby, result_of_1_05(700, 1))
+    [event] = caught(caplog, "statistics.late_week")
+    assert event.who == lobby.host.caller.who
+    assert dict(event.fields) == {"week": 35}
+    assert not [record for record in caplog.records if record.levelno > logging.INFO]
+    stored = lobby.database.statistics.of(lobby.host.principal)
+    assert (stored[1, 1], stored[4, 2], stored[2, 2], stored[33, 6]) == (500, 700, 0, 500)
+
+
+def test_a_result_of_no_near_week_is_reported_and_stored(
+    lobby: Lobby, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_day(monkeypatch, 23)
+    send(lobby, result_of_1_05(500, 1))
+    [record] = caplog.records
+    [event] = caught(caplog, "statistics.unknown_week")
+    assert record.levelno == logging.WARNING
+    assert dict(event.fields) == {"week": 35}
+    assert lobby.database.statistics.of(lobby.host.principal)[2, 1] == 500
 
 
 def test_the_captured_result_of_1_0_is_stored_as_it_came(
