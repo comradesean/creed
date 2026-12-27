@@ -8,8 +8,8 @@ called INVENTED_01 and so on. The player gets some of this week too, for the for
 pyramid page. research/notes/live-test-5.md has the figures that the game should then show.
 
 **It is for a test only, as nothing takes the results out again.** So it wants a folder made for
-that, with a file called `THIS-IS-A-TEST` in it, and changes only `data/acb.sqlite` in there. The
-server of that folder must not run.
+that, with a file called `THIS-IS-A-TEST` in it, and changes only `data/acb.sqlite` in there. It
+refuses while the server of that folder runs.
 """
 
 import sys
@@ -20,6 +20,7 @@ from pathlib import Path
 
 from acb.game import ModeGroup, TemplarRules
 from acb.storage import Database, StorageError
+from acb.storage.connection import Connection
 
 MARKER = "THIS-IS-A-TEST"
 NAME = "INVENTED_{:02}"
@@ -82,6 +83,21 @@ def database_of(folder: Path) -> Path:
     return database
 
 
+def check_unused(database: Path) -> None:
+    """Raises `Refused` if another program has it open, such as a server."""
+    with closing(Connection(str(database), create=False, wait=0)) as connection:
+        try:
+            # Only who is alone with a database can end its WAL mode, which `Database` begins again.
+            # What a killed server left in the WAL goes into the file before (sqlite.org/wal.html).
+            connection.execute("PRAGMA journal_mode = DELETE").fetchall()
+        except StorageError as error:
+            if "locked" not in str(error):
+                raise
+            raise Refused(
+                f"another program has it open: {database}. Stop the server of the test first"
+            ) from None
+
+
 class InventedWeek:
     """What is written, all of it or nothing."""
 
@@ -115,10 +131,14 @@ class InventedWeek:
             last_turned = self._weeks.last_turned()
             if last_turned is None:
                 self._weeks.begin(self._last_monday - _WEEK)
-            elif last_turned >= self._last_monday:
+            # At its first start, version 1.05 takes last week as turned without making grades.
+            elif last_turned >= self._last_monday and not self._weeks.begin_again(
+                self._last_monday - _WEEK
+            ):
                 raise Refused(
-                    "the grades after last week are made already, so its results would come too "
-                    "late. Begin again with a new copy"
+                    "the grades after last week are made already in this database, so its results "
+                    "would come too late. A new copy of the same data has them too. What helps is "
+                    "a backup from before they were made"
                 )
             for each, matches in invented:
                 self._record(players.principal_for(each), matches, last_week=True)
@@ -154,6 +174,7 @@ def main(arguments: Sequence[str]) -> None:
     folder, name = arguments
     try:
         path = database_of(Path(folder))
+        check_unused(path)
         with closing(Database(path)) as database:
             week = InventedWeek(database, datetime.now(UTC))
             number = week.write(name)

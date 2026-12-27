@@ -172,6 +172,20 @@ class TemplarWeeks:
                 raise ValueError("there is a turn already")
             self._mark(monday, int(time.time()))
 
+    def begin_again(self, monday: date) -> bool:
+        """Takes this week as the turned one in the place of the one that `begin` was given, which
+        only a test needs. Returns whether it did: not if there is no beginning yet, or if grades
+        were made since."""
+        _check_monday(monday)
+        with self._connection.transaction():
+            # `begin` leaves one row, each turn adds one, and none is ever removed.
+            [(turns,)] = self._connection.execute("SELECT count(*) FROM templar_turns").fetchall()
+            if turns != 1:
+                return False
+            self._connection.execute("DELETE FROM templar_turns")
+            self._mark(monday, int(time.time()))
+        return True
+
     def turn(self, monday: date) -> dict[int, int] | None:
         """Makes the grades after the week that began on `monday`, all of it or nothing.
 

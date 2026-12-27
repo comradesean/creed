@@ -1,5 +1,6 @@
 """The invented week of live test 5, on databases that are made here."""
 
+import shutil
 import subprocess
 import sys
 from contextlib import closing
@@ -125,20 +126,74 @@ def test_a_second_time_is_refused(folder: Path) -> None:
     assert "already" in _refusal(folder)
 
 
-def test_a_week_whose_grades_are_made_is_refused(folder: Path) -> None:
+def test_a_week_that_the_first_start_took_as_turned_is_opened_again(folder: Path) -> None:
+    """As after one start of the real server with version 1.05 and the usual weekly time."""
     with closing(Database(folder / "data" / "acb.sqlite")) as database:
         _turn(database, _SUNDAY, "monday 00:00")
-    assert "too late" in _refusal(folder)
+    assert _write(folder) == 24
+    with closing(Database(folder / "data" / "acb.sqlite")) as database:
+        _turn(database, _SUNDAY, "sunday 23:59")
+        assert (3, 6) not in _figures(database)
+        _turn(database, _SUNDAY + timedelta(minutes=10), "sunday 09:10")
+        assert _figures(database)[3, 6] == 10_800
+
+
+def test_a_week_whose_grades_are_made_is_refused(folder: Path) -> None:
+    with closing(Database(folder / "data" / "acb.sqlite")) as database:
+        _turn(database, _SUNDAY - timedelta(7), "monday 00:00")
+        _turn(database, _SUNDAY, "monday 00:00")
+        turned = database.templar_weeks(TemplarRules()).last_turned()
+    refusal = _refusal(folder)
+    assert "are made already" in refusal
+    assert "backup" in refusal
+    with closing(Database(folder / "data" / "acb.sqlite")) as database:
+        assert database.templar_weeks(TemplarRules()).last_turned() == turned
+        assert database.players.principal_of("INVENTED_01") is None
+
+
+def test_a_database_that_a_server_has_open_is_refused(folder: Path) -> None:
+    from invent_week import Refused, check_unused
+
+    path = folder / "data" / "acb.sqlite"
+    with closing(Database(path)), pytest.raises(Refused, match="has it open"):
+        check_unused(path)
+    check_unused(path)
+
+
+def test_the_copy_of_a_server_that_was_killed_is_complete(folder: Path, tmp_path: Path) -> None:
+    """What the server wrote last is only in the file beside the database then."""
+    path = folder / "data" / "acb.sqlite"
+    script = """
+import os, sys
+from pathlib import Path
+from acb.storage import Database
+database = Database(Path(sys.argv[1]))
+database.players.principal_for("testplayer2")
+os._exit(1)
+"""
+    subprocess.run([sys.executable, "-c", script, str(path)], timeout=60, check=False)
+    assert path.with_name("acb.sqlite-wal").stat().st_size
+    assert b"testplayer2" not in path.read_bytes()
+    copy = tmp_path / "copy"
+    shutil.copytree(folder / "data", copy / "data")
+    (copy / "THIS-IS-A-TEST").touch()
+    assert _run(str(copy), "testplayer2").returncode == 0
+    assert _write(folder, "testplayer2") == 24  # the first is as it was
+
+
+def _run(*arguments: str) -> subprocess.CompletedProcess[str]:
+    command = [sys.executable, str(_TOOL), *arguments]
+    return subprocess.run(command, capture_output=True, text=True, timeout=60, check=False)
 
 
 def test_the_command(folder: Path) -> None:
-    def run(*arguments: str) -> subprocess.CompletedProcess[str]:
-        command = [sys.executable, str(_TOOL), *arguments]
-        return subprocess.run(command, capture_output=True, text=True, timeout=60, check=False)
-
-    done = run(str(folder), "testplayer1")
+    with closing(Database(folder / "data" / "acb.sqlite")):  # as a server that runs has it
+        early = _run(str(folder), "testplayer1")
+    assert (early.returncode, early.stdout) == (1, "")
+    assert "has it open" in early.stderr
+    done = _run(str(folder), "testplayer1")
     assert (done.returncode, done.stderr) == (0, "")
     assert done.stdout.startswith("24 invented players and testplayer1 have results of last week")
-    again = run(str(folder), "testplayer1")
+    again = _run(str(folder), "testplayer1")
     assert (again.returncode, again.stdout) == (1, "")
     assert again.stderr.startswith("error: the invented players are there already")

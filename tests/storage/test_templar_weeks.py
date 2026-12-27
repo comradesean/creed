@@ -194,6 +194,19 @@ def test_the_weeks_have_one_beginning() -> None:
         assert weeks.last_turned() == FIRST
 
 
+def test_the_beginning_can_move_until_grades_are_made(world: World) -> None:
+    assert world.weeks.last_turned() == BEFORE
+    assert world.weeks.begin_again(FIRST)
+    assert world.weeks.last_turned() == FIRST
+    assert world.weeks.begin_again(BEFORE)
+    world.play(world.one, FIRST, 400)
+    assert world.weeks.turn(FIRST) == {3: 1, 13: 0, 23: 0, 33: 1}
+    assert not world.weeks.begin_again(BEFORE)
+    assert world.weeks.last_turned() == FIRST
+    with pytest.raises(ValueError, match="no Monday"):
+        world.weeks.begin_again(FIRST + timedelta(1))
+
+
 @pytest.mark.parametrize("statement", ["UPDATE OF value ON statistics", "INSERT ON templar_turns"])
 def test_an_error_half_way_leaves_the_old_grades(world: World, statement: str) -> None:
     """The first fails when a second player has got a new grade, the other at the end."""
