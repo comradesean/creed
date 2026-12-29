@@ -187,7 +187,7 @@ closes leaves a line with the reason, such as `closed, disconnected`, `closed, s
 restarted` or `closed, the server stopped`, that ends in `... given up, ... still waiting`. For
 `Tracking`, `silent` and `restarted` are normal at any time.
 
-About 3 seconds after a program ends, when you switch between the two or quit, a line may say `a reply
+About 20 seconds after a program ends, when you switch between the two or quit, a line may say `a reply
 was never acknowledged`, with packets given up: nobody was left to acknowledge it. That is normal.
 
 ### 7. Optional: the question about zeros
@@ -227,7 +227,7 @@ nothing found nothing.
   ```
 
 - No packet was given up during the download or at the menu: the closing lines of that time say
-  `0 given up`, and none says `a reply was never acknowledged`. About 3 seconds after a program ended (a
+  `0 given up`, and none says `a reply was never acknowledged`. About 20 seconds after a program ended (a
   switch or quitting) such a line does not count. This lists them:
 
   ```powershell

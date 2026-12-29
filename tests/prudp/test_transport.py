@@ -48,6 +48,7 @@ SESSION = 0x66
 
 #: What the client derives from the server's address, and offers in its CONNECT.
 SIGNATURE = 21031 << 16 | 0xC000020A
+GIVEN_UP = 22.0  # seconds, a little more than ten attempts take
 
 _ASK = Flag.RELIABLE | Flag.NEED_ACK
 
@@ -974,7 +975,7 @@ def test_an_ip_address_has_no_more_turns_for_having_more_ports(
         wait_for_reply(server, address)
     served: Counter[Address] = Counter()
     for _ in range(10):
-        server.now += 0.4
+        server.now += 4.0  # longer than any wait
         server.transport.tick(server.now)
         served.update(address for address, _, _ in server.link.sent)
         server.link.leave(server.now)
@@ -1183,7 +1184,7 @@ def test_a_packet_that_is_given_up_closes_its_connection(
     server.handler.reply = bytes(size)
     server.transport.receive(data(2), ADDRESS, server.now)
     server.link.leave(server.now)
-    server.tick_until(server.now + 6)
+    server.tick_until(server.now + GIVEN_UP)
     assert server.handler.reasons == ["a reply was never acknowledged"]
     assert server.link.dropped == [(ADDRESS, PLAYER)]
     [record] = caplog.records
@@ -1319,8 +1320,8 @@ def test_a_push_is_sent_again_until_acknowledged() -> None:
     server.transport.push(connection, b"call")
     server.link.leave(server.now)
     server.link.take()
-    for sequence in (2, 3):
-        server.now += 0.3
+    for sequence, wait in ((2, 0.3), (3, 0.6)):
+        server.now += wait
         server.transport.tick(server.now)
         server.link.leave(server.now)
         [again] = server.link.take()
@@ -1339,7 +1340,7 @@ def test_a_push_that_nobody_acknowledges_does_not_close_the_connection(
     caplog.clear()
     server.transport.push(connection, b"hunter2")
     server.link.leave(server.now)
-    server.tick_until(server.now + 6)
+    server.tick_until(server.now + GIVEN_UP)
     assert len(server.link.take()) == 1 + 10
     assert not server.handler.reasons
     [record] = caplog.records
@@ -1386,7 +1387,7 @@ def test_a_reply_that_nobody_acknowledges_still_closes_it(
     server.transport.push(connection, b"call")
     server.transport.receive(data(2), ADDRESS, server.now)
     server.link.leave(server.now)
-    server.tick_until(server.now + 6)
+    server.tick_until(server.now + GIVEN_UP)
     assert server.handler.reasons == ["a reply was never acknowledged"]
     [event] = caught(caplog, "connection.closed")
     assert counts(event) == (1, 20, 1, 0)
@@ -1425,7 +1426,7 @@ def test_at_most_16_pushes_wait() -> None:
     # They are forgotten in the end, and there is room again. The reply is acknowledged.
     server.give(ack(1))
     server.link.leave(server.now)
-    server.tick_until(server.now + 10)
+    server.tick_until(server.now + GIVEN_UP)
     assert server.transport.push(connection, b"call") is True
     assert not server.handler.reasons
 
@@ -1520,8 +1521,8 @@ def test_a_reply_that_comes_later_is_resent_like_any_other() -> None:
     [reply] = server.link.take()
     assert (reply.source, reply.dest, reply.session_id) == (SERVER, PLAYER, SESSION)
     assert (reply.sequence, unseal(reply)) == (1, b"later")
-    for sequence in (2, 3):
-        server.now += 0.3
+    for sequence, wait in ((2, 0.3), (3, 0.6)):
+        server.now += wait
         server.transport.tick(server.now)
         server.link.leave(server.now)
         [again] = server.link.take()
@@ -1542,7 +1543,7 @@ def test_a_long_reply_can_come_later() -> None:
 def test_a_reply_that_is_never_acknowledged_closes_the_connection() -> None:
     server = Server()
     server.transport.reply(server.connect(), b"later")
-    server.tick_until(server.now + 10)
+    server.tick_until(server.now + GIVEN_UP)
     assert server.handler.reasons == ["a reply was never acknowledged"]
 
 
@@ -1757,7 +1758,7 @@ def test_what_is_sent_again_and_given_up_is_followed(
     else:
         server.transport.receive(data(2), ADDRESS, server.now)
     server.link.leave(server.now)
-    server.tick_until(server.now + 6)
+    server.tick_until(server.now + GIVEN_UP)
     again = caught(caplog, "connection.resent")
     # A small packet gets a new number each time.
     assert [(event.fields["sequence"], event.fields["attempt"]) for event in again] == [

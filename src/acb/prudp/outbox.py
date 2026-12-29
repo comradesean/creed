@@ -11,7 +11,10 @@ from dataclasses import dataclass, field
 
 from acb.prudp.packet import FRAGMENT_SIZE
 
-_RESEND_AFTER = 0.3  # seconds; the client's own first wait is 0.25 (0x1422d7c)
+# Seconds; the client's own first wait is 0.25 (0x1422d7c). Each later one is longer by as much,
+# like the client's (0x146b3c0). So a packet is given up after 20 s: a console acknowledges
+# nothing while it loads, which took one 3.8 s.
+_RESEND_AFTER = 0.3
 _MAX_ATTEMPTS = 10
 _LAST_SEQUENCE = 0xFFFF
 # What a packet that waits takes in memory beside its bytes. Measured: 351 to 382 bytes, and about
@@ -133,7 +136,8 @@ class Outbox:
         late = [
             (packet.sent_at, packet)
             for packet in self._waiting
-            if packet.sent_at is not None and now >= packet.sent_at + _RESEND_AFTER
+            if packet.sent_at is not None
+            and now >= packet.sent_at + _RESEND_AFTER * (packet.attempts + 1)
         ]
         # The longest wait first, or the start of a long reply would take every pass.
         late.sort(key=lambda item: (item[1].optional, item[0]))

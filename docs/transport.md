@@ -444,8 +444,9 @@ the request; it does so only while the request itself is not acknowledged. The G
 
 Working parameters (`src/acb/prudp/outbox.py`, `src/acb/prudp/transport.py`):
 
-- Resend after **300 ms** without an acknowledgement
-- Give up after **10** attempts, which is stricter than the client's own 20. **The connection is then closed**, so
+- Resend after **300 ms** without an acknowledgement. Each later wait is 300 ms longer than the one before, as the
+  client's waits grow too
+- Give up after **10** attempts, which take 20 seconds. **The connection is then closed**, so
   that the client gives up too and signs in again. Only a call of the server's own is forgotten without that
 - Examine the queue every **100 ms**
 - Send at most **8** per pass and address, those of a long reply paced
@@ -465,6 +466,10 @@ are built at `0x1422788` and are per stream type:
 
 So our window of 8 is right. Our 300 ms resend is close enough to the client's own 250 ms seed, and
 our limit of 10 attempts is *stricter* than the client's 20 — which is a choice, not a mismatch.
+
+The waits have to grow, though. With 300 ms each time the server gave up after 3.3 seconds, and in live test 2 a
+console stood still for 3.8 seconds while the menu loaded. It acknowledged everything 0.4 seconds after its connection
+was closed.
 
 The maximum fragment size is **not** in the binary: the fragmenter `0x146d2a8` takes the chunk size
 from a virtual call at vtable offset 112 (`0x146d610`) that was not resolved, and neither `963` nor

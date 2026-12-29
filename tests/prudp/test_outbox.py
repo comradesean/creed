@@ -2,12 +2,14 @@
 
 import random
 import tracemalloc
+from itertools import pairwise
 
 import pytest
 
 from acb.prudp import FRAGMENT_SIZE, Outbox, Outgoing
 
-LATE = 0.3
+LATE = 0.3  # after the first time it was sent
+LATEST = 3.3  # after the tenth time it was sent again
 
 
 def leave(packets: list[Outgoing], now: float) -> None:
@@ -143,9 +145,9 @@ def test_a_lost_small_reply_is_due_with_a_new_number() -> None:
 def test_any_number_of_a_small_reply_acknowledges_it(sequence: int) -> None:
     outbox = Outbox()
     packets = outbox.queue(b"reply")
-    for now in (1.0, 2.0):
+    for now, wait in ((1.0, LATE), (2.0, 2 * LATE)):
         leave(packets, now)
-        packets, _ = outbox.due(now + LATE)
+        packets, _ = outbox.due(now + wait)
     assert packets[0].sequence == 3
     assert outbox.acknowledge(sequence, 0)
     assert outbox.waiting == 0
@@ -173,6 +175,23 @@ def test_what_has_not_left_is_not_late() -> None:
     assert first.attempts == 1
 
 
+def test_a_console_may_stand_still_while_it_loads() -> None:
+    """One did for 3.8 s in live test 2, and acknowledged everything afterwards."""
+    outbox = Outbox()
+    [reply] = outbox.queue(b"reply")
+    leave([reply], 0.0)
+    sent = []
+    for tenth in range(1, 151):
+        again, given_up = outbox.due(tenth / 10)
+        assert not given_up
+        leave(again, tenth / 10)
+        sent += [tenth / 10] * len(again)
+    assert sent[0] == 0.3
+    waits = [later - before for before, later in pairwise(sent)]
+    assert waits == sorted(waits)  # each is as long as the one before, or longer
+    assert outbox.acknowledge(1, 0)  # the first number of it, as the console received them all
+
+
 @pytest.mark.parametrize("size", [10, 963])
 def test_given_up_after_ten_attempts(size: int) -> None:
     outbox = Outbox()
@@ -181,14 +200,14 @@ def test_given_up_after_ten_attempts(size: int) -> None:
     now = 0.0
     for attempt in range(1, 11):
         leave(packets, now)
-        now += 1.0
+        now += LATEST
         assert outbox.due(now) == ([packet], [])
         assert packet.attempts == attempt
     leave(packets, now)
-    assert outbox.due(now + 0.1) == ([], [])  # the tenth may still be answered
-    assert outbox.due(now + 1.0) == ([], [packet])
+    assert outbox.due(now + LATEST - 0.1) == ([], [])  # the tenth may still be answered
+    assert outbox.due(now + LATEST) == ([], [packet])
     assert outbox.waiting == 0
-    assert outbox.due(now + 2.0) == ([], [])
+    assert outbox.due(now + 2 * LATEST) == ([], [])
     assert not outbox.acknowledge(packet.sequence, 0)
 
 
@@ -263,7 +282,7 @@ def test_a_given_up_small_reply_may_still_be_acknowledged_late() -> None:
     [long] = outbox.queue(bytes(963))
     small.attempts = 10
     leave([small, long], 0.0)
-    assert outbox.due(LATE) == ([long], [small])
+    assert outbox.due(LATEST) == ([long], [small])
     assert not outbox.acknowledge(1, 0)
     assert outbox.acknowledge(1, 0)
     assert outbox.waiting == 0
@@ -276,7 +295,7 @@ def test_an_optional_packet_that_is_forgotten_leaves_the_counters_right() -> Non
     assert (call.optional, fragment.optional) == (True, False)
     call.attempts = 10
     leave([call, fragment], 0.0)
-    assert outbox.due(LATE) == ([fragment], [call])
+    assert outbox.due(LATEST) == ([fragment], [call])
     assert outbox.waiting == 1
     # Its number is used up, and it may still be acknowledged late.
     [reply] = outbox.queue(b"reply")
@@ -354,7 +373,7 @@ def test_giving_up_is_not_limited() -> None:
     leave(packets, 0.0)
     for packet in packets[8:]:
         packet.attempts = 10
-    assert outbox.due(1.0) == (packets[:8], packets[8:])
+    assert outbox.due(LATEST) == (packets[:8], packets[8:])
 
 
 def test_what_has_waited_longest_goes_first() -> None:
