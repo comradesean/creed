@@ -1,7 +1,7 @@
 # Protocol inventory
 
-> Paths under `internal` and `cmd` are those of the Go server. Once it is removed, they are in
-> the tag `go-final`.
+> Paths under `internal` and `cmd` are those of the Go server, which was removed. They are
+> in the tag `go-final`.
 
 Every protocol either game binary registers, read out of the binaries rather than taken from
 `ref/acb-rdv`'s `RMCP.cs`. This exists because that enum was the only source the identifiers in

@@ -39,8 +39,8 @@ include = [
     "tools/**/*.py",
     "research/tools/**/*.py",
 ]
-# Scripts for the Go server that predate the Python package.
-extend-exclude = ["tools/cxb_toolkit.py", "tools/feu", "tools/grant.py"]
+# Scripts that predate the package.
+extend-exclude = ["tools/cxb_toolkit.py", "tools/feu"]
 target-version = "py312"
 line-length = 100
 

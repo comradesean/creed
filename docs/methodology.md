@@ -1,7 +1,7 @@
 # Methodology
 
-> Paths under `internal` and `cmd` are those of the Go server. Once it is removed, they are in
-> the tag `go-final`.
+> Paths under `internal` and `cmd` are those of the Go server, which was removed. They are
+> in the tag `go-final`.
 
 How the protocol knowledge in this repository was obtained. Everything here is a *method*: the
 sources, the techniques as repeatable recipes, the tests that separate a finding from a plausible

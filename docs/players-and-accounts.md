@@ -230,7 +230,7 @@ It says why in one line. Then there is no new database, and you can try again.
 | a file such as `acb.sqlite-wal` is there without `acb.sqlite` | It belongs to a database that was moved away. Move it to that database |
 | `changed while it was copied` | The Go server or the Uplay server still runs. Stop it |
 | `The old server may still run` | Windows did not let the import read the old file, mostly because the Go server or the Uplay server is writing to it. Stop both, and import again. If neither runs, another program has the file open, or you may not read it |
-| `Start the old server once` | The file is from before there were Ubisoft accounts. Start the Go server, stop it, and import again. Once it is removed from the repository, it is in the tag `go-final` |
+| `Start the old server once` | The file is from before there were Ubisoft accounts. Start the Go server, stop it, and import again. It is no longer in the repository, but in the tag `go-final` |
 | `uplay_wallet`: `The account had other units already` | The player's units from before there were accounts. The old server never added them to this account, so its own balance did not contain them either. If the player used another account before, that one can have them already. [Change a copy](#change-a-copy), and give them after the import if they are nowhere |
 | `uplay_wallet`, `uplay_rewards` or `uplay_actions`: `The player is signed in to no Ubisoft account` | What the player had before there were accounts. The old server showed none of it to a player without an account either. [Change a copy](#change-a-copy) |
 | `progression`: `The statistics have less experience` | A figure from a very old version. The old server did not use it any more: what the player saw there is in the statistics, and is taken over. [Change a copy](#change-a-copy) |
@@ -323,11 +323,6 @@ Then import the copy. If it stops again, for another row, change the same copy a
 When all of it is in, delete the folder `old-copy` by hand, in Explorer, as it holds e-mail addresses and password
 hashes. Look twice at what you delete: the new database, `acb.sqlite`, and the folder `psn_keys` are beside it in
 `data`.
-
-### The tools of the Go server
-
-`tools/grant.py` is for the old database only, and must not be used on `acb.sqlite`. The commands above are not for the
-old one.
 
 ## What was shown
 

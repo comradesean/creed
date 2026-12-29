@@ -1,7 +1,7 @@
 # uplay_menu.xml
 
-> Paths under `internal` and `cmd` are those of the Go server. Once it is removed, they are in
-> the tag `go-final`.
+> Paths under `internal` and `cmd` are those of the Go server, which was removed. They are
+> in the tag `go-final`.
 
 The menu document of the Go server, from invented rows only. `tests/web/test_overlay_api.py` builds the same rows
 and compares. It was made with this test, put into `internal/uplay` for one run and removed again:

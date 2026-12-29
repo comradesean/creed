@@ -1,7 +1,7 @@
 # Protocol open questions
 
-> Paths under `internal` and `cmd` are those of the Go server. Once it is removed, they are in
-> the tag `go-final`.
+> Paths under `internal` and `cmd` are those of the Go server, which was removed. They are
+> in the tag `go-final`.
 
 **Historical.** The rows that were still open are in
 [`../research/notes/open-questions.md`](../research/notes/open-questions.md), and the layouts are in

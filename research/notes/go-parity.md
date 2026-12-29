@@ -1,9 +1,9 @@
 # The Go server and the Python server, feature by feature (2026-12-26)
 
-> Paths under `internal` and `cmd` are those of the Go server. Once it is removed, they are in
-> the tag `go-final`.
+> Paths under `internal` and `cmd` are those of the Go server, which was removed. They are
+> in the tag `go-final`.
 
-What the Go server did, and what became of it in `src/acb`. Written before the Go code is removed, so that
+What the Go server did, and what became of it in `src/acb`. Written before the Go code was removed, so that
 nothing is lost unseen. Compared at commit c3a4180, by reading both. The Go servers were not run for it.
 
 ## In plain words
@@ -377,9 +377,9 @@ New commands: `check`, `simulate`, `logs`, `status`, `psn-key`, `accounts set-pa
 | `runtime/assets/uplay/splash/uplay-splash.png` | no | **different** | Input of `overlay build`, before of the scripts. In git, and stays |
 | `runtime/assets/uplay/package-original/`, `logo/`, `ps3buttons/` | no | **different** | As above, but not in git, so keep them |
 | the file of `ACB_UPLAY_PAGE`, such as those in `runtime/assets/uplay/pages/`, and the folder of `ACB_UPLAY_PAGE_ASSETS` | no | **dropped** | For tests of other pages. Not needed |
-| `Dockerfile` | no | **different** | Builds the Go programs. A new one comes with step 6. Not tried yet: the test on Linux was put off by the owner on 2026-12-25 |
+| `Dockerfile` | no | **different** | Built the Go programs. A new one is [still to come](../../TODO/linux-and-docker/README.md): the test on Linux was put off by the owner on 2026-12-25 |
 | `docker-compose.yml` | no | **different** | Two containers with published ports. One container on the network of the host is planned, for Linux only. Not tried yet |
-| `.dockerignore` | no | **different** | Comes with the new `Dockerfile`. Not tried yet |
+| `.dockerignore` | no | **different** | Comes with the new `Dockerfile` |
 | `Makefile` | no | **dropped** | Started and built the Go programs. `python -m acb serve` needs no build |
 | `go.mod`, `go.sum` | no | **dropped** | Go only. `pyproject.toml` lists what Python needs |
 | `bin/acbserver`, `bin/uplayserver` | no | **dropped** | Built programs, not in git. Not needed |

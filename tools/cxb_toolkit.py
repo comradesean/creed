@@ -2,7 +2,8 @@
 """cxb_toolkit -- pure-Python unpack/pack/repack for Assassin's Creed Brotherhood
 settings archives (.cxb).
 
-This is an independent Python port of two Go packages in this repository:
+This is an independent Python port of two packages of the Go server. That was
+removed, so the paths under `internal` here are those of the tag `go-final`:
 internal/cxb (the archive directory/trailer format) and internal/scimitar (the
 block container and its LZSS codec, mislabelled "LZO2A" by the game's own
 engine). It does not call the Go code or any compression library -- the LZSS

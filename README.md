@@ -100,7 +100,7 @@ Keep `acb.toml` and the `data` and `runs` folders private. They contain your set
 
 ## Contributing
 
-The most useful contribution at the moment is [playing a match with a second player](research/notes/live-test-2.md) and reporting the result. The guide includes an RPCS3 patch that lowers the minimum lobby size to two players.
+The most useful contribution at the moment is [playing a match](research/notes/live-test-2.md) with three or more players and reporting the result. The guide includes an RPCS3 patch that lowers the minimum lobby size to two players.
 
 To report a bug, open an [issue](https://github.com/comradesean/creed/issues) with your game version, RPCS3 version and the commit you are running. Do not attach logs or traffic recordings. Both contain names and addresses, and recordings also contain passwords.
 
@@ -108,7 +108,7 @@ To work on the code, read the [development guide](docs/development.md) and the [
 
 The game uses Quazal Rendez-Vous, the network middleware Ubisoft used at the time. The protocol was reconstructed from the game's code and from recorded traffic.
 
-The repository also contains the project's earlier server, written in Go. That server has carried a full two-player match in RPCS3, and it will be removed once the Python server has fully replaced it.
+The project began with a server written in Go, which the Python server has replaced. Its code is in the tag `go-final`.
 
 ## Legal and licence
 

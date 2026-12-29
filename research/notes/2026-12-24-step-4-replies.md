@@ -1,7 +1,7 @@
 # The replies of step 4 next to those of the Go server
 
-> Paths under `internal` and `cmd` are those of the Go server. Once it is removed, they are in
-> the tag `go-final`.
+> Paths under `internal` and `cmd` are those of the Go server, which was removed. They are
+> in the tag `go-final`.
 
 Compared on 2026-12-25. For the calls that got real contents in step 4 of the rewrite: does the Python server give the
 reply that the Go server gives for the same request and the same state?

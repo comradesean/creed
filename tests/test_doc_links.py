@@ -27,7 +27,7 @@ _HISTORIES = (
 )
 _GO_PATH = re.compile(r"(?<![\w/\\.-])(?:\.{1,2}[/\\])*(?:internal|cmd)[/\\][\w./\\-]*")
 _GO_NOTE = (
-    "Paths under `internal` and `cmd` are those of the Go server. Once it is removed, they are in "
+    "Paths under `internal` and `cmd` are those of the Go server, which was removed. They are in "
     "the tag `go-final`."
 )
 
@@ -145,8 +145,6 @@ def _mistake(document: str, target: str) -> str | None:
         return "leads out of the repository"
     if name not in _tracked() and name not in _tracked_folders():
         return "leads to no file that git tracks"
-    if name.split("/")[0] in ("internal", "cmd"):
-        return "leads to the Go server, which will be removed"
     if not name.endswith(".md") and name in _tracked() and (lines := _LINES.fullmatch(anchor)):
         there = int(lines[2] or lines[1]) <= len(_text(name).splitlines())
         return None if there else "leads to no line"

@@ -33,7 +33,7 @@ by code, and no intact build of this package exists to read it from -- the
 disc's own media archive has no `Main` directory. The default below is instead
 measured off video of the retail overlay; see DEFAULT_Y.
 
-The package the game downloads is rebuilt with `cmd/tools/gearbig pack`, which
+The package the game downloads was rebuilt with `gearbig pack` (`cmd/tools/gearbig` in the tag `go-final`), which
 recomputes the BigFile's absolute-offset index. `Main.pkg` declares the .feu's
 length as well, so that number has to move with it.
 """
@@ -288,7 +288,7 @@ def main():
     print(f"inserted at 0x{last_end:X}, immediately after the last root placement:")
     for name, char, depth in wanted:
         print(f"   depth {depth:3}  char {char:4}  {name}  at y={args.y:g}")
-    print("\nnext: repack with `go run ./cmd/tools/gearbig pack`, and correct the")
+    print("\nnext: repack with `gearbig pack` of the tag `go-final`, and correct the")
     print("<File Size=...>Main\\Main.feu</File> line in Main.pkg to the new length.")
 
 

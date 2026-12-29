@@ -6,8 +6,8 @@ The owner put it off on 2026-12-25. Nothing of it was tried yet.
 ## Why it waits
 
 The PC has Windows with WSL but no Linux in it, and no Docker. Neither could be installed then. The server runs on
-Windows without them. Docker files that nobody has tried would promise something, so none were written. The present
-`Dockerfile`, `docker-compose.yml` and `.dockerignore` belong to the Go server.
+Windows without them. Docker files that nobody has tried would promise something, so none were written. Those of
+the Go server went with it and are in the tag `go-final`.
 
 ## What is needed
 
@@ -55,16 +55,16 @@ One of these:
 - `cap_drop: [ALL]` and `cap_add: [NET_BIND_SERVICE]`.
 - `mem_limit: 512m`.
 - One folder of the host, `/srv/acb`, holds `acb.toml`, `data` and `runs`.
-- **No recording of the traffic.** The present file starts the Go server with `-capture`, so each start records login
-  tickets into `ref/captures`. That was read, not tried.
+- **No recording of the traffic.** That of the Go server had `-capture`, so each start recorded login tickets into
+  `ref/captures`.
 
 ## Rules for `.dockerignore`
 
 - It keeps out `data`, `runs`, `ref`, `runtime/data`, `runtime/logs`, `runtime/assets/uplay/content`,
   `runtime/assets/uplay/package-original`, `.env`, `acb.toml` and `.git`.
 - `tests/test_docker_files.py` reads it, and fails if one of them is missing.
-- **`runtime/data` is the old, private database.** The present file seems to let it into the build stage, as its
-  `data/` and `*.sqlite` stand for the top folder only. That was read, not tried.
+- **`runtime/data` is the old, private database.** The file of the Go server seems to have let it into the build
+  stage, as its `data/` and `*.sqlite` stood for the top folder only. That was read, not tried.
 
 ## What earlier work left untried on Linux
 

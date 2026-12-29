@@ -65,8 +65,7 @@ TODO/                  what was put off, each with its reason
 tools/                 make_fixtures.py (anonymous test messages, from private captures),
                        cxb_toolkit.py (an independent settings-archive round trip),
                        feu/ (the .feu/SWF decompiler and the scripts that first made the edits of
-                       the Uplay overlay's page),
-                       grant.py (gives rewards in the Go server's database only)
+                       the Uplay overlay's page)
 ```
 
 These are not in git:
@@ -80,8 +79,8 @@ ref/                   reference material and recordings; private
 
 ## The Go server
 
-The project began with a server in Go. The Python server replaces it, and the Go code stays in the repository until the
-move is complete. Its files are not listed above. Once they are removed, they are in the tag `go-final`.
+The project began with a server in Go. The Python server replaced it, and the Go code was removed on
+2026-12-29. The tag `go-final` is the last version that has it.
 [The comparison](../research/notes/go-parity.md) says what works better, what works differently and what is missing.
 The protocol notes in this folder were won with the Go server and hold for both.
 

@@ -1,19 +1,13 @@
 # build output
 /bin/
 
-# A stray build in the repository root. `go build ./cmd/acbserver` writes the
-# binary to the working directory, where nothing ignores it -- the Makefile
-# targets /bin/ instead. Fourteen megabytes is easy to commit by accident with
-# `git add -A` and hard to remove from history afterwards.
-/acbserver
-/uplayserver
 /dist/
 *.exe
 
 # What the Kaitai compiler wrote from the descriptions that used to be here
 /protos/
 
-# runtime state
+# runtime state; /runtime/data/ has the old database of the Go server
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
