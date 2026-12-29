@@ -546,10 +546,10 @@ Never write an online ID here: this file is shared.
 | 4. Opened again, and a second time | The profile and 100 units were there. The robes were bought once, 80 units after it |
 | 5. The numbers before, and the new one after the replay | |
 | 6. Did the game show a screen of its own, and when | |
-| 6. Signing in: wrong password, right password, what came next | |
+| 6. Signing in: wrong password, right password, what came next | On 2026-12-29 with version 1.05, in the folder of live test 2: signed in with the right password, and the overlay opened with the account. No wrong password was tried |
 | 6. New account: screens, welcome page, units | Made with the real game, and signed in to at once. 10 units. The overlay opened with it |
 
 Strict mode, beside the parts: with `ticket_trust = "enforce"` both players got in with valid tickets of RPCN, were bound
 to their accounts, and opened the overlay without a password. Nobody without a valid ticket tried to get in.
 
-What was not tried: part 5, and signing in to an account that is there, with a right or a wrong password.
+What was not tried: part 5, and signing in with a wrong password.

@@ -875,7 +875,7 @@ say about the choices made here is in [the measurements](../research/notes/2026-
 `tests/services/test_sessions_against_go.py` answers five whole captures again and compares the
 replies with those of the Go server. They do not prove the check for a full session, `RemoveParticipants`,
 `UpdateSession` or the takeover by `MigrateSession`: only unit tests cover those. A match of two simulated players
-passes; with this server no two real games have met yet ([live test 2](../research/notes/live-test-2.md)).
+passes, and on 2026-12-29 two real games of version 1.05 played whole matches ([live test 2](../research/notes/live-test-2.md#results)).
 
 `UpdateSession`, `AddParticipants` and `RemoveParticipants` are only for the host and the players in the
 session. A player cannot add itself, as a stranger could then take any session over. All 72 captured
@@ -1351,7 +1351,10 @@ attempts that all failed, and concluded that the client never asks the server fo
 | 07:25:34 | `MigrateSession` by the friend | It takes the session over as the host leaves |
 
 So a private session is joined through `GetSession`, not through `SearchSessions`. The log does not tell whether the
-friend used Join Friends or accepted an invitation, nor what differed from the day before. What follows about the failed
+friend used Join Friends or accepted an invitation, nor what differed from the day before. **An invitation is the likely
+answer:** on 2026-12-29, with the Python server and version 1.05, Join Friends showed `UNREACHABLE` although
+`RetrieveGameSessionFromContact` named the session, and no `GetSession` came. Then the friend accepted an invitation:
+`GetSession` came at once, and two seconds later the friend was in the lobby. What follows about the failed
 attempts and about the label still holds for them, but not as a rule.
 
 **The failed attempts of 2026-08-23: the join never reached the server.**

@@ -15,18 +15,17 @@ console B: you will see their online IDs instead.
 
 ## Known limits for this test
 
-- **Nobody has seen a real match add its experience on this server.** Each console sends its statistics at the end,
-  and since step 4 of the rewrite the server stores them. Only simulated calls have shown that. [Live test 3, part
+- **This was run on 2026-12-29**, with version 1.05: see [Results](#results). With 1.0 no match was played yet.
+- Each console sends its statistics at the end of a match, and the server stores them. [Live test 3, part
   4](live-test-3.md#part-4-two-consoles) looks at it closely and needs two consoles too: **do it on the same
   evening**, in place of step 3 here or right after it. Then do [Before the
   matches](live-test-3.md#before-the-matches) there **before step 2 here**: it copies the players, and has the
   settings for both guides together. So leave out steps 2.1 and 2.2 here, and at the end 8.5 and 8.6.
 - Leaderboards are answered, but no game has opened one on this server. This test does not need them; live test 3
   opens them.
-- "UNREACHABLE" under Join Friends is decided in the game, not by the server. But joining a private match did work once
-  with the Go server, on 2026-08-24, so step 7 is worth more than one try.
-- The game wants six players. The RPCS3 patch in `patches` lowers that to two; our notes have
-  no run of it yet. There is none for real consoles, where a ranked match needs six players. Whether a
+- "UNREACHABLE" under Join Friends is decided in the game, not by the server. An invitation works all the same: step 7.
+- The game wants six players. The RPCS3 patch in `patches` lowers that to two. There is none for real
+  consoles, where a ranked match needs six players. Whether a
   Player Match starts there with two is not known.
 - Uplay's overlay is not part of this test; [live test 4](live-test-4.md) has it. The server keeps the players and
   what they earn in `data/acb.sqlite`.
@@ -358,9 +357,11 @@ server. If five tries never gave the same mode, write that down; it is no failur
 3. Note word for word what B's screen shows beside A, but write A and B, never an online ID. Try
    to join, and note what happens.
 
-**Pass:** B is in A's private lobby. With the Go server this worked on 2026-08-24. If B shows "UNREACHABLE", write that
-down, wait a minute, open Join Friends again, and try the Invite button too. It also failed that way on 2026-08-23, and
-the reason is not known.
+4. If B shows "UNREACHABLE", write that down and use the Invite button on A. In RPCS3 the invitation is on B under **PS
+   button, Friends, Next List** (press Next List twice). Accept it there.
+
+**Pass:** B is in A's private lobby. The invitation led there on 2026-12-29. Why Join Friends shows "UNREACHABLE" is not
+known.
 
 ### 8. Stop
 
@@ -468,29 +469,29 @@ Write A and B, never an online ID: this file is shared.
 
 | | |
 |---|---|
-| Date | |
-| Commit (`git log -1 --oneline`) | |
-| Consoles (RPCS3 version, or PS3) | |
-| `peer_port_remap` | |
-| Run folders, the first one first | |
+| Date | 2026-12-29 |
+| Commit (`git log -1 --oneline`) | 262625a at first, and from the second folder on with longer waits before a reply is given up ([transport](../../docs/transport.md)) |
+| Consoles (RPCS3 version, or PS3) | A: RPCS3 0.0.44-20798 on the PC of the server. B: RPCS3 in a virtual machine on that PC, with 8 GB of memory. Version 1.05 of the game |
+| `peer_port_remap` | `true` |
+| Run folders, the first one first | `2026-12-29-14-20-27`, `2026-12-29-14-26-33` |
 
 | Step | What happened |
 |---|---|
-| 2. Both at the menu | |
+| 2. Both at the menu | Yes. In the first folder B was cut off: it stood still for 3.8 s while the menu loaded, and the server gave up after 3.3 s. It waits about 20 s since then |
 | 2. Tutorial: offered or not, started, played | Offered, started and played to its end, with one console in live test 3 on 2026-12-26 |
-| 3. The lobby counter; the match; what each screen showed at the end | |
-| 4. Host left the lobby: did the other stay; taken over or ended | |
-| 5. Host closed: seconds until taken over or ended; did the match go on | |
-| 6. Play Now: tries until the modes agreed; seconds until they merged | |
-| 7. Private match: what the friend's console showed | |
+| 3. The lobby counter; the match; what each screen showed at the end | With 4 GB of memory B was slow, and A removed it from the lobby once and from a match after two minutes. With 8 GB two matches in a row, each of 10 minutes, went to the end on both. Both results are stored. The counter was not noted, but the matches started with two |
+| 4. Host left the lobby: did the other stay; taken over or ended | Taken over and stayed, all six times, once in a private lobby. The old host could join again |
+| 5. Host closed: seconds until taken over or ended; did the match go on | B was the host. A took over, and nine seconds later its game had ended the match, as too few players were left, and sent the result. The server took the closed console for offline after a minute |
+| 6. Play Now: tries until the modes agreed; seconds until they merged | 2 tries, then 24 seconds |
+| 7. Private match: what the friend's console showed | "UNREACHABLE" under Join Friends, although the server named the session. The invitation worked: `GetSession`, and two seconds later B was in the lobby |
 
 | Pass criterion | Met? |
 |---|---|
-| Both consoles on the results screen of one match | |
-| No known call without a handler | |
+| Both consoles on the results screen of one match | Yes |
+| No known call without a handler | Yes |
 
-`0x70`, `0x0B` 2 and `0x03` 3: came or not, and in which step:
+`0x70`, `0x0B` 2 and `0x03` 3: came or not, and in which step: none came
 
-Other calls without a handler:
+Other calls without a handler: none
 
-What was not tried:
+What was not tried: a match with version 1.0, more than two players, real consoles, and players on different networks.

@@ -735,10 +735,10 @@ Write A and B, never an online ID: this file is shared.
 
 | | |
 |---|---|
-| Date | 2026-12-26, parts 1 to 3 |
-| Commit (`git log -1 --oneline`) | da30811, and 4ca63e2 from the restart on |
-| Consoles (RPCS3 version, or PS3) | RPCS3 0.0.44-20783, Vulkan, version 1.0 of the game |
-| Folders in `runs`, by part | 1 and 2: `2026-12-26-18-46-30`. 3: `2026-12-26-19-20-24` |
+| Date | 2026-12-26, parts 1 to 3. 2026-12-29, parts 4 and 5 |
+| Commit (`git log -1 --oneline`) | da30811, and 4ca63e2 from the restart on. Parts 4 and 5: as in [live test 2](live-test-2.md#results) |
+| Consoles (RPCS3 version, or PS3) | RPCS3 0.0.44-20783, Vulkan, version 1.0 of the game. Parts 4 and 5: two RPCS3 with version 1.05 |
+| Folders in `runs`, by part | 1 and 2: `2026-12-26-18-46-30`. 3: `2026-12-26-19-20-24`. 4 and 5, in the folder of live test 2: `2026-12-29-15-30-01`, and `2026-12-29-15-43-52` after the restart |
 
 | Part | What happened |
 |---|---|
@@ -748,13 +748,16 @@ Write A and B, never an online ID: this file is shared.
 | 3. After the restart: account, experience, units, armor | Experience and level of B as before. The armor was sent to the game, but B has no save to see it in. Account and units: left for live test 4 |
 | 3. Boards: WORLDWIDE, FRIENDS, ME, for the new and for the old player | All opened. With da30811 each row had a line of dashes after it, mended with 4ca63e2: [Lines of dashes](../../docs/leaderboards.md#lines-of-dashes-in-version-10). FRIENDS is empty for B. ME right for A, not offered to B |
 | 3. News: edited, and empty | Both came without a restart. Without news the bar is gone from both menus |
-| 4. Experience on A: before, first match, second match, after | |
-| 4. Experience on B: before, first match, second match, after | |
-| 4. After the reconnect: the same, or more | |
-| 5. `log`: warnings, and who was not bound. `enforce`: the menu came or not | `enforce` let both players in on 2026-12-26, in the folder of live test 4. The rest of the part is open |
+| 4. Experience on A: before, first match, second match, after | 100000, 3000, no second match, 103000. The results screen and the menu said the same as the server |
+| 4. Experience on B: before, first match, second match, after | 100000, 900, no second match, 100900. As above |
+| 4. After the reconnect: the same, or more | The same on both |
+| 5. `log`: warnings, and who was not bound. `enforce`: the menu came or not | `enforce` let both players in on 2026-12-26, in the folder of live test 4. On 2026-12-29 both came to the menu of 1.05 with it, and played a match to the end. No ticket had a warning |
 | 6. The key: found or not, and what the command said | |
 | 7. Mission by time: name, old best or never finished, time of the run, best afterwards, number in the log, order and ranks | |
 | 7. Mission by points: name, old best or never finished, points of the run, best afterwards, number in the log, order and ranks | |
 | 8. Project Legacy: florins before and after | |
 
-What was not tried:
+Both players had 650000 experience, where level 50 starts, and the game then sends 0 for a match. So for part 4 their
+experience was set to 100000 by hand, in the copy for the test.
+
+What was not tried: parts 6 to 8.

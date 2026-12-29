@@ -54,7 +54,7 @@ a class. The overlay may have some: see the first row.
 | Do the reports of `0x76` (1.05 only) mean what their names say? | Names are another project's. The report builder in MP 1.05 (`0x271030`) was read on 2026-12-26: score and kills are those of the local player, `game_mode` is the number of the mode, and 4 is Wanted, also sent by who quits | Play one public match on 1.05 with two consoles, note score and kills on the last screen and compare. Then quit one early: `game_mode` should become 4 |
 | Does the real 1.05 draw the pyramid and the grade boards from what the server makes? | Page, reader and boards were read ([templar-grades.md](../../docs/templar-grades.md)). Simulated players only | [Live test 5](live-test-5.md), parts 4 to 6 |
 | Do only ranked matches of 1.05 count for the grades? | Players say so. The writer `0x2733bc` was read, but not what decides whether it is called | Two consoles: a public match and then a ranked one, and look for statistic 4 in the calls |
-| Why does joining a friend's private match fail at times? | It failed on 2026-08-23 with "UNREACHABLE" and worked on 2026-08-24 (docs/services.md). What differed is not known | Live test 2, step 7: try Join Friends and the Invite button, and note which of them leads to `0x2A` 6 |
+| Why does Join Friends show "UNREACHABLE"? | It did on 2026-08-23 and on 2026-12-29, although the server named the session (docs/services.md). An invitation works. The label comes from two contact fields that the server does not send, probably from the presence of RPCN | Open Join Friends on the console whose `RPCS3.log` can be read, and compare what RPCN delivered about the friend |
 | Is session attribute `0x65` the map? | Two values were seen in one map's queue (docs/findings-log.md) | Host a private match on each map and list the attribute of `0x2A` 1 |
 | What writes attribute 7 (private)? | Every `CreateSession` sends it; the write site was not found | None needed for the server. In the program: the callers of `0x15bd208` with 7 |
 | Does anything change the search radius of 1 in 1.0? | The constructor `0x16b0334` sets it | Search at a level in band 2 or higher and look at `0x69` and `0x6a` in the third request: own band less and plus 1 |
@@ -79,25 +79,13 @@ a class. The overlay may have some: see the first row.
 |---|---|---|
 | Do starting statistics that are all zero make the game load the lobby again and again? | docs/services.md says they appear to, from the Go server. New players start with 1000 XP | Set `game.starting_xp` to 0, restart and open multiplayer with a player who is new to the server, as the setting counts only for those. Look for the same calls coming round again |
 | Does the game read the identity in our `LookupSceNpIds` (`0x53` 1) reply rightly? | It was answered in [live test 1](live-test-1.md) and the game went on to the menu. Whether the name was shown rightly everywhere was not noted | Live test 2: your own name and that of the other player, wherever they are shown |
-| Are 10 attempts, about 3 s, enough before a packet is given up? | The slowest acknowledgement of a fragment in the captures took 2.5 s ([measurements](2026-12-24-transport-measurements.md)). Nothing was given up in [live test 1](live-test-1.md), with RPCS3 on the PC of the server | Live test 2, with a second PC: count `given up` in the closing lines, which `.venv\Scripts\python.exe -m acb logs --event connection.closed` lists |
+| Are 10 attempts, now about 20 s, enough before a packet is given up? | The slowest acknowledgement of a fragment in the captures took 2.5 s ([measurements](2026-12-24-transport-measurements.md)). Nothing was given up in [live test 1](live-test-1.md), with RPCS3 on the PC of the server. In live test 2 a second console acknowledged nothing for 3.8 s while the menu loaded, and the 3.3 s of that time were too short | Live test 2, with a second PC: count `given up` in the closing lines, which `.venv\Scripts\python.exe -m acb logs --event connection.closed` lists |
 
 ## Tickets of real consoles
 
 | Question | Tried | Live test and what to look for |
 |---|---|---|
 | Does Sony sign this game's tickets with ECDSA on secp192r1 over SHA-1, and with which key? | Other projects found that for other games ([Sony's signature](../../docs/authentication.md#sonys-signature)). We have no ticket of Sony's, and found no published key for this game. `.venv\Scripts\python.exe -m acb psn-key` was tried with invented tickets only | A real PS3 signed in to Sony's PSN, `traffic_log = true`, and two starts of the game up to the multiplayer menu. Then `psn-key` with the recording ([the steps](../../docs/authentication.md#finding-the-key-for-this-game)). "The key is now in" settles it, and the issuer should be four bytes in hex. "Not signed as expected" means that no one key signed them all: try two new recordings alone first, and if it is said again, Sony uses another curve, digest or range of bytes. If both starts bring "1 different ticket", the console kept its ticket: sign out of PSN and in again |
-
-## The new server in a match
-
-[live-test-2.md](live-test-2.md) has the steps.
-
-| Question | Tried | Live test and what to look for |
-|---|---|---|
-| Is one introduction (`0x03` 2) for each request enough? | The Go server sent the host two in the captured match, one for each address of the host. The Python server sends one | Live test 2, step 3: after `is introduced to`, `joined by` with the other player's number |
-| Does the other player take over when the host leaves the lobby? | All 4 captured `MigrateSession` came before the old host left ([measurements](2026-12-24-session-measurements.md)). That the game goes on with our reply is not shown | Live test 2, step 4: `taken over from`, and whether the other console stays |
-| Does a player take over from a host that vanished, and how soon? | Never captured. The server keeps such a session without a host until one of its players calls `MigrateSession` or `RegisterUrls`, for 5 minutes at most, or the last one leaves. It ends sooner if the old host leaves a second session behind | Live test 2, step 5: `taken over from` or `ended` within two minutes |
-| Do two lone hosts merge on this server? | Seen once, with the Go server (docs/play-now-lifecycle.md, section 8) | Live test 2, step 6: with the same mode, one session ends after 20 to 30 s and its player is in the other |
-| Does the RPCS3 patch for two players work? | Checked against the program; our notes record no run of it (docs/client-patches.md, 1.9) | Live test 2, step 3: the lobby counter says `(2/2)` and the match starts |
 
 ## What players keep
 
@@ -106,10 +94,7 @@ Simulated players have shown all of this. [live-test-3.md](live-test-3.md) has t
 | Question | Tried | Live test and what to look for |
 |---|---|---|
 | Does the game's own screen to sign in open without the Uplay overlay, and can an account be made there? | It worked with the Go server, which also serves the overlay (docs/accounts.md). Here only simulated calls | Live test 3, part 2: `made the Ubisoft account`, then the welcome page. Live test 4, part 6, tries it beside the overlay |
-| Does the game show the kept experience after a restart, and after the import from the Go server? | Simulated: the same reply before and after | Live test 3, parts 1 and 3 |
 | Do the leaderboards open with our replies, ME and FRIENDS included? | The Go server's did. Ours have the same rows, ranks and totals ([comparison](2026-12-24-step-4-replies.md)) | Live test 3, part 3: no board waits for ever |
-| Does the game send a result again as a new call after a reconnect? It would be added twice | Never seen | Live test 3, part 4: no `earned` line without a match |
-| Does a real game play on in strict mode? | All recorded tickets pass ([strict mode](../../docs/authentication.md#strict-mode)) | Live test 3, part 5 |
 | What does the menu show if there is no news? | Never seen on a console | Live test 3, part 3 |
 
 ## The Uplay overlay
@@ -123,7 +108,6 @@ steps for the rest.
 | What does it show when a purchase or an edit is refused? | The page's code only: a guess is its general message | Live test 4, parts 2 and 3 |
 | Are the edits sent as the page's code says, a name with an accent too? | Simulated | Live test 4, part 3: `changed the profile`, and the same after a restart |
 | What does an open overlay do when the server restarts? | Simulated: a menu without a player, and refusals until it is opened again | Live test 4, part 4 |
-| Can a player sign in, or make an account, at the overlay's login screen? | It stops there; nobody typed anything | Live test 4, part 6: `signed in to the Ubisoft account` |
 | Which code does the game send for which action? | The catalog says `3` is "Déjà Vu", replay a memory. Never compared | Live test 4, part 5: `completed Uplay action` |
 
 ## Not work

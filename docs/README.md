@@ -108,13 +108,15 @@ What was tried with the real game and the Python server, in RPCS3 on Windows:
 | Leaderboards | [Work](../research/notes/live-test-3.md#results) | [Work](../research/notes/live-test-5.md#results), as far as they were opened |
 | Weekly templar grades | Not in this version | [Work](../research/notes/live-test-5.md#results), made from invented match results |
 | Uplay overlay: open it, buy a reward, edit the profile, make an account | [Works](../research/notes/live-test-4.md#results) | Not tested |
-| Play Now opens a lobby | Not tested | [Works](../research/notes/live-test-5.md#results), with one player |
-| A match between two consoles | [Not tested](../research/notes/live-test-2.md) | Not tested |
+| Sign in to a Ubisoft account that is there | Not tested | [Works](../research/notes/live-test-4.md#results) |
+| Play Now | Not tested | [Works](../research/notes/live-test-2.md#results): two waiting players meet |
+| A match between two consoles | Not tested | [Works](../research/notes/live-test-2.md#results), also when the host leaves |
+| A private match | Not tested | [Works by invitation](../research/notes/live-test-2.md#results). Join Friends showed `UNREACHABLE` |
+| Strict mode | Reaches the menu | [Works](../research/notes/live-test-3.md#results), with a match |
 
-Also not tested with this server: signing in to an account that is there through the overlay, a real PS3, releases other
-than `BLUS30537`, players connecting over the internet, and running it on
-[Linux or in Docker](../TODO/linux-and-docker/README.md). Matchmaking was only tried with simulated players. The RPCS3
-patch that lowers the lobby to two players has no recorded run ([client patches](client-patches.md)).
+Also not tested with this server: more than two players in a match, a real PS3, releases other than `BLUS30537`, players
+connecting over the internet, and running it on [Linux or in Docker](../TODO/linux-and-docker/README.md). The matches used
+the RPCS3 patch that lowers the lobby to two players ([client patches](client-patches.md)).
 
 After going back from 1.05 to 1.0, the game offered the tutorial again. Experience was not affected.
 
@@ -122,11 +124,12 @@ After going back from 1.05 to 1.0, the game offered the tutorial again. Experien
 the Python server in `src/acb` replaces. That one answers the same calls. With it the real game has been to the
 multiplayer menu ([live test 1](../research/notes/live-test-1.md)), kept its progress over a restart, drew the ranked
 boards ([live test 3](../research/notes/live-test-3.md), parts 1 to 3) and used the Uplay overlay
-([live test 4](../research/notes/live-test-4.md), all but part 5 and signing in to an account that is there). **All of that
+([live test 4](../research/notes/live-test-4.md), all but part 5). **All of that
 was version 1.0.** Version 1.05 was tried on 2026-12-27 ([live test 5](../research/notes/live-test-5.md#results)): it
 reached the menu with the experience of 1.0, drew a ranked board, the templar grades and their boards (made from
-invented results), and Play Now opened a lobby. **Matches were only tried with simulated players and recorded calls**, in both versions:
-[live test 2](../research/notes/live-test-2.md) was not run. Where the two servers differ, the paragraph says so.
+invented results), and Play Now opened a lobby. **On 2026-12-29 two consoles with 1.05 played whole matches** ([live test 2](../research/notes/live-test-2.md#results)): the
+results and the experience were stored, and the other player took over when the host left. With 1.0 matches were only tried
+with simulated players and recorded calls. Where the two servers differ, the paragraph says so.
 
 **A player can register an account, sign in, log in, host a session, play, leave and log out.** That
 path works end to end with the Go server.
@@ -189,7 +192,8 @@ section.
 private session with `GetSession`, was introduced to the host, and the host added it to the session. The attempts of
 the day before had stopped before the first of these calls, with the friend shown as `UNREACHABLE` under Join Friends.
 That label is chosen in the game from two contact fields that nothing this server sends can set. It is not known what
-made the difference. With the Python server it was not tried yet. See services.md's "Join Friends shows UNREACHABLE"
+made the difference. **With the Python server it works by invitation:** on 2026-12-29 Join Friends showed `UNREACHABLE`
+again, and an accepted invitation led to `GetSession` and into the lobby. See services.md's "Join Friends shows UNREACHABLE"
 section.
 
 **The introduction works and the probes arrive; the port they are addressed to is wrong, and that is
@@ -220,12 +224,12 @@ section for the addresses.
 **A ranked lobby will not start a match below six players, and that number is the client's own.** It
 is not a session attribute and no reply changes it, so testing with two consoles needs an RPCS3
 runtime patch; there is one in [`../patches/`](../patches), derived in
-[`client-patches.md`](client-patches.md). It has not been run yet.
+[`client-patches.md`](client-patches.md). Matches with two players started with it on 2026-12-29.
 
 Host migration is answered: `GameSession.MigrateSession` hands a live session to a surviving player
 rather than letting it die with its host. The request shape is established from three captured calls;
 whether the client reads the reply is not — see [services.md](services.md)'s MigrateSession section.
-It has not been exercised against a live console yet.
+On 2026-12-29 real consoles took over lobbies and a match with it.
 
 Not started: the peer-to-peer gameplay traffic, which never passes through the server.
 

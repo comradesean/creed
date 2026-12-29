@@ -225,11 +225,11 @@ reproduces exactly from that game's decrypted `EBOOT.elf`.
 
 ### 1.9 What has not been tested
 
-The patch has **not** been run. Its addresses, original bytes and replacement
-bytes are verified against the disassembly of both decrypted executables, and
-the hash algorithm is verified against a known key, but nobody has yet booted
-the game with it and watched two players start a match. The observable that
-settles it is the lobby counter reading `(2/2)`.
+With version 1.05 the patch works: on 2026-12-29 two consoles started several
+matches with it ([live test 2](../research/notes/live-test-2.md#results)). What
+the lobby counter read was not noted. With version 1.0 it has **not** been run:
+there its addresses, original bytes and replacement bytes are only verified
+against the disassembly of the decrypted executable.
 
 ---
 
